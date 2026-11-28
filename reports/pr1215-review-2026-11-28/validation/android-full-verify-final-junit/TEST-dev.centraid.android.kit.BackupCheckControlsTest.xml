@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.kit.BackupCheckControlsTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:34:15.945Z" hostname="4418e1e57012" time="4.547">
-  <properties/>
-  <testcase name="theSharedFixtureHoldsOnThisShell" classname="dev.centraid.android.kit.BackupCheckControlsTest" time="4.468"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

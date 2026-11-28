@@ -1,8 +1,0 @@
-   Compiling centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
-    Finished `test` profile [unoptimized] target(s) in 1.67s
-     Running tests/assist_atomic_create_edit.rs (target/debug/deps/assist_atomic_create_edit-fce6f6228dc30a8f)
-
-running 1 test
-test two_reschedules_of_one_task_commit_together_and_one_undo_restores_original_due ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s

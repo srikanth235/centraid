@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.session.RoomShellEffectPerformerTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:05:28.096Z" hostname="4418e1e57012" time="0.028">
-  <properties/>
-  <testcase name="eachShellEffectGetsOneTypedResultWithItsEffectId" classname="dev.centraid.android.session.RoomShellEffectPerformerTest" time="0.019"/>
-  <testcase name="roomClientRoutesEveryEffectToOneTypedCoreAnswer" classname="dev.centraid.android.session.RoomShellEffectPerformerTest" time="0.009"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

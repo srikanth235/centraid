@@ -1,4 +1,0 @@
-== collector presence ==
-PASS: scripts/collect.py is absent
-== routing ==
-19:| [supply-chain-risk-auditor](general/trailofbits/supply-chain-risk-auditor/SKILL.md) | When a dependency is added or raised, only for ecosystems its collectors support (npm, PyPI and Go) | Its collector does not parse Cargo manifests or `Cargo.lock`, and this checkout has no `scripts/collect.py`; do not treat a collector run as a Rust audit. For this workspace, use the repository lockfiles and the `cargo-deny` gate described in [the tooling guide](../../land/tests.md). Review Rust dependency changes against `deny.toml` and their use in source. A new dependency remains a product call. |

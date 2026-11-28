@@ -1,8 +1,0 @@
-    Finished `test` profile [unoptimized] target(s) in 0.20s
-     Running unittests src/lib.rs (target/debug/deps/centraid_assist-0211bab028e61f74)
-
-running 2 tests
-test native::park::failed_world_reload_tests::dismiss_keeps_the_pre_turn_world_when_the_fresh_read_fails ... ok
-test native::park::failed_world_reload_tests::a_door_without_atomic_support_refuses_the_whole_confirmation ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 224 filtered out; finished in 0.01s

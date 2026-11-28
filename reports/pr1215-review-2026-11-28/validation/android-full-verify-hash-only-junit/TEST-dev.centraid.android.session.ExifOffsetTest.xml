@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.session.ExifOffsetTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:17:35.567Z" hostname="4418e1e57012" time="0.003">
-  <properties/>
-  <testcase name="theThreeSpellingsOfAZoneAreMinutesEast" classname="dev.centraid.android.session.ExifOffsetTest" time="0.003"/>
-  <testcase name="aMalformedOrOutOfBoundsTagIsZero" classname="dev.centraid.android.session.ExifOffsetTest" time="0.0"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

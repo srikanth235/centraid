@@ -1,8 +1,0 @@
-   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
-    Finished `test` profile [unoptimized] target(s) in 1.45s
-     Running tests/room_calendar_regressions.rs (target/debug/deps/room_calendar_regressions-7087947645122e32)
-
-running 1 test
-test new_calendar_name_is_saved_as_a_resumable_draft ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.14s

@@ -1,7 +1,0 @@
-    Checking centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
-    Checking centraid v1.0.0-alpha.0 (/workspace/centraid/crates/centraid)
-    Checking centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
-    Checking centraid-nativetools v1.0.0-alpha.0 (/workspace/centraid/crates/nativetools)
-    Checking centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
-    Checking centraid-assist-llama v1.0.0-alpha.0 (/workspace/centraid/crates/assist-llama)
-    Finished `dev` profile [unoptimized] target(s) in 3.59s

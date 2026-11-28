@@ -1,9 +1,0 @@
-{
-  "command": "source /tmp/centraid-env.sh && source /tmp/centraid-gradle-proxy.sh && flock /tmp/centraid-gradle.lock /workspace/.tools/gradle-9.7.1/bin/gradle -p mobile -Pcentraid.android=true :androidApp:testDebugUnitTest -Droborazzi.test.verify=true --no-daemon",
-  "source_review_sha": "bf85015926bce8ef9c21c94bf004abdcf3c856aa plus the current PR1215 remediation worktree",
-  "result": "PASS: 76 JUnit XML suites, 282 tests, 0 failures, 0 errors, 3 opt-in Rust review capture tests skipped because CENTRAID_REVIEW_CAPTURE was unset.",
-  "xml_directory": "reports/pr1215-review-2026-11-28/validation/android-final-remediation-junit/",
-  "log": "reports/pr1215-review-2026-11-28/validation/android-final-remediation-verify.txt",
-  "device_run": false,
-  "goldens": "Cropped tracked Roborazzi goldens verified; review-room full-screen capture tests remain opt-in."
-}

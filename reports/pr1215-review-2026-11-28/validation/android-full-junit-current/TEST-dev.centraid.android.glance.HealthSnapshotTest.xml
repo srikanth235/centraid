@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.glance.HealthSnapshotTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:05:04.555Z" hostname="4418e1e57012" time="0.07">
-  <properties/>
-  <testcase name="rejectsWrongVersionOrMalformedJson" classname="dev.centraid.android.glance.HealthSnapshotTest" time="0.042"/>
-  <testcase name="parsesRustOwnedHealthWidgetSnapshot" classname="dev.centraid.android.glance.HealthSnapshotTest" time="0.025"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

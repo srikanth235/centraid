@@ -1,4 +1,0 @@
-Command: `cargo xtask design --check`
-Result: PASS (exit 0) after `cargo xtask design` regenerated 444 files.
-A focused source check parsed the bottom band container in all ten Android app boards, confirmed each uses `glass-band` and none uses `surface-fill`, and confirmed PartBand names API 31+ blur, API 24–30 tint fallback, and an opaque high-contrast/secure plate.
-This validates authored/generated design artifacts only, not native rendering on a device.

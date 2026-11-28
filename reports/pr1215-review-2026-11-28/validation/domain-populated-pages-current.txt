@@ -1,8 +1,0 @@
-   Compiling centraid-domain v1.0.0-alpha.0 (/workspace/centraid/crates/domain)
-    Finished `test` profile [unoptimized] target(s) in 0.88s
-     Running tests/read_registry_populated_pages.rs (target/debug/deps/read_registry_populated_pages-6de3da3113d34909)
-
-running 1 test
-test populated_hot_reads_walk_complete_pages_across_every_domain_app ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.52s

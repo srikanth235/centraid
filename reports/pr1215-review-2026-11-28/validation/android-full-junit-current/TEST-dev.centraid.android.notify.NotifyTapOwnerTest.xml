@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.notify.NotifyTapOwnerTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:05:14.014Z" hostname="4418e1e57012" time="0.049">
-  <properties/>
-  <testcase name="oldOwnerQuickAddTapIsNotReplayedIntoTheNewFrontVault" classname="dev.centraid.android.notify.NotifyTapOwnerTest" time="0.026"/>
-  <testcase name="notificationOpenRequiresPresentMatchingOwnerButOrdinaryDeepLinksRemainUnbound" classname="dev.centraid.android.notify.NotifyTapOwnerTest" time="0.022"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

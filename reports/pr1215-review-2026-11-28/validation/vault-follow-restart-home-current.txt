@@ -1,9 +1,0 @@
-   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
-   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
-    Finished `test` profile [unoptimized] target(s) in 19.82s
-     Running tests/follow_restart_home.rs (target/debug/deps/follow_restart_home-c6cf06fb7e54dabf)
-
-running 1 test
-test a_retired_store_can_restart_at_a_new_home_without_reusing_old_sources ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s

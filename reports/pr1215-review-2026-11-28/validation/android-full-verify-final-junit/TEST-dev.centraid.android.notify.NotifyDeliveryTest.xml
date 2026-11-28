@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.notify.NotifyDeliveryTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:34:25.799Z" hostname="4418e1e57012" time="0.063">
-  <properties/>
-  <testcase name="anActuallyMissedTimedAlertPostsOnceAndANewerReplacementIsNeverRemoved" classname="dev.centraid.android.notify.NotifyDeliveryTest" time="0.038"/>
-  <testcase name="aPostedThenDismissedTimedAlertIsNotReplayedAfterRearm" classname="dev.centraid.android.notify.NotifyDeliveryTest" time="0.022"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

@@ -1,4 +1,0 @@
-Command: cargo test -p centraid-core --test notify -- --nocapture
-Result: PASS (20 passed, 0 failed)
-Includes past_floating_alerts_do_not_consume_the_future_pending_cap.
-The regression places two expired and three future floating alerts in a cap-3 vault and verifies all three future alerts are scheduled.

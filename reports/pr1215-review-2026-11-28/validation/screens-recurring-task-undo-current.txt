@@ -1,8 +1,0 @@
-    Finished `test` profile [unoptimized] target(s) in 0.23s
-     Running tests/room_reminders_recurring_undo.rs (target/debug/deps/room_reminders_recurring_undo-76ca17ed89f2a050)
-
-running 2 tests
-test recurring_task_undo_refuses_atomically_after_successor_edit ... ok
-test recurring_task_completion_undo_removes_only_the_untouched_successor ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s

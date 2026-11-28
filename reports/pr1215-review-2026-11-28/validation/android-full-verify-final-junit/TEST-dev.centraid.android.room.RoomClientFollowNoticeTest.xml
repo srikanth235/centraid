@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.room.RoomClientFollowNoticeTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:34:37.813Z" hostname="4418e1e57012" time="0.003">
-  <properties/>
-  <testcase name="aCoreStatusSentenceIsShownAndNoSentenceDoesNotInventOne" classname="dev.centraid.android.room.RoomClientFollowNoticeTest" time="0.002"/>
-  <testcase name="declinedStoreReadUsesTheCoreSentence" classname="dev.centraid.android.room.RoomClientFollowNoticeTest" time="0.0"/>
-  <testcase name="appearanceDeletionAndMalformedValuesReturnToTheValidSystemDefault" classname="dev.centraid.android.room.RoomClientFollowNoticeTest" time="0.001"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

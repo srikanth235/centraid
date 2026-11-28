@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.room.RoomClientGlobalEffectTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:05:25.046Z" hostname="4418e1e57012" time="0.01">
-  <properties/>
-  <testcase name="globalOwnerCancelRunsBesideBlockedStoreReadAndSuppressesLatePromptAnswer" classname="dev.centraid.android.room.RoomClientGlobalEffectTest" time="0.008"/>
-  <testcase name="globalOwnerCancelAndOwnedClipboardClearAreOneWayAndIdempotent" classname="dev.centraid.android.room.RoomClientGlobalEffectTest" time="0.002"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.session.HealthFollowReaderTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:05:27.850Z" hostname="4418e1e57012" time="0.027">
-  <properties/>
-  <testcase name="selectedTypesAndBackgroundPermissionAreRequestedPrecisely" classname="dev.centraid.android.session.HealthFollowReaderTest" time="0.019"/>
-  <testcase name="groupedDailyTotalsUseLocalCalendarDaysAcrossDstAndMultipleSources" classname="dev.centraid.android.session.HealthFollowReaderTest" time="0.008"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

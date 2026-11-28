@@ -1,9 +1,0 @@
-   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
-   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
-    Finished `test` profile [unoptimized] target(s) in 20.63s
-     Running tests/person_portable.rs (target/debug/deps/person_portable-e4718d1ddfdb3396)
-
-running 1 test
-test a_vcard_preview_reports_cards_beyond_the_bounded_import_window ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.33s

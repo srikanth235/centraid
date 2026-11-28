@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.kit.ScanDocumentCaptureTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:17:17.653Z" hostname="4418e1e57012" time="0.077">
-  <properties/>
-  <testcase name="cameraExifRotationIsAppliedToThePdfPage" classname="dev.centraid.android.kit.ScanDocumentCaptureTest" time="0.032"/>
-  <testcase name="largeCapturesAreDecodedWithinTheBitmapBudget" classname="dev.centraid.android.kit.ScanDocumentCaptureTest" time="0.02"/>
-  <testcase name="mirroredExifOrientationsAreAppliedInsteadOfDropped" classname="dev.centraid.android.kit.ScanDocumentCaptureTest" time="0.022"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

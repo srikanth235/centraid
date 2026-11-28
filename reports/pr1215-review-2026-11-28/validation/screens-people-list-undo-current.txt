@@ -1,8 +1,0 @@
-   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
-    Finished `test` profile [unoptimized] target(s) in 15.39s
-     Running tests/room_people.rs (target/debug/deps/room_people-e3acf2863505af91)
-
-running 1 test
-test list_members_can_be_added_removed_and_survive_list_deletion ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.23s

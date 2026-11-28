@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.room.PhotoGridLazyTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:34:33.988Z" hostname="4418e1e57012" time="0.957">
-  <properties/>
-  <testcase name="innerGridPositionSurvivesPushingAndReturningToItsRoomInstance" classname="dev.centraid.android.room.PhotoGridLazyTest" time="0.554"/>
-  <testcase name="distantPhotoRowsAreComposedOnlyAfterScrolling" classname="dev.centraid.android.room.PhotoGridLazyTest" time="0.353"/>
-  <testcase name="stateOwnersKeepCoveredPhotoRoomsAndPruneClosedOnes" classname="dev.centraid.android.room.PhotoGridLazyTest" time="0.047"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

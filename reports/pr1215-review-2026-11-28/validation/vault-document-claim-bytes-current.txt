@@ -1,8 +1,0 @@
-   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
-    Finished `test` profile [unoptimized] target(s) in 0.84s
-     Running tests/document_portable.rs (target/debug/deps/document_portable-35264be7a6294c64)
-
-running 1 test
-test a_claim_cannot_name_bytes_missing_from_the_attached_store ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.14s

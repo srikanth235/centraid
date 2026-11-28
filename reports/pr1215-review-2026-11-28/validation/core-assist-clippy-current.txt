@@ -1,2 +1,0 @@
-    Checking centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
-    Finished `dev` profile [unoptimized] target(s) in 1.57s

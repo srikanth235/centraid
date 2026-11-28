@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.kit.ScreenEffectsRoutingTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:45:50.670Z" hostname="4418e1e57012" time="0.013">
-  <properties/>
-  <testcase name="malformedOpenScreenWithoutRouteFailsClosed" classname="dev.centraid.android.kit.ScreenEffectsRoutingTest" time="0.008"/>
-  <testcase name="openScreenForwardsTheCompleteRustRouteToTheExistingHost" classname="dev.centraid.android.kit.ScreenEffectsRoutingTest" time="0.005"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

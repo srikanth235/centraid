@@ -1,8 +1,0 @@
-   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
-    Finished `test` profile [unoptimized] target(s) in 17.72s
-     Running tests/room_health_locker_chat.rs (target/debug/deps/room_health_locker_chat-6da1e31e2f8185d7)
-
-running 1 test
-test health_summary_phone_says_workouts_vitals_and_kinds_merge ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.33s

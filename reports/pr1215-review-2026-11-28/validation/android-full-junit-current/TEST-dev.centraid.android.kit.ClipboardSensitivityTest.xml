@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.kit.ClipboardSensitivityTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:05:09.300Z" hostname="4418e1e57012" time="1.254">
-  <properties/>
-  <testcase name="sensitiveMarkerIsPresentOnTheMinimumSupportedClipboardApi" classname="dev.centraid.android.kit.ClipboardSensitivityTest" time="1.18"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

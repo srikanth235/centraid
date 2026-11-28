@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="AssistRoundTripSpec[jvm]" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-28T16:01:28.929Z" hostname="4418e1e57012" time="1.159">
-  <properties/>
-  <testcase name="the model's state, a refusal for want of a model, and the turn's own events cross intact[jvm]" classname="dev.centraid.core.AssistRoundTripSpec" time="1.152"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

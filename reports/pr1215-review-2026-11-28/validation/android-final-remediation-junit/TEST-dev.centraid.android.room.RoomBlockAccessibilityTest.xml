@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="dev.centraid.android.room.RoomBlockAccessibilityTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:46:02.063Z" hostname="4418e1e57012" time="0.086">
-  <properties/>
-  <testcase name="factAndTrashActionsNameTheMemberItemAndAction" classname="dev.centraid.android.room.RoomBlockAccessibilityTest" time="0.083"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

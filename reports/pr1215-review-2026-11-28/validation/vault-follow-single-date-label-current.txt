@@ -1,9 +1,0 @@
-   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
-   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
-    Finished `test` profile [unoptimized] target(s) in 19.66s
-     Running tests/lane_follow_people.rs (target/debug/deps/lane_follow_people-afb24ca2f0aba30e)
-
-running 1 test
-test a_label_does_not_make_a_second_date_for_a_single_kind ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.15s

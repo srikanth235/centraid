@@ -1,3 +1,0 @@
-Command: source cross-check against `crates/screens/src/strings/{reminders,money,health,shared,docs}.rs`; `cargo xtask design --check`.
-Result: PASS for the cited mismatches: Reminders quick-add preview/confirm, Money CSV date-order labels and import action, Health export prompt, Organize labels, Money match headings, and Android Scan CTA now use existing catalogue copy or omit unowned prose. Generated design check passed (exit 0).
-Limit: no repository-wide board-string/catalogue equivalence gate is claimed; this is a focused correction of Appendix 16-design #3’s enumerated phrases.

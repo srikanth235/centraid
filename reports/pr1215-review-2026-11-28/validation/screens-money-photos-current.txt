@@ -1,7 +1,0 @@
-Command: cargo test -p centraid-screens --test room_money --test room_photo_selection
-Environment: /tmp/centraid-env.sh; CARGO_PROFILE_DEV_DEBUG=0; CARGO_PROFILE_TEST_DEBUG=0; CARGO_BUILD_JOBS=4; flock /tmp/centraid-cargo.lock
-Result: PASS
-room_money: 23 passed, 0 failed
-room_photo_selection: 10 passed, 0 failed
-
-Coverage includes filtered activity SQL pagination, later-page accounts/categories, CSV picker/import/reimport/date-order, atomic transaction title edit and stale-save refusal, multi-currency/uncategorized aggregates, draft persistence, Photos filtered-empty/purge-kind prompts, no-op and prior Undo status, selection Undo, album membership Undo, and organizer paging.

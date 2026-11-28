@@ -1,8 +1,0 @@
-   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
-    Finished `test` profile [unoptimized] target(s) in 1.26s
-     Running tests/room_locker_security.rs (target/debug/deps/room_locker_security-af819ac2d033e631)
-
-running 1 test
-test owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_background ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.33s
