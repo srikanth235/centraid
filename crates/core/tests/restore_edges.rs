@@ -1025,16 +1025,11 @@ fn a_restored_phones_walk_is_told_which_derivatives_the_vault_already_holds() {
     let old = phone(old_dir.path());
     pair(&old, &gateway);
     let photo = bytes_of("a library photograph, with its two derivatives", 120_000);
-    let original = stage(
-        &old,
-        library("image/heic", "lib-derived", &photo, false),
-        &photo,
-    );
+    let original = followed_library_photo(&old, "lib-derived", "image/heic", &photo);
     assert!(
         original.derivatives_held.is_empty(),
         "nothing is held for a photograph the vault has never seen: {original:?}"
     );
-    add_asset(&old, &original, "photo");
     let thumb = bytes_of("its thumbnail", 4_000);
     let thumb_handle = stage(&old, thumb_of(&original, &thumb), &thumb);
     let preview = bytes_of("its preview", 9_000);

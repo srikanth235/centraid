@@ -56,7 +56,7 @@ pub fn registry() -> Registry {
 fn chat_band(sel: &mut Sel) -> wire::RoomBand {
     let tabs = vec![
         frame::tab(sel, "tab/home", &home_words::band_home(EN), "Home", false),
-        frame::tab(sel, "tab/chat", &words::title(EN), "Chat", true),
+        frame::tab(sel, "tab/chat", &words::title(EN), "MessageCircle", true),
         frame::tab(
             sel,
             "tab/backup",
@@ -111,14 +111,14 @@ impl RoomScreen for ChatRootRoom {
         }
         if threads.is_empty() {
             blocks_out.push(blocks::empty(
-                glyph("Chat", ""),
+                glyph("MessageCircle", ""),
                 &words::empty_title(EN),
                 &words::empty_body(EN),
                 None,
             ));
         } else {
             blocks_out.push(blocks::empty(
-                glyph("Chat", ""),
+                glyph("MessageCircle", ""),
                 &words::assistant_unavailable(EN),
                 &words::empty_body(EN),
                 None,
@@ -213,7 +213,7 @@ impl RoomScreen for ThreadsListRoom {
             let mut content = search_view::rows(&mut b.sel, b.ui, false);
             if content.is_empty() {
                 content.push(blocks::empty(
-                    glyph("Chat", ""),
+                    glyph("MessageCircle", ""),
                     &words::threads_empty_title(EN),
                     &fill(&words::threads_empty_body(EN), &[("term", &query)]),
                     None,
@@ -249,7 +249,7 @@ impl RoomScreen for ThreadsListRoom {
 
         let blocks_out = if filtered.is_empty() {
             vec![blocks::empty(
-                glyph("Chat", ""),
+                glyph("MessageCircle", ""),
                 &words::threads_empty_title(EN),
                 &words::threads_empty_body(EN),
                 None,
@@ -489,7 +489,7 @@ impl RoomScreen for ThreadDetailRoom {
 
         let mut blocks_out = Vec::new();
         blocks_out.push(blocks::empty(
-            glyph("Chat", ""),
+            glyph("MessageCircle", ""),
             &words::assistant_unavailable(EN),
             &words::empty_body(EN),
             None,

@@ -266,7 +266,7 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             sel,
             "tab/vitals",
             &words::tab_vitals(EN),
-            "Pulse",
+            "Activity",
             active_tab == VITALS,
         ),
     ];
@@ -700,7 +700,7 @@ impl RoomScreen for SummaryRoom {
                 &mut b.sel,
                 "key/edit",
                 wire::RoomKeyRole::Add,
-                "Edit",
+                "Pencil",
                 &words::summary_edit_action(EN),
                 Handler::Open(format!("health/day/{day}/edit")),
             );
@@ -997,7 +997,7 @@ impl RoomScreen for WorkoutsRoom {
                     &mut b.sel,
                     "key/add",
                     wire::RoomKeyRole::Add,
-                    "Add",
+                    "Plus",
                     &words::workout_add(EN),
                     Handler::Open(NEW_WORKOUT.to_owned()),
                 )
@@ -1040,7 +1040,7 @@ impl RoomScreen for WorkoutsRoom {
                     &mut b.sel,
                     "empty/log",
                     &words::workout_add(EN),
-                    "Add",
+                    "Plus",
                     Handler::Open(NEW_WORKOUT.to_owned()),
                 )),
             )]
@@ -1170,7 +1170,7 @@ impl RoomScreen for WorkoutsRoom {
                 &mut b.sel,
                 "key/add",
                 wire::RoomKeyRole::Add,
-                "Add",
+                "Plus",
                 &words::workout_add(EN),
                 Handler::Open(NEW_WORKOUT.to_owned()),
             )
@@ -2133,14 +2133,14 @@ impl RoomScreen for VitalsRoom {
 
         if page.rows.is_empty() {
             blocks_out.push(blocks::empty(
-                glyph("Pulse", "app.health"),
+                glyph("Activity", "app.health"),
                 &words::vitals_empty_title(EN),
                 &words::vitals_empty_body(EN),
                 Some(blocks::action(
                     &mut b.sel,
                     "empty/reading",
                     &words::reading_add(EN),
-                    "Add",
+                    "Plus",
                     Handler::Open(NEW_READING.to_owned()),
                 )),
             ));
@@ -2183,7 +2183,7 @@ impl RoomScreen for VitalsRoom {
                 &mut b.sel,
                 "key/add",
                 wire::RoomKeyRole::Add,
-                "Add",
+                "Plus",
                 &words::reading_add(EN),
                 Handler::Open(NEW_READING.to_owned()),
             )

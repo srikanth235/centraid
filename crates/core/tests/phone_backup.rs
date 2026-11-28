@@ -64,12 +64,7 @@ fn a_pass_backs_up_a_vault_to_two_gateways_and_they_hold_only_ciphertext() {
     let thumb = bytes_of("its thumbnail", 6_000);
     stage(&phone, thumb_of(&photo_handle, &thumb), &thumb);
     let still = bytes_of("a photograph the library holds", 150_001);
-    let still_handle = stage(
-        &phone,
-        library("image/heic", "lib-still", &still, false),
-        &still,
-    );
-    add_asset(&phone, &still_handle, "photo");
+    followed_library_photo(&phone, "lib-still", "image/heic", &still);
 
     // THE FIRST PASS: the records and the app's own bytes. The library item was only hashed at
     // import (nothing is sealed there), so the pass asks the shell for it.
@@ -321,16 +316,7 @@ fn the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered
 
 /// A library item (its bytes only the OS library holds), staged as the shell would at import.
 fn import_library_item(phone: &centraid_core::Handle, os_ref: &str, media: &str, bytes: &[u8]) {
-    let staged = stage(phone, library(media, os_ref, bytes, false), bytes);
-    add_asset(
-        phone,
-        &staged,
-        if media.starts_with("video/") {
-            "video"
-        } else {
-            "photo"
-        },
-    );
+    followed_library_photo(phone, os_ref, media, bytes);
 }
 
 #[test]

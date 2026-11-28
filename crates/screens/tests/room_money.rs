@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
-use centraid_domain::apps::money as money_reads;
+use centraid_domain::apps::{money as money_reads, notes as notes_reads};
 use centraid_domain::read::{Args, Reader};
 use centraid_screens::room::snapshot;
 use centraid_vault::clock::{FixedClock, SeededIds};
@@ -245,6 +245,19 @@ fn txn_row(handle: &Handle, id: &str) -> money_reads::TxnDetail {
         .into_iter()
         .next()
         .expect("transaction exists")
+}
+
+fn transaction_has_tag(handle: &Handle, id: &str, tag_id: &str) -> bool {
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    Reader::open(path)
+        .expect("reader")
+        .run(&notes_reads::NOTE_TAGS, &Args::new().text("id", id))
+        .expect("tag memberships read")
+        .rows
+        .iter()
+        .any(|tag| tag.id == tag_id)
 }
 
 fn budget_rows(handle: &Handle) -> Vec<money_reads::BudgetRow> {
@@ -545,6 +558,156 @@ fn home_tile_opens_money_activity_and_list_flows_work() {
     assert!(
         grocery_after_undo.contains("Groceries"),
         "{grocery_after_undo}"
+    );
+}
+
+#[test]
+fn selecting_transactions_organizes_tags_and_undo_preserves_existing_membership() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    cmd(
+        &handle,
+        "tag.add",
+        json!({ "id": TXN_SALARY_ID, "label": "Reviewed" }),
+        "seed-reviewed-tag",
+    );
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    let tag_id = Reader::open(path)
+        .expect("reader")
+        .run(&notes_reads::TAGS_PAGE, &Args::new())
+        .expect("tag read")
+        .rows
+        .into_iter()
+        .find(|tag| tag.title == "Reviewed")
+        .expect("Reviewed tag exists")
+        .id;
+    assert!(transaction_has_tag(&handle, TXN_SALARY_ID, &tag_id));
+    assert!(!transaction_has_tag(&handle, TXN_GROCERY_ID, &tag_id));
+
+    let activity = open(&handle, "money", "home", true);
+    send(
+        &handle,
+        activity.instance,
+        tap(&format!("row/{TXN_SALARY_ID}/menu/select")),
+    );
+    send(
+        &handle,
+        activity.instance,
+        tap(&format!("row/{TXN_SALARY_ID}")),
+    );
+    let selected = send(
+        &handle,
+        activity.instance,
+        tap(&format!("row/{TXN_GROCERY_ID}")),
+    )
+    .remove(0);
+    assert!(snapshot::render(selected.room.as_ref().unwrap()).contains("2 selected"));
+
+    let organizer = send(&handle, activity.instance, tap("selection/organize"))
+        .into_iter()
+        .find(|shown| {
+            shown
+                .room
+                .as_ref()
+                .is_some_and(|room| room.key.starts_with("organize/"))
+        })
+        .expect("Money opens the shared Organize page");
+    let organizer_room = organizer.room.as_ref().expect("organize room");
+    let rendered = snapshot::render(organizer_room);
+    assert!(rendered.contains("Reviewed"), "{rendered}");
+
+    let added = send(
+        &handle,
+        organizer.instance,
+        tap(&format!("organize/tag/{tag_id}")),
+    )
+    .into_iter()
+    .find(|shown| {
+        shown
+            .room
+            .as_ref()
+            .is_some_and(|room| room.status_line.is_some())
+    })
+    .expect("tag action returns its real status");
+    let status = added
+        .room
+        .as_ref()
+        .unwrap()
+        .status_line
+        .as_ref()
+        .expect("one batch status");
+    assert_eq!(status.action_label, "Undo");
+    assert!(transaction_has_tag(&handle, TXN_SALARY_ID, &tag_id));
+    assert!(transaction_has_tag(&handle, TXN_GROCERY_ID, &tag_id));
+
+    let undone = send(&handle, added.instance, tap(&status.action_selector_id));
+    assert_eq!(undone.len(), 1);
+    assert!(
+        transaction_has_tag(&handle, TXN_SALARY_ID, &tag_id),
+        "one Undo preserves the selected transaction's preexisting tag"
+    );
+    assert!(
+        !transaction_has_tag(&handle, TXN_GROCERY_ID, &tag_id),
+        "one Undo removes the newly added tag membership"
+    );
+}
+
+#[test]
+fn home_notes_tile_counts_past_one_recent_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    for index in 0..55 {
+        cmd(
+            &handle,
+            "note.create",
+            json!({
+                "title": format!("Home count note {index:02}"),
+                "body": "member note"
+            }),
+            &format!("seed-home-note-{index}"),
+        );
+    }
+
+    let home = open(&handle, "home", "home", true);
+    let rendered = snapshot::render(home.room.as_ref().unwrap());
+    assert!(
+        rendered.contains("55 notes"),
+        "Home count comes from the live aggregate, not its 50-row recent page:\n{rendered}"
+    );
+}
+
+#[test]
+fn spending_refuses_a_currency_total_that_overflows_across_categories() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    for (category_id, title, key) in [
+        (CAT_GROCERIES_ID, "Large grocery expense", "large-groceries"),
+        (CAT_DINING_ID, "Large dining expense", "large-dining"),
+    ] {
+        cmd(
+            &handle,
+            "txn.add",
+            json!({
+                "account_id": CHECKING_ID,
+                "posted_on": "2026-11-20",
+                "amount_minor": -6_000_000_000_000_000_000_i64,
+                "title": title,
+                "category_id": category_id
+            }),
+            key,
+        );
+    }
+
+    let spending = open(&handle, "money/spending", "home", true);
+    let room = spending.room.as_ref().unwrap();
+    assert!(
+        matches!(room.state, Some(wire::room::State::Failed(_))),
+        "overflow produces a failed/retry state instead of a saturated total: {}",
+        snapshot::render(room)
     );
 }
 

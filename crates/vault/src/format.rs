@@ -32,7 +32,7 @@ pub const EARLIER_APPLICATION_ID: i64 = 0x4345_4e31;
 
 /// The digest of the schema this build founds: see [`schema_digest`]. Updated with every change
 /// to the baseline, and held to the founded file by a test.
-pub const SCHEMA_DIGEST: &str = "793ddf44dbbd68cfe02d95ea1e86fb959dd79d683806f16dc49f3a6bb7ed9355";
+pub const SCHEMA_DIGEST: &str = "0be77cbb0704bc33d7a13d1f631029da0d367bbbec8850c31283704a38be2f44";
 
 /// BLAKE3, in hex, over the file's `sqlite_schema` rows: type, name, table name and statement,
 /// ordered by name.

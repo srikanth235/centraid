@@ -6,6 +6,7 @@
 mod common;
 
 use centraid_vault::commands::follow::differences;
+use centraid_vault::history::Actor;
 use common::world::World;
 use serde_json::{Value as Json, json};
 
@@ -149,6 +150,51 @@ fn a_pass_makes_people_and_updates_only_what_the_member_left_alone() {
     );
     assert_eq!(out["unchanged"], 1);
     assert_eq!(w.stamp(&id), stamped);
+}
+
+#[test]
+fn an_assistant_edit_is_kept_as_the_members_value_on_the_next_follow_pass() {
+    let w = World::new("assistant-person-edit");
+    pass(
+        &w,
+        true,
+        &[("c1", json!({ "title": "Ada Lovelace", "role": "Engineer" }))],
+    );
+    let id = followed(&w, "c1").expect("the contact is linked");
+    w.commit(|tx| {
+        tx.set_actor(Actor::Assistant);
+        tx.connection().execute(
+            "UPDATE person SET role = 'Mathematician' WHERE id = ?1",
+            [&id],
+        )?;
+        Ok(())
+    });
+    assert_eq!(
+        w.one::<String>(
+            "SELECT actor FROM revision WHERE entity_id = ?1 ORDER BY seq DESC LIMIT 1",
+            &[&id]
+        ),
+        "assistant"
+    );
+
+    let out = pass(
+        &w,
+        true,
+        &[(
+            "c1",
+            json!({ "title": "Ada Lovelace", "role": "Professor" }),
+        )],
+    );
+    assert_eq!(out["updated"], 0, "the assistant's edit is member-held");
+    assert_eq!(field(&w, &id, "role").as_deref(), Some("Mathematician"));
+    let says = w
+        .vault()
+        .read(|c| differences(c, &id))
+        .expect("a difference");
+    assert_eq!(says.len(), 1);
+    assert_eq!(says[0].field, "role");
+    assert_eq!(says[0].stated, json!("Professor"));
+    assert_eq!(says[0].held, json!("Mathematician"));
 }
 
 #[test]

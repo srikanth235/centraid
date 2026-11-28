@@ -1635,6 +1635,52 @@ fn reminders_common_date_words_do_not_block_save_or_clear_explicit_due() {
         "ordinary natural-language words do not block quick-add"
     );
 
+    for (title, query) in [
+        ("Choose Monday or Tuesday", "Choose Monday or Tuesday"),
+        ("Plan next May", "Plan next May"),
+    ] {
+        let ambiguous = rooms
+            .open(&door, "reminders/new", "home", true)
+            .expect("ambiguous quick-add form opens");
+        let changed = rooms
+            .event(
+                &door,
+                ambiguous.instance,
+                &text_change("field/title", 1, title),
+            )
+            .expect("ambiguous title input")
+            .expect("ambiguous title rebuilds the form");
+        assert!(
+            snapshot::render(&changed.room).contains("date wording is unclear"),
+            "ambiguous alternatives need an explicit due date before save: {}",
+            snapshot::render(&changed.room)
+        );
+        let refused = rooms
+            .event(&door, ambiguous.instance, &tap("form/save"))
+            .expect("ambiguous save event")
+            .expect("save remains in the editor");
+        assert!(
+            refused
+                .room
+                .status_line
+                .as_ref()
+                .is_some_and(|status| status.refused),
+            "ambiguous title cannot silently commit: {}",
+            snapshot::render(&refused.room)
+        );
+        let persisted = Reader::open(door.vault.path())
+            .expect("typed reader opens")
+            .run(
+                &centraid_domain::apps::entity::TITLE_MATCHES_BY_KIND_PAGE,
+                &Args::new().text("kind", "task").text("query", query),
+            )
+            .expect("typed task lookup after refused save");
+        assert!(
+            persisted.rows.is_empty(),
+            "refused ambiguity leaves no task in Vault: {persisted:?}"
+        );
+    }
+
     let invalid = rooms
         .open(&door, "reminders/new", "home", true)
         .expect("invalid-date task form opens");

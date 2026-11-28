@@ -1043,7 +1043,43 @@ fn starred_locker_items_keep_the_lock_action_available() {
     assert_eq!(unlocked.room.as_ref().expect("unlocked").key, "locker");
     let starred = open(&handle, "locker/starred", false);
     assert!(snapshot::render(starred.room.as_ref().expect("starred")).contains("Lock"));
-    let locked = tap(&handle, starred.instance, "more/lock");
+    let search_open = tap(&handle, starred.instance, "band/search");
+    let search_room = search_open
+        .shown
+        .iter()
+        .find(|shown| {
+            shown
+                .room
+                .as_ref()
+                .is_some_and(|room| room.key == "locker/starred")
+        })
+        .expect("Starred keeps the shared search field");
+    let search = search_room
+        .room
+        .as_ref()
+        .unwrap()
+        .search
+        .as_ref()
+        .expect("search slot");
+    let searched = change_text(&handle, search_room.instance, &search.selector_id, "Bank");
+    let searched_room = searched
+        .shown
+        .iter()
+        .find(|shown| {
+            shown
+                .room
+                .as_ref()
+                .is_some_and(|room| room.key == "locker/starred")
+        })
+        .expect("Starred search returns to the same room");
+    let searched_text = snapshot::render(searched_room.room.as_ref().unwrap());
+    assert!(searched_text.contains("Bank login"), "{searched_text}");
+    assert!(
+        searched_text.contains("Lock"),
+        "search retains the lock action: {searched_text}"
+    );
+
+    let locked = tap(&handle, searched_room.instance, "more/lock");
     assert!(
         locked.shown.iter().any(|shown| {
             shown.room.as_ref().is_some_and(|room| {

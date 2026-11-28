@@ -184,16 +184,34 @@ impl RoomScreen for ReaderParent {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let _ = b.reader();
-        let row = blocks::row(
-            &mut b.sel,
-            "open-child",
-            "Open child",
-            Handler::Open("note/n3".to_owned()),
+        let answer = b
+            .run(&notes::LIST, &Args::new())
+            .expect("the parent notes read succeeds");
+        let mut rows = answer
+            .rows
+            .into_iter()
+            .map(|note| {
+                blocks::row(
+                    &mut b.sel,
+                    &format!("row/{}", note.id),
+                    &note.title,
+                    Handler::Open("note/n3".to_owned()),
+                )
+                .into_block()
+            })
+            .collect::<Vec<_>>();
+        rows.push(
+            blocks::row(
+                &mut b.sel,
+                "open-child",
+                "Open child",
+                Handler::Open("note/n3".to_owned()),
+            )
+            .into_block(),
         );
         room(wire::RoomKind::AppPlace, "reader-parent")
             .title("Reader parent")
-            .ready(vec![row.into_block()])
+            .ready(rows)
             .build()
     }
 }
@@ -958,9 +976,25 @@ fn a_commit_reloads_only_the_rooms_whose_reads_it_reaches() {
 
 #[test]
 fn a_covered_room_is_not_reloaded_but_is_built_again_when_uncovered() {
-    let database = tempfile::NamedTempFile::new().expect("reader database");
+    let database = tempfile::tempdir().expect("reader database directory");
+    let vault_path = database.path().join("vault.db");
+    let vault = centraid_vault::Vault::create(&vault_path).expect("test vault is founded");
+    vault.found("Household", "Ada").expect("vault owner");
+    let commands = centraid_vault::commands::Registry::with_system_commands().expect("commands");
+    let owner = centraid_vault::Principal::owner("covered-room-test");
+    vault
+        .execute(
+            &commands,
+            &owner,
+            &centraid_vault::commands::Command::new(
+                "note.create",
+                json!({"title":"First note", "body":"Seed"}),
+            ),
+        )
+        .expect("first note is written");
+    drop(vault);
     let door = Recorder::default();
-    *door.reader_path.lock().unwrap() = Some(database.path().to_owned());
+    *door.reader_path.lock().unwrap() = Some(vault_path.clone());
     let registry = Registry::new()
         .exact("reader-parent", || Box::new(ReaderParent))
         .with(Box::new(|key| {
@@ -975,6 +1009,18 @@ fn a_covered_room_is_not_reloaded_but_is_built_again_when_uncovered() {
         .event(&door, first.instance, &tap("open-child"))
         .unwrap()
         .unwrap();
+    let vault = centraid_vault::Vault::open(&vault_path).expect("test vault reopens");
+    vault
+        .execute(
+            &commands,
+            &owner,
+            &centraid_vault::commands::Command::new(
+                "note.create",
+                json!({"title":"Added while covered", "body":"Fresh"}),
+            ),
+        )
+        .expect("second note is written while the parent is covered");
+    drop(vault);
     assert!(
         rooms.changed(&door, ["entity"]).is_empty(),
         "the child reads nothing"
@@ -992,6 +1038,11 @@ fn a_covered_room_is_not_reloaded_but_is_built_again_when_uncovered() {
     assert!(
         door.read_calls.load(Ordering::Relaxed) > reads_after_first_build,
         "uncovering rebuilds the parent and runs its declared read"
+    );
+    let rendered = snapshot::render(&back.room);
+    assert!(
+        rendered.contains("First note") && rendered.contains("Added while covered"),
+        "the uncovered parent reflects rows added while covered: {rendered}"
     );
 }
 

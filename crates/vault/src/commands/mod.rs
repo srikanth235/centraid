@@ -156,9 +156,15 @@ pub struct CommandCtx<'tx, 'conn> {
     ids: &'tx dyn Ids,
     /// The vault's local content store, when it has one. See [`CommandCtx::blobs`].
     blobs: Option<&'tx (dyn crate::bytes::BlobStore + Send + Sync)>,
+    teaching_starter: bool,
 }
 
 impl<'conn> CommandCtx<'_, 'conn> {
+    /// Whether this note was created by Core's trusted founding path.
+    pub(crate) const fn is_teaching_starter(&self) -> bool {
+        self.teaching_starter
+    }
+
     /// The cause and quietness this commit's history will settle under.
     pub(crate) fn settling_as(&self) -> crate::history::Settling {
         self.tx.settling_as()
@@ -313,6 +319,7 @@ impl<'conn> CommandCtx<'_, 'conn> {
             now: self.now.clone(),
             ids: self.ids,
             blobs: self.blobs,
+            teaching_starter: self.teaching_starter,
         }
     }
 
@@ -575,6 +582,45 @@ pub struct Command {
     /// from the command's name or input, and it is written to the revisions the commit keeps
     /// ([`crate::history::Actor`]).
     pub actor: crate::history::Actor,
+    /// Trusted Core-only founding metadata. Never read from command JSON.
+    teaching_starter: bool,
+}
+
+/// Commands whose caller supplies the identity of a newly-created entity. Validate these before
+/// their handler can reach `insert_entity_as`, so malformed identities are ordinary refusals.
+const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
+    "account.add",
+    "category.add",
+    "container.create",
+    "document.add",
+    "document.create_text",
+    "event.propose",
+    "note.create",
+    "person.add",
+    "photo.add",
+    "place.add",
+    "reading.add",
+    "rule.add",
+    "task.add",
+    "touch.log",
+    "txn.add",
+    "workout.log",
+];
+
+fn caller_minted_id_refusal(command: &str, input: &serde_json::Value) -> Option<String> {
+    let field = if command == "locker.add_item" {
+        Some("item_id")
+    } else if (command == "person.save"
+        && input.get("create") == Some(&serde_json::Value::Bool(true)))
+        || CALLER_MINTED_ID_COMMANDS.contains(&command)
+    {
+        Some("id")
+    } else {
+        None
+    }?;
+    let id = input.get(field)?.as_str()?;
+    (!crate::model::is_minted_id(id))
+        .then(|| format!("`{field}` must be a lowercase UUIDv7 minted by this phone."))
 }
 
 impl Command {
@@ -585,6 +631,20 @@ impl Command {
             input,
             quiet: false,
             actor: crate::history::Actor::Member,
+            teaching_starter: false,
+        }
+    }
+
+    /// Core's founding path: create one note marked as a teaching starter.
+    /// The marker is out-of-band metadata and cannot be supplied in command input.
+    #[must_use]
+    pub fn teaching_starter_note(input: serde_json::Value) -> Self {
+        Self {
+            name: "note.create".to_owned(),
+            input,
+            quiet: false,
+            actor: crate::history::Actor::Member,
+            teaching_starter: true,
         }
     }
 
@@ -739,6 +799,9 @@ impl Vault {
             if let Decision::Deny { failing, .. } = &decision {
                 return refused(failing.clone(), "authority");
             }
+            if let Some(sentence) = caller_minted_id_refusal(&command.name, &command.input) {
+                return refused(sentence, "caller_minted_id");
+            }
             if !invalid.is_empty() {
                 return refused(invalid.join("; "), "schema");
             }
@@ -751,6 +814,7 @@ impl Vault {
                 now: at.clone(),
                 ids: self.ids(),
                 blobs: self.blobs(),
+                teaching_starter: command.teaching_starter,
             };
 
             // Gate 4. The first failure refuses, with the author's sentence

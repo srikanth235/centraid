@@ -1,10 +1,10 @@
 //! THE STARTER ROWS: what a member's first vault holds the moment it is
 //! founded with `FOUND_CONTENT_STARTERS`.
 //!
-//! Onboarding's goal is time to the member's OWN data, so
-//! these are ORDINARY ROWS OF THE MEMBER'S, with no mark and nothing to clean
-//! up: a vault they just made is not a blank wall, and every row here is one
-//! they edit, complete or delete like any other. There is no sample data: the
+//! Onboarding's goal is time to the member's OWN data, so these ordinary notes
+//! teach useful gestures without creating member-owned content at founding. A private
+//! provenance marker distinguishes them until a real edit; the member has no marker control or
+//! cleanup surface. There is no sample data: the
 //! Tahoe scenario ([`crate::example`]) seeds dev fixtures and tests only, and no
 //! found writes it.
 //!
@@ -17,13 +17,16 @@
 //! zero until the member adds or imports something of their own.
 //!
 //! **THE ROWS ARE DATA**, declared once in [`NOTES`], so a test reads the same
-//! consts [`write`] writes and changing the content never has to change the test.
+//! consts [`write`] writes and changing the content never has to change the test. The trusted
+//! constructor records private teaching-starter provenance on each new note; it is not a JSON
+//! field or a member-editable flag. A real saved edit makes that note member content and ends
+//! Day One; an unchanged/no-op save does not.
 //!
 //! **BEST-EFFORT BY DESIGN.** A refused starter is a warning, never a failure:
 //! an empty vault is still a vault, and refusing the found over a teaching row
 //! would cost the member the vault they asked for.
 
-use centraid_vault::commands::Registry;
+use centraid_vault::commands::{Command, Registry};
 use centraid_vault::{Principal, Vault};
 use serde_json::json;
 
@@ -55,10 +58,11 @@ pub fn write(vault: &Vault, registry: &Registry, principal: &Principal) -> Repor
         report: Report::default(),
     };
     for (title, body) in NOTES {
-        seeder.run(
-            "note.create",
-            json!({ "title": title, "body": body, "format": "plain" }),
-        );
+        seeder.run_command(&Command::teaching_starter_note(json!({
+            "title": title,
+            "body": body,
+            "format": "plain"
+        })));
     }
     seeder.report
 }

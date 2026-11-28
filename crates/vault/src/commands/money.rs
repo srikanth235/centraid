@@ -79,9 +79,18 @@ fn integer(ctx: &CommandCtx<'_, '_>, key: &str) -> Option<i64> {
     ctx.input.get(key).and_then(Json::as_i64)
 }
 
-/// A name with its runs of whitespace collapsed.
-pub(crate) fn squash(text: &str) -> String {
+/// Canonicalize a bank-stated description by collapsing each run of whitespace to one space.
+///
+/// Screens use this same operation for parked Money descriptions so previewed text and stored
+/// statement rows have identical normalization.
+#[must_use]
+pub fn canonicalize_description(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Canonicalize names that use the same whitespace rule as statement descriptions.
+pub(crate) fn squash(text: &str) -> String {
+    canonicalize_description(text)
 }
 
 /// A sentence when a category, live and not archived, is not there to file a line under.
@@ -1119,7 +1128,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "on_budget": { "type": "boolean" },
                 "external_ref": { "type": "string", "minLength": 1, "maxLength": 64 },
                 "opening_minor": { "type": "integer" },
-                "opening_on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+                "opening_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
               }
             }"#,
             Idempotency::Once,
@@ -1157,7 +1166,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
                 "opening_minor": { "type": "integer" },
-                "opening_on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+                "opening_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
               }
             }"#,
             Idempotency::Idempotent,

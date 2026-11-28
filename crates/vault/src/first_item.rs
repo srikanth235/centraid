@@ -12,17 +12,23 @@ use crate::model::Kind;
 
 /// A kind's earliest row.
 const EARLIEST: &str = "SELECT MIN(created_at) FROM entity WHERE kind = ?1";
-/// A kind's earliest row whose title is not one of the starter titles (`?2`, a JSON array).
+/// A legacy task's earliest row whose title is not one of the retired starter titles (`?2`).
 const EARLIEST_UNMARKED: &str = "SELECT MIN(created_at) FROM entity WHERE kind = ?1 \
      AND title NOT IN (SELECT value FROM json_each(?2))";
+/// The earliest live note that is not a trusted Core teaching starter.
+const EARLIEST_MEMBER_NOTE: &str = "SELECT MIN(COALESCE(\
+       (SELECT MAX(r.at) FROM revision r WHERE r.entity_id = e.id \
+          AND json_extract(r.state, '$.note.teaching_starter') = 1), e.created_at)) \
+     FROM entity e JOIN note n ON n.id = e.id \
+     WHERE e.kind = 'note' AND n.teaching_starter = 0";
 /// The earliest row of a kind (`?1`) that is not the vault's first of that kind: the founding person,
 /// and the default Calendar the vault is founded with.
 const EARLIEST_AFTER_FIRST: &str = "SELECT MIN(created_at) FROM entity WHERE kind = ?1 AND id NOT IN \
      (SELECT id FROM entity WHERE kind = ?1 ORDER BY created_at, n LIMIT 1)";
 
 /// The earliest `created_at` (an ISO string) of anything the member made or imported, or `None`
-/// for a vault that holds nothing of theirs. `starter_titles` are the starter notes' and the retired
-/// starter tasks' titles, which do not count.
+/// for a vault that holds nothing of theirs. Starter note titles are ignored; the notes' trusted
+/// `teaching_starter` marker identifies them. `starter_titles` remains for retired starter tasks.
 ///
 /// A READ THAT FAILS IS LOGGED AND READ AS NONE: this answers a status line and a prompt that waits
 /// for a first item, and failing the whole status page over it would cost more than a prompt that
@@ -46,8 +52,9 @@ fn earliest(connection: &Connection, starters: &str) -> crate::Result<Option<Str
             Kind::Person | Kind::Calendar => {
                 connection.query_row(EARLIEST_AFTER_FIRST, [kind.as_str()], |row| row.get(0))?
             }
-            // A starter's title is a starter's, whatever its kind: the notes, and the tasks older vaults hold.
-            Kind::Note | Kind::Task => {
+            Kind::Note => connection.query_row(EARLIEST_MEMBER_NOTE, [], |row| row.get(0))?,
+            // Older vaults may hold the retired starter tasks, which are identified by title.
+            Kind::Task => {
                 connection.query_row(EARLIEST_UNMARKED, (kind.as_str(), starters), |row| {
                     row.get(0)
                 })?

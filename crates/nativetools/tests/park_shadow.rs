@@ -467,3 +467,237 @@ fn parked_account_creation_matches_the_registered_vault_projection() {
     assert_eq!(account.opening_minor, 0);
     assert!(account.on_budget);
 }
+
+#[test]
+fn parked_event_creation_matches_the_registered_calendar_projection() {
+    let dir = tempfile::tempdir().expect("temporary vault directory");
+    let path = dir.path().join("vault.db");
+    let setup = Handle::create(
+        &path,
+        SetClock::at(1_795_687_200_000),
+        "park-shadow-calendar-fixture",
+        "Sam Park",
+    )
+    .expect("scratch vault founds");
+    drop(setup);
+    let mut session = open_session(
+        &path,
+        "2026-11-28T10:30:02".parse().expect("clock parses"),
+        "Sam Park",
+        Flags {
+            writes: Writes::Shadow,
+            ..Flags::default()
+        },
+    )
+    .expect("shadow session opens");
+
+    let result = session.call(
+        "create",
+        &json!({
+            "kind":"event",
+            "args":{
+                "name":"Walk with Ari",
+                "date":"2026-11-29T14:00",
+                "duration":45,
+                "description":"Meet by the garden"
+            }
+        }),
+    );
+    assert!(
+        result["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("created:")),
+        "event create must return a successful create outcome: {result}"
+    );
+    let created_id = result["effect"]["diff"]["rows"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter().find_map(|row| {
+                (row["kind"] == "event" && row["change"] == "created")
+                    .then(|| row["id"].as_str())
+                    .flatten()
+            })
+        })
+        .expect("successful create response names the created event");
+    let drift = session.take_drift();
+    assert!(drift.is_empty(), "event creation diverged: {drift:#?}");
+
+    let event = Reader::open(&path)
+        .expect("typed reader opens")
+        .run(
+            &centraid_domain::apps::calendar::BY_ID,
+            &Args::new().text("id", created_id),
+        )
+        .expect("registered event detail read succeeds")
+        .rows
+        .into_iter()
+        .next()
+        .expect("created event detail exists");
+    assert_eq!(event.title, "Walk with Ari");
+    assert_eq!(event.starts, "2026-11-29T14:00");
+    assert_eq!(event.ends.as_deref(), Some("2026-11-29T14:45"));
+    assert_eq!(event.timing, "floating");
+    assert_eq!(event.status, "tentative");
+    assert_eq!(event.description.as_deref(), Some("Meet by the garden"));
+}
+
+#[test]
+fn parked_event_description_edit_matches_the_registered_calendar_projection() {
+    let dir = tempfile::tempdir().expect("temporary vault directory");
+    let path = dir.path().join("vault.db");
+    let event_id = "019a2222-2222-7222-8222-aaaaaaaaaaaa";
+    let setup = Handle::create(
+        &path,
+        SetClock::at(1_795_687_200_000),
+        "park-shadow-calendar-edit-fixture",
+        "Sam Park",
+    )
+    .expect("scratch vault founds");
+    let created = setup
+        .run(
+            "event.propose",
+            json!({
+                "id":event_id,
+                "title":"Walk with Ari",
+                "starts":"2026-11-29T14:00",
+                "ends":"2026-11-29T14:45",
+                "timing":"floating",
+                "status":"tentative",
+                "description":"Meet by the garden"
+            }),
+        )
+        .expect("typed event.propose runs");
+    assert!(created.ok, "event fixture commits: {created:?}");
+    drop(setup);
+
+    let mut session = open_session(
+        &path,
+        "2026-11-28T10:30:02".parse().expect("clock parses"),
+        "Sam Park",
+        Flags {
+            writes: Writes::Shadow,
+            ..Flags::default()
+        },
+    )
+    .expect("shadow session opens");
+    let found = session.call("find", &json!({"kind":"event", "text":"Walk with Ari"}));
+    assert!(
+        found["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("Walk with Ari")),
+        "the event appears in the World used for editing: {found}"
+    );
+    let edited = session.call(
+        "edit",
+        &json!({"rows":"@1", "args":{"description":"Meet at the gate"}}),
+    );
+    assert!(
+        !edited["text"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("error:"),
+        "editing a model-visible event description should succeed: {edited}"
+    );
+    let drift = session.take_drift();
+    assert!(
+        drift.is_empty(),
+        "event description edit diverged: {drift:#?}"
+    );
+
+    let event = Reader::open(&path)
+        .expect("typed reader opens")
+        .run(
+            &centraid_domain::apps::calendar::BY_ID,
+            &Args::new().text("id", event_id),
+        )
+        .expect("registered event detail read succeeds")
+        .rows
+        .into_iter()
+        .next()
+        .expect("event detail remains present");
+    assert_eq!(event.description.as_deref(), Some("Meet at the gate"));
+}
+
+#[test]
+fn parked_event_response_matches_guest_state_without_fabricating_a_world_change() {
+    let dir = tempfile::tempdir().expect("temporary vault directory");
+    let path = dir.path().join("vault.db");
+    let event_id = "019a3333-3333-7333-8333-aaaaaaaaaaaa";
+    let setup = Handle::create(
+        &path,
+        SetClock::at(1_795_687_200_000),
+        "park-shadow-calendar-response-fixture",
+        "Sam Park",
+    )
+    .expect("scratch vault founds");
+    let owner = Reader::open(&path)
+        .expect("typed reader opens")
+        .run(
+            &centraid_domain::apps::entity::TITLE_MATCHES_BY_KIND_PAGE,
+            &Args::new().text("kind", "person").text("query", "Sam Park"),
+        )
+        .expect("registered person search succeeds")
+        .rows
+        .into_iter()
+        .find(|person| person.title == "Sam Park")
+        .expect("founded member is in People");
+    let created = setup
+        .run(
+            "event.propose",
+            json!({
+                "id":event_id,
+                "title":"Walk with Ari",
+                "starts":"2026-11-29T14:00",
+                "ends":"2026-11-29T14:45",
+                "timing":"floating",
+                "status":"tentative",
+                "guests":[{"person_id":owner.id}]
+            }),
+        )
+        .expect("typed event.propose runs");
+    assert!(created.ok, "event fixture commits: {created:?}");
+    drop(setup);
+
+    let mut session = open_session(
+        &path,
+        "2026-11-28T10:30:02".parse().expect("clock parses"),
+        "Sam Park",
+        Flags {
+            writes: Writes::Shadow,
+            ..Flags::default()
+        },
+    )
+    .expect("shadow session opens");
+    let found = session.call("find", &json!({"kind":"event", "text":"Walk with Ari"}));
+    assert!(
+        found["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("Walk with Ari")),
+        "invited event appears in World: {found}"
+    );
+    let answered = session.call(
+        "do",
+        &json!({"verb":"respond", "rows":"@1", "args":{"answer":"accepted"}}),
+    );
+    assert!(
+        answered["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("answered")),
+        "the member's invited response should succeed: {answered}"
+    );
+    let drift = session.take_drift();
+    assert!(drift.is_empty(), "response diverged from World: {drift:#?}");
+
+    let guest = Reader::open(&path)
+        .expect("typed reader opens")
+        .run(
+            &centraid_domain::apps::calendar::GUESTS,
+            &Args::new().text("event_id", event_id),
+        )
+        .expect("registered event guest read succeeds")
+        .rows
+        .into_iter()
+        .find(|guest| guest.person_id.as_deref() == Some(&owner.id))
+        .expect("invited member remains a guest");
+    assert_eq!(guest.status, "accepted");
+}

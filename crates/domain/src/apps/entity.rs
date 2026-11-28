@@ -188,6 +188,74 @@ pub const HELD_COUNTS: Read<Held> = read(
     Held::of,
 );
 
+/// The live member-owned counts Home shows, across every parent. The founding person and trusted
+/// teaching notes are excluded by their stored provenance, never by title.
+pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
+    ReadDecl {
+        name: "entity.live_counts_by_kind",
+        shape: Shape::Aggregate,
+        sql: "SELECT 'person' AS kind, count(*) - count(CASE \
+                WHEN id = (SELECT self_id FROM vault WHERE id = 1) THEN 1 END) AS count \
+              FROM entity INDEXED BY entity_by_title_nocase \
+              WHERE kind = 'person' AND deleted_at IS NULL \
+              UNION ALL SELECT 'place', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'place' AND deleted_at IS NULL \
+              UNION ALL SELECT 'event', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'event' AND deleted_at IS NULL \
+              UNION ALL SELECT 'task', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'task' AND deleted_at IS NULL \
+              UNION ALL SELECT 'workout', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'workout' AND deleted_at IS NULL \
+              UNION ALL SELECT 'touch', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'touch' AND deleted_at IS NULL \
+              UNION ALL SELECT 'reading', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'reading' AND deleted_at IS NULL \
+              UNION ALL SELECT 'note', count(*) FROM entity e INDEXED BY entity_by_title_nocase \
+                JOIN note n ON n.id = e.id \
+                WHERE e.kind = 'note' AND e.deleted_at IS NULL AND n.teaching_starter = 0 \
+              UNION ALL SELECT 'document', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'document' AND deleted_at IS NULL \
+              UNION ALL SELECT 'photo', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'photo' AND deleted_at IS NULL \
+              UNION ALL SELECT 'account', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'account' AND deleted_at IS NULL \
+              UNION ALL SELECT 'txn', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'txn' AND deleted_at IS NULL \
+              UNION ALL SELECT 'thread', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'thread' AND deleted_at IS NULL \
+              UNION ALL SELECT 'locker_item', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'locker_item' AND deleted_at IS NULL \
+              UNION ALL SELECT 'tag', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'tag' AND deleted_at IS NULL \
+              UNION ALL SELECT 'category', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'category' AND deleted_at IS NULL \
+              UNION ALL SELECT 'workout_kind', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'workout_kind' AND deleted_at IS NULL \
+              UNION ALL SELECT 'touch_kind', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'touch_kind' AND deleted_at IS NULL \
+              UNION ALL SELECT 'relation', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'relation' AND deleted_at IS NULL \
+              UNION ALL SELECT 'notebook', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'notebook' AND deleted_at IS NULL \
+              UNION ALL SELECT 'folder', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'folder' AND deleted_at IS NULL \
+              UNION ALL SELECT 'album', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'album' AND deleted_at IS NULL \
+              UNION ALL SELECT 'list', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'list' AND deleted_at IS NULL \
+              UNION ALL SELECT 'task_list', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'task_list' AND deleted_at IS NULL \
+              UNION ALL SELECT 'calendar', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'calendar' AND deleted_at IS NULL",
+        params: &[],
+        reads: &["entity", "note"],
+        across: &["vault"],
+        bound: 25,
+        cursor: &[],
+    },
+    Held::of,
+);
+
 pub const HELD: Read<String> = read(
     ReadDecl {
         name: "entity.held",
@@ -663,6 +731,7 @@ pub const READS: &[ReadDecl] = &[
     STARRED.decl,
     IN_HOME.decl,
     HELD_COUNTS.decl,
+    LIVE_COUNTS_BY_KIND.decl,
     HELD.decl,
     VAULT_INFO.decl,
     REVISION_HEAD.decl,

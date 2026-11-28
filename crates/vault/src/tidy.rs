@@ -24,7 +24,7 @@ use crate::error::{Result, VaultError};
 use crate::file::Vault;
 
 /// What one bounded pass of the trash did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Emptied {
     /// Entities purged, the ones that went with them included.
     pub purged: usize,
@@ -33,6 +33,9 @@ pub struct Emptied {
     /// The next step collects released bytes (pass it back to
     /// [`Vault::empty_overdue_trash_step`]) and purges nothing.
     pub collecting: bool,
+    /// Opaque position for the next bounded trash scan, when a limited maintenance batch stopped
+    /// before the end of the due rows. An empty string resets the scan after a completed pass.
+    pub next: Option<String>,
 }
 
 /// How many blobs one step of the pass collects: about the call budget's order of size.
@@ -77,6 +80,21 @@ impl Vault {
         limit: usize,
         collecting: bool,
     ) -> Result<Emptied> {
+        self.empty_overdue_trash_step_with_cursor(registry, limit, collecting, None)
+    }
+
+    /// One bounded trash step starting after an opaque cursor returned by the previous step.
+    /// `None` begins a pass; `Some("")` begins again after a scan completed with deferred rows.
+    ///
+    /// # Errors
+    /// The command's own refusal or failure.
+    pub fn empty_overdue_trash_step_with_cursor(
+        &self,
+        registry: &Registry,
+        limit: usize,
+        collecting: bool,
+        after: Option<&str>,
+    ) -> Result<Emptied> {
         let owner = crate::access::Principal::owner("launch");
         let mut purged = 0usize;
         // A CLOCK FAR FROM THE VAULT'S LAST COMMIT PURGES NOTHING and writes nothing (#1191, V19):
@@ -87,6 +105,7 @@ impl Vault {
                 purged: 0,
                 more: false,
                 collecting: false,
+                next: None,
             });
         }
         if !collecting {
@@ -105,20 +124,19 @@ impl Vault {
                     purged: 0,
                     more: false,
                     collecting: false,
+                    next: None,
                 });
             }
-            let outcome = self.execute(
-                registry,
-                &owner,
-                &Command::new(
-                    "entity.empty_trash",
-                    serde_json::json!({
-                        "due_only": true,
-                        "limit": limit.max(1),
-                        "defer_collect": true
-                    }),
-                ),
-            )?;
+            let mut input = serde_json::json!({
+                "due_only": true,
+                "limit": limit.max(1),
+                "defer_collect": true
+            });
+            if let Some(after) = after.filter(|after| !after.is_empty()) {
+                input["after"] = serde_json::json!(after);
+            }
+            let outcome =
+                self.execute(registry, &owner, &Command::new("entity.empty_trash", input))?;
             Self::executed(&outcome, "the launch pass of the trash was refused")?;
             purged = outcome
                 .output
@@ -131,11 +149,17 @@ impl Vault {
                 .get("more")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
+            let next = outcome
+                .output
+                .get("next")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
             if more || purged == 0 {
                 return Ok(Emptied {
                     purged,
                     more,
                     collecting: false,
+                    next,
                 });
             }
             // The pass purged its last batch: the words of everything it purged leave the
@@ -163,6 +187,7 @@ impl Vault {
             purged,
             more,
             collecting: more,
+            next: None,
         })
     }
 

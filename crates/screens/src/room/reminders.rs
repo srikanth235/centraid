@@ -719,7 +719,7 @@ impl RoomScreen for RemindersRoot {
                 &words::inbox_title(EN),
                 Handler::Open("reminders/inbox".to_owned()),
             )
-            .mark(blocks::glyph_mark("Tray", ""))
+            .mark(blocks::glyph_mark("Inbox", ""))
             .meta(&words::inbox_count(
                 EN,
                 u64::try_from(inbox_count).unwrap_or(0),
@@ -851,7 +851,7 @@ impl RoomScreen for InboxList {
             .collect();
         let content = if rows.is_empty() {
             vec![blocks::empty(
-                glyph("Tray", ""),
+                glyph("Inbox", ""),
                 &words::empty_title(EN),
                 &words::empty_body(EN),
                 Some(blocks::action(
@@ -1884,6 +1884,15 @@ fn extract_typed_date(
 }
 
 fn contains_date_word(text: &str) -> bool {
+    const WEEKDAYS: &[&str] = &[
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ];
     let tokens: Vec<String> = text
         .split(|ch: char| !ch.is_alphanumeric() && ch != '-')
         .filter(|token| !token.is_empty())
@@ -1901,12 +1910,14 @@ fn contains_date_word(text: &str) -> bool {
     let relative = tokens
         .iter()
         .any(|word| matches!(word.as_str(), "today" | "tomorrow" | "yesterday"));
-    let weekday = tokens.iter().any(|word| {
-        matches!(
-            word.as_str(),
-            "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday"
-        )
-    });
+    let weekday = tokens.iter().any(|word| WEEKDAYS.contains(&word.as_str()));
+    let weekday_alternatives = tokens
+        .iter()
+        .filter(|word| WEEKDAYS.contains(&word.as_str()))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        > 1
+        && tokens.iter().any(|word| word == "or");
     let modifier = tokens
         .iter()
         .any(|word| matches!(word.as_str(), "next" | "last"));
@@ -1920,7 +1931,13 @@ fn contains_date_word(text: &str) -> bool {
                 .flatten()
                 .any(|adjacent| tokens.get(adjacent).is_some_and(|word| is_month_day(word)))
     });
-    explicit_iso || month_with_day || (modifier && (weekday || period)) || (relative && weekday)
+    let relative_month = modifier && tokens.iter().any(|word| is_month_name(word));
+    explicit_iso
+        || month_with_day
+        || relative_month
+        || weekday_alternatives
+        || (modifier && (weekday || period))
+        || (relative && weekday)
 }
 
 fn is_month_name(word: &str) -> bool {
@@ -2017,6 +2034,8 @@ mod quick_add_tests {
         assert!(!contains_date_word("Call May"));
         assert!(!contains_date_word("Plan next sprint"));
         assert!(!contains_date_word("Send it Monday"));
+        assert!(contains_date_word("Choose Monday or Tuesday"));
+        assert!(contains_date_word("Plan next May"));
         assert!(contains_date_word("Review next week"));
         assert!(contains_date_word("Pay rent May 5"));
         assert_eq!(

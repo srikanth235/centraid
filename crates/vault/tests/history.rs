@@ -1,11 +1,10 @@
 //! Every record keeps its earlier values (#1185, rewritten on the v0 tables for #1214, K6): one
 //! history, kept at the commit door.
 //!
-//! Kinds are made the way a per-kind command makes them (the entity row in its home, then the kind
-//! row, through the commit guard) where their app module is not plugged in yet, so each rule is
-//! proved against the tables and not against a command that has not been rewritten. Everything the
-//! shared verbs can do (`note.*`, `entity.*`, `container.create`, `flag.*`, `history.*`) goes
-//! through the registry. What is asserted is rows and values, never time.
+//! Kind rows are seeded through the commit guard so each assertion isolates history encoding and
+//! restoration from app-specific input validation. Shared commands (`note.*`, `entity.*`,
+//! `container.create`, `flag.*`, `history.*`) run through the registry. What is asserted is rows
+//! and values, never time.
 
 mod common;
 
@@ -14,6 +13,7 @@ use std::collections::BTreeSet;
 use centraid_vault::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, Registry,
 };
+use centraid_vault::custody::encrypt_under_locker_key;
 use centraid_vault::history::{self, Actor, BLOB_SLOTS, Role, SHAPE_VERSION, TABLES, Version, Who};
 use centraid_vault::model::Kind;
 use centraid_vault::{Command, CommandStatus, CommitTx, Principal};
@@ -970,6 +970,112 @@ fn a_locker_sealed_file_is_a_slot_per_field_and_stays_sealed() {
 }
 
 #[test]
+fn changed_locker_secrets_do_not_fold_and_earlier_ciphertext_can_be_restored() {
+    let w = World::new("locker-secret-history");
+    let item_id = w.mint();
+    let field_id = centraid_vault::commands::locker::field_id_of(&item_id, "password");
+    let key_id = w
+        .scratch
+        .vault
+        .locker_generation()
+        .expect("the Locker generation");
+    let sealed = |plain: &str| {
+        encrypt_under_locker_key(&common::locker::K, &key_id, &field_id, plain)
+            .expect("the test seals the value")
+    };
+    let first = sealed("first-password");
+    w.ok(
+        "locker.add_item",
+        json!({
+            "item_id": item_id,
+            "type": "login",
+            "title": "Bank",
+            "fields": [{ "field_key": "password", "value": first, "key_id": key_id }]
+        }),
+    );
+
+    let initial_revisions = w.revisions(&item_id).len();
+    let edit = |secret: String| {
+        w.advance(1_000);
+        w.ok_command(
+            &Command::new(
+                "locker.edit_item",
+                json!({
+                    "item_id": item_id,
+                    "fields": [{
+                        "field_key": "password",
+                        "value": secret,
+                        "key_id": key_id,
+                        "changed": true
+                    }]
+                }),
+            )
+            .quiet(),
+        );
+    };
+
+    let second = sealed("second-password");
+    edit(second.clone());
+    assert_eq!(
+        w.revisions(&item_id).len(),
+        initial_revisions + 1,
+        "the first quiet edit starts its own saved version"
+    );
+    let third = sealed("third-password");
+    edit(third);
+    let revisions = w.revisions(&item_id);
+    assert_eq!(
+        revisions.len(),
+        initial_revisions + 2,
+        "a changed sealed field ends a quiet fold instead of losing the prior secret"
+    );
+
+    let second_seq = revisions
+        .iter()
+        .find_map(|revision| {
+            let cell = w
+                .scratch
+                .vault
+                .locker_sealed_earlier_cell(&item_id, revision.seq, &field_id)
+                .expect("the earlier secret read");
+            cell.filter(|cell| cell.ciphertext.as_deref() == Some(second.as_str()))
+                .map(|_| revision.seq)
+        })
+        .expect("one earlier version holds the second ciphertext");
+    let earlier = w
+        .scratch
+        .vault
+        .locker_sealed_earlier_cell(&item_id, second_seq, &field_id)
+        .expect("the earlier secret read")
+        .expect("the sealed value in history");
+    assert_eq!(earlier.ciphertext.as_deref(), Some(second.as_str()));
+    assert_eq!(earlier.key_id.as_deref(), Some(key_id.as_str()));
+
+    w.ok(
+        "history.restore_version",
+        json!({ "id": item_id, "seq": second_seq }),
+    );
+    let live = w
+        .scratch
+        .vault
+        .locker_sealed_field_cell(&item_id, &field_id)
+        .expect("the live secret read")
+        .expect("the restored secret");
+    assert_eq!(live.ciphertext.as_deref(), Some(second.as_str()));
+    assert_eq!(live.key_id.as_deref(), Some(key_id.as_str()));
+    assert_eq!(
+        centraid_vault::custody::decrypt_under_locker_key(
+            &common::locker::K,
+            live.key_id.as_deref().expect("key id"),
+            &field_id,
+            live.ciphertext.as_deref().expect("ciphertext"),
+        )
+        .expect("the test key opens the restored ciphertext"),
+        "second-password"
+    );
+}
+
+#[test]
 fn no_hash_is_stored_inside_a_state_or_a_cause() {
     let w = World::new("one-hash");
     let (one, two) = (w.blob("a"), w.blob("b"));
@@ -1393,6 +1499,67 @@ fn undoing_the_last_change_and_a_named_one_that_nothing_has_changed_again() {
         "This can no longer be undone: it has changed since."
     );
     assert_eq!(w.revision_count(), before);
+}
+
+#[test]
+fn a_named_undo_allows_a_later_change_to_an_unrelated_field() {
+    let w = World::new("named-undo-other-field");
+    let blob = w.blob("words");
+    let doc = document(&w, "One", None, &blob);
+    w.ok("entity.retitle", json!({ "id": doc, "title": "Two" }));
+    let retitle_seq = w.revisions(&doc)[0].seq;
+    w.sql(&format!(
+        "UPDATE document SET media_type = 'text/markdown' WHERE id = '{doc}'"
+    ));
+
+    // A later revision exists, but it changed a separate field and must not block this Undo.
+    assert_eq!(w.revisions(&doc).len(), 2);
+    w.ok("history.undo", json!({ "id": doc, "seq": retitle_seq }));
+    let state = w.state(&doc);
+    assert_eq!(state["entity"]["title"], "One");
+    assert_eq!(state["document"]["media_type"], "text/markdown");
+}
+
+#[test]
+fn a_named_undo_is_allowed_after_later_same_field_change_was_undone() {
+    let w = World::new("named-undo-changed-back");
+    let blob = w.blob("words");
+    let doc = document(&w, "One", None, &blob);
+    w.ok("entity.retitle", json!({ "id": doc, "title": "Two" }));
+    let first_retitle = w.revisions(&doc)[0].seq;
+    w.ok("entity.retitle", json!({ "id": doc, "title": "Three" }));
+    let second_retitle = w.revisions(&doc)[1].seq;
+
+    w.ok("history.undo", json!({ "id": doc, "seq": second_retitle }));
+    assert_eq!(w.state(&doc)["entity"]["title"], "Two");
+    // The record again matches the state left by the first retitle, so it is safe to take that
+    // named change back even though a later same-field revision exists in history.
+    w.ok("history.undo", json!({ "id": doc, "seq": first_retitle }));
+    assert_eq!(w.state(&doc)["entity"]["title"], "One");
+}
+
+#[test]
+fn assistant_restore_and_undo_keep_their_actor_on_the_revision() {
+    let w = World::new("assistant-history-actions");
+    let note = w.note("One", "words", None);
+    w.ok("entity.retitle", json!({ "id": note, "title": "Two" }));
+    w.ok_command(
+        &Command::new("history.restore_version", json!({ "id": note, "seq": 1 })).by("assist"),
+    );
+    assert_eq!(w.state(&note)["entity"]["title"], "One");
+    assert_eq!(
+        w.revisions(&note).last().expect("restore revision").actor,
+        "assistant"
+    );
+
+    w.ok("entity.retitle", json!({ "id": note, "title": "Three" }));
+    let seq = w.revisions(&note).last().expect("retitle revision").seq;
+    w.ok_command(&Command::new("history.undo", json!({ "id": note, "seq": seq })).by("assist"));
+    assert_eq!(w.state(&note)["entity"]["title"], "One");
+    assert_eq!(
+        w.revisions(&note).last().expect("undo revision").actor,
+        "assistant"
+    );
 }
 
 #[test]

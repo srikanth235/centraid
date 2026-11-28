@@ -2,10 +2,10 @@
 //!
 //! A flag is an instant on the row itself (`entity.starred_at`, `pinned_at`, `archived_at`, A14),
 //! set to the injected clock's now and cleared to NULL, on every kind (a project is archived, so is
-//! a category; a note is pinned). Setting one is **not an edit**: it stamps neither
-//! `updated_at` nor a revision (the commit triggers skip these columns), so a starred note keeps
-//! the "last edited" it had and the history of a pinned task does not grow. Setting a flag that is
-//! set keeps its first instant.
+//! a category; a note is pinned). Setting one does not stamp `updated_at`. It normally adds no
+//! revision; when it is the first saved change to a teaching note, the same commit clears that
+//! private marker and the note's history records the transition. Setting a flag that is set keeps
+//! its first instant.
 
 use crate::commands::entity::lookup_live;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
@@ -87,6 +87,7 @@ fn set(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             .connection()
             .execute(set, rusqlite::params![id, ctx.now])?;
         if changed > 0 {
+            crate::commands::note::clear_teaching_starter(ctx, &id)?;
             changed_ids.push(id);
         }
     }
@@ -101,6 +102,7 @@ fn clear(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let mut changed_ids = Vec::new();
     for id in ctx.target_ids() {
         if ctx.connection().execute(clear, [id.as_str()])? > 0 {
+            crate::commands::note::clear_teaching_starter(ctx, &id)?;
             changed_ids.push(id);
         }
     }

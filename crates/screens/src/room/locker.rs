@@ -552,7 +552,7 @@ impl RoomScreen for LockerItemsRoom {
                     &mut b.sel,
                     "empty/add",
                     &words::item_add(EN),
-                    "Add",
+                    "Plus",
                     Handler::Open(NEW_ITEM.to_owned()),
                 )),
             )]
@@ -613,7 +613,7 @@ impl RoomScreen for LockerItemsRoom {
                 &mut b.sel,
                 "key/add",
                 wire::RoomKeyRole::Add,
-                "Add",
+                "Plus",
                 &words::item_add(EN),
                 Handler::Open(NEW_ITEM.to_owned()),
             )
@@ -724,21 +724,44 @@ impl RoomScreen for LockerStarredRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let term = b.ui.search_term().trim().to_owned();
+        if !term.is_empty()
+            && let Err(sentence) = super::search_view::load(b.ui, b.door, &["locker_item"], &term)
+        {
+            return room(wire::RoomKind::AppPlace, STARRED)
+                .title(&words::tab_starred(EN))
+                .secure()
+                .band(locker_band(&mut b.sel, STARRED, true, true))
+                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                .build();
+        }
+        let searching = !term.is_empty();
         let page = match b.reload(&reads::STARRED, &Args::new(), self.page_size()) {
             Ok(ans) => ans,
             Err(refused) => {
                 return room(wire::RoomKind::AppPlace, STARRED)
                     .title(&words::tab_starred(EN))
                     .secure()
-                    .band(locker_band(&mut b.sel, STARRED, false, true))
+                    .band(locker_band(&mut b.sel, STARRED, true, true))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
         };
-        b.ui.list(page.rows.iter().map(|item| item.id.clone()));
+        if searching {
+            let ids: Vec<String> =
+                b.ui.search_hits()
+                    .iter()
+                    .map(|target| target.id.clone())
+                    .collect();
+            b.ui.list(ids);
+        } else {
+            b.ui.list(page.rows.iter().map(|item| item.id.clone()));
+        }
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let blocks_out = if page.rows.is_empty() {
+        let blocks_out = if searching {
+            super::search_view::rows(&mut b.sel, b.ui, selecting)
+        } else if page.rows.is_empty() {
             vec![blocks::empty(
                 glyph("Star", "app.locker"),
                 &words::starred_empty_title(EN),
@@ -762,13 +785,18 @@ impl RoomScreen for LockerStarredRoom {
         let selected_count = words::selected_count(EN, picked.len() as u64);
         let selection = selection_actions(&mut b.sel, &picked, true);
 
-        room(wire::RoomKind::AppPlace, STARRED)
+        let mut built = room(wire::RoomKind::AppPlace, STARRED)
             .title(&words::tab_starred(EN))
             .secure()
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &selected_count, selection)
-            .band(locker_band(&mut b.sel, STARRED, false, true))
+            .band(locker_band(&mut b.sel, STARRED, true, true))
             .ready(blocks_out)
-            .build()
+            .build();
+        if let Some(search) = built.search.as_mut() {
+            super::search_view::decorate(&mut b.sel, search, b.ui);
+        }
+        built
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
@@ -969,7 +997,7 @@ impl RoomScreen for LockerDetailRoom {
                     &mut b.sel,
                     "fields/add",
                     &words::item_field_add(EN),
-                    "Add",
+                    "Plus",
                     Handler::Open(format!("locker/item/{}/field/new", self.id)),
                 ))
                 .block(blocks::facts(plain_and_sealed_facts))
@@ -986,7 +1014,7 @@ impl RoomScreen for LockerDetailRoom {
                     &mut b.sel,
                     "fields/add",
                     &words::item_field_add(EN),
-                    "Add",
+                    "Plus",
                     Handler::Open(format!("locker/item/{}/field/new", self.id)),
                 ))
                 .into_block(),

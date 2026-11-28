@@ -160,7 +160,12 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .pair("rule.edit")
-    .say("edit", &["rule"]),
+    .say("edit", &["rule"])
+    .names(&[
+        ("category_id", &["category"]),
+        ("position", &["position"]),
+        ("text", &["name"]),
+    ]),
     act("rule", "delete", "rule.delete", &[req("id", Ty::Text)])
         .pair("rule.add")
         .say("delete", &["rule"]),
@@ -235,7 +240,14 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("title", Ty::Text),
         ],
     )
-    .say("edit", &["transaction"]),
+    .say("edit", &["transaction"])
+    .names(&[
+        ("account_id", &["account"]),
+        ("amount_minor", &["amount"]),
+        ("posted_on", &["date"]),
+        ("status", &["status"]),
+        ("title", &["name"]),
+    ]),
     act(
         "txn",
         "categorize",
@@ -468,6 +480,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "empty_trash",
         "entity.empty_trash",
         &[
+            opt("after", Ty::Text),
             opt("defer_collect", Ty::Bool),
             opt("due_only", Ty::Bool),
             opt("kind", Ty::Text),
@@ -1967,7 +1980,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "measurement.log",
         &[
             opt("day", Ty::Text),
-            mint("id"),
+            opt("id", Ty::Text),
             opt("metric", Ty::Text),
             opt("person_id", Ty::Text),
             req("value", Ty::Num),

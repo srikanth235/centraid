@@ -34,11 +34,10 @@ pub(crate) struct Seeder<'a> {
 }
 
 impl Seeder<'_> {
-    pub(crate) fn run(&mut self, name: &'static str, body: Value) -> Option<Value> {
-        match self
-            .vault
-            .execute(self.registry, self.principal, &Command::new(name, body))
-        {
+    /// Run a Rust-constructed command whose authority cannot be represented in JSON input.
+    pub(crate) fn run_command(&mut self, command: &Command) -> Option<Value> {
+        let name = command.name.as_str();
+        match self.vault.execute(self.registry, self.principal, command) {
             Ok(outcome) if outcome.status == CommandStatus::Executed => Some(outcome.output),
             Ok(outcome) => {
                 let why = outcome.reason.unwrap_or_else(|| "no reason".to_owned());

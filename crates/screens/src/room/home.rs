@@ -110,7 +110,11 @@ pub(super) fn kind_label(kind: &str) -> String {
 struct Home;
 
 impl Home {
-    fn widgets(&mut self, b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
+    fn widgets(
+        &mut self,
+        b: &mut Build<'_>,
+        live_counts: Option<&BTreeMap<String, usize>>,
+    ) -> Vec<wire::RoomBlock> {
         let day = b.door.today();
         let low = b.door.shift_day(&day, -7);
         let next = b.door.shift_day(&day, 1);
@@ -118,16 +122,16 @@ impl Home {
         let to = b.door.day_start(&next);
         let floating_from = format!("{day}T00:00");
         let floating_to = format!("{day}T23:59");
-        let day_one = first::day_one(b);
-        let has_events = first::holds(b, "event");
-        let has_tasks = first::holds(b, "task");
-        let has_photos = first::holds(b, "photo");
-        let has_people = first::holds(b, "person");
-        let has_money = first::holds(b, "txn");
-        let has_health = first::holds(b, "workout");
-        let has_notes = first::holds(b, "note");
-        let has_docs = first::holds(b, "document");
-        let has_locker = first::holds(b, "locker_item");
+        let day_one = first::day_one(live_counts);
+        let has_events = first::holds_count(live_counts, "event");
+        let has_tasks = first::holds_count(live_counts, "task");
+        let has_photos = first::holds_count(live_counts, "photo");
+        let has_people = first::holds_count(live_counts, "person");
+        let has_money = first::holds_count(live_counts, "txn");
+        let has_health = first::holds_count(live_counts, "workout");
+        let has_notes = first::holds_count(live_counts, "note");
+        let has_docs = first::holds_count(live_counts, "document");
+        let has_locker = first::holds_count(live_counts, "locker_item");
 
         let mut events: Vec<String> = Vec::new();
         if let Ok(short) = b.run(
@@ -235,9 +239,15 @@ impl Home {
         let counted = |n: usize, one: String, many: String| {
             format!("{n} {}", if n == 1 { one } else { many })
         };
+        let count_line = |kind: &str, one: String, many: String| {
+            live_counts.as_ref().map_or_else(
+                || shared::read_failed(EN),
+                |counts| counted(counts.get(kind).copied().unwrap_or_default(), one, many),
+            )
+        };
         let people_line = if has_people {
-            counted(
-                first::count(b, "person"),
+            count_line(
+                "person",
                 home_words::tile_people_count_one(EN),
                 home_words::tile_people_count_many(EN),
             )
@@ -264,8 +274,8 @@ impl Home {
             home_words::tile_empty_locker(EN)
         };
         let notes_line = if has_notes {
-            counted(
-                first::count(b, "note"),
+            count_line(
+                "note",
                 home_words::tile_notes_count_one(EN),
                 home_words::tile_notes_count_many(EN),
             )
@@ -273,8 +283,8 @@ impl Home {
             home_words::tile_empty_notes(EN)
         };
         let docs_line = if has_docs {
-            counted(
-                first::count(b, "document"),
+            count_line(
+                "document",
                 home_words::tile_docs_count_one(EN),
                 home_words::tile_docs_count_many(EN),
             )
@@ -397,7 +407,8 @@ impl RoomScreen for Home {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         b.watch(&BACKUP_TABLES);
         b.watch(&["entity", centraid_core::vaults::SHELF_TABLE]);
-        if !first::welcomed(b.door) && first::day_one(b) {
+        let live_counts = first::counts(b);
+        if !first::welcomed(b.door) && first::day_one(live_counts.as_ref()) {
             return first::welcome(b);
         }
         let vault_title = b
@@ -643,7 +654,7 @@ impl RoomScreen for Home {
                 sections
             }
         } else {
-            self.widgets(b)
+            self.widgets(b, live_counts.as_ref())
         };
 
         let builder = room(wire::RoomKind::Home, HOME)

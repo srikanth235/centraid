@@ -1,6 +1,7 @@
 //! Populated production reads must serve bounded, complete keyset pages across app domains.
-//! The shared named year-three corpus supplies realistic row counts; this is a focused companion
-//! to the registry's plan checks and does not claim to execute every declared PagedList variant.
+//! The shared named year-three corpus supplies realistic hot rows. Additional valid scoped rows
+//! cross more page boundaries where app-level filters could otherwise leave a one-page example.
+//! Every registered PagedList declaration is compared to an independent full SQL walk.
 
 mod common;
 
@@ -115,6 +116,95 @@ fn id_at(world: &World, kind: &str, offset: usize) -> String {
         .unwrap_or_else(|error| panic!("fixture has no live {kind} at {offset}: {error}"))
 }
 
+fn seed_scoped_page_boundaries(
+    world: &World,
+    folder: &str,
+    notebook: &str,
+    people_list: &str,
+    task_list: &str,
+    album: &str,
+) {
+    // Exercise list-specific keysets beyond one page, not just broad library reads. The document
+    // rows use the same valid schema-level setup as the year-three corpus; the test measures
+    // read pagination and does not claim to exercise content-store writes.
+    let path = world.vault.path();
+    let connection = Connection::open(path).expect("open fixture writer for scoped documents");
+    connection
+        .pragma_update(None, "foreign_keys", "ON")
+        .expect("keep fixture foreign keys enabled");
+    let tx = connection
+        .unchecked_transaction()
+        .expect("begin scoped document fixture rows");
+    for index in 0..55 {
+        let id = format!("02000000-0000-7000-8000-{index:012x}");
+        let title = format!("Scoped document {index:02}");
+        let timestamp = format!("2026-04-01T00:00:{index:02}.000Z");
+        tx.execute(
+            "INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated_at, starred_at, pinned_at) \
+             VALUES (?1, 'document', ?2, ?3, 'folder', ?4, ?4, ?4, NULL)",
+            rusqlite::params![id, title, folder, timestamp],
+        )
+        .expect("valid scoped document entity");
+        tx.execute(
+            "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, 'application/pdf')",
+            rusqlite::params![id, "a".repeat(64)],
+        )
+        .expect("valid scoped document content reference");
+    }
+    tx.commit().expect("commit scoped document fixture rows");
+
+    for index in 0..55 {
+        let note = world.made(
+            "note.create",
+            json!({ "title": format!("Scoped note {index:02}"),
+                    "body": "bounded audit note", "notebook_id": notebook }),
+        );
+        world.ok("tag.add", json!({ "id": note, "label": "audit-pages" }));
+
+        world.made(
+            "task.add",
+            json!({ "title": format!("Scoped list task {index:02}"),
+                    "parent_id": task_list }),
+        );
+    }
+
+    let people = world
+        .vault
+        .read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id FROM entity WHERE kind = 'person' AND deleted_at IS NULL ORDER BY id LIMIT 60",
+            )?;
+            Ok(statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .expect("read fixture people through the founded vault");
+    for person in people.into_iter().skip(1) {
+        world.ok(
+            "edge.add",
+            json!({ "from": people_list, "rel": "contains", "to": person }),
+        );
+    }
+
+    let photos = world
+        .vault
+        .read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id FROM entity WHERE kind = 'photo' AND deleted_at IS NULL ORDER BY id LIMIT 60",
+            )?;
+            Ok(statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .expect("read fixture photos through the founded vault");
+    for photo in photos.into_iter().skip(1) {
+        world.ok(
+            "edge.add",
+            json!({ "from": album, "rel": "contains", "to": photo }),
+        );
+    }
+}
+
 fn parameter_value(
     world: &World,
     ids: &common::Year3Ids,
@@ -157,6 +247,19 @@ fn parameter_value(
             };
             if name == "person" && decl.name == "health.readings_by_metric" {
                 Bound::Text(ids.reading_person.clone())
+            } else if name == "tag" && decl.name == "notes.by_tag" {
+                Bound::Text(
+                    world
+                        .vault
+                        .read(|connection| {
+                            Ok(connection.query_row(
+                                "SELECT id FROM entity WHERE kind = 'tag' AND title = 'audit-pages'",
+                                [],
+                                |row| row.get::<_, String>(0),
+                            )?)
+                        })
+                        .expect("a seeded overflow note tag"),
+                )
             } else if name == "series_id" {
                 Bound::Text(
                     world
@@ -355,6 +458,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({ "kind": "album", "title": "Audit photos" }),
     );
     let ids = world.seed_year3();
+    seed_scoped_page_boundaries(&world, &folder, &notebook, &people_list, &task_list, &album);
     let person = ids.first_person.clone();
     let document = id_for(&world, "document");
     let second_document = world
@@ -659,6 +763,10 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "chat.threads",
                 "docs.top_level",
                 "docs.top_level_by_title",
+                "docs.in_folder",
+                "docs.starred",
+                "docs.starred_by_title",
+                "entity.in_home",
                 "entity.by_kind_recent",
                 "entity.titles_by_kind_page",
                 "entity.title_matches_by_kind_page",
@@ -668,17 +776,22 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "money.txn_activity_filtered",
                 "notes.list",
                 "notes.list_by_title",
+                "notes.in_notebook",
+                "notes.by_tag",
                 "people.list",
                 "people.list_recent",
                 "people.contact_points",
+                "people.list_members",
                 "photos.library",
                 "photos.library_grid",
                 "photos.by_taken",
                 "photos.by_form",
+                "photos.album_members",
                 "reminders.open_undated",
                 "reminders.inbox",
+                "reminders.in_list",
             ],
-        "expected the known 22 high-volume walks to cross at least one page bound; other reads are scoped/singleton for these fixtures: {crossed_reads:?}"
+        "expected the known 31 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
 }
 

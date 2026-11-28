@@ -3,6 +3,7 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::entity as entity_reads;
 use centraid_domain::read::Args;
+use std::collections::BTreeMap;
 
 use super::blocks::{self, glyph};
 use super::door::Door;
@@ -30,8 +31,6 @@ const ADDED_KINDS: &[&str] = &[
     "locker_item",
 ];
 
-const STARTER_NOTES: [&str; 2] = ["This note is yours", "Link with [["];
-
 /// Whether `kind` holds something the member added or imported: the founding person is not
 /// theirs, nor are the starter notes. `None` when the vault cannot be read.
 fn read_holds(b: &mut Build<'_>, kind: &str) -> Option<bool> {
@@ -46,28 +45,23 @@ fn read_holds(b: &mut Build<'_>, kind: &str) -> Option<bool> {
         "note" => ans
             .rows
             .iter()
-            .any(|row| !STARTER_NOTES.contains(&row.title.as_str())),
+            .any(|row| row.title != "This note is yours" && row.title != "Link with [["),
         _ => !ans.rows.is_empty(),
     })
 }
 
-/// How many of `kind` the member holds, never counting what is not theirs.
-pub fn count(b: &mut Build<'_>, kind: &str) -> usize {
-    let Ok(ans) = b.run(
-        &entity_reads::BY_KIND_RECENT,
-        &Args::new().text("kind", kind),
-    ) else {
-        return 0;
-    };
-    match kind {
-        "person" => ans.rows.len().saturating_sub(1),
-        "note" => ans
+/// Live, member-owned Home counts across every parent, from one bounded aggregate read.
+pub fn counts(b: &mut Build<'_>) -> Option<BTreeMap<String, usize>> {
+    let answer = b
+        .run(&entity_reads::LIVE_COUNTS_BY_KIND, &Args::new())
+        .ok()?;
+    Some(
+        answer
             .rows
-            .iter()
-            .filter(|row| !STARTER_NOTES.contains(&row.title.as_str()))
-            .count(),
-        _ => ans.rows.len(),
-    }
+            .into_iter()
+            .map(|row| (row.kind, usize::try_from(row.count).unwrap_or_default()))
+            .collect(),
+    )
 }
 
 pub fn holds(b: &mut Build<'_>, kind: &str) -> bool {
@@ -76,10 +70,20 @@ pub fn holds(b: &mut Build<'_>, kind: &str) -> bool {
 
 /// Day one ends at the first thing the member adds or imports. A vault that cannot be read is
 /// not called empty.
-pub fn day_one(b: &mut Build<'_>) -> bool {
-    ADDED_KINDS
-        .iter()
-        .all(|kind| read_holds(b, kind) == Some(false))
+pub fn holds_count(counts: Option<&BTreeMap<String, usize>>, kind: &str) -> bool {
+    counts
+        .and_then(|counts| counts.get(kind))
+        .copied()
+        .unwrap_or_default()
+        > 0
+}
+
+pub fn day_one(counts: Option<&BTreeMap<String, usize>>) -> bool {
+    counts.is_some_and(|counts| {
+        ADDED_KINDS
+            .iter()
+            .all(|kind| counts.get(*kind).copied().unwrap_or_default() == 0)
+    })
 }
 
 #[must_use]

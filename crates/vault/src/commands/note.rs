@@ -178,11 +178,13 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
         None => ctx.insert_entity_under(Kind::Note, title, new.notebook)?,
     };
     ctx.connection().execute(
-        "INSERT INTO note (id, body, format, journal_on) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO note (id, body, format, teaching_starter, journal_on)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         rusqlite::params![
             id,
             new.body,
             new.format.unwrap_or("markdown"),
+            ctx.is_teaching_starter(),
             new.journal_on
         ],
     )?;
@@ -229,6 +231,16 @@ fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<bool> {
     Ok(changed > 0)
 }
 
+/// A real saved change turns a teaching note into the member's content. No-op edits preserve its
+/// marker, and the marker update is part of the same history-tracked command.
+pub(crate) fn clear_teaching_starter(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
+    ctx.connection().execute(
+        "UPDATE note SET teaching_starter = 0 WHERE id = ?1 AND teaching_starter = 1",
+        [id],
+    )?;
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 struct EditInput {
     id: String,
@@ -244,23 +256,27 @@ struct EditInput {
 /// rename path, so the mentions waiting for the new title resolve.
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: EditInput = ctx.parse_input()?;
+    let mut changed = false;
     if let Some(body) = input.body.as_deref() {
-        set_body(ctx, &input.id, body)?;
+        changed |= set_body(ctx, &input.id, body)?;
     }
     if let Some(format) = input.format.as_deref() {
-        ctx.connection().execute(
-            "UPDATE note SET format = ?2 WHERE id = ?1",
+        changed |= ctx.connection().execute(
+            "UPDATE note SET format = ?2 WHERE id = ?1 AND format <> ?2",
             [input.id.as_str(), format],
-        )?;
+        )? > 0;
     }
     if let Some(day) = &input.journal_on {
-        ctx.connection().execute(
-            "UPDATE note SET journal_on = ?2 WHERE id = ?1",
+        changed |= ctx.connection().execute(
+            "UPDATE note SET journal_on = ?2 WHERE id = ?1 AND journal_on IS NOT ?2",
             rusqlite::params![input.id, day],
-        )?;
+        )? > 0;
     }
     if let Some(title) = input.title.as_deref() {
-        entity::rename(ctx, &input.id, title.trim())?;
+        changed |= entity::rename(ctx, &input.id, title.trim())?;
+    }
+    if changed {
+        clear_teaching_starter(ctx, &input.id)?;
     }
     with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
 }
@@ -465,6 +481,7 @@ struct AssetAddInput {
 fn asset_add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: AssetAddInput = ctx.parse_input()?;
     let asset = add_asset(ctx, &input.id, &input.blob, &input.name, &input.media_type)?;
+    clear_teaching_starter(ctx, &input.id)?;
     Ok(serde_json::json!({ "id": input.id, "asset_id": asset }))
 }
 
@@ -495,6 +512,7 @@ fn asset_remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     )?;
     ctx.connection()
         .execute("DELETE FROM note_asset WHERE id = ?1", [asset])?;
+    clear_teaching_starter(ctx, id)?;
     // The bytes are not released here: the version the commit door keeps of the note as it was
     // names them (`revision_blob`, slot `asset:<id>`), and they go when that version does.
     Ok(serde_json::json!({ "id": id, "blob": blob }))
@@ -530,10 +548,13 @@ fn asset_reorder(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         })
         .unwrap_or_default();
     for (place, asset) in order.iter().enumerate() {
-        ctx.connection().execute(
-            "UPDATE note_asset SET position = ?2 WHERE id = ?1",
+        let changed = ctx.connection().execute(
+            "UPDATE note_asset SET position = ?2 WHERE id = ?1 AND position <> ?2",
             rusqlite::params![asset, place as f64 + 1.0],
         )?;
+        if changed > 0 {
+            clear_teaching_starter(ctx, id)?;
+        }
     }
     Ok(serde_json::json!({ "id": id }))
 }

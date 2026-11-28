@@ -784,7 +784,7 @@ impl RoomScreen for LibraryPage {
                     &mut b.sel,
                     "filters/clear",
                     &shared::kit_clear_filters(EN),
-                    "FilterX",
+                    "Filter",
                     Handler::FilterClear,
                 );
                 content.push(blocks::empty(
@@ -1970,7 +1970,7 @@ impl RoomScreen for AddPhotosToAlbum {
                         &label,
                         Handler::Tag(format!("add:{}", photo.id)),
                     )
-                    .mark(blocks::thumb_mark(&photo.blob, &label, "photos"))
+                    .mark(blocks::thumb_mark(&photo.id, &label, "photos"))
                     .into_block()
                 })
                 .collect();
@@ -2405,7 +2405,7 @@ impl RoomScreen for PlaceDetail {
                             Handler::Open(format!("photos/photo/{}", p.id)),
                         )
                         .meta(short_day(&p.at))
-                        .mark(blocks::thumb_mark(&p.blob, &label, "photos"))
+                        .mark(blocks::thumb_mark(&p.id, &label, "photos"))
                         .into_block()
                     })
                     .collect();

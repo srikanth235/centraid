@@ -142,6 +142,24 @@ pub(crate) fn act(ctx: &Ctx<'_>, request: &wire::ActRequest) -> Result<wire::Act
         return Ok(refused_check("input_schema", detail));
     }
 
+    // The minted metadata says Core supplies this id when the caller leaves it out. If a caller
+    // supplies one, it must still be a canonical member UUIDv7; seeded slugs belong to founding
+    // data and cannot be used to create a caller-owned row. person.save also edits existing
+    // rows, so validate its id only on its create branch.
+    if command != "person.save" || input.get("create").and_then(Value::as_bool) == Some(true) {
+        for property in &entry.minted {
+            if matches!(property.as_str(), "id" | "item_id")
+                && let Some(id) = input.get(property).and_then(Value::as_str)
+                && !centraid_vault::model::is_minted_id(id)
+            {
+                return Ok(refused_check(
+                    "caller_id_is_minted",
+                    "an id is a lowercase UUIDv7".to_owned(),
+                ));
+            }
+        }
+    }
+
     let input = mint_declared_ids(ctx, &entry.minted, input);
     let command_request = crate::api::Invocation {
         name: command.to_owned(),

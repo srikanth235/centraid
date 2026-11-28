@@ -152,6 +152,73 @@ fn the_launch_pass_is_bounded_and_says_when_more_is_overdue() {
 }
 
 #[test]
+fn a_person_with_too_many_live_readings_purges_in_bounded_leaf_first_steps() {
+    let w = World::new();
+    let person = w
+        .ok("person.add", json!({"title": "Measured person"}))
+        .get("id")
+        .and_then(Value::as_str)
+        .expect("the person id")
+        .to_owned();
+    for minute in 0..4 {
+        let at = format!("2026-03-04T07:{minute:02}:00Z");
+        w.ok(
+            "reading.add",
+            json!({"person_id": person, "metric": "weight_kg", "at": at, "value": 70 + minute}),
+        );
+    }
+    w.ok("entity.trash", json!({"id": person}));
+    w.later(31);
+
+    let step = w
+        .scratch
+        .vault
+        .empty_overdue_trash_step(&w.registry, 3, false)
+        .expect("one bounded launch step");
+    assert_eq!(step.purged, 3, "the step respects its entity-row budget");
+    assert!(
+        step.more,
+        "the due person remains until its complete live-reading closure fits"
+    );
+    assert!(!step.collecting);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM reading WHERE person_id = ?1",
+            &[&person]
+        ),
+        1,
+        "the first bounded step removes only three leaf readings"
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&person]),
+        1,
+        "the parent remains until all dependent readings are gone"
+    );
+
+    let final_step = w
+        .scratch
+        .vault
+        .empty_overdue_trash_step(&w.registry, 3, false)
+        .expect("the next bounded launch step");
+    assert_eq!(
+        final_step.purged, 2,
+        "the final reading goes before its parent"
+    );
+    assert!(!final_step.more);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM reading WHERE person_id = ?1",
+            &[&person]
+        ),
+        0
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&person]),
+        0
+    );
+}
+
+#[test]
 fn a_row_still_inside_its_window_is_not_taken_by_the_pass() {
     let w = World::new();
     let (id, _) = w.document("Recent", "recent");

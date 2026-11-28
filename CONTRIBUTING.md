@@ -6,7 +6,7 @@ Centraid is a **solo-maintained** project. Review bandwidth is the bottleneck. T
 
 1. **Open or link an issue** using the [proposal](.github/ISSUE_TEMPLATE/proposal.yml) or [bug](.github/ISSUE_TEMPLATE/bug.yml) template. Blank issues are disabled.
 2. **Discuss features before implementing** — a short issue beats a large surprise PR.
-3. **Read** [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) and any linked `docs/` for the area you touch.
+3. **Read** [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) and the relevant guidance under `.claude/skills/` or the package README for the area you touch.
 
 ## PR requirements
 
@@ -16,14 +16,14 @@ Centraid is a **solo-maintained** project. Review bandwidth is the bottleneck. T
 | **Linked issue** | `Fixes #N` / `Refs #N` in the description. |
 | **Testing evidence** | Commands run and results (or why not). |
 | **Screenshots** | For UI changes: each affected platform you claim (iOS / Android). |
-| **Green local gates** | `cargo xtask gate --profile local` while iterating; `--profile pr` before you push is the entrypoint CI runs. A documentation-site change should pass `bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke`. A change under `mobile/` should also pass `cargo xtask gate --profile mobile-jvm`. |
+| **Green local gates** | `cargo xtask gate --profile local` while iterating; `--profile pr` before you push is the entrypoint CI runs. A site change under `scripts/docs-site/` should pass `bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke`. A change under `mobile/` should also pass `cargo xtask gate --profile mobile-jvm`. |
 
 Low-effort, fully generated PRs with no issue link, no tests, and no evidence the author ran the app will be closed.
 
 ## AI assistance policy
 
 - Using agents is fine and expected in this repo's own workflow.
-- **Your agents must read the repo docs** (`AGENTS.md`, relevant `docs/`).
+- **Your agents must read repository guidance** (`AGENTS.md`, the relevant `.claude/skills/` guide, and package README where applicable).
 - **You must understand and be able to defend** every line you submit.
 - **You must test** what you submit — "the model said it passed" is not enough without command output.
 - Do not submit secrets, signing material, or production vault data.
@@ -50,7 +50,7 @@ Every user-facing gate lands with a **demonstrated red** recorded in the PR desc
 ## House rules pointers
 
 - Conventional Commits + issue suffix: `type(scope): subject (#123)`, checked by `.githooks/commit-msg` on each commit and on the PR title (enable the hooks once with `git config core.hooksPath .githooks`)
-- Docs write-back: if you learn a gotcha, update `docs/` ([AGENTS.md](AGENTS.md)) — and a footgun that cost you an hour earns a Pitfalls entry in the skill under `.claude/skills/` for that area
+- Guidance write-back: if you learn a gotcha, update the relevant `.claude/skills/` guide or package README ([AGENTS.md](AGENTS.md)) — and a footgun that cost you an hour earns a Pitfalls entry in the skill for that area
 - Tools via repo entrypoints only — `cargo xtask` for Rust gates and `bun run docs:build && bun run docs:smoke` for the documentation site. Bun is not a TypeScript lint, format, or typecheck toolchain here; never use raw `npx <tool>`.
 
 ## Security

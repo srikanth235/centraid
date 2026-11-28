@@ -1,11 +1,11 @@
 room app_place key="health"
   header title="Health" subtitle="2026-11-26"
     key tool sym="ChevronLeft" "Previous day" #key/prev
-    key add sym="Edit" "Edit figures" #key/edit
+    key add sym="Pencil" "Edit figures" #key/edit
   band home=#band/home more=#band/more
     tab "Summary" sym="Heart" selected #tab/summary
     tab "Workouts" sym="Activity" #tab/workouts
-    tab "Vitals" sym="Pulse" #tab/vitals
+    tab "Vitals" sym="Activity" #tab/vitals
     menu #band/more/menu
       section
         item "Follow Health" #more/follow-health

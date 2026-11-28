@@ -152,6 +152,9 @@ pub(crate) fn set_tagged(
             [id, concept],
         )?
     };
+    if changed > 0 {
+        crate::commands::note::clear_teaching_starter(ctx, id)?;
+    }
     Ok(changed > 0)
 }
 

@@ -224,6 +224,19 @@ fn an_opening_balance_needs_its_day_and_the_currency_may_change_before_the_first
         "account.set_opening",
         json!({ "id": id, "opening_minor": 0 }),
     );
+    w.ok(
+        "account.set_opening",
+        json!({ "id": id, "opening_minor": 725, "opening_on": "2026-01-02" }),
+    );
+    w.ok(
+        "account.set_opening",
+        json!({ "id": id, "opening_minor": 0, "opening_on": null }),
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT opening_on FROM account WHERE id = ?1", &[&id]),
+        None,
+        "an explicit null clears an opening day"
+    );
     w.ok("account.edit", json!({ "id": id, "currency": "eur" }));
     assert_eq!(
         w.one::<String>("SELECT currency FROM account WHERE id = ?1", &[&id]),

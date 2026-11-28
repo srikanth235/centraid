@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::native::dates::Stamp;
 use crate::native::door::Door;
 use crate::native::meta::{Field, FieldType, Kind, Via};
+use centraid_domain::row::Cell;
 
 /// The days before today the runtime reads events in, in the person's zone, with every repeating
 /// series expanded (R-1088-8). An event farther away is read as stored.
@@ -99,16 +100,16 @@ pub const SEALED: &str = "sealed";
 #[must_use]
 pub fn money(minor: i64, currency: &str) -> String {
     let digits = usize::from(centraid_domain::money::minor_units(currency));
-    if digits == 0 {
-        return format!("{minor} {currency}");
-    }
-    let scale = 10_i64.pow(u32::try_from(digits).unwrap_or(2));
     let sign = if minor < 0 { "-" } else { "" };
-    let abs = minor.abs();
+    let magnitude = minor.unsigned_abs();
+    if digits == 0 {
+        return format!("{sign}{magnitude} {currency}");
+    }
+    let scale = 10_u64.pow(u32::try_from(digits).unwrap_or(2));
     format!(
         "{sign}{}.{:0digits$} {currency}",
-        abs / scale,
-        abs % scale,
+        magnitude / scale,
+        magnitude % scale,
         digits = digits
     )
 }
@@ -784,6 +785,7 @@ impl World {
             .filter_map(|(id, row)| Some((id.clone(), text(row, "title")?)))
             .collect();
         let mut splits: BTreeMap<String, String> = BTreeMap::new();
+        let mut split_counts: BTreeMap<String, usize> = BTreeMap::new();
         for chunk in ids.chunks(IN_CHUNK) {
             let marks = vec!["?"; chunk.len()].join(", ");
             for split in door.table_where(
@@ -798,6 +800,10 @@ impl World {
                     (text(&split, "txn_id"), text(&split, "category_id"))
                 {
                     splits.entry(txn_id).or_insert(category_id);
+                }
+                if let Some(txn_id) = text(&split, "txn_id") {
+                    let count = split_counts.entry(txn_id.to_owned()).or_default();
+                    *count = count.saturating_add(1);
                 }
             }
         }
@@ -849,6 +855,19 @@ impl World {
                 fields.insert("status", Val::Enum(value));
             }
             let mut row = row_of(Kind::Transaction, &id, entity, fields);
+            row.extra.insert("txn_account_id", account_id.clone());
+            row.extra.insert(
+                "txn_category_id",
+                splits.get(&id).cloned().unwrap_or_default(),
+            );
+            row.extra.insert(
+                "txn_split_count",
+                split_counts
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_default()
+                    .to_string(),
+            );
             row.date = text(txn, "posted_on")
                 .and_then(|posted| Stamp::parse(&posted))
                 .map(|posted| Stamp {
@@ -863,6 +882,10 @@ impl World {
 
     fn load_money_lists(&mut self, door: &dyn Door, scopes: &Scopes) -> Result<(), String> {
         let account_entities = &scopes.of("account").entities;
+        let account_titles: BTreeMap<String, String> = account_entities
+            .iter()
+            .filter_map(|(id, row)| Some((id.clone(), text(row, "title")?)))
+            .collect();
         for account in by_ids(
             door,
             "account",
@@ -968,7 +991,7 @@ impl World {
         }
         let rules = door.window(&WindowQuery {
             table: "rule",
-            columns: "id, pattern, category_id, position, created_at",
+            columns: "id, pattern, display_name, category_id, position, created_at",
             sort: "created_at",
             pk: "id",
             predicate: "",
@@ -981,32 +1004,74 @@ impl World {
         }
         for rule in rules.rows {
             let id = text(&rule, "id").unwrap_or_default();
+            let pattern_text = text(&rule, "pattern").unwrap_or_default();
             let pattern: serde_json::Value =
-                serde_json::from_str(&text(&rule, "pattern").unwrap_or_default())
-                    .unwrap_or(serde_json::Value::Null);
+                serde_json::from_str(&pattern_text).unwrap_or(serde_json::Value::Null);
             let matched = pattern["text"].as_str().unwrap_or_default().to_owned();
+            let category_id = text(&rule, "category_id").unwrap_or_default();
+            let display_name = text(&rule, "display_name").unwrap_or_default();
+            let created = text(&rule, "created_at").unwrap_or_default();
+            let position_text = rule
+                .get("position")
+                .map(Cell::to_cursor_text)
+                .unwrap_or_default();
             let mut fields = BTreeMap::new();
             put(
                 &mut fields,
                 "category",
-                text(&rule, "category_id")
-                    .and_then(|category| titles.get(&category).cloned())
-                    .map(Val::Text),
+                titles.get(&category_id).cloned().map(Val::Text),
             );
-            fields.insert(
-                "position",
-                Val::Num(int(&rule, "position").unwrap_or_default()),
+            if let Some(position) = int(&rule, "position") {
+                fields.insert("position", Val::Num(position));
+            }
+            let mut extra = BTreeMap::new();
+            extra.insert("rule_pattern", pattern_text);
+            extra.insert(
+                "rule_match",
+                pattern["match"].as_str().unwrap_or_default().to_owned(),
             );
+            extra.insert(
+                "rule_min",
+                pattern["min"]
+                    .as_i64()
+                    .map_or_else(String::new, |n| n.to_string()),
+            );
+            extra.insert(
+                "rule_max",
+                pattern["max"]
+                    .as_i64()
+                    .map_or_else(String::new, |n| n.to_string()),
+            );
+            extra.insert(
+                "rule_account_id",
+                pattern["account"].as_str().unwrap_or_default().to_owned(),
+            );
+            extra.insert(
+                "rule_account_title",
+                pattern["account"]
+                    .as_str()
+                    .and_then(|account| account_titles.get(account))
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            extra.insert("rule_category_id", category_id);
+            // These columns are nullable in SQLite but cannot be empty strings when present, so
+            // the empty string preserves the distinction from every valid stored value.
+            extra.insert("rule_display_name", display_name);
+            extra.insert("rule_position", position_text);
+            extra.insert("rule_created_at", created.clone());
+            // Rules are standalone rows with no updated_at column. Keep the absence explicit.
+            extra.insert("rule_updated_at", String::new());
             self.insert(Row {
                 kind: Kind::Rule,
                 name: matched,
                 id,
-                date: text(&rule, "created_at").and_then(|at| Stamp::parse(&at)),
+                date: Stamp::parse(&created),
                 fields,
                 trashed: false,
-                created: text(&rule, "created_at").unwrap_or_default(),
+                created,
                 updated: String::new(),
-                extra: BTreeMap::new(),
+                extra,
             });
         }
         Ok(())
@@ -1540,6 +1605,21 @@ pub fn field_type(kind: Kind, name: &str) -> Option<FieldType> {
 #[must_use]
 pub fn vault_kind_of(kind: Kind) -> Option<&'static str> {
     Some(kind.spec().entity)
+}
+
+#[cfg(test)]
+mod money_boundary_tests {
+    use super::money;
+
+    #[test]
+    fn money_formats_i64_boundaries_for_zero_two_and_three_decimal_currencies() {
+        assert_eq!(money(i64::MIN, "JPY"), "-9223372036854775808 JPY");
+        assert_eq!(money(i64::MAX, "JPY"), "9223372036854775807 JPY");
+        assert_eq!(money(i64::MIN, "USD"), "-92233720368547758.08 USD");
+        assert_eq!(money(i64::MAX, "USD"), "92233720368547758.07 USD");
+        assert_eq!(money(i64::MIN, "KWD"), "-9223372036854775.808 KWD");
+        assert_eq!(money(i64::MAX, "KWD"), "9223372036854775.807 KWD");
+    }
 }
 
 fn edge_rows(window: crate::native::door::Window) -> Result<Vec<(String, String)>, String> {

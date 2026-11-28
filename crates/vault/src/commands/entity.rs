@@ -301,9 +301,13 @@ pub(crate) fn trash_closure(
 pub fn held_count(connection: &Connection, id: &str) -> Result<i64> {
     let found = require(connection, id)?;
     let mut counted = 0;
+    let mut seen = HashSet::from([id.to_owned()]);
     let mut frontier = vec![found];
     while let Some(holder) = frontier.pop() {
         for member in held(connection, &holder)? {
+            if !seen.insert(member.clone()) {
+                continue;
+            }
             counted += 1;
             if let Some(member) = find(connection, &member)? {
                 frontier.push(member);
@@ -480,6 +484,14 @@ pub(crate) fn move_home(ctx: &CommandCtx<'_, '_>, id: &str, parent: Option<&str>
     )?;
     if changed > 0 {
         ctx.touch(id)?;
+        let note: bool = ctx.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if note {
+            crate::commands::note::clear_teaching_starter(ctx, id)?;
+        }
     }
     Ok(changed > 0)
 }
@@ -675,6 +687,143 @@ fn trash_row(
     Ok(())
 }
 
+/// Entity rows whose purge must happen before this row. `empty_trash` uses the same dependency
+/// graph to pick bounded leaf work; `purge_one` uses it to retain contents-before-holder order.
+fn purge_children(
+    connection: &Connection,
+    id: &str,
+    found: &Found,
+    stop_after: Option<usize>,
+) -> Result<Vec<String>> {
+    let query_ids = |sql: &str| -> Result<Vec<String>> {
+        if let Some(limit) = stop_after {
+            let sql = format!("{sql} LIMIT ?2");
+            Ok(connection
+                .prepare_cached(&sql)?
+                .query_map(
+                    rusqlite::params![id, limit.saturating_add(1) as i64],
+                    |row| row.get(0),
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        } else {
+            ids(connection, sql, id)
+        }
+    };
+    let mut children = Vec::new();
+    let mut seen = HashSet::new();
+    extend_unique(
+        &mut children,
+        &mut seen,
+        query_ids("SELECT id FROM entity WHERE trashed_by = ?1 ORDER BY n DESC")?,
+    );
+    if stop_after.is_some_and(|limit| children.len() > limit) {
+        return Ok(children);
+    }
+    for (table, columns, rule) in PURGE_RULES {
+        let first = columns.split(',').next().unwrap_or_default();
+        match rule {
+            PurgeRule::Purge => extend_unique(
+                &mut children,
+                &mut seen,
+                query_ids(&format!("SELECT id FROM {table} WHERE {first} = ?1"))?,
+            ),
+            PurgeRule::Home => {
+                let sql = if stop_after.is_some() {
+                    "SELECT e.id FROM entity e JOIN entity_kind k ON k.code = e.kind
+                      WHERE e.parent_id = ?1 AND (?2 OR k.may_be_top = 0)
+                      ORDER BY e.n DESC LIMIT ?3"
+                } else {
+                    "SELECT e.id FROM entity e JOIN entity_kind k ON k.code = e.kind
+                      WHERE e.parent_id = ?1 AND (?2 OR k.may_be_top = 0)
+                      ORDER BY e.n DESC"
+                };
+                let held: Vec<String> = if let Some(limit) = stop_after {
+                    connection
+                        .prepare_cached(sql)?
+                        .query_map(
+                            rusqlite::params![
+                                id,
+                                found.deleted_at.is_some(),
+                                limit.saturating_add(1) as i64
+                            ],
+                            |row| row.get(0),
+                        )?
+                        .collect::<rusqlite::Result<_>>()?
+                } else {
+                    connection
+                        .prepare_cached(sql)?
+                        .query_map(rusqlite::params![id, found.deleted_at.is_some()], |row| {
+                            row.get(0)
+                        })?
+                        .collect::<rusqlite::Result<_>>()?
+                };
+                extend_unique(&mut children, &mut seen, held);
+            }
+            PurgeRule::Detach | PurgeRule::Drop | PurgeRule::Forget | PurgeRule::Refuse => {}
+        }
+        if stop_after.is_some_and(|limit| children.len() > limit) {
+            return Ok(children);
+        }
+    }
+    Ok(children)
+}
+
+fn extend_unique(into: &mut Vec<String>, seen: &mut HashSet<String>, rows: Vec<String>) {
+    for child in rows {
+        if seen.insert(child.clone()) {
+            into.push(child);
+        }
+    }
+}
+
+/// Whether a complete purge dependency closure fits in `remaining` entity rows. Every child query
+/// stops after `remaining + 1`, so a very large holder is refused for this limited pass without
+/// materializing its full subtree.
+fn purge_closure_fits(connection: &Connection, id: &str, remaining: usize) -> Result<bool> {
+    let mut seen = HashSet::new();
+    let mut stack = vec![id.to_owned()];
+    while let Some(current) = stack.pop() {
+        if !seen.insert(current.clone()) {
+            continue;
+        }
+        if seen.len() > remaining {
+            return Ok(false);
+        }
+        let Some(found) = find(connection, &current)? else {
+            continue;
+        };
+        let children = purge_children(connection, &current, &found, Some(remaining - seen.len()))?;
+        if seen.len().saturating_add(children.len()) > remaining {
+            return Ok(false);
+        }
+        stack.extend(children);
+    }
+    Ok(true)
+}
+
+/// A due Person's reading rows are a `PurgeRule` dependency but are not themselves trashed with
+/// the person. Remove only the indexed prefix that fits this maintenance batch; the person stays
+/// due and the next pass reads the new prefix after these rows have gone.
+fn purge_person_reading_prefix(
+    ctx: &CommandCtx<'_, '_>,
+    person_id: &str,
+    limit: usize,
+    purged: &mut Vec<String>,
+) -> Result<()> {
+    let readings: Vec<String> = ctx
+        .connection()
+        .prepare_cached(
+            "SELECT id FROM reading INDEXED BY reading_by_person
+              WHERE person_id = ?1 ORDER BY metric, at, id LIMIT ?2",
+        )?
+        .query_map(rusqlite::params![person_id, limit as i64], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for reading_id in readings {
+        purge_one(ctx, &reading_id, purged)?;
+    }
+    Ok(())
+}
+
 /// Purge one entity, contents first: what the trash took with it (and theirs in turn), then
 /// [`PURGE_RULES`] for whatever else pointed at it.
 pub(crate) fn purge_one(
@@ -683,148 +832,143 @@ pub(crate) fn purge_one(
     purged: &mut Vec<String>,
 ) -> Result<()> {
     let connection = ctx.connection();
-    let Some(found) = find(connection, id)? else {
-        return Ok(());
-    };
-    for member in ids(
-        connection,
-        "SELECT id FROM entity WHERE trashed_by = ?1 ORDER BY n DESC",
-        id,
-    )? {
-        purge_one(ctx, &member, purged)?;
-    }
-    for (table, columns, rule) in PURGE_RULES {
-        let first = columns.split(',').next().unwrap_or_default();
-        match rule {
-            PurgeRule::Detach => {
-                let set = columns
-                    .split(',')
-                    .map(|column| format!("{column} = NULL"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                // The host/child auto-touch TEMP triggers stamp `updated_at` and re-index every
-                // detached referrer.
-                connection.execute(
-                    &format!("UPDATE {table} SET {set} WHERE {first} = ?1"),
-                    [id],
-                )?;
-            }
-            PurgeRule::Purge => {
-                for referrer in ids(
-                    connection,
-                    &format!("SELECT id FROM {table} WHERE {first} = ?1"),
-                    id,
-                )? {
-                    purge_one(ctx, &referrer, purged)?;
+    // A holder can contain an arbitrarily large number of rows. Walk that graph explicitly in
+    // post-order so neither a deep home chain nor a wide account/person cascade consumes the Rust
+    // call stack. `seen` also prevents a malformed or multiply referenced graph from scheduling a
+    // row more than once; the schema's own foreign keys still decide whether its deletion is valid.
+    let mut stack = vec![(id.to_owned(), false)];
+    let mut seen = HashSet::from([id.to_owned()]);
+    while let Some((current, expanded)) = stack.pop() {
+        let Some(found) = find(connection, &current)? else {
+            continue;
+        };
+        if !expanded {
+            let children = purge_children(connection, &current, &found, None)?;
+            stack.push((current, true));
+            for child in children.into_iter().rev() {
+                if seen.insert(child.clone()) {
+                    stack.push((child, false));
                 }
             }
-            PurgeRule::Home => {
-                // Whatever is still homed here: in the trash with a holder that is in it, so it
-                // goes; or, of a holder with no trash, it goes only if it needs a home.
-                let held: Vec<String> = connection
-                    .prepare(
-                        "SELECT e.id FROM entity e JOIN entity_kind k ON k.code = e.kind
-                          WHERE e.parent_id = ?1 AND (?2 OR k.may_be_top = 0) ORDER BY e.n DESC",
-                    )?
-                    .query_map(rusqlite::params![id, found.deleted_at.is_some()], |row| {
-                        row.get(0)
-                    })?
-                    .collect::<rusqlite::Result<_>>()?;
-                for held in held {
-                    purge_one(ctx, &held, purged)?;
+            continue;
+        }
+
+        let id = current.as_str();
+        for (table, columns, rule) in PURGE_RULES {
+            let first = columns.split(',').next().unwrap_or_default();
+            match rule {
+                PurgeRule::Detach => {
+                    let set = columns
+                        .split(',')
+                        .map(|column| format!("{column} = NULL"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    // The host/child auto-touch TEMP triggers stamp `updated_at` and re-index every
+                    // detached referrer.
+                    connection.execute(
+                        &format!("UPDATE {table} SET {set} WHERE {first} = ?1"),
+                        [id],
+                    )?;
                 }
-                let detached = ids(connection, "SELECT id FROM entity WHERE parent_id = ?1", id)?;
-                connection.execute(
+                // These referrers were scheduled above and have now been purged before this row.
+                PurgeRule::Purge => {}
+                PurgeRule::Home => {
+                    // Whatever is still homed here: in the trash with a holder that is in it, so it
+                    // goes; or, of a holder with no trash, it goes only if it needs a home.
+                    let detached =
+                        ids(connection, "SELECT id FROM entity WHERE parent_id = ?1", id)?;
+                    connection.execute(
                     "UPDATE entity SET parent_id = NULL, parent_kind = NULL WHERE parent_id = ?1",
                     [id],
                 )?;
-                for row in &detached {
-                    ctx.touch(row)?;
+                    for row in &detached {
+                        ctx.touch(row)?;
+                    }
                 }
-            }
-            PurgeRule::Drop => {
-                // A line left with other parts must still sum: Money says what becomes of them.
-                if *table == "txn_split" {
-                    crate::commands::txn::refile_parts_of(ctx, id)?;
+                PurgeRule::Drop => {
+                    // A line left with other parts must still sum: Money says what becomes of them.
+                    if *table == "txn_split" {
+                        crate::commands::txn::refile_parts_of(ctx, id)?;
+                    }
+                    connection.execute(&format!("DELETE FROM {table} WHERE {first} = ?1"), [id])?;
                 }
-                connection.execute(&format!("DELETE FROM {table} WHERE {first} = ?1"), [id])?;
-            }
-            // WHAT AN ORIGIN FILLS IS THE TARGET OF ITS FOLLOW, for whatever kind it is (an
-            // account, a calendar, a folder): the follow stops with it, as `follow.stop` stops
-            // one. The sources it kept are forgotten (the rows they named stay the member's own,
-            // or are already gone with the target and leave only their tombstones), and the
-            // origin goes.
-            PurgeRule::Forget => {
-                connection.execute(
+                // WHAT AN ORIGIN FILLS IS THE TARGET OF ITS FOLLOW, for whatever kind it is (an
+                // account, a calendar, a folder): the follow stops with it, as `follow.stop` stops
+                // one. The sources it kept are forgotten (the rows they named stay the member's own,
+                // or are already gone with the target and leave only their tombstones), and the
+                // origin goes.
+                PurgeRule::Forget => {
+                    connection.execute(
                     "DELETE FROM source WHERE origin_id IN (SELECT id FROM origin WHERE fills = ?1)",
                     [id],
                 )?;
-                connection.execute("DELETE FROM origin WHERE fills = ?1", [id])?;
+                    connection.execute("DELETE FROM origin WHERE fills = ?1", [id])?;
+                }
+                PurgeRule::Refuse => {}
             }
-            PurgeRule::Refuse => {}
         }
-    }
-    // A guest that is only this person has nothing left to be but a row with no address and no
-    // person, which the table refuses: those go before the person does, the others let go.
-    if found.kind == Kind::Person {
-        for event in ids(
-            connection,
-            "SELECT DISTINCT event_id FROM event_guest WHERE person_id = ?1 AND address IS NULL",
-            id,
-        )? {
-            connection.execute(
+        // A guest that is only this person has nothing left to be but a row with no address and no
+        // person, which the table refuses: those go before the person does, the others let go.
+        if found.kind == Kind::Person {
+            for event in ids(
+                connection,
+                "SELECT DISTINCT event_id FROM event_guest WHERE person_id = ?1 AND address IS NULL",
+                id,
+            )? {
+                connection.execute(
                 "DELETE FROM event_guest WHERE event_id = ?1 AND person_id = ?2 AND address IS NULL",
                 [event.as_str(), id],
             )?;
-            ctx.touch(&event)?;
+                ctx.touch(&event)?;
+            }
         }
-    }
-    // An album's cover is a photograph's bytes: once those are purged the cover
-    // goes, so the bytes are not held by a picture of something that is gone.
-    if found.kind == Kind::Photo {
-        connection.execute(
-            "UPDATE container SET cover = NULL
+        // An album's cover is a photograph's bytes: once those are purged the cover
+        // goes, so the bytes are not held by a picture of something that is gone.
+        if found.kind == Kind::Photo {
+            connection.execute(
+                "UPDATE container SET cover = NULL
               WHERE cover = (SELECT blob FROM photo WHERE id = ?1)",
-            [id],
-        )?;
-    }
-    // The people and things a note was about lose its words from their search
-    // text; they are not touched, only re-indexed.
-    for target in ids(
-        connection,
-        "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'about'",
-        id,
-    )? {
-        ctx.mark_for_index(&target);
-    }
-    // What the purged entity labelled (a tag on things, a list or album that
-    // held them, a relation between people) loses its title from their text;
-    // the edges go with the entity, so they are named before it goes.
-    for labelled in ids(
-        connection,
-        "SELECT from_id FROM edge WHERE to_id = ?1 AND rel = 'tagged'
+                [id],
+            )?;
+        }
+        // The people and things a note was about lose its words from their search
+        // text; they are not touched, only re-indexed.
+        for target in ids(
+            connection,
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'about'",
+            id,
+        )? {
+            ctx.mark_for_index(&target);
+        }
+        // What the purged entity labelled (a tag on things, a list or album that
+        // held them, a relation between people) loses its title from their text;
+        // the edges go with the entity, so they are named before it goes.
+        for labelled in ids(
+            connection,
+            "SELECT from_id FROM edge WHERE to_id = ?1 AND rel = 'tagged'
          UNION SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'contains'
          UNION SELECT from_id FROM edge WHERE label_id = ?1
          UNION SELECT to_id FROM edge WHERE label_id = ?1",
-        id,
-    )? {
-        ctx.mark_for_index(&labelled);
-    }
-    // The index forgets the entity FIRST: a purge names the words the entity holds
-    // now (`index::purge`), and a Locker item's plain text is its sidecars' rows.
-    crate::index::purge(connection, id)?;
-    // A Locker item's sidecars are deleted explicitly, in this commit, though
-    // they declare ON DELETE CASCADE. A cascade would fire the same `AFTER DELETE` triggers (the
-    // commit's touch triggers and the history's rely on that for every other child); the explicit
-    // deletes only keep the order plain: sidecars, then the item row, then the entity.
-    if found.kind == Kind::LockerItem {
-        for table in ["locker_item_field", "locker_item_passkey"] {
-            connection.execute(&format!("DELETE FROM {table} WHERE item_id = ?1"), [id])?;
+            id,
+        )? {
+            ctx.mark_for_index(&labelled);
         }
-        connection.execute("DELETE FROM locker_item WHERE id = ?1", [id])?;
+        // The index forgets the entity FIRST: a purge names the words the entity holds
+        // now (`index::purge`), and a Locker item's plain text is its sidecars' rows.
+        crate::index::purge(connection, id)?;
+        // A Locker item's sidecars are deleted explicitly, in this commit, though
+        // they declare ON DELETE CASCADE. A cascade would fire the same `AFTER DELETE` triggers (the
+        // commit's touch triggers and the history's rely on that for every other child); the explicit
+        // deletes only keep the order plain: sidecars, then the item row, then the entity.
+        if found.kind == Kind::LockerItem {
+            for table in ["locker_item_field", "locker_item_passkey"] {
+                connection.execute(&format!("DELETE FROM {table} WHERE item_id = ?1"), [id])?;
+            }
+            connection.execute("DELETE FROM locker_item WHERE id = ?1", [id])?;
+        }
+        connection.execute("DELETE FROM entity WHERE id = ?1", [id])?;
+        purged.push(id.to_owned());
     }
-    connection.execute("DELETE FROM entity WHERE id = ?1", [id])?;
-    purged.push(id.to_owned());
     Ok(())
 }
 
@@ -889,6 +1033,14 @@ pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<
     )?;
     if changed > 0 {
         crate::commands::note::resolve_waiting(ctx, id)?;
+        let note: bool = ctx.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if note {
+            crate::commands::note::clear_teaching_starter(ctx, id)?;
+        }
     }
     Ok(changed > 0)
 }
@@ -1145,11 +1297,55 @@ struct EmptyTrashInput {
     due_only: Option<bool>,
     limit: Option<u64>,
     defer_collect: Option<bool>,
+    after: Option<String>,
+}
+
+fn parse_empty_trash_cursor(after: Option<&str>) -> Result<Option<(String, i64, bool)>> {
+    let Some(after) = after.filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let mut fields = after.split('\u{1f}');
+    let (Some(at), Some(raw_n), Some(raw_deferred)) = (fields.next(), fields.next(), fields.next())
+    else {
+        return Err(VaultError::InvalidInput {
+            name: "after".to_owned(),
+            detail: "the trash cursor is not valid".to_owned(),
+        });
+    };
+    let n = raw_n
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| VaultError::InvalidInput {
+            name: "after".to_owned(),
+            detail: "the trash cursor is not valid".to_owned(),
+        })?;
+    let deferred = match raw_deferred {
+        "0" => false,
+        "1" => true,
+        _ => {
+            return Err(VaultError::InvalidInput {
+                name: "after".to_owned(),
+                detail: "the trash cursor is not valid".to_owned(),
+            });
+        }
+    };
+    if fields.next().is_some() {
+        return Err(VaultError::InvalidInput {
+            name: "after".to_owned(),
+            detail: "the trash cursor is not valid".to_owned(),
+        });
+    }
+    Ok(Some((at.to_owned(), n, deferred)))
+}
+
+fn empty_trash_cursor(at: &str, n: i64, deferred: bool) -> String {
+    format!("{at}\u{1f}{n}\u{1f}{}", u8::from(deferred))
 }
 
 /// Purge what is in the trash: one kind's (with `with_kind`, a second beside it: a People trash holds people and lists), or every kind's; all of it, or only
 /// what has waited out its window; and, with a `limit`, at most that many
-/// roots (what went with them is not counted against it), saying `more` when
+/// entity rows, children before their holders, saying `more` when
 /// something else is due. A target refused by its kind's purge rule (such as the owner's person,
 /// the default calendar, or an activity kind that still has live uses) stays in the trash and does
 /// not stop the rest. With
@@ -1160,6 +1356,13 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let due_only = input.due_only.unwrap_or(false);
     let limit = input.limit.and_then(|limit| usize::try_from(limit).ok());
     let defer_collect = input.defer_collect.unwrap_or(false);
+    let mut after = parse_empty_trash_cursor(input.after.as_deref())?;
+    if input.after.is_some() && limit.is_none() {
+        return Err(VaultError::InvalidInput {
+            name: "after".to_owned(),
+            detail: "a trash cursor requires a limited pass".to_owned(),
+        });
+    }
     // A pass that empties only what is overdue trusts the clock only within bounds of the vault's
     // last commit (#1191, V19): otherwise nothing is overdue.
     if due_only
@@ -1172,11 +1375,11 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let kinds = input
         .kinds
         .unwrap_or_else(|| input.kind.into_iter().chain(input.with_kind).collect());
-    let kind_filter = if kinds.is_empty() {
+    let kind_filter_scan = if kinds.is_empty() {
         String::new()
     } else {
         format!(
-            "AND kind IN ({})",
+            "AND e.kind IN ({})",
             (1..=kinds.len())
                 .map(|index| format!("?{}", index + 5))
                 .collect::<Vec<_>>()
@@ -1184,58 +1387,162 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         )
     };
     let mut purged = Vec::new();
-    let mut roots = 0usize;
     let mut more = false;
+    let mut deferred = after.as_ref().is_some_and(|(_, _, deferred)| *deferred);
+    let mut next_cursor = None;
     // The doomed are read in chunks, in the order they went to the trash, so a pass of a few
     // roots reads a few chunks and not the whole trash (a batch of the launch tidy pays for
     // what it purges, not for what is left).
-    let mut after: Option<(String, i64)> = None;
     'pass: loop {
-        let sql = format!(
-            "SELECT id, deleted_at, n FROM entity
-              WHERE deleted_at IS NOT NULL {kind_filter}
-                AND (?1 = 0 OR purge_at <= ?2)
-                AND (?3 IS NULL OR (deleted_at, n) > (?3, ?4))
-              ORDER BY deleted_at, n LIMIT ?5"
-        );
-        let chunk: Vec<(String, String, i64)> = ctx
-            .connection()
-            .prepare(&sql)?
-            .query_map(
-                rusqlite::params_from_iter(
-                    std::iter::once(rusqlite::types::Value::Integer(i64::from(due_only)))
-                        .chain([
-                            rusqlite::types::Value::Text(ctx.now.clone()),
-                            after
-                                .as_ref()
-                                .map_or(rusqlite::types::Value::Null, |(at, _)| at.clone().into()),
-                            rusqlite::types::Value::Integer(after.as_ref().map_or(0, |(_, n)| *n)),
-                            rusqlite::types::Value::Integer(DOOMED_CHUNK),
-                        ])
-                        .chain(kinds.iter().cloned().map(rusqlite::types::Value::Text)),
-                ),
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?
-            .collect::<rusqlite::Result<_>>()?;
-        let Some((_, last_at, last_n)) = chunk.last().cloned() else {
+        let paged = limit.is_some();
+        let mut chunk: Vec<(String, String, i64)>;
+        let page_has_more;
+        if paged {
+            let mut candidate_params = vec![
+                rusqlite::types::Value::Integer(i64::from(due_only)),
+                rusqlite::types::Value::Text(ctx.now.clone()),
+                rusqlite::types::Value::Null,
+                rusqlite::types::Value::Integer(0),
+                rusqlite::types::Value::Integer(DOOMED_CHUNK + 1),
+            ];
+            candidate_params.extend(kinds.iter().cloned().map(rusqlite::types::Value::Text));
+            let read_candidates = |sql: &str,
+                                   params: Vec<rusqlite::types::Value>|
+             -> Result<Vec<(String, String, i64)>> {
+                Ok(ctx
+                    .connection()
+                    .prepare(sql)?
+                    .query_map(rusqlite::params_from_iter(params), |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?)
+            };
+            if let Some((after_at, after_n, _)) = &after {
+                // SQLite may use only the deleted_at prefix of a row-value cursor predicate.
+                // Read the equal-timestamp suffix and later timestamps as separate index ranges
+                // so a page never rescans prior rows that share the cursor timestamp.
+                let equal_sql = format!(
+                    "SELECT e.id, e.deleted_at, e.n FROM entity e
+                      WHERE e.deleted_at = ?3 AND e.n > ?4
+                        AND (?1 = 0 OR e.purge_at <= ?2) {kind_filter_scan}
+                      ORDER BY e.n LIMIT ?5"
+                );
+                candidate_params[2] = after_at.clone().into();
+                candidate_params[3] = (*after_n).into();
+                chunk = read_candidates(&equal_sql, candidate_params.clone())?;
+                let equal_has_more = chunk.len() > DOOMED_CHUNK as usize;
+                if !equal_has_more && chunk.len() < (DOOMED_CHUNK + 1) as usize {
+                    let remaining = (DOOMED_CHUNK + 1) as usize - chunk.len();
+                    let later_sql = format!(
+                        "SELECT e.id, e.deleted_at, e.n FROM entity e
+                          WHERE e.deleted_at > ?3
+                            AND (?1 = 0 OR e.purge_at <= ?2) {kind_filter_scan}
+                          ORDER BY e.deleted_at, e.n LIMIT ?5"
+                    );
+                    candidate_params[3] = 0.into();
+                    candidate_params[4] = (remaining as i64).into();
+                    chunk.extend(read_candidates(&later_sql, candidate_params)?);
+                }
+            } else {
+                let sql = format!(
+                    "SELECT e.id, e.deleted_at, e.n FROM entity e
+                      WHERE e.deleted_at IS NOT NULL
+                        AND (?1 = 0 OR e.purge_at <= ?2) {kind_filter_scan}
+                      ORDER BY e.deleted_at, e.n LIMIT ?5"
+                );
+                chunk = read_candidates(&sql, candidate_params)?;
+            }
+            page_has_more = chunk.len() > DOOMED_CHUNK as usize;
+            chunk.truncate(DOOMED_CHUNK as usize);
+        } else {
+            let sql = format!(
+                "SELECT e.id, e.deleted_at, e.n FROM entity e
+                  WHERE e.deleted_at IS NOT NULL
+                    AND (?1 = 0 OR e.purge_at <= ?2)
+                    AND (?3 IS NULL OR (e.deleted_at, e.n) > (?3, ?4)) {kind_filter_scan}
+                  ORDER BY e.deleted_at, e.n LIMIT ?5"
+            );
+            let mut params = vec![
+                rusqlite::types::Value::Integer(i64::from(due_only)),
+                rusqlite::types::Value::Text(ctx.now.clone()),
+                after
+                    .as_ref()
+                    .map_or(rusqlite::types::Value::Null, |(at, _, _)| at.clone().into()),
+                rusqlite::types::Value::Integer(after.as_ref().map_or(0, |(_, n, _)| *n)),
+                rusqlite::types::Value::Integer(DOOMED_CHUNK),
+            ];
+            params.extend(kinds.iter().cloned().map(rusqlite::types::Value::Text));
+            chunk = ctx
+                .connection()
+                .prepare(&sql)?
+                .query_map(rusqlite::params_from_iter(params), |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            page_has_more = false;
+        }
+        if chunk.is_empty() {
+            if deferred {
+                more = true;
+                next_cursor = Some(String::new());
+            }
             break;
-        };
-        for (id, _, _) in &chunk {
+        }
+        let mut page_cursor = after.clone();
+        for (id, order_at, n) in &chunk {
             // Gone already: it went with a holder purged earlier in this pass.
             let Some(found) = find(ctx.connection(), id)? else {
+                page_cursor = Some((order_at.clone(), *n, deferred));
                 continue;
             };
+            if limit.is_some_and(|limit| purged.len() >= limit) {
+                more = true;
+                next_cursor = page_cursor
+                    .as_ref()
+                    .map(|(at, n, deferred)| empty_trash_cursor(at, *n, *deferred))
+                    .or_else(|| Some(String::new()));
+                break 'pass;
+            }
+            page_cursor = Some((order_at.clone(), *n, deferred));
             if purge_refusal(ctx.connection(), &found)?.is_some() {
                 continue;
             }
-            if limit.is_some_and(|limit| roots >= limit) {
-                more = true;
-                break 'pass;
+            // A limited pass stops closure traversal after the remaining row budget. Oversized
+            // ancestors stay in the trash while the keyset scan advances through their due
+            // descendants, each of which can later fit on its own. This bounds both rows and
+            // candidate visits per call without losing progress on deep trees.
+            if let Some(limit) = limit {
+                let remaining = limit.saturating_sub(purged.len());
+                if !purge_closure_fits(ctx.connection(), id, remaining)? {
+                    deferred = true;
+                    page_cursor = Some((order_at.clone(), *n, true));
+                    if found.kind == Kind::Person && remaining > 0 {
+                        // A due Person authorizes purging all of its reading rows. Remove only
+                        // the bounded FK-index prefix now; the Person remains due for a later
+                        // pass, which starts at the new first child.
+                        purge_person_reading_prefix(ctx, id, remaining, &mut purged)?;
+                    }
+                    continue;
+                }
             }
             purge_one(ctx, id, &mut purged)?;
-            roots += 1;
         }
-        after = Some((last_at, last_n));
+        if paged {
+            if page_has_more {
+                more = true;
+                next_cursor = page_cursor
+                    .as_ref()
+                    .map(|(at, n, deferred)| empty_trash_cursor(at, *n, *deferred));
+            } else if deferred {
+                more = true;
+                next_cursor = Some(String::new());
+            }
+            break;
+        }
+        let Some((_, last_at, last_n)) = chunk.last() else {
+            break;
+        };
+        after = Some((last_at.clone(), *last_n, false));
     }
     // A pass in batches collects once at its end (`defer_collect`): collecting is one walk of
     // every blob, and a batch that paid it each time paid the whole library for a handful of rows.
@@ -1249,7 +1556,12 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     if !defer_collect && !purged.is_empty() {
         crate::index::compact(ctx.connection())?;
     }
-    Ok(serde_json::json!({ "purged": purged.len(), "released": released, "more": more }))
+    Ok(serde_json::json!({
+        "purged": purged.len(),
+        "released": released,
+        "more": more,
+        "next": next_cursor
+    }))
 }
 
 #[must_use]
@@ -1346,7 +1658,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "limit": { "type": "integer", "minimum": 1 },
                 "kinds": { "type": "array", "minItems": 1, "maxItems": 25, "uniqueItems": true,
                   "items": { "type": "string", "minLength": 1 } },
-                "defer_collect": { "type": "boolean" }
+                "defer_collect": { "type": "boolean" },
+                "after": { "type": "string", "maxLength": 128 }
               }
             }"#,
             Idempotency::Idempotent,
@@ -1367,4 +1680,416 @@ fn permanent(mut definition: CommandDefinition) -> CommandDefinition {
     definition.risk = Risk::Medium;
     definition.confirm = true;
     definition
+}
+
+#[cfg(test)]
+mod purge_bound_tests {
+    use super::DOOMED_CHUNK;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use serde_json::json;
+
+    use crate::commands::{Command, CommandStatus, Registry};
+    use crate::model::Kind;
+    use crate::{FixedClock, Principal, SeededIds, Vault};
+
+    fn world() -> (tempfile::TempDir, Vault, Registry, Principal) {
+        let directory = tempfile::tempdir().expect("temporary vault directory");
+        let vault = Vault::create_with(
+            directory.path().join("vault.db"),
+            Box::new(FixedClock::frozen()),
+            Box::new(SeededIds::new("purge-bound")),
+        )
+        .expect("found a test vault");
+        vault.found("Purge", "Ada").expect("founded owner");
+        let registry = Registry::with_system_commands().expect("system command registry");
+        (directory, vault, registry, Principal::owner("test"))
+    }
+
+    fn account_with_lines(vault: &Vault, count: usize) -> String {
+        let account = vault.ids().next();
+        let lines: Vec<_> = (0..count).map(|_| vault.ids().next()).collect();
+        let now = vault.clock().now_text();
+        vault
+            .commit(|tx| {
+                tx.insert_entity(&account, Kind::Account, "Statement", &now)?;
+                tx.connection().execute(
+                    "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
+                    [&account],
+                )?;
+                for id in &lines {
+                    tx.insert_entity(id, Kind::Txn, "Line", &now)?;
+                    tx.connection().execute(
+                        "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered)
+                         VALUES (?1, ?2, '2026-03-01', -1, 'statement')",
+                        rusqlite::params![id, account],
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("seeded the account and lines");
+        account
+    }
+
+    fn execute(
+        vault: &Vault,
+        registry: &Registry,
+        principal: &Principal,
+        name: &str,
+        input: serde_json::Value,
+    ) -> serde_json::Value {
+        let outcome = vault
+            .execute(registry, principal, &Command::new(name, input))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(
+            outcome.status,
+            CommandStatus::Executed,
+            "{name}: {outcome:?}"
+        );
+        outcome.output
+    }
+
+    fn count_statements<T>(vault: &Vault, action: impl FnOnce() -> T) -> (T, usize) {
+        let statements = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&statements);
+        vault
+            .with_exclusive_connection(|connection| {
+                connection.trace_v2(
+                    TraceEventCodes::SQLITE_TRACE_STMT,
+                    Some(move |event: TraceEvent<'_>| {
+                        if matches!(event, TraceEvent::Stmt(_, _)) {
+                            seen.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }),
+                )
+            })
+            .expect("installed SQLite statement trace");
+        let result = action();
+        vault
+            .with_exclusive_connection(|connection| {
+                connection.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+            })
+            .expect("removed SQLite statement trace");
+        (result, statements.load(Ordering::Relaxed))
+    }
+
+    fn count_vm_steps<T>(vault: &Vault, action: impl FnOnce() -> T) -> (T, usize) {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&steps);
+        vault
+            .with_exclusive_connection(|connection| {
+                connection.progress_handler(
+                    100,
+                    Some(move || {
+                        seen.fetch_add(100, Ordering::Relaxed);
+                        false
+                    }),
+                )
+            })
+            .expect("installed SQLite VM progress handler");
+        let result = action();
+        vault
+            .with_exclusive_connection(|connection| {
+                connection.progress_handler(0, None::<fn() -> bool>)
+            })
+            .expect("removed SQLite VM progress handler");
+        (result, steps.load(Ordering::Relaxed))
+    }
+
+    fn person_with_readings(vault: &Vault, count: usize) -> String {
+        let registry = Registry::with_system_commands().expect("system command registry");
+        let person = execute(
+            vault,
+            &registry,
+            &Principal::owner("test"),
+            "person.add",
+            json!({ "title": "Measured person" }),
+        )["id"]
+            .as_str()
+            .expect("person id")
+            .to_owned();
+        let readings: Vec<_> = (0..count).map(|_| vault.ids().next()).collect();
+        let now = vault.clock().now_text();
+        vault
+            .commit(|tx| {
+                for id in &readings {
+                    tx.insert_entity(id, Kind::Reading, "", &now)?;
+                    tx.connection().execute(
+                        "INSERT INTO reading (id, person_id, metric, at, value)
+                         VALUES (?1, ?2, 'weight_kg', '2026-01-01T00:00:00.000Z', 60.0)",
+                        rusqlite::params![id, person],
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("seeded reading rows");
+        let due = vault.clock().now_text();
+        vault
+            .commit(|tx| {
+                tx.connection().execute(
+                    "UPDATE entity SET deleted_at = ?2, purge_at = ?2 WHERE id = ?1",
+                    rusqlite::params![person, due],
+                )?;
+                Ok(())
+            })
+            .expect("marked person due");
+        person
+    }
+
+    fn trashed_folder_chain(
+        vault: &Vault,
+        registry: &Registry,
+        principal: &Principal,
+        count: usize,
+    ) {
+        let folders: Vec<_> = (0..count).map(|_| vault.ids().next()).collect();
+        let now = vault.clock().now_text();
+        vault
+            .commit(|tx| {
+                for (index, id) in folders.iter().enumerate() {
+                    let parent = index.checked_sub(1).map(|parent| folders[parent].as_str());
+                    tx.insert_entity_in(id, Kind::Folder, "Folder", parent, &now)?;
+                    tx.connection().execute(
+                        "INSERT INTO container (id, kind) VALUES (?1, 'folder')",
+                        [id],
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("seeded folder chain");
+        let root = folders.first().expect("nonempty chain");
+        let trash = vault
+            .execute(
+                registry,
+                principal,
+                &Command::new("entity.trash", json!({ "id": root })),
+            )
+            .expect("trashed folder chain");
+        assert_eq!(trash.status, CommandStatus::Executed);
+        let folders_json = serde_json::to_string(&folders).expect("serialized folder ids");
+        vault
+            .commit(|tx| {
+                tx.connection().execute(
+                    "UPDATE entity SET purge_at = ?1
+                     WHERE id IN (SELECT value FROM json_each(?2))",
+                    rusqlite::params![now, folders_json],
+                )?;
+                Ok(())
+            })
+            .expect("made folder chain due");
+    }
+
+    #[test]
+    fn limited_empty_trash_statement_count_is_bounded_for_a_two_thousand_line_holder() {
+        let (_directory, vault, registry, principal) = world();
+        let account = account_with_lines(&vault, 2_000);
+        execute(
+            &vault,
+            &registry,
+            &principal,
+            "entity.trash",
+            json!({ "id": account }),
+        );
+
+        let (output, statements) = count_statements(&vault, || {
+            execute(
+                &vault,
+                &registry,
+                &principal,
+                "entity.empty_trash",
+                json!({ "limit": 1, "defer_collect": true }),
+            )
+        });
+        assert_eq!(output["purged"], 1);
+        assert_eq!(output["more"], true);
+        assert!(statements > 0, "the SQLite trace observed the pass");
+        assert_eq!(
+            vault
+                .read(|connection| {
+                    Ok(connection.query_row(
+                        "SELECT COUNT(*) FROM entity WHERE trashed_by = ?1",
+                        [&account],
+                        |row| row.get::<_, i64>(0),
+                    )?)
+                })
+                .expect("remaining lines are readable"),
+            1_999
+        );
+    }
+
+    #[test]
+    fn limited_empty_trash_statement_count_does_not_grow_with_holder_size() {
+        let measure = |line_count| {
+            let (_directory, vault, registry, principal) = world();
+            let account = account_with_lines(&vault, line_count);
+            execute(
+                &vault,
+                &registry,
+                &principal,
+                "entity.trash",
+                json!({ "id": account }),
+            );
+            let (output, statements) = count_statements(&vault, || {
+                execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.empty_trash",
+                    json!({ "limit": 1, "defer_collect": true }),
+                )
+            });
+            assert_eq!(output["purged"], 1);
+            statements
+        };
+
+        let two_thousand = measure(2_000);
+        let four_thousand = measure(4_000);
+        assert_eq!(
+            four_thousand, two_thousand,
+            "the limit+1 closure preflight runs the same SQL statements for a holder twice as large"
+        );
+    }
+
+    #[test]
+    fn limited_person_purge_vm_work_stays_bounded_at_two_and_four_thousand_readings() {
+        let measure = |count| {
+            let (_directory, vault, registry, principal) = world();
+            person_with_readings(&vault, count);
+            let (output, vm_steps) = count_vm_steps(&vault, || {
+                execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.empty_trash",
+                    json!({ "limit": 1, "due_only": true, "defer_collect": true }),
+                )
+            });
+            assert_eq!(output["purged"], 1);
+            assert_eq!(output["more"], true);
+            vm_steps
+        };
+
+        let two_thousand = measure(2_000);
+        let four_thousand = measure(4_000);
+        println!("bounded person purge VM steps: 2k={two_thousand}, 4k={four_thousand}");
+        assert!(two_thousand > 0 && four_thousand > 0);
+        assert!(
+            four_thousand <= two_thousand + 20_000,
+            "bounded FK-prefix purge VM work grew with the tail: N={two_thousand}, 2N={four_thousand}"
+        );
+    }
+
+    #[test]
+    fn later_cursor_purge_vm_work_stays_bounded_through_a_deep_folder_chain() {
+        let measure = |count| {
+            let (_directory, vault, registry, principal) = world();
+            trashed_folder_chain(&vault, &registry, &principal, count);
+            let first = execute(
+                &vault,
+                &registry,
+                &principal,
+                "entity.empty_trash",
+                json!({ "limit": 1, "due_only": true, "defer_collect": true }),
+            );
+            assert_eq!(first["purged"], 0);
+            assert_eq!(first["more"], true);
+            let mut after = first["next"]
+                .as_str()
+                .expect("later-page cursor")
+                .to_owned();
+            assert!(!after.is_empty());
+
+            // Move close to the end of the chain before measuring. With equal trash timestamps,
+            // a cursor that seeks only by deleted_at revisits every earlier row on each page.
+            let target_pages = count / DOOMED_CHUNK as usize - 1;
+            for _ in 1..target_pages {
+                let page = execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.empty_trash",
+                    json!({ "limit": 1, "due_only": true, "defer_collect": true, "after": after }),
+                );
+                assert_eq!(page["purged"], 0);
+                assert_eq!(page["more"], true);
+                after = page["next"].as_str().expect("next cursor page").to_owned();
+                assert!(!after.is_empty());
+            }
+
+            let cursor_n = after
+                .split('\u{1f}')
+                .nth(1)
+                .expect("cursor row number")
+                .parse::<i64>()
+                .expect("numeric cursor row number");
+            let (later, vm_steps) = count_vm_steps(&vault, || {
+                execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.empty_trash",
+                    json!({ "limit": 1, "due_only": true, "defer_collect": true, "after": after }),
+                )
+            });
+            assert_eq!(later["purged"], 0);
+            assert_eq!(later["more"], true);
+            let next_cursor = later["next"].as_str().expect("next cursor");
+            assert!(!next_cursor.is_empty());
+            let next_n = next_cursor
+                .split('\u{1f}')
+                .nth(1)
+                .expect("next cursor row number")
+                .parse::<i64>()
+                .expect("numeric next cursor row number");
+            assert!(next_n > cursor_n, "cursor advances across equal timestamps");
+            vm_steps
+        };
+
+        let two_hundred = measure(200);
+        let four_hundred = measure(400);
+        println!("late cursor full-command VM steps: 200={two_hundred}, 400={four_hundred}");
+        assert!(two_hundred > 0 && four_hundred > 0);
+        assert!(
+            four_hundred <= two_hundred + 500,
+            "later-page work grew with earlier retained rows: N={two_hundred}, 2N={four_hundred}"
+        );
+    }
+
+    #[test]
+    fn trash_and_purge_statement_counts_scale_linearly_from_n_to_two_n() {
+        let measure = |count| {
+            let (_directory, vault, registry, principal) = world();
+            let account = account_with_lines(&vault, count);
+            let (_, trash_statements) = count_statements(&vault, || {
+                execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.trash",
+                    json!({ "id": account }),
+                )
+            });
+            let (_, purge_statements) = count_statements(&vault, || {
+                execute(
+                    &vault,
+                    &registry,
+                    &principal,
+                    "entity.purge",
+                    json!({ "id": account }),
+                )
+            });
+            trash_statements + purge_statements
+        };
+        let n = measure(40);
+        let two_n = measure(80);
+        assert!(n > 0 && two_n > 0);
+        assert!(
+            two_n <= 2 * n + 40,
+            "SQLite statements grew superlinearly: N={n}, 2N={two_n}"
+        );
+    }
 }

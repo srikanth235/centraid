@@ -315,7 +315,10 @@ fn background_invalidates_pending_owner_result_and_requires_a_new_check() {
         }),
     );
     assert!(!first_core.locker_unlocked());
-    assert!(late.secure_epoch >= epoch_after_background);
+    assert_eq!(
+        late.secure_epoch, epoch_after_background,
+        "a late owner result must not mutate the post-background secure epoch"
+    );
 
     let foreground = call(
         &front,

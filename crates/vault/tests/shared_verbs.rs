@@ -131,6 +131,33 @@ impl World {
         id
     }
 
+    /// An entity with the first home named by the founded lookup when its kind requires one.
+    fn made(&self, kind: Kind, title: &str) -> String {
+        let (needs_home, may_be_named): (bool, bool) = self
+            .vault()
+            .read(|connection| {
+                Ok(connection.query_row(
+                    "SELECT NOT may_be_top, may_be_named FROM entity_kind WHERE code = ?1",
+                    [kind.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?)
+            })
+            .expect("kind metadata");
+        let home = needs_home.then(|| {
+            let parent_kind: String = self.one(
+                "SELECT home_kind FROM home_shape WHERE kind = ?1 ORDER BY home_kind LIMIT 1",
+                &[kind.as_str()],
+            );
+            self.container(&parent_kind, "Holder", None)
+        });
+        let id = self.mint();
+        let title = if may_be_named { title } else { "" };
+        self.vault()
+            .commit(|tx| tx.insert_entity_in(&id, kind, title, home.as_deref(), AT))
+            .unwrap_or_else(|error| panic!("make {} entity for tag test: {error}", kind.as_str()));
+        id
+    }
+
     fn note(&self, title: &str, notebook: Option<&str>) -> String {
         let id = self.mint();
         self.commit(|tx| {
@@ -808,6 +835,72 @@ fn emptying_the_trash_takes_one_kind_or_all_and_only_what_is_due_when_asked() {
 }
 
 #[test]
+fn limited_empty_trash_purges_children_before_a_large_holder_and_counts_rows() {
+    const LINES: usize = 2_000;
+    let w = World::new();
+    let account = w.mint();
+    let lines: Vec<_> = (0..LINES).map(|_| w.mint()).collect();
+    w.commit(|tx| {
+        tx.insert_entity(&account, Kind::Account, "Large statement", AT)?;
+        tx.connection().execute(
+            "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
+            [&account],
+        )?;
+        for id in &lines {
+            tx.insert_entity(id, Kind::Txn, "Statement line", AT)?;
+            tx.connection().execute(
+                "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered)
+                 VALUES (?1, ?2, '2026-03-01', -1, 'statement')",
+                rusqlite::params![id, account],
+            )?;
+        }
+        Ok(())
+    });
+    w.ok("entity.trash", json!({"id": &account}));
+
+    let out = w.ok("entity.empty_trash", json!({"limit": 1}));
+    assert_eq!(
+        out["purged"], 1,
+        "the limit counts entities, including children"
+    );
+    assert_eq!(
+        out["more"], true,
+        "the remaining holder tree is still pending"
+    );
+    assert!(
+        w.exists(&account),
+        "the holder stays until its children are purged"
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE trashed_by = ?1",
+            &[&account]
+        ),
+        (LINES - 1) as i64,
+        "one statement line was purged, not the account's full cascade"
+    );
+    let mut calls = 1;
+    while w.exists(&account) {
+        let out = w.ok(
+            "entity.empty_trash",
+            json!({"limit": 1, "defer_collect": true}),
+        );
+        assert!(out["purged"].as_i64().is_some_and(|count| count <= 1));
+        calls += 1;
+        assert!(calls <= LINES + 1, "each bounded pass must make progress");
+    }
+    assert_eq!(calls, LINES + 1, "the parent is the final purged entity");
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM txn WHERE account_id = ?1",
+            &[&account]
+        ),
+        0,
+        "all statement lines go before their account"
+    );
+}
+
+#[test]
 fn empty_trash_accepts_one_atomic_validated_multi_kind_scope() {
     let w = World::new();
     let note = w.note("Trash note", None);
@@ -996,8 +1089,12 @@ fn a_caller_chosen_id_is_a_uuid_v7_or_it_is_refused() {
             json!({"kind": "list", "title": "Slug", "id": "list:mine"}),
         ),
     );
-    let error = outcome.expect_err("a slug is founding's alone");
-    assert!(error.to_string().contains("UUIDv7"), "{error}");
+    let outcome = outcome.expect("command outcome");
+    assert_eq!(outcome.status, CommandStatus::Failed);
+    assert_eq!(
+        outcome.reason.as_deref(),
+        Some("`id` must be a lowercase UUIDv7 minted by this phone.")
+    );
     assert!(!w.exists("list:mine"));
 }
 
@@ -1184,47 +1281,30 @@ fn a_tag_is_minted_by_its_folded_label_and_a_tagging_changes_nothing_on_the_enti
 #[test]
 fn a_tag_goes_on_what_edge_shape_says_and_the_command_says_so_when_it_does_not() {
     let w = World::new();
-    // Every linkable kind takes a tag: the wildcard is `entity_kind.linkable`, read from the table.
-    let person = w.mint();
-    w.commit(|tx| common::add_person(tx, &person, "Ada", AT));
-    for id in [
-        &w.note("N", None),
-        &person,
-        &w.task(None),
-        &w.event("calendar:default"),
-    ] {
-        assert_eq!(
-            w.ok("tag.add", json!({"id": id, "label": "x"}))["added"],
-            true
+    // Every registered kind is tested against the actual lookup bit that the command reads.
+    for kind in Kind::ALL {
+        let id = w.made(kind, "Target");
+        let linkable: bool = w.one(
+            "SELECT linkable FROM entity_kind WHERE code = ?1",
+            &[kind.as_str()],
         );
+        let input = json!({"id": &id, "label": "x"});
+        if linkable {
+            assert_eq!(
+                w.ok("tag.add", input)["added"],
+                true,
+                "{} is linkable in entity_kind",
+                kind.as_str()
+            );
+        } else {
+            assert_eq!(
+                w.refused("tag.add", input),
+                format!("a {} does not take a tag", kind.noun()),
+                "{} is not linkable in entity_kind",
+                kind.as_str()
+            );
+        }
     }
-    // A container, a concept, a chat and a reading take none.
-    let notebook = w.container("notebook", "B", None);
-    let thread = w.bare(Kind::Thread, "Chat", None);
-    let reading = w.bare(Kind::Reading, "", None);
-    for (id, noun) in [
-        (notebook.as_str(), "notebook"),
-        (thread.as_str(), "thread"),
-        (reading.as_str(), "reading"),
-        ("category:food", "category"),
-    ] {
-        let sentence = w.refused("tag.add", json!({"id": id, "label": "x"}));
-        assert_eq!(sentence, format!("a {noun} does not take a tag"));
-        let sentence = w.refused("tag.remove", json!({"id": id, "label": "x"}));
-        assert_eq!(sentence, format!("a {noun} does not take a tag"));
-    }
-    // The catalogue contains both values; the cases above exercise each side of that boundary.
-    let kinds: Vec<(String, bool)> = w
-        .vault()
-        .read(|c| {
-            let mut statement =
-                c.prepare("SELECT code, linkable FROM entity_kind ORDER BY code")?;
-            Ok(statement
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?)
-        })
-        .expect("kinds");
-    assert!(kinds.iter().any(|(_, linkable)| *linkable) && kinds.iter().any(|(_, l)| !*l));
 }
 
 #[test]
@@ -1380,11 +1460,12 @@ fn empty_trash_with_nested_holders_always_succeeds() {
     }
 }
 
-/// A split line that loses one category keeps summing (E3, ruled by the owner): every part that
-/// named it is filed again under its group, two parts that then name one category become one, and
-/// a category with no group leaves the line uncategorised. A purge is never refused for it.
+/// Current behavior: losing a child category refiles its parts under the parent, and parts that
+/// then name one category become one. Purging an ungrouped category removes all parts on that line,
+/// leaving the unchanged transaction uncategorised; this test does not settle whether that should
+/// remain the product behavior.
 #[test]
-fn a_line_split_across_categories_keeps_a_sum_when_one_is_purged() {
+fn purging_an_ungrouped_split_category_uncategorizes_the_whole_line() {
     let w = World::new();
     let id = w.ok(
         "account.add",

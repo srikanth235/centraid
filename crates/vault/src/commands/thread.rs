@@ -199,9 +199,11 @@ fn replaces(ctx: &CommandCtx<'_, '_>) -> bool {
 }
 
 /// The ordinal and outcome of a thread's last assistant message.
-fn last_answer(ctx: &CommandCtx<'_, '_>, thread_id: &str) -> Result<Option<(i64, String)>> {
-    Ok(ctx
-        .connection()
+fn last_answer(
+    connection: &rusqlite::Connection,
+    thread_id: &str,
+) -> Result<Option<(i64, String)>> {
+    Ok(connection
         .query_row(
             "SELECT ordinal, outcome FROM message
               WHERE thread_id = ?1 AND role = 'assistant' ORDER BY ordinal DESC LIMIT 1",
@@ -230,7 +232,7 @@ fn pre_replace(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some(thread_id) = ctx.optional_str("thread_id") else {
         return Ok(nothing());
     };
-    Ok(last_answer(ctx, thread_id)?.map_or_else(nothing, |_| None))
+    Ok(last_answer(ctx.connection(), thread_id)?.map_or_else(nothing, |_| None))
 }
 
 fn pre_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -471,7 +473,7 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 
     // A REGENERATE REPLACES THE LAST TURN: its two messages (and their attachments, by cascade) go.
     if input.replace_last.unwrap_or(false) && !created {
-        let last = last_answer(ctx, &thread_id)?.map_or(0, |(ordinal, _)| ordinal);
+        let last = last_answer(ctx.connection(), &thread_id)?.map_or(0, |(ordinal, _)| ordinal);
         connection.execute(
             "DELETE FROM message WHERE thread_id = ?1 AND ordinal >= ?2",
             rusqlite::params![thread_id, (last - 1).max(0)],
@@ -569,7 +571,7 @@ fn pre_settle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     // ONLY THE LAST ANSWER CAN BE WAITING: `save_turn` dismisses the one before it.
     let asked = ctx.required_str("outcome")?;
-    let waiting = last_answer(ctx, thread_id)?
+    let waiting = last_answer(ctx.connection(), thread_id)?
         .is_some_and(|(_, outcome)| outcome == "proposed" || outcome == asked);
     Ok((!waiting).then(|| "Nothing is waiting on that.".to_owned()))
 }
@@ -583,7 +585,7 @@ struct SettleProposalInput {
 
 fn settle_proposal(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let input: SettleProposalInput = ctx.parse_input()?;
-    let Some((ordinal, current)) = last_answer(ctx, &input.thread_id)? else {
+    let Some((ordinal, current)) = last_answer(ctx.connection(), &input.thread_id)? else {
         return Ok(json!({ "thread_id": input.thread_id, "settled": false }));
     };
     // A tap delivered twice settles once: the second finds it settled the way it asks.
@@ -690,4 +692,19 @@ pub fn definitions() -> Vec<CommandDefinition> {
             )
         },
     ]
+}
+
+#[cfg(test)]
+mod read_error_tests {
+    use super::last_answer;
+
+    #[test]
+    fn last_answer_propagates_a_sqlite_read_failure() {
+        let connection = rusqlite::Connection::open_in_memory().expect("in-memory connection");
+        let result = last_answer(&connection, "thread");
+        assert!(
+            result.is_err(),
+            "a failed SELECT must not look like no answer"
+        );
+    }
 }

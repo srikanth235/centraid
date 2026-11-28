@@ -748,6 +748,27 @@ fn what_chat_says_names_one_action_and_each_action_one_verb() {
 }
 
 #[test]
+fn transaction_edit_exposes_only_its_editable_fields_to_chat() {
+    let action = ACTIONS
+        .iter()
+        .find(|action| action.name() == "txn.edit")
+        .expect("transaction edit is registered");
+    let names: BTreeMap<&str, &[&str]> = action
+        .chat_names
+        .iter()
+        .map(|(field, names)| (*field, *names))
+        .collect();
+    assert_eq!(names.get("amount_minor").copied(), Some(&["amount"][..]));
+    assert_eq!(names.get("account_id").copied(), Some(&["account"][..]));
+    assert_eq!(names.get("posted_on").copied(), Some(&["date"][..]));
+    assert_eq!(names.get("title").copied(), Some(&["name"][..]));
+    assert_eq!(names.get("status").copied(), Some(&["status"][..]));
+    assert!(!names.contains_key("original_amount_minor"));
+    assert!(!names.contains_key("original_currency"));
+    assert!(!names.contains_key("splits"));
+}
+
+#[test]
 fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
     let named = |wanted: &[&str]| -> BTreeSet<String> {
         wanted.iter().map(|name| (*name).to_owned()).collect()

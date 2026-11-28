@@ -47,6 +47,12 @@ fn undo_without_seq_cannot_revert_a_statement_line() {
         world.refused("history.undo", json!({ "id": id })),
         "The bank stated this line, so its day, amount and account stay the bank's."
     );
+    let named_seq = world.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id = ?1", &[&id]);
+    assert_eq!(
+        world.refused("history.undo", json!({ "id": id, "seq": named_seq })),
+        "The bank stated this line, so its day, amount and account stay the bank's.",
+        "the named undo of a statement change has the same guard"
+    );
     assert_eq!(
         world.one::<i64>("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[&id],),
         revisions,

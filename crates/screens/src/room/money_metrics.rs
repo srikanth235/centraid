@@ -312,7 +312,7 @@ impl RoomScreen for MatchAccountsRoom {
                     &mut b.sel,
                     "account/add",
                     &words::more_accounts(EN),
-                    "Wallet",
+                    "Coin",
                     Handler::Open(money::NEW_ACCOUNT.to_owned()),
                 )),
             )]

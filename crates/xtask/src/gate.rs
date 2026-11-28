@@ -17,7 +17,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 
@@ -1062,6 +1062,12 @@ fn run_buf(ctx: &Ctx) -> Result<Outcome> {
         return Ok(Outcome::Failed(detail));
     }
 
+    if let Err(detail) = verify_buf_compatibility_scope(ctx) {
+        return Ok(Outcome::Failed(format!(
+            "Buf compatibility-scope regression: {detail}"
+        )));
+    }
+
     let mut against: Vec<String> = vec![format!(".git#branch=main,{SUBDIR}")];
     let tags = window_tags(&ctx.root);
     for tag in &tags {
@@ -1115,6 +1121,147 @@ fn run_buf(ctx: &Ctx) -> Result<Outcome> {
         "buf lint + breaking against {} base(s): main, {window}{empty}",
         against.len()
     )))
+}
+
+/// Exercise the exact checked-in Buf configuration against small copied module
+/// trees. Process-lifetime fields may be removed without reservations, while
+/// the persisted notification cache must reserve both name and number. Other
+/// WIRE_JSON protections must still reject changing a retained field's meaning.
+fn verify_buf_compatibility_scope(ctx: &Ctx) -> Result<(), String> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("centraid-buf-scope-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&root).map_err(|error| format!("create fixture root: {error}"))?;
+    let result = (|| {
+        let base = root.join("base");
+        copy_buf_module(&ctx.root, &base)?;
+
+        let process_delete = root.join("process-delete");
+        copy_buf_module(&ctx.root, &process_delete)?;
+        replace_once(
+            &process_delete.join("crates/api-proto/proto/centraid/core/v1/room.proto"),
+            "  string subtitle = 2;",
+            "",
+        )?;
+        let output = buf_breaking(&process_delete, &base)?;
+        if !output.status.success() {
+            return Err(format!(
+                "unreserved process-only RoomHeader.subtitle removal was rejected: {}",
+                output_text(&output)
+            ));
+        }
+
+        let persisted_delete = root.join("persisted-delete");
+        copy_buf_module(&ctx.root, &persisted_delete)?;
+        replace_once(
+            &persisted_delete.join("crates/api-proto/proto/centraid/core/v1/notify_screens.proto"),
+            "  bool ask_permission = 3;",
+            "",
+        )?;
+        let output = buf_breaking(&persisted_delete, &base)?;
+        let text = output_text(&output);
+        if output.status.success()
+            || !text.contains("notify_screens.proto")
+            || !text.contains("without reserving the name \"ask_permission\"")
+            || !text.contains("without reserving the number \"3\"")
+        {
+            return Err(format!(
+                "persisted ScheduleNotifications.ask_permission deletion did not fail with both reservation findings: {text}"
+            ));
+        }
+
+        let process_reuse = root.join("process-reuse");
+        copy_buf_module(&ctx.root, &process_reuse)?;
+        replace_once(
+            &process_reuse.join("crates/api-proto/proto/centraid/core/v1/room.proto"),
+            "  string subtitle = 2;",
+            "  int32 replacement = 2;",
+        )?;
+        let output = buf_breaking(&process_reuse, &base)?;
+        let text = output_text(&output);
+        if output.status.success()
+            || !text.contains("changed name from \"subtitle\" to \"replacement\"")
+            || !text.contains("changed type from \"string\" to \"int32\"")
+            || !text.contains("changed option \"json_name\"")
+        {
+            return Err(format!(
+                "process-only deletion scope failed to retain field meaning checks: {text}"
+            ));
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&root);
+    result
+}
+
+fn copy_buf_module(repository: &Path, destination: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination)
+        .map_err(|error| format!("create {}: {error}", destination.display()))?;
+    fs::copy(repository.join("buf.yaml"), destination.join("buf.yaml"))
+        .map_err(|error| format!("copy buf.yaml: {error}"))?;
+    copy_tree(
+        &repository.join("crates/api-proto/proto"),
+        &destination.join("crates/api-proto/proto"),
+    )
+}
+
+fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination)
+        .map_err(|error| format!("create {}: {error}", destination.display()))?;
+    let entries =
+        fs::read_dir(source).map_err(|error| format!("read {}: {error}", source.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let from = entry.path();
+        let to = destination.join(entry.file_name());
+        if from.is_dir() {
+            copy_tree(&from, &to)?;
+        } else {
+            fs::copy(&from, &to).map_err(|error| format!("copy {}: {error}", from.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn replace_once(path: &Path, before: &str, after: &str) -> Result<(), String> {
+    let source =
+        fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    if source.matches(before).count() != 1 {
+        return Err(format!(
+            "expected one fixture occurrence of {before:?} in {}",
+            path.display()
+        ));
+    }
+    fs::write(path, source.replacen(before, after, 1))
+        .map_err(|error| format!("write {}: {error}", path.display()))
+}
+
+fn buf_breaking(candidate: &Path, base: &Path) -> Result<std::process::Output, String> {
+    Command::new("buf")
+        .args([
+            "breaking",
+            "--against",
+            base.to_str()
+                .ok_or_else(|| "non-UTF8 fixture path".to_owned())?,
+            "--against-config",
+            base.join("buf.yaml")
+                .to_str()
+                .ok_or_else(|| "non-UTF8 config path".to_owned())?,
+        ])
+        .current_dir(candidate)
+        .output()
+        .map_err(|error| format!("run buf breaking: {error}"))
+}
+
+fn output_text(output: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
 }
 
 /// The last `N = 3` minor releases, newest first — the version window from
@@ -2482,6 +2629,24 @@ INSTALL
             Outcome::Skipped(detail) => assert!(detail.contains("no buf.yaml"), "{detail}"),
             _ => panic!("without buf.yaml the step must skip loudly"),
         }
+    }
+
+    #[test]
+    fn buf_compatibility_scope_has_process_persisted_and_reuse_controls() {
+        if !binary_available("buf") {
+            // `run_buf` fails loudly in CI when the workflow's pinned binary is
+            // absent; local unit tests may run without that optional tool.
+            return;
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        verify_buf_compatibility_scope(&Ctx {
+            root,
+            lane: None,
+            ci: false,
+            artifacts: PathBuf::new(),
+            profile: Profile::Pr,
+        })
+        .expect("the checked-in Buf policy must distinguish process and persisted fields");
     }
 
     /// `mobile-jvm` IS A REAL PROFILE NOW, with one step (#1020 wave 3 lane E,

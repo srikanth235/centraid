@@ -1,6 +1,6 @@
 room app_place key="locker" secure
   header title="Locker" subtitle="Unlocked"
-    key add sym="Add" "Add item" #key/add
+    key add sym="Plus" "Add item" #key/add
     filter clear=#filter/clear
       menu #locker-filter-menu
         section "Type"

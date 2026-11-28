@@ -635,6 +635,13 @@ fn new_and_edit_person_forms_keep_and_clear_d1_drafts() {
     );
     send(&handle, clean.instance, tap("form/save"));
 
+    let after_save = open(&handle, "people/new", "home", true);
+    let after_save_text = snapshot::render(after_save.room.as_ref().unwrap());
+    assert!(
+        !after_save_text.contains("Samira Chen") && !after_save_text.contains("drafted"),
+        "a saved person is not restored as a new-person draft: {after_save_text}"
+    );
+
     let list = open(&handle, "people", "home", true);
     assert!(snapshot::render(list.room.as_ref().unwrap()).contains("Samira Chen"));
 

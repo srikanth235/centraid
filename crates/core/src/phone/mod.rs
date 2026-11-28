@@ -1341,17 +1341,31 @@ mod asked_tests {
 
 #[cfg(test)]
 mod first_item_tests {
-    use centraid_vault::clock::{FixedClock, SeededIds};
-    use centraid_vault::model::Kind;
+    use std::sync::Arc;
 
-    fn note(vault: &centraid_vault::Vault, id: &str, title: &str, at: &str) {
-        vault
-            .commit(|tx| {
-                tx.set_producer("test.note");
-                tx.insert_entity(id, Kind::Note, title, at)?;
-                Ok(())
-            })
-            .expect("a note");
+    use centraid_vault::Principal;
+    use centraid_vault::clock::{Clock, FixedClock, SeededIds};
+    use centraid_vault::commands::{Command, CommandStatus, Registry};
+    use serde_json::json;
+
+    fn note(
+        vault: &centraid_vault::Vault,
+        registry: &Registry,
+        principal: &Principal,
+        title: &str,
+    ) {
+        let outcome = vault
+            .execute(
+                registry,
+                principal,
+                &Command::new(
+                    "note.create",
+                    json!({"title": title, "body": "Typed note body"}),
+                ),
+            )
+            .expect("typed note creation executes");
+        assert_eq!(outcome.status, CommandStatus::Executed, "{outcome:?}");
+        assert!(outcome.output["id"].as_str().is_some(), "{outcome:?}");
     }
 
     /// **THE STATUS'S `first_item_ms`**: only the starter notes and the founding person give none;
@@ -1359,34 +1373,140 @@ mod first_item_tests {
     #[test]
     fn the_first_item_is_the_first_note_in_milliseconds_and_never_a_starter() {
         let dir = tempfile::tempdir().expect("a directory");
+        let clock = Arc::new(FixedClock::at(
+            centraid_vault::clock::parse_iso_ms("2026-01-01T00:00:00.000Z").unwrap(),
+        ));
         let vault = centraid_vault::Vault::create_with(
             dir.path().join("vault.db"),
-            Box::new(FixedClock::frozen()),
+            Box::new(Arc::clone(&clock)),
             Box::new(SeededIds::new("first-item-core")),
         )
         .expect("a vault");
         vault.found("Test", "Test Owner").expect("founded");
-        for (at, (title, _)) in ["2026-01-01T00:00:00.000Z", "2026-01-01T00:00:01.000Z"]
-            .iter()
-            .zip(crate::starters::NOTES)
-        {
-            note(
-                &vault,
-                &format!(
-                    "note:starter-{}",
-                    at.replace([':', '.'], "-").to_lowercase()
-                ),
-                title,
-                at,
+        let registry = Registry::with_system_commands().expect("the command registry");
+        let principal = Principal::owner("test-device");
+        for (index, (title, body)) in crate::starters::NOTES.iter().enumerate() {
+            clock.set_ms(
+                centraid_vault::clock::parse_iso_ms(if index == 0 {
+                    "2026-01-01T00:00:00.000Z"
+                } else {
+                    "2026-01-01T00:00:01.000Z"
+                })
+                .unwrap(),
             );
+            let outcome = vault
+                .execute(
+                    &registry,
+                    &principal,
+                    &Command::teaching_starter_note(json!({"title": title, "body": body})),
+                )
+                .expect("trusted teaching starter executes");
+            assert_eq!(outcome.status, CommandStatus::Executed, "{outcome:?}");
+            assert!(outcome.output["id"].as_str().is_some(), "{outcome:?}");
         }
         assert_eq!(super::first_item_ms(&vault), None);
-        note(&vault, "note:mine", "Groceries", "2026-02-03T04:05:06.000Z");
-        note(&vault, "note:later", "Later", "2026-03-01T00:00:00.000Z");
-        assert_eq!(
-            super::first_item_ms(&vault),
-            centraid_vault::clock::parse_iso_ms("2026-02-03T04:05:06.000Z")
+        clock.set_ms(centraid_vault::clock::parse_iso_ms("2026-02-03T04:05:06.000Z").unwrap());
+        note(&vault, &registry, &principal, "Groceries");
+        let expected = clock.now_ms();
+        clock.set_ms(centraid_vault::clock::parse_iso_ms("2026-03-01T00:00:00.000Z").unwrap());
+        note(&vault, &registry, &principal, "Later");
+        assert_eq!(super::first_item_ms(&vault), Some(expected));
+    }
+
+    #[test]
+    fn a_teaching_note_becomes_member_content_on_real_edit_and_undo_restores_its_marker() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let vault = centraid_vault::Vault::create_with(
+            dir.path().join("vault.db"),
+            Box::new(FixedClock::frozen()),
+            Box::new(SeededIds::new("teaching-starter-edit")),
+        )
+        .expect("a vault");
+        vault.found("Test", "Test Owner").expect("founded");
+        let registry = Registry::with_system_commands().expect("the registry");
+        let principal = Principal::owner("test-device");
+        let written = crate::starters::write(&vault, &registry, &principal);
+        assert!(written.is_whole(), "starter writes: {:?}", written.refused);
+
+        let reader =
+            centraid_domain::read::Reader::open(vault.path()).expect("the typed reader opens");
+        let starter = reader
+            .run(
+                &centraid_domain::apps::entity::TITLE_MATCHES_BY_KIND_PAGE,
+                &centraid_domain::read::Args::new()
+                    .text("kind", "note")
+                    .text("query", crate::starters::NOTES[0].0),
+            )
+            .expect("the typed title read finds the starter");
+        let id = starter
+            .rows
+            .iter()
+            .find(|row| row.title == crate::starters::NOTES[0].0)
+            .expect("the trusted starter is stored")
+            .id
+            .clone();
+        let detail = reader
+            .run(
+                &centraid_domain::apps::notes::BY_ID,
+                &centraid_domain::read::Args::new().text("id", &id),
+            )
+            .expect("the typed note read succeeds");
+        assert_eq!(detail.rows[0].body, crate::starters::NOTES[0].1);
+        assert_eq!(super::first_item_ms(&vault), None);
+
+        let noop = vault
+            .execute(
+                &registry,
+                &principal,
+                &Command::new(
+                    "note.edit",
+                    json!({"id":id,"body":crate::starters::NOTES[0].1}),
+                ),
+            )
+            .expect("no-op note edit");
+        assert_eq!(noop.status, CommandStatus::Executed);
+        assert!(
+            noop.settled_entities.is_empty(),
+            "a no-op has no settled receipt"
         );
+        assert_eq!(super::first_item_ms(&vault), None);
+
+        let edit = vault
+            .execute(
+                &registry,
+                &principal,
+                &Command::new("note.edit", json!({"id":id,"body":"My own words"})),
+            )
+            .expect("real note edit");
+        assert_eq!(edit.status, CommandStatus::Executed);
+        let settled = edit
+            .settled_entities
+            .iter()
+            .find(|entity| entity.id == id && !entity.created)
+            .expect("the edit receipt is transaction-settled");
+        let expected_rev = settled.revision_head;
+        assert!(expected_rev >= 1);
+        assert!(super::first_item_ms(&vault).is_some());
+
+        let undone = vault
+            .execute(
+                &registry,
+                &principal,
+                &Command::new(
+                    "history.restore_many",
+                    json!({"items":[{"id":id,"seq":expected_rev,"expected_rev":expected_rev}]}),
+                ),
+            )
+            .expect("guarded inverse");
+        assert_eq!(undone.status, CommandStatus::Executed);
+        let restored = reader
+            .run(
+                &centraid_domain::apps::notes::BY_ID,
+                &centraid_domain::read::Args::new().text("id", &id),
+            )
+            .expect("starter state is restored");
+        assert_eq!(restored.rows[0].body, crate::starters::NOTES[0].1);
+        assert_eq!(super::first_item_ms(&vault), None);
     }
 }
 

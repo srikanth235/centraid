@@ -185,6 +185,10 @@ fn a_category_merged_into_another_files_its_parts_budget_and_rules_under_the_oth
         json!({ "month": "2026-03", "category_id": "category:food.groceries", "amount_minor": 4_000 }),
     );
     w.ok(
+        "rule.add",
+        json!({ "match": "contains", "text": "grocer", "category_id": "category:food.groceries" }),
+    );
+    w.ok(
         "concept.merge",
         json!({ "from": "category:food.groceries", "into": "category:food.dining" }),
     );
@@ -203,6 +207,14 @@ fn a_category_merged_into_another_files_its_parts_budget_and_rules_under_the_oth
             &[]
         ),
         4_000
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT json_extract(pattern, '$.text') || '|' || category_id FROM rule ORDER BY position",
+            &[]
+        ),
+        ["grocer|category:food.dining"],
+        "the losing category's rule is refiled under the winner"
     );
 }
 

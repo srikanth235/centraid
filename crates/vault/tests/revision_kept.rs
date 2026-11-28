@@ -21,6 +21,19 @@ fn count(scratch: &common::Scratch, sql: &str) -> i64 {
         .expect("counts")
 }
 
+fn first_revision_state(scratch: &common::Scratch, entity: &str) -> String {
+    scratch
+        .vault
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT state FROM revision WHERE entity_id = ?1 AND seq = 1",
+                [entity],
+                |row| row.get(0),
+            )?)
+        })
+        .expect("the first revision remains available")
+}
+
 #[test]
 fn a_revision_is_never_rewritten_and_goes_with_its_entity_alone() {
     let scratch = common::Scratch::founded("revision-kept").expect("a vault");
@@ -54,6 +67,7 @@ fn a_revision_is_never_rewritten_and_goes_with_its_entity_alone() {
     };
     run("entity.retitle", json!({"id": id, "title": "Second"}));
     assert_eq!(count(&scratch, "SELECT count(*) FROM revision"), 1);
+    let first_state = first_revision_state(&scratch, &id);
 
     // What a version holds is never rewritten, by anyone: only `touched_at` may move.
     for sql in [
@@ -78,6 +92,19 @@ fn a_revision_is_never_rewritten_and_goes_with_its_entity_alone() {
     assert_eq!(
         count(&scratch, "SELECT count(*) FROM revision WHERE state = '{}'"),
         0
+    );
+
+    // Restore appends a new version of the state it replaces. It does not
+    // rewrite or remove the earlier version that supplied the restored state.
+    run("history.restore_version", json!({"id": id, "seq": 1}));
+    assert_eq!(count(&scratch, "SELECT count(*) FROM revision"), 2);
+    assert_eq!(first_revision_state(&scratch, &id), first_state);
+    assert_eq!(
+        count(
+            &scratch,
+            "SELECT count(*) FROM revision WHERE cause = 'history.restore_version'"
+        ),
+        1
     );
 
     // A purge of the entity takes its history with it.

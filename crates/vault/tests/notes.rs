@@ -300,16 +300,25 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
     let w = world("note_refusals");
     let person = w.person("Ada");
     let a_note = note(&w, "Plan", "x");
-    for holder in [
-        &person,
-        &a_note,
-        &"01900000-0000-7000-8000-00000000dead".to_owned(),
+    let missing = "01900000-0000-7000-8000-00000000dead";
+    for (holder, expected) in [
+        (
+            person.as_str(),
+            "a note does not go inside a person".to_owned(),
+        ),
+        (
+            a_note.as_str(),
+            "a note does not go inside a note".to_owned(),
+        ),
+        (missing, format!("there is nothing with the id `{missing}`")),
     ] {
-        let sentence = w.refused(
-            "note.create",
-            json!({ "title": "T", "notebook_id": holder }),
+        assert_eq!(
+            w.refused(
+                "note.create",
+                json!({ "title": "T", "notebook_id": holder }),
+            ),
+            expected
         );
-        assert!(!sentence.is_empty());
     }
     let untitled = w.ok(
         "note.create",
@@ -721,12 +730,15 @@ fn an_about_is_an_edge_with_or_without_an_anchor_and_an_anchor_survives_a_save()
         2
     );
     // Only a note's `about` may wear an anchor.
-    let task_like = w.person("Cy");
+    let not_a_note = w.made(Kind::Task, "Call Cy");
     let sentence = w.refused(
         "edge.add",
-        json!({ "from": ada, "rel": "related", "to": task_like, "anchor": { "v": 1 } }),
+        json!({ "from": not_a_note, "rel": "about", "to": ada, "anchor": { "v": 1 } }),
     );
-    assert!(!sentence.is_empty());
+    assert!(
+        sentence.contains("point at a place"),
+        "only a note's words can carry an about anchor: {sentence}"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

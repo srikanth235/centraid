@@ -992,22 +992,6 @@ impl RoomScreen for ActivityRoom {
                 Err(refused) => Outcome::refuse(&refused.0),
             };
         }
-        if tag == "bulk:tag" {
-            let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
-            if ids.is_empty() {
-                return Outcome::default();
-            }
-            return match e.door.act(&Act::new(
-                "tag.add",
-                json!({ "ids": ids, "tag": "reviewed" }),
-            )) {
-                Ok(done) => {
-                    e.ui.select_mode(false);
-                    Outcome::done(&words::tagged(EN), done.undo)
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
         if tag == "bulk:trash" {
             let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
             if ids.is_empty() {

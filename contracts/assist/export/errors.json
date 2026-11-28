@@ -353,6 +353,16 @@
     {
       "argument": "",
       "example": null,
+      "family": "value",
+      "id": "act.the_stored_rule_cannot_be_restored",
+      "source": "act.rs",
+      "template": "error: the stored rule cannot be restored from its current projection.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
       "family": "schema",
       "id": "act.log_takes_kind_x",
       "source": "act.rs",
@@ -524,6 +534,56 @@
       "argument": "",
       "example": null,
       "family": "value",
+      "id": "act.an_opening_balance_cannot_be_appended",
+      "source": "act.rs",
+      "template": "error: an opening balance cannot be appended.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.account_opening_currency_is_unavailable",
+      "source": "act.rs",
+      "template": "error: account opening currency is unavailable.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.opening_is_a_valid_amount_in",
+      "source": "act.rs",
+      "template": "error: opening is a valid amount in this account's currency.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.an_opening_day_cannot_be_appended",
+      "source": "act.rs",
+      "template": "error: an opening day cannot be appended.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.opening_on_is_a_civil_date",
+      "source": "act.rs",
+      "template": "error: opening_on is a civil date.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
       "id": "act.cadence_is_a_number_of_days",
       "source": "act.rs",
       "template": "error: cadence is a number of days.",
@@ -537,6 +597,26 @@
       "id": "act.priority_is_a_number_from_0",
       "source": "act.rs",
       "template": "error: priority is a number from 0 to 9.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.a_transaction_date_is_one_day",
+      "source": "act.rs",
+      "template": "error: a transaction date is one day, not a range.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.rule_position_is_a_finite_number",
+      "source": "act.rs",
+      "template": "error: rule position is a finite number.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -574,9 +654,9 @@
       "argument": "",
       "example": null,
       "family": "value",
-      "id": "act.amount_is_a_number",
+      "id": "act.amount_is_a_valid_currency_amount",
       "source": "act.rs",
-      "template": "error: amount is a number.",
+      "template": "error: amount is a valid currency amount.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -607,6 +687,36 @@
       "id": "act.x_has_no_editable_field_base",
       "source": "act.rs",
       "template": "error: {} has no editable field \"{base}\".",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.account_opening_balance_is_unavailable",
+      "source": "act.rs",
+      "template": "error: account opening balance is unavailable.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.an_opening_balance_needs_its_day",
+      "source": "act.rs",
+      "template": "error: an opening balance needs its day.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.account_opening_has_no_typed_action",
+      "source": "act.rs",
+      "template": "error: account opening has no typed action.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -723,6 +833,16 @@
     {
       "argument": "",
       "example": null,
+      "family": "value",
+      "id": "act.selected_account_currency_is_unavailable",
+      "source": "act.rs",
+      "template": "error: selected account currency is unavailable.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
       "family": "cardinality",
       "id": "act.a_daily_figure_needs_one_calendar",
       "source": "act.rs",
@@ -777,6 +897,26 @@
       "id": "act.nothing_to_undo",
       "source": "act.rs",
       "template": "error: nothing to undo",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "vault",
+      "id": "act.undo_was_refused_x",
+      "source": "act.rs",
+      "template": "error: undo was refused: {}",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.the_vault_returned_an_incomplete_atomic",
+      "source": "act.rs",
+      "template": "error: the vault returned an incomplete atomic Undo result",
       "tool": "",
       "why_no_example": "no example written for this family"
     },

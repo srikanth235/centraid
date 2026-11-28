@@ -1,6 +1,6 @@
 room app_place key="locker" secure
   header title="Locker" subtitle="Step 2 of 2"
-    key add sym="Add" "Add item" #key/add
+    key add sym="Plus" "Add item" #key/add
     filter clear=#filter/clear
       menu #locker-filter-menu
         section "Type"
@@ -30,6 +30,6 @@ room app_place key="locker" secure
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
     empty glyph="Lock" "Add your first item." body="A password, a card, a Wi‑Fi network or a code."
-      action "Add item" sym="Add" #empty/add
+      action "Add item" sym="Plus" #empty/add
   search placeholder="Search titles and usernames" #search
   selection

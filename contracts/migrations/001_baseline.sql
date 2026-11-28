@@ -890,6 +890,8 @@ CREATE TABLE note (
   -- product may tune is not an integrity rule, and a CHECK would freeze it behind a rebuild of `note`.
   body       TEXT NOT NULL DEFAULT '',
   format     TEXT NOT NULL DEFAULT 'markdown' CHECK (format IN ('markdown','plain')),
+  -- A trusted Core-foundation marker; ordinary command input cannot set it. Saved edits clear it.
+  teaching_starter INTEGER NOT NULL DEFAULT 0 CHECK (teaching_starter IN (0,1)),
   journal_on TEXT CHECK (date(journal_on) IS journal_on),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;

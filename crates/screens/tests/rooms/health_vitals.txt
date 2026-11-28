@@ -1,10 +1,10 @@
 room app_place key="health/vitals"
   header title="Vitals"
-    key add sym="Add" "Add reading" #key/add
+    key add sym="Plus" "Add reading" #key/add
   band home=#band/home more=#band/more
     tab "Summary" sym="Heart" #tab/summary
     tab "Workouts" sym="Activity" #tab/workouts
-    tab "Vitals" sym="Pulse" selected #tab/vitals
+    tab "Vitals" sym="Activity" selected #tab/vitals
     menu #band/more/menu
       section
         item "Follow Health" #more/follow-health

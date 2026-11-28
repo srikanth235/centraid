@@ -97,7 +97,11 @@
       "command": "rule.edit",
       "id_param": "id",
       "kind": "rule",
-      "names": [],
+      "names": [
+        "category",
+        "position",
+        "name"
+      ],
       "qualifier": null,
       "verb": "edit"
     },
@@ -133,7 +137,13 @@
       "command": "txn.edit",
       "id_param": "id",
       "kind": "transaction",
-      "names": [],
+      "names": [
+        "account",
+        "amount",
+        "date",
+        "status",
+        "name"
+      ],
       "qualifier": null,
       "verb": "edit"
     },

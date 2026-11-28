@@ -380,6 +380,58 @@ fn the_first_follow_pass_after_a_restart_does_not_replay_the_previous_invoke_key
 }
 
 #[test]
+fn a_reopened_enrollment_resumes_once_and_coalesces_triggers_while_reading() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let path = dir.path().join("vault.sqlite3");
+    {
+        let handle = open(&path);
+        let ask = enrol(&handle);
+        let response = pass(&handle, &ask, snapshot("First Name"));
+        assert!(!response.declined);
+    }
+
+    // The screen shelf calls this when the restored vault becomes foreground. The enrollment
+    // lives in the vault's device state, while the pending ask is deliberately in-memory.
+    let handle = open(&path);
+    handle.resume_follow();
+    let first = next_store_read(&handle, "contacts");
+    let ask_id = first.effect_id;
+    let Some(wire::shell_effect::Kind::StoreRead(first_read)) = first.kind else {
+        panic!("resumption asks for a store read");
+    };
+    assert!(
+        !first_read.ask_permission,
+        "restored enrollment is permission-free"
+    );
+
+    // Repeated app-return/store triggers during a pending read coalesce to one follow-up.
+    handle.resume_follow();
+    assert!(
+        handle
+            .next_event(Duration::ZERO)
+            .expect("the event queue reads")
+            .is_none(),
+        "an in-flight read is not duplicated"
+    );
+    let first = wire::ShellEffect {
+        effect_id: ask_id,
+        kind: Some(wire::shell_effect::Kind::StoreRead(first_read)),
+    };
+    let response = pass(&handle, &first, snapshot("Updated Name"));
+    assert!(!response.declined, "{}", response.sentence);
+    assert_eq!(
+        response.asked, 1,
+        "one queued refresh is sent after the pass"
+    );
+    let queued = next_store_read(&handle, "contacts");
+    let Some(wire::shell_effect::Kind::StoreRead(queued_read)) = queued.kind else {
+        panic!("the coalesced follow-up is a store read");
+    };
+    assert!(!queued_read.ask_permission);
+    assert_eq!(title(&handle).as_deref(), Some("Updated Name"));
+}
+
+#[test]
 fn a_failed_merge_clears_asking_and_reports_a_plain_sentence() {
     let dir = tempfile::tempdir().expect("a vault directory");
     let handle = open(&dir.path().join("vault.sqlite3"));

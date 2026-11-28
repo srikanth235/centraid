@@ -14,6 +14,8 @@ A figure or line that came from a source and was corrected by the member shows b
 
 Every number is a quantity with its unit, in the member's one units choice (metric or imperial) ([promises](../promises.md)).
 
+- **Preferences stay with their vault in v0.** Appearance, units and lock-screen detail preferences are separate per-vault settings, not a shared device-wide preference (owner ruling, 2026-11-28).
+
 - **Money keeps its currency.** An amount has no meaning without one. A base-currency total is an explicit valuation with a rate and a source, and says "unavailable" when the rate is missing.
 
 ## Permissions

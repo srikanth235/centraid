@@ -464,6 +464,7 @@ pub(crate) fn apply(
         "container.create" => create_container(world, cx, input),
         "account.add" => add_account(world, cx, input),
         "task.add" => add_task(world, cx, input),
+        "event.propose" => propose_event(world, cx, input),
         "measurement.log" | "measurement.clear" | "workout.log" => {
             crate::native::park_health::apply(world, &cx.now, command, input)
         }
@@ -473,11 +474,33 @@ pub(crate) fn apply(
         "task.reopen" => settle_task(world, cx, input, "open"),
         "event.edit" => edit_event(world, cx, input),
         "event.cancel" => cancel_event(world, input),
+        "event.respond" => respond_event(world, input),
+        "touch.log" => crate::native::park_people_log::apply(world, bin, &cx.now, command, input),
+        "account.set_opening"
+        | "budget.set"
+        | "budget.set_carry"
+        | "category.add"
+        | "txn.add"
+        | "txn.edit"
+        | "txn.categorize"
+        | "rule.add"
+        | "rule.edit"
+        | "rule.delete" => crate::native::park_money::apply(world, &cx.now, command, input),
+        "entity.move" => crate::native::park_structural::apply(world, &cx.now, command, input),
+        "photo.edit" => crate::native::park_places::apply(world, &cx.now, command, input),
+        "locker.add_item" | "locker.edit_item" => {
+            crate::native::park_locker::apply(world, &cx.now, command, input)
+        }
         "account.edit" | "note.edit" | "person.edit" | "workout.edit" => {
             edit_mapped_fields(world, cx, command, input)
         }
         "entity.retitle" => retitle(world, cx, input),
-        "entity.trash" => trash_entity(world, bin, cx, input),
+        "entity.trash" => {
+            match crate::native::park_people_log::trash_touch(world, bin, &cx.now, input)? {
+                Some(ran) => Ok(ran),
+                None => trash_entity(world, bin, cx, input),
+            }
+        }
         "entity.restore" => restore_entity(world, bin, cx, input),
         "entity.purge" => purge_entity(world, input),
         "flag.set" | "flag.clear" => flag_entity(world, input, command == "flag.set"),
@@ -1100,6 +1123,115 @@ fn cancel_event(world: &mut World, input: &Value) -> Result<Ran, String> {
     Ok(ok(json!({ "id": id })))
 }
 
+/// A guest response changes `event_guest.status`, which World deliberately does not project. The
+/// model's Respond verb answers for a linked person; verify that edge and the event's live state,
+/// then return the Vault's receipt while leaving World unchanged.
+fn respond_event(world: &World, input: &Value) -> Result<Ran, String> {
+    let args = input
+        .as_object()
+        .ok_or_else(|| "error: event.respond requires an object input".to_owned())?;
+    for key in args.keys() {
+        if !matches!(key.as_str(), "id" | "person_id" | "status") {
+            return Err(format!(
+                "error: event.respond field `{key}` cannot be verified in World"
+            ));
+        }
+    }
+    let id = text(input, "id").unwrap_or_default();
+    let key = (Kind::Event, id.to_owned());
+    let Some(event) = world.rows.get(&key).filter(|row| !row.trashed) else {
+        return Ok(refused(
+            "guest_is_invited_and_event_is_not_cancelled",
+            &gone(world, id),
+        ));
+    };
+    if event.field("status") == Some(&Val::Enum("cancelled")) {
+        return Ok(refused(
+            "guest_is_invited_and_event_is_not_cancelled",
+            "That event is cancelled.",
+        ));
+    }
+    let person = text(input, "person_id").unwrap_or_default();
+    if person.is_empty() {
+        return Ok(refused(
+            "guest_is_invited_and_event_is_not_cancelled",
+            "say which guest answers: a person or an address",
+        ));
+    }
+    let guest_key = (Kind::Person, person.to_owned());
+    if world.rows.get(&guest_key).is_none_or(|row| row.trashed)
+        || !world
+            .edges
+            .iter()
+            .any(|edge| edge.via == Via::Attendee && edge.from == key && edge.to == guest_key)
+    {
+        return Ok(refused(
+            "guest_is_invited_and_event_is_not_cancelled",
+            "That guest is not invited to this event.",
+        ));
+    }
+    let status = text(input, "status").unwrap_or_default();
+    if !matches!(status, "accepted" | "declined" | "tentative") {
+        return Err("error: event.respond status is not a supported guest answer".to_owned());
+    }
+    Ok(ok(json!({"id": id, "status": status})))
+}
+
+/// Project the event shape produced by the assistant's typed `create event` flow. Calendar
+/// membership, reminders, guests, place/location, recurrence and busy metadata are not all held in
+/// World, so proposals that state any of those facts remain explicit errors.
+fn propose_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> {
+    let (id, title) = create_identity(world, input, Kind::Event)?;
+    if title.is_empty() {
+        return Ok(refused(
+            "event_can_be_proposed",
+            "that id is already in use",
+        ));
+    }
+    let args = input
+        .as_object()
+        .ok_or_else(|| "error: event.propose requires an object input".to_owned())?;
+    for key in args.keys() {
+        if !matches!(
+            key.as_str(),
+            "id" | "title" | "starts" | "ends" | "timing" | "zone" | "status" | "description"
+        ) {
+            return Err(format!(
+                "error: event.propose field `{key}` is not represented in World"
+            ));
+        }
+    }
+    if text(input, "starts").is_none() || text(input, "ends").is_none() {
+        return Err(
+            "error: park can project only events with explicit start and end times".to_owned(),
+        );
+    }
+    let status = text(input, "status").unwrap_or("confirmed");
+    let status = Kind::Event
+        .spec()
+        .field("status")
+        .and_then(|field| field.model_value(status))
+        .ok_or_else(|| format!("error: event status `{status}` is not in World"))?;
+    let mut row = new_entity_row(Kind::Event, id, title, &cx.now);
+    row.fields.insert("status", Val::Enum(status));
+    if let Some(description) = text(input, "description").filter(|value| !value.is_empty()) {
+        row.fields
+            .insert("description", Val::Text(description.to_owned()));
+    }
+    world.rows.insert(row.key(), row);
+    match edit_event(world, cx, input) {
+        Ok(ran) if ran.ok => Ok(ok(json!({"id": id, "guests": 0}))),
+        Ok(ran) => {
+            world.rows.remove(&(Kind::Event, id.to_owned()));
+            Ok(ran)
+        }
+        Err(error) => {
+            world.rows.remove(&(Kind::Event, id.to_owned()));
+            Err(error)
+        }
+    }
+}
+
 /// Mirror the scalar fields of the direct edit actions the assistant can express when those
 /// fields are present in its World projection. Refuse the whole patch if any supplied property
 /// is absent from that projection; silently dropping a field would make later model steps see a
@@ -1677,16 +1809,47 @@ mod direct_command_patch_tests {
                 .field("status"),
             Some(&Val::Enum("cancelled"))
         );
-        assert!(apply(
-            &mut world,
-            &mut BTreeMap::new(),
-            &Cx {
-                now: "2026-11-28T10:30:00.000Z".to_owned(),
-            },
-            "locker.add_item",
-            &json!({"item_id":"secret", "title":"Password", "type":"login", "fields":[{"field_key":"password", "value":"secret"}]}),
-        )
-        .is_err(), "unknown secret-bearing commands remain explicitly unsupported");
+        let after_cancel = world.clone();
+        assert!(
+            apply(
+                &mut world,
+                &mut BTreeMap::new(),
+                &Cx {
+                    now: "2026-11-28T10:30:00.000Z".to_owned(),
+                },
+                "not.a.registered.command",
+                &json!({"id":"event-1"}),
+            )
+            .is_err(),
+            "unknown commands remain explicitly unsupported"
+        );
+        assert_eq!(
+            (
+                &world.rows,
+                &world.edges,
+                &world.me,
+                &world.currency,
+                &world.calendar,
+                &world.locker_key,
+                &world.areas,
+                &world.health_store,
+                &world.zone,
+                &world.older,
+            ),
+            (
+                &after_cancel.rows,
+                &after_cancel.edges,
+                &after_cancel.me,
+                &after_cancel.currency,
+                &after_cancel.calendar,
+                &after_cancel.locker_key,
+                &after_cancel.areas,
+                &after_cancel.health_store,
+                &after_cancel.zone,
+                &after_cancel.older,
+            ),
+            "an unknown command must not mutate World"
+        );
     }
 
     #[test]
@@ -1743,10 +1906,61 @@ mod direct_command_patch_tests {
     }
 }
 
-/// Apply the event editor timing fields the assistant uses for rescheduling. Zoned instants are
-/// kept as UTC in the parked world and projected into the named zone for model-facing dates.
+/// Apply the event editor fields represented in World. Zoned instants are kept as UTC in the
+/// parked world and projected into the named zone for model-facing dates.
 fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> {
     let id = text(input, "id").unwrap_or_default();
+    let args = input
+        .as_object()
+        .ok_or_else(|| "error: event.edit requires an object input".to_owned())?;
+    for key in args.keys() {
+        if !matches!(
+            key.as_str(),
+            "id" | "starts" | "ends" | "timing" | "zone" | "title" | "description" | "status"
+        ) {
+            return Err(format!(
+                "error: event.edit field `{key}` is not represented in World"
+            ));
+        }
+    }
+    let title = input
+        .get("title")
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+                .ok_or_else(|| "error: an event needs a title".to_owned())
+        })
+        .transpose()?;
+    let description = input
+        .get("description")
+        .map(|value| match value {
+            Value::Null => Ok(None),
+            Value::String(text) => Ok((!text.is_empty()).then(|| Val::Text(text.clone()))),
+            _ => Err("error: event description must be text or null".to_owned()),
+        })
+        .transpose()?;
+    let status = input
+        .get("status")
+        .map(|value| {
+            let status = value
+                .as_str()
+                .ok_or_else(|| "error: event status must be text".to_owned())?;
+            Kind::Event
+                .spec()
+                .field("status")
+                .and_then(|field| field.model_value(status))
+                .map(Val::Enum)
+                .ok_or_else(|| format!("error: event status `{status}` is not in World"))
+        })
+        .transpose()?;
+    let changes_time = ["starts", "ends", "timing", "zone"]
+        .iter()
+        .any(|field| input.get(*field).is_some());
+    if changes_time && (text(input, "starts").is_none() || text(input, "ends").is_none()) {
+        return Err("error: park needs both event start and end to project a time edit".to_owned());
+    }
     let key = (Kind::Event, id.to_owned());
     let Some(row) = world.rows.get_mut(&key) else {
         return Ok(refused("event_is_live", &gone(world, id)));
@@ -1754,8 +1968,37 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
     if row.trashed {
         return Ok(refused("event_is_live", &gone(world, id)));
     }
-    let starts = text(input, "starts").ok_or_else(|| "error: event start is missing".to_owned())?;
-    let ends = text(input, "ends").ok_or_else(|| "error: event end is missing".to_owned())?;
+    let mut changed = false;
+    if let Some(title) = title
+        && row.name != title
+    {
+        row.name = title.to_owned();
+        changed = true;
+    }
+    if let Some(description) = description {
+        match description {
+            Some(value) if row.fields.get("description") != Some(&value) => {
+                row.fields.insert("description", value);
+                changed = true;
+            }
+            None if row.fields.remove("description").is_some() => changed = true,
+            _ => {}
+        }
+    }
+    if let Some(status) = status
+        && row.fields.get("status") != Some(&status)
+    {
+        row.fields.insert("status", status);
+        changed = true;
+    }
+    if !changes_time {
+        if changed {
+            row.updated.clone_from(&cx.now);
+        }
+        return Ok(ok(json!({"id": id})));
+    }
+    let starts = text(input, "starts").expect("checked above");
+    let ends = text(input, "ends").expect("checked above");
     let timing = text(input, "timing")
         .or_else(|| row.extra.get("timing").map(String::as_str))
         .unwrap_or("floating")
@@ -1811,13 +2054,13 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
             .ok_or_else(|| "error: event end must follow its start".to_owned())?
             / 60_000
     };
-    let changed = row.date != Some(start_stamp)
+    let time_changed = row.date != Some(start_stamp)
         || row.extra.get("starts_raw").map(String::as_str) != Some(starts)
         || row.extra.get("ends_raw").map(String::as_str) != Some(ends)
         || row.extra.get("timing").map(String::as_str) != Some(timing.as_str())
         || row.extra.get("zone").map(String::as_str) != zone.as_deref()
         || row.fields.get("duration") != Some(&Val::Num(duration));
-    if changed {
+    if time_changed {
         row.date = Some(start_stamp);
         row.fields.insert("duration", Val::Num(duration));
         row.extra.insert("starts_raw", starts.to_owned());
@@ -1828,6 +2071,9 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
         } else {
             row.extra.remove("zone");
         }
+        changed = true;
+    }
+    if changed {
         row.updated.clone_from(&cx.now);
     }
     Ok(ok(json!({"id": id})))

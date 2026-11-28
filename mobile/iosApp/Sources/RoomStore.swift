@@ -850,11 +850,10 @@ final class RoomStore: ObservableObject {
             let types = Self.healthWatchTypes()
             guard !types.isEmpty else { return false }
             for type in types {
-                let query = HKObserverQuery(sampleType: type, predicate: nil) { [weak self] _, completion, error in
-                    guard error == nil else { completion(); return }
+                let query = HKObserverQuery(sampleType: type, predicate: nil) { [weak self] _, _, error in
+                    guard error == nil else { return }
                     Task { @MainActor in
                         await self?.triggerFollow("health")
-                        completion()
                     }
                 }
                 store.execute(query)

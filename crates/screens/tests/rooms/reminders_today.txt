@@ -38,7 +38,7 @@ room app_place key="reminders"
             item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000202/menu/trash
     section #section/my-lists "My Lists"
       trailing "New list" sym="Plus" #lists/add
-      row #list/inbox "Inbox" meta="1 open" mark=glyph:Tray
+      row #list/inbox "Inbox" meta="1 open" mark=glyph:Inbox
       row #list/01900000-0000-7000-8000-000000000201 "Work" mark=glyph:List swipe="Move to trash" #list/01900000-0000-7000-8000-000000000201/swipe
         menu #list/01900000-0000-7000-8000-000000000201/menu
           section

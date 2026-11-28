@@ -498,6 +498,13 @@ fn repository_path(
         return None;
     }
     let root = value.split('/').next()?;
+    // `reports/` names generated local/CI evidence and published dataset
+    // artifacts, not source-tree files. It is gitignored by policy; references
+    // to those output paths in bundle documentation must not be mistaken for
+    // stale repository citations.
+    if root == "reports" {
+        return None;
+    }
     // Keep repository-root recognition independent of today's directory
     // contents. Otherwise deleting a top-level tree (for example
     // `packages/test-kit`) makes the stale citation look like an ordinary
@@ -515,7 +522,6 @@ fn repository_path(
         "docs",
         "mobile",
         "packages",
-        "reports",
         "scripts",
         "tests",
     ];
@@ -1230,6 +1236,25 @@ mod tests {
             report.findings[0].dest,
             "packages/test-kit/src/year3-vault.ts"
         );
+    }
+
+    #[test]
+    fn generated_report_bundle_paths_are_not_repository_file_citations() {
+        let report = run(&[(
+            "crates/datagen/README.md",
+            "Published build output includes `reports/run-summary.json`.\n",
+        )]);
+        assert!(report.findings.is_empty(), "{:?}", report.findings);
+    }
+
+    #[test]
+    fn explicit_markdown_links_to_missing_reports_are_still_findings() {
+        let report = run(&[(
+            "docs/a.md",
+            "Open the [receipt](reports/missing/receipt.txt).\n",
+        )]);
+        assert_eq!(report.findings.len(), 1, "{:?}", report.findings);
+        assert_eq!(report.findings[0].dest, "reports/missing/receipt.txt");
     }
 
     #[test]

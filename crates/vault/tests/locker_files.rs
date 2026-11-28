@@ -414,6 +414,45 @@ fn a_file_field_holds_ciphertext_by_hash_and_a_replaced_or_removed_file_stays_re
 }
 
 #[test]
+fn an_earlier_sealed_file_read_propagates_a_revision_blob_query_failure() {
+    let w = world("locker_file_read_error");
+    let item = item_id(&w);
+    add(&w, &item, "document", "Deed", vec![]);
+    let field = "deed-scan";
+    let (first_hash, first_cell) = sealed_file_for(&w, field, "deed.pdf", b"%PDF first");
+    let key = key_id(&w);
+    w.ok(
+        "locker.set_field",
+        json!({ "item_id": item, "field_id": field, "label": "Scan", "kind": "file",
+                "value": first_cell, "blob": first_hash, "key_id": key }),
+    );
+    let (second_hash, second_cell) = sealed_file_for(&w, field, "deed-2.pdf", b"%PDF second");
+    w.ok(
+        "locker.set_field",
+        json!({ "item_id": item, "field_id": field, "label": "Scan", "kind": "file",
+                "value": second_cell, "blob": second_hash, "key_id": key, "changed": true }),
+    );
+    let earlier: i64 = w.one(
+        "SELECT MAX(seq) FROM revision WHERE entity_id = ?1",
+        &[&item],
+    );
+
+    w.vault()
+        .commit(|tx| {
+            tx.connection().execute_batch("DROP TABLE revision_blob")?;
+            Ok(())
+        })
+        .expect("the isolated fixture can remove the lookup table");
+
+    assert!(
+        w.vault()
+            .locker_sealed_file(&item, field, Some(earlier))
+            .is_err(),
+        "a failed earlier-file SELECT must be returned as an error, not None"
+    );
+}
+
+#[test]
 fn nothing_is_ever_made_from_a_sealed_file_and_it_is_always_kept_and_sent() {
     let w = world("locker_file_kept");
     let item = item_id(&w);

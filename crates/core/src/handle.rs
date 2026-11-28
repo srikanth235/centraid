@@ -630,6 +630,31 @@ enum Tidy {
     Index,
 }
 
+fn tidy_all_by(
+    which: Tidy,
+    mut step: impl FnMut(&str) -> Result<Option<(usize, Option<String>)>>,
+) -> Result<usize> {
+    let mut total = 0;
+    let mut after = String::new();
+    loop {
+        match step(&after)? {
+            None => std::thread::sleep(Duration::from_millis(50)),
+            Some((done, next)) => {
+                total += done;
+                let Some(next) = next else {
+                    return Ok(total);
+                };
+                if matches!(which, Tidy::Trash) && after != COLLECTING && done == 0 && next == after
+                {
+                    return Ok(total);
+                }
+                after = next;
+                std::thread::sleep(TIDY_PAUSE);
+            }
+        }
+    }
+}
+
 impl HandleState {
     /// **PURGE WHAT HAS WAITED OUT ITS WINDOW, OFF THE REQUEST PATH** (#1146,
     /// decision T). Started by [`Core::open`] on a thread of its own; the open
@@ -689,17 +714,22 @@ impl HandleState {
         };
         Ok(Some(match which {
             Tidy::Trash => {
-                let batch = vault.empty_overdue_trash_step(
+                let collecting = after == COLLECTING;
+                let cursor = (!collecting && !after.is_empty()).then_some(after);
+                let batch = vault.empty_overdue_trash_step_with_cursor(
                     &self.registry,
                     TRASH_BATCH,
-                    after == COLLECTING,
+                    collecting,
+                    cursor,
                 )?;
-                (
-                    batch.purged,
-                    batch
-                        .more
-                        .then(|| if batch.collecting { COLLECTING } else { "" }.to_owned()),
-                )
+                let next = if batch.collecting {
+                    batch.more.then(|| COLLECTING.to_owned())
+                } else if batch.more {
+                    Some(batch.next.unwrap_or_default())
+                } else {
+                    None
+                };
+                (batch.purged, next)
             }
             Tidy::Files => {
                 let batch = vault.sweep_unclaimed_files(self.launched, after, FILE_BATCH)?;
@@ -714,21 +744,7 @@ impl HandleState {
 
     /// Run a pass to its end on this thread, a batch at a time.
     fn tidy_all(&self, which: Tidy) -> Result<usize> {
-        let mut total = 0;
-        let mut after = String::new();
-        loop {
-            match self.tidy_step(which, &after)? {
-                None => std::thread::sleep(Duration::from_millis(50)),
-                Some((done, next)) => {
-                    total += done;
-                    let Some(next) = next else {
-                        return Ok(total);
-                    };
-                    after = next;
-                    std::thread::sleep(TIDY_PAUSE);
-                }
-            }
-        }
+        tidy_all_by(which, |after| self.tidy_step(which, after))
     }
 
     /// **DELETE THE FILES NO ROW CLAIMS** (#1146): the bytes of a command that
@@ -771,6 +787,17 @@ impl HandleState {
                                 }
                                 break;
                             };
+                            if matches!(which, Tidy::Trash)
+                                && after != COLLECTING
+                                && done == 0
+                                && next == after
+                            {
+                                tracing::debug!(
+                                    total,
+                                    "the launch tidy deferred an oversized trash closure"
+                                );
+                                break;
+                            }
                             after = next;
                             std::thread::sleep(TIDY_PAUSE);
                         }
@@ -3193,6 +3220,46 @@ fn request_kind(request: &wire::Request) -> RequestKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trash_tidy_releases_a_zero_progress_empty_cursor_instead_of_spinning() {
+        let calls = std::cell::Cell::new(0);
+        let purged = tidy_all_by(Tidy::Trash, |after| {
+            assert!(after.is_empty());
+            calls.set(calls.get() + 1);
+            Ok(Some((0, Some(String::new()))))
+        })
+        .expect("a deferred closure is not a pass failure");
+        assert_eq!(purged, 0);
+        assert_eq!(calls.get(), 1, "the stalled cursor is not retried");
+    }
+
+    #[test]
+    fn trash_tidy_continues_collection_even_when_a_piece_deletes_no_rows() {
+        let calls = std::cell::Cell::new(0);
+        let purged = tidy_all_by(Tidy::Trash, |after| {
+            let call = calls.get();
+            calls.set(call + 1);
+            match call {
+                0 => {
+                    assert!(after.is_empty(), "the scan begins at the empty cursor");
+                    Ok(Some((0, Some(COLLECTING.to_owned()))))
+                }
+                1 | 2 => {
+                    assert_eq!(after, COLLECTING);
+                    Ok(Some((0, Some(COLLECTING.to_owned()))))
+                }
+                3 => {
+                    assert_eq!(after, COLLECTING);
+                    Ok(Some((0, None)))
+                }
+                _ => panic!("collection continued after its final piece"),
+            }
+        })
+        .expect("collection completes");
+        assert_eq!(purged, 0);
+        assert_eq!(calls.get(), 4, "all collection pages are consumed");
+    }
 
     struct Scratch {
         dir: std::path::PathBuf,

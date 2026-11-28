@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value, json};
 
 use crate::native::dates::{self, Stamp};
-use crate::native::door::{Call, Ran};
+use crate::native::door::{AtomicPlan, AtomicStep, Call, Ran};
 use crate::native::member::MemberAction;
 use crate::native::meta::{self, ActionSpec, Kind, ROW_CAP, Verb, Via};
 use crate::native::park::{FieldChange, LinkChange, RowChange};
@@ -38,6 +38,14 @@ use crate::native::session::{
 };
 use crate::native::whr;
 use crate::native::world::{Key, Row, SEALED, Val, World};
+
+struct UndoPlan(Vec<AtomicStep>);
+
+impl AtomicPlan for UndoPlan {
+    fn next(&mut self, completed: &[Ran]) -> Option<AtomicStep> {
+        self.0.get(completed.len()).cloned()
+    }
+}
 
 fn resolve_event_wall(zone: &str, value: jiff::civil::DateTime) -> Result<String, String> {
     let zone = centraid_vault::time::FireZone::named(zone)
@@ -175,17 +183,26 @@ fn create_money_minor(raw: Option<&str>, currency: &str) -> Result<i64, String> 
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "error: create transaction needs amount: <finite number>.".to_owned())?;
-    let amount = raw
-        .parse::<f64>()
-        .ok()
-        .filter(|amount| amount.is_finite())
-        .ok_or_else(|| "error: create transaction needs amount: <finite number>.".to_owned())?;
-    let scale = 10_f64.powi(i32::from(centraid_domain::money::minor_units(currency)));
-    let rounded = (amount * scale).round();
-    if !rounded.is_finite() || rounded < i64::MIN as f64 || rounded >= -(i64::MIN as f64) {
-        return Err("error: transaction amount is outside the supported range.".to_owned());
+    parse_minor_units(raw, currency)
+        .ok_or_else(|| "error: transaction amount is outside the supported range.".to_owned())
+}
+
+/// Parse currency units with the shared strict decimal grammar and without a binary float round
+/// trip. The decimal must fit the currency's minor-unit exponent exactly.
+fn parse_minor_units(raw: &str, currency: &str) -> Option<i64> {
+    let raw = raw.trim();
+    let (negative, unsigned) = match raw.as_bytes().first()? {
+        b'-' => (true, &raw[1..]),
+        b'+' => (false, &raw[1..]),
+        _ => (false, raw),
+    };
+    let exponent = u32::from(centraid_domain::money::minor_units(currency));
+    let minor = centraid_domain::money::parse(unsigned, exponent)?;
+    if negative {
+        minor.checked_neg()
+    } else {
+        Some(minor)
     }
-    Ok(rounded as i64)
 }
 
 fn live_account_id(world: &World, raw: Option<&str>) -> Result<String, String> {
@@ -199,6 +216,53 @@ fn live_account_id(world: &World, raw: Option<&str>) -> Result<String, String> {
         .find(|row| !row.trashed && (row.name.to_lowercase() == low || row.id == account))
         .map(|row| row.id.clone())
         .ok_or_else(|| format!("error: no live account matches {account:?}."))
+}
+
+fn account_currency<'a>(world: &'a World, id: &str) -> Option<&'a str> {
+    match world
+        .rows
+        .get(&(Kind::Account, id.to_owned()))?
+        .field("currency")?
+    {
+        Val::Text(currency) => Some(currency),
+        _ => None,
+    }
+}
+
+fn rule_add_input(row: &Row) -> Option<Value> {
+    let pattern: Value = serde_json::from_str(row.extra.get("rule_pattern")?).ok()?;
+    let mut input = serde_json::Map::new();
+    input.insert("id".to_owned(), json!(row.id));
+    input.insert(
+        "category_id".to_owned(),
+        json!(row.extra.get("rule_category_id")?),
+    );
+    for field in ["match", "text", "min", "max", "account"] {
+        if let Some(value) = pattern.get(field).filter(|value| !value.is_null()) {
+            let target = if field == "account" {
+                "account_id"
+            } else {
+                field
+            };
+            input.insert(target.to_owned(), value.clone());
+        }
+    }
+    if let Some(display_name) = row
+        .extra
+        .get("rule_display_name")
+        .filter(|value| !value.is_empty())
+    {
+        input.insert("display_name".to_owned(), json!(display_name));
+    }
+    if let Some(position) = row
+        .extra
+        .get("rule_position")
+        .filter(|value| !value.is_empty())
+        .and_then(|value| serde_json::from_str::<Value>(value).ok())
+    {
+        input.insert("position".to_owned(), position);
+    }
+    Some(Value::Object(input))
 }
 
 fn live_category_id(world: &World, raw: &str) -> Result<String, String> {
@@ -2006,7 +2070,14 @@ impl Session {
                     return Ok(Plan::Already("is not in the trash".to_owned()));
                 }
                 let back = action.inverse.ok_or_else(|| not_applicable(verb, kind))?;
-                let input = json!({ back.id_param: id });
+                let input = if verb == Verb::Delete && kind == Kind::Rule {
+                    rule_add_input(row).ok_or_else(|| {
+                        "error: the stored rule cannot be restored from its current projection."
+                            .to_owned()
+                    })?
+                } else {
+                    json!({ back.id_param: id })
+                };
                 run(
                     vec![Step::of(action, target())],
                     vec![Step {
@@ -2428,6 +2499,8 @@ impl Session {
         let mut steps = Vec::new();
         let mut inverse = Vec::new();
         let mut main_fields: Vec<(&str, Value)> = Vec::new();
+        let mut account_opening_minor = None;
+        let mut account_opening_on = None;
         for (key, value) in args {
             let (base, append) = match key.strip_suffix('+') {
                 Some(b) => (b.trim(), true),
@@ -2451,6 +2524,40 @@ impl Session {
             }
             let text_val = edit_text_value(row, base, append, value)?;
             match (kind, base) {
+                (Kind::Account, "opening") => {
+                    if append {
+                        return Err("error: an opening balance cannot be appended.".to_owned());
+                    }
+                    let currency = match row.field("opening") {
+                        Some(Val::Money(_, currency)) => currency,
+                        _ => {
+                            return Err(
+                                "error: account opening currency is unavailable.".to_owned()
+                            );
+                        }
+                    };
+                    account_opening_minor =
+                        Some(parse_minor_units(&text_val, currency).ok_or_else(|| {
+                            "error: opening is a valid amount in this account's currency."
+                                .to_owned()
+                        })?);
+                    // Editing the opening amount without its date clears the date. A nonzero
+                    // amount therefore needs the caller to state `opening_on` in the same edit.
+                    account_opening_on = Some(None);
+                }
+                (Kind::Account, "opening_on") => {
+                    if append {
+                        return Err("error: an opening day cannot be appended.".to_owned());
+                    }
+                    let day = text_val.trim();
+                    if !day.is_empty()
+                        && crate::native::dates::Stamp::parse(day)
+                            .is_none_or(|stamp| stamp.time.is_some())
+                    {
+                        return Err("error: opening_on is a civil date.".to_owned());
+                    }
+                    account_opening_on = Some((!day.is_empty()).then(|| day.to_owned()));
+                }
                 (_, "name" | "title") => {
                     if let Some(action) = Verb::Edit.action(kind)
                         && action.property_named("name").is_some()
@@ -2480,6 +2587,46 @@ impl Session {
                         .parse()
                         .map_err(|_| "error: priority is a number from 0 to 9.".to_owned())?;
                     main_fields.push(("priority", json!(prio.clamp(0, 9))));
+                }
+                (Kind::Transaction, "amount") => {
+                    let currency = match row.field("amount") {
+                        Some(Val::Money(_, currency)) => currency,
+                        _ => &self.world.currency,
+                    };
+                    let amount_minor = create_money_minor(Some(&text_val), currency)?;
+                    main_fields.push(("amount_minor", json!(amount_minor)));
+                }
+                (Kind::Transaction, "date") => {
+                    let value = Value::String(text_val.clone());
+                    let expr = dates::parse(&dates::lenient(&value).0)?;
+                    let resolved = dates::evaluate(&expr, self.now, None)?;
+                    let Some(day) = resolved.point().map(|point| point.date) else {
+                        return Err("error: a transaction date is one day, not a range.".to_owned());
+                    };
+                    main_fields.push(("posted_on", json!(day.to_string())));
+                }
+                (Kind::Transaction, "account") => {
+                    let account_id = live_account_id(&self.world, Some(&text_val))?;
+                    main_fields.push(("account_id", json!(account_id)));
+                }
+                (Kind::Transaction, "status") => {
+                    let status = whr::enum_value(Kind::Transaction, "status", &text_val)?;
+                    main_fields.push(("status", json!(status)));
+                }
+                (Kind::Rule, "category") => {
+                    main_fields.push((
+                        "category_id",
+                        json!(live_rule_category(&self.world, Some(text_val.as_str()))?),
+                    ));
+                }
+                (Kind::Rule, "position") => {
+                    let position = text_val
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|position| position.is_finite())
+                        .ok_or_else(|| "error: rule position is a finite number.".to_owned())?;
+                    main_fields.push(("position", json!(position)));
                 }
                 (Kind::Person, "role" | "nickname" | "met")
                 | (Kind::Task, "description")
@@ -2526,42 +2673,47 @@ impl Session {
                     let (cat_id, month) = id
                         .rsplit_once(':')
                         .ok_or_else(|| "error: budget id has no month.".to_owned())?;
-                    let mut input = json!({"category_id": cat_id, "month": month});
-                    if base == "amount" {
-                        let amount: f64 = text_val
-                            .trim()
-                            .parse()
-                            .map_err(|_| "error: amount is a number.".to_owned())?;
-                        input["amount_minor"] =
-                            json!(crate::native::world::minor_of(amount, &self.world.currency));
-                    } else {
-                        let on = whr::parse_bool(&text_val.to_lowercase())
-                            .ok_or_else(|| "error: carry takes yes or no.".to_owned())?;
-                        let minor = match row.field("amount") {
-                            Some(Val::Money(m, _)) => *m,
-                            _ => 0,
-                        };
-                        input["amount_minor"] = json!(minor);
-                        input["carry"] = json!(on);
-                    }
                     let old_minor = match row.field("amount") {
                         Some(Val::Money(m, _)) => *m,
                         _ => 0,
                     };
                     let old_carry = matches!(row.field("carry"), Some(Val::Bool(true)));
-                    steps.push(Step {
-                        act: Call::bare("budget.set"),
-                        input,
-                    });
-                    inverse.push(Step {
-                        act: Call::bare("budget.set"),
-                        input: json!({
+                    if base == "amount" {
+                        let amount_minor = parse_minor_units(&text_val, &self.world.currency)
+                            .ok_or_else(|| {
+                                "error: amount is a valid currency amount.".to_owned()
+                            })?;
+                        let input = json!({
                             "category_id": cat_id,
                             "month": month,
-                            "amount_minor": old_minor,
+                            "amount_minor": amount_minor,
                             "carry": old_carry,
-                        }),
-                    });
+                        });
+                        steps.push(Step {
+                            act: Call::bare("budget.set"),
+                            input,
+                        });
+                        inverse.push(Step {
+                            act: Call::bare("budget.set"),
+                            input: json!({
+                                "category_id": cat_id,
+                                "month": month,
+                                "amount_minor": old_minor,
+                                "carry": old_carry,
+                            }),
+                        });
+                    } else {
+                        let on = whr::parse_bool(&text_val.to_lowercase())
+                            .ok_or_else(|| "error: carry takes yes or no.".to_owned())?;
+                        steps.push(Step {
+                            act: Call::bare("budget.set_carry"),
+                            input: json!({"category_id": cat_id, "month": month, "carry": on}),
+                        });
+                        inverse.push(Step {
+                            act: Call::bare("budget.set_carry"),
+                            input: json!({"category_id": cat_id, "month": month, "carry": old_carry}),
+                        });
+                    }
                 }
                 (Kind::LockerItem, "username" | "url" | "notes" | "password") => {
                     let item_type = match row.field("type") {
@@ -2608,6 +2760,46 @@ impl Session {
                 }
             }
         }
+        if account_opening_minor.is_some() || account_opening_on.is_some() {
+            let old_minor = match row.field("opening") {
+                Some(Val::Money(minor, _)) => *minor,
+                _ => return Err("error: account opening balance is unavailable.".to_owned()),
+            };
+            let old_on = match row.field("opening_on") {
+                Some(Val::Text(day)) => Some(day.clone()),
+                _ => None,
+            };
+            let opening_minor = account_opening_minor.unwrap_or(old_minor);
+            let opening_on = account_opening_on.unwrap_or_else(|| {
+                if account_opening_minor.is_some() {
+                    None
+                } else {
+                    old_on.clone()
+                }
+            });
+            if opening_minor != 0 && opening_on.is_none() {
+                return Err("error: an opening balance needs its day.".to_owned());
+            }
+            let action = meta::edit_action(kind, "opening")
+                .ok_or_else(|| "error: account opening has no typed action.".to_owned())?;
+            let input = json!({
+                "id": id,
+                "opening_minor": opening_minor,
+                "opening_on": opening_on,
+            });
+            steps.push(Step {
+                act: Call::bare(action.command),
+                input,
+            });
+            inverse.push(Step {
+                act: Call::bare(action.command),
+                input: json!({
+                    "id": id,
+                    "opening_minor": old_minor,
+                    "opening_on": old_on,
+                }),
+            });
+        }
         if !main_fields.is_empty() {
             let action = Verb::Edit
                 .action(kind)
@@ -2625,6 +2817,30 @@ impl Session {
                         Some(Val::Num(n)) => json!(n),
                         _ => json!(0),
                     }),
+                    ("amount_minor", Kind::Transaction) => Some(match row.field("amount") {
+                        Some(Val::Money(minor, _)) => json!(minor),
+                        _ => json!(0),
+                    }),
+                    ("posted_on", Kind::Transaction) => {
+                        row.date.map(|stamp| json!(stamp.date.to_string()))
+                    }
+                    ("account_id", Kind::Transaction) => row
+                        .extra
+                        .get("txn_account_id")
+                        .map(|account_id| json!(account_id)),
+                    ("status", Kind::Transaction) => Some(match row.field("status") {
+                        Some(Val::Enum(status)) => json!(status),
+                        _ => json!("posted"),
+                    }),
+                    ("category_id", Kind::Rule) => row
+                        .extra
+                        .get("rule_category_id")
+                        .filter(|value| !value.is_empty())
+                        .map(|category_id| json!(category_id)),
+                    ("position", Kind::Rule) => row
+                        .extra
+                        .get("rule_position")
+                        .and_then(|position| serde_json::from_str::<Value>(position).ok()),
                     ("ends", Kind::Event) => row.date.and_then(|start| {
                         start.time?;
                         let mins = match row.field("duration") {
@@ -3183,8 +3399,9 @@ impl Session {
             }
             Kind::Transaction => {
                 let account_id = live_account_id(&self.world, text("account").as_deref())?;
-                let amount_minor =
-                    create_money_minor(text("amount").as_deref(), &self.world.currency)?;
+                let currency = account_currency(&self.world, &account_id)
+                    .ok_or_else(|| "error: selected account currency is unavailable.".to_owned())?;
+                let amount_minor = create_money_minor(text("amount").as_deref(), currency)?;
                 let posted_on = date
                     .and_then(|d| d.point())
                     .map(|p| p.date.to_string())
@@ -3308,23 +3525,54 @@ impl Session {
         };
         let previous = self.writes[index].0;
         let (_, inverses, notes) = self.writes[index].clone();
-        self.undone.insert(previous);
         let before = self.world.clone();
         let mut lines = Vec::new();
         let mut touched: Vec<Key> = Vec::new();
-        for inverse in inverses.iter().rev() {
-            let ran = self.write_step(&inverse.act, &inverse.input)?;
-            if !ran.ok {
-                let name = self.named(&inverse.key);
-                lines.push(format!(
-                    "not undone: {name}: {}",
-                    ran.reason.unwrap_or_default()
-                ));
-            } else if !touched.contains(&inverse.key) {
-                touched.push(inverse.key.clone());
+
+        if self.flags.writes == crate::native::park::Writes::Run {
+            let steps = inverses
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(index, inverse)| AtomicStep {
+                    key: format!("assist-undo:{}:{index}", self.door.mint_id()),
+                    call: inverse.act,
+                    input: inverse.input.clone(),
+                })
+                .collect();
+            let mut plan = UndoPlan(steps);
+            let committed = self
+                .door
+                .act_atomic(&mut plan)
+                .map_err(|failure| format!("error: undo was refused: {}", failure.reason))?;
+            if committed.runs.len() != inverses.len() || committed.runs.iter().any(|run| !run.ok) {
+                return Err("error: the vault returned an incomplete atomic Undo result".to_owned());
             }
+            // The outer transaction has committed. Record that fact before refreshing the
+            // runtime snapshot, so a failed read cannot make a committed inverse repeatable.
+            self.undone.insert(previous);
+            for inverse in inverses.iter().rev() {
+                if !touched.contains(&inverse.key) {
+                    touched.push(inverse.key.clone());
+                }
+            }
+            self.settle()?;
+        } else {
+            for inverse in inverses.iter().rev() {
+                let ran = self.write_step(&inverse.act, &inverse.input)?;
+                if !ran.ok {
+                    let name = self.named(&inverse.key);
+                    lines.push(format!(
+                        "not undone: {name}: {}",
+                        ran.reason.unwrap_or_default()
+                    ));
+                } else if !touched.contains(&inverse.key) {
+                    touched.push(inverse.key.clone());
+                }
+            }
+            self.undone.insert(previous);
+            self.settle()?;
         }
-        self.settle()?;
         let diff = self.diff_since(&before);
         self.mark_acted(&touched);
         let mut out = Vec::new();
@@ -3925,13 +4173,20 @@ fn edge_changes(before: &World, after: &World, key: &Key) -> Vec<(bool, Key)> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use super::{
         create_money_minor, edit_text_value, event_day_reschedule, live_account_id,
         live_category_id, live_rule_category, says_yes, task_day_reschedule,
     };
+    use crate::native::door::{
+        AtomicDone, AtomicFailure, AtomicPlan, Call, Door, Ran, Window, WindowQuery,
+    };
     use crate::native::meta::Kind;
+    use crate::native::session::{Flags, Inverse as SessionInverse, Session};
     use crate::native::world::{Row, SEALED, Val};
+    use centraid_domain::row::{Cell, Row as DoorRow};
+    use serde_json::Value;
 
     fn row(kind: Kind, id: &str, name: &str, trashed: bool) -> Row {
         Row {
@@ -3945,6 +4200,137 @@ mod tests {
             updated: String::new(),
             extra: BTreeMap::new(),
         }
+    }
+
+    struct RetryUndoDoor {
+        fail_once: AtomicBool,
+        batches: AtomicUsize,
+    }
+
+    impl Door for RetryUndoDoor {
+        fn table(&self, table: &str, _: &str, _: &str, _: &str) -> Result<Vec<DoorRow>, String> {
+            if table == "vault" {
+                return Ok(vec![BTreeMap::from([
+                    ("id".to_owned(), Cell::Text("vault".to_owned())),
+                    ("self_id".to_owned(), Cell::Text("member".to_owned())),
+                    ("currency".to_owned(), Cell::Text("USD".to_owned())),
+                ])]);
+            }
+            Ok(Vec::new())
+        }
+
+        fn table_where(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+        ) -> Result<Vec<DoorRow>, String> {
+            Ok(Vec::new())
+        }
+
+        fn window(&self, _: &WindowQuery<'_>) -> Result<Window, String> {
+            Ok(Window::default())
+        }
+
+        fn search(
+            &self,
+            _: &str,
+            _: &str,
+            _: usize,
+        ) -> Result<Vec<centraid_search::Target>, String> {
+            Ok(Vec::new())
+        }
+
+        fn act(&self, _: &Call, _: Value) -> Result<Ran, String> {
+            Err("undo must use the atomic path".to_owned())
+        }
+
+        fn act_atomic(&self, plan: &mut dyn AtomicPlan) -> Result<AtomicDone, AtomicFailure> {
+            self.batches.fetch_add(1, Ordering::SeqCst);
+            let fail = self.fail_once.swap(false, Ordering::SeqCst);
+            let mut ran = Vec::new();
+            while let Some(step) = plan.next(&ran) {
+                if fail && ran.len() == 1 {
+                    return Err(AtomicFailure {
+                        step: 1,
+                        ran: None,
+                        reason: format!("{} refused", step.call.command),
+                        locked: false,
+                    });
+                }
+                ran.push(Ran {
+                    ok: true,
+                    output: Value::Null,
+                    reason: None,
+                    predicate: None,
+                    inverse: None,
+                });
+            }
+            Ok(AtomicDone {
+                runs: ran,
+                ..AtomicDone::default()
+            })
+        }
+
+        fn advance(&self) {}
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+
+        fn mint_id(&self) -> String {
+            format!("undo-key-{}", self.batches.load(Ordering::SeqCst))
+        }
+    }
+
+    #[test]
+    fn a_refused_multi_step_undo_keeps_its_eligibility_for_retry() {
+        let door = RetryUndoDoor {
+            fail_once: AtomicBool::new(true),
+            batches: AtomicUsize::new(0),
+        };
+        let mut session = Session::with_door(
+            Box::new(door),
+            "2026-11-28T12:00".parse().expect("valid time"),
+            "",
+            Flags::default(),
+        )
+        .expect("session loads");
+        session.turn = 2;
+        session.writes.push((
+            1,
+            vec![
+                SessionInverse {
+                    act: Call::bare("entity.restore"),
+                    input: serde_json::json!({"id":"first"}),
+                    key: (Kind::Task, "first".to_owned()),
+                },
+                SessionInverse {
+                    act: Call::bare("entity.restore"),
+                    input: serde_json::json!({"id":"second"}),
+                    key: (Kind::Task, "second".to_owned()),
+                },
+            ],
+            Vec::new(),
+        ));
+
+        let refusal = session
+            .undo()
+            .expect_err("second inverse refuses atomically");
+        assert!(refusal.contains("entity.restore refused"), "{refusal}");
+        assert!(
+            !session.undone.contains(&1),
+            "a refused Undo remains eligible"
+        );
+        session.undo().expect("the same Undo can be retried");
+        assert!(
+            session.undone.contains(&1),
+            "successful retry is remembered"
+        );
+        assert_eq!(session.door.mint_id(), "undo-key-2");
     }
 
     #[test]
@@ -3967,6 +4353,26 @@ mod tests {
         assert_eq!(moved.ends, "2026-03-08T17:00:00.000Z");
         assert_eq!(moved.timing, "zoned");
         assert_eq!(moved.zone.as_deref(), Some("America/Los_Angeles"));
+    }
+
+    #[test]
+    fn money_inputs_are_exact_minor_units_with_checked_bounds() {
+        assert_eq!(
+            create_money_minor(Some("90071992547409.93"), "USD"),
+            Ok(9_007_199_254_740_993)
+        );
+        assert_eq!(create_money_minor(Some("100"), "JPY"), Ok(100));
+        assert_eq!(create_money_minor(Some("1.234"), "KWD"), Ok(1_234));
+        assert_eq!(create_money_minor(Some("1.00"), "USD"), Ok(100));
+        assert_eq!(create_money_minor(Some("-1.00"), "USD"), Ok(-100));
+        assert!(create_money_minor(Some("1.005"), "USD").is_err());
+        assert_eq!(create_money_minor(Some("1,234.56"), "USD"), Ok(123_456));
+        for invalid in ["NaN", "inf", "-inf", "92233720368547758.08", "1e40"] {
+            assert!(
+                create_money_minor(Some(invalid), "USD").is_err(),
+                "{invalid}"
+            );
+        }
     }
 
     #[test]

@@ -380,6 +380,56 @@ pub fn library(media_type: &str, os_ref: &str, bytes: &[u8], edited: bool) -> wi
     }
 }
 
+/// Import an item through the camera-roll source: the OS-library stage records its install-scoped
+/// reference, and the followed-source command creates the row without claiming local bytes.
+pub fn followed_library_photo(
+    handle: &Handle,
+    os_ref: &str,
+    media_type: &str,
+    bytes: &[u8],
+) -> wire::StageHandle {
+    let staged = stage(handle, library(media_type, os_ref, bytes, false), bytes);
+    let hash = blake3::hash(bytes).to_hex().to_string();
+    command(
+        handle,
+        "follow.camera_roll",
+        &serde_json::json!({
+            "origin": {"ref": "camera-roll", "label": "Camera roll", "device_id": "this-phone"},
+            "records": [{
+                "external_id": os_ref,
+                "device_id": "this-phone",
+                "size": bytes.len(),
+                "fields": {"blob": hash, "media_type": media_type}
+            }],
+            "complete": false
+        }),
+        &format!("camera-roll:{os_ref}:{hash}"),
+    );
+    staged
+}
+
+/// Create a live asset from real Core-owned bytes, then record an OS-library reference to that
+/// same hash. This is specifically for `library_assets`, which answers only when a live photo row
+/// wraps the bytes most recently staged under the OS ref.
+pub fn library_photo_with_live_asset(
+    handle: &Handle,
+    os_ref: &str,
+    media_type: &str,
+    bytes: &[u8],
+) -> wire::StageHandle {
+    let owned = stage(handle, owned(media_type, bytes), bytes);
+    add_asset(
+        handle,
+        &owned,
+        if media_type.starts_with("video/") {
+            "video"
+        } else {
+            "photo"
+        },
+    );
+    stage(handle, library(media_type, os_ref, bytes, false), bytes)
+}
+
 pub fn thumb_of(parent: &wire::StageHandle, bytes: &[u8]) -> wire::StageBegin {
     wire::StageBegin {
         for_hash: hex::decode(&parent.content_hash).expect("hex"),

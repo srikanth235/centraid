@@ -15,7 +15,7 @@ room pushed_page key="locker/item/019a1111-1111-7111-8111-111111111111" secure
     hero "GitHub" noun="Login" mark=glyph:Lock
       line "Never used"
     section #section/fields "Fields"
-      trailing "Add field" sym="Add" #fields/add
+      trailing "Add field" sym="Plus" #fields/add
       facts
         fact "Username" "srikanth" kind=text copy=#field/019a1111-1111-7111-8111-111111111111:username/copy
         fact "Passport renewal" "2027-01-15" kind=date

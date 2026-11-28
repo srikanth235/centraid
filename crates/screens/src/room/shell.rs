@@ -329,7 +329,7 @@ impl RoomScreen for Backup {
                     &mut b.sel,
                     "action/pair",
                     &backup_words::backup_add_destination(EN),
-                    "Add",
+                    "Plus",
                     Handler::Open(BACKUP_PAIR.to_owned()),
                 )),
             ));
