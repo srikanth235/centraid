@@ -2,8 +2,8 @@
 //! (#1029, the photos port — v0's `photos-library-pins.ts` and
 //! `free-up-space.ts`).
 //!
-//! One question, asked of two places at once: which photographs' ORIGINAL
-//! bytes are whole in this device's content store, and how many of those sit in
+//! One question, asked of two places at once: which distinct ORIGINAL
+//! byte objects are whole in this device's content store, and how many of those sit in
 //! an album the member said to keep on this phone. The rows say which bytes are
 //! an original and which album holds them; the store says whether the bytes are
 //! here. Neither can answer alone, and the SQL half stays in this crate because
@@ -26,9 +26,9 @@
 //!
 //! An album holds a photograph by a `contains` edge, and `edge_shape` allows no
 //! other kind into an album, so the join needs no type test. A photograph's
-//! `blob` is not unique (two photographs may offer the same bytes), so a hash
-//! names every photograph that rents it; a kept album keeps a hash whichever
-//! photograph holds it, and a Live Photo's motion clip is kept with its still.
+//! `blob` is not unique (two photographs may offer the same bytes), so count each distinct still or
+//! motion hash once. A kept album keeps a hash whenever any live photograph holding that hash as
+//! its still or motion clip belongs to the album.
 //! The Photos lane owns what an original means beyond these questions.
 //!
 //! ## WHAT NO PASS MAY FREE
@@ -63,7 +63,7 @@ impl Totals {
 /// What [`census`] found.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OriginalsCensus {
-    /// Every live photograph whose original is whole on this device.
+    /// Every distinct still or motion original whose bytes are whole on this device.
     pub on_device: Totals,
     /// The part of [`Self::on_device`] that is in at least one kept album.
     /// Counted once however many kept albums hold it.
@@ -105,14 +105,25 @@ pub fn census(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<Option<Or
         .unwrap_or_else(|_| "[]".to_owned());
     let rows: Vec<(String, i64, bool)> = vault.read(|connection| {
         let mut statement = connection.prepare(
-            "SELECT p.blob, b.size,
-                    EXISTS (SELECT 1 FROM edge g
-                             WHERE g.rel = 'contains' AND g.to_id = p.id
-                               AND g.from_id IN (SELECT value FROM json_each(?1)))
-               FROM photo p
-               JOIN entity e ON e.id = p.id
-               JOIN blob b ON b.hash = p.blob
-              WHERE e.deleted_at IS NULL",
+            "WITH originals(hash) AS (
+                   SELECT p.blob
+                     FROM photo p JOIN entity e ON e.id = p.id
+                    WHERE e.deleted_at IS NULL
+                   UNION
+                   SELECT p.motion_blob
+                     FROM photo p JOIN entity e ON e.id = p.id
+                    WHERE e.deleted_at IS NULL AND p.motion_blob IS NOT NULL
+               )
+               SELECT o.hash, b.size,
+                      EXISTS (
+                          SELECT 1
+                            FROM photo p JOIN entity e ON e.id = p.id
+                            JOIN edge g ON g.rel = 'contains' AND g.to_id = p.id
+                           WHERE e.deleted_at IS NULL
+                             AND g.from_id IN (SELECT value FROM json_each(?1))
+                             AND (p.blob = o.hash OR p.motion_blob = o.hash)
+                      )
+                 FROM originals o JOIN blob b ON b.hash = o.hash",
         )?;
         let rows = statement.query_map([kept_json], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? != 0))

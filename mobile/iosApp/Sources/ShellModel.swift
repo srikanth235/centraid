@@ -259,6 +259,7 @@ final class ShellModel: ObservableObject {
     private func attach(_ core: Core) {
         NotificationStartupTrace.mark(.coreAttachStarted)
         let store = ScreenStore(core: core)
+        let roomStore = RoomStore(core: core)
         store.onOpenRoute = { [weak self] route in self?.open(route) }
         store.onHomeScheme = { [weak self] scheme in
             let held: ColorScheme?
@@ -277,16 +278,22 @@ final class ShellModel: ObservableObject {
             }
         }
         store.onClosed = { [weak self] instances in self?.rustClosed(instances) }
+        store.onNotificationsChanged = { [weak roomStore] in
+            Task { await roomStore?.refreshWidgetSnapshots() }
+        }
         store.onAnnounce = { [weak self] topic in
             // A GATEWAY WAS PAIRED (`pair.laptop`): the mover must hold its certificate.
             if topic == "backup.destinations" { self?.refreshUploadPins() }
         }
-        let roomStore = RoomStore(core: core)
+        roomStore.onOpenScreenRoute = { [weak self] route in self?.open(route) }
         roomStore.onAppearanceChanged = { [weak self] scheme in
             if self?.preferredScheme != scheme { self?.preferredScheme = scheme }
         }
         screens = store
         rooms = roomStore
+        let openURLs = queuedOpenURLs
+        queuedOpenURLs.removeAll()
+        for item in openURLs { handleOpenURL(item.url, ownerVaultID: item.ownerVaultID) }
         // Attach performers directly so startup effects can settle. Cold platform
         // callbacks receive this store only after its first snapshot succeeds.
         UploadSettlement.shared.attach(ScreenUploadSink(store))
@@ -304,7 +311,9 @@ final class ShellModel: ObservableObject {
             queuedFacts = []
             for fact in queued { store.report(fact) }
             refreshUploadPins()
+            roomStore.clearWidgetSnapshots()
             await Notifications.launch(core: core)
+            await roomStore.refreshWidgetSnapshots()
             await Notifications.drain(store)
         }
     }
@@ -315,6 +324,7 @@ final class ShellModel: ObservableObject {
     /// launch the app and run `perform()` before the core is open; the fact waits here
     /// and is delivered, in order, once the store has started.
     private var queuedFacts: [Centraid_Core_V1_ShellFact.OneOf_Fact] = []
+    private var queuedOpenURLs: [(url: URL, ownerVaultID: String)] = []
     private var storeStarted = false
 
     /// Report a fact from outside a view (an App Intent): straight to Rust through the
@@ -325,6 +335,24 @@ final class ShellModel: ObservableObject {
         } else {
             queuedFacts.append(fact)
         }
+    }
+
+    func handleOpenURL(_ url: URL, ownerVaultID: String? = nil) {
+        let owner = ownerVaultID ?? Self.ownerVaultID(from: url) ?? ""
+        guard let rooms else {
+            queuedOpenURLs.append((url, owner))
+            return
+        }
+        Task { await rooms.open(deepLink: url, ownerVaultId: owner) }
+    }
+
+    static func ownerVaultID(from url: URL) -> String? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let values = components.queryItems?.filter({ $0.name == "owner_vault_id" }),
+              values.count == 1,
+              let value = values[0].value,
+              !value.isEmpty else { return nil }
+        return value
     }
 
     /// Push a route Rust built onto the shell's stack (a row's `route`).
@@ -441,6 +469,14 @@ final class ShellModel: ObservableObject {
             tellPhoneScheme()
         }
         screens.lifecycle(foreground: foreground)
+        if foreground {
+            Task { [weak self] in
+                guard let self, let screens = self.screens else { return }
+                self.rooms?.clearWidgetSnapshots()
+                await Notifications.launch(core: screens.notifyCore)
+                await self.rooms?.refreshWidgetSnapshots()
+            }
+        }
     }
 
     /// What the PHONE shows, under any hold this app puts on its own window.

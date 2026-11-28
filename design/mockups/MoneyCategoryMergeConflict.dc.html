@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Choose category budget merge</title><script src="./support.js"></script></head>
+<body><x-dc><helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button{font:inherit;color:inherit}</style>
+</helmet>
+<div style="width:390px;height:844px;box-sizing:border-box;overflow:auto;background:var(--surface-page);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);padding:48px 16px 28px;">
+  <button aria-label="Back" style="border:0;background:none;color:var(--app-money);font-size:15px;padding:4px 0;">‹ Back</button>
+  <h1 style="font-size:30px;line-height:1.1;margin:16px 0 8px;">Choose budget changes</h1>
+  <p style="font-size:14px;line-height:1.45;color:var(--text-body);margin:0 0 16px;">Groceries and Food both have budgets in these months. Choose what to do for each month, even when the amounts match.</p>
+  <div style="display:flex;gap:8px;margin-bottom:14px;"><span style="background:var(--app-money-tint);color:var(--app-money);border-radius:16px;padding:6px 10px;font-size:12px;font-weight:600;">USD</span><span style="background:var(--surface-card);border:1px solid var(--surface-border);border-radius:16px;padding:6px 10px;font-size:12px;">Monthly budget</span></div>
+  <section aria-label="October budget conflict" style="background:var(--surface-card);border:1px solid var(--surface-border);border-radius:16px;padding:14px;margin-bottom:12px;">
+    <h2 style="font-size:16px;margin:0 0 10px;">October 2026</h2>
+    <div style="display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--surface-line);font-size:13px;"><span>Groceries · source</span><b>$450</b></div>
+    <div style="display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--surface-line);font-size:13px;"><span>Food · destination</span><b>$500</b></div>
+    <div style="display:flex;flex-direction:column;gap:7px;margin-top:10px;font-size:13px;">
+      <div style="border:1px solid var(--surface-border);border-radius:10px;padding:9px;">◯ Keep source · Groceries $450</div>
+      <div style="border:1px solid var(--surface-border);border-radius:10px;padding:9px;">◯ Keep destination · Food $500</div>
+      <div style="border:1px solid var(--surface-border);border-radius:10px;padding:9px;">◯ Combine as $950</div>
+    </div>
+    <p style="font-size:12px;color:var(--text-meta);margin:10px 0 0;">If you combine, choose carry forward: source is on · destination is off</p>
+    <div style="display:flex;gap:7px;margin-top:6px;font-size:12px;"><span style="border:1px solid var(--surface-border);border-radius:8px;padding:6px;">◯ Off</span><span style="border:1px solid var(--surface-border);border-radius:8px;padding:6px;">◯ On</span></div>
+  </section>
+  <section aria-label="November budget conflict" style="background:var(--surface-card);border:1px solid var(--surface-border);border-radius:16px;padding:14px;margin-bottom:16px;">
+    <h2 style="font-size:16px;margin:0 0 10px;">November 2026</h2>
+    <div style="display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--surface-line);font-size:13px;"><span>Groceries · source</span><b>$460</b></div>
+    <div style="display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--surface-line);font-size:13px;"><span>Food · destination</span><b>$520</b></div>
+    <div style="display:flex;flex-direction:column;gap:7px;margin-top:10px;font-size:13px;">
+      <div style="border:1px solid var(--surface-border);border-radius:10px;padding:9px;">◯ Keep source · Groceries $460</div>
+      <div style="border:1px solid var(--surface-border);border-radius:10px;padding:9px;">◯ Keep destination · Food $520</div>
+      <div style="border:1px solid var(--surface-border);border-radius:10px;padding:9px;">◯ Combine as $980</div>
+    </div>
+  </section>
+  <p role="note" style="font-size:13px;line-height:1.4;color:var(--state-red);margin:0 4px 12px;">This merge cannot be undone.</p>
+  <button disabled style="width:100%;height:50px;border:0;border-radius:25px;background:var(--surface-disabled);color:var(--text-disabled);font-weight:600;">Resolve all choices to continue</button>
+  <p style="font-size:12px;color:var(--text-meta);text-align:center;margin:10px 0;">No budgets change until every month is resolved.</p>
+</div>
+</x-dc><script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>class Component extends DCLogic { renderVals() { return {}; } }</script></body></html>

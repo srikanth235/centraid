@@ -3,10 +3,130 @@
     {
       "argument": "",
       "example": null,
+      "family": "value",
+      "id": "act.this_event_s_time_zone_is",
+      "source": "act.rs",
+      "template": "error: this event's time zone is unavailable.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.that_event_time_is_invalid",
+      "source": "act.rs",
+      "template": "error: that event time is invalid.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.that_local_time_does_not_exist",
+      "source": "act.rs",
+      "template": "error: that local time does not exist in this time zone.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.that_event_time_is_out_of",
+      "source": "act.rs",
+      "template": "error: that event time is out of range.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.this_task_s_time_zone_is",
+      "source": "act.rs",
+      "template": "error: this task's time zone is unavailable.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
       "family": "applicability",
       "id": "act.x_does_not_apply_to_x",
       "source": "act.rs",
       "template": "error: {} does not apply to {}.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.create_transaction_needs_amount_finite_number",
+      "source": "act.rs",
+      "template": "error: create transaction needs amount: <finite number>.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.transaction_amount_is_outside_the_supported",
+      "source": "act.rs",
+      "template": "error: transaction amount is outside the supported range.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.create_transaction_needs_account_name",
+      "source": "act.rs",
+      "template": "error: create transaction needs account: <name>.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.no_live_account_matches_account",
+      "source": "act.rs",
+      "template": "error: no live account matches {account:?}.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.no_live_money_category_matches_raw",
+      "source": "act.rs",
+      "template": "error: no live money category matches {raw:?}.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.create_rule_needs_category_name",
+      "source": "act.rs",
+      "template": "error: create rule needs category: <name>.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.a_sealed_locker_field_cannot_be",
+      "source": "act.rs",
+      "template": "error: a sealed Locker field cannot be appended to.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -207,6 +327,16 @@
       "id": "act.x_name_was_refused_reason",
       "source": "act.rs",
       "template": "error: {} {name} was refused: {reason}",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.task_complete_returned_an_incomplete_successor",
+      "source": "act.rs",
+      "template": "error: task.complete returned an incomplete successor receipt",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -593,10 +723,40 @@
     {
       "argument": "",
       "example": null,
-      "family": "value",
-      "id": "act.create_transaction_needs_an_account",
+      "family": "cardinality",
+      "id": "act.a_daily_figure_needs_one_calendar",
       "source": "act.rs",
-      "template": "error: create transaction needs an account.",
+      "template": "error: a daily figure needs one calendar day.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.a_daily_figure_needs_value_in",
+      "source": "act.rs",
+      "template": "error: a daily figure needs value: … in args.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "cardinality",
+      "id": "act.a_workout_needs_one_start_time",
+      "source": "act.rs",
+      "template": "error: a workout needs one start time, not a day or range.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.create_workout_needs_starts_date_and",
+      "source": "act.rs",
+      "template": "error: create workout needs starts: <date and time>.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -717,476 +877,6 @@
       "id": "session.tool_has_no_parameter_param_tool",
       "source": "session.rs",
       "template": "error: {tool} has no parameter \"{param}\". {tool} takes rows; find them first, then {tool} rows=@n.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "applicability",
-      "id": "session.handle_is_not_a_row_rows",
-      "source": "session.rs",
-      "template": "error: \"{handle}\" is not a row; rows are #n.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "applicability",
-      "id": "session.number_was_never_shown",
-      "source": "session.rs",
-      "template": "error: #{number} was never shown.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "applicability",
-      "id": "session.number_no_longer_exists_in_the",
-      "source": "session.rs",
-      "template": "error: #{number} no longer exists in the vault.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "applicability",
-      "id": "session.handle_is_not_a_result_results",
-      "source": "session.rs",
-      "template": "error: \"{handle}\" is not a result; results are @n.{repair}",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "applicability",
-      "id": "session.number_was_never_issued_issued_results",
-      "source": "session.rs",
-      "template": "error: @{number} was never issued; issued results: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.rows_is_a_list_of_n",
-      "source": "session.rs",
-      "template": "error: rows is a list of #n and @n, like \"#3, #4\" or \"@2\".",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.number_is_a_value_not_rows",
-      "source": "session.rs",
-      "template": "error: @{number} is a value, not rows.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.number_is_article_name_and_kind",
-      "source": "session.rs",
-      "template": "error: #{number} is {article} {name}, and kind says {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.kind_any_is_only_for_search",
-      "source": "session.rs",
-      "template": "error: kind=any is only for search; name one kind or a comma list.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "schema",
-      "id": "session.no_kind_part_kinds_x",
-      "source": "session.rs",
-      "template": "error: no kind \"{part}\". kinds: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "schema",
-      "id": "session.kind_is_empty_kinds_x",
-      "source": "session.rs",
-      "template": "error: kind is empty. kinds: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "schema",
-      "id": "session.a_selector_needs_kind_or_within",
-      "source": "session.rs",
-      "template": "error: a selector needs kind (or within=@n). kinds: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.that_result_holds_no_rows_to",
-      "source": "session.rs",
-      "template": "error: that result holds no rows to select from.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "cardinality",
-      "id": "session.key_needs_exactly_one_kind_fields",
-      "source": "session.rs",
-      "template": "error: {key} needs exactly one kind (fields are per kind). A multi-kind selector takes {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "schema",
-      "id": "session.x_have_no_date_so_when",
-      "source": "session.rs",
-      "template": "error: {} have no date, so when cannot filter them. Dated kinds: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.order_is_field_asc_or_field",
-      "source": "session.rs",
-      "template": "error: order is \"field asc\" or \"field desc\", not \"{text}\".",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.cannot_order_x_by_field_order",
-      "source": "session.rs",
-      "template": "error: cannot order {} by \"{field}\". order fields: name, {}.{}",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.limit_is_a_positive_whole_number",
-      "source": "session.rs",
-      "template": "error: limit is a positive whole number.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "step",
-      "id": "session.the_turn_has_ended_the_next",
-      "source": "session.rs",
-      "template": "error: the turn has ended; the next call belongs to a new user message.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "step",
-      "id": "session.step_cap_step_cap_reached_the_turn",
-      "source": "session.rs",
-      "template": "error: step cap ({STEP_CAP}) reached; the turn ends.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "repeat",
-      "id": "session.repeated_call_at_step_x_step",
-      "source": "session.rs",
-      "template": "error: repeated call at step {}: step {} sent the same call and the runtime refused it as invalid.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "repeat",
-      "id": "session.repeated_call",
-      "source": "session.rs",
-      "template": "error: repeated call",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "schema",
-      "id": "session.could_not_read_the_call_args",
-      "source": "session.rs",
-      "template": "error: could not read the call; args are an object. tools: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "schema",
-      "id": "session.could_not_read_the_call_no",
-      "source": "session.rs",
-      "template": "error: could not read the call; no tool \"{tool}\". tools: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "schema",
-      "id": "session.tool_has_no_parameter_key_tool",
-      "source": "session.rs",
-      "template": "error: {tool} has no parameter \"{key}\". {tool} parameters: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "cardinality",
-      "id": "session.find_takes_text_or_rows_not",
-      "source": "session.rs",
-      "template": "error: find takes text or rows, not both.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "cardinality",
-      "id": "session.find_x_takes_no_other_use",
-      "source": "session.rs",
-      "template": "error: find {} takes no {other}; use find with a selector, and no text or rows, to narrow.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "cardinality",
-      "id": "session.find_rows_takes_exactly_one_row",
-      "source": "session.rs",
-      "template": "error: find rows takes exactly one row, #n.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.ask_needs_question",
-      "source": "session.rs",
-      "template": "error: ask needs question.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.decline_reason_is_one_of_x",
-      "source": "session.rs",
-      "template": "error: decline reason is one of {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "applicability",
-      "id": "session.answer_value_n_stands_alone",
-      "source": "session.rs",
-      "template": "error: answer value=@n stands alone.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.handle_holds_rows_not_a_value",
-      "source": "session.rs",
-      "template": "error: @{handle} holds rows, not a value; answer rows=@{handle}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "cardinality",
-      "id": "session.answer_takes_rows_or_a_selector",
-      "source": "session.rs",
-      "template": "error: answer takes rows or a selector, not both; narrow with within=@n.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.compare_takes_rows_a_b_and",
-      "source": "session.rs",
-      "template": "error: compare takes rows=@a,@b and nothing else, not {extra}; the two values say what they are over.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.compare_takes_exactly_two_values_rows",
-      "source": "session.rs",
-      "template": "error: compare takes exactly two values, rows=@a,@b.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.number_holds_rows_not_a_value",
-      "source": "session.rs",
-      "template": "error: @{number} holds rows, not a value; compare takes two values.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.number_is_a_value_per_group",
-      "source": "session.rs",
-      "template": "error: @{number} is a value per group; compare takes plain values.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.x_and_x_share_no_unit",
-      "source": "session.rs",
-      "template": "error: @{} and @{} share no unit; compare takes two values of one kind of figure.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.compute_needs_op_x",
-      "source": "session.rs",
-      "template": "error: compute needs op: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "schema",
-      "id": "session.no_op_op_ops_x",
-      "source": "session.rs",
-      "template": "error: no op \"{op}\". ops: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "cardinality",
-      "id": "session.take_rows_or_a_selector_not",
-      "source": "session.rs",
-      "template": "error: take rows or a selector, not both; narrow with within=@n.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.there_are_more_x_than_can",
-      "source": "session.rs",
-      "template": "error: there are more {} than can be {} exactly; narrow it with a date.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "cardinality",
-      "id": "session.op_needs_exactly_one_kind_fields",
-      "source": "session.rs",
-      "template": "error: {op} needs exactly one kind; fields are per kind.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.op_needs_a_kind",
-      "source": "session.rs",
-      "template": "error: {op} needs a kind.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "cardinality",
-      "id": "session.count_takes_no_field",
-      "source": "session.rs",
-      "template": "error: count takes no field.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.op_needs_field_x_number_fields",
-      "source": "session.rs",
-      "template": "error: {op} needs field. {} number fields: {}.",
-      "tool": "",
-      "why_no_example": "no example written for this family"
-    },
-    {
-      "argument": "",
-      "example": null,
-      "family": "value",
-      "id": "session.op_needs_a_number_field_field",
-      "source": "session.rs",
-      "template": "error: {op} needs a number field; {field} is not. {} number fields: {}.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },

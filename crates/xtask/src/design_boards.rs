@@ -835,7 +835,12 @@ fn find_word(text: &str, phrase: &str) -> bool {
         if before && after {
             return true;
         }
-        from = start + 1;
+        from = start
+            + lower[start..]
+                .chars()
+                .next()
+                .expect("a match is non-empty")
+                .len_utf8();
     }
     false
 }
@@ -845,7 +850,11 @@ fn what_may_read(text: &str) -> bool {
     let mut from = 0;
     while let Some(found) = lower[from..].find("what ") {
         let start = from + found;
-        let window = &lower[start..lower.len().min(start + 70)];
+        let mut end = lower.len().min(start + 70);
+        while !lower.is_char_boundary(end) {
+            end -= 1;
+        }
+        let window = &lower[start..end];
         if let Some(at) = window.find(" may read")
             && !window[..at].contains(['.', '\n'])
         {
@@ -1120,6 +1129,36 @@ pub fn generate(root: &Path, tokens: &Tokens) -> Result<Generated> {
                         .insert(format!("{MOCKUPS}/{}", dark_name(name)), twin);
                 }
                 Err(message) => out.problems.push(format!("{name}: {message}")),
+            }
+        }
+    }
+    if let Some(order) = canvas["order"].as_array() {
+        for entry in order {
+            let Some(name) = entry.as_str() else {
+                out.problems
+                    .push("canvas.json: an order entry is not a board filename".to_owned());
+                continue;
+            };
+            if !names.contains(name) {
+                out.problems
+                    .push(format!("canvas.json: order entry {name} has no board file"));
+            }
+        }
+    }
+    if let (Some(order), Some(notes)) =
+        (canvas["noteOrder"].as_array(), canvas["notes"].as_object())
+    {
+        let ordered: BTreeSet<&str> = order.iter().filter_map(serde_json::Value::as_str).collect();
+        for key in notes.keys() {
+            if !ordered.contains(key.as_str()) {
+                out.problems
+                    .push(format!("canvas.json: note {key} is missing from noteOrder"));
+            }
+        }
+        for key in ordered {
+            if !notes.contains_key(key) {
+                out.problems
+                    .push(format!("canvas.json: noteOrder entry {key} has no note"));
             }
         }
     }

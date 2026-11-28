@@ -1,0 +1,67 @@
+{
+  "command": "cargo xtask gate --profile mobile-jvm",
+  "gate_result": "FAIL",
+  "gate_exit_code": 1,
+  "failure": "PhotosFilteredEmpty.dc.html missing a canvas.json entry; generated design check.",
+  "native_library_build": "completed before Gradle test invocation",
+  "jvm_suites": 10,
+  "jvm_test_results": {
+    "tests": 40,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "junit_files": [
+    {
+      "file": "TEST-dev.centraid.core.AbiContractSpec.xml",
+      "timestamp": "2026-11-28T16:01:27.737Z",
+      "sha256": "a6fb968e56b2f98299354fe7c0584ca28633217a2ca0ef2df5eb30460b059064"
+    },
+    {
+      "file": "TEST-dev.centraid.core.AbiRoundTripSpec.xml",
+      "timestamp": "2026-11-28T16:01:28.219Z",
+      "sha256": "b4c9d0da5f859929dc42a994fef222ed05e99372ca4243a9cac5172ed26e1025"
+    },
+    {
+      "file": "TEST-dev.centraid.core.AssistRoundTripSpec.xml",
+      "timestamp": "2026-11-28T16:01:28.929Z",
+      "sha256": "8e63ad5163e62413de1d2bee659c1919c88bda9c1744a47992b77bccbc162b76"
+    },
+    {
+      "file": "TEST-dev.centraid.core.ConfigurationJsonSpec.xml",
+      "timestamp": "2026-11-28T16:01:30.089Z",
+      "sha256": "0792f462ecda3c7be92bafefd0d1ad423def1d0915382a202553a33cb9dc9bb9"
+    },
+    {
+      "file": "TEST-dev.centraid.core.JnaLifetimeSpec.xml",
+      "timestamp": "2026-11-28T16:01:30.144Z",
+      "sha256": "bc384bbf0bee46b4022890d86f6eb51727a3e5bb39f3a8615f1df67b83bf3cbe"
+    },
+    {
+      "file": "TEST-dev.centraid.core.PhraseRoundTripSpec.xml",
+      "timestamp": "2026-11-28T16:01:30.359Z",
+      "sha256": "f003b366f9884f0dce07e4969ed0db14c8cd26a3a7c2be46da15010e388ff16f"
+    },
+    {
+      "file": "TEST-dev.centraid.core.RequireDigestMatchesRustSpec.xml",
+      "timestamp": "2026-11-28T16:01:30.441Z",
+      "sha256": "a9d4dcafff59b7271b5c631191cf6ab45296c00fa13d363d75ed9c054252cd17"
+    },
+    {
+      "file": "TEST-dev.centraid.core.ScreensOrderingSpec.xml",
+      "timestamp": "2026-11-28T16:01:30.462Z",
+      "sha256": "274ecc4aa43566a961bb41936d923d5a757bff03c91f65867152d11eb32c5505"
+    },
+    {
+      "file": "TEST-dev.centraid.core.ScreensRoundTripSpec.xml",
+      "timestamp": "2026-11-28T16:01:30.491Z",
+      "sha256": "12a08ec0de8229ff0daf73e970e8401d7bd7447e4383f569e876497331b5f9d9"
+    },
+    {
+      "file": "TEST-dev.centraid.core.ShellEffectAnswersSpec.xml",
+      "timestamp": "2026-11-28T16:01:34.654Z",
+      "sha256": "2a02a43cae119b4207788f35dba28fa33e7f01f669d5765b642cadff2745262c"
+    }
+  ],
+  "source": "Held remediation checkpoint based on bf85015926bce8ef9c21c94bf004abdcf3c856aa. Not a mobile-jvm gate pass or native platform/device proof."
+}

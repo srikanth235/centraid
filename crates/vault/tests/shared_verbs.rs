@@ -419,9 +419,7 @@ fn nested_holders_each_name_their_own_holder_and_come_back_together() {
     let w = World::new();
     let outer = w.container("folder", "Outer", None);
     let inner = w.container("folder", "Inner", Some(&outer));
-    let deep = w.note("Deep", None);
     let doc_in_inner = w.bare(Kind::Document, "Doc", Some(&inner));
-    let _ = deep;
     let doc_in_outer = w.bare(Kind::Document, "Doc2", Some(&outer));
     // `inner` goes alone first, with what it holds.
     w.ok("entity.trash", json!({"id": &inner}));
@@ -809,6 +807,34 @@ fn emptying_the_trash_takes_one_kind_or_all_and_only_what_is_due_when_asked() {
     );
 }
 
+#[test]
+fn empty_trash_accepts_one_atomic_validated_multi_kind_scope() {
+    let w = World::new();
+    let note = w.note("Trash note", None);
+    let notebook = w.container("notebook", "Trash notebook", None);
+    let list = w.container("list", "Trash list", None);
+    for id in [&note, &notebook, &list] {
+        w.ok("entity.trash", json!({"id": id}));
+    }
+
+    let output = w.ok(
+        "entity.empty_trash",
+        json!({"kinds": ["note", "notebook", "list"]}),
+    );
+    assert_eq!(output["purged"], 3);
+    assert!(!w.exists(&note) && !w.exists(&notebook) && !w.exists(&list));
+
+    for input in [
+        json!({"kinds": []}),
+        json!({"kinds": ["note", "note"]}),
+        json!({"kinds": ["note"], "kind": "note"}),
+        json!({"kinds": ["not-a-kind"]}),
+        json!({"kinds": ["tag"]}),
+    ] {
+        assert!(!w.refused("entity.empty_trash", input).is_empty());
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Flags are columns (A14)
 // ---------------------------------------------------------------------------
@@ -828,7 +854,8 @@ fn a_flag_is_an_instant_on_the_row_and_setting_it_is_not_an_edit() {
         |id: &str| w.one::<i64>("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[id]);
     let before = revisions(&project);
     assert!(before > 0, "the retitle wrote a version");
-    let writes = w.one::<i64>("SELECT writes FROM vault", &[]);
+    common::index::drain(w.vault());
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM search_owed", &[]), 0);
 
     let archived = w.ok("flag.set", json!({"id": &project, "flag": "archived"}));
     assert_eq!(archived["changed"], true);
@@ -867,7 +894,11 @@ fn a_flag_is_an_instant_on_the_row_and_setting_it_is_not_an_edit() {
         false
     );
     assert_eq!(w.stamp(&project), stamp);
-    assert!(w.one::<i64>("SELECT writes FROM vault", &[]) >= writes);
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM search_owed", &[]),
+        0,
+        "a flag does not owe any search-index work"
+    );
     assert!(
         w.refused("flag.set", json!({"id": "nothing", "flag": "pinned"}))
             .contains("nothing with the id")
@@ -1182,7 +1213,7 @@ fn a_tag_goes_on_what_edge_shape_says_and_the_command_says_so_when_it_does_not()
         let sentence = w.refused("tag.remove", json!({"id": id, "label": "x"}));
         assert_eq!(sentence, format!("a {noun} does not take a tag"));
     }
-    // The table says the same for every kind, so the command and the database agree.
+    // The catalogue contains both values; the cases above exercise each side of that boundary.
     let kinds: Vec<(String, bool)> = w
         .vault()
         .read(|c| {
@@ -1496,7 +1527,10 @@ fn every_shared_verb_acts_on_a_hundred_rows_in_one_commit_and_a_bad_one_stops_th
     let mut with_a_stranger = notes.clone();
     with_a_stranger.push("no-such-row".to_owned());
     let sentence = w.refused("entity.trash", json!({"ids": with_a_stranger}));
-    assert!(!sentence.is_empty());
+    assert!(
+        sentence.contains("there is nothing with the id"),
+        "the missing target is refused by its lookup: {sentence}"
+    );
     assert!(
         notes.iter().all(|id| !w.trashed(id)),
         "a list with one bad row changes none"

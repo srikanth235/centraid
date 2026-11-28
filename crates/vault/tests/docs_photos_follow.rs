@@ -63,7 +63,7 @@ fn the_product_registers_both_maps_and_the_lookups_name_what_they_fill_and_yield
         ),
         1
     );
-    // The commands exist, and a map that yields a kind its system does not is refused.
+    // The product commands are registered; the separate test below exercises the source-shape gate.
     for command in ["follow.files", "follow.camera_roll"] {
         assert!(w.registry.names().contains(&command), "{command}");
     }
@@ -74,6 +74,24 @@ fn the_product_registers_both_maps_and_the_lookups_name_what_they_fill_and_yield
 // ---------------------------------------------------------------------------------------------
 
 fn files(w: &World, folder: &str, complete: bool, records: Vec<Value>) -> Value {
+    let records = records
+        .into_iter()
+        .map(|mut record| {
+            if let Some(bytes) = record
+                .as_object_mut()
+                .expect("a record")
+                .remove("fixture_bytes")
+            {
+                let bytes = bytes.as_str().expect("fixture bytes");
+                w.vault()
+                    .blobs()
+                    .expect("a content store")
+                    .put(bytes.as_bytes())
+                    .expect("stored file bytes");
+            }
+            record
+        })
+        .collect::<Vec<_>>();
     w.ok(
         "follow.files",
         json!({ "origin": { "ref": "/Documents/Taxes", "label": "Taxes", "fills": folder,
@@ -83,7 +101,8 @@ fn files(w: &World, folder: &str, complete: bool, records: Vec<Value>) -> Value 
 }
 
 fn file(path: &str, title: &str, seed: &str) -> Value {
-    json!({ "external_id": path, "device_id": "phone-a", "size": seed.len(), "fields": {
+    json!({ "external_id": path, "device_id": "phone-a", "size": seed.len(),
+        "fixture_bytes": seed, "fields": {
         "title": title, "blob": hash(seed), "media_type": "application/pdf",
         "stat": format!("{}:1", seed.len()) } })
 }
@@ -162,6 +181,11 @@ fn a_followed_folder_fills_its_folder_and_a_changed_file_is_a_new_version() {
     // The member replaced b by hand: the phone's next word does not undo it.
     let b = entity_of(&w, "/b.pdf");
     let mine = hash("b mine");
+    w.vault()
+        .blobs()
+        .expect("a content store")
+        .put(b"b mine")
+        .expect("stored member replacement bytes");
     w.ok("blob.stage", json!({ "hash": mine, "size": 6 }));
     w.ok("document.replace", json!({ "id": b, "blob": mine }));
     files(
@@ -252,6 +276,58 @@ fn a_file_gone_from_the_phone_goes_to_the_trash_and_comes_back_with_it() {
 }
 
 #[test]
+fn an_explicitly_gone_files_subset_settles_only_those_ids_on_content_pages() {
+    let w = world("dpf_explicit_gone");
+    let taxes = folder(&w, "Taxes");
+    files(
+        &w,
+        &taxes,
+        true,
+        vec![file("/a.pdf", "a.pdf", "a"), file("/b.pdf", "b.pdf", "b")],
+    );
+    let (a, b) = (entity_of(&w, "/a.pdf"), entity_of(&w, "/b.pdf"));
+    w.ok("entity.retitle", json!({ "id": b, "title": "Mine" }));
+
+    let result = w.ok(
+        "follow.files",
+        json!({
+            "origin": { "ref": "/Documents/Taxes", "label": "Taxes", "fills": taxes,
+                        "device_id": "phone-a" },
+            "records": [],
+            "complete": false,
+            "gone": ["/a.pdf", "/b.pdf"]
+        }),
+    );
+    assert_eq!(result["trashed"], json!(1));
+    assert_eq!(result["forgotten"], json!(1));
+    assert!(trashed(&w, &a), "untouched explicitly gone file is trashed");
+    assert!(
+        !trashed(&w, &b),
+        "member-edited explicitly gone file is kept"
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM source WHERE external_id = '/b.pdf'",
+            &[]
+        ),
+        0,
+        "edited file's source link is forgotten"
+    );
+}
+
+#[test]
+fn incomplete_files_content_page_without_explicit_gone_does_not_settle_absence() {
+    let w = world("dpf_incomplete_content");
+    let taxes = folder(&w, "Taxes");
+    files(&w, &taxes, true, vec![file("/a.pdf", "a.pdf", "a")]);
+    let a = entity_of(&w, "/a.pdf");
+    let result = files(&w, &taxes, false, vec![]);
+    assert_eq!(result["trashed"], json!(0));
+    assert_eq!(result["forgotten"], json!(0));
+    assert!(!trashed(&w, &a));
+}
+
+#[test]
 fn a_followed_file_claims_its_bytes_in_the_command_and_a_read_that_lost_most_is_doubted() {
     let w = world("dpf_claim");
     let taxes = folder(&w, "Taxes");
@@ -306,6 +382,31 @@ fn roll(w: &World, cursor: Option<&str>, complete: bool, records: Vec<Value>) ->
     if let Some(cursor) = cursor {
         origin["cursor"] = json!(cursor);
     }
+    let records = records
+        .into_iter()
+        .map(|mut record| {
+            let object = record.as_object_mut().expect("a record");
+            if let Some(bytes) = object.remove("fixture_bytes") {
+                let bytes = bytes.as_str().expect("fixture bytes");
+                w.vault()
+                    .blobs()
+                    .expect("a content store")
+                    .put(bytes.as_bytes())
+                    .expect("stored photo bytes");
+            }
+            if let Some(fields) = object.get("fields").and_then(Value::as_object)
+                && let Some(motion) = fields.get("motion_blob").and_then(Value::as_str)
+                && motion == hash("clip")
+            {
+                w.vault()
+                    .blobs()
+                    .expect("a content store")
+                    .put(b"clip")
+                    .expect("stored motion bytes");
+            }
+            record
+        })
+        .collect::<Vec<_>>();
     w.ok(
         "follow.camera_roll",
         json!({ "origin": origin, "records": records, "complete": complete }),
@@ -318,7 +419,8 @@ fn shot(local: &str, seed: &str, extra: Value) -> Value {
     for (key, value) in extra.as_object().expect("an object") {
         fields[key] = value.clone();
     }
-    json!({ "external_id": local, "device_id": "phone-a", "size": seed.len(), "fields": fields })
+    json!({ "external_id": local, "device_id": "phone-a", "size": seed.len(),
+        "fixture_bytes": seed, "fields": fields })
 }
 
 #[test]

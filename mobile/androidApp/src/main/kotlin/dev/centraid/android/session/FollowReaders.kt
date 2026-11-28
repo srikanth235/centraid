@@ -9,7 +9,10 @@ import android.provider.OpenableColumns
 import android.provider.ContactsContract
 import android.provider.CalendarContract
 import dev.centraid.android.kit.PhoneOrigins
+import dev.centraid.design.KitWords
 import centraid.core.v1.ShellStoreRead
+import centraid.core.v1.ShellFolderCursor
+import centraid.core.v1.ShellFolderReadPhase
 import centraid.core.v1.DeviceDelete
 import centraid.core.v1.DeviceGet
 import centraid.core.v1.DevicePut
@@ -17,6 +20,7 @@ import centraid.core.v1.DeviceRequest
 import centraid.core.v1.Envelope
 import centraid.core.v1.Request
 import java.time.Instant
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -26,6 +30,8 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,94 +39,273 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal object FollowReaders {
-    suspend fun files(context: Context, core: CentraidCore, refs: List<String>): String = withContext(Dispatchers.IO) {
+    private val folderWalkCache = BoundedWalkCache<String, FolderWalk>(
+        maxEntries = 8,
+        maxWeightBytes = 32L * 1024L * 1024L,
+        weightOf = { it.estimatedBytes },
+    )
+    internal val contactMimeTypes: List<String> = listOf(
+        ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE,
+        ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE,
+    )
+
+    suspend fun files(context: Context, core: CentraidCore, read: ShellStoreRead, refs: List<String>): String = withContext(Dispatchers.IO) {
+        require(read.folder_cursors.size <= 1) { "Core must select one current-vault folder cursor per read" }
+        require(read.ask_permission || refs.isEmpty() || read.folder_cursors.isNotEmpty()) {
+            "Core did not select a current-vault folder cursor"
+        }
+        val cursors = when {
+            read.folder_cursors.isNotEmpty() -> read.folder_cursors
+            read.ask_permission -> refs.map { ShellFolderCursor(ref = it) }
+            else -> emptyList()
+        }
         val snapshots = JSONArray()
-        for (ref in refs) {
+        for (cursor in cursors) {
+            val ref = cursor.ref
+            require(read.ask_permission || ref in refs) { "Core selected a folder outside this vault's active refs" }
             val tree = FollowFolderGrants.resolve(core, ref) ?: error("the folder grant is unavailable")
-            snapshots.put(fileSnapshot(context, core, tree, ref))
+            snapshots.put(fileSnapshot(context, core, tree, cursor))
         }
         JSONObject().put("snapshots", snapshots).toString()
     }
 
-    private suspend fun fileSnapshot(context: Context, core: CentraidCore, tree: Uri, originRef: String): JSONObject {
+    private suspend fun fileSnapshot(context: Context, core: CentraidCore, tree: Uri, request: ShellFolderCursor): JSONObject {
+        val walkKey = listOf(request.ref, tree.toString(), request.walk_id.ifEmpty { "initial" }).joinToString("\u0000")
+        val walk = try {
+            currentCoroutineContext().ensureActive()
+            folderWalkCache.getOrLoad(walkKey) { walkFolder(context, tree) }.also {
+                currentCoroutineContext().ensureActive()
+            }
+        } catch (failure: Exception) {
+            folderWalkCache.remove(walkKey)
+            throw failure
+        }
+        val savedCursor = decodeFileCursor(request.cursor)
+        val responseCursor = when (request.phase) {
+            ShellFolderReadPhase.SHELL_FOLDER_READ_PHASE_PROVE_GONE -> request.cursor
+            else -> encodeFileCursor(
+                if (savedCursor.fingerprint == walk.fingerprint) savedCursor
+                else FileImportCursor(fingerprint = walk.fingerprint),
+            )
+        }
+        if (!walk.complete) {
+            folderWalkCache.remove(walkKey)
+            return fileSnapshotEnvelope(request, walk, JSONArray(), responseCursor, hasMore = false, walkComplete = false)
+        }
+
+        return when (request.phase) {
+            ShellFolderReadPhase.SHELL_FOLDER_READ_PHASE_PROVE_GONE -> {
+                val gone = JSONArray()
+                FileFollowPaging.gonePage(request.known_external_ids, walk.externalIds, walk.complete).forEach(gone::put)
+                fileSnapshotEnvelope(
+                    request,
+                    walk,
+                    JSONArray(),
+                    request.cursor,
+                    hasMore = false,
+                    walkComplete = true,
+                    gone = gone,
+                )
+            }
+            else -> {
+                val page = importFilePage(context, core, tree, request, walk, savedCursor)
+                val hasMore = page.optBoolean("has_more")
+                val walkComplete = page.optBoolean("walk_complete")
+                if (!hasMore && walkComplete) {
+                    val finalWalk = walkFolder(context, tree)
+                    folderWalkCache.remove(walkKey)
+                    if (!finalWalk.complete || finalWalk.fingerprint != walk.fingerprint) {
+                        page.put("walk_complete", false)
+                        page.put("walk_fingerprint", finalWalk.fingerprint)
+                    }
+                } else if (!walkComplete) {
+                    folderWalkCache.remove(walkKey)
+                }
+                page
+            }
+        }
+    }
+
+    private suspend fun importFilePage(
+        context: Context,
+        core: CentraidCore,
+        tree: Uri,
+        request: ShellFolderCursor,
+        walk: FolderWalk,
+        saved: FileImportCursor,
+    ): JSONObject {
+        val current = if (saved.fingerprint == walk.fingerprint) saved else FileImportCursor(fingerprint = walk.fingerprint)
+        val rowsById = walk.files.associateBy(FolderEntry::externalId)
+        val retryingDeferred = current.retryDeferred
+        val candidates = if (retryingDeferred) {
+            current.deferred.mapNotNull(rowsById::get)
+        } else {
+            walk.files.filter { it.externalId > current.after }
+        }
+        val remainingDeferred = if (retryingDeferred) mutableListOf() else current.deferred.toMutableList()
+        val records = JSONArray()
+        var cursorAfter = current.after
+        var spentBytes = 0L
+        var stagedCount = 0
+        var blockedByCursorBudget = false
+        for (entry in candidates) {
+            if (stagedCount >= MAX_FOLLOW_FILES_PER_PAGE) {
+                break
+            }
+            val available = MAX_FOLLOW_FILE_PAGE_BYTES - spentBytes
+            if (available <= 0L) {
+                break
+            }
+            if (entry.size > available) {
+                if (!rememberDeferred(remainingDeferred, entry.externalId)) {
+                    blockedByCursorBudget = true
+                    break
+                }
+                cursorAfter = entry.externalId
+                continue
+            }
+
+            val uri = DocumentsContract.buildDocumentUriUsingTree(tree, entry.documentId)
+            val staged = try {
+                val stream = context.contentResolver.openInputStream(uri) ?: throw IllegalStateException("folder file could not be read")
+                stream.use { input ->
+                    var consumed = 0L
+                    Stage.stage(core, entry.mediaType, entry.size, read = { max ->
+                        if (consumed >= available) {
+                            if (input.read() < 0) return@stage ByteArray(0)
+                            throw FilePageBudgetExceeded()
+                        }
+                        val count = minOf(max.toLong(), available - consumed).toInt().coerceAtLeast(1)
+                        val bytes = ByteArray(count)
+                        val readCount = input.read(bytes)
+                        if (readCount < 0) ByteArray(0) else bytes.copyOf(readCount).also { consumed += readCount }
+                    }) to consumed
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            val handle = staged?.first?.let { (it as? Stage.Outcome.Staged)?.handle }
+            if (handle == null) {
+                if (!rememberDeferred(remainingDeferred, entry.externalId)) {
+                    blockedByCursorBudget = true
+                    break
+                }
+                cursorAfter = entry.externalId
+                continue
+            }
+            val actualBytes = handle.byte_size
+            if (actualBytes > available) {
+                if (!rememberDeferred(remainingDeferred, entry.externalId)) {
+                    blockedByCursorBudget = true
+                    break
+                }
+                cursorAfter = entry.externalId
+                continue
+            }
+            records.put(JSONObject()
+                .put("external_id", entry.externalId)
+                .put("size", actualBytes)
+                .put("fields", JSONObject()
+                    .put("title", entry.name)
+                    .put("blob", handle.content_hash)
+                    .put("media_type", entry.mediaType)
+                    .put("stat", entry.lastModified.toString())))
+            spentBytes += actualBytes
+            stagedCount++
+            cursorAfter = entry.externalId
+        }
+
+        val hasUnvisited = if (retryingDeferred) false else walk.files.any { it.externalId > cursorAfter }
+        val deferredComplete = remainingDeferred.isEmpty() && !blockedByCursorBudget
+        val hasMore = !retryingDeferred && hasUnvisited && cursorAfter > current.after
+        val next = FileImportCursor(
+            fingerprint = walk.fingerprint,
+            after = cursorAfter,
+            deferred = remainingDeferred,
+            retryDeferred = !hasMore && !deferredComplete,
+        )
+        val encoded = encodeFileCursor(next)
+        return fileSnapshotEnvelope(
+            request,
+            walk,
+            records,
+            encoded,
+            hasMore = hasMore,
+            walkComplete = deferredComplete,
+        )
+    }
+
+    private fun rememberDeferred(deferred: MutableList<String>, id: String): Boolean {
+        if (id in deferred) return true
+        if (deferred.size >= FileFollowPaging.MAX_DEFERRED_IDS) return false
+        deferred += id
+        val fits = FileFollowPaging.encode(FileImportCursor(fingerprint = "x", deferred = deferred))
+            .toByteArray(Charsets.UTF_8).size <= FileFollowPaging.MAX_CURSOR_BYTES
+        if (!fits) deferred.removeAt(deferred.lastIndex)
+        return fits
+    }
+
+    private fun fileSnapshotEnvelope(
+        request: ShellFolderCursor,
+        walk: FolderWalk,
+        records: JSONArray,
+        cursor: String,
+        hasMore: Boolean,
+        walkComplete: Boolean,
+        gone: JSONArray = JSONArray(),
+    ): JSONObject = JSONObject()
+        .put("origin", JSONObject().put("ref", request.ref).put("label", walk.label).put("cursor", cursor))
+        .put("records", records)
+        .put("complete", false)
+        .put("has_more", hasMore)
+        .put("walk_complete", walkComplete)
+        .put("walk_fingerprint", walk.fingerprint)
+        .put("walk_id", request.walk_id)
+        .put("gone", gone)
+
+    private fun walkFolder(context: Context, tree: Uri): FolderWalk {
         val resolver = context.contentResolver
         val rootId = DocumentsContract.getTreeDocumentId(tree)
         val rootUri = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
-        val rootName = resolver.query(rootUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            .requireStoreRead().use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else "Folder" }
-        val records = JSONArray()
-        val skipped = mutableListOf<String>()
-        val pending = ArrayDeque<Pair<String, String>>()
-        pending.add(rootId to "")
-        val visited = mutableSetOf(rootId)
+        val label = resolver.query(rootUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            .requireStoreRead().use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else KitWords.FOLDER_FALLBACK }
         val columns = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
-        var count = 0
-        var entries = 0
-        var truncated = false
-        while (pending.isNotEmpty() && !truncated) {
-            val (documentId, prefix) = pending.removeFirst()
+        return FileFollowPaging.walkMetadata(label, rootId) { documentId, consume ->
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
             resolver.query(children, columns, null, null, null).requireStoreRead().use { cursor ->
                 while (cursor.moveToNext()) {
-                    entries++
-                    if (entries > MAX_FOLLOW_TREE_ENTRIES) {
-                        truncated = true
-                        break
-                    }
-                    val id = cursor.getString(0) ?: error("folder child had no id")
-                    val name = cursor.getString(1).orEmpty()
-                    val mime = cursor.getString(2).orEmpty().ifBlank { "application/octet-stream" }
-                    if (name.isBlank() || name.startsWith(".")) continue
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        if (!visited.add(id)) {
-                            truncated = true
-                            break
-                        }
-                        pending.add(id to "$prefix$name/")
-                        continue
-                    }
-                    count++
-                    if (count > MAX_FOLLOW_FILES) {
-                        truncated = true
-                        break
-                    }
-                    val relative = prefix + name
-                    val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
-                    val size = if (cursor.isNull(3)) 0L else cursor.getLong(3).coerceAtLeast(0L)
-                    try {
-                        val stream = resolver.openInputStream(uri) ?: error("folder file could not be read")
-                        val staged = stream.use { input ->
-                            Stage.stage(core, mime, size, read = Stage.slices(input))
-                        }
-                        val handle = (staged as? Stage.Outcome.Staged)?.handle ?: error("file staging failed")
-                        records.put(JSONObject()
-                            .put("external_id", relative)
-                            .put("size", handle.byte_size)
-                            .put("fields", JSONObject()
-                                .put("title", name)
-                                .put("blob", handle.content_hash)
-                                .put("media_type", mime)
-                                .put("stat", size.toString())))
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        skipped += relative
-                    }
+                    val child = FolderDocument(
+                        documentId = cursor.getString(0) ?: error("folder child had no id"),
+                        name = cursor.getString(1).orEmpty(),
+                        mediaType = cursor.getString(2).orEmpty().ifBlank { "application/octet-stream" },
+                        size = if (cursor.isNull(3)) 0L else cursor.getLong(3).coerceAtLeast(0L),
+                        lastModified = if (cursor.isNull(4)) 0L else cursor.getLong(4).coerceAtLeast(0L),
+                    )
+                    if (!consume(child)) break
                 }
             }
         }
-        // Incomplete scans never tell core that unread or over-limit children disappeared.
-        val complete = pending.isEmpty() && skipped.isEmpty() && !truncated
-        return JSONObject()
-            .put("origin", JSONObject().put("ref", originRef).put("label", rootName))
-            .put("records", records)
-            .put("complete", complete)
     }
+
+    private fun decodeFileCursor(encoded: String): FileImportCursor = FileFollowPaging.decode(encoded)
+
+    private fun encodeFileCursor(cursor: FileImportCursor): String = FileFollowPaging.encode(cursor)
+
+    private class FilePageBudgetExceeded : IllegalStateException("files page exceeded its byte budget")
 
     fun contacts(context: Context): String = contacts(context) { uri, projection, selection, args, sort ->
         context.contentResolver.query(uri, projection, selection, args, sort)
@@ -177,16 +362,8 @@ internal object FollowReaders {
                     ContactsContract.Data.DATA8,
                     ContactsContract.Data.DATA9,
                 ),
-                "${ContactsContract.Data.MIMETYPE} IN (?, ?, ?, ?, ?, ?, ?)",
-                arrayOf(
-                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
-                    ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE,
-                    ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE,
-                    ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE,
-                    ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE,
-                    ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE,
-                ),
+                "${ContactsContract.Data.MIMETYPE} IN (${contactMimeTypes.joinToString { "?" }})",
+                contactMimeTypes.toTypedArray(),
                 null,
             ).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -264,7 +441,7 @@ internal object FollowReaders {
         }
         val records = JSONArray().also { out -> contacts.values.forEach(out::put) }
         return JSONObject()
-            .put("origin", JSONObject().put("ref", "android:contacts").put("label", "Contacts"))
+            .put("origin", JSONObject().put("ref", "android:contacts").put("label", KitWords.CONTACTS_LABEL))
             .put("records", records)
             .put("complete", true)
             .toString()
@@ -289,6 +466,7 @@ internal object FollowReaders {
                 CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
                 CalendarContract.Calendars.ACCOUNT_TYPE,
                 CalendarContract.Calendars.ACCOUNT_NAME,
+                CalendarContractSyncId,
             ),
             null,
             null,
@@ -299,6 +477,8 @@ internal object FollowReaders {
                 val label = calendars.string(1).orEmpty()
                 val accountType = calendars.string(2)
                 val accountName = calendars.string(3)
+                val syncId = calendars.string(4)
+                if (PhoneBirthdays.isBirthdays(accountType, syncId)) continue
                 val originRef = "calendar:" + PhoneOrigins.calendarKey(accountType, accountName, null, calendarId)
                 val records = JSONArray()
                 val recurring = "${CalendarContract.Events.RRULE} IS NOT NULL"
@@ -312,6 +492,7 @@ internal object FollowReaders {
                         CalendarContract.Events.TITLE,
                         CalendarContract.Events.DTSTART,
                         CalendarContract.Events.DTEND,
+                        CalendarContract.Events.DURATION,
                         CalendarContract.Events.EVENT_TIMEZONE,
                         CalendarContract.Events.ALL_DAY,
                         CalendarContract.Events.DESCRIPTION,
@@ -328,9 +509,11 @@ internal object FollowReaders {
                         val eventId = events.getLong(0)
                         val eventTitle = events.string(1).orEmpty()
                         val startsMs = events.getLong(2)
-                        val endsMs = events.getLong(3)
-                        val eventZone = events.string(4)
-                        val allDay = events.getInt(5) != 0
+                        val providerEnd = if (events.isNull(3)) null else events.getLong(3)
+                        val duration = events.string(4)
+                        val eventZone = events.string(5)
+                        val allDay = events.getInt(6) != 0
+                        val endsMs = calendarEventEnd(startsMs, providerEnd, duration)
                         val startText = eventTime(startsMs, eventZone, allDay, zone)
                         val endText = eventTime(endsMs, eventZone, allDay, zone)
                         val fields = JSONObject()
@@ -339,11 +522,11 @@ internal object FollowReaders {
                             .put("ends", endText)
                             .put("timing", if (allDay) "all-day" else if (eventZone.isNullOrBlank()) "floating" else "zoned")
                             .put("zone", eventZone.jsonValue())
-                            .put("rule", events.string(8).jsonValue())
-                            .put("description", events.string(6).jsonValue())
-                            .put("location", events.string(7).jsonValue())
-                            .put("busy", if (events.getInt(9) == CalendarContract.Events.AVAILABILITY_FREE) 0 else 1)
-                        val uid = events.string(10)
+                            .put("rule", events.string(9).jsonValue())
+                            .put("description", events.string(7).jsonValue())
+                            .put("location", events.string(8).jsonValue())
+                            .put("busy", if (events.getInt(10) == CalendarContract.Events.AVAILABILITY_FREE) 0 else 1)
+                        val uid = events.string(11)
                         records.put(JSONObject()
                             .put("external_id", PhoneOrigins.eventId(uid, eventId))
                             .put("fields", fields))
@@ -368,6 +551,18 @@ internal object FollowReaders {
         } else {
             instant.atZone(zone).toLocalDateTime().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
         }
+    }
+
+    internal fun calendarEventEnd(startMillis: Long, providerEndMillis: Long?, duration: String?): Long {
+        if (providerEndMillis != null && providerEndMillis >= startMillis) return providerEndMillis
+        val raw = duration?.trim().orEmpty()
+        if (raw.isEmpty()) return startMillis
+        val normalized = if (Regex("^P\\d+W$", RegexOption.IGNORE_CASE).matches(raw)) {
+            "P${raw.drop(1).dropLast(1).toLongOrNull()?.times(7) ?: return startMillis}D"
+        } else raw
+        val delta = runCatching { Duration.parse(normalized).toMillis() }.getOrNull()
+            ?.takeIf { it >= 0L } ?: return startMillis
+        return runCatching { Math.addExact(startMillis, delta) }.getOrDefault(startMillis)
     }
 
     private data class ContactData(
@@ -423,9 +618,20 @@ internal object FollowReaders {
         ContactsContract.CommonDataKinds.StructuredPostal.getTypeLabel(context.resources, it, custom).toString()
     }.orEmpty()
 
-    private const val MAX_FOLLOW_FILES = 5_000
-    private const val MAX_FOLLOW_TREE_ENTRIES = 10_000
+    private const val MAX_FOLLOW_FILES_PER_PAGE = 64
+    private const val MAX_FOLLOW_FILE_PAGE_BYTES = 448L * 1024L * 1024L
 }
+
+/** The one provider-owned calendar that mirrors Contacts birthdays, not a calendar to follow. */
+internal object PhoneBirthdays {
+    private const val GOOGLE_ACCOUNT_TYPE = "com.google"
+    private const val GOOGLE_BIRTHDAYS_SYNC_ID = "addressbook#contacts@group.v.calendar.google.com"
+
+    fun isBirthdays(accountType: String?, syncId: String?): Boolean =
+        accountType == GOOGLE_ACCOUNT_TYPE && syncId == GOOGLE_BIRTHDAYS_SYNC_ID
+}
+
+private const val CalendarContractSyncId: String = "_sync_id"
 
 internal object FollowFolderGrants {
     private fun key(ref: String) = "grant.$ref"
@@ -451,7 +657,7 @@ internal object FollowFolderGrants {
             }
 
             val result = core.call(Envelope(request = Request(device = DeviceRequest(put = DevicePut(key = key(ref), value_ = uri.toString())))))
-            val stored = result is dev.centraid.core.CoreOutcome.Answered && result.value.response?.device?.found == true
+            val stored = devicePutAcknowledged(result)
             if (!stored) {
                 val rollback = index.withoutOwner(owners, uriKey, ref)
                 val rolledBack = runCatching { index.save(rollback.owners) }.isSuccess
@@ -498,6 +704,9 @@ internal object FollowFolderGrants {
     }
 
 }
+
+internal fun devicePutAcknowledged(result: dev.centraid.core.CoreOutcome<Envelope>): Boolean =
+    result is dev.centraid.core.CoreOutcome.Answered && result.value.response?.device != null
 
 /** App-wide bookkeeping only; folder traversal still uses the current vault's refs from the core. */
 internal class UriGrantOwnershipIndex(private val file: File) {

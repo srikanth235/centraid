@@ -1,0 +1,10 @@
+xtask gate — profile pr
+  --lane clippy: running only `clippy`
+  FAIL  clippy             10.5s  `cargo clippy --workspace --all-targets -- -D warnings` exited 101 — error: could not compile `xtask` (bin "xtask" test) due to 1 previous error · artifact: target/xtask/pr/clippy
+
+  step              seconds
+  clippy               10.5
+  TOTAL                10.5
+
+gate pr: FAIL — clippy
+  clippy: `cargo clippy --workspace --all-targets -- -D warnings` exited 101 — error: could not compile `xtask` (bin "xtask" test) due to 1 previous error · artifact: target/xtask/pr/clippy

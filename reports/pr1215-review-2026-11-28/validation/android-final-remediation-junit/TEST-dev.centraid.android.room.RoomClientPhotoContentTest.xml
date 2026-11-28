@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.room.RoomClientPhotoContentTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:46:05.610Z" hostname="4418e1e57012" time="0.222">
+  <properties/>
+  <testcase name="contentUrlBatchesNeverExceedOneHundredRefs" classname="dev.centraid.android.room.RoomClientPhotoContentTest" time="0.112"/>
+  <testcase name="resolvesSeededPhotoOwnerAndHashOnlyWhenCoreAllowsAnExistingStoreImage" classname="dev.centraid.android.room.RoomClientPhotoContentTest" time="0.04"/>
+  <testcase name="disposingOneComposedRoomScopeDoesNotInvalidateAnother" classname="dev.centraid.android.room.RoomClientPhotoContentTest" time="0.023"/>
+  <testcase name="lateOwnerLookupFromPreviousVaultScopeIsDiscarded" classname="dev.centraid.android.room.RoomClientPhotoContentTest" time="0.021"/>
+  <testcase name="canvasKeepsSeededPhotoIdsOpaqueAndLeavesPathsAndUrisAlone" classname="dev.centraid.android.room.RoomClientPhotoContentTest" time="0.023"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

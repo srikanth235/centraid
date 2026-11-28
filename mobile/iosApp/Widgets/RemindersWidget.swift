@@ -9,8 +9,8 @@ struct RemindersWidget: Widget {
             RemindersView(entry: entry)
                 .containerBackground(for: .widget) { WidgetPalette.page }
         }
-        .configurationDisplayName("Reminders")
-        .description("Today's reminders.")
+        .configurationDisplayName(KitWords.WIDGET_REMINDERS)
+        .description(KitWords.WIDGET_REMINDERS_DESCRIPTION)
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
@@ -21,31 +21,37 @@ struct RemindersView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(entry.snapshot?.title ?? "Reminders")
+            Text(entry.snapshot?.title ?? KitWords.WIDGET_REMINDERS)
                 .font(WidgetType.heading)
                 .foregroundStyle(WidgetPalette.calendar)
                 .lineLimit(1)
             if let snapshot = entry.snapshot {
-                let tasks = snapshot.lines.filter { $0.kind == "task" }
-                if tasks.isEmpty {
-                    Spacer(minLength: 0)
-                    sentence(snapshot.summary)
+                if snapshot.isStale(now: entry.date) {
+                    if let staleSentence = snapshot.staleSentence, !staleSentence.isEmpty {
+                        sentence(staleSentence)
+                    }
                 } else {
-                    let shown = family == .systemSmall ? Array(tasks.prefix(2)) : Array(tasks.prefix(3))
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(shown) { line in
-                            if let url = URL(string: line.url) {
-                                Link(destination: url) { row(line) }
-                            } else {
-                                row(line)
+                    let tasks = snapshot.lines.filter { $0.kind == "task" }
+                    if tasks.isEmpty {
+                        Spacer(minLength: 0)
+                        sentence(snapshot.summary)
+                    } else {
+                        let shown = family == .systemSmall ? Array(tasks.prefix(2)) : Array(tasks.prefix(3))
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(shown) { line in
+                                if let url = URL(string: line.url) {
+                                    Link(destination: url) { row(line) }
+                                } else {
+                                    row(line)
+                                }
                             }
                         }
+                        .padding(.top, 4)
                     }
-                    .padding(.top, 4)
                 }
             } else {
                 Spacer(minLength: 0)
-                sentence("Open Centraid to see your day")
+                sentence(KitWords.OPEN_DAY_PROMPT)
             }
             Spacer(minLength: 0)
         }

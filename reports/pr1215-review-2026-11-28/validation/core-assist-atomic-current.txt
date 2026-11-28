@@ -1,0 +1,10 @@
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+   Compiling centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+   Compiling centraid-nativetools v1.0.0-alpha.0 (/workspace/centraid/crates/nativetools)
+    Finished `test` profile [unoptimized] target(s) in 15.66s
+     Running tests/assist_day_reschedule.rs (target/debug/deps/assist_day_reschedule-d7b79b5aec121cd5)
+
+running 1 test
+test day_only_task_and_event_moves_keep_their_clock_zone_and_exact_undo_values ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s

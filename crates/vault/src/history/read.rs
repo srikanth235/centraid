@@ -570,8 +570,8 @@ pub struct Record {
     pub fields: Vec<(String, Json)>,
 }
 
-/// The record as version `seq` held it: `None` when the entity has no such version. A sealed
-/// cell is not in a version at all (see [`super::OMITTED`]), so none is here.
+/// The record as version `seq` held it: `None` when the entity has no such version. Sealed cells
+/// are kept as ciphertext and masked on this read; see [`super::OMITTED`].
 ///
 /// # Errors
 /// A database error.

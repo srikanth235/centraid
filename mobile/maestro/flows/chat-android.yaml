@@ -1,4 +1,4 @@
-# Chat on Android: the same band place and ids as `chat.yaml`; only the package differs (`dev.centraid`).
+# Chat on Android is currently an unavailable state; this flow checks the Rust-owned room and navigation.
 #
 # Chat is an unavailable state today: no composer or Send action is drawn. This flow checks the
 # empty-state block, opens the thread list, returns to Chat, and uses the band's Home tab. It never

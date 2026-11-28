@@ -39,6 +39,103 @@ use crate::native::session::{
 use crate::native::whr;
 use crate::native::world::{Key, Row, SEALED, Val, World};
 
+fn resolve_event_wall(zone: &str, value: jiff::civil::DateTime) -> Result<String, String> {
+    let zone = centraid_vault::time::FireZone::named(zone)
+        .map_err(|_| "error: this event's time zone is unavailable.".to_owned())?;
+    let wall = format!("{}T{}:00", value.date(), dates::clock(value.time()));
+    let wall = centraid_vault::time::zone::parse_wall_iso(&wall)
+        .ok_or_else(|| "error: that event time is invalid.".to_owned())?;
+    zone.resolve_wall_time(wall)
+        .map(|resolved| resolved.instant)
+        .ok_or_else(|| "error: that local time does not exist in this time zone.".to_owned())
+}
+
+struct EventDayMove {
+    starts: String,
+    ends: String,
+    timing: &'static str,
+    zone: Option<String>,
+}
+
+fn event_day_reschedule(row: &Row, day: jiff::civil::Date) -> Result<Option<EventDayMove>, String> {
+    let timing = row
+        .extra
+        .get("timing")
+        .map(String::as_str)
+        .unwrap_or("floating");
+    let Some(old) = row.date.filter(|stamp| stamp.time.is_some()) else {
+        return Ok(None);
+    };
+    if timing == "all-day" {
+        return Ok(None);
+    }
+    let start = day.to_datetime(old.time.expect("filtered timed stamp"));
+    let mins = match row.field("duration") {
+        Some(Val::Num(m)) if *m > 0 => *m,
+        _ => 60,
+    };
+    let end = start
+        .checked_add(jiff::Span::new().minutes(mins))
+        .map_err(|_| "error: that event time is out of range.".to_owned())?;
+    if timing == "zoned" {
+        let zone = row
+            .extra
+            .get("zone")
+            .cloned()
+            .ok_or_else(|| "error: this event's time zone is unavailable.".to_owned())?;
+        let start_instant = resolve_event_wall(&zone, start)?;
+        let start_millis = centraid_vault::time::parse_instant_ms(&start_instant)
+            .ok_or_else(|| "error: that event time is invalid.".to_owned())?;
+        let elapsed = mins.saturating_mul(60_000);
+        let end_millis = start_millis
+            .checked_add(elapsed)
+            .ok_or_else(|| "error: that event time is out of range.".to_owned())?;
+        Ok(Some(EventDayMove {
+            starts: start_instant,
+            ends: centraid_vault::clock::format_iso_ms(end_millis),
+            timing: "zoned",
+            zone: Some(zone),
+        }))
+    } else {
+        let spell =
+            |at: jiff::civil::DateTime| format!("{}T{}", at.date(), dates::clock(at.time()));
+        Ok(Some(EventDayMove {
+            starts: spell(start),
+            ends: spell(end),
+            timing: "floating",
+            zone: None,
+        }))
+    }
+}
+
+fn task_day_reschedule(
+    row: &Row,
+    day: jiff::civil::Date,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let Some(old) = row.date.filter(|stamp| stamp.time.is_some()) else {
+        return Ok(None);
+    };
+    let start = day.to_datetime(old.time.expect("filtered timed stamp"));
+    let timing = row
+        .extra
+        .get("due_timing")
+        .map(String::as_str)
+        .unwrap_or("floating");
+    if timing == "zoned" {
+        let zone = row
+            .extra
+            .get("due_zone")
+            .cloned()
+            .ok_or_else(|| "error: this task's time zone is unavailable.".to_owned())?;
+        Ok(Some((resolve_event_wall(&zone, start)?, Some(zone))))
+    } else {
+        Ok(Some((
+            format!("{}T{}", start.date(), dates::clock(start.time())),
+            None,
+        )))
+    }
+}
+
 /// A write over `ROW_CAP` rows that the runtime asked about (`Session::bulk_ask`).
 /// The person's yes in the turn right after the ask lets that same write through
 /// (`Session::confirmed`): the same verb, the same rows, the same `args`.
@@ -71,6 +168,83 @@ fn not_applicable(verb: Verb, kind: Kind) -> String {
         verb.spec().name,
         kind.name()
     )
+}
+
+fn create_money_minor(raw: Option<&str>, currency: &str) -> Result<i64, String> {
+    let raw = raw
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "error: create transaction needs amount: <finite number>.".to_owned())?;
+    let amount = raw
+        .parse::<f64>()
+        .ok()
+        .filter(|amount| amount.is_finite())
+        .ok_or_else(|| "error: create transaction needs amount: <finite number>.".to_owned())?;
+    let scale = 10_f64.powi(i32::from(centraid_domain::money::minor_units(currency)));
+    let rounded = (amount * scale).round();
+    if !rounded.is_finite() || rounded < i64::MIN as f64 || rounded >= -(i64::MIN as f64) {
+        return Err("error: transaction amount is outside the supported range.".to_owned());
+    }
+    Ok(rounded as i64)
+}
+
+fn live_account_id(world: &World, raw: Option<&str>) -> Result<String, String> {
+    let account = raw
+        .map(str::trim)
+        .filter(|account| !account.is_empty())
+        .ok_or_else(|| "error: create transaction needs account: <name>.".to_owned())?;
+    let low = account.to_lowercase();
+    world
+        .of_kind(Kind::Account)
+        .find(|row| !row.trashed && (row.name.to_lowercase() == low || row.id == account))
+        .map(|row| row.id.clone())
+        .ok_or_else(|| format!("error: no live account matches {account:?}."))
+}
+
+fn live_category_id(world: &World, raw: &str) -> Result<String, String> {
+    let lowered = raw.to_lowercase();
+    world
+        .of_kind(Kind::Category)
+        .find(|cat| {
+            !cat.trashed
+                && (cat.id == raw
+                    || cat.name.to_lowercase() == lowered
+                    || cat
+                        .field("key")
+                        .is_some_and(|v| matches!(v, Val::Text(k) if k.to_lowercase() == lowered)))
+        })
+        .map(|cat| cat.id.clone())
+        .ok_or_else(|| format!("error: no live money category matches {raw:?}."))
+}
+
+fn live_rule_category(world: &World, raw: Option<&str>) -> Result<String, String> {
+    let raw = raw
+        .map(str::trim)
+        .filter(|category| !category.is_empty())
+        .ok_or_else(|| "error: create rule needs category: <name>.".to_owned())?;
+    live_category_id(world, raw)
+}
+
+fn edit_text_value(row: &Row, base: &str, append: bool, value: &Value) -> Result<String, String> {
+    if append
+        && row.kind == Kind::LockerItem
+        && matches!(row.field(base), Some(Val::Text(value)) if value == SEALED)
+    {
+        return Err("error: a sealed Locker field cannot be appended to.".to_owned());
+    }
+    let added = text_of(value);
+    if !append {
+        return Ok(added);
+    }
+    let existing = match row.field(base) {
+        Some(Val::Text(text)) => text.as_str(),
+        _ => "",
+    };
+    if existing.is_empty() {
+        Ok(added)
+    } else {
+        Ok(format!("{existing}\n{added}"))
+    }
 }
 
 /// `args` as the model writes it: an object, or `field: value` lines whose
@@ -1434,12 +1608,34 @@ impl Session {
                             ));
                             break;
                         }
-                        outputs.push(ran.output);
+                        outputs.push((step.act.command, ran.output));
                     }
                     if failure.is_some() {
                         break;
                     }
                     touched.push(key.clone());
+                    // Some domain actions create a companion row whose ID exists only in the
+                    // successful command receipt. Bind that receipt into the one planned
+                    // inverse now, in the shared Session path used by Run, Shadow, and Park.
+                    // Static planning cannot safely guess a recurring task successor.
+                    let mut inverse = inverse;
+                    if let Some((_, output)) = outputs
+                        .iter()
+                        .find(|(command, _)| *command == "task.complete")
+                        && let Some(step) = inverse
+                            .iter_mut()
+                            .find(|step| step.act.command == "task.reopen")
+                        && let Some(next_id) = output.get("next_id").and_then(Value::as_str)
+                    {
+                        let Some(next_due) = output.get("next_due").and_then(Value::as_str) else {
+                            return Err(
+                                "error: task.complete returned an incomplete successor receipt"
+                                    .to_owned(),
+                            );
+                        };
+                        step.input["next_id"] = json!(next_id);
+                        step.input["next_due"] = json!(next_due);
+                    }
                     for step in inverse {
                         inverses.push(Inverse {
                             act: step.act,
@@ -1953,9 +2149,9 @@ impl Session {
                     .map(|s| s.trim().to_owned())
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| "error: categorize needs category: <text>.".to_owned())?;
-                let cat_id = self.resolve_category_id(&raw);
+                let cat_id = live_category_id(&self.world, &raw)?;
                 let old_cat = match row.field("category") {
-                    Some(Val::Text(c)) => Some(self.resolve_category_id(c)),
+                    Some(Val::Text(c)) => Some(live_category_id(&self.world, c)?),
                     _ => None,
                 };
                 let inv = old_cat
@@ -1999,23 +2195,6 @@ impl Session {
             | Verb::Detach
             | Verb::Apply => return Err(not_applicable(verb, kind)),
         })
-    }
-
-    fn resolve_category_id(&self, raw: &str) -> String {
-        if raw.starts_with("category:") {
-            return raw.to_owned();
-        }
-        let lowered = raw.to_lowercase();
-        for cat in self.world.of_kind(Kind::Category) {
-            if cat.name.to_lowercase() == lowered
-                || cat
-                    .field("key")
-                    .is_some_and(|v| matches!(v, Val::Text(k) if k.to_lowercase() == lowered))
-            {
-                return cat.id.clone();
-            }
-        }
-        format!("category:{lowered}")
     }
 
     fn plan_membership(
@@ -2146,11 +2325,20 @@ impl Session {
                     Some(t) => format!("{}T{}", s.date, dates::clock(t)),
                     None => s.date.to_string(),
                 };
+                let (due, zone) = match resolved {
+                    dates::Resolved::Days { from, to } if from == to => {
+                        task_day_reschedule(row, from)?.unwrap_or((from.to_string(), None))
+                    }
+                    _ => (spell(point), None),
+                };
+                let forward = json!({"id": row.id, "due": due, "zone": zone});
+                let old_due = row.extra.get("due_raw").cloned();
+                let old_zone = row.extra.get("due_zone").cloned();
                 Ok(Plan::Run {
-                    steps: vec![Step::of(action, json!({"id": row.id, "due": spell(point)}))],
+                    steps: vec![Step::of(action, forward)],
                     inverse: vec![Step::of(
                         action,
-                        json!({"id": row.id, "due": row.date.map(spell)}),
+                        json!({"id": row.id, "due": old_due, "zone": old_zone}),
                     )],
                 })
             }
@@ -2161,8 +2349,18 @@ impl Session {
                 let spell = |at: jiff::civil::DateTime| {
                     format!("{}T{}", at.date(), dates::clock(at.time()))
                 };
-                let (starts, ends, timing) = match resolved {
-                    dates::Resolved::Between { from, to } => (spell(from), spell(to), "floating"),
+                let zone = row.extra.get("zone").cloned();
+                let old_timing = row.extra.get("timing").map(String::as_str).unwrap_or(
+                    if row.date.is_some_and(|stamp| stamp.time.is_some()) {
+                        "floating"
+                    } else {
+                        "all-day"
+                    },
+                );
+                let (starts, ends, timing, update_zone) = match resolved {
+                    dates::Resolved::Between { from, to } => {
+                        (spell(from), spell(to), "floating", None)
+                    }
                     dates::Resolved::At(at) => {
                         let mins = match row.field("duration") {
                             Some(Val::Num(m)) if *m > 0 => *m,
@@ -2171,22 +2369,25 @@ impl Session {
                         let end = at
                             .checked_add(jiff::Span::new().minutes(mins))
                             .unwrap_or(at);
-                        (spell(at), spell(end), "floating")
+                        (spell(at), spell(end), "floating", None)
                     }
                     dates::Resolved::Days { from, to } => {
-                        (from.to_string(), to.to_string(), "all-day")
+                        if from == to
+                            && let Some(moved) = event_day_reschedule(row, from)?
+                        {
+                            (moved.starts, moved.ends, moved.timing, moved.zone)
+                        } else {
+                            (from.to_string(), to.to_string(), "all-day", None)
+                        }
                     }
                 };
                 let mut inv = Vec::new();
                 if let Some(old_start) = row.date {
-                    let old_timing = row.extra.get("timing").map(String::as_str).unwrap_or(
-                        if old_start.time.is_some() {
-                            "floating"
-                        } else {
-                            "all-day"
-                        },
-                    );
-                    let (old_s, old_e) = if old_timing == "all-day" || old_start.time.is_none() {
+                    let (old_s, old_e) = if let (Some(start), Some(end)) =
+                        (row.extra.get("starts_raw"), row.extra.get("ends_raw"))
+                    {
+                        (start.clone(), end.clone())
+                    } else if old_timing == "all-day" || old_start.time.is_none() {
                         (old_start.date.to_string(), old_start.date.to_string())
                     } else {
                         let mins = match row.field("duration") {
@@ -2201,14 +2402,16 @@ impl Session {
                     };
                     inv.push(Step::of(
                         edit,
-                        json!({"id": row.id, "starts": old_s, "ends": old_e, "timing": old_timing}),
+                        json!({"id": row.id, "starts": old_s, "ends": old_e, "timing": old_timing, "zone": zone}),
                     ));
                 }
+                let mut change =
+                    json!({"id": row.id, "starts": starts, "ends": ends, "timing": timing});
+                if let Some(zone) = update_zone {
+                    change["zone"] = json!(zone);
+                }
                 Ok(Plan::Run {
-                    steps: vec![Step::of(
-                        edit,
-                        json!({"id": row.id, "starts": starts, "ends": ends, "timing": timing}),
-                    )],
+                    steps: vec![Step::of(edit, change)],
                     inverse: inv,
                 })
             }
@@ -2246,20 +2449,7 @@ impl Session {
                 });
                 continue;
             }
-            let text_val = if append {
-                let existing = match row.field(base) {
-                    Some(Val::Text(t)) => t.as_str(),
-                    _ => "",
-                };
-                let added = text_of(value);
-                if existing.is_empty() {
-                    added
-                } else {
-                    format!("{existing}\n{added}")
-                }
-            } else {
-                text_of(value)
-            };
+            let text_val = edit_text_value(row, base, append, value)?;
             match (kind, base) {
                 (_, "name" | "title") => {
                     if let Some(action) = Verb::Edit.action(kind)
@@ -2805,7 +2995,7 @@ impl Session {
                 .map(Some)
                 .ok_or_else(|| format!("error: {field} is a whole number."))
         };
-        let date = match args.get("date") {
+        let date = match args.get("date").or_else(|| args.get("day")) {
             Some(val) => {
                 let expr = dates::parse(&dates::lenient(val).0)?;
                 Some(dates::evaluate(&expr, self.now, None)?)
@@ -2895,6 +3085,22 @@ impl Session {
                 if let Some(desc) = text("description") {
                     input["description"] = json!(desc);
                 }
+                for field in [
+                    "anchor",
+                    "done_at",
+                    "reminders",
+                    "rule",
+                    "scheduled_on",
+                    "url",
+                    "zone",
+                ] {
+                    if let Some(value) = args.get(field) {
+                        input[field] = value.clone();
+                    }
+                }
+                if let Some(position) = args.get("position") {
+                    input["position"] = position.clone();
+                }
                 if let Some(parent) = one_row(self, "parent", Kind::Task)? {
                     input["parent_id"] = json!(parent.1);
                 } else if let Some(list) = one_row(self, "list", Kind::List)? {
@@ -2967,9 +3173,7 @@ impl Session {
                 json!({"id": mint(), "title": name, "type": kind_value})
             }
             Kind::Rule => {
-                let category = text("category")
-                    .map(|c| self.resolve_category_id(&c))
-                    .unwrap_or_else(|| "category:food.dining".to_owned());
+                let category = live_rule_category(&self.world, text("category").as_deref())?;
                 json!({
                     "id": mint(),
                     "match": text("match").unwrap_or_else(|| "contains".to_owned()),
@@ -2978,22 +3182,9 @@ impl Session {
                 })
             }
             Kind::Transaction => {
-                let account_id = text("account")
-                    .and_then(|acc| {
-                        let low = acc.to_lowercase();
-                        self.world
-                            .of_kind(Kind::Account)
-                            .find(|r| r.name.to_lowercase() == low || r.id == acc)
-                            .map(|r| r.id.clone())
-                    })
-                    .or_else(|| {
-                        self.world
-                            .of_kind(Kind::Account)
-                            .next()
-                            .map(|r| r.id.clone())
-                    })
-                    .ok_or_else(|| "error: create transaction needs an account.".to_owned())?;
-                let amount_f: f64 = text("amount").and_then(|s| s.parse().ok()).unwrap_or(-10.0);
+                let account_id = live_account_id(&self.world, text("account").as_deref())?;
+                let amount_minor =
+                    create_money_minor(text("amount").as_deref(), &self.world.currency)?;
                 let posted_on = date
                     .and_then(|d| d.point())
                     .map(|p| p.date.to_string())
@@ -3002,13 +3193,54 @@ impl Session {
                     "id": mint(),
                     "account_id": account_id,
                     "posted_on": posted_on,
-                    "amount_minor": crate::native::world::minor_of(amount_f, &self.world.currency),
+                    "amount_minor": amount_minor,
                     "title": name,
                 });
                 if let Some(cat) = text("category") {
-                    input["category_id"] = json!(self.resolve_category_id(&cat));
+                    input["category_id"] = json!(live_category_id(&self.world, &cat)?);
                 }
                 input
+            }
+            Kind::DailyFigure => {
+                let day = match date {
+                    Some(dates::Resolved::At(at)) => at.date().to_string(),
+                    Some(dates::Resolved::Days { from, to }) if from == to => from.to_string(),
+                    Some(_) => {
+                        return Err("error: a daily figure needs one calendar day.".to_owned());
+                    }
+                    None => self.today().to_string(),
+                };
+                let metric = text("metric").unwrap_or_else(|| name.clone());
+                let value = args
+                    .get("value")
+                    .ok_or_else(|| "error: a daily figure needs value: … in args.".to_owned())?;
+                crate::native::act_health_create::daily_figure(
+                    &mint(),
+                    &metric,
+                    &day,
+                    value,
+                    text("person_id").as_deref(),
+                )?
+            }
+            Kind::Workout => {
+                let starts = match text("starts") {
+                    Some(starts) => starts,
+                    None => match date {
+                        Some(dates::Resolved::At(at)) => resolve_event_wall(&self.world.zone, at)?,
+                        Some(_) => {
+                            return Err(
+                                "error: a workout needs one start time, not a day or range."
+                                    .to_owned(),
+                            );
+                        }
+                        None => {
+                            return Err(
+                                "error: create workout needs starts: <date and time>.".to_owned()
+                            );
+                        }
+                    },
+                };
+                crate::native::act_health_create::workout(&mint(), &name, &starts, args)?
             }
             _ => input_of(action, &mint(), &[("name", json!(name))]),
         };
@@ -3692,7 +3924,120 @@ fn edge_changes(before: &World, after: &World, key: &Key) -> Vec<(bool, Key)> {
 
 #[cfg(test)]
 mod tests {
-    use super::says_yes;
+    use std::collections::BTreeMap;
+
+    use super::{
+        create_money_minor, edit_text_value, event_day_reschedule, live_account_id,
+        live_category_id, live_rule_category, says_yes, task_day_reschedule,
+    };
+    use crate::native::meta::Kind;
+    use crate::native::world::{Row, SEALED, Val};
+
+    fn row(kind: Kind, id: &str, name: &str, trashed: bool) -> Row {
+        Row {
+            kind,
+            id: id.to_owned(),
+            name: name.to_owned(),
+            date: None,
+            fields: BTreeMap::new(),
+            trashed,
+            created: String::new(),
+            updated: String::new(),
+            extra: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_day_only_move_keeps_a_zoned_event_clock_duration_and_dst_reading() {
+        let mut event = row(Kind::Event, "e1", "Morning", false);
+        event.date = Some(crate::native::dates::Stamp::parse("2026-03-07T09:00").unwrap());
+        event.fields.insert("duration", Val::Num(60));
+        event.extra.insert("timing", "zoned".to_owned());
+        event.extra.insert("zone", "America/Los_Angeles".to_owned());
+        event
+            .extra
+            .insert("starts_raw", "2026-03-07T17:00:00Z".to_owned());
+        event
+            .extra
+            .insert("ends_raw", "2026-03-07T18:00:00Z".to_owned());
+        let moved = event_day_reschedule(&event, "2026-03-08".parse().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(moved.starts, "2026-03-08T16:00:00.000Z");
+        assert_eq!(moved.ends, "2026-03-08T17:00:00.000Z");
+        assert_eq!(moved.timing, "zoned");
+        assert_eq!(moved.zone.as_deref(), Some("America/Los_Angeles"));
+    }
+
+    #[test]
+    fn a_day_only_zoned_move_refuses_a_dst_gap_and_uses_the_earlier_overlap() {
+        let mut event = row(Kind::Event, "e1", "Clock", false);
+        event.date = Some(crate::native::dates::Stamp::parse("2026-03-07T02:30").unwrap());
+        event.fields.insert("duration", Val::Num(60));
+        event.extra.insert("timing", "zoned".to_owned());
+        event.extra.insert("zone", "America/Los_Angeles".to_owned());
+        assert!(event_day_reschedule(&event, "2026-03-08".parse().unwrap()).is_err());
+
+        event.date = Some(crate::native::dates::Stamp::parse("2026-10-31T01:30").unwrap());
+        let moved = event_day_reschedule(&event, "2026-11-01".parse().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(moved.starts, "2026-11-01T08:30:00.000Z");
+        assert_eq!(moved.ends, "2026-11-01T09:30:00.000Z");
+    }
+
+    #[test]
+    fn a_task_day_only_move_keeps_its_floating_or_zoned_clock() {
+        let mut task = row(Kind::Task, "t1", "Call", false);
+        task.date = Some(crate::native::dates::Stamp::parse("2026-03-07T09:00").unwrap());
+        task.extra.insert("due_timing", "floating".to_owned());
+        assert_eq!(
+            task_day_reschedule(&task, "2026-03-08".parse().unwrap())
+                .unwrap()
+                .unwrap(),
+            ("2026-03-08T09:00".to_owned(), None)
+        );
+
+        task.extra.insert("due_timing", "zoned".to_owned());
+        task.extra
+            .insert("due_zone", "America/Los_Angeles".to_owned());
+        assert_eq!(
+            task_day_reschedule(&task, "2026-03-08".parse().unwrap())
+                .unwrap()
+                .unwrap(),
+            (
+                "2026-03-08T16:00:00.000Z".to_owned(),
+                Some("America/Los_Angeles".to_owned())
+            )
+        );
+    }
+
+    fn locker_row_with_sealed_notes() -> Row {
+        Row {
+            kind: Kind::LockerItem,
+            id: "locker-item".to_owned(),
+            name: "Account".to_owned(),
+            date: None,
+            fields: BTreeMap::from([("notes", Val::Text(SEALED.to_owned()))]),
+            trashed: false,
+            created: String::new(),
+            updated: String::new(),
+            extra: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn appending_to_a_sealed_locker_field_is_refused_without_using_the_presence_marker() {
+        let row = locker_row_with_sealed_notes();
+        assert_eq!(
+            edit_text_value(&row, "notes", true, &serde_json::json!("new")),
+            Err("error: a sealed Locker field cannot be appended to.".to_owned())
+        );
+        assert_eq!(
+            edit_text_value(&row, "notes", false, &serde_json::json!("replacement")),
+            Ok("replacement".to_owned())
+        );
+    }
 
     #[test]
     fn a_plain_yes_is_a_yes() {
@@ -3738,5 +4083,55 @@ mod tests {
         ] {
             assert!(!says_yes(message), "{message}");
         }
+    }
+
+    #[test]
+    fn money_create_requires_a_finite_in_range_amount() {
+        for amount in [
+            None,
+            Some(""),
+            Some("$12.50"),
+            Some("twelve"),
+            Some("NaN"),
+            Some("inf"),
+            Some("1e308"),
+        ] {
+            assert!(
+                create_money_minor(amount, "USD").is_err(),
+                "unexpectedly accepted amount {amount:?}"
+            );
+        }
+        assert_eq!(create_money_minor(Some("12.50"), "USD"), Ok(1_250));
+    }
+
+    #[test]
+    fn money_create_requires_the_named_live_account_and_rule_category() {
+        let mut world = crate::native::world::World::default();
+        world.rows.insert(
+            (Kind::Account, "checking-1".to_owned()),
+            row(Kind::Account, "checking-1", "Checking", false),
+        );
+        world.rows.insert(
+            (Kind::Category, "category:food.dining".to_owned()),
+            row(Kind::Category, "category:food.dining", "Dining out", false),
+        );
+        world.rows.insert(
+            (Kind::Category, "category:retired".to_owned()),
+            row(Kind::Category, "category:retired", "Old", true),
+        );
+
+        assert!(live_account_id(&world, None).is_err());
+        assert!(live_account_id(&world, Some("misspelled account")).is_err());
+        assert_eq!(
+            live_account_id(&world, Some("Checking")),
+            Ok("checking-1".to_owned())
+        );
+        assert!(live_rule_category(&world, None).is_err());
+        assert!(live_rule_category(&world, Some("misspelled category")).is_err());
+        assert!(live_category_id(&world, "Old").is_err());
+        assert_eq!(
+            live_rule_category(&world, Some("Dining out")),
+            Ok("category:food.dining".to_owned())
+        );
     }
 }

@@ -208,6 +208,31 @@ fn a_phones_alerts_land_as_reminder_rows_the_members_change_stands_and_one_alert
         refused.output["refused"], 1,
         "an alert that is not minutes is left out"
     );
+
+    let bounded = w.run(
+        "follow.calendar",
+        json!({
+            "origin": { "ref": "calendar:work", "label": "work", "device_id": "phone-1" },
+            "complete": false,
+            "records": [
+                soon("uid:10", json!([10])),
+                with(soon("uid:11", json!([])), "reminders", json!([600000])),
+                with(soon("uid:12", json!([])), "reminders", json!("[-5]"))
+            ]
+        }),
+    );
+    assert!(
+        bounded.reason.is_none(),
+        "bad alarm values must not abort the pass: {bounded:?}"
+    );
+    assert_eq!(
+        bounded.output["refused"], 2,
+        "both invalid forms are refused per record"
+    );
+    assert!(
+        !event_of(&w, "uid:10").is_empty(),
+        "valid record still lands"
+    );
 }
 
 #[test]

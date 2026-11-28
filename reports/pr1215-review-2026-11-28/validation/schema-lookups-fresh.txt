@@ -1,0 +1,17 @@
+    Finished `test` profile [unoptimized] target(s) in 0.24s
+     Running tests/lookups.rs (target/debug/deps/lookups-97d12f2933f7e028)
+
+running 11 tests
+test a_label_colour_is_a_palette_key ... ok
+test a_founded_vault_has_its_index_file_attached_and_its_tables_are_not_the_vaults ... ok
+test a_missing_index_file_is_founded_again_and_owes_every_entity ... ok
+test a_database_that_is_not_ours_at_the_index_path_is_refused_and_left_alone ... ok
+test a_photo_form_is_the_photo_form_lookup ... ok
+test every_container_kind_code_is_an_entity_kind_and_the_plain_domains_hold_no_underscore ... ok
+test kind_is_the_entity_kind_lookup_and_its_attributes ... ok
+test nothing_writes_a_lookup_table_after_founding ... ok
+test rel_is_the_set_of_relations_edge_shape_holds ... ok
+test the_lookup_list_is_the_tables_founding_seeds_beyond_the_three_that_hold_members ... ok
+test a_vocabulary_column_refuses_an_unknown_code_and_a_code_of_another_domain ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s

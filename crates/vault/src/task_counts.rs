@@ -156,10 +156,11 @@ pub const UPCOMING_DAYS: &str = list!(
 );
 /// Done tasks, latest first: `?1` the instant to read before, `?2` the limit.
 pub const DONE: &str = list!(
-    "t.status = 'done' AND t.done_at < ?1",
+    "t.status = 'done' AND (t.done_at, t.id) < (?1, ?2)",
     "t.done_at DESC, t.id DESC",
-    "?2"
+    "?3"
 );
+const DONE_FIRST: &str = list!("t.status = 'done'", "t.done_at DESC, t.id DESC", "?1");
 
 /// Counts: `OVERDUE_ZONED`'s tasks, `?1` the instant today begins.
 pub const COUNT_OVERDUE_ZONED: &str =
@@ -279,17 +280,24 @@ pub fn upcoming(connection: &Connection, day: &Day<'_>, limit: usize) -> Result<
     ))
 }
 
-/// The done tasks, latest first; `before` is the `done_at` the page before ended at (none: from
-/// the latest).
+/// The done tasks, latest first; `before` is the `(done_at, id)` of the page before's last row
+/// (none: from the latest), so equal completion times are not skipped.
 ///
 /// # Errors
 /// Whatever SQLite refused.
-pub fn done(connection: &Connection, before: Option<&str>, limit: usize) -> Result<Vec<TaskRow>> {
-    rows(
-        connection,
-        DONE,
-        rusqlite::params![before.unwrap_or("9999"), limit_of(limit)],
-    )
+pub fn done(
+    connection: &Connection,
+    before: Option<(&str, &str)>,
+    limit: usize,
+) -> Result<Vec<TaskRow>> {
+    match before {
+        None => rows(connection, DONE_FIRST, rusqlite::params![limit_of(limit)]),
+        Some((done_at, id)) => rows(
+            connection,
+            DONE,
+            rusqlite::params![done_at, id, limit_of(limit)],
+        ),
+    }
 }
 
 fn count(connection: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<u64> {

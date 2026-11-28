@@ -59,12 +59,14 @@ catalog! {
     plain filter_pending = ("Pending", "Pending");
     plain filter_all_accounts = ("All accounts", "All accounts");
     plain filter_all_categories = ("All categories", "All categories");
+    plain filter_scope_account_category = ("{account} within {category}", "{account} within {category}");
 
     plain empty_title = ("No transactions yet", "No transactions yet");
     plain empty_body = ("Import a statement or tap + to add one.", "Import a statement or tap + to add one.");
     plain empty_action = ("Import statement", "Import statement");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No transaction matches “{term}”.", "No transaction matches “{term}”.");
+    plain empty_filtered = ("No transactions match these filters.", "No transactions match these filters.");
 
     counted txn_count = ("1 transaction", "{n} transactions");
     counted selected_count = ("1 selected", "{n} selected");
@@ -153,7 +155,14 @@ catalog! {
     plain cashflow_chart_summary = ("Income and spending over six months", "Income and spending over six months");
     plain cashflow_readout_label = ("Selected month", "Selected month");
 
-    plain csv_title = ("Import CSV", "Import CSV");
+    plain csv_title = ("Import statement", "Import statement");
+    plain csv_choose_file = ("Choose statement file", "Choose statement file");
+    plain csv_file_name = ("File: {name}", "File: {name}");
+    plain csv_paste_hint = ("Or paste CSV lines", "Or paste CSV lines");
+    plain csv_ofx_account = ("Choose an account", "Choose an account");
+    counted csv_rows_rejected = ("1 row needs review and will be skipped", "{n} rows need review and will be skipped");
+    plain csv_sign_question = ("Which direction means money out?", "Which direction means money out?");
+    plain csv_remember_layout = ("Remember this CSV layout", "Remember this CSV layout");
     plain csv_account = ("Account", "Account");
     plain csv_data = ("CSV lines", "CSV lines");
     plain csv_date_col = ("Date column", "Date column");
@@ -184,6 +193,12 @@ catalog! {
     plain csv_bad_rows = ("Could not read date or amount with this layout.", "Could not read date or amount with this layout.");
     plain csv_no_rows = ("Paste or choose a CSV file with a header row.", "Paste or choose a CSV file with a header row.");
     counted csv_imported = ("1 transaction imported", "{n} transactions imported");
+    plain csv_import_no_changes = ("No transactions changed", "No transactions changed");
+    plain csv_import_up_to_date = ("This statement is already up to date.", "This statement is already up to date.");
+    plain csv_import_summary = (
+        "{added} added, {matched} matched, {updated} updated, {unchanged} unchanged",
+        "{added} added, {matched} matched, {updated} updated, {unchanged} unchanged"
+    );
 
     plain accounts_title = ("Accounts", "Accounts");
     plain accounts_active = ("Active", "Active");
@@ -253,8 +268,19 @@ catalog! {
     plain category_merge_title = ("Merge category", "Merge category");
     plain category_merge_pick = ("Merge {name} into", "Merge {name} into");
     plain category_merge_confirm_title = ("Merge {from} into {into}?", "Merge {from} into {into}?");
-    plain category_merge_confirm_body = ("Transactions, budgets and rules move to {into}. {from} is removed. This cannot be undone.", "Transactions, budgets and rules move to {into}. {from} is removed. This cannot be undone.");
+    plain category_merge_confirm_body = ("Transactions, budgets and rules move to {into}. {from} is removed.", "Transactions, budgets and rules move to {into}. {from} is removed.");
     plain category_merge_done = ("Categories merged", "Categories merged");
+    plain category_merge_budget_scope = ("Monthly budgets · {currency}", "Monthly budgets · {currency}");
+    plain category_merge_budget_title = ("Choose budget changes", "Choose budget changes");
+    plain category_merge_budget_choice = ("For {month}", "For {month}");
+    plain category_merge_keep_source = ("Keep source · {amount}", "Keep source · {amount}");
+    plain category_merge_keep_destination = ("Keep destination · {amount}", "Keep destination · {amount}");
+    plain category_merge_combine = ("Combine as {amount}", "Combine as {amount}");
+    plain category_merge_carry_choice = ("Carry forward", "Carry forward");
+    plain category_merge_carry_off = ("Off", "Off");
+    plain category_merge_carry_on = ("On", "On");
+    plain category_merge_unresolved = ("Resolve every month to continue", "Resolve every month to continue");
+    plain category_merge_undo_warning = ("This merge cannot be undone.", "This merge cannot be undone.");
 
     plain transfers_title = ("Transfers", "Transfers");
     plain transfers_empty_title = ("No transfers yet", "No transfers yet");

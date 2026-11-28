@@ -1,0 +1,42 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+   Compiling centraid-domain v1.0.0-alpha.0 (/workspace/centraid/crates/domain)
+   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+   Compiling centraid-search v1.0.0-alpha.0 (/workspace/centraid/crates/search)
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+   Compiling centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+   Compiling centraid-nativetools v1.0.0-alpha.0 (/workspace/centraid/crates/nativetools)
+    Finished `test` profile [unoptimized] target(s) in 42.14s
+     Running tests/follow.rs (target/debug/deps/follow-a0dbf3a001a16a84)
+
+running 7 tests
+test a_failed_merge_clears_asking_and_reports_a_plain_sentence ... ok
+test a_failed_merge_sends_a_queued_ask ... ok
+test camera_roll_deferred_cursor_keeps_good_assets_moving_without_a_hot_loop ... ok
+test camera_roll_pages_merge_then_continue_from_the_committed_cursor ... ok
+test one_calendar_answer_merges_every_snapshot_and_reports_partial_reads ... ok
+test one_reminders_answer_keeps_each_list_origin_and_parent_membership ... ok
+test the_first_follow_pass_after_a_restart_does_not_replay_the_previous_invoke_key ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+     Running tests/notify.rs (target/debug/deps/notify-b016c485fc31b10d)
+
+running 16 tests
+test a_snooze_pressed_long_ago_has_expired_and_a_press_on_a_missing_item_is_declined ... ok
+test a_locker_expiry_says_only_that_something_expires_and_names_nothing ... ok
+test a_purged_event_cannot_keep_a_pending_or_delivered_alert ... ok
+test a_snoozed_birthday_is_held_again_at_its_snooze ... ok
+test an_event_alert_is_held_with_its_buttons_and_its_link ... ok
+test a_trashed_event_has_its_pending_and_delivered_entries_cancelled ... ok
+test done_is_on_a_task_alert_only_and_snooze_is_on_every_kind ... ok
+test details_off_says_only_that_one_is_due ... ok
+test a_late_press_from_another_vault_is_settled_without_running_after_restart ... ok
+test device_details_setting_masks_on_launch_and_unmasks_after_a_put ... ok
+test replaying_the_outbox_is_idempotent ... ok
+test production_notify_launch_advances_a_repeating_alert_before_reading_it ... ok
+test the_desired_function_reads_the_same_set_as_the_scheduler ... ok
+test the_backups_stale_notice_rides_its_own_channel_and_the_permission_is_asked_once ... ok
+test the_platform_cap_is_filled_with_the_soonest_and_refilled_as_they_pass ... ok
+test the_widget_snapshot_names_todays_items_with_their_links_and_a_trash_clears_it_at_once ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.RemoteViews
 import dev.centraid.android.R
+import dev.centraid.design.KitWords
 
 public class UpNextWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) =
@@ -36,7 +37,9 @@ public class UpNextWidget : AppWidgetProvider() {
             GlanceWidgets.openUrl(context, snapshot?.lines?.firstOrNull()?.url, GlanceWidgets.SLOT_UP_NEXT)
                 ?.let { views.setOnClickPendingIntent(R.id.glance_root, it) }
             if (snapshot == null) return bare(views)
-            val first = snapshot.lines.firstOrNull()
+            val stale = snapshot.stale(now)
+            val first = if (stale) null else snapshot.lines.firstOrNull()
+            val message = if (stale) snapshot.staleSentence else snapshot.summary
             views.setTextViewText(R.id.glance_title, snapshot.title)
             views.show(R.id.glance_time, false)
             views.show(R.id.glance_time_red, false)
@@ -45,9 +48,9 @@ public class UpNextWidget : AppWidgetProvider() {
             if (first != null) {
                 views.setTextViewText(R.id.glance_item, first.text)
             } else {
-                views.setTextViewText(R.id.glance_message, snapshot.summary)
+                views.setTextViewText(R.id.glance_message, message)
             }
-            views.describe(R.id.glance_root, snapshot.title, first?.text ?: snapshot.summary)
+            views.describe(R.id.glance_root, snapshot.title, first?.text ?: message)
             return views
         }
 
@@ -60,9 +63,11 @@ public class UpNextWidget : AppWidgetProvider() {
                 return bare(views)
             }
             views.setTextViewText(R.id.glance_title, snapshot.title)
-            val rows = snapshot.lines.take(ROWS.size)
+            val stale = snapshot.stale(now)
+            val message = if (stale) snapshot.staleSentence else snapshot.summary
+            val rows = if (stale) emptyList() else snapshot.lines.take(ROWS.size)
             views.show(R.id.glance_message, rows.isEmpty())
-            if (rows.isEmpty()) views.setTextViewText(R.id.glance_message, snapshot.summary)
+            if (rows.isEmpty()) views.setTextViewText(R.id.glance_message, message)
             val said = mutableListOf(snapshot.title)
             rows.forEachIndexed { slot, row ->
                 views.show(DAYS[slot], false)
@@ -72,12 +77,12 @@ public class UpNextWidget : AppWidgetProvider() {
                 views.describe(ROWS[slot], row.text)
                 views.show(TIMES[slot], false)
                 views.show(TIMES_RED[slot], false)
-                views.setInt(BARS[slot], "setBackgroundResource", R.drawable.glance_bar_agenda)
+                views.setInt(BARS[slot], "setBackgroundResource", R.drawable.glance_bar_calendar)
                 views.setTextViewText(TITLES[slot], row.text)
                 said += row.text
             }
             hideRows(views, rows.size)
-            if (rows.isEmpty()) said += snapshot.summary
+            if (rows.isEmpty()) said += message
             views.describe(R.id.glance_root, *said.toTypedArray())
             return views
         }
@@ -90,13 +95,13 @@ public class UpNextWidget : AppWidgetProvider() {
         }
 
         private fun bare(views: RemoteViews): RemoteViews {
-            views.setTextViewText(R.id.glance_title, "Today")
-            views.setTextViewText(R.id.glance_message, "Open Centraid")
+            views.setTextViewText(R.id.glance_title, KitWords.TODAY)
+            views.setTextViewText(R.id.glance_message, KitWords.OPEN_CENTRAID)
             views.show(R.id.glance_message, true)
             views.show(R.id.glance_time, false)
             views.show(R.id.glance_time_red, false)
             views.show(R.id.glance_item, false)
-            views.describe(R.id.glance_root, "Today", "Open Centraid")
+            views.describe(R.id.glance_root, KitWords.TODAY, KitWords.OPEN_CENTRAID)
             return views
         }
     }

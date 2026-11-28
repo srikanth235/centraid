@@ -618,7 +618,7 @@ fn setting_a_budget_writes_no_copy_of_the_categorys_other_budgets_or_rules() {
         "INSERT INTO budget (category_id, month, amount_minor) VALUES
            ('{category}', '2026-01', 100), ('{category}', '2026-02', 200), ('{category}', '2026-03', 300);
          INSERT INTO rule (id, pattern, category_id, position, created_at)
-           VALUES ('r1', '{{\"v\":1}}', '{category}', 1, '{AT}')"
+           VALUES ('r1', '{{\"v\":1,\"match\":\"contains\",\"text\":\"coffee\"}}', '{category}', 1, '{AT}')"
     ));
     let stamp = w.stamp(&category);
     w.sql(&format!(
@@ -1211,6 +1211,92 @@ fn restore_many_checks_every_expected_revision_inside_its_single_preflight() {
     assert_eq!(w.home(&first), before.1);
     assert_eq!(w.home(&second), before.2);
     assert_eq!(w.one::<i64>("SELECT writes FROM vault"), before.3);
+}
+
+#[test]
+fn restore_many_mixes_restored_and_created_items_in_one_undo() {
+    let w = World::new("restore-many-mixed-undo");
+    let blob = w.blob("words");
+    let doc = document(&w, "Original", None, &blob);
+    w.ok("entity.retitle", json!({"id": doc, "title": "Edited"}));
+    let created = w.container("folder", "New import", None);
+    let doc_revs = w.revisions(&doc);
+    let created_rev = 0;
+    let before = (w.revision_count(), w.one::<i64>("SELECT writes FROM vault"));
+
+    assert_eq!(
+        w.refused(
+            "history.restore_many",
+            json!({
+                "items": [{"id": doc, "seq": doc_revs[0].seq, "expected_rev": doc_revs.last().unwrap().seq}],
+                "trash_items": [{"id": created, "expected_rev": created_rev + 1}]
+            })
+        ),
+        "This can no longer be undone: it has changed since."
+    );
+    assert_eq!(w.revision_count(), before.0);
+    assert_eq!(w.one::<i64>("SELECT writes FROM vault"), before.1);
+    assert_eq!(w.state(&doc)["entity"]["title"], "Edited");
+    assert_eq!(w.state(&created)["entity"]["deleted_at"], Value::Null);
+
+    let out = w.ok(
+        "history.restore_many",
+        json!({
+            "items": [{"id": doc, "seq": doc_revs[0].seq, "expected_rev": doc_revs.last().unwrap().seq}],
+            "trash_items": [{"id": created, "expected_rev": created_rev}]
+        }),
+    );
+    assert_eq!(out["items"][0]["restored"], true);
+    assert_eq!(out["trashed"], json!([created]));
+    assert_eq!(w.state(&doc)["entity"]["title"], "Original");
+    assert_eq!(
+        w.one::<i64>(&format!(
+            "SELECT COUNT(*) FROM entity WHERE id = '{created}' AND deleted_at IS NOT NULL"
+        )),
+        1
+    );
+}
+
+#[test]
+fn restore_many_preflights_more_than_one_chunk_before_any_write() {
+    const COUNT: usize = 501;
+    let w = World::new("restore-many-over-500");
+    let records: Vec<String> = (0..COUNT)
+        .map(|at| w.container("folder", &format!("Imported {at}"), None))
+        .collect();
+    let items: Vec<Value> = records
+        .iter()
+        .map(|id| {
+            json!({
+                "id": id,
+                "expected_rev": 0
+            })
+        })
+        .collect();
+    let mut stale = items.clone();
+    stale[COUNT - 1]["expected_rev"] =
+        json!(items[COUNT - 1]["expected_rev"].as_i64().unwrap() + 1);
+    let before = (w.revision_count(), w.one::<i64>("SELECT writes FROM vault"));
+
+    assert_eq!(
+        w.refused("history.restore_many", json!({"trash_items": stale})),
+        "This can no longer be undone: it has changed since."
+    );
+    assert_eq!(w.revision_count(), before.0);
+    assert_eq!(w.one::<i64>("SELECT writes FROM vault"), before.1);
+    assert!(
+        records
+            .iter()
+            .all(|id| w.state(id)["entity"]["deleted_at"].is_null())
+    );
+
+    let out = w.ok("history.restore_many", json!({"trash_items": items}));
+    assert_eq!(out["trashed"].as_array().unwrap().len(), COUNT);
+    assert!(records.iter().all(|id| {
+        w.one::<i64>(&format!(
+            "SELECT COUNT(*) FROM entity WHERE id = '{id}' AND deleted_at IS NOT NULL"
+        )) == 1
+    }));
 }
 
 #[test]

@@ -266,7 +266,7 @@ enum ShelfCopyExport {
     /// `Photo 1.jpg`, `Video 2.mov`: the extension from the media type the byte door
     /// reported, because the vault's own file is named by its hash.
     private static func name(for original: LocatedOriginal, index: Int, export: Centraid_Core_V1_ExportOriginals) -> String {
-        let stem = original.isVideo ? "Video" : "Photo"
+        let stem = original.isVideo ? KitWords.PHOTO_KIND_VIDEO : KitWords.PHOTO_KIND_PHOTO
         let fallback = original.isVideo ? "mov" : "jpg"
         let ext = UTType(mimeType: original.mediaType)?.preferredFilenameExtension ?? fallback
         return "\(stem) \(index + 1).\(ext)"

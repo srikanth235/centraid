@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.room.RoomTextStateTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:34:39.885Z" hostname="4418e1e57012" time="0.013">
+  <properties/>
+  <testcase name="composingImeTextIsEmittedBeforeItIsCommitted" classname="dev.centraid.android.room.RoomTextStateTest" time="0.012"/>
+  <testcase name="editIncrementsSeqAndSuppressesNoOp" classname="dev.centraid.android.room.RoomTextStateTest" time="0.001"/>
+  <testcase name="rustUpdateAtOrAboveLastSentSeqIsAdoptedWhenDifferent" classname="dev.centraid.android.room.RoomTextStateTest" time="0.0"/>
+  <testcase name="maxCharsBoundsCommittedText" classname="dev.centraid.android.room.RoomTextStateTest" time="0.0"/>
+  <testcase name="staleRustEchoDoesNotOverwriteNewerLocalEdit" classname="dev.centraid.android.room.RoomTextStateTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,18 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 1.94s
+     Running tests/room_day_one.rs (target/debug/deps/room_day_one-4126b14060a12ae2)
+
+running 11 tests
+test a_refused_permission_changes_only_its_widget ... ok
+test android_has_no_reminders_import_and_says_write_your_first_reminder ... ok
+test a_refused_permission_is_open_settings_alone_on_the_app_and_never_the_status_line ... ok
+test a_founded_empty_vault_opens_welcome_and_get_started_shows_the_one_home ... ok
+test android_reminders_first_open_has_no_import_and_no_or ... ok
+test first_launch_asks_the_phone_for_nothing ... ok
+test home_calendar_widget_enrols_the_core_follow_and_health_subtitle_tracks_hold_state ... ok
+test every_apps_first_open_is_one_sentence_its_import_and_the_plus ... ok
+test the_first_thing_added_ends_day_one ... ok
+test locker_first_open_is_two_steps_check_then_the_first_item ... ok
+test the_money_tile_says_what_this_month_spent ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s

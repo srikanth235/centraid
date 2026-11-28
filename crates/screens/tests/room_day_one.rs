@@ -24,9 +24,14 @@ struct Phone {
     locker_open: Mutex<bool>,
     reminders: bool,
     refused: Vec<&'static str>,
+    follow_enrols: Mutex<Vec<String>>,
 }
 
 impl Door for Phone {
+    fn undo_generation(&self) -> u64 {
+        0
+    }
+
     fn act(&self, _: &Act) -> Result<Done, Refused> {
         Err(Refused("no writes here".to_owned()))
     }
@@ -77,6 +82,18 @@ impl Door for Phone {
         let Some(wire::request::Kind::Follow(follow)) = &request.kind else {
             return Err(Refused("no core here".to_owned()));
         };
+        if follow.verb == wire::FollowVerb::Enrol as i32 {
+            self.follow_enrols
+                .lock()
+                .unwrap()
+                .push(follow.system.clone());
+            return Ok(wire::Response {
+                kind: Some(wire::response::Kind::Follow(wire::FollowResponse {
+                    asked: 1,
+                    ..Default::default()
+                })),
+            });
+        }
         if follow.verb != wire::FollowVerb::Status as i32 {
             return Err(Refused("this door follows no phone store".to_owned()));
         }
@@ -125,6 +142,7 @@ fn phone(path: &std::path::Path, reminders: bool, refused: Vec<&'static str>) ->
         locker_open: Mutex::new(false),
         reminders,
         refused,
+        follow_enrols: Mutex::default(),
     }
 }
 
@@ -281,6 +299,10 @@ struct Silent {
 }
 
 impl Door for Silent {
+    fn undo_generation(&self) -> u64 {
+        self.inner.undo_generation()
+    }
+
     fn act(&self, act: &Act) -> Result<Done, Refused> {
         self.asked.lock().unwrap().push(format!("act {act:?}"));
         Err(Refused("no writes here".to_owned()))
@@ -307,13 +329,19 @@ impl Door for Silent {
     }
 
     fn call(&self, request: &wire::Request) -> Result<wire::Response, Refused> {
-        if let Some(wire::request::Kind::Follow(follow)) = &request.kind
-            && follow.verb != wire::FollowVerb::Status as i32
-        {
+        let allowed_read = matches!(
+            request.kind.as_ref(),
+            Some(wire::request::Kind::Follow(follow))
+                if follow.verb == wire::FollowVerb::Status as i32
+        ) || matches!(
+            request.kind.as_ref(),
+            Some(wire::request::Kind::BackupStatus(_))
+        );
+        if !allowed_read {
             self.asked
                 .lock()
                 .unwrap()
-                .push(format!("follow {} {}", follow.system, follow.verb));
+                .push(format!("core request {:?}", request.kind));
         }
         self.inner.call(request)
     }
@@ -412,25 +440,49 @@ fn locker_first_open_is_two_steps_check_then_the_first_item() {
 }
 
 #[test]
-fn home_widgets_run_the_import_directly_and_health_shows_its_card_only_before_it_holds_anything() {
+fn home_calendar_widget_enrols_the_core_follow_and_health_subtitle_tracks_hold_state() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let (_handle, path) = vault(dir.path());
+    let (handle, path) = vault(dir.path());
     let door = phone(&path, true, vec![]);
     door.device_put("welcome.seen", "1").unwrap();
-    let mut rooms = Rooms::new(shell::registry());
-    let home = rooms.open(&door, "home", "home", true).expect("opens");
+    let (mut rooms, first, instance) = home(&door);
+    let empty = snapshot::render(&first);
+    assert!(
+        empty.contains("tile \"Health\" subtitle=\"Connect Apple Health\""),
+        "{empty}"
+    );
     let event = wire::RoomEvent {
         kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
             selector_id: "tile/calendar".to_owned(),
         })),
     };
     let shown = rooms
-        .event(&door, home.instance, &event)
+        .event(&door, instance, &event)
         .expect("tap lands")
         .expect("the door answered")
         .room;
-    let text = snapshot::render(&shown);
-    assert!(text.contains("this door follows no phone store"), "{text}");
+    assert_eq!(shown.key, "home", "the tile does not open an import screen");
+    assert_eq!(
+        *door.follow_enrols.lock().unwrap(),
+        ["calendar"],
+        "the tile asks Core to enroll Calendar; Core owns the OS permission effect"
+    );
+    assert!(rooms.take_effects().is_empty());
+
+    let seeded = handle
+        .command(
+            "workout.log",
+            &json!({"type":"run","title":"Morning walk","starts":"2026-11-26T07:00:00Z"}),
+            "day-one-health-workout",
+        )
+        .expect("a Health record is written");
+    assert_eq!(seeded.status, centraid_vault::CommandStatus::Executed);
+    let (_rooms, held, _) = home(&door);
+    let held = snapshot::render(&held);
+    assert!(
+        held.contains("tile \"Health\" subtitle=\"Health\""),
+        "{held}"
+    );
 }
 
 #[test]

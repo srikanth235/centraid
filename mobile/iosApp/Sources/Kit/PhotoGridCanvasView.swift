@@ -12,6 +12,7 @@ struct PhotoJustifiedRow: Equatable, Sendable, Identifiable {
     let id: String
     let height: CGFloat
     let items: [PhotoJustifiedItem]
+    let isComplete: Bool
 }
 
 struct PhotoSectionLayout: Equatable, Sendable, Identifiable {
@@ -53,7 +54,9 @@ enum PhotoGridMath {
         tiles: [Centraid_Core_V1_RoomPhotoTile],
         containerWidth: CGFloat,
         zoom: Centraid_Core_V1_RoomPhotoZoom,
-        sectionIndex: Int = 0
+        sectionIndex: Int = 0,
+        startIndex: Int = 0,
+        rowOffset: Int = 0
     ) -> [PhotoJustifiedRow] {
         guard containerWidth > 0, !tiles.isEmpty else { return [] }
         let targetHeight = targetRowHeight(for: zoom)
@@ -94,8 +97,9 @@ enum PhotoGridMath {
                     itemWidth = min(max(entry.aspect * rowHeight, 1), available)
                 }
                 usedWidth += itemWidth
+                let absoluteIndex = startIndex + entry.index
                 let tileID = entry.tile.selectorID.isEmpty
-                    ? "tile-\(sectionIndex)-\(entry.index)"
+                    ? "tile-\(sectionIndex)-\(absoluteIndex)"
                     : entry.tile.selectorID
                 items.append(
                     PhotoJustifiedItem(
@@ -103,15 +107,16 @@ enum PhotoGridMath {
                         tile: entry.tile,
                         width: itemWidth,
                         height: rowHeight,
-                        fallbackIndex: entry.index
+                        fallbackIndex: absoluteIndex
                     )
                 )
             }
             rows.append(
                 PhotoJustifiedRow(
-                    id: "row-\(sectionIndex)-\(rows.count)",
+                    id: "row-\(sectionIndex)-\(rowOffset + rows.count)",
                     height: rowHeight,
-                    items: items
+                    items: items,
+                    isComplete: justified
                 )
             )
             pending.removeAll(keepingCapacity: true)
@@ -136,17 +141,37 @@ enum PhotoGridMath {
     static func buildSections(
         _ sections: [Centraid_Core_V1_RoomPhotoSection],
         containerWidth: CGFloat,
-        zoom: Centraid_Core_V1_RoomPhotoZoom
+        zoom: Centraid_Core_V1_RoomPhotoZoom,
+        previous: [PhotoSectionLayout] = []
     ) -> [PhotoSectionLayout] {
         guard containerWidth > 0 else { return [] }
         return sections.enumerated().map { index, section in
-            let rows = justify(
-                tiles: section.tiles,
-                containerWidth: containerWidth,
-                zoom: zoom,
-                sectionIndex: index
-            )
             let id = section.heading.isEmpty ? "photo-section-\(index)" : "photo-section-\(index)-\(section.heading)"
+            let prior = previous.indices.contains(index) && previous[index].id == id ? previous[index] : nil
+            let priorTiles = prior?.rows.flatMap { $0.items.map(\.tile) } ?? []
+            if let prior,
+               prior.heading == section.heading,
+               priorTiles.count <= section.tiles.count,
+               section.tiles.prefix(priorTiles.count).elementsEqual(priorTiles) {
+                if priorTiles.count == section.tiles.count { return prior }
+                var stableRows = prior.rows
+                var tailTiles: [Centraid_Core_V1_RoomPhotoTile] = []
+                if stableRows.last?.isComplete == false {
+                    tailTiles = stableRows.removeLast().items.map(\.tile)
+                }
+                let startIndex = priorTiles.count - tailTiles.count
+                let newTiles = Array(section.tiles.dropFirst(priorTiles.count))
+                let appendedRows = justify(
+                    tiles: tailTiles + newTiles,
+                    containerWidth: containerWidth,
+                    zoom: zoom,
+                    sectionIndex: index,
+                    startIndex: startIndex,
+                    rowOffset: stableRows.count
+                )
+                return PhotoSectionLayout(id: id, heading: section.heading, rows: stableRows + appendedRows)
+            }
+            let rows = justify(tiles: section.tiles, containerWidth: containerWidth, zoom: zoom, sectionIndex: index)
             return PhotoSectionLayout(id: id, heading: section.heading, rows: rows)
         }
     }
@@ -177,6 +202,16 @@ enum PhotoGridMath {
         guard count > 1 else { return nil }
         return (current + 1) % count
     }
+
+    static func slideshowTaskID(enabled: Bool, index: UInt32) -> String {
+        "\(enabled)-\(index)"
+    }
+
+    static func unresolvedPhotoReferences(_ references: [String], resolved: Set<String>) -> [String] {
+        Set(references.filter(RoomStore.isOpaquePhotoReference))
+            .subtracting(resolved)
+            .sorted()
+    }
 }
 
 struct PhotoGridCanvasView: View {
@@ -184,6 +219,7 @@ struct PhotoGridCanvasView: View {
     let callbacks: RoomCallbacks
 
     @State private var containerWidth: CGFloat = 0
+    @State private var layoutZoom: Centraid_Core_V1_RoomPhotoZoom = .unspecified
     @State private var sectionLayouts: [PhotoSectionLayout] = []
     @State private var contentPaths: [String: String] = [:]
 
@@ -202,13 +238,14 @@ struct PhotoGridCanvasView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("photo-grid")
         .task(id: contentLoadID) {
-            contentPaths = [:]
             guard let resolve = callbacks.photoPaths else { return }
-            let refs = Array(Set(photoReferences.filter(RoomStore.isOpaquePhotoReference))).sorted()
-            guard !refs.isEmpty else { return }
-            let loaded = await resolve(refs)
+            let refs = Set(photoReferences.filter(RoomStore.isOpaquePhotoReference))
+            contentPaths = contentPaths.filter { refs.contains($0.key) }
+            let unresolved = PhotoGridMath.unresolvedPhotoReferences(Array(refs), resolved: Set(contentPaths.keys))
+            guard !unresolved.isEmpty else { return }
+            let loaded = await resolve(unresolved)
             guard !Task.isCancelled else { return }
-            contentPaths = loaded
+            contentPaths.merge(loaded) { _, new in new }
         }
     }
 
@@ -302,9 +339,9 @@ struct PhotoGridCanvasView: View {
     private var zoomControl: some View {
         KitSegmented(
             options: [
-                (key: Centraid_Core_V1_RoomPhotoZoom.years, label: "Years"),
-                (key: Centraid_Core_V1_RoomPhotoZoom.months, label: "Months"),
-                (key: Centraid_Core_V1_RoomPhotoZoom.all, label: "All"),
+                (key: Centraid_Core_V1_RoomPhotoZoom.years, label: KitWords.PHOTO_YEARS),
+                (key: Centraid_Core_V1_RoomPhotoZoom.months, label: KitWords.PHOTO_MONTHS),
+                (key: Centraid_Core_V1_RoomPhotoZoom.all, label: KitWords.PHOTO_ALL),
             ],
             selected: activeZoom,
             identifier: "photo-grid-zoom",
@@ -321,12 +358,15 @@ struct PhotoGridCanvasView: View {
 
     private func updateLayout(width: CGFloat) {
         guard width > 0 else { return }
+        let canAppend = width == containerWidth && activeZoom == layoutZoom
         containerWidth = width
         sectionLayouts = PhotoGridMath.buildSections(
             grid.sections,
             containerWidth: width,
-            zoom: activeZoom
+            zoom: activeZoom,
+            previous: canAppend ? sectionLayouts : []
         )
+        layoutZoom = activeZoom
     }
 
     private func emitZoom(_ zoom: Centraid_Core_V1_RoomPhotoZoom) {
@@ -423,9 +463,9 @@ private struct PhotoTileView: View {
         if !tile.a11YLabel.isEmpty { return tile.a11YLabel }
         if tile.hasThumb, !tile.thumb.alt.isEmpty { return tile.thumb.alt }
         switch tile.kind {
-        case .video: return "Video"
-        case .scan: return "Scan"
-        case .photo, .unspecified, .UNRECOGNIZED: return "Photo"
+        case .video: return KitWords.PHOTO_KIND_VIDEO
+        case .scan: return KitWords.PHOTO_KIND_SCAN
+        case .photo, .unspecified, .UNRECOGNIZED: return KitWords.PHOTO_KIND_PHOTO
         }
     }
 }
@@ -478,7 +518,7 @@ private struct PhotoViewerView: View {
             .onChange(of: viewer.index) { _, _ in
                 resetZoom()
             }
-            .task(id: viewer.slideshow) {
+            .task(id: PhotoGridMath.slideshowTaskID(enabled: viewer.slideshow, index: viewer.index)) {
                 guard viewer.slideshow, viewer.count > 1 else { return }
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(4))
@@ -525,6 +565,9 @@ private struct PhotoViewerView: View {
         let imagePath = contentPaths[ref] ?? PhotoGridCanvasView.localFilePath(ref)
         let hueKey = viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.hueKey : ""
         let alt = viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.alt : ""
+        let position = viewer.count > 0
+            ? KitWords.photoCounter(index: "\(viewer.index + 1)", count: "\(viewer.count)")
+            : ""
 
         return ZStack {
             ZStack {
@@ -545,7 +588,8 @@ private struct PhotoViewerView: View {
             .offset(panOffset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-            .accessibilityLabel(alt.isEmpty ? "Photo" : alt)
+            .accessibilityLabel(alt.isEmpty ? KitWords.PHOTO_KIND_PHOTO : alt)
+            .accessibilityValue(position)
             .onTapGesture(count: 2) {
                 toggleDoubleTapZoom()
             }
@@ -609,7 +653,7 @@ private struct PhotoViewerView: View {
                 if viewer.count > 1 {
                     KitIconKey(
                         iconKey: "ChevronLeft",
-                        label: "Previous photo",
+                        label: KitWords.PHOTO_PREVIOUS,
                         identifier: "photo-viewer-prev",
                         action: {
                             if let prev = PhotoGridMath.nextPageIndex(current: viewer.index, delta: -1, count: viewer.count) {
@@ -648,7 +692,7 @@ private struct PhotoViewerView: View {
                 if viewer.count > 1 {
                     KitIconKey(
                         iconKey: "ChevronRight",
-                        label: "Next photo",
+                        label: KitWords.PHOTO_NEXT,
                         identifier: "photo-viewer-next",
                         action: {
                             if let next = PhotoGridMath.nextPageIndex(current: viewer.index, delta: 1, count: viewer.count) {

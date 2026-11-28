@@ -40,6 +40,7 @@ mod native_parity_register;
 mod native_rules;
 mod page_state;
 mod release;
+mod room_promises;
 mod rules;
 mod screens_catalog;
 mod select;
@@ -211,7 +212,7 @@ pub enum Profile {
     /// The edit-run loop: format, lint, test, structural rules, ledgers.
     Local,
     /// What every pull request must satisfy. `local` plus supply chain, a
-    /// release build, and the v1 tree's TypeScript.
+    /// release build, and the documentation-site build.
     Pr,
     /// `pr` plus the deeper simulation sweep, the display-bound e2e runs and
     /// the device lanes.
@@ -244,7 +245,7 @@ impl Profile {
 /// COMPILED — and wave 3's lanes share one `CARGO_TARGET_DIR` because disk is
 /// tight, so the cached binary belonged to whichever worktree compiled it last
 /// and every path-based rule scanned THAT worktree. `sql-confinement`,
-/// `no-listening-socket`, `abi-five-symbols` and `ts-static` are all
+/// `no-listening-socket`, `abi-five-symbols` and `commonmain-no-platform-import` are all
 /// path-based, and the failure direction is **reports clean**, which is the
 /// worst one: two lanes saw three different answers from the same command in
 /// the same tree (#1020 wave 3, lane E finding 8 and lane F finding 1).

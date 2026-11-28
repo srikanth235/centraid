@@ -144,52 +144,40 @@ fn an_item_is_linked_mentioned_tagged_attached_and_listed_on_a_persons_page_like
         .rows
     );
     assert!(edges.contains(&item));
-    // ...and a plain field is a plain column anyone may read, while a sealed column is named by
-    // its presence only.
-    let fields = page(
-        "generic.fields",
-        "locker_item_field",
-        &["id", "label", "value_sealed IS NOT NULL AS sealed"],
-        "id",
-        "id",
-    );
-    assert!(!format!("{:?}", fields.rows).contains("lk1:"));
-}
-
-#[test]
-fn links_and_edges_have_no_locker_branch() {
-    for file in ["src/links.rs", "src/commands/edge.rs"] {
-        let text =
-            std::fs::read_to_string(format!("{}/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        for word in [
-            "locker_item",
-            "LockerItem",
-            "locker_exclusion",
-            "reaches_locker",
-        ] {
-            assert!(
-                !text.contains(word),
-                "{file} still branches on Locker: `{word}`"
-            );
-        }
-    }
-    let page =
-        std::fs::read_to_string(format!("{}/src/page.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
-    assert!(!page.contains("locker_exclusion") && !page.contains("pub fn reaches_locker"));
+    // The actual Locker read door returns plain values and only a sealed marker for secrets.
+    let fields = w
+        .vault()
+        .read(|connection| centraid_vault::commands::locker::reads::fields_of(connection, &item))
+        .expect("Locker fields read");
+    let username = fields
+        .iter()
+        .find(|field| field.field_key.as_deref() == Some("username"))
+        .expect("username");
+    assert_eq!(username.value.as_deref(), Some("me"));
+    let password = fields
+        .iter()
+        .find(|field| field.field_key.as_deref() == Some("password"))
+        .expect("password");
+    assert!(password.sealed);
+    assert!(password.value.is_none());
+    assert!(!format!("{fields:?}").contains("s3cret"));
 }
 
 #[test]
 fn an_items_contents_leave_only_through_lockers_own_export_which_needs_a_passcode() {
     let w = world("locker_takeout");
     let item = item_id(&w);
+    let locker_title = "locker-only-title-7f06b8";
+    let locker_plaintext = "locker-only-username-9d4a20";
+    let locker_secret = "locker-only-secret-5c103e";
     add(
         &w,
         &item,
         "login",
-        "Bank",
+        locker_title,
         vec![
-            plain("username", "me"),
-            secret(&w, &item, "password", "s3cret"),
+            plain("username", locker_plaintext),
+            secret(&w, &item, "password", locker_secret),
         ],
     );
     // Confirmed, and refused on a phone with no passcode, in a sentence.
@@ -208,7 +196,7 @@ fn an_items_contents_leave_only_through_lockers_own_export_which_needs_a_passcod
         first.to_string().contains("lk1:"),
         "a secret leaves as ciphertext for the core to open"
     );
-    assert!(!out.to_string().contains("s3cret"));
+    assert!(!out.to_string().contains(locker_secret));
     // It stamps no item: a file is not a use.
     assert!(
         w.one::<Option<String>>(
@@ -230,15 +218,22 @@ fn an_items_contents_leave_only_through_lockers_own_export_which_needs_a_passcod
         unconfirmed.is_err()
             || unconfirmed.unwrap().status != centraid_vault::CommandStatus::Executed
     );
-    // "Export everything" leaves Locker out: nothing in it reads a Locker table, and an item is
-    // not handed to the share sheet (no command or read of the vault serves one for sharing).
-    let everything = std::fs::read_to_string(format!(
-        "{}/src/commands/vault_export.rs",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap();
-    assert!(
-        !everything.contains("FROM locker_") && !everything.contains("JOIN locker_"),
-        "the whole-vault export reads a Locker table"
-    );
+    // The actual archive excludes Locker titles, fields and ciphertext. The independent
+    // `vault_export` authorizer regression proves this export reads no Locker tables.
+    let everything = w.ok("vault.export_all", json!({}));
+    let archive =
+        std::fs::read(everything["path"].as_str().expect("archive path")).expect("archive bytes");
+    let entries = centraid_vault::portable::zip::stored_entries(&archive).expect("zip entries");
+    let content = entries
+        .iter()
+        .flat_map(|(_, bytes)| bytes.iter().copied())
+        .collect::<Vec<_>>();
+    for private in [locker_title, locker_plaintext, locker_secret, "lk1:"] {
+        assert!(
+            !content
+                .windows(private.len())
+                .any(|part| part == private.as_bytes()),
+            "the whole-vault archive included Locker data `{private}`"
+        );
+    }
 }

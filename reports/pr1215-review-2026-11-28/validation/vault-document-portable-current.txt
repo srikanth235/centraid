@@ -1,0 +1,15 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Finished `test` profile [unoptimized] target(s) in 1.44s
+     Running tests/document_portable.rs (target/debug/deps/document_portable-35264be7a6294c64)
+
+running 8 tests
+test a_folder_that_is_not_there_is_refused_in_words ... ok
+test a_claim_cannot_name_bytes_missing_from_the_attached_store ... ok
+test a_whole_vault_archive_names_documents_homed_inside_items_instead_of_dropping_them ... ok
+test a_folder_scope_holds_that_folder_and_the_ones_below_it_relative_to_it ... ok
+test an_archive_with_nothing_left_out_has_no_note_and_unsafe_titles_are_made_safe ... ok
+test it_writes_nothing_to_the_vault_and_replaces_the_last_staged_file ... ok
+test the_archive_holds_every_original_byte_for_byte_under_the_members_folders ... ok
+test the_trash_the_missing_and_the_duplicates ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s

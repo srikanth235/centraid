@@ -87,7 +87,12 @@ impl<'a> Shell<'a> {
     fn pump(&mut self) -> Vec<wire::ShellEffect> {
         use wire::shell_effect::Kind as K;
         let mut reads = Vec::new();
-        while let Ok(Some(event)) = self.handle.next_event(Duration::from_millis(20)) {
+        loop {
+            let event = match self.handle.next_event(Duration::ZERO) {
+                Ok(Some(event)) => event,
+                Ok(None) => break,
+                Err(error) => panic!("drain the synchronous event queue: {error}"),
+            };
             match event.kind {
                 Some(wire::event::Kind::Effect(effect)) => match effect.kind.clone() {
                     Some(K::StoreRead(read)) => {

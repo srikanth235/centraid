@@ -10,12 +10,13 @@
 //!
 //! 1. **Reserved names.** Anything starting `_` is refused for both actions and
 //!    queries, because `_`-prefixed names dispatch to built-ins
-//!    (`manifest.ts:26`, `:471`, `:488`).
+//!    (`is_reserved_handler_name`, called by `parse_actions` and `parse_queries`).
 //! 2. **Duplicate handler names**, per list. One name may appear in *both*
 //!    actions and queries — two different tools — but two actions with one name
-//!    would let the dispatcher silently pick one (`manifest.ts:464`).
+//!    would let dispatch silently pick one (`parse_actions` and `parse_queries` keep separate
+//!    duplicate-name sets).
 //! 3. **`states` is a closed partition** over the seven canonical states, each
-//!    claimed exactly once across the two sides (`manifest.ts:508-537`). A
+//!    claimed exactly once across the two sides (`parse_states` and `check_classification`). A
 //!    manifest that forgets a state fails validation instead of reading as "it
 //!    does not apply here".
 //! 4. **No action declares `writes`**.
@@ -85,7 +86,7 @@ pub fn is_reserved_handler_name(name: &str) -> bool {
 }
 
 /// Whether the conversation surface asks before dispatching. The dispatcher is
-/// PERMISSIONLESS; this is not enforced by it (`manifest.ts:51`).
+/// PERMISSIONLESS; authorization is checked separately by the command access gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Confirmation {
     None,

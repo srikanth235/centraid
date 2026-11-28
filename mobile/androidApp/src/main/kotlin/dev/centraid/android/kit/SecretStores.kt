@@ -122,6 +122,13 @@ internal object SecretStores {
      */
     fun read(context: Context, key: String): String? = deviceGet(context, key)
 
+    /** Unlike [read], this preserves a storage/decryption failure for effect callers. */
+    fun readForEffect(context: Context, key: String): SecretRead = try {
+        SecretRead(value = deviceRead(context, key))
+    } catch (_: Exception) {
+        SecretRead(failed = true)
+    }
+
     fun write(context: Context, key: String, value: String): Boolean =
         if (value.isEmpty()) deviceDelete(context, key) else deviceSet(context, key, value)
 
@@ -284,5 +291,7 @@ internal object SecretStores {
         emptyList()
     }
 }
+
+internal data class SecretRead(val value: String? = null, val failed: Boolean = false)
 
 private fun String.encodeToByteString(): okio.ByteString = encodeToByteArray().toByteString()

@@ -437,7 +437,8 @@ fn a_trash_takes_the_past_rows_and_a_restore_brings_them_back() {
 /// holds is offered), and a rebuild rewrites the list exactly. Everything else in
 /// `assert_equals_a_rebuild` is compared exactly.
 #[test]
-fn a_word_an_edit_removed_has_no_posting_so_it_is_never_offered_and_a_rebuild_drops_it() {
+fn a_word_an_edit_removed_is_not_current_but_remains_searchable_in_earlier_versions_after_rebuild()
+{
     let scratch = common::Scratch::founded("dropped-word").expect("a vault");
     let vault = &scratch.vault;
     let id = common::insert_note_with(vault, "Orchard", "quinces and medlars").expect("a note");
@@ -460,9 +461,10 @@ fn a_word_an_edit_removed_has_no_posting_so_it_is_never_offered_and_a_rebuild_dr
         offered, 0,
         "no posting: the correction read never offers it"
     );
+    assert_eq!(hits(vault, "search", "medlars"), 0);
+    assert_eq!(hits(vault, "search_past", "medlars"), 1);
     vault.rebuild_index().expect("rebuilds");
-    // Rewritten exactly: the words of the live rows and of the earlier versions, and no others
-    // (`medlars` stays because the earlier version of the note said it, and is found there).
+    // Rewritten exactly from current and earlier-version rows. The removed word remains past-only.
     let listed = common::index::words_file(&index_path(scratch.dir()));
     let held: std::collections::BTreeSet<String> = vault
         .read(|c| {
@@ -474,4 +476,6 @@ fn a_word_an_edit_removed_has_no_posting_so_it_is_never_offered_and_a_rebuild_dr
         })
         .expect("terms");
     assert_eq!(listed, held);
+    assert_eq!(hits(vault, "search", "medlars"), 0);
+    assert_eq!(hits(vault, "search_past", "medlars"), 1);
 }

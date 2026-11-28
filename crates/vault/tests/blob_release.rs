@@ -6,9 +6,9 @@
 //! and a backup does not carry what is past its purge date. (The trash's own half, the overdue pass
 //! and what a purge lets go of, is `tests/trash_and_bytes.rs`.)
 //!
-//! Entities of kinds whose lane is not plugged in yet are made the way their commands will make them
-//! (the entity row, then the kind row, through the commit guard), so each rule is proved against the
-//! tables. Asserted: rows, hashes and files, never time.
+//! Some entity and kind rows are inserted through the commit guard to isolate blob-retention rules
+//! from command validation. Each rule is still proved against the founded tables. Asserted: rows,
+//! hashes and files, never time.
 
 mod common;
 
@@ -887,6 +887,9 @@ fn the_backup_lists_no_blob_only_a_lapsed_entity_names() {
     let w = World::new();
     let (lapsing, lapsing_blob) = w.document("Lapsing", "lapsing");
     let (kept, kept_blob) = w.document("Kept", "kept");
+    let (shared_lapsing, shared_blob) = w.document("Shared lapsed", "shared bytes");
+    let (twin, twin_blob) = w.document("Live twin", "shared bytes");
+    assert_eq!(shared_blob, twin_blob, "the live twin names the same blob");
     let (trashed, trashed_blob) = w.document("Trashed", "trashed");
     // A thumbnail follows its original.
     let thumb = w.put("lapsing thumb");
@@ -895,6 +898,7 @@ fn the_backup_lists_no_blob_only_a_lapsed_entity_names() {
         json!({ "blob": lapsing_blob, "variant": "thumb", "out": thumb, "out_size": 13, "media_type": "image/jpeg" }),
     );
     w.ok("entity.trash", json!({ "id": lapsing }));
+    w.ok("entity.trash", json!({ "id": shared_lapsing }));
     w.scratch.clock.advance_ms(20 * DAY_MS);
     w.ok("entity.trash", json!({ "id": trashed }));
     w.later(15);
@@ -911,12 +915,12 @@ fn the_backup_lists_no_blob_only_a_lapsed_entity_names() {
         listed.contains(&trashed_blob),
         "inside its window, still held"
     );
-    let _ = (kept, trashed);
+    assert!(
+        listed.contains(&shared_blob),
+        "a lapsed entity does not release bytes still named by the live twin"
+    );
+    let _ = (kept, twin, trashed);
 
-    // A blob a lapsed entity AND a live one name is still held.
-    let (twin, twin_blob) = w.document("Twin", "kept");
-    assert_eq!(twin_blob, kept_blob);
-    let _ = twin;
     w.exec("UPDATE entity SET purge_at = '2000-01-01T00:00:00.000Z' WHERE deleted_at IS NOT NULL");
     let listed: Vec<String> = centraid_vault::backup::files::content_files(&w.scratch.vault)
         .expect("lists")
@@ -924,5 +928,9 @@ fn the_backup_lists_no_blob_only_a_lapsed_entity_names() {
         .map(|file| file.h.to_hex())
         .collect();
     assert!(listed.contains(&kept_blob));
+    assert!(
+        listed.contains(&shared_blob),
+        "the lapsed row's live twin still holds the bytes"
+    );
     assert!(!listed.contains(&trashed_blob));
 }

@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, photos as reads};
-use centraid_domain::read::Args;
+use centraid_domain::read::{Args, Read};
 use rand::RngCore as _;
 use serde_json::{Value, json};
 
@@ -22,8 +22,131 @@ pub const PLACES: &str = "photos/places";
 pub const NEW_ALBUM: &str = "photos/albums/new";
 pub const NEW_PLACE: &str = "photos/places/new";
 pub const TRASH: &str = "photos/trash";
+const FREE_SPACE: &str = "photos/free-space";
+const FREE_SPACE_BATCH: u64 = 100;
 
 const EN: Locale = Locale::En;
+
+fn reload_pages<R: 'static>(
+    b: &mut Build<'_>,
+    read: &Read<R>,
+    base: Args,
+    loaded: usize,
+) -> Result<centraid_domain::read::Answer<R>, super::door::Refused> {
+    let mut args = base.clone();
+    let mut rows = Vec::new();
+    let mut next = None;
+    let mut previous_cursor: Option<String> = None;
+    while rows.len() < loaded {
+        let answer = b.run(read, &args)?;
+        rows.extend(answer.rows);
+        next = answer.next;
+        let Some(cursor) = next.clone() else {
+            break;
+        };
+        if previous_cursor.as_deref() == Some(cursor.as_str()) {
+            return Err(super::door::Refused(shared::read_failed(EN)));
+        }
+        previous_cursor = Some(cursor.clone());
+        args = base.clone().after(cursor);
+    }
+    Ok(centraid_domain::read::Answer { rows, next })
+}
+
+fn trashed_kind(b: &mut Build<'_>, id: &str) -> Result<Option<String>, super::door::Refused> {
+    const MAX_TRASH_ROWS: usize = 100_000;
+    let base = Args::new();
+    let mut args = base.clone();
+    let mut seen = BTreeSet::new();
+    let mut scanned = 0usize;
+    loop {
+        let answer = b.run(&reads::TRASH, &args)?;
+        scanned = scanned.saturating_add(answer.rows.len());
+        if scanned > MAX_TRASH_ROWS {
+            return Err(super::door::Refused(shared::read_failed(EN)));
+        }
+        if let Some(row) = answer.rows.into_iter().find(|row| row.id == id) {
+            return Ok(Some(row.kind));
+        }
+        let Some(cursor) = answer.next else {
+            return Ok(None);
+        };
+        if !seen.insert(cursor.clone()) {
+            return Err(super::door::Refused(shared::read_failed(EN)));
+        }
+        args = base.clone().after(cursor);
+    }
+}
+
+fn photo_position(
+    b: &mut Build<'_>,
+    photo_id: &str,
+) -> Result<(Option<String>, Option<String>, usize, usize), super::door::Refused> {
+    let base = Args::new();
+    let mut args = base.clone();
+    let mut seen_cursors = BTreeSet::new();
+    let mut previous_id = None;
+    let mut previous_ref = None;
+    let mut next_ref = None;
+    let mut index = None;
+    let mut count = 0_usize;
+
+    loop {
+        let answer = b.run(&reads::LIBRARY_GRID, &args)?;
+        for row in &answer.rows {
+            if index.is_none() {
+                if row.id == photo_id {
+                    index = Some(count);
+                    previous_ref.clone_from(&previous_id);
+                } else {
+                    previous_id = Some(row.id.clone());
+                }
+            } else if next_ref.is_none() {
+                next_ref = Some(row.id.clone());
+            }
+            count = count.saturating_add(1);
+        }
+
+        let Some(cursor) = answer.next else {
+            break;
+        };
+        if !seen_cursors.insert(cursor.clone()) {
+            return Err(super::door::Refused(shared::read_failed(EN)));
+        }
+        args = base.clone().after(cursor);
+    }
+
+    let Some(index) = index else {
+        return Err(super::door::Refused(shared::read_failed(EN)));
+    };
+    Ok((previous_ref, next_ref, index, count.max(1)))
+}
+
+fn photo_at_position(
+    reader: &centraid_domain::read::Reader,
+    position: usize,
+) -> Result<Option<String>, super::door::Refused> {
+    let base = Args::new();
+    let mut args = base.clone();
+    let mut seen_cursors = BTreeSet::new();
+    let mut offset = 0_usize;
+    loop {
+        let answer = reader
+            .run(&reads::LIBRARY_GRID, &args)
+            .map_err(|error| super::door::Refused(error.to_string()))?;
+        if position < offset.saturating_add(answer.rows.len()) {
+            return Ok(answer.rows.get(position - offset).map(|row| row.id.clone()));
+        }
+        offset = offset.saturating_add(answer.rows.len());
+        let Some(cursor) = answer.next else {
+            return Ok(None);
+        };
+        if !seen_cursors.insert(cursor.clone()) {
+            return Err(super::door::Refused(shared::read_failed(EN)));
+        }
+        args = base.clone().after(cursor);
+    }
+}
 const VIEW_PREF_KEY: &str = "view.photos";
 const MAX_NAME_CHARS: usize = 200;
 const FILTER_VIDEOS: &str = "filter/videos";
@@ -40,6 +163,7 @@ pub fn registry() -> Registry {
         .exact(NEW_PLACE, || Box::new(NewPlaceForm::default()))
         .exact(TRASH, || Box::new(PhotosTrash::default()))
         .exact("photos/trash/empty", || Box::new(EmptyTrashConfirm))
+        .exact(FREE_SPACE, || Box::new(FreeSpaceReview::default()))
         .with(Box::new(|key| {
             if let Some(id) = key.strip_prefix("photos/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
@@ -75,6 +199,7 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/place") {
                     return Some(Box::new(PickPlaceForPhoto {
                         photo_id: id.to_owned(),
+                        expected_rev: None,
                     }));
                 }
                 return Some(Box::new(PhotoViewer {
@@ -150,6 +275,15 @@ fn mint_uuid_v7(now_ms: i64) -> String {
     )
 }
 
+fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
+    if !done.supersedes_undo {
+        return Outcome::pop();
+    }
+    let mut outcome = Outcome::done(sentence, done.undo);
+    outcome.nav = super::screen::Nav::Pop;
+    outcome
+}
+
 fn draft_key(door: &dyn Door, kind: &str) -> Option<String> {
     let vault = door.vault_id();
     if vault.is_empty() {
@@ -198,6 +332,105 @@ fn originals_unbacked_up(door: &dyn Door) -> bool {
                 || status.pending_bytes > 0
         }
         _ => true,
+    }
+}
+
+fn releasable_batch(door: &dyn Door) -> Result<Vec<wire::Releasable>, String> {
+    let response = door
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Releasable(wire::ReleasableRequest {
+                limit: FREE_SPACE_BATCH,
+            })),
+        })
+        .map_err(|_| words::free_up_space_failed(EN))?;
+    match response.kind {
+        Some(wire::response::Kind::Releasable(answer)) => Ok(answer.items),
+        _ => Err(words::free_up_space_failed(EN)),
+    }
+}
+
+fn acknowledge_released(door: &dyn Door, items: &[wire::Releasable]) -> Result<u32, String> {
+    let mut hashes = items
+        .iter()
+        .map(|item| item.content_hash.clone())
+        .collect::<Vec<_>>();
+    hashes.sort();
+    hashes.dedup();
+    let response = door
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Released(wire::ReleasedRequest {
+                content_hash: hashes,
+            })),
+        })
+        .map_err(|_| words::free_up_space_failed(EN))?;
+    match response.kind {
+        Some(wire::response::Kind::Released(answer)) => Ok(answer.recorded),
+        _ => Err(words::free_up_space_failed(EN)),
+    }
+}
+
+fn confirmed_deleted_items<'a>(
+    items: &'a [wire::Releasable],
+    deleted_refs: &[String],
+) -> Option<Vec<&'a wire::Releasable>> {
+    let requested = items
+        .iter()
+        .map(|item| item.os_ref.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let deleted = deleted_refs
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    if requested.len() != items.len()
+        || deleted.len() != deleted_refs.len()
+        || deleted.is_empty()
+        || deleted
+            .iter()
+            .any(|reference| !requested.contains(reference))
+    {
+        return None;
+    }
+    Some(
+        items
+            .iter()
+            .filter(|item| deleted.contains(item.os_ref.as_str()))
+            .collect(),
+    )
+}
+
+fn kept_album_ids(door: &dyn Door) -> Result<std::collections::BTreeSet<String>, String> {
+    let response = door
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Originals(wire::OriginalsRequest {
+                op: Some(wire::originals_request::Op::Kept(wire::KeptAlbumsRead {})),
+            })),
+        })
+        .map_err(|_| words::free_up_space_failed(EN))?;
+    match response.kind {
+        Some(wire::response::Kind::Originals(answer)) => {
+            Ok(answer.kept_album_ids.into_iter().collect())
+        }
+        _ => Err(words::free_up_space_failed(EN)),
+    }
+}
+
+fn set_album_kept(door: &dyn Door, album_id: &str, keep: bool) -> Result<(), String> {
+    let response = door
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Originals(wire::OriginalsRequest {
+                op: Some(wire::originals_request::Op::Keep(
+                    wire::KeepAlbumOriginals {
+                        album_id: album_id.to_owned(),
+                        keep,
+                    },
+                )),
+            })),
+        })
+        .map_err(|_| words::free_up_space_failed(EN))?;
+    if matches!(response.kind, Some(wire::response::Kind::Originals(_))) {
+        Ok(())
+    } else {
+        Err(words::free_up_space_failed(EN))
     }
 }
 
@@ -340,6 +573,17 @@ fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         ),
         more_trash,
     ];
+    if b.door.photo_delete_supported() {
+        more_items.insert(
+            1,
+            blocks::menu_item(
+                sel,
+                "more/free-space",
+                &words::free_up_space_review(EN),
+                Handler::Open(FREE_SPACE.to_owned()),
+            ),
+        );
+    }
     more_items.splice(0..0, follow_rows);
     let more_menu = blocks::menu(
         "band/more/menu",
@@ -371,6 +615,7 @@ fn handle_more_or_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
             json!({}),
             &shared::owner_reason_export(EN),
         )),
+        "more:free-space" => Some(Outcome::push(FREE_SPACE)),
         _ => None,
     }
 }
@@ -433,21 +678,23 @@ impl RoomScreen for LibraryPage {
         let term = b.ui.search_term().trim().to_owned();
 
         let answer = if only_starred {
-            b.reload(&reads::STARRED, &Args::new(), self.loaded)
+            reload_pages(b, &reads::STARRED, Args::new(), self.loaded)
         } else if only_videos {
-            b.reload(
+            reload_pages(
+                b,
                 &reads::BY_FORM,
-                &Args::new().text("form", "video"),
+                Args::new().text("form", "video"),
                 self.loaded,
             )
         } else if only_scans {
-            b.reload(
+            reload_pages(
+                b,
                 &reads::BY_FORM,
-                &Args::new().text("form", "scan"),
+                Args::new().text("form", "scan"),
                 self.loaded,
             )
         } else {
-            b.reload(&reads::LIBRARY_GRID, &Args::new(), self.loaded)
+            reload_pages(b, &reads::LIBRARY_GRID, Args::new(), self.loaded)
         };
         let answer = match answer {
             Ok(answer) => answer,
@@ -532,15 +779,21 @@ impl RoomScreen for LibraryPage {
                 ));
             }
         } else if rows.is_empty() {
-            if term.is_empty() {
-                let add = blocks::action(
+            if only_videos || only_scans || only_starred {
+                let clear_filters = blocks::action(
                     &mut b.sel,
-                    "empty/add",
-                    &words::add_photo(EN),
-                    "Plus",
-                    Handler::Tag("add:photo".to_owned()),
+                    "filters/clear",
+                    &shared::kit_clear_filters(EN),
+                    "FilterX",
+                    Handler::FilterClear,
                 );
-                let _ = add;
+                content.push(blocks::empty(
+                    glyph("Image", "photos"),
+                    &words::empty_filtered_photos(EN),
+                    &words::empty_filtered_photos(EN),
+                    Some(clear_filters),
+                ));
+            } else if term.is_empty() {
                 let refused = first::refused(b.door, "photos").then(|| {
                     (
                         home_words::refused_photos_title(EN),
@@ -561,14 +814,6 @@ impl RoomScreen for LibraryPage {
                         tail: first::Tail::OrAdd,
                         refused,
                     },
-                ));
-            } else {
-                let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
-                content.push(blocks::empty(
-                    glyph("Search", "photos"),
-                    &words::empty_search_title(EN),
-                    &body,
-                    None,
                 ));
             }
         } else {
@@ -709,12 +954,8 @@ impl RoomScreen for LibraryPage {
         if tag == "add:photo" {
             return super::attachments::ask("photo", "");
         }
-        if tag == "next:search/more" {
-            e.ui.advance_search_page();
-            return Outcome::default();
-        }
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
     }
@@ -754,17 +995,16 @@ impl RoomScreen for PhotoViewer {
                 .build();
         };
 
-        let all = b
-            .run(&reads::LIBRARY_GRID, &Args::new())
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let pos = all.iter().position(|r| r.id == self.id).unwrap_or(0);
-        let prev_ref = pos
-            .checked_sub(1)
-            .and_then(|i| all.get(i))
-            .map(|r| r.blob.clone())
-            .unwrap_or_default();
-        let next_ref = all.get(pos + 1).map(|r| r.blob.clone()).unwrap_or_default();
+        let (previous_ref, next_ref, pos, count) = match photo_position(b, &self.id) {
+            Ok(position) => position,
+            Err(err) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&photo.title)
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
 
         let mut facts = vec![
             blocks::fact(
@@ -1000,13 +1240,16 @@ impl RoomScreen for PhotoViewer {
         current.caption = photo.title.clone();
         current.duration_label = format_duration(photo.duration_s);
 
+        let tile_selector_id = format!("tile/{}", self.id);
+        b.sel
+            .on(&tile_selector_id, Handler::Tag("photo:page".to_owned()));
         let viewer = wire::RoomPhotoViewer {
-            tile_selector_id: format!("tile/{}", self.id),
-            index: pos as u32,
-            count: all.len().max(1) as u32,
+            tile_selector_id,
+            index: u32::try_from(pos).unwrap_or(u32::MAX),
+            count: u32::try_from(count).unwrap_or(u32::MAX),
             current: Some(current),
-            previous_ref: prev_ref,
-            next_ref,
+            previous_ref: previous_ref.unwrap_or_default(),
+            next_ref: next_ref.unwrap_or_default(),
             menu: Some(menu.clone()),
             details: details_blocks,
             details_open: self.details_open,
@@ -1035,6 +1278,23 @@ impl RoomScreen for PhotoViewer {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "photo:page"
+            && let Input::Canvas(wire::room_canvas_event::Kind::PhotoPage(page)) = input
+        {
+            let reader = match e.door.reader() {
+                Ok(reader) => reader,
+                Err(refused) => return Outcome::refuse(&refused.0),
+            };
+            let id = match photo_at_position(&reader, page.index as usize) {
+                Ok(Some(id)) => id,
+                Ok(None) => return Outcome::refuse(&words::not_found(EN)),
+                Err(refused) => return Outcome::refuse(&refused.0),
+            };
+            if id != self.id {
+                return Outcome::replace(&format!("photos/photo/{id}"));
+            }
+            return Outcome::default();
+        }
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
@@ -1159,10 +1419,14 @@ impl RoomScreen for SlideshowStage {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let detail = b
-            .run(&reads::BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next());
+        let detail = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
+            Ok(answer) => answer.rows.into_iter().next(),
+            Err(refused) => {
+                return room(wire::RoomKind::Stage, &self.key())
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
         let Some(photo) = detail else {
             return room(wire::RoomKind::Stage, &self.key())
                 .ready(vec![blocks::empty(
@@ -1172,6 +1436,14 @@ impl RoomScreen for SlideshowStage {
                     None,
                 )])
                 .build();
+        };
+        let (previous_ref, next_ref, index, count) = match photo_position(b, &self.id) {
+            Ok(position) => position,
+            Err(refused) => {
+                return room(wire::RoomKind::Stage, &self.key())
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
         };
         let mut current = blocks::media(
             &mut b.sel,
@@ -1187,17 +1459,20 @@ impl RoomScreen for SlideshowStage {
         current.aspect_milli = aspect_milli(photo.width, photo.height);
         current.caption = photo.title;
         current.duration_label = format_duration(photo.duration_s);
+        let tile_selector_id = format!("tile/{}", self.id);
+        b.sel
+            .on(&tile_selector_id, Handler::Tag("photo:page".to_owned()));
         let grid = blocks::photo_grid(wire::RoomPhotoGrid {
             zoom: wire::RoomPhotoZoom::All as i32,
             sections: Vec::new(),
             next_page_selector_id: String::new(),
             viewer: Some(wire::RoomPhotoViewer {
-                tile_selector_id: format!("tile/{}", self.id),
-                index: 0,
-                count: 1,
+                tile_selector_id,
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+                count: u32::try_from(count).unwrap_or(u32::MAX),
                 current: Some(current),
-                previous_ref: String::new(),
-                next_ref: String::new(),
+                previous_ref: previous_ref.unwrap_or_default(),
+                next_ref: next_ref.unwrap_or_default(),
                 menu: None,
                 details: Vec::new(),
                 details_open: false,
@@ -1207,6 +1482,26 @@ impl RoomScreen for SlideshowStage {
         room(wire::RoomKind::Stage, &self.key())
             .ready(vec![grid])
             .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "photo:page"
+            && let Input::Canvas(wire::room_canvas_event::Kind::PhotoPage(page)) = input
+        {
+            let reader = match e.door.reader() {
+                Ok(reader) => reader,
+                Err(refused) => return Outcome::refuse(&refused.0),
+            };
+            let id = match photo_at_position(&reader, page.index as usize) {
+                Ok(Some(id)) => id,
+                Ok(None) => return Outcome::refuse(&words::not_found(EN)),
+                Err(refused) => return Outcome::refuse(&refused.0),
+            };
+            if id != self.id {
+                return Outcome::replace(&format!("photos/slideshow/{id}"));
+            }
+        }
+        Outcome::default()
     }
 }
 
@@ -1265,11 +1560,7 @@ impl RoomScreen for PickAlbumForPhoto {
                 json!({ "from": album_id, "rel": "contains", "to": self.photo_id }),
             );
             return match e.door.act(&act) {
-                Ok(_) => {
-                    let mut out = Outcome::done(&words::added_to_album(EN), true);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
+                Ok(done) => committed_pop(done, &words::added_to_album(EN)),
                 Err(refused) => Outcome::refuse(&refused.0),
             };
         }
@@ -1279,6 +1570,7 @@ impl RoomScreen for PickAlbumForPhoto {
 
 struct PickPlaceForPhoto {
     photo_id: String,
+    expected_rev: Option<i64>,
 }
 
 impl RoomScreen for PickPlaceForPhoto {
@@ -1287,6 +1579,26 @@ impl RoomScreen for PickPlaceForPhoto {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if self.expected_rev.is_none() {
+            match b.run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.photo_id),
+            ) {
+                Ok(answer) => self.expected_rev = answer.rows.first().map(|head| head.seq),
+                Err(_) => {
+                    return room(wire::RoomKind::Sheet, &self.key())
+                        .title(&words::menu_set_place(EN))
+                        .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                        .build();
+                }
+            }
+        }
+        if self.expected_rev.is_none() {
+            return room(wire::RoomKind::Sheet, &self.key())
+                .title(&words::menu_set_place(EN))
+                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                .build();
+        }
         let places = b
             .run(&reads::PLACES, &Args::new())
             .map(|a| a.rows)
@@ -1327,9 +1639,16 @@ impl RoomScreen for PickPlaceForPhoto {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if let Some(place_id) = tag.strip_prefix("set:") {
+            let Some(expected_rev) = self.expected_rev else {
+                return Outcome::refuse(&shared::read_failed(EN));
+            };
             let act = Act::new(
                 "photo.set_place",
-                json!({ "id": self.photo_id, "place_id": place_id }),
+                json!({
+                    "id": self.photo_id,
+                    "place_id": place_id,
+                    "expected_rev": expected_rev,
+                }),
             );
             return match e.door.act(&act) {
                 Ok(done) => {
@@ -1482,9 +1801,20 @@ impl RoomScreen for AlbumDetail {
                 )])
                 .build();
         };
-        let members = match b.reload(
+        let kept = match kept_album_ids(b.door) {
+            Ok(kept) => kept.contains(&self.id),
+            Err(_) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::albums_title(EN))
+                    .back(&mut b.sel, &words::albums_title(EN))
+                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let members = match reload_pages(
+            b,
             &reads::ALBUM_MEMBERS,
-            &Args::new().text("album", &self.id),
+            Args::new().text("album", &self.id),
             self.loaded,
         ) {
             Ok(answer) => answer,
@@ -1500,6 +1830,25 @@ impl RoomScreen for AlbumDetail {
         let add_route = format!("photos/album/{}/add", self.id);
         let count_str = words::photos_count(EN, members.rows.len() as u64);
         let mut content = Vec::new();
+        let keep_selector = b.sel.on(
+            "album/keep-originals",
+            Handler::Tag("album:keep-originals".to_owned()),
+        );
+        let keep_field = wire::RoomField {
+            selector_id: keep_selector,
+            label: words::keep_photos_on_phone(EN),
+            hint: words::kept_out_of_free_up_space(EN),
+            input: Some(wire::room_field::Input::Toggle(wire::RoomToggle {
+                on: kept,
+            })),
+            ..wire::RoomField::default()
+        };
+        content.push(blocks::block(wire::room_block::Kind::Form(
+            wire::RoomForm {
+                fields: vec![keep_field],
+                ..wire::RoomForm::default()
+            },
+        )));
         if members.rows.is_empty() {
             let add = blocks::action(
                 &mut b.sel,
@@ -1568,9 +1917,17 @@ impl RoomScreen for AlbumDetail {
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "album:keep-originals"
+            && let Input::Flag(keep) = input
+        {
+            return match set_album_kept(e.door, &self.id, *keep) {
+                Ok(()) => Outcome::default(),
+                Err(_) => Outcome::refuse(&shared::read_failed(EN)),
+            };
+        }
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
     }
@@ -1636,11 +1993,7 @@ impl RoomScreen for AddPhotosToAlbum {
                 json!({ "from": self.album_id, "rel": "contains", "to": photo_id }),
             );
             return match e.door.act(&act) {
-                Ok(_) => {
-                    let mut out = Outcome::done(&words::added_to_album(EN), true);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
+                Ok(done) => committed_pop(done, &words::added_to_album(EN)),
                 Err(refused) => Outcome::refuse(&refused.0),
             };
         }
@@ -1651,6 +2004,7 @@ impl RoomScreen for AddPhotosToAlbum {
 #[derive(Default)]
 struct NewAlbumForm {
     loaded_draft: bool,
+    drafted: bool,
     error: Option<String>,
 }
 
@@ -1671,6 +2025,7 @@ impl RoomScreen for NewAlbumForm {
                     .and_then(Value::as_str)
             {
                 b.ui.fields.get_or("name", name);
+                self.drafted = !name.trim().is_empty();
             }
         }
         let mut field = form::text(
@@ -1697,7 +2052,7 @@ impl RoomScreen for NewAlbumForm {
                 cancel_label: &cancel_label,
                 save_enabled: !name_val.trim().is_empty(),
                 dirty: !name_val.is_empty(),
-                drafted: false,
+                drafted: self.drafted,
                 save: Handler::Tag("save".to_owned()),
                 cancel: Handler::Tag("cancel".to_owned()),
             },
@@ -1710,6 +2065,25 @@ impl RoomScreen for NewAlbumForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag == "name" {
+            let name = e.ui.fields.value("name").unwrap_or("").to_owned();
+            let Some(key) = draft_key(e.door, "album") else {
+                return Outcome::default();
+            };
+            if name.trim().is_empty() {
+                let _ = e.door.device_delete(&key);
+                self.drafted = false;
+            } else {
+                let record = json!({
+                    "v": 1,
+                    "kind": "album",
+                    "fields": {"route": NEW_ALBUM, "name": name},
+                    "saved_at": e.door.now_ms(),
+                });
+                self.drafted = e.door.device_put(&key, &record.to_string()).is_ok();
+            }
+            return Outcome::default();
+        }
         if tag == "cancel" {
             if let Some(key) = draft_key(e.door, "album") {
                 let _ = e.door.device_delete(&key);
@@ -1728,13 +2102,11 @@ impl RoomScreen for NewAlbumForm {
                 json!({ "id": id, "kind": "album", "title": name }),
             );
             return match e.door.act(&act) {
-                Ok(_) => {
+                Ok(done) => {
                     if let Some(key) = draft_key(e.door, "album") {
                         let _ = e.door.device_delete(&key);
                     }
-                    let mut out = Outcome::done(&words::album_created(EN), true);
-                    out.nav = super::screen::Nav::Pop;
-                    out
+                    committed_pop(done, &words::album_created(EN))
                 }
                 Err(refused) => Outcome::refuse(&refused.0),
             };
@@ -1812,7 +2184,7 @@ impl RoomScreen for PlacesList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.reload(&reads::PLACES, &Args::new(), self.loaded) {
+        let answer = match reload_pages(b, &reads::PLACES, Args::new(), self.loaded) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, PLACES)
@@ -1917,7 +2289,7 @@ impl RoomScreen for PlacesList {
             return out;
         }
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
     }
@@ -2136,7 +2508,38 @@ impl RoomScreen for PlaceDetail {
 
 #[derive(Default)]
 struct NewPlaceForm {
+    loaded: bool,
+    drafted: bool,
     error: Option<String>,
+}
+
+impl NewPlaceForm {
+    fn persist_draft(&mut self, e: &Event<'_>) {
+        let name = e.ui.fields.value("name").unwrap_or("").to_owned();
+        let address = e.ui.fields.value("address").unwrap_or("").to_owned();
+        let Some(key) = draft_key(e.door, "place") else {
+            return;
+        };
+        if name.trim().is_empty() && address.trim().is_empty() {
+            let _ = e.door.device_delete(&key);
+            self.drafted = false;
+            return;
+        }
+        let record = json!({
+            "v": 1,
+            "kind": "place",
+            "fields": {"route": NEW_PLACE, "name": name, "address": address},
+            "saved_at": e.door.now_ms(),
+        });
+        self.drafted = e.door.device_put(&key, &record.to_string()).is_ok();
+    }
+
+    fn clear_draft(&mut self, door: &dyn Door) {
+        if let Some(key) = draft_key(door, "place") {
+            let _ = door.device_delete(&key);
+        }
+        self.drafted = false;
+    }
 }
 
 impl RoomScreen for NewPlaceForm {
@@ -2145,6 +2548,31 @@ impl RoomScreen for NewPlaceForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !self.loaded {
+            self.loaded = true;
+            if let Some(key) = draft_key(b.door, "place")
+                && let Some(raw) = b.door.device_get(&key)
+                && let Ok(value) = serde_json::from_str::<Value>(&raw)
+                && value.get("v").and_then(Value::as_i64) == Some(1)
+                && value.get("kind").and_then(Value::as_str) == Some("place")
+                && let Some(fields) = value.get("fields").and_then(Value::as_object)
+            {
+                if let Some(name) = fields.get("name").and_then(Value::as_str) {
+                    b.ui.fields.get_or("name", name);
+                }
+                if let Some(address) = fields.get("address").and_then(Value::as_str) {
+                    b.ui.fields.get_or("address", address);
+                }
+                self.drafted =
+                    b.ui.fields
+                        .value("name")
+                        .is_some_and(|name| !name.trim().is_empty())
+                        || b.ui
+                            .fields
+                            .value("address")
+                            .is_some_and(|address| !address.trim().is_empty());
+            }
+        }
         let mut name_field = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -2178,9 +2606,9 @@ impl RoomScreen for NewPlaceForm {
                 cancel_label: &cancel_label,
                 save_enabled: !name_val.trim().is_empty(),
                 dirty: !name_val.is_empty(),
-                drafted: false,
+                drafted: self.drafted,
                 save: Handler::Tag("save".to_owned()),
-                cancel: Handler::Back,
+                cancel: Handler::Tag("cancel".to_owned()),
             },
         );
         let block = form::form(
@@ -2195,6 +2623,14 @@ impl RoomScreen for NewPlaceForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag == "name" || tag == "address" {
+            self.persist_draft(e);
+            return Outcome::default();
+        }
+        if tag == "cancel" {
+            self.clear_draft(e.door);
+            return Outcome::pop();
+        }
         if tag == "save" {
             let name = e.ui.fields.value("name").unwrap_or("").trim().to_owned();
             if name.is_empty() {
@@ -2208,10 +2644,9 @@ impl RoomScreen for NewPlaceForm {
                 input["address"] = json!(addr);
             }
             return match e.door.act(&Act::new("place.add", input)) {
-                Ok(_) => {
-                    let mut out = Outcome::done(&words::place_created(EN), true);
-                    out.nav = super::screen::Nav::Pop;
-                    out
+                Ok(done) => {
+                    self.clear_draft(e.door);
+                    committed_pop(done, &words::place_created(EN))
                 }
                 Err(refused) => Outcome::refuse(&refused.0),
             };
@@ -2295,11 +2730,7 @@ impl RoomScreen for RenamePlaceForm {
             }
             let act = Act::new("entity.retitle", json!({ "id": self.id, "title": name }));
             return match e.door.act(&act) {
-                Ok(_) => {
-                    let mut out = Outcome::done(&words::place_renamed(EN), true);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
+                Ok(done) => committed_pop(done, &words::place_renamed(EN)),
                 Err(refused) => Outcome::refuse(&refused.0),
             };
         }
@@ -2430,6 +2861,218 @@ impl RoomScreen for MergePlaceConfirm {
     }
 }
 
+#[derive(Default)]
+struct FreeSpaceReview {
+    pending: Option<Vec<wire::Releasable>>,
+}
+
+impl RoomScreen for FreeSpaceReview {
+    fn key(&self) -> String {
+        FREE_SPACE.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !b.door.photo_delete_supported() {
+            return room(wire::RoomKind::PushedPage, FREE_SPACE)
+                .title(&words::free_up_space_title(EN))
+                .back(&mut b.sel, &words::title(EN))
+                .failed(
+                    &mut b.sel,
+                    &words::free_up_space_failed(EN),
+                    &shared::kit_retry(EN),
+                )
+                .build();
+        }
+        let items = match releasable_batch(b.door) {
+            Ok(items) => items,
+            Err(_) => {
+                return room(wire::RoomKind::PushedPage, FREE_SPACE)
+                    .title(&words::free_up_space_title(EN))
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(
+                        &mut b.sel,
+                        &words::free_up_space_failed(EN),
+                        &shared::kit_retry(EN),
+                    )
+                    .build();
+            }
+        };
+        if items
+            .iter()
+            .any(|item| item.content_hash.len() != 32 || item.os_ref.is_empty())
+        {
+            return room(wire::RoomKind::PushedPage, FREE_SPACE)
+                .title(&words::free_up_space_title(EN))
+                .back(&mut b.sel, &words::title(EN))
+                .failed(
+                    &mut b.sel,
+                    &words::free_up_space_failed(EN),
+                    &shared::kit_retry(EN),
+                )
+                .build();
+        }
+        let unique: BTreeMap<Vec<u8>, u64> = items
+            .iter()
+            .map(|item| (item.content_hash.clone(), item.size))
+            .collect();
+        let Some(bytes) = unique
+            .values()
+            .try_fold(0_u64, |total, size| total.checked_add(*size))
+        else {
+            return room(wire::RoomKind::PushedPage, FREE_SPACE)
+                .title(&words::free_up_space_title(EN))
+                .back(&mut b.sel, &words::title(EN))
+                .failed(
+                    &mut b.sel,
+                    &words::free_up_space_failed(EN),
+                    &shared::kit_retry(EN),
+                )
+                .build();
+        };
+        let Ok(size) = i64::try_from(bytes) else {
+            return room(wire::RoomKind::PushedPage, FREE_SPACE)
+                .title(&words::free_up_space_title(EN))
+                .back(&mut b.sel, &words::title(EN))
+                .failed(
+                    &mut b.sel,
+                    &words::free_up_space_failed(EN),
+                    &shared::kit_retry(EN),
+                )
+                .build();
+        };
+        let photo_count = items
+            .iter()
+            .map(|item| item.os_ref.split('#').next().unwrap_or(&item.os_ref))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        let content = if items.is_empty() {
+            vec![blocks::empty(
+                glyph("Image", "photos"),
+                &words::free_up_space_empty(EN),
+                &words::free_up_space_eligibility(EN),
+                None,
+            )]
+        } else {
+            let count = words::photos_count(EN, photo_count as u64);
+            let size_label = format_bytes(size);
+            let summary = fill(
+                &words::free_up_space_batch(EN),
+                &[("count", &count), ("size", &size_label)],
+            );
+            let action = blocks::action(
+                &mut b.sel,
+                "free-space/delete",
+                &words::free_up_space_title(EN),
+                "Trash",
+                Handler::Tag("free-space:delete".to_owned()),
+            );
+            vec![
+                blocks::hero(&words::free_up_space_title(EN))
+                    .line(&words::free_up_space_eligibility(EN))
+                    .line(&summary)
+                    .primary(action)
+                    .block(),
+            ]
+        };
+        room(wire::RoomKind::PushedPage, FREE_SPACE)
+            .title(&words::free_up_space_title(EN))
+            .back(&mut b.sel, &words::title(EN))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        let effect_result = tag == "photos:delete-originals";
+        if !effect_result && tag != "free-space:delete" {
+            return Outcome::default();
+        }
+        if effect_result {
+            if !e.door.photo_delete_supported() {
+                self.pending = None;
+                return Outcome::refuse(&words::free_up_space_failed(EN));
+            }
+            let Input::Effect(result) = input else {
+                return Outcome::default();
+            };
+            let Some(items) = self.pending.take() else {
+                return Outcome::default();
+            };
+            return match &result.outcome {
+                Some(wire::shell_effect_result::Outcome::Failed(failed)) if failed.cancelled => {
+                    Outcome::default()
+                }
+                Some(wire::shell_effect_result::Outcome::PhotoDeleted(deleted)) => {
+                    let Some(confirmed) = confirmed_deleted_items(&items, &deleted.os_refs) else {
+                        return Outcome::refuse(&words::free_up_space_failed(EN));
+                    };
+                    let unique: BTreeMap<Vec<u8>, u64> = confirmed
+                        .iter()
+                        .map(|item| (item.content_hash.clone(), item.size))
+                        .collect();
+                    let Ok(expected) = u32::try_from(unique.len()) else {
+                        return Outcome::refuse(&words::free_up_space_failed(EN));
+                    };
+                    let Some(bytes) = unique
+                        .values()
+                        .try_fold(0_u64, |total, size| total.checked_add(*size))
+                    else {
+                        return Outcome::refuse(&words::free_up_space_failed(EN));
+                    };
+                    let Ok(size) = i64::try_from(bytes) else {
+                        return Outcome::refuse(&words::free_up_space_failed(EN));
+                    };
+                    match acknowledge_released(
+                        e.door,
+                        &confirmed.into_iter().cloned().collect::<Vec<_>>(),
+                    ) {
+                        Ok(recorded) if recorded == expected => {
+                            let size_label = format_bytes(size);
+                            let sentence =
+                                fill(&words::free_up_space_done(EN), &[("size", &size_label)]);
+                            Outcome::say(&sentence)
+                        }
+                        _ => Outcome::refuse(&words::free_up_space_failed(EN)),
+                    }
+                }
+                _ => Outcome::refuse(&words::free_up_space_failed(EN)),
+            };
+        }
+        if !e.door.photo_delete_supported() {
+            self.pending = None;
+            return Outcome::refuse(&words::free_up_space_failed(EN));
+        }
+        let items = match releasable_batch(e.door) {
+            Ok(items) => items,
+            Err(_) => return Outcome::refuse(&words::free_up_space_failed(EN)),
+        };
+        if items.is_empty() {
+            return Outcome::say(&words::free_up_space_empty(EN));
+        }
+        if items
+            .iter()
+            .any(|item| item.content_hash.len() != 32 || item.os_ref.is_empty())
+        {
+            return Outcome::refuse(&words::free_up_space_failed(EN));
+        }
+        let requests = items
+            .iter()
+            .map(|item| wire::ShellPhotoDeleteItem {
+                os_ref: item.os_ref.clone(),
+                content_hash: item.content_hash.clone(),
+                byte_size: item.size,
+            })
+            .collect();
+        self.pending = Some(items);
+        Outcome::effect(
+            "photos:delete-originals",
+            wire::shell_effect::Kind::PhotoDelete(wire::ShellPhotoDelete {
+                items: requests,
+                ..Default::default()
+            }),
+        )
+    }
+}
+
 struct PhotosTrash {
     loaded: usize,
 }
@@ -2446,7 +3089,7 @@ impl RoomScreen for PhotosTrash {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.reload(&reads::TRASH, &Args::new(), self.loaded) {
+        let answer = match reload_pages(b, &reads::TRASH, Args::new(), self.loaded) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TRASH)
@@ -2526,7 +3169,7 @@ impl RoomScreen for PhotosTrash {
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
     }
@@ -2542,10 +3185,33 @@ impl RoomScreen for PurgeConfirm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = fill(
-            &shared::trash_purge_title(EN),
-            &[("noun", &shared::trash_noun_photo(EN))],
-        );
+        let kind = match trashed_kind(b, &self.id) {
+            Ok(kind) => kind,
+            Err(refused) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&shared::trash_title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let Some(kind) = kind else {
+            return room(wire::RoomKind::Sheet, &self.key())
+                .title(&shared::trash_title(EN))
+                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                .build();
+        };
+        let noun = match kind.as_str() {
+            "photo" => shared::trash_noun_photo(EN),
+            "album" => shared::trash_noun_album(EN),
+            "place" => shared::trash_noun_place(EN),
+            _ => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&shared::trash_title(EN))
+                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let title = fill(&shared::trash_purge_title(EN), &[("noun", &noun)]);
         let body = format!(
             "{} {}",
             shared::trash_purge_lead(EN),
@@ -2640,5 +3306,78 @@ impl RoomScreen for EmptyTrashConfirm {
             };
         }
         Outcome::default()
+    }
+}
+
+#[cfg(test)]
+mod free_space_tests {
+    use super::*;
+
+    struct ReadFailureDoor;
+
+    impl Door for ReadFailureDoor {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _act: &Act) -> Result<super::super::door::Done, super::super::door::Refused> {
+            unreachable!("viewer pagination does not act")
+        }
+
+        fn undo(&self) -> Result<super::super::door::Done, super::super::door::Refused> {
+            unreachable!("viewer pagination does not undo")
+        }
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+
+        fn reader(&self) -> Result<centraid_domain::read::Reader, super::super::door::Refused> {
+            Err(super::super::door::Refused("read failed".to_owned()))
+        }
+    }
+
+    #[test]
+    fn viewer_neighbor_read_failure_is_not_treated_as_an_empty_library() {
+        let mut ui = super::super::ui::Ui::default();
+        let door = ReadFailureDoor;
+        let mut build = Build::new(&mut ui, &door, 2);
+        let result = photo_position(&mut build, "photo:current");
+        assert_eq!(
+            result,
+            Err(super::super::door::Refused("read failed".to_owned()))
+        );
+    }
+
+    fn part(reference: &str, hash: u8) -> wire::Releasable {
+        wire::Releasable {
+            os_ref: reference.to_owned(),
+            content_hash: vec![hash; 32],
+            size: 20,
+            media_type: "image/jpeg".to_owned(),
+        }
+    }
+
+    #[test]
+    fn partial_live_photo_deletion_acknowledges_only_confirmed_part() {
+        let items = vec![part("asset-1#still", 1), part("asset-1#motion", 2)];
+        let confirmed = confirmed_deleted_items(&items, &["asset-1#still".to_owned()])
+            .expect("one exact confirmed part is accepted");
+        assert_eq!(confirmed.len(), 1);
+        assert_eq!(confirmed[0].os_ref, "asset-1#still");
+        assert_eq!(confirmed[0].content_hash, vec![1; 32]);
+    }
+
+    #[test]
+    fn invalid_photo_deletion_receipt_is_rejected_before_acknowledgement() {
+        let items = vec![part("asset-1#still", 1), part("asset-1#motion", 2)];
+        assert!(
+            confirmed_deleted_items(
+                &items,
+                &["asset-1#still".to_owned(), "asset-1#still".to_owned()]
+            )
+            .is_none()
+        );
+        assert!(confirmed_deleted_items(&items, &["asset-2#still".to_owned()]).is_none());
     }
 }

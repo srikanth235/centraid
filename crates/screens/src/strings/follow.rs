@@ -31,6 +31,7 @@ catalog! {
     );
 
     plain store_contacts = ("Contacts", "Contacts");
+    plain folder_fallback = ("Folder", "Folder");
     plain store_calendar = ("Calendars", "Calendars");
     plain store_reminders = ("Reminders", "Reminders");
     plain store_health = ("Health", "Health");

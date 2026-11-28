@@ -64,6 +64,7 @@ pub struct Key {
     pub column: &'static str,
     pub param: &'static str,
     pub ascending: bool,
+    pub term: ParamTy,
 }
 
 /// A descending key: `column` is bound as `:param` on the next page.
@@ -73,6 +74,18 @@ pub const fn desc(column: &'static str, param: &'static str) -> Key {
         column,
         param,
         ascending: false,
+        term: ParamTy::Text,
+    }
+}
+
+/// A descending cursor key stored as an integer.
+#[must_use]
+pub const fn desc_int(column: &'static str, param: &'static str) -> Key {
+    Key {
+        column,
+        param,
+        ascending: false,
+        term: ParamTy::Int,
     }
 }
 
@@ -82,6 +95,18 @@ pub const fn asc(column: &'static str, param: &'static str) -> Key {
         column,
         param,
         ascending: true,
+        term: ParamTy::Text,
+    }
+}
+
+/// An ascending cursor key stored as an integer.
+#[must_use]
+pub const fn asc_int(column: &'static str, param: &'static str) -> Key {
+    Key {
+        column,
+        param,
+        ascending: true,
+        term: ParamTy::Int,
     }
 }
 

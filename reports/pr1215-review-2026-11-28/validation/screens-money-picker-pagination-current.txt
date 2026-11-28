@@ -1,0 +1,8 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 1.40s
+     Running tests/room_money.rs (target/debug/deps/room_money-88897832552d2825)
+
+running 1 test
+test transaction_form_can_select_accounts_and_categories_after_page_one ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.41s

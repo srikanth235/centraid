@@ -12,7 +12,7 @@ room app_place key="people/lists"
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
     section #section/lists "Lists"
-      row #row/01900000-0000-7000-8000-000000000040 "Studio" meta="1 person" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000040/trash
+      row #row/01900000-0000-7000-8000-000000000040 "Studio" meta="0 people" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000040/trash
         menu #list/01900000-0000-7000-8000-000000000040/menu
           section
             item "Open" #list/01900000-0000-7000-8000-000000000040/open

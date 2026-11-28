@@ -49,7 +49,14 @@ pub fn recall(connection: &Connection, key: &str) -> Result<Option<Recalled>> {
 /// Remember `mark` as of `clock`'s now, and forget the keys past [`KEEP_DAYS`]. One commit does
 /// both, so the table never outgrows the window by more than the commit in flight.
 pub fn remember(connection: &Connection, mark: &KeyMark<'_>, clock: &dyn Clock) -> Result<()> {
-    let now = clock.now_ms();
+    remember_at(connection, mark, clock.now_ms())
+}
+
+/// Remember one item key at the command transaction's already captured vault time.
+///
+/// Batch member imports use this so their per-item retry keys land atomically with each created
+/// row, rather than relying on a shell delivery key that covers the whole file.
+pub fn remember_at(connection: &Connection, mark: &KeyMark<'_>, now: i64) -> Result<()> {
     // A clock far from the vault's last commit forgets no key: it would read every key as expired.
     if crate::clock::is_credible(connection, now)? {
         connection.execute(

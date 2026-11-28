@@ -35,4 +35,11 @@ enum HealthGlanceWriter {
         }
         WidgetCenter.shared.reloadTimelines(ofKind: HealthGlanceSnapshot.widgetKind)
     }
+
+    static func clear() {
+        guard let url = TodayGlanceSnapshot.containerURL()?.appendingPathComponent(HealthGlanceSnapshot.fileName) else { return }
+        try? FileManager.default.removeItem(at: url)
+        WidgetCenter.shared.reloadTimelines(ofKind: HealthGlanceSnapshot.widgetKind)
+    }
+
 }

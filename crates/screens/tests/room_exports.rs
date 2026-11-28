@@ -114,8 +114,7 @@ fn effect(
 }
 
 fn no_saved_paths(dir: &std::path::Path) {
-    let staging = dir.join("vault.bytes").join("staging");
-    let exports = staging.parent().unwrap().join("room-exports");
+    let exports = dir.join("room-exports");
     if exports.exists() {
         assert_eq!(
             std::fs::read_dir(exports)

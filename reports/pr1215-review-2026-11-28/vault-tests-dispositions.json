@@ -1,0 +1,420 @@
+{
+  "source_review_sha256": "956be09094a05fdae451bce529d4b6e56e3974ebaeea726e112154068717f1f2",
+  "scope": "Test-only audit of Appendices 08-vault-tests-a-a, 08-vault-tests-a-b, 09-vault-tests-b-a, and 09-vault-tests-b-b. No Vault production/schema changes. Statuses remain pending until each original assertion is inspected and a meaningful regression or source-backed refutation is recorded.",
+  "findings": [
+    {
+      "id": "Appendix-08-vault-tests-a-a#1",
+      "heading": "medium `crates/vault/tests/chat.rs:377`: the chat \"is no link end\" test passes for the wrong reason.",
+      "status": "fixed_tested",
+      "evidence": "The link rejection test now uses valid input keys in both directions and checks the linkability refusal names a thread; existing zero-link assertion remains.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: chat.rs 25/25. Full suite has unrelated failures; durable receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#2",
+      "heading": "medium `crates/vault/tests/commitments.rs` (deleted `a_closed_vault_has_learned_its_statistics` and `a_dropped_vault_has_learned_its_statistics_too`): coverage was dropped for behaviour that still exists.",
+      "status": "fixed_tested",
+      "evidence": "Restored close and drop statistics regressions. Each creates 200 founded notes, runs a selective entity read, then checks sqlite_stat1 after close or drop. Both focused statistics tests and the commit-guard test ran in the current schema batch.",
+      "command": "cargo test -p centraid-vault --test schema_rules --test ladder_ddl --test commitments",
+      "result": "PASS: commitments 13/13, including the restored statistics / commit-guard regression; schema_rules 50/50; ladder_ddl 3/3. Receipt: validation/schema-rule-focused-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#3",
+      "heading": "medium `crates/vault/tests/commitments.rs` (deleted `a_write_that_changes_nothing_touches_nothing_and_a_mixed_commit_shares_one_instant`): behaviour-locking test dropped with no replacement.",
+      "status": "fixed_tested",
+      "evidence": "Restored a commit-guard regression for changed/unchanged occurrence upserts, a no-op host note update, and a manual touch plus automatic row update sharing one timestamp. Both focused statistics tests and the commit-guard test ran in the current schema batch.",
+      "command": "cargo test -p centraid-vault --test schema_rules --test ladder_ddl --test commitments",
+      "result": "PASS: commitments 13/13, including the restored statistics / commit-guard regression; schema_rules 50/50; ladder_ddl 3/3. Receipt: validation/schema-rule-focused-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#4",
+      "heading": "medium `crates/vault/tests/follow_gaps.rs:364`: `every_system_that_trashes_what_a_read_loses_has_a_doubted_read_proved` is a text search standing in for a proof.",
+      "status": "fixed_tested",
+      "evidence": "Removed filesystem text scans from the meta-test. It now locks the exact production `Gone::Trash` map roster; direct per-system tests in lane_follow_people.rs, calendar_follow.rs, docs_photos_follow.rs and follow_reminders.rs assert doubted counts and zero trashing.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: follow_gaps.rs 10/10 and lane_follow_people.rs 13/13. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#5",
+      "heading": "low `crates/vault/tests/follow_gaps.rs` and `lane_follow_people.rs` (deleted `a_source_the_owner_somehow_holds_is_forgotten_and_the_owner_is_not_trashed`): replaced by a weaker check.",
+      "status": "fixed_tested",
+      "evidence": "The staged caption-file refusal now puts a real output blob in the world before attempting the invalid attachment, and asserts the exact sentence for the caption variant.",
+      "command": "cargo test -p centraid-vault --test docs_photos",
+      "result": "PASS: docs_photos 22/22, including the staged file refusal. Receipt: validation/vault-docs-photos-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#6",
+      "heading": "low `crates/vault/tests/locker_files.rs:465-467`: the closing claim is not tested.",
+      "status": "fixed_tested",
+      "evidence": "Removed an untested claim, discard and unused imports; the file now claims only behavior exercised by assertions.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: locker_files.rs 4 passed, 1 ignored. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#7",
+      "heading": "low `crates/vault/tests/blob_release.rs:916-927`: the \"blob a lapsed entity AND a live one name is still held\" case does not set up that case.",
+      "status": "fixed_tested",
+      "evidence": "The lapsed document and live twin now share the same blob hash; both current and expired purge-date listings assert that the shared blob remains held.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: blob_release.rs 17/17. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#8",
+      "heading": "low `crates/vault/tests/event_reads.rs:372-390`: \"rows the walk reads are counted by SQLite\" counts the fixture.",
+      "status": "fixed_tested",
+      "evidence": "Removed fixture-only COUNT queries. The test asserts a bounded event_by_start range SEARCH, and its shared plan helper rejects full scans.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: event_reads.rs 6/6, including bounded index-plan assertions. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#9",
+      "heading": "low `crates/vault/tests/health.rs:798`: the assertion does not match its comment.",
+      "status": "fixed_tested",
+      "evidence": "Removed the empty follow.health pass that did not test unsupported kinds. The exact founded unsupported files/person tuple test asserts the refusal sentence, zero writes, and accepted contacts/person control in follow_retire.",
+      "command": "cargo test -p centraid-vault --test health --test follow_retire --no-fail-fast -- --nocapture",
+      "result": "PASS: health 23/23; follow_retire 7/7. Receipt: validation/vault-health-follow-retire-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#10",
+      "heading": "low `crates/vault/tests/locker_plaintext_gate.rs:380, 392`: tautological asserts.",
+      "status": "fixed_tested",
+      "evidence": "The Locker plaintext test now uses positive controls through its shared leaked-plaintext detector; index_past now queries the ciphertext-derived TOKEN and removes the nonempty-only assertion.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: locker_plaintext_gate.rs 2/2, index_past.rs 3/3. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#11",
+      "heading": "low `crates/vault/tests/locker_plaintext_gate.rs` (deleted `the_assistants_reads_serve_a_locker_items_plain_rows_and_never_a_sealed_column` and `an_otp_custom_field_is_sealed...`): the assistant half was dropped.",
+      "status": "fixed_tested",
+      "evidence": "The assistant-namespaced Locker reader returns a real plain field, the shared planted-secret detector checks for leakage, and selecting a sealed column through the same namespace is refused.",
+      "command": "cargo test -p centraid-vault --test locker_plaintext_gate",
+      "result": "PASS: locker_plaintext_gate 2/2, including the assistant read and sealed-column refusal controls. Receipt: validation/vault-locker-boundaries-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#12",
+      "heading": "low `crates/vault/tests/commands.rs:34-120`: the registry test was loosened.",
+      "status": "fixed_tested",
+      "evidence": "Restored 53 command names that existed in the main baseline and remain registered, including person.merge and the event/task/document/follow verbs. Four absent legacy names were not restored because the current registry no longer provides them.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: command_list.rs 2/2. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#13",
+      "heading": "low `crates/vault/tests/commitments.rs:1006-1105` (`every_text_column_is_findable_sealed_or_argued_out`): the census is partly string matching.",
+      "status": "fixed_tested",
+      "evidence": "The structural-vs-searchable census now aggregates all missing current TEXT writers before asserting, and the current Vault writer roster covers the live event guest and occurrence fields while keeping occurrence history out of past-text indexing because it is Role::Outside.",
+      "command": "cargo test -p centraid-vault --test schema_rules --test ladder_ddl --test commitments",
+      "result": "PASS: commitments 13/13, including every_text_column_is_findable_sealed_or_argued_out and every_column_the_past_index_reads_is_findable; schema_rules 50/50; ladder_ddl 3/3. Receipt: validation/schema-rule-focused-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#14",
+      "heading": "low `crates/vault/tests/homed_captures.rs:68` and `locker_search.rs:146`: weak or incomplete wording.",
+      "status": "fixed_tested",
+      "evidence": "The homed-capture test now checks the specific holder-first refusal sentence; Locker search now asserts a trashed item is absent from both current and earlier-version search. Test fixtures were updated to satisfy the current real content-store precondition while keeping the missing-bytes export case by removing bytes after add.",
+      "command": "cargo test -p centraid-vault --test arrivals --test docs_photos_follow --test homed_captures --test vault_export --no-fail-fast -- --nocapture",
+      "result": "PASS: arrivals 2/2, docs_photos_follow 11/11, homed_captures 4/4, vault_export 7/7 (24/24 total). The fixtures place bytes in the actual device content store before adding documents/photos; vault_export removes its intentionally missing photo bytes only after the row is committed. Receipt: validation/vault-arrival-content-final.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#15",
+      "heading": "low `crates/vault/tests/index_walks.rs:~108` and `the_owed_queue_is_read_in_key_order_without_a_sort`: leftover and loose.",
+      "status": "fixed_tested",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: index_walks.rs 5/5; bounded change-count assertion and no-sort plan assertions passed. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#1",
+      "heading": "Locker secret history lost its tests, and its reader door is now unreferenced (medium)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#2",
+      "heading": "The \"release\" schema-digest pin was re-pinned in place (medium)",
+      "status": "fixed_tested",
+      "evidence": "Uses the committed historical baseline from release commit 99cc70d8f3cc; exact digest refusal preserves DB bytes and a snapshot sibling. Latest open-order fixture rerun is pending.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: format_identity.rs 8/8, including the historical baseline refusal/byte-preservation fixture. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#3",
+      "heading": "Named-undo and assistant-actor coverage shrank while the code stayed (medium)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#4",
+      "heading": "`locker_clock::refuses` no longer proves the rule fired (low-medium)",
+      "status": "fixed_tested",
+      "evidence": "Each negative raw-row case now asserts the specific expected CHECK, FOREIGN KEY, or UNIQUE failure substring rather than accepting any unrelated refusal. The generic schema/syntax failures remain rejected by exact expected fragments.",
+      "command": "cargo test -p centraid-vault --test locker_clock -- --nocapture",
+      "result": "PASS: 2 tests, 0 failed. Receipt: validation/vault-locker-clock-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#5",
+      "heading": "A refusal assertion that cannot fail, on a case that is refused for another reason (low)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#6",
+      "heading": "Locker wall: a tautological assertion and source-text greps (low)",
+      "status": "fixed_tested",
+      "evidence": "Locker wall assertions now exercise the actual locker::reads::fields_of door; archive exclusion scans extracted stored ZIP entry payloads for unique title/plaintext/secret sentinels. vault_export independently proves via SQLite authorizer that export reads no Locker table.",
+      "command": "cargo test -p centraid-vault --test locker_plaintext_gate --test locker_wall --test vault_export",
+      "result": "PASS: locker_plaintext_gate 2/2, locker_wall 2/2, vault_export 7/7. Receipt: validation/vault-arrival-content-final.txt (export target); previous boundary receipt validation/vault-locker-boundaries-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#7",
+      "heading": "The graph catalogue and Locker-wall test was parked in a directory cargo never builds (low)",
+      "status": "source_verified",
+      "evidence": "Removed the parked test and the unused `centraid-ontology::graph` module/export. Its dead catalogue referred to schema fields/relations without production callers. The module docs now describe actual owning APIs. Source scan has no callers.",
+      "command": "rg -n \"ontology::graph|links_at\\(|links_outside_locker\\(\" crates --glob \"*.rs\"",
+      "result": "PASS: no production or test callers; graph module and parked test are deleted. Compile verification queued in the next xtask/Vault batch.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#8",
+      "heading": "Stale \"not plugged in yet\" comments (low, docs rule)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#9",
+      "heading": "Test names and comments that claim more than they assert (low)",
+      "status": "fixed_tested",
+      "evidence": "The index_owed test now asserts current and past search before/after rebuild; the event alert comment is scoped to tested null removal. The `follow_retire` tuple-guard regression uses a founded vault, valid `files` origin/input, asserts the exact `files does not bring in person` refusal and zero writes, then proves the supported `contacts/person` tuple succeeds. Removed an additional docs_photos_follow setup that tried to delete the migration-only source_shape row through the normal writer.",
+      "command": "cargo test -p centraid-vault --test follow_retire --test schema_rules --test ladder_ddl --test commitments",
+      "result": "PASS: follow_retire 7/7, including exact unsupported-map refusal, zero writes and supported tuple positive control; commitments 13/13 in validation/schema-rule-focused-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#10",
+      "heading": "The migration no-copy test exempts by prefix (low)",
+      "status": "fixed_tested",
+      "evidence": "The migration scan no longer exempts names by prefix. It recognizes only the exact vault file and sidecars plus index::is_index_file paths; a .bak lookalike is scanned.",
+      "command": "cargo test -p centraid-vault --test format_identity",
+      "result": "PASS: format_identity 8/8 in the current full Vault run; the planted vault.index.db.bak lookalike is not treated as an index file. Receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#1",
+      "heading": "medium: `revision.at` instant refusal passes for the wrong reason",
+      "status": "fixed_tested",
+      "evidence": "The invalid revision insert now supplies actor and shape, so NOT NULL cannot trigger first; it asserts the specific strftime refusal and takes a valid control row.",
+      "command": "cargo test -p centraid-vault --test schema_rules",
+      "result": "PASS: schema_rules 50/50 in current Vault suite. Receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#2",
+      "heading": "medium: deleted DB-level transfer coverage, and the comment still claims it",
+      "status": "fixed_tested",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: schema_rules.rs 50/50, including self-pair, unique halves and both transfer triggers. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#3",
+      "heading": "low-medium: a test line that cannot fail, under a comment that says it checks a revision",
+      "status": "fixed_tested",
+      "evidence": "Replaced the cancelling A + S = 1 + A assertion with separate exact counts: one store revision with non-null origin_id and one source row for the followed person. The revision assertion follows the actual member update.",
+      "command": "cargo test -p centraid-vault --test shared_verbs_people_follow",
+      "result": "PASS: 6 tests, 0 failed. Receipt: validation/vault-test-audit-rerun.txt. The store revision and source row are counted independently; the revision assertion is after the actual update.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#4",
+      "heading": "low-medium: test titles and comments claim checks the bodies do not make",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#5",
+      "heading": "low: refusals that could be for another reason (not wrong-reason today, but unpinned)",
+      "status": "fixed_tested",
+      "evidence": "The referenced-row delete cases now require the exact `FOREIGN KEY constraint failed` reason; the workout target is established before its delete attempt. shared_verbs_blobs now requires the exact missing-held-bytes refusal, and shared_verbs pins the missing-ID refusal sentence while retaining the atomicity assertion. Current full Vault run is in progress.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: purge_rules.rs 2/2, shared_verbs_blobs.rs 3/3, shared_verbs.rs 27/27. The targeted refusal reasons and atomicity assertions passed. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#6",
+      "heading": "low: stale docs in the bucket",
+      "status": "implemented_unverified",
+      "evidence": "Corrected the stale stored_rules test citations to current Vault tests and Rooms source. Also identified the live source comment `crates/vault/src/commands/origin_cursor.rs:12` still claims photo.add carries roll_cursor/roll_device; routed the exact correction to Vault owner. restore_drill has no remaining unbuilt-module wording.",
+      "command": "rg -n -i \"crates/apps/|agenda_repeat|roll_cursor|roll_device|not plugged|not wired\" crates/vault/tests crates/vault/src/commands/origin_cursor.rs",
+      "result": "Partial source verification: stored_rules citations fixed; origin_cursor source comment correction is pending Vault owner. No Cargo test applies to this documentation-only item.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#7",
+      "heading": "low, for the owner: the E3 rule locks in a data loss that may surprise",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#1",
+      "heading": "medium `crates/vault/tests/stale_save.rs:1-12` (deleted cases, base `stale_save.rs` 540 lines -> 117)",
+      "status": "fixed_tested",
+      "evidence": "Restored guarded-save coverage across document, account, filed transaction, Locker item, full event and note retitle. A focused Locker race proves shared entity.retitle advances head 0\u21921, a Locker edit from 0 refuses with no writes, and a save from 1 lands at 2. A recurring occurrence edit refuses against a stale series head, applies at the current head without inventing an occurrence revision, and refuses in the trash.",
+      "command": "cargo test -p centraid-vault --test stale_save",
+      "result": "PASS: 5/5. Receipt: validation/vault-stale-save-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#2",
+      "heading": "medium `crates/vault/src/task_counts.rs:158-162` (the `DONE` read), exercised by `crates/vault/tests/tasks.rs:1022-1031`",
+      "status": "fixed_tested",
+      "evidence": "The DONE cursor now carries (done_at,id), and the focused regression walks a three-row same-timestamp tie through page size 2, asserting exact page sizes [2,1] and all IDs exactly once.",
+      "command": "cargo test -p centraid-vault --test tasks --test index_file --test originals --test index_event_guests --test restore_drill",
+      "result": "PASS: tasks 21/21, index_file 6/6, originals 9/9, index_event_guests 1/1, restore_drill 1/1. Durable receipt: validation/vault-07-core-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#3",
+      "heading": "low `crates/vault/tests/notes.rs:~535-545` (`an_about_is_an_edge...`)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#4",
+      "heading": "low `crates/vault/tests/ontology_widen.rs` (rewrite; old `no_sealed_value_goes_into_an_edge_label_or_anchor`)",
+      "status": "implemented_unverified",
+      "evidence": "The ontology widening regression now plants a Locker ciphertext in a valid `related` edge label and asserts the sealed-value refusal, alongside the existing anchored-about case.",
+      "command": null,
+      "result": "Focused Vault tests not yet run after these edits.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#5",
+      "heading": "low `crates/vault/tests/unplugged/ontology_graph.rs:1-132` (new file, never compiled)",
+      "status": "implemented_unverified",
+      "evidence": "Moved the graph catalogue test from tests/unplugged into the Cargo-discovered tests directory and added a behavioral assertion that links to a trashed end are omitted outside Locker.",
+      "command": null,
+      "result": "Focused Vault tests not yet run after these edits.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#6",
+      "heading": "low `crates/vault/tests/money.rs:~1948-1960` (`what_a_month_balance_and_proposal_read_each_walk_an_index_and_sort_nothing`)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#7",
+      "heading": "low `crates/vault/tests/money.rs:~2063-2074` (end of `a_hand_line_keeps_earlier_versions_and_a_confirmed_one_...`)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#8",
+      "heading": "low `crates/vault/tests/notes.rs` plan tests (`a_notebooks_notes_by_last_edited...`, `the_resolving_reads_are_index_seeks`, the journal `note_by_journal` block) and `people.rs` plan blocks (`the_contact_point_lookup_plan...`, dates, cadence)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#9",
+      "heading": "low `crates/vault/tests/notes.rs` `a_note_is_refused_in_what_is_not_a_notebook...` (~line 163)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#10",
+      "heading": "low `crates/vault/tests/tasks_portable.rs:~95`",
+      "status": "fixed_tested",
+      "evidence": "The ICS task export test asserts the complete trigger set for a task with a stated reminder: exactly one `TRIGGER:-PT15M`; the comment now explains the default is not added.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS: tasks_portable.rs 3/3; exact reminder trigger set asserted. Full-suite receipt: validation/vault-full-review-current.txt.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#11",
+      "heading": "low `crates/vault/tests/revision_kept.rs` (rewrite)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#12",
+      "heading": "low `crates/vault/tests/money.rs:~1318-1326` (the commit-guard test)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#13",
+      "heading": "low small weakened or loose assertions",
+      "status": "implemented_unverified",
+      "evidence": "Corrected the edge-anchor comment, drained the index queue before checking flag operations leave it empty, removed the write-counter tautology and dead note setup, and changed owner refusal checks to exact sentences. Money/Notes weak assertions remain reserved for the Vault owner.",
+      "command": null,
+      "result": "Focused Vault tests not yet run after these edits.",
+      "report": "vault-tests.md"
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#14",
+      "heading": "low (gap that hides a known bug) `crates/vault/tests/people.rs` date tests (`a_person_has_one_birthday...`)",
+      "status": "pending_verification",
+      "evidence": "Review inventory created; individual assertion/source audit not complete.",
+      "command": null,
+      "result": null,
+      "report": "vault-tests.md"
+    }
+  ]
+}

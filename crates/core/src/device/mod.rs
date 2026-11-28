@@ -4,20 +4,39 @@
 /// The setting the notification service reads: details on the lock screen, `"on"` or `"off"`.
 pub const DETAILS_KEY: &str = "settings.details";
 
-pub mod draft;
 pub mod inbox;
 pub mod open_url;
 pub mod registry;
 pub mod store;
 pub mod widget;
 
-pub use draft::{Draft, DraftError, Drafts};
 pub use registry::{DEVICE_KEYS, KeyDecl, KeyError, Owner, Place, Shape};
 pub use store::{Checked, DeviceStore, DirStore, MemoryStore};
 
 use centraid_api_proto::core_v1 as wire;
 
 impl crate::handle::HandleState {
+    /// A trusted Rust caller's write to a Core-owned Device key. Keeps the
+    /// Shell's request authorization separate and applies registered side
+    /// effects for settings and widget snapshot changes.
+    pub(crate) fn device_core_write(
+        &self,
+        key: &str,
+        value: Option<&str>,
+    ) -> crate::error::Result<()> {
+        let store = self.device()?;
+        match value {
+            Some(value) => store
+                .put_core_owned(key, value)
+                .map_err(|detail| crate::error::CoreError::InvalidRequest { detail })?,
+            None => store
+                .delete_core_owned(key)
+                .map_err(|detail| crate::error::CoreError::InvalidRequest { detail })?,
+        }
+        self.device_write_effect(key);
+        Ok(())
+    }
+
     /// A shell's read or write of one device key, through the registry.
     pub(crate) fn device_call(
         &self,
@@ -26,8 +45,37 @@ impl crate::handle::HandleState {
         use wire::device_request::Kind as K;
         let store = self.device()?;
         let refused = |detail: String| crate::error::CoreError::InvalidRequest { detail };
+        let declaration = |key: &str| {
+            registry::find(key).ok_or_else(|| {
+                refused("the device key is not available through this request".to_owned())
+            })
+        };
+        let shell_readable = |key: &str| -> crate::error::Result<()> {
+            let declaration = declaration(key)?;
+            if declaration.place == Place::Keychain || declaration.owner == Owner::Backup {
+                return Err(refused(
+                    "the device key is not available through this request".to_owned(),
+                ));
+            }
+            Ok(())
+        };
+        let shell_writable = |key: &str| -> crate::error::Result<()> {
+            let declaration = declaration(key)?;
+            if declaration.owner != Owner::Shell
+                || !matches!(
+                    declaration.place,
+                    Place::Device | Place::Settings | Place::Files
+                )
+            {
+                return Err(refused(
+                    "the device key is not writable through this request".to_owned(),
+                ));
+            }
+            Ok(())
+        };
         match &request.kind {
             Some(K::Get(get)) => {
+                shell_readable(&get.key)?;
                 let value = store.get(&get.key).map_err(refused)?;
                 Ok(wire::DeviceResponse {
                     found: value.is_some(),
@@ -35,35 +83,43 @@ impl crate::handle::HandleState {
                 })
             }
             Some(K::Put(put)) => {
+                shell_writable(&put.key)?;
                 store.put(&put.key, &put.value).map_err(refused)?;
-                if put.key == DETAILS_KEY {
-                    self.notify_push();
-                }
-                if put.key == "settings.appearance" {
-                    self.events().push(wire::Event {
-                        kind: Some(wire::event::Kind::Change(wire::ChangeEvent {
-                            table: "appearance".to_owned(),
-                            pk_set: Vec::new(),
-                        })),
-                    });
-                }
+                self.device_write_effect(&put.key);
                 Ok(wire::DeviceResponse::default())
             }
             Some(K::Delete(delete)) => {
+                shell_writable(&delete.key)?;
                 store.delete(&delete.key).map_err(refused)?;
-                if delete.key == "settings.appearance" {
-                    self.events().push(wire::Event {
-                        kind: Some(wire::event::Kind::Change(wire::ChangeEvent {
-                            table: "appearance".to_owned(),
-                            pk_set: Vec::new(),
-                        })),
-                    });
-                }
+                self.device_write_effect(&delete.key);
                 Ok(wire::DeviceResponse::default())
             }
             None => Err(refused(
                 "a device request names get, put or delete".to_owned(),
             )),
+        }
+    }
+
+    fn device_write_effect(&self, key: &str) {
+        match key {
+            DETAILS_KEY => self.notify_push(),
+            "settings.appearance" => {
+                self.events().push(wire::Event {
+                    kind: Some(wire::event::Kind::Change(wire::ChangeEvent {
+                        table: "appearance".to_owned(),
+                        pk_set: Vec::new(),
+                    })),
+                });
+            }
+            "widget.today" | "widget.health" => {
+                self.events().push(wire::Event {
+                    kind: Some(wire::event::Kind::Change(wire::ChangeEvent {
+                        table: key.to_owned(),
+                        pk_set: Vec::new(),
+                    })),
+                });
+            }
+            _ => {}
         }
     }
 }
@@ -73,6 +129,7 @@ impl crate::handle::HandleState {
     pub(crate) fn share_in_call(
         &self,
         request: &wire::ShareInRequest,
+        cancellation: crate::handle::Cancellation,
     ) -> crate::error::Result<wire::ShareInResponse> {
         use inbox::{Fate, Route};
         if request.inbox_dir.is_empty() {
@@ -81,10 +138,14 @@ impl crate::handle::HandleState {
             });
         }
         let handle = crate::handle::Handle::of(self).ok_or(crate::error::CoreError::Closed)?;
-        let report = inbox::drain(
-            std::path::Path::new(&request.inbox_dir),
-            &inbox::CoreFiler(&handle),
-        );
+        let filer = inbox::CoreFiler {
+            handle: &handle,
+            cancellation: cancellation.clone(),
+        };
+        let report =
+            inbox::drain_cancellable(std::path::Path::new(&request.inbox_dir), &filer, || {
+                cancellation.check()
+            })?;
         Ok(wire::ShareInResponse {
             items: report
                 .items

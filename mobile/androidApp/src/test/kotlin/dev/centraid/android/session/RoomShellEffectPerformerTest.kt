@@ -7,6 +7,9 @@ import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellGrant
 import centraid.core.v1.ShellModelDownload
 import centraid.core.v1.ShellOpenSettings
+import centraid.core.v1.ShellOpenScreen
+import centraid.core.v1.Route
+import centraid.core.v1.WordsShowRoute
 import centraid.core.v1.ShellOwnerCheck
 import centraid.core.v1.ShellPermissionStatus
 import centraid.core.v1.ShellPicked
@@ -93,7 +96,7 @@ class RoomShellEffectPerformerTest {
         assertEquals(1, nativeCalls[2L])
         assertEquals(listOf(5L), results.filter { it.owner != null }.map { it.effect_id })
         assertEquals(3, results.count { it.picked?.items?.isNotEmpty() == true })
-        assertEquals(6, results.count { it.done != null })
+        assertEquals(7, results.count { it.done != null })
         assertEquals(1, results.count { it.grant?.grant == FollowGrant.FOLLOW_GRANT_GRANTED })
         assertEquals(listOf(6L, 13L), results.filter { it.failed?.reason == EffectReason.FAILED }.map { it.effect_id }.sorted())
         assertEquals(listOf(1L), follow.map { it.ask_id })
@@ -117,6 +120,7 @@ class RoomShellEffectPerformerTest {
             ShellEffect(effect_id = 12, photo_delete = ShellPhotoDelete(ids = listOf("photo"))),
             ShellEffect(effect_id = 13, model_download = ShellModelDownload(name = "model")),
             ShellEffect(effect_id = 14, permission_status = ShellPermissionStatus(kind = "photos")),
+            ShellEffect(effect_id = 15, open_screen = ShellOpenScreen(route = Route(screen = "words.show", words_show = WordsShowRoute()))),
         )
         val fakeCore = FakeRoomCore()
         val performer = RoomShellEffectPerformer { effect ->
@@ -178,6 +182,7 @@ private fun effectFixture() = listOf(
     ShellEffect(effect_id = 12, photo_delete = ShellPhotoDelete(ids = listOf("photo"))),
     ShellEffect(effect_id = 13, model_download = ShellModelDownload(name = "model")),
     ShellEffect(effect_id = 14, permission_status = ShellPermissionStatus(kind = "photos")),
+    ShellEffect(effect_id = 15, open_screen = ShellOpenScreen(route = Route(screen = "words.show", words_show = WordsShowRoute()))),
 )
 
 private class FakeRoomCore {

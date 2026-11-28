@@ -58,6 +58,58 @@ fn problems(files: &[(&str, String)]) -> Vec<String> {
 }
 
 #[test]
+fn every_canvas_order_entry_must_name_an_existing_board_file() {
+    let root = tree(&[("A.dc.html", board("<p>board</p>"))]);
+    let dir = root.join(MOCKUPS);
+    std::fs::write(
+        dir.join(CANVAS),
+        serde_json::json!({
+            "boards": {"A.dc.html": {"page": "light", "title": "A"}},
+            "order": ["A.dc.html", "Deleted.dc.html"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let generated = generate(&root, &Tokens::load(&repo()).unwrap()).unwrap();
+    assert!(
+        generated
+            .problems
+            .iter()
+            .any(|problem| problem.contains("order entry Deleted.dc.html has no board file")),
+        "{:?}",
+        generated.problems
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn canvas_note_order_and_note_entries_must_agree() {
+    let root = tree(&[("A.dc.html", board("<p>board</p>"))]);
+    let dir = root.join(MOCKUPS);
+    std::fs::write(
+        dir.join(CANVAS),
+        serde_json::json!({
+            "boards": {"A.dc.html": {"page": "light", "title": "A"}},
+            "noteOrder": ["present", "missing"],
+            "notes": {"present": {"text": "ok"}, "orphan": {"text": "orphan"}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let generated = generate(&root, &Tokens::load(&repo()).unwrap()).unwrap();
+    let problems = generated.problems.join("\n");
+    assert!(
+        problems.contains("note orphan is missing from noteOrder"),
+        "{problems}"
+    );
+    assert!(
+        problems.contains("noteOrder entry missing has no note"),
+        "{problems}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_raw_colour_is_found_wherever_it_is_written() {
     for raw in [
         "color: #1C1B19",
@@ -136,11 +188,24 @@ fn the_retired_words_and_every_never_word_fail_but_the_command_a_member_types_do
 }
 
 #[test]
+fn unicode_windows_and_matches_stay_on_character_boundaries() {
+    let boundary_split = format!("what {}— may read", "a".repeat(64));
+    assert!(!what_may_read(&boundary_split));
+    assert!(what_may_read("what Café may read"));
+    assert!(find_word("aé é", "é"));
+}
+
+#[test]
 fn a_comment_is_a_problem_but_a_part_marker_is_not() {
     let found = problems(&[("A.dc.html", board("<!-- history -->\n<p>x</p>"))]);
     assert!(
         found.iter().any(|p| p.contains("HTML comment")),
         "{found:?}"
+    );
+    let marker = problems(&[("A.dc.html", part(&[("light", "<p>x</p>")]))]);
+    assert!(
+        !marker.iter().any(|p| p.contains("HTML comment")),
+        "{marker:?}"
     );
 }
 

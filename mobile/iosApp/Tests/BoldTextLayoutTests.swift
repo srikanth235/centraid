@@ -63,6 +63,21 @@ final class BoldTextLayoutTests: XCTestCase {
         assertFits("Home band, five places", HomeBand(places: five) { _ in }, sizes: [.large, .accessibility3])
     }
 
+    func testCalendarWeekHeaderHoldsAllSevenDaysUnderBoldText() {
+        var grid = Centraid_Core_V1_RoomCalendarGrid()
+        grid.view = .week
+        let labels = ["Mon 2", "Tue 3", "Wed 4", "Thu 5", "Fri 6", "Sat 7", "Sun 8"]
+        grid.days = (2...8).enumerated().map { offset, dayNumber in
+            var day = Centraid_Core_V1_RoomCalendarDay()
+            day.day = String(format: "2026-11-%02d", dayNumber)
+            day.label = labels[offset]
+            day.inScope = true
+            return day
+        }
+        let view = CalendarGridCanvasView(grid: grid, onTap: { _ in }, onCanvas: { _ in })
+        assertFits("Calendar week grid", view, sizes: [.large, .accessibility3])
+    }
+
     // MARK: What the audit's Dynamic Type exemption for the Home eyebrow rests on
 
     /// The 11pt eyebrow is the system's caption2 face, which UIFontMetrics holds at 11pt for the four

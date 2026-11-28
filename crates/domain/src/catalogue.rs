@@ -204,27 +204,18 @@ pub const ACTIONS: &[ActionDecl] = &[
     ]),
     act(
         "txn",
-        "add",
-        "txn.add",
+        "import",
+        "txn.import",
         &[
             req("account_id", Ty::Text),
-            req("amount_minor", Ty::Int),
-            opt("arrived_label", Ty::Text),
-            opt("arrived_via", Ty::OneOf(&["csv"])),
-            opt("category_id", Ty::Text),
-            mint("id"),
-            opt("memo", Ty::Text),
-            opt("original_amount_minor", Ty::Int),
-            opt("original_currency", Ty::Text),
-            req("posted_on", Ty::Text),
-            opt("splits", Ty::List),
-            opt("status", Ty::OneOf(&["pending", "posted"])),
-            opt("title", Ty::Text),
+            req("rows", Ty::List),
+            opt("layout", Ty::Object),
+            opt("checkpoint", Ty::Object),
         ],
     )
-    .q("csv")
     .here(&[Scope::Account])
     .pair("entity.trash")
+    .say("import", &["transactions"])
     .hand(Handoff::PickFile),
     act(
         "txn",
@@ -241,6 +232,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("posted_on", Ty::Text),
             opt("splits", Ty::List),
             opt("status", Ty::OneOf(&["pending", "posted"])),
+            opt("title", Ty::Text),
         ],
     )
     .say("edit", &["transaction"]),
@@ -479,6 +471,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("defer_collect", Ty::Bool),
             opt("due_only", Ty::Bool),
             opt("kind", Ty::Text),
+            opt("kinds", Ty::List),
             opt("limit", Ty::Int),
             opt("with_kind", Ty::Text),
         ],
@@ -816,7 +809,11 @@ pub const ACTIONS: &[ActionDecl] = &[
         "concept",
         "merge",
         "concept.merge",
-        &[req("from", Ty::Text), req("into", Ty::Text)],
+        &[
+            req("from", Ty::Text),
+            req("into", Ty::Text),
+            opt("budget_choices", Ty::List),
+        ],
     )
     .irreversible()
     .outlined()
@@ -922,6 +919,22 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .q("ics")
     .here(&[Scope::Home])
+    .pair("entity.trash")
+    .hand(Handoff::PickFile),
+    act(
+        "event",
+        "import_ics",
+        "event.import_ics",
+        &[
+            opt("calendar_id", Ty::Text),
+            req("events", Ty::List),
+            req("arrived_label", Ty::Text),
+            req("arrived_via", Ty::OneOf(&["ics"])),
+            opt("rejected", Ty::Int),
+        ],
+    )
+    .here(&[Scope::Home])
+    .say("import", &["events"])
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
@@ -1123,10 +1136,12 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .say("create", &["task"])
     .names(&[
+        ("anchor", &["anchor"]),
         ("description", &["description"]),
         ("due", &["date", "due"]),
         ("parent_id", &["list", "parent"]),
         ("priority", &["priority"]),
+        ("rule", &["rule"]),
         ("title", &["name"]),
     ]),
     act(
@@ -1183,9 +1198,18 @@ pub const ACTIONS: &[ActionDecl] = &[
     act("task", "complete", "task.complete", &[req("id", Ty::Text)])
         .pair("task.reopen")
         .say("complete", &["task"]),
-    act("task", "reopen", "task.reopen", &[req("id", Ty::Text)])
-        .pair("task.complete")
-        .say("reopen", &["task"]),
+    act(
+        "task",
+        "reopen",
+        "task.reopen",
+        &[
+            req("id", Ty::Text),
+            opt("next_due", Ty::Text),
+            opt("next_id", Ty::Text),
+        ],
+    )
+    .pair("task.complete")
+    .say("reopen", &["task"]),
     act("task", "cancel", "task.cancel", &[req("id", Ty::Text)]).say("cancel", &["task"]),
     act(
         "task",
@@ -1444,6 +1468,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "photo.edit",
         &[
             opt("edited_from", Ty::Text),
+            opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
             opt("lat", Ty::Num),
             opt("lon", Ty::Num),
@@ -1456,7 +1481,11 @@ pub const ACTIONS: &[ActionDecl] = &[
         "photo",
         "set_place",
         "photo.set_place",
-        &[req("id", Ty::Text), opt("place_id", Ty::Text)],
+        &[
+            opt("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            opt("place_id", Ty::Text),
+        ],
     )
     .say_q("edit", &["photo"], "place"),
     act(
@@ -1541,6 +1570,30 @@ pub const ACTIONS: &[ActionDecl] = &[
         ("role", &["role"]),
         ("title", &["name"]),
     ]),
+    act(
+        "person",
+        "save",
+        "person.save",
+        &[
+            req("contacts", Ty::List),
+            req("create", Ty::Bool),
+            req("dates", Ty::List),
+            opt("cadence_days", Ty::Int),
+            opt("expected_rev", Ty::Int),
+            opt("family", Ty::Text),
+            opt("form", Ty::Text),
+            opt("given", Ty::Text),
+            mint("id"),
+            opt("met", Ty::Text),
+            opt("nickname", Ty::Text),
+            opt("org", Ty::Text),
+            opt("phonetic", Ty::Text),
+            opt("role", Ty::Text),
+            req("title", Ty::Text),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::Open),
     act(
         "person",
         "edit",
@@ -1634,7 +1687,12 @@ pub const ACTIONS: &[ActionDecl] = &[
         "person",
         "add_note",
         "person.add_note",
-        &[req("id", Ty::Text), req("text", Ty::Text)],
+        &[
+            req("id", Ty::Text),
+            opt("text", Ty::Text),
+            opt("title", Ty::Text),
+            opt("body", Ty::Text),
+        ],
     )
     .here(&[Scope::Person])
     .pair("entity.trash")

@@ -12,9 +12,9 @@ name: gate
 #   engine             the on-device chat's llama.cpp build, too slow for the
 #                      `pr` profile (R-CHAT-10).
 #   ios                Swift 6 app/XCTest and the Rust simulator and unsigned device cores.
-#   android            the Compose shell's Kotlin compiled against the Android SDK (no native
-#                      core: `compileDebugKotlin` stops before the libraries are packaged), on
-#                      the runner's own SDK.
+#   android            the Compose shell compiled against the Android SDK, cropped Roborazzi
+#                      verification, and opt-in Robolectric review captures from Rust Core Rooms.
+#                      It does not package the Android JNI libraries or run on a device.
 #   dependency-review  the PR's dependency diff, read through the API.
 #   pr-title           the squash subject, checked by `.githooks/commit-msg`.
 
@@ -165,7 +165,7 @@ jobs:
       - name: Compile the Android shell's Kotlin
         working-directory: mobile
         run: ./gradlew -Pcentraid.android=true :androidApp:compileDebugKotlin --no-daemon --stacktrace
-      # The fixtures both shells read, run where the Kotlin compiles: no emulator, no native core.
+      # The shared fixtures both shells read, run where the Kotlin compiles: no emulator and no Android JNI library.
       - name: Run the shared-fixture tests
         working-directory: mobile
         run: ./gradlew -Pcentraid.android=true :androidApp:testDebugUnitTest --tests 'dev.centraid.android.kit.BackupCheckControlsTest' --no-daemon --stacktrace
@@ -173,6 +173,17 @@ jobs:
       - name: Verify the Compose goldens and run the unit tests
         working-directory: mobile
         run: ./gradlew -Pcentraid.android=true :androidApp:testDebugUnitTest -Droborazzi.test.verify=true --no-daemon --stacktrace
+      # Save the normal cropped-golden JUnit reports before the filtered review-capture run
+      # replaces this task's test-results directory.
+      - name: Preserve cropped-golden JUnit results
+        if: always()
+        run: |
+          set -euo pipefail
+          results=mobile/androidApp/build/test-results/testDebugUnitTest
+          if [ -d "$results" ]; then
+            mkdir -p mobile/androidApp/build/review/cropped-golden-test-results
+            cp -R "$results"/. mobile/androidApp/build/review/cropped-golden-test-results/
+          fi
       - name: Upload the Roborazzi compare output
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -184,6 +195,58 @@ jobs:
             mobile/androidApp/build/reports/tests
           retention-days: 7
           if-no-files-found: warn
+      - uses: ./.github/actions/setup
+        with:
+          rust: "true"
+          cargo-cache: android-review
+      - name: Build real-Core Android review fixtures
+        id: review_fixtures
+        env:
+          CENTRAID_REVIEW_CAPTURE: "1"
+        run: cargo test -p centraid-screens --test review_room_artifacts -- --ignored --nocapture
+      - name: Capture opt-in Rust Room review renderings
+        id: review_capture
+        working-directory: mobile
+        env:
+          CENTRAID_REVIEW_CAPTURE: "1"
+        run: ./gradlew -Pcentraid.android=true :androidApp:testDebugUnitTest --tests 'dev.centraid.android.room.RustRoomReviewCaptureTest' -Droborazzi.test.record=true --no-daemon --stacktrace
+      - name: Write review capture provenance
+        if: always()
+        env:
+          FIXTURE_OUTCOME: ${{ steps.review_fixtures.outcome }}
+          CAPTURE_OUTCOME: ${{ steps.review_capture.outcome }}
+        run: |
+          set -euo pipefail
+          report=mobile/androidApp/build/reports/review
+          mkdir -p "$report"
+          {
+            echo "Android real-Core Room review artifacts"
+            echo "source=${GITHUB_SHA}"
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "fixtures= cargo test -p centraid-screens --test review_room_artifacts -- --ignored --nocapture (CENTRAID_REVIEW_CAPTURE=1)"
+            echo "capture= :androidApp:testDebugUnitTest --tests dev.centraid.android.room.RustRoomReviewCaptureTest -Droborazzi.test.record=true (CENTRAID_REVIEW_CAPTURE=1)"
+            echo "fixture_step=${FIXTURE_OUTCOME:-not-run}"
+            echo "capture_step=${CAPTURE_OUTCOME:-not-run}"
+            echo "rendering=Robolectric/Compose; not a device screenshot or committed golden"
+            echo "native_owner_or_save_effects=not-performed"
+          } > "$report/CI-RECEIPT.txt"
+      - name: Upload real-Core Room review artifacts and test results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-room-review-${{ github.run_id }}
+          path: |
+            mobile/androidApp/build/review/rooms/**
+            mobile/androidApp/build/review/cropped-golden-test-results/**
+            mobile/androidApp/build/reports/review/**
+            mobile/androidApp/build/test-results/testDebugUnitTest/**
+            mobile/androidApp/build/reports/tests/testDebugUnitTest/**
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove generated review files from the runner
+        if: always()
+        run: |
+          rm -rf mobile/androidApp/build/review/rooms mobile/androidApp/build/reports/review
 
   engine:
     runs-on: ubuntu-latest

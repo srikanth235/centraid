@@ -1,53 +1,60 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::entity as entity_reads;
+use centraid_domain::apps::{entity as entity_reads, health as health_reads};
 use centraid_domain::read::{Args, Reader};
 use centraid_screens::room::selector::Act;
 use centraid_screens::room::shell::{self, UNITS_KEY};
 use centraid_screens::room::{Done, Door, Refused, Rooms, snapshot};
-use centraid_vault::clock::{FixedClock, SeededIds};
+use centraid_vault::bytes::{BlobStore, FsBlobStore};
+use centraid_vault::clock::{Clock, FixedClock, SeededIds};
 use centraid_vault::commands::Registry as VaultRegistry;
 use centraid_vault::{Command, CommandStatus, Principal, Vault};
 use serde_json::{Value, json};
 
-const NOW: i64 = 1_795_687_200_000; // 2026-11-27T10:00:00Z
+const NOW: i64 = 1_795_687_200_000; // 2026-11-26T10:00:00Z
 
 struct TestDoor {
     _dir: tempfile::TempDir,
     vault: Vault,
+    blobs: FsBlobStore,
     vault_registry: VaultRegistry,
     clock: Arc<FixedClock>,
     device: Mutex<BTreeMap<String, String>>,
     drains: Mutex<usize>,
     locker_open: Mutex<bool>,
     health_enrolled: Mutex<bool>,
+    undo_generation: AtomicU64,
+    actions: Mutex<Vec<(String, Value)>>,
 }
 
 impl TestDoor {
     fn new(seed: &str) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let clock = Arc::new(FixedClock::at(NOW));
+        let blobs = FsBlobStore::open(dir.path().join("blobs")).expect("blobs");
         let vault = Vault::create_with(
             dir.path().join("vault.db"),
             Box::new(Arc::clone(&clock)),
             Box::new(SeededIds::new(seed)),
         )
         .expect("vault")
-        .with_blobs(Box::new(
-            centraid_vault::bytes::FsBlobStore::open(dir.path().join("blobs")).expect("blobs"),
-        ));
+        .with_blobs(Box::new(blobs.clone()));
         vault.found("My Vault", "Srikanth").expect("found");
         Self {
             _dir: dir,
             vault,
+            blobs,
             vault_registry: VaultRegistry::with_system_commands().expect("registry"),
             clock,
             device: Mutex::new(BTreeMap::new()),
             drains: Mutex::new(0),
             locker_open: Mutex::new(false),
             health_enrolled: Mutex::new(false),
+            undo_generation: AtomicU64::new(0),
+            actions: Mutex::new(Vec::new()),
         }
     }
 
@@ -72,7 +79,15 @@ impl TestDoor {
 }
 
 impl Door for TestDoor {
+    fn undo_generation(&self) -> u64 {
+        self.undo_generation.load(Ordering::SeqCst)
+    }
+
     fn act(&self, act: &Act) -> Result<Done, Refused> {
+        self.actions
+            .lock()
+            .unwrap()
+            .push((act.name.clone(), act.input.clone()));
         let command = act.name.split('/').next().unwrap_or(&act.name);
         self.clock.advance_ms(1_000);
         let outcome = self
@@ -84,9 +99,12 @@ impl Door for TestDoor {
             )
             .map_err(|e| Refused(e.to_string()))?;
         if outcome.status == CommandStatus::Executed {
+            self.undo_generation.fetch_add(1, Ordering::SeqCst);
             Ok(Done {
                 sentence: "Done".to_owned(),
                 undo: false,
+                supersedes_undo: true,
+                output: Some(outcome.output),
             })
         } else {
             Err(Refused(
@@ -100,7 +118,7 @@ impl Door for TestDoor {
     }
 
     fn now_ms(&self) -> i64 {
-        NOW
+        self.clock.now_ms()
     }
 
     fn call(&self, request: &wire::Request) -> Result<wire::Response, Refused> {
@@ -234,11 +252,650 @@ fn health_today_distinguishes_no_entry_and_shows_typical_range_after_seven_days(
     );
 }
 
+#[test]
+fn health_workout_next_uses_the_rendered_section_continuation() {
+    let door = TestDoor::new("health-workout-pages");
+    for index in 0..55 {
+        door.ok(
+            "workout.log",
+            json!({
+                "type": "run",
+                "title": format!("Training {index:02}"),
+                "starts": format!("2026-11-26T10:{index:02}:00Z")
+            }),
+        );
+    }
+
+    let mut rooms = Rooms::new(shell::registry());
+    let first = rooms
+        .open(&door, "health/workouts", "home", true)
+        .expect("workouts opens");
+    let first_text = snapshot::render(&first.room);
+    assert!(!first_text.contains("Training 00"), "page one is bounded");
+    assert!(first_text.contains("section/workouts/next"));
+
+    let next = rooms
+        .event(&door, first.instance, &tap("section/workouts/next"))
+        .expect("the continuation selector dispatches")
+        .expect("the room rebuilds after paging");
+    let all_text = snapshot::render(&next.room);
+    assert!(
+        all_text.contains("Training 00"),
+        "the next page is appended: {all_text}"
+    );
+    assert!(
+        all_text.contains("Training 54"),
+        "the newest page remains visible: {all_text}"
+    );
+}
+
+#[test]
+fn health_vitals_and_trash_next_reach_the_sixtieth_row() {
+    let door = TestDoor::new("health-vitals-trash-pages");
+    let mut reading_ids = Vec::new();
+    for index in 0..80 {
+        let output = door.ok(
+            "reading.add",
+            json!({
+                "metric": "weight_kg",
+                "at": format!(
+                    "{}T06:00:00Z",
+                    centraid_domain::civil::shift_day("2026-10-01", i64::from(index))
+                        .expect("valid reading date")
+                ),
+                "value": 60.0 + f64::from(index),
+                "context": format!("sample {index:02}")
+            }),
+        );
+        reading_ids.push(output["id"].as_str().expect("reading id").to_owned());
+    }
+
+    let mut rooms = Rooms::new(shell::registry());
+    let vitals = rooms
+        .open(&door, "health/vitals", "home", true)
+        .expect("vitals opens");
+    let first = snapshot::render(&vitals.room);
+    assert!(first.contains("section/readings/next"), "{first}");
+    assert!(!first.contains("sample 00"), "page one is bounded: {first}");
+    let later = rooms
+        .event(&door, vitals.instance, &tap("section/readings/next"))
+        .expect("reading page event")
+        .expect("room refreshes");
+    let later_text = snapshot::render(&later.room);
+    assert!(
+        later_text.contains("sample 00"),
+        "oldest reading is reachable: {later_text}"
+    );
+
+    door.ok("entity.trash", json!({ "ids": reading_ids }));
+    let trash = rooms
+        .open(&door, "health/trash", "home", true)
+        .expect("Health trash opens");
+    let first = snapshot::render(&trash.room);
+    assert!(first.contains("trash/next"), "{first}");
+    let oldest_id = format!("#trash/{}", reading_ids[0]);
+    assert!(
+        !first.contains(&oldest_id),
+        "trash page one is bounded: {first}"
+    );
+    let later = rooms
+        .event(&door, trash.instance, &tap("trash/next"))
+        .expect("trash page event")
+        .expect("trash room refreshes");
+    let later_text = snapshot::render(&later.room);
+    assert!(
+        later_text.contains(&oldest_id),
+        "oldest trashed reading is reachable: {later_text}"
+    );
+}
+
+#[test]
+fn health_reading_purge_uses_the_reading_noun() {
+    let door = TestDoor::new("health-reading-purge-noun");
+    let reading = door.ok(
+        "reading.add",
+        json!({
+            "metric": "weight_kg",
+            "at": "2026-11-26T06:00:00Z",
+            "value": 68.0
+        }),
+    );
+    let id = reading["id"].as_str().expect("reading id");
+    let mut rooms = Rooms::new(shell::registry());
+    let purge = rooms
+        .open(
+            &door,
+            &format!("health/trash/purge/{id}/reading"),
+            "home",
+            true,
+        )
+        .expect("reading purge confirmation opens");
+    let text = snapshot::render(&purge.room);
+    assert!(text.contains("Delete this reading forever?"), "{text}");
+}
+
+#[test]
+fn health_day_navigation_returns_to_today_and_keeps_historical_typical_range() {
+    let door = TestDoor::new("health-day-navigation");
+    *door.health_enrolled.lock().unwrap() = true;
+    door.ok(
+        "measurement.record",
+        json!({
+            "origin": { "system": "health", "ref": "phone", "device_id": "phone-1", "cursor": "c1" },
+            "days": (18..=24).map(|day| json!({
+                "day": format!("2026-11-{day:02}"), "metric": "steps", "value": 2000
+            })).collect::<Vec<_>>()
+        }),
+    );
+
+    let mut rooms = Rooms::new(shell::registry());
+    let today = rooms
+        .open(&door, "health", "home", true)
+        .expect("Health opens");
+    let yesterday = rooms
+        .event(&door, today.instance, &tap("key/prev"))
+        .expect("previous day tap")
+        .expect("historical day rebuilds");
+    let historical = snapshot::render(&yesterday.room);
+    assert!(
+        historical.contains("key/next"),
+        "next-day control appears in history: {historical}"
+    );
+    assert!(
+        historical.contains("section/typical"),
+        "historical comparison remains visible: {historical}"
+    );
+    let returned = rooms
+        .event(&door, yesterday.instance, &tap("key/next"))
+        .expect("next day tap")
+        .expect("today rebuilds");
+    assert_eq!(
+        returned
+            .room
+            .header
+            .as_ref()
+            .map(|header| header.subtitle.as_str()),
+        Some("2026-11-26")
+    );
+    assert!(
+        !snapshot::render(&returned.room).contains("key/next"),
+        "today has no future-day affordance"
+    );
+}
+
+#[test]
+fn reminder_snooze_uses_tap_time_not_room_build_time() {
+    let door = TestDoor::new("reminder-snooze-at-tap");
+    let task = door.ok(
+        "task.add",
+        json!({ "title": "Call Alex", "due": "2026-12-01" }),
+    );
+    let id = task["id"].as_str().expect("task id").to_owned();
+    door.ok("reminder.add", json!({ "entity_id": id, "offset_min": 15 }));
+
+    let mut rooms = Rooms::new(shell::registry());
+    let detail = rooms
+        .open(&door, &format!("reminders/task/{id}"), "home", true)
+        .expect("task detail opens");
+    let built_at = door.clock.now_ms();
+    door.clock.advance_ms(2 * 60 * 60 * 1_000);
+    let tapped_at = door.clock.now_ms();
+    rooms
+        .event(&door, detail.instance, &tap("alert/snooze"))
+        .expect("snooze action dispatches");
+    let answer = door
+        .reader()
+        .expect("reader")
+        .run(
+            &centraid_domain::apps::reminders::SNOOZE,
+            &Args::new().text("id", &id),
+        )
+        .expect("snooze is stored");
+    let snooze = answer.rows.first().expect("snooze row");
+    assert_eq!(
+        snooze.until,
+        centraid_vault::clock::format_iso_ms(tapped_at + 3_600_000)
+    );
+    assert!(
+        centraid_vault::time::recurrence::parse_instant_ms(&snooze.until)
+            > centraid_vault::time::recurrence::parse_instant_ms(
+                &centraid_vault::clock::format_iso_ms(built_at + 3_600_000)
+            ),
+        "target is one hour after tap, not the earlier room build"
+    );
+}
+
+#[test]
+fn reminders_lists_task_rows_and_trash_continue_past_the_first_page() {
+    let door = TestDoor::new("reminders-paged-surfaces");
+    let list = door.ok(
+        "container.create",
+        json!({ "kind": "task_list", "title": "Long list" }),
+    );
+    let list_id = list["id"].as_str().expect("list id").to_owned();
+    for index in 0..60 {
+        door.ok(
+            "container.create",
+            json!({ "kind": "task_list", "title": format!("List {index:02}") }),
+        );
+    }
+    let mut task_ids = Vec::new();
+    for index in 0..60 {
+        let task = door.ok(
+            "task.add",
+            json!({
+                "title": format!("List item {index:02}"),
+                "parent_id": list_id
+            }),
+        );
+        task_ids.push(task["id"].as_str().expect("task id").to_owned());
+    }
+
+    let mut rooms = Rooms::new(shell::registry());
+    let root = rooms
+        .open(&door, "reminders", "home", true)
+        .expect("Reminders opens");
+    let root_text = snapshot::render(&root.room);
+    assert!(
+        root_text.contains("lists/more"),
+        "root list continuation: {root_text}"
+    );
+    let root_more = rooms
+        .event(&door, root.instance, &tap("lists/more"))
+        .expect("list page event")
+        .expect("root refreshes");
+    assert!(
+        snapshot::render(&root_more.room).contains(&list_id),
+        "list stays visible after loading another page"
+    );
+
+    let detail = rooms
+        .open(&door, &format!("reminders/list/{list_id}"), "root", true)
+        .expect("list detail opens");
+    let first = snapshot::render(&detail.room);
+    assert!(
+        first.contains("list-tasks/more"),
+        "task continuation: {first}"
+    );
+    let oldest = format!("#list-task/{}", task_ids[0]);
+    let later = rooms
+        .event(&door, detail.instance, &tap("list-tasks/more"))
+        .expect("task page event")
+        .expect("list refreshes");
+    assert!(
+        snapshot::render(&later.room).contains(&oldest),
+        "oldest task is reachable after page continuation"
+    );
+
+    door.ok("entity.trash", json!({ "ids": task_ids }));
+    let trash = rooms
+        .open(&door, "reminders/trash", "root", true)
+        .expect("Reminders trash opens");
+    let first = snapshot::render(&trash.room);
+    assert!(first.contains("trash/more"), "trash continuation: {first}");
+    let oldest_trash = format!("#trash/{}", task_ids[0]);
+    let later = rooms
+        .event(&door, trash.instance, &tap("trash/more"))
+        .expect("trash page event")
+        .expect("trash refreshes");
+    let later_text = snapshot::render(&later.room);
+    assert!(
+        later_text.contains(&oldest_trash),
+        "oldest task reaches the second loaded page: {later_text}"
+    );
+}
+
+#[test]
+fn task_form_parent_list_chooser_pages_past_five_hundred_lists() {
+    let door = TestDoor::new("reminders-parent-list-keyset");
+    for index in 0..501 {
+        door.ok(
+            "container.create",
+            json!({ "kind": "task_list", "title": format!("Parent {index:03}") }),
+        );
+    }
+    let reader = door.reader().expect("reader");
+    let mut args = Args::new();
+    let mut all_lists = Vec::new();
+    loop {
+        let page = reader
+            .run(&centraid_domain::apps::reminders::LISTS, &args)
+            .expect("all list pages read");
+        all_lists.extend(page.rows);
+        let Some(cursor) = page.next else { break };
+        args = Args::new().after(cursor);
+    }
+    assert_eq!(all_lists.len(), 501);
+    let target = all_lists.last().expect("last ordered list");
+    let target_id = target.id.clone();
+    let target_title = target.title.clone();
+
+    let mut rooms = Rooms::new(shell::registry());
+    let form = rooms
+        .open(&door, "reminders/new", "home", true)
+        .expect("new task form opens");
+    let initial = snapshot::render(&form.room);
+    assert!(initial.contains("option "), "first page options: {initial}");
+    assert!(!initial.contains(&target_title));
+    assert!(
+        initial.contains("parent-lists:next"),
+        "page control: {initial}"
+    );
+
+    let mut shown = initial;
+    let mut pages = 0;
+    while !shown.contains(&target_title) {
+        let next = rooms
+            .event(&door, form.instance, &tap("parent-lists:next"))
+            .expect("parent list page event")
+            .expect("form rebuilds");
+        shown = snapshot::render(&next.room);
+        pages += 1;
+        assert!(pages < 20, "last parent list was not reachable: {shown}");
+    }
+    assert!(pages > 1, "the test must exercise multiple keyset pages");
+
+    let selected = wire::RoomEvent {
+        kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/parent_id/choice".to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Option(target_id.clone())),
+        })),
+    };
+    let selected_room = rooms
+        .event(&door, form.instance, &selected)
+        .expect("parent choice is accepted")
+        .expect("parent choice rebuilds form");
+    let selected_render = snapshot::render(&selected_room.room);
+    assert!(
+        selected_render.contains(&format!("option \"{target_title}\" selected")),
+        "selected parent is retained: {selected_render}"
+    );
+    rooms
+        .event(
+            &door,
+            form.instance,
+            &text_change("field/title", 1, "Reachable parent"),
+        )
+        .expect("task title is accepted");
+    // A successful save pops the editor; the persisted parent query below proves it reached the
+    // selected row on the final chooser page.
+    let save_result = rooms
+        .event(&door, form.instance, &tap("form/save"))
+        .expect("task save dispatches");
+    assert!(
+        save_result.is_some(),
+        "successful save returns the parent room"
+    );
+    let saved_input = door
+        .actions
+        .lock()
+        .unwrap()
+        .last()
+        .cloned()
+        .expect("task.add action recorded");
+    assert_eq!(saved_input.0, "task.add");
+    assert_eq!(
+        saved_input.1["parent_id"].as_str(),
+        Some(target_id.as_str())
+    );
+
+    let tasks = door
+        .reader()
+        .expect("reader")
+        .run(
+            &centraid_domain::apps::reminders::IN_LIST,
+            &Args::new().text("list_id", &target_id),
+        )
+        .expect("selected parent list reads");
+    assert!(
+        tasks
+            .rows
+            .iter()
+            .any(|task| task.title == "Reachable parent"),
+        "task should be filed under the selected page's list"
+    );
+}
+
+#[test]
+fn task_draft_cold_resume_keeps_its_parent_list_route() {
+    let door = TestDoor::new("reminders-scoped-task-draft");
+    let created = door.ok(
+        "container.create",
+        json!({ "kind": "task_list", "title": "Project list" }),
+    );
+    let list_id = created["id"].as_str().expect("created list id").to_owned();
+    let route = format!("reminders/new/list/{list_id}");
+
+    let mut rooms = Rooms::new(shell::registry());
+    let form = rooms.open(&door, &route, "home", true).unwrap();
+    rooms
+        .event(
+            &door,
+            form.instance,
+            &text_change("field/title", 1, "Review build"),
+        )
+        .unwrap();
+    let draft: Value = serde_json::from_str(
+        &door
+            .device_get("draft.v1.task")
+            .expect("task draft is stored"),
+    )
+    .unwrap();
+    assert_eq!(draft["v"], 1);
+    assert_eq!(draft["kind"], "task");
+    assert_eq!(draft["fields"]["route"], route);
+    assert_eq!(draft["fields"]["parent_id"], list_id);
+    assert!(
+        door.actions
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(name, _)| name != "task.add")
+    );
+
+    let mut resumed_rooms = Rooms::new(shell::registry());
+    let resumed = resumed_rooms.open(&door, &route, "home", true).unwrap();
+    let rendered = snapshot::render(&resumed.room);
+    assert!(
+        rendered.contains("option \"Project list\" selected"),
+        "the parent list remains selected after resume: {rendered}"
+    );
+    resumed_rooms
+        .event(&door, resumed.instance, &tap("form/save"))
+        .unwrap();
+    assert!(door.device_get("draft.v1.task").is_none());
+    let saved = door
+        .actions
+        .lock()
+        .unwrap()
+        .last()
+        .cloned()
+        .expect("explicit Save dispatched task.add");
+    assert_eq!(saved.0, "task.add");
+    assert_eq!(saved.1["parent_id"].as_str(), Some(list_id.as_str()));
+}
+
+#[test]
+fn primary_reminder_and_health_picker_read_failures_render_retry_state() {
+    let door = TestDoor::new("primary-picker-read-failure");
+    let database = door.vault.path().to_owned();
+    let held = database.with_extension("held");
+    std::fs::rename(&database, &held).expect("hold the populated database away from Reader");
+
+    let mut rooms = Rooms::new(shell::registry());
+    let reminder_form = rooms
+        .open(&door, "reminders/new", "home", true)
+        .expect("new reminder route still opens its failure state");
+    assert!(matches!(
+        reminder_form.room.state,
+        Some(wire::room::State::Failed(_))
+    ));
+
+    let workout_form = rooms
+        .open(&door, "health/workouts/new", "home", true)
+        .expect("new workout route still opens its failure state");
+    assert!(matches!(
+        workout_form.room.state,
+        Some(wire::room::State::Failed(_))
+    ));
+}
+
+#[test]
+fn workout_form_refuses_non_finite_distance_without_logging() {
+    let door = TestDoor::new("health-workout-finite");
+    let mut rooms = Rooms::new(shell::registry());
+    let form = rooms
+        .open(&door, "health/workouts/new", "home", true)
+        .expect("workout form opens");
+    rooms
+        .event(
+            &door,
+            form.instance,
+            &text_change("field/distance", 1, "NaN"),
+        )
+        .expect("distance edit is handled");
+    let refused = rooms
+        .event(&door, form.instance, &tap("form/save"))
+        .expect("save event is handled")
+        .expect("refusal is shown");
+    assert!(
+        refused
+            .room
+            .status_line
+            .as_ref()
+            .is_some_and(|status| status.refused),
+        "non-finite distance must be refused"
+    );
+    let workouts = rooms
+        .open(&door, "health/workouts", "home", true)
+        .expect("workouts reopen");
+    assert!(!snapshot::render(&workouts.room).contains("NaN"));
+}
+
+#[test]
+fn workout_edit_preserves_unmodified_precision_and_clears_notes() {
+    let door = TestDoor::new("workout-edit-precision");
+    let id = door.ok(
+        "workout.log",
+        json!({
+            "type": "run",
+            "title": "Morning loop",
+            "starts": "2026-11-26T07:00:00.000Z",
+            "moving_s": 3630,
+            "distance_m": 5234.0,
+            "energy_kcal": 340.26,
+            "heart_bpm": 148,
+            "notes": "Easy pace"
+        }),
+    )["id"]
+        .as_str()
+        .expect("workout id")
+        .to_owned();
+    door.device_put(UNITS_KEY, r#"{"v":1,"value":"imperial"}"#)
+        .expect("imperial preference");
+    let mut rooms = Rooms::new(shell::registry());
+    let form = rooms
+        .open(&door, &format!("health/workout/{id}/edit"), "home", true)
+        .expect("editor opens");
+    let rendered = snapshot::render(&form.room);
+    assert!(
+        rendered.contains("3.3"),
+        "distance is rounded for display: {rendered}"
+    );
+    rooms
+        .event(
+            &door,
+            form.instance,
+            &text_change("field/title", 1, "Evening loop"),
+        )
+        .expect("title edit");
+    rooms
+        .event(&door, form.instance, &text_change("field/notes", 1, ""))
+        .expect("notes clear");
+    rooms
+        .event(&door, form.instance, &tap("form/save"))
+        .expect("save event");
+
+    let row = door
+        .reader()
+        .expect("reader")
+        .run(&health_reads::WORKOUT_BY_ID, &Args::new().text("id", &id))
+        .expect("workout read")
+        .rows
+        .into_iter()
+        .next()
+        .expect("workout row");
+    assert_eq!(row.title, "Evening loop");
+    assert_eq!(row.moving_s, Some(3630));
+    assert_eq!(row.distance_m, Some(5234.0));
+    assert_eq!(row.energy_kcal, Some(340.26));
+    assert_eq!(row.heart_bpm, Some(148));
+    assert_eq!(row.notes, None);
+}
+
+#[test]
+fn reading_edit_preserves_unmodified_imperial_conversion() {
+    let door = TestDoor::new("reading-edit-precision");
+    let id = door.ok(
+        "reading.add",
+        json!({
+            "metric": "weight_kg",
+            "at": "2026-11-26T06:30:00.000Z",
+            "value": 72.5,
+            "context": "morning"
+        }),
+    )["id"]
+        .as_str()
+        .expect("reading id")
+        .to_owned();
+    door.device_put(UNITS_KEY, r#"{"v":1,"value":"imperial"}"#)
+        .expect("imperial preference");
+    let mut rooms = Rooms::new(shell::registry());
+    let form = rooms
+        .open(&door, &format!("health/reading/{id}/edit"), "home", true)
+        .expect("reading editor");
+    let rendered = snapshot::render(&form.room);
+    assert!(
+        rendered.contains("159.8"),
+        "display uses rounded pounds: {rendered}"
+    );
+    rooms
+        .event(
+            &door,
+            form.instance,
+            &text_change("field/context", 1, "after walk"),
+        )
+        .expect("context edit");
+    rooms
+        .event(&door, form.instance, &tap("form/save"))
+        .expect("save event");
+
+    let row = door
+        .reader()
+        .expect("reader")
+        .run(&health_reads::READING_BY_ID, &Args::new().text("id", &id))
+        .expect("reading read")
+        .rows
+        .into_iter()
+        .next()
+        .expect("reading row");
+    assert_eq!(row.value, 72.5);
+    assert_eq!(row.context.as_deref(), Some("after walk"));
+}
+
 fn tap(id: &str) -> wire::RoomEvent {
     wire::RoomEvent {
         kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
             selector_id: id.to_owned(),
         })),
+    }
+}
+
+fn room_blocks(room: &wire::Room) -> &[wire::RoomBlock] {
+    match room.state.as_ref() {
+        Some(wire::room::State::Ready(ready)) => &ready.blocks,
+        other => panic!("expected a ready room state, received {other:?}"),
     }
 }
 
@@ -248,16 +905,6 @@ fn text_change(id: &str, seq: u64, text: &str) -> wire::RoomEvent {
             selector_id: id.to_owned(),
             seq,
             value: Some(wire::room_change::Value::Text(text.to_owned())),
-        })),
-    }
-}
-
-fn pick(id: &str, option: &str) -> wire::RoomEvent {
-    wire::RoomEvent {
-        kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
-            selector_id: id.to_owned(),
-            seq: 1,
-            value: Some(wire::room_change::Value::Option(option.to_owned())),
         })),
     }
 }
@@ -272,7 +919,13 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
         json!({
             "origin": { "system": "health", "ref": "apple-health", "device_id": "iphone-1", "cursor": "c1" },
             "days": [
-                { "day": "2026-11-25", "metric": "steps", "value": 7200 },
+                { "day": "2026-11-19", "metric": "steps", "value": 1000 },
+                { "day": "2026-11-20", "metric": "steps", "value": 2000 },
+                { "day": "2026-11-21", "metric": "steps", "value": 3000 },
+                { "day": "2026-11-22", "metric": "steps", "value": 4000 },
+                { "day": "2026-11-23", "metric": "steps", "value": 5000 },
+                { "day": "2026-11-24", "metric": "steps", "value": 6000 },
+                { "day": "2026-11-25", "metric": "steps", "value": 7000 },
                 { "day": "2026-11-26", "metric": "steps", "value": 8100 },
                 { "day": "2026-11-26", "metric": "sleep_min", "value": 450 }
             ]
@@ -290,10 +943,11 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
             "type": "run",
             "title": "Morning loop",
             "starts": "2026-11-26T07:00:00.000Z",
-            "moving_s": 1800,
-            "distance_m": 5000.0,
-            "energy_kcal": 340.0,
-            "heart_bpm": 148
+            "moving_s": 3630,
+            "distance_m": 5234.0,
+            "energy_kcal": 340.26,
+            "heart_bpm": 148,
+            "notes": "Easy pace"
         }),
     );
     let workout_id = w_out["id"].as_str().expect("workout id").to_owned();
@@ -325,16 +979,44 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
         "missing Phone says: {rendered}"
     );
     assert!(
-        rendered.contains("8100 steps"),
+        rendered.contains("8,100 steps"),
         "missing stated value: {rendered}"
     );
     assert!(
-        rendered.contains("9000 steps"),
+        rendered.contains("9,000 steps"),
         "missing override value: {rendered}"
+    );
+    let chart = room_blocks(&summary.room)
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Chart(chart)) => Some(chart),
+            _ => None,
+        })
+        .expect("the summary chart exists");
+    let mut today_point = chart
+        .series
+        .first()
+        .expect("the summary chart has a series")
+        .points
+        .iter();
+    let today_point = today_point.find(|point| point.id == "day:2026-11-26");
+    assert!(
+        today_point.is_none(),
+        "today's partial value is not plotted"
+    );
+    let comparison = chart
+        .series
+        .first()
+        .and_then(|series| series.points.first())
+        .expect("completed days retain the typical-range band");
+    assert_eq!((comparison.y_low, comparison.y_high), (2500.0, 5500.0));
+    assert_eq!(
+        chart.y_ticks.iter().map(|tick| tick.at).collect::<Vec<_>>(),
+        vec![1000.0, 7000.0]
     );
     snapshot::assert_room("health_summary", &summary.room);
 
-    // Clear override restores Phone's stated value (8100 steps) and removes Phone says.
+    // Clear override restores Phone's stated value (8,100 steps) and removes Phone says.
     let restored = rooms
         .event(&door, summary.instance, &tap("says/clear/steps"))
         .unwrap()
@@ -344,7 +1026,7 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
         !restored_text.contains("Phone says"),
         "Phone says should disappear after clear: {restored_text}"
     );
-    assert!(restored_text.contains("8100 steps"));
+    assert!(restored_text.contains("8,100 steps"));
 
     // Imperial units formatting on Vitals & Workouts.
     door.device_put(UNITS_KEY, r#"{"v":1,"value":"imperial"}"#)
@@ -371,10 +1053,56 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
         .unwrap();
     assert!(snapshot::render(&detail.room).contains("Morning loop"));
 
-    door.ok(
-        "workout.edit",
-        json!({ "id": workout_id, "title": "Evening loop" }),
+    let edit = rooms
+        .open(
+            &door,
+            &format!("health/workout/{workout_id}/edit"),
+            "home",
+            false,
+        )
+        .expect("workout editor opens");
+    assert!(
+        snapshot::render(&edit.room).contains("Morning loop"),
+        "{}",
+        snapshot::render(&edit.room)
     );
+    rooms
+        .event(
+            &door,
+            edit.instance,
+            &text_change("field/title", 1, "Evening loop"),
+        )
+        .expect("title edit is handled");
+    rooms
+        .event(&door, edit.instance, &text_change("field/notes", 1, ""))
+        .expect("notes clear is handled");
+    let saved = rooms
+        .event(&door, edit.instance, &tap("form/save"))
+        .expect("workout save is handled")
+        .expect("editor returns to detail");
+    assert!(
+        saved
+            .room
+            .status_line
+            .as_ref()
+            .is_some_and(|status| !status.refused),
+        "title-only workout edit saves while clearing notes: {}",
+        snapshot::render(&saved.room)
+    );
+    let updated = door
+        .reader()
+        .expect("reader")
+        .run(
+            &health_reads::WORKOUT_BY_ID,
+            &Args::new().text("id", &workout_id),
+        )
+        .expect("updated workout read");
+    let workout = updated.rows.first().expect("workout row");
+    assert_eq!(workout.moving_s, Some(3630));
+    assert_eq!(workout.distance_m, Some(5234.0));
+    assert_eq!(workout.energy_kcal, Some(340.26));
+    assert_eq!(workout.heart_bpm, Some(148));
+    assert_eq!(workout.notes, None);
     let versions = rooms
         .open(
             &door,
@@ -433,6 +1161,503 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
         .unwrap();
     let kinds_after = rooms.open(&door, "health/kinds", "home", true).unwrap();
     assert!(!snapshot::render(&kinds_after.room).contains("Walk"));
+}
+
+#[test]
+fn health_summary_axis_and_band_ignore_a_small_partial_today_value() {
+    let door = TestDoor::new("health-small-partial-today");
+    door.ok(
+        "measurement.record",
+        json!({
+            "origin": { "system": "health", "ref": "apple-health", "device_id": "iphone-1", "cursor": "c1" },
+            "days": [
+                { "day": "2026-11-19", "metric": "steps", "value": 1000 },
+                { "day": "2026-11-20", "metric": "steps", "value": 2000 },
+                { "day": "2026-11-21", "metric": "steps", "value": 3000 },
+                { "day": "2026-11-22", "metric": "steps", "value": 4000 },
+                { "day": "2026-11-23", "metric": "steps", "value": 5000 },
+                { "day": "2026-11-24", "metric": "steps", "value": 6000 },
+                { "day": "2026-11-25", "metric": "steps", "value": 7000 },
+                { "day": "2026-11-26", "metric": "steps", "value": 100 }
+            ]
+        }),
+    );
+    let mut rooms = Rooms::new(shell::registry());
+    let summary = rooms.open(&door, "health", "home", true).unwrap();
+    let chart = room_blocks(&summary.room)
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Chart(chart)) => Some(chart),
+            _ => None,
+        })
+        .expect("the summary chart exists");
+    let point = chart
+        .series
+        .first()
+        .expect("the chart has a series")
+        .points
+        .iter()
+        .find(|point| point.id == "day:2026-11-26");
+    assert!(
+        point.is_none(),
+        "a small partial-today value is not plotted"
+    );
+    let comparison = chart
+        .series
+        .first()
+        .and_then(|series| series.points.first())
+        .expect("completed days retain the typical-range band");
+    assert_eq!((comparison.y_low, comparison.y_high), (2500.0, 5500.0));
+    assert!(snapshot::render(&summary.room).contains("100 steps"));
+    assert_eq!(
+        chart.y_ticks.iter().map(|tick| tick.at).collect::<Vec<_>>(),
+        vec![1000.0, 7000.0]
+    );
+}
+
+#[test]
+fn explicit_new_list_and_reading_forms_resume_drafts_without_writing_before_save() {
+    let door = TestDoor::new("explicit-form-drafts");
+
+    // New reminder lists are persisted as device drafts only. Reconstructing the
+    // room registry simulates process recreation before the member presses Save.
+    let people_list_draft = r#"{"v":1,"kind":"list","fields":{"title":"Personal"}}"#;
+    door.device_put("draft.v1.list", people_list_draft).unwrap();
+    let mut rooms = Rooms::new(shell::registry());
+    let list = rooms
+        .open(&door, "reminders/lists/new", "home", true)
+        .unwrap();
+    rooms
+        .event(
+            &door,
+            list.instance,
+            &text_change("field/title", 1, "Weekend"),
+        )
+        .unwrap();
+    let list_draft = r#"draft.v1.task_list"#;
+    assert!(door.device_get(list_draft).is_some());
+    assert_eq!(
+        door.device_get("draft.v1.list").as_deref(),
+        Some(people_list_draft)
+    );
+    assert!(
+        door.actions.lock().unwrap().is_empty(),
+        "typing must not create a list"
+    );
+
+    let mut resumed_rooms = Rooms::new(shell::registry());
+    let resumed_list = resumed_rooms
+        .open(&door, "reminders/lists/new", "home", true)
+        .unwrap();
+    assert!(snapshot::render(&resumed_list.room).contains("Weekend"));
+    assert!(snapshot::render(&resumed_list.room).contains("drafted"));
+    resumed_rooms
+        .event(&door, resumed_list.instance, &tap("form/save"))
+        .unwrap();
+    assert!(door.device_get(list_draft).is_none());
+    assert!(
+        door.actions
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(name, _)| name == "container.create")
+    );
+
+    // Reading type and fields share the same explicit-save boundary. A fresh
+    // Rooms instance restores them from the versioned, vault-scoped device row.
+    let mut rooms = Rooms::new(shell::registry());
+    let reading = rooms
+        .open(&door, "health/reading/new", "home", true)
+        .unwrap();
+    rooms
+        .event(
+            &door,
+            reading.instance,
+            &text_change("field/value", 1, "72.5"),
+        )
+        .unwrap();
+    let reading_draft = r#"draft.v1.reading"#;
+    assert!(door.device_get(reading_draft).is_some());
+    assert!(
+        door.actions
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(name, _)| name != "reading.add"),
+        "typing must not write a health reading"
+    );
+
+    let mut resumed_rooms = Rooms::new(shell::registry());
+    let resumed_reading = resumed_rooms
+        .open(&door, "health/reading/new", "home", true)
+        .unwrap();
+    let resumed_text = snapshot::render(&resumed_reading.room);
+    assert!(resumed_text.contains("72.5"), "{resumed_text}");
+    assert!(resumed_text.contains("drafted"), "{resumed_text}");
+    let discard = resumed_rooms
+        .event(&door, resumed_reading.instance, &tap("form/cancel"))
+        .unwrap()
+        .expect("dirty reading asks before discard");
+    assert!(snapshot::render(&discard.room).contains("confirm outlined"));
+    assert!(door.device_get(reading_draft).is_some());
+    resumed_rooms
+        .event(&door, resumed_reading.instance, &tap("confirm/yes"))
+        .unwrap();
+    assert!(door.device_get(reading_draft).is_none());
+    assert!(
+        door.actions
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(name, _)| name != "reading.add")
+    );
+
+    let fresh_reading = resumed_rooms
+        .open(&door, "health/reading/new", "home", true)
+        .unwrap();
+    resumed_rooms
+        .event(
+            &door,
+            fresh_reading.instance,
+            &text_change("field/value", 1, "73.0"),
+        )
+        .unwrap();
+    let after_save = resumed_rooms
+        .event(&door, fresh_reading.instance, &tap("form/save"))
+        .unwrap();
+    assert!(
+        door.device_get(reading_draft).is_none(),
+        "draft should clear after save; action log: {:?}; result: {:?}",
+        *door.actions.lock().unwrap(),
+        after_save
+            .as_ref()
+            .map(|shown| snapshot::render(&shown.room))
+    );
+    assert!(
+        door.actions
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(name, _)| name == "reading.add")
+    );
+}
+
+#[test]
+fn health_summary_chart_keeps_elapsed_day_gaps() {
+    let door = TestDoor::new("health-summary-gap-day");
+    door.ok(
+        "measurement.record",
+        json!({
+            "origin": { "system": "health", "ref": "apple-health", "device_id": "iphone-1", "cursor": "gap" },
+            "days": [
+                { "day": "2026-11-19", "metric": "steps", "value": 1000 },
+                { "day": "2026-11-21", "metric": "steps", "value": 3000 }
+            ]
+        }),
+    );
+    let mut rooms = Rooms::new(shell::registry());
+    let summary = rooms.open(&door, "health", "home", true).unwrap();
+    let chart = room_blocks(&summary.room)
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Chart(chart)) => Some(chart),
+            _ => None,
+        })
+        .expect("the summary chart exists");
+    let points = &chart.series.first().expect("the chart has a series").points;
+    assert_eq!(
+        points.iter().map(|point| point.x).collect::<Vec<_>>(),
+        vec![7.0, 9.0],
+        "Nov 20 has no reading, so Nov 21 must remain two elapsed days after Nov 19"
+    );
+    assert_eq!(
+        chart.x_ticks.iter().map(|tick| tick.at).collect::<Vec<_>>(),
+        vec![7.0, 9.0]
+    );
+}
+
+#[test]
+fn reminders_task_edit_refuses_stale_revision_and_keeps_local_draft() {
+    const ID: &str = "019a1111-1111-7111-8111-444444444444";
+    let door = TestDoor::new("reminders-stale-task-edit");
+    door.ok(
+        "task.add",
+        json!({"id": ID, "title": "Original task", "description": "Original note"}),
+    );
+    let mut rooms = Rooms::new(shell::registry());
+    let form = rooms
+        .open(&door, &format!("reminders/task/{ID}/edit"), "home", true)
+        .expect("edit form opens");
+    let changed = rooms
+        .event(
+            &door,
+            form.instance,
+            &text_change("field/title", 1, "My local edit"),
+        )
+        .expect("local edit event")
+        .expect("local edit is retained");
+
+    let path = door.vault.path().to_owned();
+    let head = Reader::open(path)
+        .expect("reader")
+        .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", ID))
+        .expect("revision head");
+    let expected_rev = head.rows.first().expect("revision exists").seq;
+    door.ok(
+        "task.edit",
+        json!({
+            "id": ID,
+            "expected_rev": expected_rev,
+            "title": "Concurrent server edit"
+        }),
+    );
+
+    let response = rooms
+        .event(&door, form.instance, &tap("form/save"))
+        .expect("stale save event")
+        .expect("stale save returns the editor");
+    let status = response
+        .room
+        .status_line
+        .as_ref()
+        .expect("refusal is surfaced");
+    assert!(status.refused, "{}", status.sentence);
+    assert!(
+        snapshot::render(&response.room).contains("My local edit"),
+        "the typed draft remains visible after refusal: {}",
+        snapshot::render(&response.room)
+    );
+    assert!(snapshot::render(&changed.room).contains("My local edit"));
+}
+
+#[test]
+fn health_workout_and_reading_edits_refuse_stale_revisions() {
+    let door = TestDoor::new("health-stale-edits");
+    let workout_id = door.ok(
+        "workout.log",
+        json!({
+            "type": "run",
+            "title": "Morning run",
+            "starts": "2026-11-26T07:00:00.000Z",
+            "moving_s": 1800
+        }),
+    )["id"]
+        .as_str()
+        .expect("workout id")
+        .to_owned();
+    let reading_id = door.ok(
+        "reading.add",
+        json!({
+            "metric": "weight_kg",
+            "at": "2026-11-26T08:00:00.000Z",
+            "value": 72.5,
+            "context": "before"
+        }),
+    )["id"]
+        .as_str()
+        .expect("reading id")
+        .to_owned();
+
+    let mut rooms = Rooms::new(shell::registry());
+    let workout = rooms
+        .open(
+            &door,
+            &format!("health/workout/{workout_id}/edit"),
+            "home",
+            true,
+        )
+        .expect("workout editor opens");
+    assert!(snapshot::render(&workout.room).contains("Morning run"));
+    rooms
+        .event(
+            &door,
+            workout.instance,
+            &text_change("field/title", 1, "Local workout title"),
+        )
+        .expect("workout title event");
+    let head = Reader::open(door.vault.path())
+        .expect("reader")
+        .run(
+            &entity_reads::REVISION_HEAD,
+            &Args::new().text("id", &workout_id),
+        )
+        .expect("workout revision head");
+    let revision = head.rows.first().expect("workout revision row").seq;
+    door.ok(
+        "workout.edit",
+        json!({
+            "id": workout_id,
+            "expected_rev": revision,
+            "title": "Concurrent workout title"
+        }),
+    );
+    let response = rooms
+        .event(&door, workout.instance, &tap("form/save"))
+        .expect("workout save event")
+        .expect("stale workout refusal returns form");
+    assert!(
+        response
+            .room
+            .status_line
+            .as_ref()
+            .is_some_and(|status| status.refused)
+    );
+    assert!(snapshot::render(&response.room).contains("Local workout title"));
+
+    let reading = rooms
+        .open(
+            &door,
+            &format!("health/reading/{reading_id}/edit"),
+            "home",
+            true,
+        )
+        .expect("reading editor opens");
+    rooms
+        .event(
+            &door,
+            reading.instance,
+            &text_change("field/context", 1, "Local reading context"),
+        )
+        .expect("reading context event");
+    let head = Reader::open(door.vault.path())
+        .expect("reader")
+        .run(
+            &entity_reads::REVISION_HEAD,
+            &Args::new().text("id", &reading_id),
+        )
+        .expect("reading revision head");
+    let revision = head.rows.first().expect("reading revision row").seq;
+    door.ok(
+        "reading.edit",
+        json!({
+            "id": reading_id,
+            "expected_rev": revision,
+            "context": "Concurrent reading context"
+        }),
+    );
+    let response = rooms
+        .event(&door, reading.instance, &tap("form/save"))
+        .expect("reading save event")
+        .expect("stale reading refusal returns form");
+    assert!(
+        response
+            .room
+            .status_line
+            .as_ref()
+            .is_some_and(|status| status.refused)
+    );
+    assert!(snapshot::render(&response.room).contains("Local reading context"));
+}
+
+#[test]
+fn reminders_common_date_words_do_not_block_save_or_clear_explicit_due() {
+    const ID: &str = "019a1111-1111-7111-8111-555555555555";
+    let door = TestDoor::new("reminders-common-date-words");
+    door.ok(
+        "task.add",
+        json!({"id": ID, "title": "Call clinic", "due": "2026-12-02"}),
+    );
+    let mut rooms = Rooms::new(shell::registry());
+    let edit = rooms
+        .open(&door, &format!("reminders/task/{ID}/edit"), "home", true)
+        .expect("edit form opens");
+    let edited = rooms
+        .event(
+            &door,
+            edit.instance,
+            &text_change("field/title", 1, "Call May"),
+        )
+        .expect("title event")
+        .expect("title change rebuilds form");
+    let edited_snapshot = snapshot::render(&edited.room);
+    assert!(
+        !edited_snapshot.contains("date wording is unclear"),
+        "a month name alone is ordinary title text: {edited_snapshot}"
+    );
+    assert!(
+        !edited_snapshot.contains("save_disabled"),
+        "the existing explicit due date leaves Save enabled: {edited_snapshot}"
+    );
+    let saved = rooms
+        .event(&door, edit.instance, &tap("form/save"))
+        .expect("save event")
+        .expect("save response");
+    let row = Reader::open(door.vault.path())
+        .expect("reader")
+        .run(
+            &centraid_domain::apps::reminders::BY_ID,
+            &Args::new().text("id", ID),
+        )
+        .expect("read saved task");
+    assert!(
+        saved
+            .room
+            .status_line
+            .as_ref()
+            .is_some_and(|status| !status.refused),
+        "common words should not block save; movement={:?}, room_key={}, room={}, task={:?}",
+        saved.movement,
+        saved.room.key,
+        snapshot::render(&saved.room),
+        row.rows.first()
+    );
+    assert_eq!(
+        row.rows.first().and_then(|task| task.due.as_deref()),
+        Some("2026-12-02")
+    );
+    assert_eq!(
+        row.rows.first().map(|task| task.title.as_str()),
+        Some("Call May"),
+        "Save persists the title while preserving the explicit existing due date"
+    );
+
+    let new = rooms
+        .open(&door, "reminders/new", "home", true)
+        .expect("new task form opens");
+    rooms
+        .event(
+            &door,
+            new.instance,
+            &text_change("field/title", 1, "Plan next sprint"),
+        )
+        .expect("title event")
+        .expect("title change rebuilds form");
+    let saved = rooms
+        .event(&door, new.instance, &tap("form/save"))
+        .expect("save event")
+        .expect("save response");
+    assert!(
+        saved
+            .room
+            .status_line
+            .as_ref()
+            .is_some_and(|status| !status.refused),
+        "ordinary natural-language words do not block quick-add"
+    );
+
+    let invalid = rooms
+        .open(&door, "reminders/new", "home", true)
+        .expect("invalid-date task form opens");
+    rooms
+        .event(
+            &door,
+            invalid.instance,
+            &text_change("field/title", 1, "Submit report 2026-02-31"),
+        )
+        .expect("invalid-date title event");
+    let refused = rooms
+        .event(&door, invalid.instance, &tap("form/save"))
+        .expect("invalid-date save event")
+        .expect("invalid explicit date remains in editor");
+    assert!(
+        refused
+            .room
+            .status_line
+            .as_ref()
+            .is_some_and(|status| status.refused),
+        "an impossible explicit date still asks for correction"
+    );
+    assert!(snapshot::render(&refused.room).contains("date wording is unclear"));
 }
 
 #[test]
@@ -544,8 +1769,18 @@ fn locker_secure_wall_masked_facts_type_change_alerts_and_no_drafts() {
     let detail_text = snapshot::render(&detail.room);
     assert!(detail_text.contains("srikanth"));
     assert!(detail_text.contains("sealed"));
-    assert!(!detail_text.contains("lk1:ciphertext"));
-    assert!(!detail_text.contains("lk1:sealed-name"));
+    assert!(
+        !detail_text.contains(sealed_secret),
+        "sealed value never renders"
+    );
+    assert!(
+        !detail_text.contains(sealed_file),
+        "sealed file key never renders"
+    );
+    assert!(
+        !detail_text.contains(&blob_hash),
+        "blob identity never renders on Locker wall"
+    );
     assert!(!detail_text.contains("Share"));
     snapshot::assert_room("locker_detail", &detail.room);
 
@@ -691,6 +1926,97 @@ fn chat_live_cards_attachments_tombstones_clear_and_concepts() {
 }
 
 #[test]
+fn chat_cards_open_every_supported_app_entity_kind() {
+    let door = TestDoor::new("chat-card-routes");
+    let note = door.ok("note.create", json!({"title":"Card note","body":"text"}))["id"]
+        .as_str()
+        .expect("note id")
+        .to_owned();
+    let document = door.ok(
+        "document.create_text",
+        json!({"title":"Card document","body_text":"text"}),
+    )["id"]
+        .as_str()
+        .expect("document id")
+        .to_owned();
+    let photo_bytes = b"photo bytes";
+    let photo_blob = door.blobs.put(photo_bytes).expect("photo blob is staged");
+    let photo = door.ok(
+        "photo.add",
+        json!({
+            "title":"Card photo",
+            "blob":photo_blob,
+            "media_type":"image/jpeg",
+            "size":photo_bytes.len(),
+            "form":"photo"
+        }),
+    )["id"]
+        .as_str()
+        .expect("photo id")
+        .to_owned();
+    let event = door.ok(
+        "event.propose",
+        json!({
+            "title":"Card event",
+            "starts":"2026-11-28T13:00",
+            "ends":"2026-11-28T14:00",
+            "timing":"floating"
+        }),
+    )["id"]
+        .as_str()
+        .expect("event id")
+        .to_owned();
+    let task = door.ok("task.add", json!({"title":"Card task"}))["id"]
+        .as_str()
+        .expect("task id")
+        .to_owned();
+    let saved = door.ok(
+        "thread.save_turn",
+        json!({
+            "turn": {
+                "question": {"text":"Open these cards"},
+                "answer": {
+                    "outcome":"answered",
+                    "text":"Here are the items.",
+                    "cards":[
+                        {"entity_id":note,"qualifier":"note"},
+                        {"entity_id":document,"qualifier":"document"},
+                        {"entity_id":photo,"qualifier":"photo"},
+                        {"entity_id":event,"qualifier":"event"},
+                        {"entity_id":task,"qualifier":"task"}
+                    ]
+                }
+            }
+        }),
+    );
+    let thread_id = saved["thread_id"].as_str().expect("thread id");
+    let expected = [
+        format!("notes/note/{note}"),
+        format!("docs/doc/{document}"),
+        format!("photos/photo/{photo}"),
+        format!("calendar/event/{event}"),
+        format!("reminders/task/{task}"),
+    ];
+    let mut rooms = Rooms::new(shell::registry());
+    for (index, key) in expected.iter().enumerate() {
+        let thread = rooms
+            .open(&door, &format!("chat/{thread_id}"), "chat", true)
+            .expect("thread opens");
+        let selector = format!("msg/1/card/{index}");
+        let rendered = snapshot::render(&thread.room);
+        assert!(
+            rendered.contains(&format!("#{selector}")),
+            "missing {selector} for {key}: {rendered}"
+        );
+        let shown = rooms
+            .event(&door, thread.instance, &tap(&selector))
+            .unwrap_or_else(|_| panic!("card selector {selector} was not dispatched"))
+            .unwrap_or_else(|| panic!("card destination failed to rebuild: {key} (index {index})"));
+        assert_eq!(shown.room.key, *key, "card index {index}");
+    }
+}
+
+#[test]
 fn deferred_core_reads_and_shell_backup_settings_actions() {
     let door = TestDoor::new("core-reads");
     door.ok(
@@ -774,5 +2100,4 @@ fn deferred_core_reads_and_shell_backup_settings_actions() {
         .unwrap()
         .unwrap();
     assert!(snapshot::render(&rec.room).contains("owner"));
-    let _ = pick("choice/units", "metric");
 }

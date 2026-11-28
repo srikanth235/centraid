@@ -593,6 +593,16 @@
     },
     {
       "action": "entity.move",
+      "app": "calendar",
+      "command": "entity.move",
+      "id_param": "id",
+      "kind": "event",
+      "names": [],
+      "qualifier": "move",
+      "verb": "edit"
+    },
+    {
+      "action": "entity.move",
       "app": "notes",
       "command": "entity.move",
       "id_param": "id",
@@ -1041,10 +1051,10 @@
     },
     {
       "action": "tag.add",
-      "app": "docs",
+      "app": "people",
       "command": "tag.add",
       "id_param": "id",
-      "kind": "document",
+      "kind": "person",
       "names": [
         "label"
       ],
@@ -1053,10 +1063,34 @@
     },
     {
       "action": "tag.add",
-      "app": "locker",
+      "app": "calendar",
       "command": "tag.add",
       "id_param": "id",
-      "kind": "locker item",
+      "kind": "event",
+      "names": [
+        "label"
+      ],
+      "qualifier": null,
+      "verb": "tag"
+    },
+    {
+      "action": "tag.add",
+      "app": "reminders",
+      "command": "tag.add",
+      "id_param": "id",
+      "kind": "task",
+      "names": [
+        "label"
+      ],
+      "qualifier": null,
+      "verb": "tag"
+    },
+    {
+      "action": "tag.add",
+      "app": "health",
+      "command": "tag.add",
+      "id_param": "id",
+      "kind": "workout",
       "names": [
         "label"
       ],
@@ -1077,6 +1111,18 @@
     },
     {
       "action": "tag.add",
+      "app": "docs",
+      "command": "tag.add",
+      "id_param": "id",
+      "kind": "document",
+      "names": [
+        "label"
+      ],
+      "qualifier": null,
+      "verb": "tag"
+    },
+    {
+      "action": "tag.add",
       "app": "photos",
       "command": "tag.add",
       "id_param": "id",
@@ -1089,10 +1135,34 @@
     },
     {
       "action": "tag.add",
-      "app": "reminders",
+      "app": "money",
       "command": "tag.add",
       "id_param": "id",
-      "kind": "task",
+      "kind": "account",
+      "names": [
+        "label"
+      ],
+      "qualifier": null,
+      "verb": "tag"
+    },
+    {
+      "action": "tag.add",
+      "app": "money",
+      "command": "tag.add",
+      "id_param": "id",
+      "kind": "transaction",
+      "names": [
+        "label"
+      ],
+      "qualifier": null,
+      "verb": "tag"
+    },
+    {
+      "action": "tag.add",
+      "app": "locker",
+      "command": "tag.add",
+      "id_param": "id",
+      "kind": "locker item",
       "names": [
         "label"
       ],
@@ -1101,10 +1171,10 @@
     },
     {
       "action": "tag.remove",
-      "app": "docs",
+      "app": "people",
       "command": "tag.remove",
       "id_param": "id",
-      "kind": "document",
+      "kind": "person",
       "names": [
         "label"
       ],
@@ -1113,10 +1183,34 @@
     },
     {
       "action": "tag.remove",
-      "app": "locker",
+      "app": "calendar",
       "command": "tag.remove",
       "id_param": "id",
-      "kind": "locker item",
+      "kind": "event",
+      "names": [
+        "label"
+      ],
+      "qualifier": null,
+      "verb": "untag"
+    },
+    {
+      "action": "tag.remove",
+      "app": "reminders",
+      "command": "tag.remove",
+      "id_param": "id",
+      "kind": "task",
+      "names": [
+        "label"
+      ],
+      "qualifier": null,
+      "verb": "untag"
+    },
+    {
+      "action": "tag.remove",
+      "app": "health",
+      "command": "tag.remove",
+      "id_param": "id",
+      "kind": "workout",
       "names": [
         "label"
       ],
@@ -1137,6 +1231,18 @@
     },
     {
       "action": "tag.remove",
+      "app": "docs",
+      "command": "tag.remove",
+      "id_param": "id",
+      "kind": "document",
+      "names": [
+        "label"
+      ],
+      "qualifier": null,
+      "verb": "untag"
+    },
+    {
+      "action": "tag.remove",
       "app": "photos",
       "command": "tag.remove",
       "id_param": "id",
@@ -1149,10 +1255,34 @@
     },
     {
       "action": "tag.remove",
-      "app": "reminders",
+      "app": "money",
       "command": "tag.remove",
       "id_param": "id",
-      "kind": "task",
+      "kind": "account",
+      "names": [
+        "label"
+      ],
+      "qualifier": null,
+      "verb": "untag"
+    },
+    {
+      "action": "tag.remove",
+      "app": "money",
+      "command": "tag.remove",
+      "id_param": "id",
+      "kind": "transaction",
+      "names": [
+        "label"
+      ],
+      "qualifier": null,
+      "verb": "untag"
+    },
+    {
+      "action": "tag.remove",
+      "app": "locker",
+      "command": "tag.remove",
+      "id_param": "id",
+      "kind": "locker item",
       "names": [
         "label"
       ],
@@ -1581,10 +1711,12 @@
       "id_param": "id",
       "kind": "task",
       "names": [
+        "anchor",
         "description",
         "date",
         "list",
         "priority",
+        "rule",
         "name"
       ],
       "qualifier": null,
@@ -2175,16 +2307,16 @@
         "verb": "add"
       },
       {
-        "action": "txn.add/csv",
+        "action": "txn.import",
         "chat": "handoff:pickfile",
-        "command": "txn.add",
+        "command": "txn.import",
         "confirm": "none",
         "inverse": "entity.trash",
         "kind": "txn",
-        "qualifier": "csv",
+        "qualifier": null,
         "says": null,
         "target": "one",
-        "verb": "add"
+        "verb": "import"
       },
       {
         "action": "txn.edit",
@@ -2459,6 +2591,7 @@
         "qualifier": null,
         "says": {
           "kinds": [
+            "event",
             "note",
             "document",
             "task",
@@ -2661,11 +2794,16 @@
         "qualifier": null,
         "says": {
           "kinds": [
-            "document",
-            "locker_item",
+            "person",
+            "event",
+            "task",
+            "workout",
             "note",
+            "document",
             "photo",
-            "task"
+            "account",
+            "transaction",
+            "locker_item"
           ],
           "qualifier": null,
           "verb": "tag"
@@ -2683,11 +2821,16 @@
         "qualifier": null,
         "says": {
           "kinds": [
-            "document",
-            "locker_item",
+            "person",
+            "event",
+            "task",
+            "workout",
             "note",
+            "document",
             "photo",
-            "task"
+            "account",
+            "transaction",
+            "locker_item"
           ],
           "qualifier": null,
           "verb": "untag"
@@ -2926,6 +3069,18 @@
         "says": null,
         "target": "one",
         "verb": "propose"
+      },
+      {
+        "action": "event.import_ics",
+        "chat": "handoff:pickfile",
+        "command": "event.import_ics",
+        "confirm": "none",
+        "inverse": "entity.trash",
+        "kind": "event",
+        "qualifier": null,
+        "says": null,
+        "target": "one",
+        "verb": "import_ics"
       },
       {
         "action": "event.add_guest",
@@ -3579,6 +3734,18 @@
         "verb": "add"
       },
       {
+        "action": "person.save",
+        "chat": "handoff:open",
+        "command": "person.save",
+        "confirm": "none",
+        "inverse": "entity.trash",
+        "kind": "person",
+        "qualifier": null,
+        "says": null,
+        "target": "one",
+        "verb": "save"
+      },
+      {
         "action": "person.edit",
         "chat": "direct",
         "command": "person.edit",
@@ -4205,7 +4372,7 @@
   "kinds": [
     {
       "app": "people",
-      "card": "person: name, date (last contacted), role, nickname, met, cadence (days), starred (yes|no) · links: events, tasks, notes · verbs: create edit delete restore star unstar add_to log link unlink",
+      "card": "person: name, date (last contacted), role, nickname, met, cadence (days), starred (yes|no) · links: events, tasks, notes · verbs: create edit delete restore star unstar add_to log tag untag link unlink",
       "container": false,
       "date": {
         "label": "last contacted",
@@ -4304,6 +4471,8 @@
         "unstar",
         "add_to",
         "log",
+        "tag",
+        "untag",
         "link",
         "unlink"
       ],
@@ -4317,7 +4486,7 @@
     },
     {
       "app": "calendar",
-      "card": "event: name, date (start), status (confirmed|tentative|cancelled), duration (min), description · links: people · verbs: create edit reschedule cancel delete restore respond link unlink",
+      "card": "event: name, date (start), status (confirmed|tentative|cancelled), duration (min), description · links: people · verbs: create edit reschedule cancel delete restore tag untag respond link unlink",
       "container": false,
       "date": {
         "label": "start",
@@ -4397,6 +4566,8 @@
         "cancel",
         "delete",
         "restore",
+        "tag",
+        "untag",
         "respond",
         "link",
         "unlink"
@@ -5038,7 +5209,7 @@
     },
     {
       "app": "money",
-      "card": "transaction: name, date (posted), amount (USD), account, category, transfer, status (pending|posted) · verbs: create edit delete restore categorize link unlink",
+      "card": "transaction: name, date (posted), amount (USD), account, category, transfer, status (pending|posted) · verbs: create edit delete restore tag untag categorize link unlink",
       "container": false,
       "date": {
         "label": "posted",
@@ -5126,6 +5297,8 @@
         "edit",
         "delete",
         "restore",
+        "tag",
+        "untag",
         "categorize",
         "link",
         "unlink"
@@ -5220,7 +5393,7 @@
     },
     {
       "app": "health",
-      "card": "workout: name, date (start), moving (s), distance (m), energy (kcal), heart_rate (bpm), climb (m) · verbs: create edit delete restore link unlink",
+      "card": "workout: name, date (start), moving (s), distance (m), energy (kcal), heart_rate (bpm), climb (m) · verbs: create edit delete restore tag untag link unlink",
       "container": false,
       "date": {
         "label": "start",
@@ -5299,6 +5472,8 @@
         "edit",
         "delete",
         "restore",
+        "tag",
+        "untag",
         "link",
         "unlink"
       ],
@@ -5312,7 +5487,7 @@
     },
     {
       "app": "money",
-      "card": "account: name, type (checking|savings|credit_card|cash|loan|investment|asset), currency, opening (USD), opening_on, on_budget (yes|no) · verbs: create edit delete restore log archive unarchive",
+      "card": "account: name, type (checking|savings|credit_card|cash|loan|investment|asset), currency, opening (USD), opening_on, on_budget (yes|no) · verbs: create edit delete restore log tag untag archive unarchive",
       "container": false,
       "date": null,
       "entity": "account",
@@ -5415,6 +5590,8 @@
         "delete",
         "restore",
         "log",
+        "tag",
+        "untag",
         "archive",
         "unarchive"
       ],
@@ -6266,6 +6443,14 @@
       "args": "label: <text>",
       "commands": [
         [
+          "person",
+          "tag.add"
+        ],
+        [
+          "event",
+          "tag.add"
+        ],
+        [
           "task",
           "tag.add"
         ],
@@ -6283,6 +6468,18 @@
         ],
         [
           "locker_item",
+          "tag.add"
+        ],
+        [
+          "transaction",
+          "tag.add"
+        ],
+        [
+          "workout",
+          "tag.add"
+        ],
+        [
+          "account",
           "tag.add"
         ]
       ],
@@ -6295,6 +6492,14 @@
       "args": "label: <text>",
       "commands": [
         [
+          "person",
+          "tag.remove"
+        ],
+        [
+          "event",
+          "tag.remove"
+        ],
+        [
           "task",
           "tag.remove"
         ],
@@ -6312,6 +6517,18 @@
         ],
         [
           "locker_item",
+          "tag.remove"
+        ],
+        [
+          "transaction",
+          "tag.remove"
+        ],
+        [
+          "workout",
+          "tag.remove"
+        ],
+        [
+          "account",
           "tag.remove"
         ]
       ],

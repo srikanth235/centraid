@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.kit.ModelFileTransferTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:45:49.274Z" hostname="4418e1e57012" time="0.038">
+  <properties/>
+  <testcase name="stalePartialIsRemovedBeforeTheNextVerifiedTransfer" classname="dev.centraid.android.kit.ModelFileTransferTest" time="0.021"/>
+  <testcase name="unmeteredTextAndVisionTransfersStayBoundToTheApprovedNetwork" classname="dev.centraid.android.kit.ModelFileTransferTest" time="0.005"/>
+  <testcase name="wrongHashLeavesAnExistingVerifiedModelUntouched" classname="dev.centraid.android.kit.ModelFileTransferTest" time="0.004"/>
+  <testcase name="followsBoundedHttpsRedirectAndKeepsOnlyTheWholeVerifiedFile" classname="dev.centraid.android.kit.ModelFileTransferTest" time="0.004"/>
+  <testcase name="truncatedBodyDoesNotBecomeTheModel" classname="dev.centraid.android.kit.ModelFileTransferTest" time="0.003"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

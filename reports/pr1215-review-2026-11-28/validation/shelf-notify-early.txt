@@ -1,0 +1,8 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 1.15s
+     Running tests/room_front_shelf_notify.rs (target/debug/deps/room_front_shelf_notify-132abf72cda8a693)
+
+running 1 test
+test shelf_launch_commit_and_widget_reads_use_the_foreground_child ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s

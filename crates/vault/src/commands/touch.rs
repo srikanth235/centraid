@@ -410,8 +410,8 @@ pub fn due(connection: &Connection, now: &str) -> Result<Vec<Due>> {
         .into_iter()
         .filter_map(|(person_id, person, cadence_days, created, last)| {
             let since = last.as_deref().unwrap_or(&created);
-            let due_ms =
-                crate::clock::parse_iso_ms(since)?.checked_add(cadence_days * 86_400_000)?;
+            let due_ms = crate::clock::parse_iso_ms(since)?
+                .checked_add(cadence_days.checked_mul(86_400_000)?)?;
             (due_ms <= now_ms).then(|| Due {
                 person_id,
                 person,

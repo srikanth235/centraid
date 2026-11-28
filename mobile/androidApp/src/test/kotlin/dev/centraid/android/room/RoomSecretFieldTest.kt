@@ -3,6 +3,7 @@ package dev.centraid.android.room
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -22,6 +23,18 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class RoomSecretFieldTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun emptyWriteOnlyAcknowledgementDoesNotClearInputOrResetSequence() {
+        val input = WriteOnlySecretInput(initialAcceptedSeq = 3)
+        val first = input.edit()
+        assertEquals(4L, first)
+        input.acknowledge(4L)
+        input.acknowledge(3L) // reordered stale frame
+        assertEquals(5L, input.edit())
+        input.acknowledge(0L) // empty Rust secret values are not hydration
+        assertEquals(6L, input.edit())
+    }
 
     @Test
     fun maskedSecretIsEditableAndHasNoRevealControl() {
@@ -50,7 +63,7 @@ class RoomSecretFieldTest {
         rule.waitForIdle()
 
         assertEquals("unlocked-secret", changes.last().text)
-        assertEquals(0, rule.onAllNodesWithTag("locker/sealed/reveal").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Reveal Password").fetchSemanticsNodes().size)
     }
 
     @Test

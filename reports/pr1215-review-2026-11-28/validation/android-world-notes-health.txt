@@ -1,0 +1,29 @@
+    Finished `test` profile [unoptimized] target(s) in 0.34s
+     Running unittests src/lib.rs (target/debug/deps/centraid_assist-0211bab028e61f74)
+
+running 3 tests
+test native::world::bounded_reads_tests::health_daily_figures_exclude_the_in_progress_local_day ... ok
+test native::world::bounded_reads_tests::transaction_world_uses_a_bounded_window_and_marks_older_rows ... ok
+test native::world::bounded_reads_tests::relation_reads_are_keyed_to_loaded_rows_in_bounded_chunks ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 222 filtered out; finished in 0.00s
+
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 1.39s
+     Running tests/room_notes_docs_photos.rs (target/debug/deps/room_notes_docs_photos-cae4b3a33bb04f3e)
+
+running 1 test
+
+thread 'notes_import_uses_catalogue_title_when_picker_has_no_display_name' (607030) panicked at crates/screens/tests/room_notes_docs_photos.rs:158:14:
+stage frame: Unavailable { reason: "this core has no content store, so it cannot keep staged bytes" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test notes_import_uses_catalogue_title_when_picker_has_no_display_name ... FAILED
+
+failures:
+
+failures:
+    notes_import_uses_catalogue_title_when_picker_has_no_display_name
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.13s
+
+error: test failed, to rerun pass `-p centraid-screens --test room_notes_docs_photos`

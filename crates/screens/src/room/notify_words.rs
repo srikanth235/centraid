@@ -69,6 +69,10 @@ impl centraid_core::device::widget::Words for Catalogue {
         words::widget_nothing(self.locale)
     }
 
+    fn stale_sentence(&self) -> String {
+        words::widget_stale(self.locale)
+    }
+
     fn counts(&self, events: u64, tasks: u64) -> String {
         [
             (events > 0).then(|| words::widget_events(self.locale, events)),

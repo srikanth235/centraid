@@ -6,6 +6,7 @@
 
 catalog! {
     counted selected_count = ("1 selected", "{n} selected");
+    plain selection_limit = ("Select no more than 500 items at once.", "Select no more than 500 items at once.");
     plain menu_select = ("Select", "Select");
     plain organize = ("Move or tag", "Move or tag");
     plain move_to = ("Move to", "Move to");
@@ -51,6 +52,7 @@ catalog! {
     plain kit_band_more = ("More", "More");
     plain kit_cancel = ("Cancel", "Cancel");
     plain kit_clear_filters = ("Clear filters", "Clear filters");
+    plain kit_clear_search = ("Clear search", "Clear search");
     plain kit_close_search = ("Close search", "Close search");
     plain kit_delete = ("Delete", "Delete");
     plain kit_details = ("Details", "Details");
@@ -59,6 +61,8 @@ catalog! {
     plain kit_filter = ("Filter", "Filter");
     plain kit_filter_on = ("{label}, on", "{label}, on");
     plain kit_filter_sort = ("Filter and sort", "Filter and sort");
+    plain kit_next = ("Next", "Next");
+    plain kit_previous = ("Previous", "Previous");
     plain kit_flag = ("Flag", "Flag");
     plain kit_loading_more = ("Loading more", "Loading more");
     plain kit_open = ("Open", "Open");
@@ -67,6 +71,13 @@ catalog! {
     plain kit_refresh = ("Refresh", "Refresh");
     plain kit_retry = ("Try again", "Try again");
     plain kit_save = ("Save", "Save");
+    plain remove_chip = ("Remove {label}", "Remove {label}");
+    plain delete_item = ("Delete {label}", "Delete {label}");
+    plain reveal = ("Reveal {label}", "Reveal {label}");
+    plain hide = ("Hide {label}", "Hide {label}");
+    plain copy = ("Copy {label}", "Copy {label}");
+    plain set_moment = ("Set {label}", "Set {label}");
+    plain toggle_mark = ("Toggle {label}", "Toggle {label}");
     plain date_invalid = ("Enter a valid date.", "Enter a valid date.");
     plain phone_says = ("Phone says", "Phone says");
     plain take_phone_value = ("Use phone value", "Use phone value");
@@ -131,13 +142,16 @@ catalog! {
     plain trash_moved = ("{title} moved to trash", "{title} moved to trash");
     plain trash_moved_with = ("{title} and {things} moved to trash", "{title} and {things} moved to trash");
     plain trash_noun_calendar = ("calendar", "calendar");
+    plain trash_noun_album = ("album", "album");
     plain trash_noun_document = ("document", "document");
     plain trash_noun_event = ("event", "event");
     plain trash_noun_item = ("item", "item");
     plain trash_noun_list = ("list", "list");
     plain trash_noun_note = ("note", "note");
     plain trash_noun_person = ("person", "person");
+    plain trash_noun_place = ("place", "place");
     plain trash_noun_photo = ("photo", "photo");
+    plain trash_noun_reading = ("reading", "reading");
     plain origin_line = ("From {label}", "From {label}");
     plain origin_spoken = ("Came from {label}", "Came from {label}");
     plain trash_noun_task = ("task", "task");
@@ -206,6 +220,8 @@ catalog! {
     plain export_headline = ("Choose what to export", "Choose what to export");
     plain share_entry = ("Share", "Share");
     plain share_failed = ("Could not share", "Could not share");
+    plain share_in_failed_one = ("1 shared item could not be added.", "1 shared item could not be added.");
+    plain share_in_failed_many = ("{n} shared items could not be added.", "{n} shared items could not be added.");
     plain copy_failed = ("Could not copy.", "Could not copy.");
     plain share_title = ("Share a copy", "Share a copy");
     plain undo_label = ("Undo", "Undo");

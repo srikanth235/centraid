@@ -117,6 +117,12 @@ fn a_shell_opens_settings_by_key_and_a_pick_lands_in_the_device_store() {
     assert_eq!(settings.depth, 2);
     assert_eq!(settings.transition, wire::RoomTransition::Push as i32);
 
+    while handle
+        .next_event(Duration::from_millis(1))
+        .expect("events answer")
+        .is_some()
+    {}
+
     let pick = wire::room_event::Kind::Change(wire::RoomChange {
         selector_id: "choice/appearance".to_owned(),
         seq: 1,
@@ -132,6 +138,33 @@ fn a_shell_opens_settings_by_key_and_a_pick_lands_in_the_device_store() {
     .unwrap();
     assert!(kept.found);
     assert_eq!(kept.value, r#"{"v":1,"value":"dark"}"#);
+    let changed = handle
+        .next_event(Duration::from_millis(1))
+        .expect("settings effect answers")
+        .expect("appearance change is emitted");
+    assert!(matches!(
+        changed.kind,
+        Some(wire::event::Kind::Change(wire::ChangeEvent { table, .. }))
+            if table == "appearance"
+    ));
+
+    send(
+        &handle,
+        settings.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "choice/units".to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Option("metric".to_owned())),
+        }),
+    );
+    let units = device(
+        &handle,
+        wire::device_request::Kind::Get(wire::DeviceGet {
+            key: "settings.units".to_owned(),
+        }),
+    )
+    .unwrap();
+    assert_eq!(units.value, r#"{"v":1,"value":"metric"}"#);
 
     let back = send(&handle, settings.instance, tap("back")).remove(0);
     assert_eq!(back.instance, home.instance);
@@ -139,7 +172,7 @@ fn a_shell_opens_settings_by_key_and_a_pick_lands_in_the_device_store() {
 }
 
 #[test]
-fn the_device_store_refuses_an_unlisted_key_and_a_value_without_its_version() {
+fn the_device_store_refuses_unlisted_keys_and_checks_shell_owned_json_versions() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let put = |key: &str, value: &str| {
@@ -152,8 +185,64 @@ fn the_device_store_refuses_an_unlisted_key_and_a_value_without_its_version() {
         )
     };
     assert!(put("mystery", "x").is_err());
-    assert!(put("settings.units", r#"{"value":"metric"}"#).is_err());
-    assert!(put("settings.units", r#"{"v":1,"value":"metric"}"#).is_ok());
+    assert!(put("centraid.notify", r#"{"value":"metric"}"#).is_err());
+    assert!(put("centraid.notify", r#"{"v":1,"value":"metric"}"#).is_ok());
+    assert!(put("settings.units", r#"{"v":1,"value":"metric"}"#).is_err());
+}
+
+#[test]
+fn the_device_store_enforces_registered_owner_and_place_for_shell_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let put = |key: &str, value: &str| {
+        device(
+            &handle,
+            wire::device_request::Kind::Put(wire::DevicePut {
+                key: key.to_owned(),
+                value: value.to_owned(),
+            }),
+        )
+    };
+    let get = |key: &str| {
+        device(
+            &handle,
+            wire::device_request::Kind::Get(wire::DeviceGet {
+                key: key.to_owned(),
+            }),
+        )
+    };
+    let delete = |key: &str| {
+        device(
+            &handle,
+            wire::device_request::Kind::Delete(wire::DeviceDelete {
+                key: key.to_owned(),
+            }),
+        )
+    };
+
+    for key in ["recovery-seed", "vault-seeds", "gateway-token.demo"] {
+        assert!(get(key).is_err(), "Shell cannot read Keychain key {key}");
+        assert!(
+            put(key, "secret").is_err(),
+            "Shell cannot write Keychain key {key}"
+        );
+        assert!(
+            delete(key).is_err(),
+            "Shell cannot delete Keychain key {key}"
+        );
+    }
+    assert!(put("follow.contacts", r#"{"v":1}"#).is_err());
+    assert!(delete("follow.contacts").is_err());
+    assert!(
+        get("widget.today").is_ok(),
+        "Shell may read Core-owned snapshots"
+    );
+    assert!(put("widget.today", r#"{"v":1}"#).is_err());
+    assert!(delete("widget.today").is_err());
+
+    put("grant.sample", "bookmark bytes").expect("registered Shell Files key can be stored");
+    assert_eq!(get("grant.sample").unwrap().value, "bookmark bytes");
+    delete("grant.sample").expect("registered Shell Files key can be removed");
 }
 
 #[test]
@@ -216,14 +305,15 @@ fn the_core_pushes_the_notification_set_when_a_commit_reaches_the_alert_index() 
 
     let mut pushed = None;
     for _ in 0..20 {
-        match handle.next_event(Duration::from_millis(200)) {
+        match handle.next_event(Duration::ZERO) {
             Ok(Some(wire::Event {
                 kind: Some(wire::event::Kind::Notify(set)),
             })) => {
                 pushed = Some(set);
             }
             Ok(Some(_)) => {}
-            _ => break,
+            Ok(None) => break,
+            Err(error) => panic!("the event queue stays open: {error}"),
         }
     }
     let set = pushed.expect("a commit that reaches the alert index pushes the set");

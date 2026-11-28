@@ -1,0 +1,31 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+    Finished `test` profile [unoptimized] target(s) in 20.75s
+     Running tests/locker_plaintext_gate.rs (target/debug/deps/locker_plaintext_gate-a8ee15953eda04c1)
+
+running 2 tests
+test the_command_plane_cannot_be_talked_into_storing_a_plaintext_secret ... ok
+test nothing_the_vault_serves_indexes_notifies_or_backs_up_carries_locker_plaintext ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.34s
+
+     Running tests/locker_wall.rs (target/debug/deps/locker_wall-3d40f369eff30b49)
+
+running 2 tests
+test an_items_contents_leave_only_through_lockers_own_export_which_needs_a_passcode ... ok
+test an_item_is_linked_mentioned_tagged_attached_and_listed_on_a_persons_page_like_any_item ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/vault_export.rs (target/debug/deps/vault_export-a0972dfaa0e7bf5b)
+
+running 7 tests
+test an_empty_vault_still_makes_an_archive_and_a_second_export_replaces_the_first ... ok
+test a_notes_image_whose_bytes_are_gone_is_named_not_dropped ... ok
+test a_notes_image_is_in_the_archive_beside_it_byte_for_byte ... ok
+test every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_are_exact ... ok
+test nothing_of_lockers_is_anywhere_in_the_archive ... ok
+test two_notes_with_one_title_keep_their_images_apart ... ok
+test the_export_reads_no_locker_table ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s

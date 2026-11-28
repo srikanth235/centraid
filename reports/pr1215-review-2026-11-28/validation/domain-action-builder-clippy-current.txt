@@ -1,0 +1,3 @@
+    Checking centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Checking centraid-domain v1.0.0-alpha.0 (/workspace/centraid/crates/domain)
+    Finished `dev` profile [unoptimized] target(s) in 15.85s

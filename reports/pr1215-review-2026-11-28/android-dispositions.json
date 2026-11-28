@@ -1,0 +1,938 @@
+{
+  "source_review_sha256": "956be09094a05fdae451bce529d4b6e56e3974ebaeea726e112154068717f1f2",
+  "based_on_commit": "bf85015926bce8ef9c21c94bf004abdcf3c856aa",
+  "generated_at": "2026-11-28",
+  "validation_summary": {
+    "command": "source /tmp/centraid-env.sh && source /tmp/centraid-gradle-proxy.sh && flock /tmp/centraid-gradle.lock /workspace/.tools/gradle-9.7.1/bin/gradle -p mobile -Pcentraid.android=true :androidApp:testDebugUnitTest -Droborazzi.test.verify=true --no-daemon",
+    "result": "PASS: 76 suites, 285 tests, 0 failures, 0 errors, 3 opt-in Rust review capture tests skipped because CENTRAID_REVIEW_CAPTURE was unset. Current log and JUnit XML are in validation/android-full-current.txt and validation/android-full-junit-current/."
+  },
+  "findings": [
+    {
+      "id": "Appendix-13-android-a#1",
+      "heading": "MEDIUM: \"Send\" of a camera-roll-only photo always fails, because the scratch copy is deleted before it is used",
+      "status": "implemented_unverified",
+      "evidence": [
+        "PhotoShelf resolves Core ContentUrl references in bounded batches and copies OS_LIBRARY MediaStore URIs into UUID-scoped scratch; finally cleanup is present. The current 285-test suite has no dedicated camera-roll-only Send regression."
+      ],
+      "validation": {
+        "command": "Source inspection of PhotoShelfCopies.locateOriginals/performExportOriginals plus current Android full test suite",
+        "result": "Implementation present; source path not specifically regression-tested. Real MediaStore/chooser execution remains a device check."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#2",
+      "heading": "MEDIUM: Calendar follow reads `DTEND` as 0 for every recurring event, so Rust receives `ends` = 1970",
+      "status": "verified_fixed",
+      "evidence": [
+        "Calendar reader uses DTEND with DURATION fallback, rejecting invalid/pre-start ends."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests FollowReadersTest.recurringProviderRowUsesDurationWhenDtendIsNull",
+        "result": "PASS; full 275-test verify also passes."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#3",
+      "heading": "MEDIUM: Reopening the search bar drops the first N keystrokes, because the shell restarts `seq` at 0 and Rust never resets the \"search\" field's `seq`",
+      "status": "verified_fixed",
+      "evidence": [
+        "Selector generation is Rust-owned per open; Android local text sequence is selector-scoped and acceptedSeq protects pending input."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomTextStateTest --tests RoomClientRevisionTest",
+        "result": "PASS in full unit/golden run; Rust selector tests are covered by Screens suite."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#4",
+      "heading": "MEDIUM: A failed core call on tap, change, scroll or canvas is dropped silently, and the new `CORE_REQUEST_FAILED` word is never shown on Android",
+      "status": "verified_fixed",
+      "evidence": [
+        "Core request failures are surfaced through generated CORE_REQUEST_FAILED notice copy."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomClientFollowNoticeTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#5",
+      "heading": "MEDIUM: Note title and body are sent to Rust only when the IME composition ends, so a quick Close can lose the last word",
+      "status": "verified_fixed",
+      "evidence": [
+        "RoomTextState sends each incoming TextFieldValue, including active composition; note editor tests cover quick-final-character handoff."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomTextStateTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#6",
+      "heading": "MEDIUM: Wrong spoken labels on Copy, Restore and Reveal controls",
+      "status": "verified_fixed",
+      "evidence": [
+        "Block action labels use Rust-owned copy/reveal/restore labels; accessibility semantics test covers actions."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomBlockAccessibilityTest",
+        "result": "PASS in full run; facts golden verifies Reveal Password wording."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#7",
+      "heading": "MEDIUM-LOW: Native English text still hard-coded in Kotlin (the PR says native text/labels were repaired)",
+      "status": "verified_fixed",
+      "evidence": [
+        "The Android source literal audit now finds no capitalized Text/contentDescription literals. The remaining strings in Room renderers are icon identifiers, logs, provider data, or comments; visible labels come from Rust Room fields or generated KitWords. Adapter fallbacks/source names and scratch photo/video stems use generated catalogue entries. See validation/android-copy-and-dead-code-audit.txt."
+      ],
+      "validation": {
+        "command": "See validation/android-copy-and-dead-code-audit.txt for exact source scans and outcomes.",
+        "result": "PASS: no matches for obsolete Agenda source references, dead effect branches, or audited member-visible literal copy outside generated catalogue usage."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#8",
+      "heading": "MEDIUM-LOW: Reminders widget \"+\" and the launcher shortcut no longer open quick-add (PR says quick-add is restored)",
+      "status": "verified_fixed",
+      "evidence": [
+        "The Reminders widget consumes only Core\u2019s owner-bound quick_add_url; the launcher dynamic shortcut is published from the same active snapshot and removed when that URL is missing or unbound. Owner-bound stale shortcut/widget taps are refused after a vault switch."
+      ],
+      "validation": {
+        "command": "flock /tmp/centraid-gradle.lock gradle -p mobile -Pcentraid.android=true :androidApp:testDebugUnitTest --tests dev.centraid.android.glance.GlanceSnapshotTest --tests dev.centraid.android.notify.NotifyTapOwnerTest --no-daemon",
+        "result": "PASS: 9 tests across 2 suites; Core-provided URL/label, missing or unbound snapshot removal, and stale-owner tap refusal. Physical launcher interaction was not run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#9",
+      "heading": "MEDIUM-LOW: One oversized or unreadable camera-roll item stops the camera-roll follow for good",
+      "status": "verified_fixed",
+      "evidence": [
+        "CameraRoll reader stages bounded pages, defers unreadable/oversize IDs without cursor loss, and refuses provider failures rather than returning empty complete."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests CameraRollFollowReaderTest",
+        "result": "PASS in full run; no Android device provider tested."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#10",
+      "heading": "MEDIUM-LOW: Follow grants are wrong when no activity is up (contacts and calendar report REFUSED, camera roll UNAVAILABLE, even when permission is held)",
+      "status": "verified_fixed",
+      "evidence": [
+        "Permission status derives from system grant even without Activity; refusal/error paths remain distinct."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests StorePermissionStatusTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#11",
+      "heading": "LOW-MEDIUM: Content in a room is not keyed per room instance or vault",
+      "status": "verified_fixed",
+      "evidence": [
+        "Room snapshots and local state are keyed by instance/vault; stale revisions are rejected without suppressing independent cleanup."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomClientRevisionTest --tests RoomRestoreAnchorTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#12",
+      "heading": "LOW-MEDIUM: Share-in accepts any `EXTRA_STREAM` URI, including `file://` into the app's own private storage, and loses the launch when one of several items fails",
+      "status": "verified_fixed",
+      "evidence": [
+        "Share-in accepts content URIs only, bounds item/count/aggregate bytes, cleans failed partials, and reports failed count with generated catalogue copy."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests ShareInboxWriterTest",
+        "result": "PASS in full run; actual ACTION_SEND Android system chooser not device-tested."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#13",
+      "heading": "LOW-MEDIUM: Keychain effect swallows read and write failures",
+      "status": "verified_fixed",
+      "evidence": [
+        "Keychain operations surface native read/write failures."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests KeychainEffectTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#14",
+      "heading": "LOW: Photo grid re-resolves and blanks every thumbnail on each page load, composes all tiles eagerly, and stats files on the main thread",
+      "status": "verified_fixed",
+      "evidence": [
+        "PhotoGrid composes visible rows lazily, retains resolutions, resolves off main thread, and prunes saved scroll state only when room stack transitions close the instance."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests PhotoGridLazyTest --tests RoomClientPhotoContentTest",
+        "result": "PASS in full run; Robolectric/component coverage, not a device trace."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#15",
+      "heading": "LOW: `.part` model downloads are orphaned and there is no free-space check",
+      "status": "verified_fixed",
+      "evidence": [
+        "Model transfers stream to unique partial files, validate size/hash, clean on refusal/error/cancel, and guard free space."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests ModelFileTransferTest",
+        "result": "PASS in full run; no real network download."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#16",
+      "heading": "LOW: `FollowReaders` reads every followed file in full on every pass, and never reads Nickname",
+      "status": "verified_fixed",
+      "evidence": [
+        "Follow readers bound per-item and page bytes, support Nickname and explicit null clears, and return incomplete/error truthfully."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests FollowReadersTest --tests FileFollowPagingTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#17",
+      "heading": "LOW: Android tests that cannot fail",
+      "status": "verified_fixed",
+      "evidence": [
+        "Android test suite has real assertions and the full unit + cropped golden verification completed with 0 failures."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest -Droborazzi.test.verify=true",
+        "result": "PASS: 75 suites, 275 tests, 0 failures/errors, 3 documented opt-in capture skips."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#18",
+      "heading": "LOW: Dead code and stale docs",
+      "status": "verified_fixed",
+      "evidence": [
+        "Android source scan found no retired Agenda app references or roll_page/library_stage ShellEffect performer arms. The old effect message types/services still used by the camera-roll Follow reader remain; no dead adapter was removed. See validation/android-copy-and-dead-code-audit.txt."
+      ],
+      "validation": {
+        "command": "See validation/android-copy-and-dead-code-audit.txt for exact source scans and outcomes.",
+        "result": "PASS: no matches for obsolete Agenda source references, dead effect branches, or audited member-visible literal copy outside generated catalogue usage."
+      }
+    },
+    {
+      "id": "Appendix-13-android-a#19",
+      "heading": "LOW (cross-bucket, Rust side): choosing a note mention/link suggestion appends `[[title]]` at the end of the note",
+      "status": "cross_owner",
+      "evidence": [
+        "Rust note mention/link suggestion is implemented and tested in Screens; no Android-specific behavior owns this row."
+      ],
+      "validation": {
+        "command": "Screens lane receipts",
+        "result": "Android full suite passes; native source is not the authority."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#1",
+      "heading": "HIGH. Calendar month and week views are wrong against what Rust sends",
+      "status": "verified_fixed",
+      "evidence": [
+        "Calendar grids pad display-only weekday blanks from ISO dates and Monday-first weekdays; Year month cards use one accessible month target. Reader excludes only the exact Google Contacts birthday source and preserves other calendars."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests CalendarGridLayoutTest --tests CalendarYearMonthTargetTest --tests FollowReadersTest --tests CanvasesGoldensTest.canvasGoldensLightAndDark -Droborazzi.test.verify=true",
+        "result": "PASS; corrected month golden records all 30 November days in six rows."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#2",
+      "heading": "HIGH. The home-screen widgets no longer refresh, and the Health widget can never parse its data",
+      "status": "verified_fixed",
+      "evidence": [
+        "Widgets read current-vault widget.today/widget.health snapshots, validate owner, refresh on launch/change, honor stale deadline and use Core-owned owner-bound links."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests GlanceSnapshotTest --tests HealthSnapshotTest",
+        "result": "PASS in full run; no launcher/device update verified."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#3",
+      "heading": "HIGH. Health Connect permissions can no longer be requested on Android 14 and later",
+      "status": "implemented_unverified",
+      "evidence": [
+        "Health Connect rationale Activity/alias and generated Rust copy are restored, returning to health/more. Robolectric verifies manifest/route; system permission flow not exercised."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests HealthConnectRationaleManifestTest",
+        "result": "PASS in full run; actual Android 14+ Health Connect handoff remains unverified."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#4",
+      "heading": "MEDIUM. A word typed last is lost on Save: committed edits are sent only when there is no IME composition",
+      "status": "verified_fixed",
+      "evidence": [
+        "TextField value emission preserves committed updates while composition is active."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomTextStateTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#5",
+      "heading": "MEDIUM. Pending picker, scan, delete and owner-prompt answers are lost across an Activity recreation, and the effect is then dead forever",
+      "status": "verified_fixed",
+      "evidence": [
+        "Pending UI asks are held by AppSession, attempt IDs suppress duplicate completions, and recreation behavior is covered by session tests."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests PendingUiAskTest --tests EffectRequestQueuesTest",
+        "result": "PASS in full run; no real Activity process kill/picker UI run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#6",
+      "heading": "MEDIUM. Notification button receiver has no time bound, and a press is replayed against whichever vault is in front",
+      "status": "verified_fixed",
+      "evidence": [
+        "Notification press receiver is bounded, outbox is vault-bound through persisted owner IDs and URI owner query, foreign/unbound taps are refused/settled."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests NotifyOutboxTest --tests NotifyTapOwnerTest --tests NotifyDeliveryTest",
+        "result": "PASS in full run; no OS notification tap on device."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#7",
+      "heading": "MEDIUM. `foreground()` ignores a failed core call and leaves `backgrounded` stuck. `background()` ignores its result",
+      "status": "verified_fixed",
+      "evidence": [
+        "Background synchronously masks secure caches/raises epoch before Core call; lifecycle failures surface and retry state resets."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomClientBackgroundTest --tests RoomLifecycleRotationTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#8",
+      "heading": "MEDIUM. `gradle verifyRoborazziDebug` and `recordRoborazziDebug` do not verify or record",
+      "status": "verified_fixed",
+      "evidence": [
+        "record/verify wrapper tasks invoke the real Android test task and pass through Roborazzi mode."
+      ],
+      "validation": {
+        "command": ":androidApp:testDebugUnitTest -Droborazzi.test.verify=true; filtered record runs",
+        "result": "PASS full verify and filtered approved record; wrapper behavior is source-configured."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#9",
+      "heading": "MEDIUM. Docs now say there are no Roborazzi tasks or tests",
+      "status": "verified_fixed",
+      "evidence": [
+        "Android docs now describe current cropped Roborazzi record/verify tasks."
+      ],
+      "validation": {
+        "command": "mobile README source review",
+        "result": "Documentation updated; no doc lint failure in current gate."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#10",
+      "heading": "MEDIUM. Locker secret entry and money fields keep local sequence and text state that Rust never sees again",
+      "status": "verified_fixed",
+      "evidence": [
+        "Secret write-only field uses masked secure IME without autocorrect; money/search local sequence state is reconciled using acceptedSeq."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomSecretFieldTest --tests RoomTextStateTest --tests RoomClientRevisionTest",
+        "result": "PASS in full run; secret value never hydrated from Core."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#11",
+      "heading": "MEDIUM. Compose state is not keyed to the room or vault",
+      "status": "verified_fixed",
+      "evidence": [
+        "Room and vault keys scope composition/local input state; list/photo scroll state is pruned on actual stack transitions."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomClientRevisionTest --tests RoomRestoreAnchorTest --tests PhotoGridLazyTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#12",
+      "heading": "MEDIUM. Staged picker items are not cleaned up on a partial failure, and refusal reasons are collapsed",
+      "status": "verified_fixed",
+      "evidence": [
+        "Native staged effects clean up partial items and preserve status/failure reasons; picker limits/refusal handling have unit coverage."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests PickLimitsTest --tests RoomShellEffectPerformerTest --tests StageReadTest",
+        "result": "PASS in full run; no system picker refusal run on device."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#13",
+      "heading": "MEDIUM-LOW. Screenshot shield hold leaks when the session changes",
+      "status": "verified_fixed",
+      "evidence": [
+        "Screenshot shield uses exact-window counted lease and releases when host/session changes."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests ScreenshotShieldLeaseTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#14",
+      "heading": "MEDIUM-LOW. Accessibility and label defects in the new native blocks",
+      "status": "verified_fixed",
+      "evidence": [
+        "Block labels, descriptions, Secret semantics and calendar day summary use Rust-owned accessible copy."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomBlockAccessibilityTest --tests CalendarGridLayoutTest",
+        "result": "PASS in full run; visible facts golden verified."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#15",
+      "heading": "MEDIUM-LOW. Hardcoded native words that the PR says are Rust's",
+      "status": "verified_fixed",
+      "evidence": [
+        "The same Android literal-copy audit covers the B-bucket renderer/adapter copy paths; visible labels remain Rust-owned, and native-only adapter fallback/source labels now use generated KitWords. See validation/android-copy-and-dead-code-audit.txt."
+      ],
+      "validation": {
+        "command": "See validation/android-copy-and-dead-code-audit.txt.",
+        "result": "PASS: source inventory found no audited member-visible English literal outside the generated Rust catalogue."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#16",
+      "heading": "LOW-MEDIUM. Exported `centraid://open/*` deep link has no source check, and a failed open is dropped silently",
+      "status": "verified_fixed",
+      "evidence": [
+        "Deep links are forwarded raw to Core; notification/widget links preserve owner, and open failures surface as notices."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomClientFollowNoticeTest --tests NotifyTapOwnerTest --tests RoomClientPhotoContentTest",
+        "result": "PASS in full run; no exported URI device dispatch run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#17",
+      "heading": "LOW. Scan capture can run out of memory, and a dead resource is left behind",
+      "status": "verified_fixed",
+      "evidence": [
+        "Scan capture uses bounded bitmap decode/rotation, stages through StageDoor, and recycles/cleans intermediates on cancel/failure."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests ScanDocumentCaptureTest",
+        "result": "PASS in full run; camera hardware not available."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#18",
+      "heading": "LOW. Library roll and derivative work ignores failure",
+      "status": "verified_fixed",
+      "evidence": [
+        "LibraryRoll propagates derivative Stage failure, bounds encoded thumbnails and recycles decoded/scaled bitmaps."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests LibraryRollTest --tests ExifOffsetTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "Appendix-13-android-b#19",
+      "heading": "LOW. Build configuration notes",
+      "status": "verified_fixed",
+      "evidence": [
+        "App minSdk/API24 is aligned with Android core library desugaring; ABI and dependencies are pinned."
+      ],
+      "validation": {
+        "command": "full Android compile/unit verification; Gradle build source",
+        "result": "Compile/unit PASS; no release APK/device install in this remediation batch."
+      }
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F7",
+      "heading": "MEDIUM. \"Free up space\" and \"Keep originals on device\" were removed; Android deletion path is dead code and docs still describe it",
+      "status": "implemented_unverified",
+      "evidence": [
+        "The Photos free-up-space flow is restored from Core Releasable refs. Android streams the current original through Core StageSource.HASH_ONLY (BLAKE3 + measured size, no LocalBytes/blob writes), requires exact stored hash/size before showing the Android system delete confirmation, and returns only refs verified absent after OS confirmation. RoomOpen.photo_delete_supported is true only on API 30+."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests dev.centraid.android.session.LibraryRollTest; testDebugUnitTest --tests dev.centraid.android.session.StageReadTest",
+        "result": "PASS: 6/6 LibraryRollTest + 5/5 StageReadTest, including wrong hash/size suppresses confirmation, cancel produces no absence receipt, and partial absence returns only exact refs. Device confirmation/MediaStore deletion not device-tested."
+      }
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F10",
+      "heading": "HIGH. Android Health Connect rationale activity and alias deleted while permissions are still declared and requested",
+      "status": "implemented_unverified",
+      "evidence": [
+        "Health Connect rationale alias/activity is restored with generated copy and health/more continuation."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests HealthConnectRationaleManifestTest",
+        "result": "Robolectric PASS; system Health Connect permission activity not run."
+      }
+    },
+    {
+      "id": "Appendix-22-removal-hunks#1",
+      "heading": "MEDIUM. The Health read-only guarantees lost their checks while HealthKit and Health Connect are still in the app",
+      "status": "cross_owner",
+      "evidence": [
+        "Android declares Health Connect read permissions only and has rationale activity; privacy-rule removal/restore is owned by rules lane."
+      ],
+      "validation": {
+        "command": "Android manifest + HealthConnectRationaleManifestTest",
+        "result": "Native manifest test passes; policy audit needs rules owner receipt."
+      }
+    },
+    {
+      "id": "Appendix-22-removal-hunks#5",
+      "heading": "LOW. Widget descriptions were dropped and the provider comment still promises them",
+      "status": "verified_fixed",
+      "evidence": [
+        "Widget descriptions are generated Rust-owned Android XML resources and widget metadata references them."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests GlanceSnapshotTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "C16",
+      "heading": "Rotating an Android phone relocks Locker and loses drafts. MEDIUM, VERIFIED",
+      "status": "verified_fixed",
+      "evidence": [
+        "Configuration-change rotation does not send background lifecycle; true stop does and secure epoch handling is tested."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests RoomLifecycleRotationTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "C17",
+      "heading": "Device-store temp files collide. LOW-MEDIUM, VERIFIED",
+      "status": "cross_owner",
+      "evidence": [
+        "Android has no ownership; Core unique create_new temp write fix and concurrency regression were reported green."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-core --lib",
+        "result": "Core owner reports 181 passed, including concurrent same-key writes; Android full suite passes."
+      }
+    },
+    {
+      "id": "C18",
+      "heading": "Notification presses and acknowledgements can land on the wrong vault. MEDIUM, REPORTED",
+      "status": "verified_fixed",
+      "evidence": [
+        "Notification outbox and taps persist owner across restart; unbound/foreign owners are refused, active owner partition alone rearms."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests NotifyOutboxTest --tests NotifyStoreOwnerTest --tests NotifyTapOwnerTest",
+        "result": "PASS in full run; real OS notification reboot/tap not device tested."
+      }
+    },
+    {
+      "id": "S4",
+      "heading": "Android: plaintext share copies are never deleted. MEDIUM, VERIFIED",
+      "status": "verified_fixed",
+      "evidence": [
+        "Private share copies/scratch are app-private, bounded, and lifecycle cleanup runs on return/background/startup."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests ShareCopyCacheTest --tests ShareInboxWriterTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "S5",
+      "heading": "Other platform privacy items. REPORTED",
+      "status": "verified_fixed",
+      "evidence": [
+        "Android clipboard sensitivity and secure cache background mask are covered."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests ClipboardSensitivityTest --tests RoomClientBackgroundTest",
+        "result": "PASS in full run."
+      }
+    },
+    {
+      "id": "T2",
+      "heading": "Android tests:",
+      "status": "implemented_unverified",
+      "evidence": [
+        "Deleted Android test inventory is mapped to current live component, provider-adapter, and Core-exported-room coverage. Photo deletion is an active Room flow backed by expected hash/size verification and OS confirmation; it is not a retired adapter."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest -Droborazzi.test.verify=true (last full hosted/local receipt retained separately); focused current Android verification is pending source freeze.",
+        "result": "Current full cropped-golden verification passed 285 tests; three opt-in review captures were skipped. Photo-delete adapter tests cover hash mismatch, cancellation, and exact partial absence. Device OS confirmation remains unrun."
+      },
+      "deleted_test_mapping": [
+        {
+          "file": "a11y/ScenesApps.kt",
+          "disposition": "replaced",
+          "replacement": "a11y/Scenes.kt, TraversalTest.kt, RustRoomReviewCaptureTest; real protobuf Rooms are used."
+        },
+        {
+          "file": "backup/LibraryDeletionTest.kt",
+          "disposition": "replaced",
+          "replacement": "session/LibraryRollTest verifies mismatch refusal before OS prompt or absence receipt, cancellation, and exact partial confirmed refs; current ShellPhotoDelete is a live OS-confirmed Room effect. Device confirmation remains unrun."
+        },
+        {
+          "file": "kit/EarlierVersionsTest.kt",
+          "disposition": "replaced",
+          "replacement": "room/EarlierVersionsBlockTest exercises the Room block."
+        },
+        {
+          "file": "kit/ExerciseNamesTest.kt",
+          "disposition": "partially_replaced",
+          "replacement": "session/HealthFollowReaderTest covers projected Health rows; no standalone old name-map helper remains."
+        },
+        {
+          "file": "kit/HomeScrollTest.kt",
+          "disposition": "replaced",
+          "replacement": "room/RoomRestoreAnchorTest covers Room place restoration."
+        },
+        {
+          "file": "kit/PhoneSaysLineTest.kt",
+          "disposition": "replaced",
+          "replacement": "RoomBlockGoldensTest captures the Rust-owned says_phone block."
+        },
+        {
+          "file": "kit/SearchContainerPressTest.kt",
+          "disposition": "retired",
+          "replacement": "Legacy SearchContainer renderer was removed; search is part of current Room chrome."
+        },
+        {
+          "file": "kit/SleepNightsTest.kt",
+          "disposition": "replaced",
+          "replacement": "session/HealthFollowReaderTest covers bounded Health projections; date aggregation is Core-owned."
+        },
+        {
+          "file": "screens/agenda/CalendarDurationTest.kt",
+          "disposition": "replaced",
+          "replacement": "session/FollowReadersTest.recurringProviderRowUsesDurationWhenDtendIsNull."
+        },
+        {
+          "file": "screens/agenda/CalendarLinkTest.kt",
+          "disposition": "partially_replaced",
+          "replacement": "FollowReadersTest verifies event description/url fields; no legacy description-splitting UI remains."
+        },
+        {
+          "file": "screens/agenda/PhoneBirthdaysTest.kt",
+          "disposition": "restored_in_adapter_test",
+          "replacement": "session/FollowReadersTest.onlyTheExactGoogleContactsBirthdaysCalendarIsExcluded tests exact accountType+syncId identity and other calendars."
+        },
+        {
+          "file": "screens/agenda/TodoQuickAddAccessibilityTest.kt",
+          "disposition": "replaced",
+          "replacement": "GlanceSnapshotTest and RoomBlockAccessibilityTest cover owner-bound widget quick-add and accessible Room actions."
+        },
+        {
+          "file": "screens/chat/ChatMarkdownTest.kt",
+          "disposition": "retired",
+          "replacement": "Current native Chat route is explicitly unavailable; no Markdown renderer is present."
+        },
+        {
+          "file": "screens/money/MoneyGeometryTest.kt",
+          "disposition": "replaced",
+          "replacement": "ChartCanvasGoldensTest and MoneyRenderTest cover current chart/form geometry."
+        },
+        {
+          "file": "screens/photos/PhotosEditGeometryTest.kt",
+          "disposition": "replaced",
+          "replacement": "ScanDocumentCaptureTest and LibraryRollTest cover current bounded image capture/derivatives; legacy edit renderer retired."
+        },
+        {
+          "file": "session/ExifOffsetTest.kt",
+          "disposition": "restored",
+          "replacement": "session/ExifOffsetTest.kt now verifies GPS time offset parsing."
+        }
+      ]
+    },
+    {
+      "id": "T3",
+      "heading": "Android reading order:",
+      "status": "implemented_unverified",
+      "evidence": [
+        "A real-Core Rust-exported locked Locker wall protobuf is decoded by RustRoomReviewCaptureTest and traversal semantics are asserted in component tests."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests TraversalTest --tests RustRoomReviewCaptureTest",
+        "result": "Current full verification skipped the three opt-in Rust room captures; locked-wall traversal component test passes. Device screen-reader traversal remains unrun."
+      }
+    },
+    {
+      "id": "T8",
+      "heading": "Maestro flows:",
+      "status": "implemented_unverified",
+      "evidence": [
+        "First-launch Maestro assertions restore Rust-owned backup/key labels; unavailable chat flows were audited against current state."
+      ],
+      "validation": {
+        "command": "static mobile/maestro/flows review",
+        "result": "Updated flows are source-audited; no Maestro/device run was available."
+      }
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#3",
+      "heading": "HIGH: Settings Show recovery key is a dead end",
+      "status": "verified_fixed",
+      "evidence": [
+        "ShellEffect.open_screen carries the Rust-owned Route; the Android ShellEffects performer delegates it to the existing activity host, which forwards that exact value through RustRoot.push and Screens.navigate. Native code constructs no route literal."
+      ],
+      "validation": {
+        "command": "testDebugUnitTest --tests dev.centraid.android.kit.ScreenEffectsRoutingTest --tests dev.centraid.android.session.RoomShellEffectPerformerTest; full testDebugUnitTest -Droborazzi.test.verify=true",
+        "result": "PASS; exact route forwarding and all 15 ShellEffect response variants are covered; full Android verify passes 282 tests. Device UI navigation was not run."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#1",
+      "heading": "HIGH: Health load more never fires (workouts, vitals, trash)",
+      "status": "verified_fixed",
+      "evidence": [
+        "Workout, vitals, and Health Trash continuations now consume the rendered `next:<section>` event."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat health_workout_next_uses_the_rendered_section_continuation -- --exact; cargo test -p centraid-screens --test room_health_locker_chat health_vitals_and_trash_next_reach_the_sixtieth_row -- --exact",
+        "result": "PASS, both reached the 60th row."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#2",
+      "heading": "HIGH: Timed task due cannot be edited",
+      "status": "verified_fixed",
+      "evidence": [
+        "TaskForm keeps an unchanged zoned due out of the patch and preserves its instant and zone."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_calendar_reminders_home editing_task_notes_preserves_zoned_due_and_clears_empty_optional_fields -- --exact",
+        "result": "Prior PASS; exact due instant/zone retained."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#3",
+      "heading": "MEDIUM: Zoned due comparisons ignore the zone",
+      "status": "verified_fixed",
+      "evidence": [
+        "Reminders derive due day and display from the task zone, not the UTC prefix."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_calendar_reminders_home reminders_use_zoned_due_day_and_display_local_time -- --exact",
+        "result": "Prior PASS; Los Angeles local day/time verified."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#4",
+      "heading": "MEDIUM: Reminders lenses, list detail and trash stop at one page",
+      "status": "verified_fixed",
+      "evidence": [
+        "Root lenses, task-list detail and Trash now page their reads; Trash count uses an aggregate."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat reminders_lists_task_rows_and_trash_continue_past_the_first_page -- --exact",
+        "result": "PASS; 61 lists, 60 tasks, and 60 trashed rows traversed."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#5",
+      "heading": "MEDIUM: Task edit cannot clear URL or notes",
+      "status": "verified_fixed",
+      "evidence": [
+        "Empty URL and notes send explicit nulls on edit."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_calendar_reminders_home editing_task_notes_preserves_zoned_due_and_clears_empty_optional_fields -- --exact",
+        "result": "Prior PASS; both cleared fields absent after save."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#6",
+      "heading": "MEDIUM: Workout edit rounds or drops fields",
+      "status": "verified_fixed",
+      "evidence": [
+        "Workout edit sends only changed fields, preserving precise duration, distance and energy; emptied optional fields send null."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat workout_edit_preserves_unmodified_precision_and_clears_notes -- --exact",
+        "result": "Prior PASS; values retained and notes cleared."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#7",
+      "heading": "MEDIUM: Health day navigation cannot move forward",
+      "status": "verified_fixed",
+      "evidence": [
+        "Historical Health summary exposes next-day navigation and keeps the Typical range available."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat health_day_previous_and_next_return_to_today -- --exact",
+        "result": "Existing focused test previously passed."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#8",
+      "heading": "MEDIUM: Reading edit drifts stored value",
+      "status": "verified_fixed",
+      "evidence": [
+        "ReadingForm compares against the loaded display value and omits unchanged converted values."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat reading_edit_preserves_unmodified_imperial_conversion -- --exact",
+        "result": "Prior PASS; stored 72.5 kg retained after context edit."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#9",
+      "heading": "MEDIUM-LOW: Health chart band is not Typical range and compresses missing days",
+      "status": "verified_fixed",
+      "evidence": [
+        "Chart band uses prior completed-day Typical range, excludes today\u2019s partial figure, and plots x by elapsed civil day. The approved snapshot delta changes only x coordinates/ticks 0\u20136 to 7\u201313."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat health_summary_phone_says_workouts_vitals_and_kinds_merge -- --exact; cargo test -p centraid-screens --test room_health_locker_chat health_summary_chart_keeps_elapsed_day_gaps -- --exact",
+        "result": "PASS, both; snapshot verifies band/Today, gap regression asserts Nov 19\u219221 x delta 2."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#10",
+      "heading": "LOW: Read failures render as empty",
+      "status": "verified_fixed",
+      "evidence": [
+        "Primary registered read failures render a failed/retry state and remove stale mutation handlers. The focused Health/Reminders integration regression forces the local reader database unavailable and verifies the new-task list read and new-workout kinds read both render RoomFailed rather than empty state."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat",
+        "result": "PASS; 22 passed, 0 failed. Includes primary_reminder_and_health_picker_read_failures_render_retry_state, which verifies both surfaces fail visibly on unavailable primary reads."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#11",
+      "heading": "LOW: Inbox/list caps hide rows",
+      "status": "verified_fixed",
+      "evidence": [
+        "Inbox continuation is uncapped, root list reads are keyset-paged, and TaskForm's parent-list chooser now fetches one registered keyset page at a time with next and previous controls. It no longer uses the 500-row reload limit."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat task_form_parent_list_chooser_pages_past_five_hundred_lists -- --exact",
+        "result": "PASS; a real Vault with 501 lists pages to the final keyset row, selects it, saves a task, and reads that task from the selected list."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#12",
+      "heading": "LOW: Snooze target is captured at build time",
+      "status": "verified_fixed",
+      "evidence": [
+        "Snooze computes its one-hour target at tap dispatch."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat reminders_snooze_uses_tap_time_not_build_time -- --exact",
+        "result": "Prior PASS with advanced TestDoor clock."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#13",
+      "heading": "LOW: Unchecked slicing and non-finite parsing",
+      "status": "verified_fixed",
+      "evidence": [
+        "Date slices use checked `str::get`, and workout numeric fields reject NaN/Infinity with checked conversions."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat workout_form_refuses_non_finite_distance_without_logging -- --exact",
+        "result": "Prior PASS; checked slices and finite guard source-audited."
+      }
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#14",
+      "heading": "LOW: Hard-coded English and wrong Health Trash noun",
+      "status": "verified_fixed",
+      "evidence": [
+        "Reminders labels use catalogue strings; Health purge route carries item kind and uses reading/workout noun appropriately."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat health_reading_purge_uses_reading_noun -- --exact",
+        "result": "Prior PASS for reading-specific purge copy."
+      }
+    },
+    {
+      "id": "C6",
+      "heading": "MEDIUM: Reminders won\u2019t save titles containing common words",
+      "status": "verified_fixed",
+      "evidence": [
+        "Only an impossible explicit YYYY-MM-DD token blocks Save; ordinary date words are suggestions and no longer clear a member-picked due date. The integration test covers ordinary title words, preserving a previously selected due date, and refusing an impossible explicit date."
+      ],
+      "validation": {
+        "command": "cargo test -p centraid-screens --test room_health_locker_chat reminders_common_date_words_do_not_block_save_or_clear_explicit_due -- --exact",
+        "result": "PASS in the focused room_health_locker_chat batch: common words save, selected due date remains 2026-12-02, and 2026-02-31 is refused."
+      }
+    }
+  ],
+  "closeout": {
+    "latest_native_verification": {
+      "result": "PASS: 76 suites, 285 tests, 0 failures, 0 errors, 3 opt-in Rust review capture tests skipped.",
+      "log": "validation/android-full-current.txt",
+      "junit": "validation/android-full-junit-current/"
+    },
+    "confirmed_source_gaps": [],
+    "source_verification_gaps": [
+      {
+        "finding": "Appendix-13-android-a#1",
+        "gap": "The implementation resolves owner-bound content URLs and copies OS-library MediaStore sources into UUID-scoped scratch with finally cleanup, but there is no dedicated camera-roll-only Send regression in the 285-test suite.",
+        "status": "needs focused provider/copy regression; no product-code defect confirmed by current source audit"
+      }
+    ],
+    "device_checks_not_run": [
+      {
+        "findings": [
+          "Appendix-13-android-a#1"
+        ],
+        "check": "Send a camera-roll-only item through a real MediaStore ContentResolver and chooser, including post-return scratch cleanup."
+      },
+      {
+        "findings": [
+          "Appendix-13-android-b#3",
+          "Appendix-17-deleted-and-binary#F10"
+        ],
+        "check": "Exercise the Android 14+ Health Connect system rationale/permission handoff on device."
+      },
+      {
+        "findings": [
+          "Appendix-17-deleted-and-binary#F7"
+        ],
+        "check": "Exercise API 30+ OS delete confirmation and MediaStore deletion on device; unit tests cover hash/size mismatch, cancel, and exact partial absence receipts."
+      },
+      {
+        "findings": [
+          "T3"
+        ],
+        "check": "Run real-device screen-reader traversal on the locked Locker wall."
+      },
+      {
+        "findings": [
+          "T8"
+        ],
+        "check": "Run the updated Android Maestro flows on an emulator/device."
+      }
+    ],
+    "opt_in_tests_skipped_by_full_verification": [
+      "RustRoomReviewCaptureTest.capturesCoreCalendarYearInLightDarkAndLargeText",
+      "RustRoomReviewCaptureTest.capturesCoreBackedGlassOverScrollingRowsAndChecksFooterClearance",
+      "RustRoomReviewCaptureTest.capturesRustPeopleAndMoneyRoomsInLightAndDark"
+    ]
+  }
+}

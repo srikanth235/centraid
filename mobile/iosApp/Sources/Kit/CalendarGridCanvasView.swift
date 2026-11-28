@@ -19,7 +19,8 @@ struct CalendarDayLayout: Sendable, Identifiable {
 
 struct CalendarMonthGroup: Sendable, Identifiable {
     let id: String
-    let monthKey: String
+    let title: String
+    let leadingBlankCount: Int
     let days: [Centraid_Core_V1_RoomCalendarDay]
 }
 
@@ -28,8 +29,27 @@ enum CalendarGridMath {
     static let totalGridHeight: CGFloat = hourHeight * 24
     static let hourGutterWidth: CGFloat = 46
 
-    static let hourLabels: [String] = (0..<24).map { hour in
-        hour < 10 ? "0\(hour):00" : "\(hour):00"
+    static var hourLabels: [String] {
+        hourLabels(locale: .current, timeZone: .current)
+    }
+
+    static func hourLabels(locale: Locale, timeZone: TimeZone) -> [String] {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateFormat = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return (0..<24).map { hour in
+            var components = DateComponents()
+            components.year = 2001
+            components.month = 1
+            components.day = 1
+            components.hour = hour
+            guard let date = calendar.date(from: components) else { return "" }
+            return formatter.string(from: date)
+        }
     }
 
     static func snapMinute(_ rawMinute: CGFloat, step: UInt32 = 15) -> UInt32 {
@@ -144,8 +164,46 @@ enum CalendarGridMath {
             grouped[key]?.append(day)
         }
         return order.map { key in
-            CalendarMonthGroup(id: key, monthKey: key, days: grouped[key] ?? [])
+            let monthDays = grouped[key] ?? []
+            let tokens = monthDays.first?.label.split(separator: " ") ?? []
+            let title = monthDays.first?.monthLabel.isEmpty == false
+                ? monthDays[0].monthLabel
+                : (tokens.last.map(String.init) ?? "")
+            CalendarMonthGroup(
+                id: key,
+                title: title,
+                leadingBlankCount: leadingBlankCount(for: monthDays.first?.day ?? ""),
+                days: monthDays
+            )
         }
+    }
+
+    private static func leadingBlankCount(for day: String) -> Int {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return 0 }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        calendar.firstWeekday = 2
+        var components = DateComponents()
+        components.calendar = calendar
+        components.timeZone = calendar.timeZone
+        components.year = parts[0]
+        components.month = parts[1]
+        components.day = parts[2]
+        guard let date = calendar.date(from: components) else { return 0 }
+        let weekday = calendar.component(.weekday, from: date)
+        return (weekday - calendar.firstWeekday + 7) % 7
+    }
+
+    static func yearCellLabel(_ day: Centraid_Core_V1_RoomCalendarDay) -> String {
+        let tokens = day.label.split(separator: " ")
+        return tokens.count >= 2 ? String(tokens[1]) : String(day.day.suffix(2)).replacingOccurrences(of: "-", with: "")
+    }
+
+    static func monthAccessibilityLabel(_ group: CalendarMonthGroup) -> String { group.title }
+
+    static func monthTargetDay(_ group: CalendarMonthGroup) -> String? {
+        group.days.first?.day
     }
 }
 
@@ -213,7 +271,7 @@ struct CalendarGridCanvasView: View {
     private var navigationStrip: some View {
         HStack(spacing: 12) {
             if !grid.todaySelectorID.isEmpty {
-                KitOutlineButton(label: "Today") {
+                KitOutlineButton(label: KitWords.TODAY) {
                     onTap(grid.todaySelectorID)
                 }
                 .accessibilityIdentifier(grid.todaySelectorID)
@@ -221,8 +279,8 @@ struct CalendarGridCanvasView: View {
             Spacer(minLength: 0)
             if !grid.prevSelectorID.isEmpty || !grid.nextSelectorID.isEmpty {
                 KitStepper(
-                    previousLabel: "Previous",
-                    nextLabel: "Next",
+                    previousLabel: KitWords.PREVIOUS,
+                    nextLabel: KitWords.NEXT,
                     canPrevious: !grid.prevSelectorID.isEmpty,
                     canNext: !grid.nextSelectorID.isEmpty,
                     previousIdentifier: grid.prevSelectorID,
@@ -285,6 +343,9 @@ struct CalendarGridCanvasView: View {
         }
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.45) {
+            emitCreate(day: day, minute: 0, allDay: true)
+        }
+        .accessibilityAction(named: Text(KitWords.createCalendarEvent(day: day))) {
             emitCreate(day: day, minute: 0, allDay: true)
         }
         .overlay(alignment: .bottom) { KitHairline() }
@@ -378,6 +439,9 @@ struct CalendarGridCanvasView: View {
                         .onLongPressGesture(minimumDuration: 0.45) {
                             emitCreate(day: dayLayout.day.day, minute: 0, allDay: true)
                         }
+                        .accessibilityAction(named: Text(KitWords.createCalendarEvent(day: dayLayout.day.day))) {
+                            emitCreate(day: dayLayout.day.day, minute: 0, allDay: true)
+                        }
                     }
                 }
                 .overlay(alignment: .bottom) { KitHairline() }
@@ -432,6 +496,12 @@ struct CalendarGridCanvasView: View {
                             }
                             .contentShape(Rectangle())
                             .onLongPressGesture(minimumDuration: 0.45) {
+                                emitCreate(day: dayLayout.day.day, minute: UInt32(hour * 60), allDay: false)
+                            }
+                            .accessibilityAction(named: Text(KitWords.createCalendarEventAt(
+                                day: dayLayout.day.day,
+                                time: CalendarGridMath.hourLabels[hour]
+                            ))) {
                                 emitCreate(day: dayLayout.day.day, minute: UInt32(hour * 60), allDay: false)
                             }
                     }
@@ -599,6 +669,9 @@ struct CalendarGridCanvasView: View {
         .onLongPressGesture(minimumDuration: 0.45) {
             emitCreate(day: day.day, minute: 0, allDay: true)
         }
+        .accessibilityAction(named: Text(KitWords.createCalendarEvent(day: day.day))) {
+            emitCreate(day: day.day, minute: 0, allDay: true)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(day.selected ? [.isButton, .isSelected] : .isButton)
     }
@@ -720,23 +793,28 @@ struct CalendarGridCanvasView: View {
     // MARK: - Year view
 
     private var yearView: some View {
-        let monthColumnCount = dynamicTypeSize >= Theme.reflowSize ? 2 : 3
+        let monthColumnCount = dynamicTypeSize >= Theme.reflowSize ? 1 : 3
         let monthColumns = Array(repeating: GridItem(.flexible(), spacing: 12), count: monthColumnCount)
         let miniColumns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 7)
 
         return ScrollView {
             LazyVGrid(columns: monthColumns, alignment: .leading, spacing: 16) {
                 ForEach(monthGroups) { group in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(group.monthKey)
-                            .kitType(.group)
-                            .kitHeld()
-                            .foregroundStyle(Surface.ink)
-                        LazyVGrid(columns: miniColumns, spacing: 4) {
-                            ForEach(Array(group.days.enumerated()), id: \.offset) { _, day in
-                                Button { emitPickDay(day.day) } label: {
+                    Button {
+                        if let firstDay = CalendarGridMath.monthTargetDay(group) { emitPickDay(firstDay) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(group.title)
+                                .kitType(.group)
+                                .kitHeld()
+                                .foregroundStyle(Surface.ink)
+                            LazyVGrid(columns: miniColumns, spacing: 4) {
+                                ForEach(0..<group.leadingBlankCount, id: \.self) { _ in
+                                    Color.clear.frame(height: 21)
+                                }
+                                ForEach(Array(group.days.enumerated()), id: \.offset) { _, day in
                                     VStack(spacing: 1) {
-                                        Text(day.label)
+                                        Text(CalendarGridMath.yearCellLabel(day))
                                             .kitType(.badge)
                                             .kitHeld()
                                             .foregroundStyle(
@@ -746,9 +824,7 @@ struct CalendarGridCanvasView: View {
                                             )
                                             .frame(width: 18, height: 18)
                                             .background {
-                                                if day.today {
-                                                    Circle().fill(accent.fill)
-                                                }
+                                                if day.today { Circle().fill(accent.fill) }
                                             }
                                         Circle()
                                             .fill(day.items.isEmpty ? Color.clear : accent.fill)
@@ -756,12 +832,15 @@ struct CalendarGridCanvasView: View {
                                     }
                                     .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
+                        .padding(10)
+                        .contentShape(Rectangle())
                     }
-                    .padding(10)
+                    .buttonStyle(.plain)
                     .kitCard()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(CalendarGridMath.monthAccessibilityLabel(group))
                 }
             }
             .padding(.horizontal, CentraidGeometry.pageMargin)

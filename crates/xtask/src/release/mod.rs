@@ -68,7 +68,7 @@ pub enum ReleaseCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Sync root package.json version across workspace package.jsons.
+    /// Sync the Cargo workspace version to Android artifact metadata.
     SyncVersions {
         #[arg(long)]
         version: Option<String>,

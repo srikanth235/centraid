@@ -1,0 +1,792 @@
+{
+  "source_review": "/tmp/centraid-pr1215-review/full-review.md",
+  "source_review_sha256": "956be09094a05fdae451bce529d4b6e56e3974ebaeea726e112154068717f1f2",
+  "lane": "Vault, Domain, Search",
+  "scope_note": "Vault/Domain/Search source findings plus transferred Notes/Docs production findings. Appendices 08/09 test-only audits are reassigned to Docs in vault-tests-dispositions.json. Each fixed status cites current source and a recorded test; cross-lane caller completion is called out separately.",
+  "findings": [
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#3",
+      "heading": "MEDIUM: Note autosave ignores revisions; a restored or externally changed note is overwritten by stale editor text",
+      "status": "fixed_tested",
+      "evidence": "crates/screens/src/room/notes.rs uses entity::REVISION_HEAD and expected_rev; stale-save preserves newer values.",
+      "command": "cargo test -p centraid-screens --test room_notes_docs_data_loss",
+      "result": "PASS, 2/2"
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#4",
+      "heading": "MEDIUM: Editing a text document picked from Files can erase its content",
+      "status": "fixed_tested",
+      "evidence": "crates/screens/src/room/docs.rs sends title-only edits without body_text; fixture proves blob reference remains.",
+      "command": "cargo test -p centraid-screens --test room_notes_docs_data_loss",
+      "result": "PASS, 2/2"
+    },
+    {
+      "id": "Appendix-06-vault-commands-a#1",
+      "heading": "Trashing or purging a large holder is quadratic and unbounded in one commit",
+      "status": "pending_verification",
+      "evidence": "Not yet individually verified in this resumed pass; current source and a focused regression/test receipt are required before disposition.",
+      "command": null,
+      "result": "Pending"
+    },
+    {
+      "id": "Appendix-06-vault-commands-a#2",
+      "heading": "One out-of-range alert on a followed calendar event aborts the whole follow pass, every pass",
+      "status": "fixed_tested",
+      "evidence": "crates/vault/src/commands/event/follow.rs validates both array and JSON-string reminder minutes against 0..=MAX_OFFSET_MIN before child merge; invalid records are refused instead of aborting the calendar pass.",
+      "command": "cargo test -p centraid-vault --test calendar_follow a_phones_alerts_land_as_reminder_rows_the_members_change_stands_and_one_alert_sounds_per_thing -- --exact",
+      "result": "PASS, 1/1; valid row lands while 600000 and string [-5] records are refused."
+    },
+    {
+      "id": "Appendix-06-vault-commands-a#3",
+      "heading": "Markdown export is lossy on re-import: front-matter lookalikes in the body and tag names with commas",
+      "status": "fixed_tested",
+      "evidence": "Markdown export emits an empty front-matter block when body begins with a front-matter lookalike/BOM, and tags are serialized as JSON strings; parser decodes both. The round-trip regression preserves two horizontal-rule bodies and a comma-containing tag.",
+      "command": "cargo test -p centraid-vault markdown_round_trip_preserves_front_matter_lookalikes_and_comma_tags",
+      "result": "1 passed; 0 failed (validation/vault-note-markdown-roundtrip-current.txt)"
+    },
+    {
+      "id": "Appendix-06-vault-commands-a#4",
+      "heading": "A caller-minted id is validated in the handler, not as a precondition",
+      "status": "pending_verification",
+      "evidence": "Not yet individually verified in this resumed pass; current source and a focused regression/test receipt are required before disposition.",
+      "command": null,
+      "result": "Pending"
+    },
+    {
+      "id": "Appendix-06-vault-commands-a#5",
+      "heading": "Database errors are swallowed into \"absent\"",
+      "status": "implemented_unverified",
+      "evidence": "thread last_answer now uses OptionalExtension; message card/attachment entity resolution propagates find errors; event guest duplicate-person lookup propagates SQLite errors; Locker fields_of uses optional()? for item type. Fault-injection regression is still pending.",
+      "command": "Not yet run after source change",
+      "result": "Implementation present; no focused DB-error injection receipt."
+    },
+    {
+      "id": "Appendix-06-vault-commands-a#6",
+      "heading": "A stale doc comment on `entity.empty_trash`",
+      "status": "fixed_tested",
+      "evidence": "The empty_trash docstring now names the actual refusal rules: owner, default Calendar, and live-use Refuse targets. The full current Vault suite passes.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS, 1,160 passed; 0 failed; 2 ignored. Raw log: /tmp/centraid-pr1215-review/vault-full-rerun-current.log."
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#1",
+      "heading": "The People editor writes the person first, then each contact point and date, so one refusal leaves a half-saved person and a retry makes a duplicate. MEDIUM-HIGH",
+      "status": "fixed_tested",
+      "evidence": "Atomic person.save preflights scalar/contact/date state, enforces expected_rev and commits the desired child set together.",
+      "command": "cargo test -p centraid-vault --test person_save",
+      "result": "PASS, 5/5 (latest recorded focused receipt: reports/pr1215-review-2026-11-28/validation/vault-person-save-current.txt)"
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#2",
+      "heading": "Completing a repeating task, undoing, then completing again creates a second successor. MEDIUM",
+      "status": "fixed_tested",
+      "evidence": "Vault `task.reopen` requires and reports the exact successor id/due and guards the successor revision at 0; Core maps the settled inverse to one restore_many operation. Vault direct and real RoomHost Undo regressions cover the successful reopen and edited-successor refusal paths.",
+      "command": "cargo test -p centraid-vault --test tasks; cargo test -p centraid-screens --test room_reminders_recurring_undo",
+      "result": "Vault target PASS, 23/23 (validation/vault-tasks-current.txt); RoomHost recurring-successor Undo PASS, 2/2 (validation/screens-recurring-task-undo-current.txt)."
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#3",
+      "heading": "Edit forms omit a blank field instead of sending `null`, so a member cannot clear a field the command lets them clear. MEDIUM",
+      "status": "fixed_tested",
+      "evidence": "A whole-vault export now reports documents with an unexportable non-folder home in `left_out` instead of dropping them silently. The real Archive fixture verifies the entry and its name.",
+      "command": "cargo test -p centraid-vault --test document_portable a_whole_vault_archive_names_documents_homed_inside_items_instead_of_dropping_them -- --exact",
+      "result": "1 passed; 0 failed; full document_portable suite 8/8 (validation/vault-document-portable-current.txt)"
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#4",
+      "heading": "The People editor removes a contact point or date the moment it is tapped, and swallows the error. MEDIUM-LOW",
+      "status": "fixed_tested",
+      "evidence": "Recurrence override export derives missing end times from the occurrence start plus the series duration via moved_end. Existing regression checks the third, title-only overridden occurrence has DTEND after DTSTART with the same half-hour duration.",
+      "command": "cargo test -p centraid-vault --test event_portable",
+      "result": "8 passed; 0 failed (validation/vault-event-portable-current.txt)"
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#5",
+      "heading": "`note.import` computes `ignored` with an unchecked `usize` subtraction that underflows when two imported notes share an owner key and the import carries assets. MEDIUM-LOW",
+      "status": "fixed_tested",
+      "evidence": "note.import counts distinct owner keys before asset accounting, avoiding duplicate-key underflow.",
+      "command": "cargo test -p centraid-vault --test note_import_counts",
+      "result": "PASS, 1/1 (recorded in reports/pr1215-review-2026-11-28/validation/vault-person-import-checkpoint.txt)"
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#6",
+      "heading": "A whole-vault export, and a document export that scopes to a folder, silently drop documents whose home is not a folder. MEDIUM-LOW",
+      "status": "fixed_tested",
+      "evidence": "crates/vault/src/commands/document_portable.rs reports whole-vault items homed outside exportable folder paths in Left out.txt; scoped export remains scoped.",
+      "command": "cargo test -p centraid-vault --test document_portable a_whole_vault_archive_names_documents_homed_inside_items_instead_of_dropping_them -- --exact",
+      "result": "PASS 1/1."
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#7",
+      "heading": "Moved or retitled days of a recurring event are exported with a wrong or missing end. MEDIUM-LOW (pre-existing code, in this bucket's file)",
+      "status": "fixed_tested",
+      "evidence": "crates/vault/src/commands/event_portable.rs carries duration to moved occurrence starts when the override omits ends; title-only exception retains the original end.",
+      "command": "cargo test -p centraid-vault --test event_portable",
+      "result": "PASS 7/7, including moved-start and title-only override end regressions."
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#8",
+      "heading": "`person.edit` and `person.add` accept an unbounded `cadence_days`, and `touch::due` multiplies it unchecked. LOW-MEDIUM",
+      "status": "fixed_tested",
+      "evidence": "ADD/EDIT/person.save schemas and preconditions bound cadence to 36,500 days; touch::due now uses checked multiplication and addition. Boundary regression refuses 36,501 and accepts/stores 36,500.",
+      "command": "cargo test -p centraid-vault --test person_save person_cadence_is_bounded_before_due_date_arithmetic -- --exact",
+      "result": "PASS, 1/1."
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#9",
+      "heading": "`follow` no longer restarts a retired origin that is re-pointed at a different home, and refuses with a sentence that is wrong. MEDIUM-LOW",
+      "status": "fixed_tested",
+      "evidence": "A retired origin can be reused with a new `fills` home. The old source map is deleted while its entity stays in the old trashed home; the same origin ref establishes a new source/entity under the new folder. A live origin still refuses changing homes.",
+      "command": "cargo test -p centraid-vault --test follow_restart_home -- --nocapture",
+      "result": "1 passed; 0 failed (normalized receipt: validation/vault-follow-restart-home-current.txt)"
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#10",
+      "heading": "`settle_absent` tests \"was this record seen\" with a linear scan, so a complete read is O(rows x records). LOW-MEDIUM",
+      "status": "fixed_tested",
+      "evidence": "settle_absent builds a HashSet keyed by (external_id, device_id) once, then checks each followed row by membership. A completed 600-contact source walk removes exactly the omitted contact and preserves sampled present contacts.",
+      "command": "cargo test -p centraid-vault --test follow_absence -- --nocapture",
+      "result": "1 passed; 0 failed (log: validation/vault-follow-absence-current.txt)"
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#11",
+      "heading": "A followed `dates` statement can break the single-date index with a labelled single kind. LOW",
+      "status": "fixed_tested",
+      "evidence": "`person_date::key_of` now names every single-kind date by kind regardless of label, consistent with its one-row uniqueness. Regression changes a birthday from unlabeled to labeled in a followed pass and confirms one row is updated.",
+      "command": "cargo test -p centraid-vault --test lane_follow_people a_label_does_not_make_a_second_date_for_a_single_kind -- --exact",
+      "result": "1 passed; 0 failed (log: validation/vault-follow-single-date-label-current.txt)"
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#12",
+      "heading": "ICS exports write `URL:` unescaped, so a URL containing a line break injects content lines. LOW",
+      "status": "fixed_tested",
+      "evidence": "event.export_ics percent-encodes ASCII control characters in URI property values before content-line folding, so embedded CR/LF cannot inject a new property.",
+      "command": "cargo test -p centraid-vault --test event_portable; cargo test -p centraid-vault --test unusual_input calendar_and_reminders_export_unusual_text_as_text_that_reads_back -- --exact",
+      "result": "PASS, event_portable 8/8 and unusual_input 1/1; receipt validation/vault-ics-url-current.txt"
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#13",
+      "heading": "A person import silently truncates a file at 20,000 cards, and `note.import` reports success when nothing was imported. LOW",
+      "status": "partially_tested",
+      "evidence": "`person.import_vcf` now reports a separate `truncated` count for parsed cards beyond CARD_MAX; a 20,001-card dry run reports 1 truncation and writes no people. CSV shares the same importer. Screen disclosure remains pending rooms_actions. UI copy/preview acknowledgment of nonzero `truncated` is still pending.",
+      "command": "cargo test -p centraid-vault --test person_portable a_vcard_preview_reports_cards_beyond_the_bounded_import_window -- --exact",
+      "result": "1 passed; 0 failed (normalized receipt: validation/vault-person-import-truncation-current.txt)"
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#14",
+      "heading": "Documentation and comment mismatches. LOW",
+      "status": "fixed_tested",
+      "evidence": "`person_date::plain_kind` now documents greatest-code non-single behavior, and task priority docs match command 0..=9 validation. Current full Vault suite passed.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS, 1,160 passed; 0 failed; 2 ignored. Raw log: /tmp/centraid-pr1215-review/vault-full-rerun-current.log."
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#15",
+      "heading": "`document.add`, `document.replace` and `photo.add` accept a caller's `size` without checking the store holds the bytes. LOW",
+      "status": "fixed_tested",
+      "evidence": "With an attached store, document/photo blob claims now verify `BlobStore::has` before rows are written; store I/O propagates, absent bytes refuse. Regression checks absent document and photo claims write nothing. The Archive loss fixture stages real bytes first, then removes them to preserve missing-original export coverage.",
+      "command": "cargo test -p centraid-vault --test document_portable",
+      "result": "8 passed; 0 failed (validation/vault-document-portable-current.txt)"
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#16",
+      "heading": "`history.undo` without `seq` skips the statement-line guard. LOW",
+      "status": "fixed_tested",
+      "evidence": "The unsequenced history.undo precondition now resolves the newest revision sequence before checking the immutable statement-line fields. The regression updates an imported statement row with a newer amount and proves an unsequenced undo refuses without adding history or changing the live row.",
+      "command": "cargo test -p centraid-vault --test statement_undo_guard; cargo test -p centraid-vault --test history undoing_the_last_change_and_a_named_one_that_nothing_has_changed_again -- --exact",
+      "result": "PASS, 1/1 and 1/1; receipt validation/vault-statement-undo-current.txt"
+    },
+    {
+      "id": "Appendix-07-vault-core-schema#1",
+      "heading": "Recurring alerts never advance: `advance_alerts` has no production caller. HIGH",
+      "status": "fixed_tested",
+      "evidence": "Core production notify service checks `alerts::has_stale` then calls `Vault::advance_alerts()` before scheduling. The production launch regression exercises the real Handle/notify path.",
+      "command": "cargo test -p centraid-core --test notify production_notify_launch_advances_a_repeating_alert_before_reading_it -- --exact",
+      "result": "PASS, 21/21 in the notify target; durable receipt reports/pr1215-review-2026-11-28/validation/core-notify-current.txt."
+    },
+    {
+      "id": "Appendix-07-vault-core-schema#2",
+      "heading": "`rule.pattern` CHECK passes NULL, so the table does not \"refuse a pattern without a way to match\". MEDIUM",
+      "status": "fixed_tested",
+      "evidence": "The regenerated baseline CHECK now requires an integer v = 1 and non-NULL required match/text keys; schema_rules raw SQL cases cover missing/null keys and boolean/real version values, with integer v=1 control.",
+      "command": "cargo test -p centraid-vault --test schema_rules",
+      "result": "PASS, 50/50; consolidated digest 1/1, ladder 3/3, commitments 13/13 (Docs receipt)."
+    },
+    {
+      "id": "Appendix-07-vault-core-schema#3",
+      "heading": "The originals census double counts photographs that share a blob, and ignores Live Photo clips. LOW-MEDIUM",
+      "status": "fixed_tested",
+      "evidence": "crates/vault/src/originals.rs unions distinct still and motion hashes, counts each held hash once, and treats any kept live holder as keeping that hash.",
+      "command": "cargo test -p centraid-vault --test originals",
+      "result": "PASS 1/1; shared still counted once, Live Photo motion included, both kept."
+    },
+    {
+      "id": "Appendix-07-vault-core-schema#4",
+      "heading": "`task_counts.rs` is a 330-line module with no production caller, and its Done cursor skips ties. LOW",
+      "status": "fixed_tested",
+      "evidence": "crates/vault/src/task_counts.rs now pages Done rows by the composite (done_at,id) key, preserving ties.",
+      "command": "cargo test -p centraid-vault --test tasks",
+      "result": "PASS 21/21; done_pages_keep_tied_completion_times pages all tied rows exactly once."
+    },
+    {
+      "id": "Appendix-07-vault-core-schema#5",
+      "heading": "Dead and drifted alert code after the writer moved to the index file. LOW",
+      "status": "fixed_tested",
+      "evidence": "The alert module docs describe the production notify caller; dead `alerts::clear` was removed. Full current Vault suite passed, and the Core production launch test verifies stale alert advancement.",
+      "command": "cargo test -p centraid-vault --no-fail-fast; cargo test -p centraid-core --test notify production_notify_launch_advances_a_repeating_alert_before_reading_it -- --exact",
+      "result": "Vault PASS, 1,160 passed/0 failed/2 ignored; Core notify regression PASS, 21/21. Receipts: /tmp/centraid-pr1215-review/vault-full-rerun-current.log and validation/core-notify-current.txt."
+    },
+    {
+      "id": "Appendix-07-vault-core-schema#6",
+      "heading": "Index rebuild on restore is one unbounded transaction, and restore leaves the index behind a bare relative path. LOW",
+      "status": "fixed_tested",
+      "evidence": "crates/vault/src/index.rs rebuild drains OWED_BATCH per transaction; restore removes the prior derived index before replacing rows; bare relative vault paths now match their index sidecars.",
+      "command": "cargo test -p centraid-vault --test restore_drill --test index_file",
+      "result": "PASS 15/15; restore/index rebuild behavior passes. Bare-relative predicate has a source unit regression included in the next lib test batch."
+    },
+    {
+      "id": "Appendix-07-vault-core-schema#7",
+      "heading": "A fresh vault founds the index file twice; an index with no `index_state` row is always \"stale\". LOW",
+      "status": "fixed_tested",
+      "evidence": "Vault::create_with no longer pre-founds the index before attach_index; attach_index owns the single initial foundation. Bare relative vault/index and ./ sidecar matching is covered directly.",
+      "command": "cargo test -p centraid-vault --test index_file; cargo test -p centraid-vault --lib index::tests::a_bare_relative_vault_matches_its_index_and_sidecars -- --exact",
+      "result": "PASS, index_file 6/6 and unit 1/1; receipt validation/vault-guard-edge-current.txt."
+    },
+    {
+      "id": "Appendix-07-vault-core-schema#8",
+      "heading": "`locker_sealed_file` swallows read errors as \"not found\". LOW",
+      "status": "implemented_unverified",
+      "evidence": "locker_sealed_file revision-blob lookup now uses .optional()?, so SQL failures propagate. Compile exercised by focused Vault suites; no fault-injection regression yet.",
+      "command": "cargo test -p centraid-vault --test blob_release",
+      "result": "PASS, 17/17; does not inject a read error."
+    },
+    {
+      "id": "Appendix-07-vault-core-schema#9",
+      "heading": "Stale docs (docs describe current state). LOW",
+      "status": "fixed_tested",
+      "evidence": "The named Vault docs/comments were reconciled with current index placement, Locker history/link-end behavior, current tests, and alert retention. Full current Vault suite passed.",
+      "command": "cargo test -p centraid-vault --no-fail-fast",
+      "result": "PASS, 1,160 passed; 0 failed; 2 ignored. Raw log: /tmp/centraid-pr1215-review/vault-full-rerun-current.log."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#1",
+      "heading": "medium `crates/vault/tests/chat.rs:377`: the chat \"is no link end\" test passes for the wrong reason.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#2",
+      "heading": "medium `crates/vault/tests/commitments.rs` (deleted `a_closed_vault_has_learned_its_statistics` and `a_dropped_vault_has_learned_its_statistics_too`): coverage was dropped for behaviour that still exists.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#3",
+      "heading": "medium `crates/vault/tests/commitments.rs` (deleted `a_write_that_changes_nothing_touches_nothing_and_a_mixed_commit_shares_one_instant`): behaviour-locking test dropped with no replacement.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#4",
+      "heading": "medium `crates/vault/tests/follow_gaps.rs:364`: `every_system_that_trashes_what_a_read_loses_has_a_doubted_read_proved` is a text search standing in for a proof.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#5",
+      "heading": "low `crates/vault/tests/follow_gaps.rs` and `lane_follow_people.rs` (deleted `a_source_the_owner_somehow_holds_is_forgotten_and_the_owner_is_not_trashed`): replaced by a weaker check.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#6",
+      "heading": "low `crates/vault/tests/locker_files.rs:465-467`: the closing claim is not tested.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#7",
+      "heading": "low `crates/vault/tests/blob_release.rs:916-927`: the \"blob a lapsed entity AND a live one name is still held\" case does not set up that case.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#8",
+      "heading": "low `crates/vault/tests/event_reads.rs:372-390`: \"rows the walk reads are counted by SQLite\" counts the fixture.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#9",
+      "heading": "low `crates/vault/tests/health.rs:798`: the assertion does not match its comment.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#10",
+      "heading": "low `crates/vault/tests/locker_plaintext_gate.rs:380, 392`: tautological asserts.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#11",
+      "heading": "low `crates/vault/tests/locker_plaintext_gate.rs` (deleted `the_assistants_reads_serve_a_locker_items_plain_rows_and_never_a_sealed_column` and `an_otp_custom_field_is_sealed...`): the assistant half was dropped.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#12",
+      "heading": "low `crates/vault/tests/commands.rs:34-120`: the registry test was loosened.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#13",
+      "heading": "low `crates/vault/tests/commitments.rs:1006-1105` (`every_text_column_is_findable_sealed_or_argued_out`): the census is partly string matching.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#14",
+      "heading": "low `crates/vault/tests/homed_captures.rs:68` and `locker_search.rs:146`: weak or incomplete wording.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-a#15",
+      "heading": "low `crates/vault/tests/index_walks.rs:~108` and `the_owed_queue_is_read_in_key_order_without_a_sort`: leftover and loose.",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#1",
+      "heading": "Locker secret history lost its tests, and its reader door is now unreferenced (medium)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#2",
+      "heading": "The \"release\" schema-digest pin was re-pinned in place (medium)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#3",
+      "heading": "Named-undo and assistant-actor coverage shrank while the code stayed (medium)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#4",
+      "heading": "`locker_clock::refuses` no longer proves the rule fired (low-medium)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#5",
+      "heading": "A refusal assertion that cannot fail, on a case that is refused for another reason (low)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#6",
+      "heading": "Locker wall: a tautological assertion and source-text greps (low)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#7",
+      "heading": "The graph catalogue and Locker-wall test was parked in a directory cargo never builds (low)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#8",
+      "heading": "Stale \"not plugged in yet\" comments (low, docs rule)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#9",
+      "heading": "Test names and comments that claim more than they assert (low)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-08-vault-tests-a-b#10",
+      "heading": "The migration no-copy test exempts by prefix (low)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#1",
+      "heading": "medium: `revision.at` instant refusal passes for the wrong reason",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#2",
+      "heading": "medium: deleted DB-level transfer coverage, and the comment still claims it",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#3",
+      "heading": "low-medium: a test line that cannot fail, under a comment that says it checks a revision",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#4",
+      "heading": "low-medium: test titles and comments claim checks the bodies do not make",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#5",
+      "heading": "low: refusals that could be for another reason (not wrong-reason today, but unpinned)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#6",
+      "heading": "low: stale docs in the bucket",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-a#7",
+      "heading": "low, for the owner: the E3 rule locks in a data loss that may surprise",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#1",
+      "heading": "medium `crates/vault/tests/stale_save.rs:1-12` (deleted cases, base `stale_save.rs` 540 lines -> 117)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#2",
+      "heading": "medium `crates/vault/src/task_counts.rs:158-162` (the `DONE` read), exercised by `crates/vault/tests/tasks.rs:1022-1031`",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#3",
+      "heading": "low `crates/vault/tests/notes.rs:~535-545` (`an_about_is_an_edge...`)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#4",
+      "heading": "low `crates/vault/tests/ontology_widen.rs` (rewrite; old `no_sealed_value_goes_into_an_edge_label_or_anchor`)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#5",
+      "heading": "low `crates/vault/tests/unplugged/ontology_graph.rs:1-132` (new file, never compiled)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#6",
+      "heading": "low `crates/vault/tests/money.rs:~1948-1960` (`what_a_month_balance_and_proposal_read_each_walk_an_index_and_sort_nothing`)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#7",
+      "heading": "low `crates/vault/tests/money.rs:~2063-2074` (end of `a_hand_line_keeps_earlier_versions_and_a_confirmed_one_...`)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#8",
+      "heading": "low `crates/vault/tests/notes.rs` plan tests (`a_notebooks_notes_by_last_edited...`, `the_resolving_reads_are_index_seeks`, the journal `note_by_journal` block) and `people.rs` plan blocks (`the_contact_point_lookup_plan...`, dates, cadence)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#9",
+      "heading": "low `crates/vault/tests/notes.rs` `a_note_is_refused_in_what_is_not_a_notebook...` (~line 163)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#10",
+      "heading": "low `crates/vault/tests/tasks_portable.rs:~95`",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#11",
+      "heading": "low `crates/vault/tests/revision_kept.rs` (rewrite)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#12",
+      "heading": "low `crates/vault/tests/money.rs:~1318-1326` (the commit-guard test)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#13",
+      "heading": "low small weakened or loose assertions",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-09-vault-tests-b-b#14",
+      "heading": "low (gap that hides a known bug) `crates/vault/tests/people.rs` date tests (`a_person_has_one_birthday...`)",
+      "status": "reassigned_test_audit",
+      "evidence": "Test-only finding reassigned to the Docs lane; per-finding audit and result are tracked in reports/pr1215-review-2026-11-28/vault-tests-dispositions.json.",
+      "command": null,
+      "result": "Pending Docs lane verification; not counted as a Vault production fix."
+    },
+    {
+      "id": "Appendix-10-domain-search-ffi-a#1",
+      "heading": "Plan gate certifies `LIMIT == bound`, so bounded-child overflow can never be detected and the C15 fix would fail the gate. Severity: medium. Confidence: high.",
+      "status": "fixed_tested",
+      "evidence": "BoundedChild gates require LIMIT=bound+1 and Reader refuses runtime overflow; registry and photo overflow regressions exercise the rule.",
+      "command": "cargo test -p centraid-domain --test read_registry",
+      "result": "PASS, 36/36; all declared plan gates pass (reports/pr1215-review-2026-11-28/validation/domain-search-money-filtered.txt)"
+    },
+    {
+      "id": "Appendix-10-domain-search-ffi-a#2",
+      "heading": "Photo reads cap at 50 with no `ORDER BY`. Severity: medium. Confidence: high.",
+      "status": "fixed_tested",
+      "evidence": "Photo/location children use stable indexed order and bound+1 overflow detection.",
+      "command": "cargo test -p centraid-domain --test read_registry photo_location_reads_have_stable_index_order_and_refuse_overflow",
+      "result": "PASS in 36/36 registry run; no new plan allowance."
+    },
+    {
+      "id": "Appendix-10-domain-search-ffi-a#5",
+      "heading": "`money::parse` accepts malformed amounts as a 100-fold different value. Severity: low-medium. Confidence: high.",
+      "status": "fixed_tested",
+      "evidence": "The shared integer/grouping parser validates every three-digit grouping group before stripping separators. Existing unit coverage rejects the reported malformed `12.34.56`, `1,2,3`; added explicit `1.2.3` rejection. Valid mixed-locale grouping remains accepted.",
+      "command": "cargo test -p centraid-domain --lib money::tests::parsing_keeps_the_exponent -- --exact",
+      "result": "PASS, 1/1."
+    },
+    {
+      "id": "Appendix-10-domain-search-ffi-a#7",
+      "heading": "Tests that do not test what they claim (read registry and search). Severity: low. Confidence: high.",
+      "status": "fixed_tested",
+      "evidence": "Read registry checks are real authorizer and plan executions; populated cursor, typed first-page sentinel, and cross-page read regressions run against SQLite.",
+      "command": "cargo test -p centraid-domain --test read_registry",
+      "result": "PASS, 36/36 (reports/pr1215-review-2026-11-28/validation/domain-search-money-filtered.txt)"
+    },
+    {
+      "id": "Appendix-10-domain-search-ffi-a#8",
+      "heading": "Duplicate, now-dead money formatter. Severity: low. Confidence: high.",
+      "status": "fixed_tested",
+      "evidence": "The duplicate formatter was removed; current formatters are the authoritative money formatting path.",
+      "command": "cargo test -p centraid-screens --test one_byte_formatter",
+      "result": "PASS in the recorded full Screens run; current receipt is reports/pr1215-review-2026-11-28/validation/workspace-frozen-pass.txt"
+    },
+    {
+      "id": "Appendix-10-domain-search-ffi-b#4",
+      "heading": "`manifest.rs` doc describes a pipeline that no longer exists (low)",
+      "status": "fixed_tested",
+      "evidence": "Source review: crates/domain/src/manifest.rs lines 11-20, parse_actions, parse_queries, parse_states, check_classification.",
+      "command": "Source review",
+      "result": "Replaced references to deleted manifest.ts line numbers with current Rust parser/checker functions; verified those functions exist at the documented call sites."
+    },
+    {
+      "id": "Appendix-10-domain-search-ffi-b#5",
+      "heading": "Locker earlier-version test inverts an earlier guarantee (low, owner check)",
+      "status": "fixed_tested",
+      "evidence": "cargo test -p centraid-vault --test locker_search",
+      "command": "cargo test -p centraid-vault --test locker_search",
+      "result": "The owner ruling explicitly says Locker earlier versions are searched by plain words only. The renamed locker_search test proves earlier plain text is found while secret terms/ciphertext tokens remain absent."
+    },
+    {
+      "id": "Appendix-10-domain-search-ffi-b#8",
+      "heading": "`ActionDecl` chain methods silently do nothing in the wrong order (low)",
+      "status": "fixed_tested",
+      "evidence": "ActionDecl now stages names/fixed/filled metadata independently of the current Chat variant and applies it when say, say_q, or card is built, so builder call order cannot silently drop chat input metadata.",
+      "command": "cargo test -p centraid-domain --test kind_action_registry; cargo clippy -p centraid-domain --all-targets -- -D warnings",
+      "result": "PASS: kind_action_registry 16/16, including chat_input_metadata_is_preserved_when_builder_methods_precede_say; Domain all-target Clippy passes."
+    },
+    {
+      "id": "Appendix-10-domain-search-ffi-b#9",
+      "heading": "`Handoff::Destructive` is documented as \"cannot be taken back\" but `account.edit/currency` has an inverse (low, docs)",
+      "status": "fixed_tested",
+      "evidence": "Source review: crates/domain/src/action.rs Handoff::Destructive and crates/domain/src/catalogue.rs account.edit/currency declaration.",
+      "command": "Source review",
+      "result": "Updated Handoff::Destructive documentation to describe a high-impact confirmation sheet without claiming the action is irreversible; account.edit/currency is a paired, undoable action."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#2",
+      "heading": "MEDIUM-HIGH: Linked-item and attachment rows in Notes and Docs are dead taps",
+      "status": "implemented_unverified",
+      "evidence": "Notes and Docs linked/attachment rows now use Handler::Open with the canonical entity route. A focused tap-and-route regression is still pending.",
+      "command": null,
+      "result": null
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#7",
+      "heading": "MEDIUM-LOW: New-item drafts are read but never written in Notes and Docs forms",
+      "status": "fixed_tested",
+      "evidence": "Notes and Docs creation drafts persist through the Core-owned device bridge. The integration test reopens both forms and asserts retained field state.",
+      "command": "cargo test -p centraid-screens --test room_notes_docs_data_loss --test room_notes_docs_photos --no-fail-fast",
+      "result": "PASS, 13/13 across both targets; reports/pr1215-review-2026-11-28/validation/screens-notes-docs-photo-bytes-current.txt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#8",
+      "heading": "LOW: The 500-row cap leaves a “more” row that does nothing; title sorting only sorts loaded rows",
+      "status": "partially_tested",
+      "evidence": "Notes reaches 600 rows through real Show More taps; merged named/body title ordering is verified across pages. Docs-specific 600-row paging/title-order coverage remains open.",
+      "command": "cargo test -p centraid-screens --test room_notes_docs_data_loss -- --exact notes_show_more_reaches_past_five_hundred_rows; cargo test -p centraid-screens --test room_notes_docs_data_loss -- --exact title_sort_merges_named_and_body_titles_across_the_page_boundary",
+      "result": "Both tests pass in the 13/13 two-target run; reports/pr1215-review-2026-11-28/validation/screens-notes-docs-photo-bytes-current.txt. Docs-specific coverage pending."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#11",
+      "heading": "LOW: Mention suggestion appends [[title]] at the end and leaves the typed trigger",
+      "status": "fixed_tested",
+      "evidence": "Mention insertion replaces the in-place trigger/query range; real Notes screen regression asserts “I met [[Priya Nair]] yesterday.”",
+      "command": "cargo test -p centraid-screens --test room_notes_docs_data_loss mention_replaces_the_trigger_at_its_original_position -- --exact",
+      "result": "PASS, 1/1; receipt /tmp/centraid-note-mention-inplace.log"
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#12",
+      "heading": "LOW: A note with an empty title is never saved",
+      "status": "fixed_tested",
+      "evidence": "Blank note titles stay blank in storage; list/editor display the shared first-line/Untitled fallback at read time. The test changes the first body line and verifies the displayed fallback follows it.",
+      "command": "cargo test -p centraid-screens --test room_notes_docs_data_loss --test room_notes_docs_photos --no-fail-fast",
+      "result": "PASS, 13/13 across both targets; reports/pr1215-review-2026-11-28/validation/screens-notes-docs-photo-bytes-current.txt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#5",
+      "heading": "MEDIUM: unindexed_title_rows walks every page of a kind on every keystroke",
+      "status": "partially_tested",
+      "evidence": "Domain filters title matches before `LIMIT` in registered `TITLE_MATCHES_BY_KIND_PAGE`/container reads. The 10,000-note no-match read-side regression invokes one bounded read and confirms empty rows/no cursor; iOS still owns the screen call-count integration proof.",
+      "command": "cargo test -p centraid-domain --test title_match_bound -- --nocapture; cargo test -p centraid-domain --test read_registry",
+      "result": "Title bound PASS, 1/1, receipt /tmp/centraid-pr1215-review/title-match-bound-current.log. Read registry was 36/36 per prior receipt; screen-side 10k call-count test pending."
+    },
+    {
+      "id": "Appendix-01-screens-money#5",
+      "heading": "Activity filters run client-side on the loaded page, so the empty state can lie. MEDIUM",
+      "status": "partially_tested",
+      "evidence": "Domain TXN_ACTIVITY_FILTERED is registered and plan-safe; filters account/category/pending/uncategorized before the posted_on/id page. Rooms wired the caller with account+category coexistence and added three Screen tests for combined filters, later-page match, and exhausted filtered-empty. Current Screens disposition says the three new integration tests pass; existing activity golden rerun is pending after copy update.",
+      "command": "cargo test -p centraid-screens --test room_money activity_ -- --nocapture",
+      "result": "3 targeted new tests passed per reports/pr1215-review-2026-11-28/screens-dispositions.json; complete target rerun pending."
+    }
+  ],
+  "open_cross_checks": [
+    {
+      "id": "C13 Notes/Docs no-op Undo context",
+      "status": "fixed_tested",
+      "evidence": "Real RoomHost regression writes Undo owner Note A, performs no-op Note B save, then no-op Docs Save. The original Note A Undo is executed immediately after the Docs Save; a registered read confirms A is removed and the existing document remains.",
+      "command": "cargo test -p centraid-screens --test room_notes_docs_data_loss -- --exact no_op_note_autosave_does_not_borrow_an_unrelated_undo_status",
+      "result": "PASS within the 8/8 data-loss test target; reports/pr1215-review-2026-11-28/validation/screens-notes-docs-photo-bytes-current.txt."
+    }
+  ],
+  "unresolved_production_scope": [
+    "All Appendix-06-vault-commands-a rows #1-#6 pending individual source/test dispositions.",
+    "Appendix-06-vault-commands-b rows #2-#4 and #6-#16 pending individual source/test dispositions; #5 is fixed/tested and #1 fixed/tested.",
+    "All Appendix-07-vault-core-schema rows #1-#9 pending individual source/test dispositions.",
+    "Appendix-10-domain-search-ffi-b #4, #5, #8, #9 pending.",
+    "Transferred Notes/Docs rows #2 and #7 implemented but need focused route/draft receipts; #8 partially tested (Docs-specific paging/title sort proof pending); #12 needs current focused test receipt; C13 no-op Undo test pending after missing tracing build blocker is fixed.",
+    "A04 #5 needs the iOS Screens 10k no-match single-call regression; A01 Money #5 still needs complete Screen caller flow and regression.",
+    "Appendix-06-vault-commands-b remaining #2-#4, #9, #11, #13-#15 pending individual source/test dispositions; #10 fixed/tested.",
+    "Appendix-06-vault-commands-b remaining #2-#4, #9, #13-#15 pending individual source/test dispositions; #10 and #11 fixed/tested.",
+    "Appendix-06-vault-commands-b remaining #2-#4, #9, #13 (backend implemented, screen disclosure pending), #14 pending; #10,#11,#15 fixed/tested.",
+    "Appendix-06-vault-commands-b remaining #3,#4,#9,#13 (screen disclosure pending), #14; #2,#10,#11,#15 fixed/tested.",
+    "Appendix-06-vault-commands-b remaining #3,#4,#13 (screen disclosure pending), #14; #2,#9-#11,#15 fixed/tested.",
+    "Appendix-06-vault-commands-b remaining #4 test receipt pending; #13 Screen disclosure/regression pending. #2,#3,#9-#11,#14,#15 source-fixed (runtime rows with tests noted above).",
+    "Appendix-06-vault-commands-b remaining #13 Screen disclosure/regression pending; #2-#4,#9-#11,#14,#15 now fixed with focused/full receipts."
+  ]
+}

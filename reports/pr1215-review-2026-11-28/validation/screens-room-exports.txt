@@ -1,0 +1,8 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 1.87s
+     Running tests/room_exports.rs (target/debug/deps/room_exports-d2c90d5f930fa62e)
+
+running 1 test
+test every_non_locker_export_runs_owner_check_then_real_formatter_and_save_cleanup ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s

@@ -2,23 +2,39 @@ import SwiftUI
 import Contacts
 import EventKit
 import LocalAuthentication
+import Photos
 import XCTest
 @testable import CentraidApp
 
 @MainActor
 final class RoomStoreTests: XCTestCase {
-    func testRoomTextSyncSeqRevRule() {
+    func testRoomTextSyncAcceptedSeqRule() {
         var sync = RoomTextSync()
-        XCTAssertTrue(sync.shouldAdopt(remoteValue: "hello", remoteRev: 0, localText: ""))
+        XCTAssertTrue(sync.shouldAdopt(remoteValue: "hello", acceptedSeq: 0, localText: ""))
 
         let s1 = sync.nextSeq()
         XCTAssertEqual(s1, 1)
         let s2 = sync.nextSeq()
         XCTAssertEqual(s2, 2)
 
-        XCTAssertFalse(sync.shouldAdopt(remoteValue: "h", remoteRev: 1, localText: "he"))
-        XCTAssertFalse(sync.shouldAdopt(remoteValue: "he", remoteRev: 2, localText: "he"))
-        XCTAssertTrue(sync.shouldAdopt(remoteValue: "hello", remoteRev: 2, localText: "he"))
+        XCTAssertFalse(sync.shouldAdopt(remoteValue: "late response", acceptedSeq: 1, localText: "he"))
+        XCTAssertFalse(sync.shouldAdopt(remoteValue: "he", acceptedSeq: 2, localText: "he"))
+        XCTAssertTrue(sync.shouldAdopt(remoteValue: "server value", acceptedSeq: 2, localText: "he"))
+
+        var secretSync = RoomTextSync()
+        let secretSeq = secretSync.nextSeq()
+        XCTAssertFalse(secretSync.shouldAdoptSecret(
+            remoteValue: "",
+            acceptedSeq: secretSeq - 1,
+            localText: "typed secret",
+            masked: true
+        ))
+        XCTAssertFalse(secretSync.shouldAdoptSecret(
+            remoteValue: "",
+            acceptedSeq: secretSeq,
+            localText: "typed secret",
+            masked: true
+        ), "write-only acknowledgements must not clear locally typed secrets")
     }
 
     func testParseAppearance() {
@@ -60,6 +76,36 @@ final class RoomStoreTests: XCTestCase {
         )
     }
 
+    func testOpenScreenEffectForwardsRustRouteAndAcknowledgesOnce() async throws {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        let expected = Centraid_Core_V1_Route.with {
+            $0.screen = "proof.counter"
+            $0.sheet = true
+        }
+        var received: Centraid_Core_V1_Route?
+        store.onOpenScreenRoute = { received = $0 }
+
+        let answerTask = Task {
+            var iterator = core.answers.makeAsyncIterator()
+            return await iterator.next()
+        }
+        let effect = Centraid_Core_V1_ShellEffect.with {
+            $0.effectID = 407
+            $0.kind = .openScreen(.with { $0.route = expected })
+        }
+        await store.performResponseEffects([effect], instance: 73, responseEpoch: 0)
+
+        XCTAssertEqual(received, expected)
+        let answer = await answerTask.value
+        XCTAssertEqual(answer?.effectID, 407)
+        guard case .done? = answer?.outcome else {
+            return XCTFail("forwarded screen route was not acknowledged as done")
+        }
+        let answerCount = await core.roomEffectAnswerCount()
+        XCTAssertEqual(answerCount, 1)
+    }
+
     func testShareInBridgeFailureSurfacesMemberSentence() async throws {
         let inbox = FileManager.default.temporaryDirectory
             .appendingPathComponent("centraid-room-share-\(UUID().uuidString)", isDirectory: true)
@@ -69,11 +115,40 @@ final class RoomStoreTests: XCTestCase {
             "Keep this note",
             uuid: "01930000-0000-7000-8000-000000000011"
         )
-        let store = RoomStore(core: RoomEffectTestCore(failShareIn: true))
+        let core = RoomEffectTestCore(failShareIn: true, followSentence: "Older follow status")
+        let store = RoomStore(core: core)
+        var effect = Centraid_Core_V1_ShellEffect()
+        effect.effectID = 55
+        effect.kind = .storeRead(.with { $0.system = "contacts" })
+        await store.answerCoreEffect(effect)
+        XCTAssertEqual(store.hostStatusSentence, "Older follow status")
 
         let items = await store.drainShareInbox(inboxURL: inbox)
         XCTAssertTrue(items.isEmpty)
         XCTAssertEqual(store.errorSentence, KitWords.CORE_REQUEST_FAILED)
+        XCTAssertNil(store.followSentence)
+        XCTAssertEqual(store.hostStatusSentence, KitWords.CORE_REQUEST_FAILED)
+    }
+
+    func testShareInDrainRunsOnlyOneCoreRequestAtATime() async throws {
+        let inbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("centraid-room-share-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: inbox) }
+        try ShareInboxWriter(inboxDirectory: inbox).writeText("One item", uuid: "01930000-0000-7000-8000-000000000012")
+        let core = RoomEffectTestCore()
+        await core.holdShareInRequest()
+        let store = RoomStore(core: core)
+        let first = Task { await store.drainShareInbox(inboxURL: inbox) }
+        await core.waitForShareInRequest()
+        let second = Task { await store.drainShareInbox(inboxURL: inbox) }
+        let countWhileHeld = await core.shareInRequestCount()
+        XCTAssertEqual(countWhileHeld, 1)
+        await core.releaseShareInRequest()
+        _ = await first.value
+        _ = await second.value
+        let finalCount = await core.shareInRequestCount()
+        XCTAssertEqual(finalCount, 1)
     }
 
     func testCoreStoreStoreReadFollowAnswerPreservesAskAndGrant() throws {
@@ -107,13 +182,15 @@ final class RoomStoreTests: XCTestCase {
         let json = try XCTUnwrap(RoomStore.cameraRollInputJSON(
             cursor: "k|opaque-next|asset-local-id",
             records: [record],
-            complete: false
+            complete: false,
+            hasMore: true
         ))
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         let origin = try XCTUnwrap(payload["origin"] as? [String: Any])
         XCTAssertEqual(origin["ref"] as? String, "camera-roll")
         XCTAssertEqual(origin["cursor"] as? String, "k|opaque-next|asset-local-id")
         XCTAssertEqual(payload["complete"] as? Bool, false)
+        XCTAssertEqual(payload["has_more"] as? Bool, true)
         XCTAssertNil(payload["gone"])
         let rows = try XCTUnwrap(payload["records"] as? [[String: Any]])
         XCTAssertEqual(rows.first?["external_id"] as? String, "asset-local-id")
@@ -121,6 +198,117 @@ final class RoomStoreTests: XCTestCase {
         let fields = try XCTUnwrap(rows.first?["fields"] as? [String: Any])
         XCTAssertEqual(fields["blob"] as? String, String(repeating: "a", count: 64))
         XCTAssertEqual(fields["media_type"] as? String, "image/heic")
+    }
+
+    func testPhotoDeleteRequiresExactHashAndSizeAndAcknowledgesOnlyAbsentRefs() {
+        func item(
+            _ ref: String,
+            hashByte: UInt8 = 0xab,
+            size: UInt64 = 19
+        ) -> Centraid_Core_V1_ShellPhotoDeleteItem {
+            .with {
+                $0.osRef = ref
+                $0.contentHash = Data(repeating: hashByte, count: 32)
+                $0.byteSize = size
+            }
+        }
+
+        let camera = item("asset-1#camera")
+        let duplicate = item("asset-1#camera")
+        let paired = item("asset-1#pairedVideo")
+        let other = item("asset-2#r1700000000000")
+
+        XCTAssertEqual(RoomStore.uniquePhotoDeleteItems([camera, duplicate, paired])?.count, 2)
+        XCTAssertNil(RoomStore.uniquePhotoDeleteItems([
+            camera,
+            item("asset-1#camera", hashByte: 0xcd),
+        ]))
+        XCTAssertNil(RoomStore.uniquePhotoDeleteItems([item("asset-1#unknown")]))
+        XCTAssertNil(RoomStore.uniquePhotoDeleteItems([item("asset-1#camera", size: 0)]))
+        XCTAssertTrue(RoomStore.photoDeleteWitnessMatches(
+            camera,
+            hash: String(repeating: "ab", count: 32),
+            byteSize: 19
+        ))
+        XCTAssertFalse(RoomStore.photoDeleteWitnessMatches(
+            camera,
+            hash: String(repeating: "cd", count: 32),
+            byteSize: 19
+        ))
+        XCTAssertFalse(RoomStore.photoDeleteWitnessMatches(
+            camera,
+            hash: String(repeating: "ab", count: 32),
+            byteSize: 20
+        ))
+        XCTAssertEqual(
+            RoomStore.photoDeleteAcknowledgedRefs(
+                [camera, paired, other],
+                deletedAssetIdentifiers: ["asset-1"],
+                authorization: .authorized
+            ),
+            ["asset-1#camera", "asset-1#pairedVideo"]
+        )
+        XCTAssertTrue(RoomStore.photoDeleteCanProveAbsence(.authorized))
+    }
+
+    func testPhotoDeleteDoesNotAcknowledgeAbsenceWhenAuthorizationFallsToLimited() {
+        let item = Centraid_Core_V1_ShellPhotoDeleteItem.with {
+            $0.osRef = "asset-1#camera"
+            $0.contentHash = Data(repeating: 0xab, count: 32)
+            $0.byteSize = 19
+        }
+        XCTAssertFalse(RoomStore.photoDeleteCanProveAbsence(.limited))
+        XCTAssertTrue(
+            RoomStore.photoDeleteAcknowledgedRefs(
+                [item],
+                deletedAssetIdentifiers: ["asset-1"],
+                authorization: .limited
+            ).isEmpty,
+            "an authorization loss after deletion must not release the held original"
+        )
+    }
+
+    func testCameraRollDeferredRetryPageIsIncompleteWithoutImmediateContinuation() throws {
+        let json = try XCTUnwrap(RoomStore.cameraRollInputJSON(
+            cursor: "ios2:opaque-deferred-cursor",
+            records: [],
+            complete: false,
+            hasMore: false
+        ))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(payload["complete"] as? Bool, false)
+        XCTAssertEqual(payload["has_more"] as? Bool, false)
+        XCTAssertTrue((payload["records"] as? [Any] ?? []).isEmpty)
+    }
+
+    func testCameraRollCursorDefersFailedAssetWhileAdvancingToLaterItemsThenRetries() throws {
+        var cursor = CameraRollCursor(scan: "scan-start", deferred: [])
+        XCTAssertTrue(cursor.rememberFailure("cloud-only", advancingTo: "after-cloud"))
+        cursor.scan = "after-good-photo"
+        let encoded = try XCTUnwrap(cursor.encoded)
+        XCTAssertLessThanOrEqual(encoded.utf8.count, CameraRollCursor.encodedLimit)
+
+        var resumed = try XCTUnwrap(CameraRollCursor.decode(encoded))
+        XCTAssertEqual(resumed.scan, "after-good-photo")
+        XCTAssertEqual(resumed.deferred, ["cloud-only"])
+        resumed.resolved("cloud-only")
+        XCTAssertEqual(resumed.deferred, [])
+    }
+
+    func testCameraRollPageBudgetDefersLargeAssetWithoutBlockingLaterSmallAsset() {
+        let tooLargeForPage = UInt64(200 * 1024 * 1024)
+        XCTAssertNil(CameraRollCursor.stagedPageTotal(current: 0, incoming: tooLargeForPage))
+        XCTAssertEqual(CameraRollCursor.stagedPageTotal(current: 0, incoming: 2 * 1024 * 1024), 2 * 1024 * 1024)
+    }
+
+    func testCameraRollDeferredCursorStopsAtBoundWithoutAdvancing() {
+        var cursor = CameraRollCursor(
+            scan: "before-33rd-failure",
+            deferred: (0..<CameraRollCursor.deferredLimit).map { "asset-\($0)" }
+        )
+        XCTAssertFalse(cursor.rememberFailure("asset-overflow", advancingTo: "after-overflow"))
+        XCTAssertEqual(cursor.scan, "before-33rd-failure")
+        XCTAssertEqual(cursor.deferred.count, CameraRollCursor.deferredLimit)
     }
 
     func testCameraRollPageRejectsUnstagedOrMalformedRecords() {
@@ -243,6 +431,7 @@ final class RoomStoreTests: XCTestCase {
         effect.kind = .storeRead(.with { $0.system = "contacts" })
         await store.answerCoreEffect(effect)
         XCTAssertEqual(store.followSentence, "The phone's contacts could not be added.")
+        XCTAssertEqual(store.hostStatusSentence, "The phone's contacts could not be added.")
     }
 
     func testContactSnapshotMapsEveryFollowedFieldAndChildRow() throws {
@@ -501,7 +690,113 @@ final class RoomStoreTests: XCTestCase {
         }
         task.cancel()
         let result = await task.value
-        XCTAssertFalse(result)
+        XCTAssertEqual(result, .cancelled)
+    }
+
+    func testModelWaitCancelsUnderlyingTransferWhenLastWaiterLeaves() async throws {
+        let asset = ChatAsset(
+            vision: false, url: "https://models.example/model.bin", fileName: "cancel-transfer-fixture.bin",
+            sha256: String(repeating: "0", count: 64), bytes: 12, directory: ChatModelStore.directory.path
+        )
+        let started = expectation(description: "transfer start callback ran")
+        let cancelled = expectation(description: "last waiter cancelled the transfer")
+        let task = Task { @MainActor in
+            await ChatModelDownloader.shared.waitForTransfer(
+                asset,
+                startTransfer: { started.fulfill() },
+                cancelTransfer: { cancelled.fulfill() }
+            )
+        }
+        await fulfillment(of: [started], timeout: 2)
+        task.cancel()
+        let result = await task.value
+        await fulfillment(of: [cancelled], timeout: 2)
+        XCTAssertEqual(result, .cancelled)
+    }
+
+    func testModelTransferCancellationRechecksAfterANewWaiterSubscribes() async throws {
+        let asset = ChatAsset(
+            vision: false, url: "https://models.example/model.bin", fileName: "subscriber-race-fixture.bin",
+            sha256: String(repeating: "1", count: 64), bytes: 12, directory: ChatModelStore.directory.path
+        )
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let transfer = session.downloadTask(with: try XCTUnwrap(URL(string: asset.url)))
+        let trackedAsset = ChatModelDownloader.shared.trackTransfer(asset, task: transfer)
+        let expectedTransferID = try XCTUnwrap(trackedAsset.transferID)
+        defer { ChatModelDownloader.shared.forgetTransfer(trackedAsset) }
+
+        var delayedCancellation: (() -> Void)?
+        var cancelCount = 0
+        let firstStarted = expectation(description: "first waiter subscribed")
+        let first = Task { @MainActor in
+            await ChatModelDownloader.shared.waitForTransfer(
+                asset,
+                startTransfer: { firstStarted.fulfill() },
+                cancelTransfer: {
+                    delayedCancellation = {
+                        _ = ChatModelDownloader.shared.cancelTransferIfUnclaimed(
+                            key: asset.key,
+                            expectedTransferID: expectedTransferID,
+                            tasks: [transfer],
+                            cancel: { _ in cancelCount += 1 }
+                        )
+                    }
+                }
+            )
+        }
+        await fulfillment(of: [firstStarted], timeout: 2)
+        first.cancel()
+        let firstResult = await first.value
+        XCTAssertEqual(firstResult, .cancelled)
+
+        let secondStarted = expectation(description: "replacement waiter subscribed")
+        let second = Task { @MainActor in
+            await ChatModelDownloader.shared.waitForTransfer(
+                asset,
+                startTransfer: { secondStarted.fulfill() },
+                cancelTransfer: {}
+            )
+        }
+        await fulfillment(of: [secondStarted], timeout: 2)
+        let cancelPendingTransfer = try XCTUnwrap(delayedCancellation)
+        cancelPendingTransfer()
+        XCTAssertEqual(cancelCount, 0, "old waiter cleanup cannot cancel a transfer adopted by a new waiter")
+        second.cancel()
+        let secondResult = await second.value
+        XCTAssertEqual(secondResult, .cancelled)
+    }
+
+    func testLateCompletionFromPreviousTransferCannotResolveReplacementWaiter() async throws {
+        let asset = ChatAsset(
+            vision: false, url: "https://models.example/model.bin", fileName: "replacement-transfer-fixture.bin",
+            sha256: String(repeating: "2", count: 64), bytes: 12, directory: ChatModelStore.directory.path
+        )
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let url = try XCTUnwrap(URL(string: asset.url))
+        let oldTask = session.downloadTask(with: url)
+        let oldAsset = ChatModelDownloader.shared.trackTransfer(asset, task: oldTask)
+        defer { ChatModelDownloader.shared.forgetTransfer(oldAsset) }
+
+        let replacementTask = session.downloadTask(with: url)
+        let replacementAsset = ChatModelDownloader.shared.trackTransfer(asset, task: replacementTask)
+        defer { ChatModelDownloader.shared.forgetTransfer(replacementAsset) }
+
+        let started = expectation(description: "replacement waiter subscribes")
+        let waiter = Task { @MainActor in
+            await ChatModelDownloader.shared.waitForTransfer(
+                asset,
+                startTransfer: { started.fulfill() },
+                cancelTransfer: {}
+            )
+        }
+        await fulfillment(of: [started], timeout: 2)
+
+        ChatModelDownloader.shared.finish(oldAsset, kept: true)
+        ChatModelDownloader.shared.finish(replacementAsset, kept: false)
+        let result = await waiter.value
+        XCTAssertEqual(result, .failed, "the previous generation must not resolve the replacement transfer's waiter")
     }
 
     func testModelRedirectAllowsBoundedHTTPSCDNAndRejectsDowngradeOrCredentials() throws {
@@ -527,8 +822,8 @@ final class RoomStoreTests: XCTestCase {
         )
         let badURL = await ChatModelDownloader.shared.startAndWait(unsafeURL)
         let badPath = await ChatModelDownloader.shared.startAndWait(unsafePath)
-        XCTAssertFalse(badURL)
-        XCTAssertFalse(badPath)
+        XCTAssertEqual(badURL, .failed)
+        XCTAssertEqual(badPath, .failed)
     }
 
     func testShareInNoticeKeepsEveryKeptDetail() {
@@ -636,10 +931,11 @@ final class RoomStoreTests: XCTestCase {
     func testPickedFileIsStagedBeforeNativeShellPickedContainsHandle() async throws {
         let core = RoomEffectTestCore()
         let store = RoomStore(core: core)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("room-picked-\(UUID().uuidString).txt")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("room-picked-\(UUID().uuidString).txt")
         let bytes = Data("staged picker bytes".utf8)
         try bytes.write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
         let item = Centraid_Core_V1_ShellPickedItem.with {
             $0.path = url.path
             $0.name = url.lastPathComponent
@@ -652,10 +948,76 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertTrue(staged[0].hasStageHandle)
         XCTAssertEqual(staged[0].stageHandle.byteSize, UInt64(bytes.count))
         XCTAssertEqual(staged[0].stageHandle.contentHash.count, 64)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
         let count = await core.stageRequestCount()
         XCTAssertEqual(count, 3)
         let verbs = await core.stageRequestVerbs()
         XCTAssertEqual(verbs, ["begin", "chunk", "end"])
+    }
+
+    func testPickedFileCleanupOnlyTouchesShellOwnedTemporaryCopies() throws {
+        let testRoot = FileManager.default.temporaryDirectory.appendingPathComponent("room-cleanup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: testRoot, withIntermediateDirectories: true)
+        let manager = RoomTestFileManager(root: testRoot)
+        let ownedDirectory = testRoot.appendingPathComponent("room-scans", isDirectory: true)
+        let otherDirectory = testRoot.appendingPathComponent("member-files", isDirectory: true)
+        try FileManager.default.createDirectory(at: ownedDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: otherDirectory, withIntermediateDirectories: true)
+        let owned = ownedDirectory.appendingPathComponent("scan.jpg")
+        let other = otherDirectory.appendingPathComponent("document.pdf")
+        try Data([1]).write(to: owned)
+        try Data([2]).write(to: other)
+        defer { try? FileManager.default.removeItem(at: testRoot) }
+
+        XCTAssertTrue(RoomStore.isTemporaryPickedFile(owned, fileManager: manager))
+        XCTAssertFalse(RoomStore.isTemporaryPickedFile(other, fileManager: manager))
+        RoomStore.cleanupTemporaryPickedFiles(fileManager: manager)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: owned.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
+    }
+
+    func testPickerTemporaryCopiesAreRemovedWhenStagingFailsPartway() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let urls = ["first", "second"].map { directory.appendingPathComponent("\($0)-\(UUID().uuidString).txt") }
+        for url in urls { try Data("picker bytes".utf8).write(to: url) }
+        let items = urls.map { url in
+            Centraid_Core_V1_ShellPickedItem.with {
+                $0.path = url.path
+                $0.name = url.lastPathComponent
+                $0.mediaType = "text/plain"
+            }
+        }
+        let store = RoomStore(core: RoomEffectTestCore(failStageRequestAt: 4))
+
+        let staged = await store.stagePickedItems(items)
+        XCTAssertNil(staged)
+        for url in urls { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path)) }
+    }
+
+    func testTemporaryExportNamesAreSanitizedAndIsolated() throws {
+        let first = try FilePerformer.temporaryExportURL(name: "../../private.txt")
+        let second = try FilePerformer.temporaryExportURL(name: "../../private.txt")
+        defer {
+            FilePerformer.removeTemporaryExport(at: first)
+            FilePerformer.removeTemporaryExport(at: second)
+        }
+        XCTAssertEqual(first.lastPathComponent, "private.txt")
+        XCTAssertNotEqual(first.deletingLastPathComponent(), second.deletingLastPathComponent())
+        XCTAssertEqual(first.deletingLastPathComponent().deletingLastPathComponent(), FileManager.default.temporaryDirectory)
+    }
+
+    func testStaleFolderBookmarkRefreshKeepsGrantIdentity() throws {
+        let grant = FileGrantStore.Grant(ref: "folder:stable", label: "Receipts", bookmark: Data([1]))
+        let url = URL(fileURLWithPath: "/tmp/receipts")
+        let refreshed = try FileGrantStore.refreshedGrant(grant, url: url, stale: true) { _ in Data([2, 3]) }
+        XCTAssertEqual(refreshed.ref, grant.ref)
+        XCTAssertEqual(refreshed.label, grant.label)
+        XCTAssertEqual(refreshed.bookmark, Data([2, 3]))
+
+        let current = try FileGrantStore.refreshedGrant(grant, url: url, stale: false) { _ in XCTFail("fresh bookmarks are not rewritten"); return Data() }
+        XCTAssertEqual(current.bookmark, grant.bookmark)
     }
 
     func testOwnerCheckCapabilityErrorsDoNotCountAsDenials() {
@@ -717,6 +1079,22 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertTrue(store.currentStack.last?.room.secure == true)
     }
 
+    func testBackgroundDismissesPresentationsBeforeCoreLifecycleReturns() {
+        let store = RoomStore(core: RoomEffectTestCore())
+        var sheet = shown(instance: 7, depth: 2, key: "money/transaction", secure: false, transition: .push)
+        sheet.room.kind = .sheet
+        store.apply(sheet)
+        var stage = shown(instance: 8, depth: 2, key: "photos/viewer", secure: false, transition: .push)
+        stage.room.kind = .stage
+        store.apply(stage)
+
+        XCTAssertNotNil(store.sheet)
+        XCTAssertNotNil(store.stage)
+        store.lifecycle(foreground: false)
+        XCTAssertNil(store.sheet)
+        XCTAssertNil(store.stage)
+    }
+
     func testLatePreBackgroundSecureRoomCannotResurrectAfterForeground() {
         let store = RoomStore(core: RoomEffectTestCore())
         let home = shown(instance: 1, depth: 1, key: "home", secure: false, transition: .push)
@@ -741,20 +1119,32 @@ final class RoomStoreTests: XCTestCase {
         }
     }
 
-    func testStaleRoomResponseSuppressesOwnerPromptAndClipboardButKeepsUnrelatedEffects() {
+    func testStaleRoomResponseSuppressesSensitiveEffectsButKeepsLifecycleControls() {
         let ownerCheck = Centraid_Core_V1_ShellEffect.with {
             $0.kind = .ownerCheck(.init())
         }
         let clipboard = Centraid_Core_V1_ShellEffect.with {
             $0.kind = .clipboardCopy(.init())
         }
+        let share = Centraid_Core_V1_ShellEffect.with {
+            $0.kind = .share(.init())
+        }
         let settings = Centraid_Core_V1_ShellEffect.with {
             $0.kind = .openSettings(.init())
+        }
+        let ownerCancel = Centraid_Core_V1_ShellEffect.with {
+            $0.kind = .ownerCheck(.with { $0.cancel = true })
+        }
+        let clearOwned = Centraid_Core_V1_ShellEffect.with {
+            $0.kind = .clipboardCopy(.with { $0.clearOwned_p = true })
         }
 
         XCTAssertFalse(RoomStore.allows(effect: ownerCheck, responseEpoch: 0, secureEpochFloor: 1))
         XCTAssertFalse(RoomStore.allows(effect: clipboard, responseEpoch: 0, secureEpochFloor: 1))
+        XCTAssertFalse(RoomStore.allows(effect: share, responseEpoch: 0, secureEpochFloor: 1))
         XCTAssertTrue(RoomStore.allows(effect: settings, responseEpoch: 0, secureEpochFloor: 1))
+        XCTAssertTrue(RoomStore.allows(effect: ownerCancel, responseEpoch: 0, secureEpochFloor: 1))
+        XCTAssertTrue(RoomStore.allows(effect: clearOwned, responseEpoch: 0, secureEpochFloor: 1))
         XCTAssertTrue(RoomStore.allows(effect: ownerCheck, responseEpoch: 1, secureEpochFloor: 1))
     }
 
@@ -800,18 +1190,34 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertTrue(store.currentStack[1].room.secure)
     }
 
+    func testRoomStoreIgnoresOlderSnapshotForSameInstance() {
+        let store = RoomStore(core: RoomEffectTestCore())
+        var current = shown(instance: 55, depth: 1, key: "notes", secure: false, transition: .push, revision: 8)
+        current.room.header.title = "Current"
+        store.apply(current)
+
+        var stale = shown(instance: 55, depth: 1, key: "notes", secure: false, transition: .reload, revision: 7)
+        stale.room.header.title = "Stale"
+        store.apply(stale)
+
+        XCTAssertEqual(store.topRoom?.room.header.title, "Current")
+        XCTAssertEqual(store.topRoom?.revision, 8)
+    }
+
     private func shown(
         instance: UInt64,
         depth: UInt32,
         key: String,
         secure: Bool,
-        transition: Centraid_Core_V1_RoomTransition
+        transition: Centraid_Core_V1_RoomTransition,
+        revision: UInt64 = 0
     ) -> Centraid_Core_V1_RoomShown {
         var shown = Centraid_Core_V1_RoomShown()
         shown.tab = RustScreens.homeTab
         shown.instance = instance
         shown.depth = depth
         shown.transition = transition
+        shown.revision = revision
         shown.room.key = key
         shown.room.secure = secure
         shown.room.state = .ready(.init())
@@ -844,27 +1250,63 @@ final class RoomStoreTests: XCTestCase {
 
     func testGlanceSnapshotURLIsForwardedRawToCore() async throws {
         let json = """
-        {"v":1,"title":"Today","day":"2026-11-26","summary":"1 event","lines":[{"text":"Dentist","url":"centraid://open/event/ev1","kind":"event"}]}
+        {"v":1,"owner_vault_id":"vault-a","title":"Today","day":"2026-11-26","summary":"1 event","lines":[{"text":"Dentist","url":"centraid://open/event/ev1","kind":"event"}],"refresh_after_ms":1795651200000,"stale_sentence":"Open Centraid to refresh"}
         """
         let snapshot = try XCTUnwrap(TodayGlanceSnapshot.decode(Data(json.utf8)))
         XCTAssertEqual(snapshot.title, "Today")
         XCTAssertEqual(snapshot.lines.count, 1)
         XCTAssertEqual(snapshot.lines[0].text, "Dentist")
+        XCTAssertEqual(snapshot.ownerVaultId, "vault-a")
+        XCTAssertEqual(snapshot.staleSentence, "Open Centraid to refresh")
+        XCTAssertTrue(snapshot.isStale(now: Date(timeIntervalSince1970: 1_795_651_200)))
 
         let url = try XCTUnwrap(URL(string: snapshot.lines[0].url))
         let core = RoomEffectTestCore()
         let store = RoomStore(core: core)
         var requests = core.requests.makeAsyncIterator()
-        await store.open(deepLink: url)
-        let next = await requests.next()
-        let request = try XCTUnwrap(next)
-        guard case .room(let room)? = request.kind,
-              case .open(let open)? = room.kind
-        else { return XCTFail("Deep link did not open a room") }
-        XCTAssertEqual(open.deepLink, url.absoluteString)
+        await store.open(deepLink: url, ownerVaultId: "vault-a")
+        await store.start()
+        var openedKeys: [String] = []
+        var openedDeepLink: String?
+        var openedOwner = ""
+        while let request = await requests.next() {
+            guard case .room(let room)? = request.kind,
+                  case .open(let open)? = room.kind else { continue }
+            openedKeys.append(open.key)
+            if !open.deepLink.isEmpty {
+                openedDeepLink = open.deepLink
+                openedOwner = open.ownerVaultId
+                break
+            }
+        }
+        XCTAssertEqual(openedKeys.first, "home")
+        XCTAssertEqual(openedDeepLink, url.absoluteString)
+        XCTAssertEqual(openedOwner, "vault-a")
+        store.stop()
 
         XCTAssertNil(TodayGlanceSnapshot.decode(Data(#"{"v":2,"title":"Today","day":"2026-11-26","summary":"","lines":[]}"#.utf8)))
     }
+
+    func testWidgetOwnerURLBindingRequiresOneNonemptyOwnerParameter() throws {
+        XCTAssertEqual(
+            ShellModel.ownerVaultID(from: try XCTUnwrap(URL(string: "centraid://open/event/same-id?owner_vault_id=vault-a"))),
+            "vault-a"
+        )
+        XCTAssertNil(ShellModel.ownerVaultID(from: try XCTUnwrap(URL(string: "centraid://open/event/same-id"))))
+        XCTAssertNil(ShellModel.ownerVaultID(from: try XCTUnwrap(URL(string: "centraid://open/event/same-id?owner_vault_id="))))
+        XCTAssertNil(ShellModel.ownerVaultID(from: try XCTUnwrap(URL(string: "centraid://open/event/same-id?owner_vault_id=vault-a&owner_vault_id=vault-b"))))
+    }
+}
+
+private final class RoomTestFileManager: FileManager {
+    private let root: URL
+
+    init(root: URL) {
+        self.root = root
+        super.init()
+    }
+
+    override var temporaryDirectory: URL { root }
 }
 
 private actor RoomEffectTestCore: ScreenCore {
@@ -879,16 +1321,23 @@ private actor RoomEffectTestCore: ScreenCore {
     private nonisolated let effectSink: AsyncStream<Centraid_Core_V1_ShellEffect>.Continuation
     private let followSentence: String?
     private let failShareIn: Bool
+    private let failStageRequestAt: Int?
     private var appearance: String?
     private var stageCount = 0
     private var stageVerbs: [String] = []
     private var followTriggers = 0
     private var roomAnswers = 0
+    private var shareInCount = 0
+    private var holdShareIn = false
+    private var shareInStarted = false
+    private var shareInGate: CheckedContinuation<Void, Never>?
+    private var shareInStartWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(followSentence: String? = nil, appearance: String? = nil, failShareIn: Bool = false) {
+    init(followSentence: String? = nil, appearance: String? = nil, failShareIn: Bool = false, failStageRequestAt: Int? = nil) {
         self.followSentence = followSentence
         self.appearance = appearance
         self.failShareIn = failShareIn
+        self.failStageRequestAt = failStageRequestAt
         updates = AsyncStream { $0.finish() }
         let stream = AsyncStream<Centraid_Core_V1_ShellEffectResult>.makeStream()
         answers = stream.stream
@@ -906,11 +1355,21 @@ private actor RoomEffectTestCore: ScreenCore {
 
     func call(_ request: Centraid_Core_V1_Request) async throws -> Centraid_Core_V1_Response {
         requestSink.yield(request)
+        if case .shareIn? = request.kind {
+            shareInCount += 1
+            shareInStarted = true
+            shareInStartWaiters.forEach { $0.resume() }
+            shareInStartWaiters.removeAll()
+            if holdShareIn {
+                await withCheckedContinuation { shareInGate = $0 }
+            }
+        }
         if case .shareIn? = request.kind, failShareIn {
             throw RoomTestBridgeFailure.failed
         }
         if case .stage(let stage)? = request.kind {
             stageCount += 1
+            if stageCount == failStageRequestAt { throw RoomTestBridgeFailure.failed }
             var answer = Centraid_Core_V1_StageResponse()
             switch stage.kind {
             case .begin?:
@@ -967,6 +1426,21 @@ private actor RoomEffectTestCore: ScreenCore {
     func followTriggerCount() -> Int { followTriggers }
 
     func roomEffectAnswerCount() -> Int { roomAnswers }
+
+    func holdShareInRequest() { holdShareIn = true }
+
+    func waitForShareInRequest() async {
+        guard !shareInStarted else { return }
+        await withCheckedContinuation { shareInStartWaiters.append($0) }
+    }
+
+    func releaseShareInRequest() {
+        holdShareIn = false
+        shareInGate?.resume()
+        shareInGate = nil
+    }
+
+    func shareInRequestCount() -> Int { shareInCount }
 
     func emitEffect(_ effect: Centraid_Core_V1_ShellEffect) { effectSink.yield(effect) }
 

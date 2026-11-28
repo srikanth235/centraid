@@ -109,9 +109,6 @@ fn live_note(ctx: &CommandCtx<'_, '_>, key: &str) -> Result<std::result::Result<
 }
 
 fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if ctx.required_str("title")?.trim().is_empty() {
-        return Ok(Some("a note needs a title".to_owned()));
-    }
     if let Some(sentence) = body_refusal(ctx) {
         return Ok(Some(sentence));
     }
@@ -129,12 +126,6 @@ fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Err(sentence) = live_note(ctx, "id")? {
         return Ok(Some(sentence));
-    }
-    if ctx
-        .optional_str("title")
-        .is_some_and(|t| t.trim().is_empty())
-    {
-        return Ok(Some("a note needs a title".to_owned()));
     }
     if let Some(sentence) = body_refusal(ctx) {
         return Ok(Some(sentence));
@@ -637,7 +628,7 @@ fn named_titles(ctx: &CommandCtx<'_, '_>, titles: &[String]) -> Result<HashSet<S
 }
 
 /// The notebook of this name, made at the top level when there is none.
-fn notebook_named(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<String> {
+fn notebook_named(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<(String, bool)> {
     let found: Option<String> = ctx
         .connection()
         .query_row(
@@ -648,7 +639,7 @@ fn notebook_named(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<String> {
         )
         .optional()?;
     if let Some(id) = found {
-        return Ok(id);
+        return Ok((id, false));
     }
     let id = ctx.insert_entity_under(Kind::Notebook, title, None)?;
     ctx.connection().execute(
@@ -659,7 +650,7 @@ fn notebook_named(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<String> {
                    WHERE c.kind = ?2 AND e.parent_id IS NULL))",
         [id.as_str(), Kind::Notebook.as_str()],
     )?;
-    Ok(id)
+    Ok((id, true))
 }
 
 /// The asset files an import carries, keyed by the note they sit beside, that the store holds.
@@ -759,12 +750,27 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             unresolved += 1;
         }
     }
-    let taken: usize = fresh
+    let asset_keys: BTreeSet<NoteKey> = fresh.iter().filter_map(|(_, key)| key.clone()).collect();
+    let taken = asset_keys
         .iter()
-        .filter_map(|(_, key)| key.as_ref().and_then(|key| assets.get(key)))
+        .filter_map(|key| assets.get(key))
         .map(Vec::len)
-        .sum();
-    let ignored = total - fresh.len() - skipped - taken;
+        .try_fold(0_usize, usize::checked_add)
+        .ok_or_else(|| VaultError::Invariant {
+            context: "note import asset count overflowed".to_owned(),
+        })?;
+    let accounted = fresh
+        .len()
+        .checked_add(skipped)
+        .and_then(|count| count.checked_add(taken))
+        .ok_or_else(|| VaultError::Invariant {
+            context: "note import file counts overflowed".to_owned(),
+        })?;
+    let ignored = total
+        .checked_sub(accounted)
+        .ok_or_else(|| VaultError::Invariant {
+            context: "note import accounted for more files than were selected".to_owned(),
+        })?;
     let mut report = serde_json::json!({
         "notes": fresh.len(),
         "skipped": skipped,
@@ -775,18 +781,25 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         "links": links,
         "unresolved": unresolved,
         "dry_run": dry_run,
+        "created_ids": [],
+        "created_items": [],
     });
     if dry_run {
         return Ok(report);
     }
     let mut books: BTreeMap<String, String> = BTreeMap::new();
+    let mut created_books = BTreeSet::new();
     let mut made: Vec<String> = Vec::new();
     for (note, key) in &fresh {
         let notebook = match &note.notebook {
             Some(name) => {
                 let folded = name.to_lowercase();
                 if !books.contains_key(&folded) {
-                    books.insert(folded.clone(), notebook_named(ctx, name)?);
+                    let (id, created) = notebook_named(ctx, name)?;
+                    if created {
+                        created_books.insert(id.clone());
+                    }
+                    books.insert(folded.clone(), id);
                 }
                 books.get(&folded).cloned()
             }
@@ -836,6 +849,15 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     // A link to a note imported after the one that names it resolved when that note was made
     // (`resolve_waiting`): nothing to do here.
     report["ids"] = serde_json::json!(made);
+    let mut created_ids: Vec<String> = created_books.iter().cloned().collect();
+    created_ids.extend(made.iter().cloned());
+    report["created_ids"] = serde_json::json!(created_ids);
+    report["created_items"] = serde_json::json!(
+        created_ids
+            .iter()
+            .map(|id| serde_json::json!({ "id": id, "expected_rev": 0 }))
+            .collect::<Vec<_>>()
+    );
     Ok(report)
 }
 

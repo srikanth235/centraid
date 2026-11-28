@@ -65,6 +65,7 @@ import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitLink
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
+import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
@@ -260,15 +261,13 @@ internal fun NoteEditorCanvas(
             } else {
                 Box(Modifier.fillMaxWidth()) {
                     if (titleValue.text.isEmpty()) {
-                        KitText("Title", KitType.Hero, Surface.meta)
+                        KitText(KitWords.NOTE_EDITOR_TITLE, KitType.Hero, Surface.meta)
                     }
                     BasicTextField(
                         value = titleValue,
                         onValueChange = { incoming ->
                             titleValue = incoming
-                            if (incoming.composition == null) {
-                                emitEdit(incoming.text, bodyValue.text)
-                            }
+                            emitEdit(incoming.text, bodyValue.text)
                         },
                         singleLine = true,
                         textStyle = kitTextStyle(KitType.Hero).copy(color = Surface.ink),
@@ -277,20 +276,20 @@ internal fun NoteEditorCanvas(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("$selectorId-title")
-                            .semantics { contentDescription = "Note title" },
+                            .semantics { contentDescription = KitWords.NOTE_EDITOR_TITLE },
                     )
                 }
 
                 Box(Modifier.fillMaxWidth().heightIn(min = 140.dp)) {
                     if (bodyValue.text.isEmpty()) {
-                        KitText("Start writing…", KitType.Row, Surface.meta)
+                        KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
                     }
                     BasicTextField(
                         value = bodyValue,
                         onValueChange = { incoming ->
                             bodyValue = incoming
+                            emitEdit(titleValue.text, incoming.text)
                             if (incoming.composition == null) {
-                                emitEdit(titleValue.text, incoming.text)
                                 checkTrigger(incoming)
                             }
                         },
@@ -302,7 +301,7 @@ internal fun NoteEditorCanvas(
                             .fillMaxWidth()
                             .focusRequester(bodyFocus)
                             .testTag("$selectorId-body")
-                            .semantics { contentDescription = "Note body" },
+                            .semantics { contentDescription = KitWords.NOTE_EDITOR_BODY },
                     )
                 }
             }
@@ -427,14 +426,14 @@ private fun NoteSuggestStrip(
 }
 
 private enum class MarkdownFormatAction(val key: String, val label: String) {
-    HEADING("heading", "Heading"),
-    CHECKLIST("checklist", "Checklist"),
-    BULLET("bullet", "Bullet list"),
-    BOLD("bold", "Bold"),
-    ITALIC("italic", "Italic"),
-    CODE("code", "Code"),
-    WIKI_LINK("wiki", "Insert link"),
-    MENTION("mention", "Mention person"),
+    HEADING("heading", KitWords.NOTE_FORMAT_HEADING),
+    CHECKLIST("checklist", KitWords.NOTE_FORMAT_CHECKLIST),
+    BULLET("bullet", KitWords.NOTE_FORMAT_BULLET_LIST),
+    BOLD("bold", KitWords.NOTE_FORMAT_BOLD),
+    ITALIC("italic", KitWords.NOTE_FORMAT_ITALIC),
+    CODE("code", KitWords.NOTE_FORMAT_CODE),
+    WIKI_LINK("wiki", KitWords.NOTE_FORMAT_LINK),
+    MENTION("mention", KitWords.NOTE_FORMAT_MENTION),
 }
 
 @Composable

@@ -20,12 +20,17 @@ room app_place key="money/spending"
         item "Export" #more/export
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
-    figure "Total spent" "$144.50" caption="Budget $400.00"
-    chart #chart/spending summary="Spending by category for Nov 2026" empty="No spending in Nov 2026."
-      series bar "Spending" points=2
-        point "cat:01900000-0000-7000-8000-000000000202" x="Dining" y="$20.00"
-        point "cat:01900000-0000-7000-8000-000000000201" x="Groceries" y="$124.50"
-      rule "Budget $400.00" tone=warning
-    section #section/categories "By category"
-      row #spending/01900000-0000-7000-8000-000000000202 "Dining" trailing="$20.00"
-      row #spending/01900000-0000-7000-8000-000000000201 "Groceries" meta="Budget $400.00" trailing="$124.50"
+    section #section/currency/USD "USD"
+      figure "Total spent" "$144.50" caption="Budget $400.00"
+      chart #chart/spending/USD summary="Spending by category for Nov 2026" empty="No spending in Nov 2026."
+        series bar "Spending" points=2
+          point "cat:01900000-0000-7000-8000-000000000202" xv=1 yv=2000 x="Dining" y="$20.00" a11y="Dining: $20.00"
+          point "cat:01900000-0000-7000-8000-000000000201" xv=9 yv=12450 x="Groceries" y="$124.50" a11y="Groceries: $124.50"
+        rule "Budget $400.00" tone=warning
+        x_tick at=1 "Dining"
+        x_tick at=9 "Groceries"
+        y_tick "$0.00"
+        y_tick at=12450 "$124.50"
+      section #section/categories/USD "By category"
+        row #spending/USD/01900000-0000-7000-8000-000000000202 "Dining" trailing="$20.00"
+        row #spending/USD/01900000-0000-7000-8000-000000000201 "Groceries" meta="Budget $400.00" trailing="$124.50"

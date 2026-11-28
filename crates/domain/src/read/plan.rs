@@ -192,10 +192,10 @@ pub fn findings(
                 )));
             }
             match constant_limit(read.sql) {
-                Some(limit) if limit <= read.bound => {}
+                Some(limit) if limit == read.bound.saturating_add(1) => {}
                 other => found.push(shape(format!(
-                    "wants a constant LIMIT of at most its bound {}, found {other:?}",
-                    read.bound
+                    "wants a constant LIMIT of its bound plus one ({}), found {other:?}",
+                    read.bound.saturating_add(1)
                 ))),
             }
             if !searches.first().is_some_and(|line| {

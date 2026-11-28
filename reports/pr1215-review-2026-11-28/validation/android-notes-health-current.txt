@@ -1,0 +1,99 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 2.00s
+     Running tests/room_notes_docs_photos.rs (target/debug/deps/room_notes_docs_photos-cae4b3a33bb04f3e)
+
+running 1 test
+test notes_import_uses_catalogue_title_when_picker_has_no_display_name ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.15s
+
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 1.74s
+     Running tests/room_health_locker_chat.rs (target/debug/deps/room_health_locker_chat-9b8034908038289d)
+
+running 22 tests
+test deferred_core_reads_and_shell_backup_settings_actions ... ok
+test health_day_navigation_returns_to_today_and_keeps_historical_typical_range ... ok
+test chat_cards_open_every_supported_app_entity_kind ... ok
+test chat_live_cards_attachments_tombstones_clear_and_concepts ... ok
+test health_reading_purge_uses_the_reading_noun ... ok
+
+thread 'health_summary_axis_and_band_ignore_a_small_partial_today_value' (607330) panicked at crates/screens/tests/room_health_locker_chat.rs:1150:5:
+assertion failed: snapshot::render(&summary.room).contains("100 steps")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test health_summary_chart_keeps_elapsed_day_gaps ... ok
+test health_summary_axis_and_band_ignore_a_small_partial_today_value ... FAILED
+
+thread 'health_summary_phone_says_workouts_vitals_and_kinds_merge' (607332) panicked at crates/screens/tests/room_health_locker_chat.rs:920:5:
+missing stated value: room app_place key="health"
+  header title="Health" subtitle="2026-11-26"
+    key tool sym="ChevronLeft" "Previous day" #key/prev
+    key add sym="Edit" "Edit figures" #key/edit
+  band home=#band/home more=#band/more
+    tab "Summary" sym="Heart" selected #tab/summary
+    tab "Workouts" sym="Activity" #tab/workouts
+    tab "Vitals" sym="Pulse" #tab/vitals
+    menu #band/more/menu
+      section
+        item "Follow Health" #more/follow-health
+        item "Workout kinds" #more/kinds
+        item "Export" #more/export
+        item "Trash" secondary="30 days, then erased" #more/trash
+  ready
+    choice chips "Summary" #choice/metric
+      option "Steps" id="steps" selected
+      option "Sleep" id="sleep_min"
+      option "Active energy" id="active_energy_kcal"
+      option "Exercise" id="exercise_min"
+      option "Resting heart rate" id="resting_hr_bpm"
+    chart #chart/summary summary="Steps over the last 14 days" empty="No Steps figures yet."
+      series line "Steps" points=7
+        point "day:2026-11-19" xv=7 yv=1000 y_low=2500 y_high=5500 x="11-19" y="1,000" a11y="2026-11-19: 1,000"
+        point "day:2026-11-20" xv=8 yv=2000 y_low=2500 y_high=5500 x="11-20" y="2,000" a11y="2026-11-20: 2,000"
+        point "day:2026-11-21" xv=9 yv=3000 y_low=2500 y_high=5500 x="11-21" y="3,000" a11y="2026-11-21: 3,000"
+        point "day:2026-11-22" xv=10 yv=4000 y_low=2500 y_high=5500 x="11-22" y="4,000" a11y="2026-11-22: 4,000"
+        point "day:2026-11-23" xv=11 yv=5000 y_low=2500 y_high=5500 x="11-23" y="5,000" a11y="2026-11-23: 5,000"
+        point "day:2026-11-24" xv=12 yv=6000 y_low=2500 y_high=5500 x="11-24" y="6,000" a11y="2026-11-24: 6,000"
+        point "day:2026-11-25" xv=13 yv=7000 y_low=2500 y_high=5500 x="11-25" y="7,000" a11y="2026-11-25: 7,000"
+      x_tick at=7 "11-19"
+      x_tick at=8 "11-20"
+      x_tick at=9 "11-21"
+      x_tick at=10 "11-22"
+      x_tick at=11 "11-23"
+      x_tick at=12 "11-24"
+      x_tick at=13 "11-25"
+      y_tick at=1000 "1,000"
+      y_tick at=7000 "7,000"
+    section #section/totals "Today"
+      row #total/sleep_min "Sleep" trailing="7 h 30 min"
+      row #total/steps "Steps" trailing="9,000"
+    says phone "Phone says" take="Use phone value"
+      field "Steps" stated="8,100" mine="9,000" #says/clear/steps
+    section #section/typical "Typical range"
+      row #typical/range "Steps · previous 28 completed days" meta="7 days with recorded steps" trailing="2,500–5,500"
+
+test health_summary_phone_says_workouts_vitals_and_kinds_merge ... FAILED
+test health_today_distinguishes_no_entry_and_shows_typical_range_after_seven_days ... ok
+test health_workout_and_reading_edits_refuse_stale_revisions ... ok
+test primary_reminder_and_health_picker_read_failures_render_retry_state ... ok
+test health_vitals_and_trash_next_reach_the_sixtieth_row ... ok
+test locker_secure_wall_masked_facts_type_change_alerts_and_no_drafts ... ok
+test health_workout_next_uses_the_rendered_section_continuation ... ok
+test reading_edit_preserves_unmodified_imperial_conversion ... ok
+test reminder_snooze_uses_tap_time_not_room_build_time ... ok
+test reminders_common_date_words_do_not_block_save_or_clear_explicit_due ... ok
+test reminders_task_edit_refuses_stale_revision_and_keeps_local_draft ... ok
+test workout_edit_preserves_unmodified_precision_and_clears_notes ... ok
+test workout_form_refuses_non_finite_distance_without_logging ... ok
+test reminders_lists_task_rows_and_trash_continue_past_the_first_page ... ok
+test task_form_parent_list_chooser_pages_past_five_hundred_lists ... ok
+
+failures:
+
+failures:
+    health_summary_axis_and_band_ignore_a_small_partial_today_value
+    health_summary_phone_says_workouts_vitals_and_kinds_merge
+
+test result: FAILED. 20 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.27s
+
+error: test failed, to rerun pass `-p centraid-screens --test room_health_locker_chat`

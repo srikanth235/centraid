@@ -1,0 +1,11 @@
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+    Finished `test` profile [unoptimized] target(s) in 9.93s
+     Running unittests src/lib.rs (target/debug/deps/centraid_assist-0211bab028e61f74)
+
+running 4 tests
+test native::park::direct_command_patch_tests::event_cancel_updates_its_model_visible_status_and_unknown_commands_still_fail ... ok
+test native::park::direct_command_patch_tests::task_complete_and_settle_patch_exactly_the_world_facts_the_vault_reads ... ok
+test native::park::direct_command_patch_tests::recurring_task_completion_refuses_to_invent_a_successor ... ok
+test native::park::direct_command_patch_tests::note_edit_patches_supported_body_and_refuses_unprojected_format_atomically ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 222 filtered out; finished in 0.00s

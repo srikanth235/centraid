@@ -60,7 +60,6 @@ import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomChoice
 import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomConfirm
-import centraid.core.v1.RoomConfirmClass
 import centraid.core.v1.RoomEmpty
 import centraid.core.v1.RoomFactKind
 import centraid.core.v1.RoomFacts
@@ -83,7 +82,7 @@ import centraid.core.v1.RoomTrash
 import centraid.core.v1.RoomWall
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.CentraidRow
-import dev.centraid.android.kit.ChoiceStack
+import dev.centraid.android.kit.ConfirmSheet
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitChip
@@ -93,6 +92,7 @@ import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.KitProgressBar
 import dev.centraid.android.kit.KitRowAction
 import dev.centraid.android.kit.KitSegmented
+import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.KitSwipeRow
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitTile
@@ -509,15 +509,21 @@ internal fun RoomFactsBlock(
                     )
                 }
                 if (fact.reveal_selector_id.isNotEmpty()) {
+                    val actionLabel = fact.label.ifBlank { KitWords.DETAILS }
                     KitLink(
-                        label = if (fact.sealed_) KitWords.OPEN else KitWords.DISMISS,
+                        label = if (fact.sealed_) KitWords.reveal(actionLabel) else KitWords.hide(actionLabel),
                         onClick = { onTap(fact.reveal_selector_id) },
                         dense = true,
                         modifier = Modifier.testTag(fact.reveal_selector_id),
                     )
                 }
                 if (fact.copy_selector_id.isNotEmpty()) {
-                    IconKey("Copy", KitWords.DETAILS, fact.copy_selector_id, bordered = false) {
+                    IconKey(
+                        "Copy",
+                        KitWords.copy(fact.label.ifBlank { KitWords.DETAILS }),
+                        fact.copy_selector_id,
+                        bordered = false,
+                    ) {
                         onTap(fact.copy_selector_id)
                     }
                 }
@@ -568,17 +574,30 @@ internal fun RoomChoiceBlock(
                 )
             }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS -> {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    choice.options.forEach { option ->
-                        KitChip(
-                            label = option.label,
-                            selected = option.selected,
-                            onClick = { pick(option.id) },
-                            modifier = Modifier.testTag("${choice.selector_id}-${option.id}"),
-                        )
+                if (rememberLargestText()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        choice.options.forEach { option ->
+                            KitChip(
+                                label = option.label,
+                                selected = option.selected,
+                                onClick = { pick(option.id) },
+                                modifier = Modifier.fillMaxWidth().testTag("${choice.selector_id}-${option.id}"),
+                            )
+                        }
+                    }
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        choice.options.forEach { option ->
+                            KitChip(
+                                label = option.label,
+                                selected = option.selected,
+                                onClick = { pick(option.id) },
+                                modifier = Modifier.testTag("${choice.selector_id}-${option.id}"),
+                            )
+                        }
                     }
                 }
             }
@@ -1042,14 +1061,19 @@ internal fun RoomTrashBlock(
                         }
                         if (row.restore_selector_id.isNotEmpty()) {
                             KitLink(
-                                label = KitWords.OPEN,
+                                label = KitWords.TRASH_RESTORE,
                                 onClick = { onTap(row.restore_selector_id) },
                                 dense = true,
                                 modifier = Modifier.testTag(row.restore_selector_id),
                             )
                         }
                         if (row.purge_selector_id.isNotEmpty()) {
-                            IconKey("Trash", KitWords.DELETE, row.purge_selector_id, bordered = false) {
+                            IconKey(
+                                "Trash",
+                                KitWords.deleteItem(row.title),
+                                row.purge_selector_id,
+                                bordered = false,
+                            ) {
                                 onTap(row.purge_selector_id)
                             }
                         }
@@ -1083,44 +1107,7 @@ internal fun RoomConfirmBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-            .testTag("block-confirm"),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (confirm.title.isNotEmpty()) {
-            KitText(confirm.title, KitType.Section, Surface.ink, Modifier.semantics { heading() })
-        }
-        if (confirm.warning.isNotEmpty()) {
-            KitText(confirm.warning, KitType.Row, StateColor.Amber.text, Modifier.testTag("confirm-warning"))
-        }
-        if (confirm.body.isNotEmpty()) {
-            KitText(confirm.body, KitType.Row, Surface.body)
-        }
-        ChoiceStack(Modifier.padding(top = 6.dp)) {
-            InkButton(
-                label = confirm.confirm_label,
-                destructive = confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_OUTLINED,
-                testTag = confirm.confirm_selector_id.ifEmpty { "confirm-primary" },
-                onPress = { onTap(confirm.confirm_selector_id) },
-            )
-            if (confirm.cancel_label.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = KitGeometry.ROW_MIN)
-                        .clickable { onTap(confirm.cancel_selector_id) }
-                        .testTag(confirm.cancel_selector_id.ifEmpty { "confirm-cancel" })
-                        .semantics { role = Role.Button },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    KitText(confirm.cancel_label, KitType.Row, Surface.ink)
-                }
-            }
-        }
-    }
+    ConfirmSheet(confirm, onTap, modifier.testTag("block-confirm"))
 }
 
 @Composable

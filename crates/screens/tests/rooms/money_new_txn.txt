@@ -2,7 +2,7 @@ room editor key="money/new"
   header title="New transaction"
   ready
     form
-      money #field/amount "Amount" "$0.00" required focused
+      money #field/amount "Amount" "$0.00" minor=0 currency="USD" exponent=2 required focused
       choice #field/direction "Direction"
         option "Expense" selected
         option "Income"
@@ -10,7 +10,7 @@ room editor key="money/new"
         option "Checking" selected
         option "Savings"
       text #field/title "Payee"  rev=0
-      moment #field/date "Date" "Thu 26 Nov"
+      moment #field/date "Date" "Thu 26 Nov" value="2026-11-26" zone=
       text #field/memo "Memo"  rev=0
       choice #field/status "Status"
         option "Posted" selected

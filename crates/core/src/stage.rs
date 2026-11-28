@@ -282,6 +282,7 @@ enum Holding {
         hasher: Box<blake3::Hasher>,
         seal: Option<Box<ChunkSealer>>,
     },
+    HashOnly(Box<blake3::Hasher>),
     ExportArchive {
         file: ExportTemp,
         job_id: String,
@@ -364,6 +365,8 @@ pub enum Staged {
         expected: PlaintextHash,
         expected_len: u64,
     },
+    /// A read-only hash result; no bytes or ledger state were persisted.
+    HashOnly { hash: PlaintextHash, len: u64 },
 }
 
 fn invalid(detail: impl Into<String>) -> CoreError {
@@ -374,6 +377,7 @@ fn invalid(detail: impl Into<String>) -> CoreError {
 
 struct ParsedStageSource {
     library: bool,
+    hash_only: bool,
     archive: Option<ArchiveStageSource>,
     derivative: Option<(String, String)>,
 }
@@ -389,13 +393,16 @@ struct ArchiveStageSource {
 
 /// Read a `begin`'s fields, refusing the ones that contradict each other.
 fn source_of(begin: &wire::StageBegin) -> Result<ParsedStageSource> {
-    let (library, is_archive) = match wire::StageSource::try_from(begin.source) {
-        Ok(wire::StageSource::Unspecified | wire::StageSource::Owned) => (false, false),
-        Ok(wire::StageSource::OsLibrary) => (true, false),
-        Ok(wire::StageSource::ExportArchive) => (false, true),
+    let (library, is_archive, hash_only) = match wire::StageSource::try_from(begin.source) {
+        Ok(wire::StageSource::Unspecified | wire::StageSource::Owned) => (false, false, false),
+        Ok(wire::StageSource::OsLibrary) => (true, false, false),
+        Ok(wire::StageSource::ExportArchive) => (false, true, false),
+        Ok(wire::StageSource::HashOnly) => (false, false, true),
         Err(_) => return Err(invalid(format!("{} is not a stage source", begin.source))),
     };
-    if library == begin.os_ref.is_empty() || (is_archive && !begin.os_ref.is_empty()) {
+    if (!hash_only && library == begin.os_ref.is_empty())
+        || ((is_archive || hash_only) && !begin.os_ref.is_empty())
+    {
         return Err(invalid(if library {
             "an item from the library names its identifier (`os_ref`)"
         } else {
@@ -437,6 +444,11 @@ fn source_of(begin: &wire::StageBegin) -> Result<ParsedStageSource> {
     } else {
         None
     };
+    if hash_only && (export_fields || begin.os_edited) {
+        return Err(invalid(
+            "a hash-only stream carries no persistence metadata",
+        ));
+    }
     let derivative = match (begin.for_hash.is_empty(), begin.tier.is_empty()) {
         (true, true) => None,
         (false, false) => {
@@ -448,9 +460,9 @@ fn source_of(begin: &wire::StageBegin) -> Result<ParsedStageSource> {
                     begin.tier
                 )));
             }
-            if library {
+            if library || hash_only {
                 return Err(invalid(
-                    "a derivative is the app's own bytes, never the library's",
+                    "a derivative is the app's own bytes, never a hash-only stream",
                 ));
             }
             Some((hex::encode(parent), begin.tier.clone()))
@@ -459,6 +471,7 @@ fn source_of(begin: &wire::StageBegin) -> Result<ParsedStageSource> {
     };
     Ok(ParsedStageSource {
         library,
+        hash_only,
         archive,
         derivative,
     })
@@ -509,7 +522,9 @@ impl Staging {
             format!("stage-{minted}")
         };
         let declared = (begin.byte_size > 0).then_some(begin.byte_size);
-        let holding = if source.library {
+        let holding = if source.hash_only {
+            Holding::HashOnly(Box::new(blake3::Hasher::new()))
+        } else if source.library {
             Holding::Library {
                 os_ref: begin.os_ref.clone(),
                 edited: begin.os_edited,
@@ -657,6 +672,10 @@ impl Staging {
                 }
                 Ok(())
             }
+            Holding::HashOnly(hasher) => {
+                hasher.update(payload);
+                Ok(())
+            }
             Holding::ExportArchive {
                 file,
                 hasher,
@@ -759,6 +778,10 @@ impl Staging {
                     sealed,
                 }
             }
+            Holding::HashOnly(hasher) => Staged::HashOnly {
+                hash: PlaintextHash::from_bytes(*hasher.finalize().as_bytes()),
+                len: session.received,
+            },
             Holding::ExportArchive {
                 mut file,
                 job_id,
@@ -1291,6 +1314,34 @@ mod tests {
             rig.store.hashes().expect("lists").is_empty(),
             "the library's bytes are not copied into the app"
         );
+    }
+
+    #[test]
+    fn hash_only_stream_returns_digest_without_a_store_or_backup_area() {
+        let staging = Staging::default();
+        let bytes = payload(1_234);
+        let begin = wire::StageBegin {
+            media_type: "image/jpeg".to_owned(),
+            byte_size: bytes.len() as u64,
+            source: wire::StageSource::HashOnly as i32,
+            ..wire::StageBegin::default()
+        };
+        let begun = staging
+            .begin(
+                &begin,
+                Doors {
+                    store: None,
+                    seal: None,
+                    export: None,
+                },
+            )
+            .expect("hash-only needs no persistence door");
+        send(&staging, &begun.staging_id, &bytes).expect("all bytes are hashed");
+        let Staged::HashOnly { hash, len } = staging.end(&begun.staging_id).expect("ended") else {
+            panic!("hash-only returns a read-only result");
+        };
+        assert_eq!(hash, PlaintextHash::of(&bytes));
+        assert_eq!(len, bytes.len() as u64);
     }
 
     fn planned_of(bytes: &[u8], owed: Option<BTreeSet<Name>>) -> Planned {

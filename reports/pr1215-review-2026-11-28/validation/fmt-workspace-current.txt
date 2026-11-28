@@ -1,0 +1,2 @@
+Command: cargo fmt --all && cargo fmt --all -- --check
+Result: PASS (formatter completed; check produced no diff)

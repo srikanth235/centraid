@@ -121,7 +121,13 @@ fn a_place_merged_into_another_takes_every_column_that_named_it() {
         .as_str()
         .expect("an id")
         .to_owned();
-    let hash = centraid_vault::blob::content_digest(b"cafe");
+    let hash = w
+        .scratch
+        .vault
+        .blobs()
+        .expect("a store")
+        .put(b"cafe")
+        .expect("stored");
     w.ok("blob.stage", json!({ "hash": hash, "size": 4 }));
     let photo = w.ok(
         "photo.add",
@@ -197,5 +203,109 @@ fn a_category_merged_into_another_files_its_parts_budget_and_rules_under_the_oth
             &[]
         ),
         4_000
+    );
+}
+
+#[test]
+fn category_budget_overlaps_require_a_choice_before_any_merge_write_even_when_equal() {
+    let w = World::new("merge_budget_equal_conflict");
+    let source = "category:food.groceries";
+    let destination = "category:food.dining";
+    for category in [source, destination] {
+        w.ok(
+            "budget.set",
+            json!({ "month": "2026-03", "category_id": category, "amount_minor": 500, "carry": true }),
+        );
+    }
+    let reason = w.refused(
+        "concept.merge",
+        json!({ "from": source, "into": destination }),
+    );
+    assert!(reason.contains("2026-03"), "{reason}");
+    assert!(exists(&w, source) && exists(&w, destination));
+    assert_eq!(
+        w.strings("SELECT category_id || '|' || amount_minor || '|' || carry FROM budget ORDER BY category_id", &[]),
+        ["category:food.dining|500|1", "category:food.groceries|500|1"]
+    );
+}
+
+#[test]
+fn category_budget_source_and_destination_choices_keep_the_chosen_rows() {
+    for (seed, choice, amount, carry) in [
+        ("merge_budget_source", "source", 600, 1),
+        ("merge_budget_destination", "destination", 400, 0),
+    ] {
+        let w = World::new(seed);
+        let source = "category:food.groceries";
+        let destination = "category:food.dining";
+        w.ok(
+            "budget.set",
+            json!({ "month": "2026-03", "category_id": source, "amount_minor": 600, "carry": true }),
+        );
+        w.ok(
+            "budget.set",
+            json!({ "month": "2026-03", "category_id": destination, "amount_minor": 400, "carry": false }),
+        );
+        w.ok(
+            "concept.merge",
+            json!({
+                "from": source,
+                "into": destination,
+                "budget_choices": [{ "month": "2026-03", "choice": choice }]
+            }),
+        );
+        assert_eq!(
+            w.one::<String>(
+                "SELECT amount_minor || '|' || carry FROM budget WHERE category_id = ?1 AND month = '2026-03'",
+                &[destination]
+            ),
+            format!("{amount}|{carry}")
+        );
+    }
+}
+
+#[test]
+fn combining_conflicting_budget_carry_requires_choice_and_sums_once() {
+    let w = World::new("merge_budget_combine");
+    let source = "category:food.groceries";
+    let destination = "category:food.dining";
+    w.ok(
+        "budget.set",
+        json!({ "month": "2026-03", "category_id": source, "amount_minor": 600, "carry": true }),
+    );
+    w.ok(
+        "budget.set",
+        json!({ "month": "2026-03", "category_id": destination, "amount_minor": 400, "carry": false }),
+    );
+    let reason = w.refused(
+        "concept.merge",
+        json!({
+            "from": source,
+            "into": destination,
+            "budget_choices": [{ "month": "2026-03", "choice": "combine" }]
+        }),
+    );
+    assert!(reason.contains("carry"), "{reason}");
+    assert!(exists(&w, source) && exists(&w, destination));
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM budget WHERE month = '2026-03'", &[]),
+        2
+    );
+
+    w.ok(
+        "concept.merge",
+        json!({
+            "from": source,
+            "into": destination,
+            "budget_choices": [{ "month": "2026-03", "choice": "combine", "carry": true }]
+        }),
+    );
+    assert!(!exists(&w, source));
+    assert_eq!(
+        w.one::<String>(
+            "SELECT amount_minor || '|' || carry FROM budget WHERE category_id = ?1 AND month = '2026-03'",
+            &[destination]
+        ),
+        "1000|1"
     );
 }

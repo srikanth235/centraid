@@ -173,15 +173,17 @@ pub fn route(manifest: &Manifest, head: &[u8]) -> Route {
         return Route::Ics;
     }
     if ext == "csv" || mime.contains("csv") || mime.contains("comma-separated") {
-        let header = String::from_utf8_lossy(head)
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let names_people = ["name", "email", "phone"]
-            .iter()
-            .any(|column| header.contains(column))
-            && !header.contains("amount");
+        let header_text = String::from_utf8_lossy(head);
+        let header = header_text.lines().next().unwrap_or_default();
+        let columns: Vec<String> = header
+            .split([',', ';', '\t'])
+            .map(|column| column.trim().trim_matches('"').trim().to_ascii_lowercase())
+            .collect();
+        let has = |column: &str| columns.iter().any(|cell| cell == column);
+        let sensitive_export =
+            has("password") || has("amount") || has("balance") || (has("url") && has("username"));
+        let names_people =
+            ["name", "email", "phone"].iter().any(|column| has(column)) && !sensitive_export;
         return if names_people {
             Route::CsvPeople
         } else {
@@ -357,17 +359,33 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
         }
         Route::Ics => {
             let text = std::fs::read_to_string(&payload).map_err(|e| e.to_string())?;
-            let events = parse_ics_events(&text);
-            if events.is_empty() {
+            let calendar = parse_ics_calendar(&text);
+            if calendar.events.is_empty() {
                 return Err("no events found in calendar file".to_owned());
             }
-            for (idx, mut input) in events.into_iter().enumerate() {
-                if let Some(obj) = input.as_object_mut() {
-                    obj.insert("arrived_via".to_owned(), Value::String("ics".to_owned()));
-                    obj.insert("arrived_label".to_owned(), Value::String(named.clone()));
-                }
-                filer.command("event.propose", &input, &format!("{key}:{idx}"))?;
+            if calendar.invalid_event_count > 0 {
+                return Err("some calendar events could not be read; nothing was filed".to_owned());
             }
+            if calendar.unsupported_recurrence_id_count > 0
+                || calendar.duplicate_uid_count > 0
+                || calendar
+                    .method
+                    .as_deref()
+                    .is_some_and(|method| !method.eq_ignore_ascii_case("PUBLISH"))
+            {
+                return Err(
+                    "this calendar file contains events that cannot be imported safely".to_owned(),
+                );
+            }
+            filer.command(
+                "event.import_ics",
+                &json!({
+                    "events": calendar.events,
+                    "arrived_via": "ics",
+                    "arrived_label": named
+                }),
+                &key,
+            )?;
         }
         Route::Later(_) => {}
     }
@@ -414,6 +432,11 @@ fn unescape_ics_text(value: &str) -> String {
 
 fn parse_ics_moment(params: &str, value: &str) -> Option<(String, &'static str, Option<String>)> {
     let v = value.trim();
+    // The fixed-width fields below are ASCII in RFC 5545. Check bytes before using
+    // string ranges so a malformed multi-byte value cannot panic the share-in drain.
+    if !v.is_ascii() {
+        return None;
+    }
     let tzid = params.split(';').find_map(|p| {
         let (k, val) = p.split_once('=')?;
         k.eq_ignore_ascii_case("TZID")
@@ -462,14 +485,15 @@ fn parse_trigger_minutes(value: &str) -> Option<i64> {
         }
         let n: i64 = num.parse().ok()?;
         num.clear();
-        match (in_time, ch) {
-            (false, 'W') => mins += n * 7 * 24 * 60,
-            (false, 'D') => mins += n * 24 * 60,
-            (true, 'H') => mins += n * 60,
-            (true, 'M') => mins += n,
-            (true, 'S') => mins += n / 60,
+        let component = match (in_time, ch) {
+            (false, 'W') => n.checked_mul(7 * 24 * 60)?,
+            (false, 'D') => n.checked_mul(24 * 60)?,
+            (true, 'H') => n.checked_mul(60)?,
+            (true, 'M') => n,
+            (true, 'S') => n / 60,
             _ => return None,
-        }
+        };
+        mins = mins.checked_add(component)?;
     }
     Some(mins.clamp(0, 525_600))
 }
@@ -480,12 +504,29 @@ fn day_before(iso_day: &str) -> Option<String> {
     Some(centraid_vault::clock::format_iso_ms(ms - 86_400_000)[..10].to_owned())
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct IcsCalendar {
+    pub method: Option<String>,
+    pub events: Vec<Value>,
+    pub unsupported_recurrence_id_count: usize,
+    pub invalid_event_count: usize,
+    pub duplicate_uid_count: usize,
+}
+
 #[must_use]
 pub fn parse_ics_events(text: &str) -> Vec<Value> {
-    let mut events = Vec::new();
+    parse_ics_calendar(text).events
+}
+
+#[must_use]
+pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
+    let mut calendar = IcsCalendar::default();
     let mut in_event = false;
     let mut in_alarm = false;
     let mut title = String::new();
+    let mut uid: Option<String> = None;
+    let mut sequence: Option<String> = None;
+    let mut recurrence_id = false;
     let mut starts: Option<(String, &'static str, Option<String>)> = None;
     let mut ends: Option<(String, &'static str, Option<String>)> = None;
     let mut location = String::new();
@@ -500,6 +541,9 @@ pub fn parse_ics_events(text: &str) -> Vec<Value> {
             in_event = true;
             in_alarm = false;
             title.clear();
+            uid = None;
+            sequence = None;
+            recurrence_id = false;
             starts = None;
             ends = None;
             location.clear();
@@ -511,69 +555,91 @@ pub fn parse_ics_events(text: &str) -> Vec<Value> {
             continue;
         }
         if line.eq_ignore_ascii_case("END:VEVENT") {
-            if in_event && let Some((start_val, timing, zone)) = starts.take() {
-                let mut obj = serde_json::Map::new();
-                let clean_title = if title.trim().is_empty() {
-                    "Untitled".to_owned()
-                } else {
-                    title.trim().to_owned()
-                };
-                obj.insert("title".to_owned(), Value::String(clean_title));
-                obj.insert("starts".to_owned(), Value::String(start_val.clone()));
-                obj.insert("timing".to_owned(), Value::String(timing.to_owned()));
-                if let Some(z) = zone {
-                    obj.insert("zone".to_owned(), Value::String(z));
+            if in_event {
+                if recurrence_id {
+                    calendar.unsupported_recurrence_id_count += 1;
                 }
-                if let Some((end_val, end_timing, _)) = ends.take() {
-                    if timing == "all-day" && end_timing == "all-day" {
-                        if let Some(inclusive) = day_before(&end_val)
-                            && inclusive >= start_val
-                        {
-                            obj.insert("ends".to_owned(), Value::String(inclusive));
-                        }
-                    } else if end_val >= start_val {
-                        obj.insert("ends".to_owned(), Value::String(end_val));
+                if let Some((start_val, timing, zone)) = starts.take() {
+                    let mut obj = serde_json::Map::new();
+                    let clean_title = if title.trim().is_empty() {
+                        "Untitled".to_owned()
+                    } else {
+                        title.trim().to_owned()
+                    };
+                    obj.insert("title".to_owned(), Value::String(clean_title));
+                    obj.insert("starts".to_owned(), Value::String(start_val.clone()));
+                    obj.insert("timing".to_owned(), Value::String(timing.to_owned()));
+                    if let Some(uid) = uid.as_ref() {
+                        obj.insert("uid".to_owned(), Value::String(uid.clone()));
                     }
+                    if let Some(sequence) = sequence.as_ref() {
+                        obj.insert("sequence".to_owned(), Value::String(sequence.clone()));
+                    }
+                    if let Some(z) = zone {
+                        obj.insert("zone".to_owned(), Value::String(z));
+                    }
+                    if let Some((end_val, end_timing, _)) = ends.take() {
+                        if timing == "all-day" && end_timing == "all-day" {
+                            if let Some(inclusive) = day_before(&end_val)
+                                && inclusive >= start_val
+                            {
+                                obj.insert("ends".to_owned(), Value::String(inclusive));
+                            }
+                        } else if end_val >= start_val {
+                            obj.insert("ends".to_owned(), Value::String(end_val));
+                        }
+                    }
+                    if !location.trim().is_empty() {
+                        obj.insert(
+                            "location".to_owned(),
+                            Value::String(location.trim().to_owned()),
+                        );
+                    }
+                    if !description.trim().is_empty() {
+                        obj.insert(
+                            "description".to_owned(),
+                            Value::String(description.trim().to_owned()),
+                        );
+                    }
+                    if !url.trim().is_empty() {
+                        obj.insert("url".to_owned(), Value::String(url.trim().to_owned()));
+                    }
+                    if !rule.trim().is_empty() {
+                        obj.insert("rule".to_owned(), Value::String(rule.trim().to_owned()));
+                    }
+                    if !guests.is_empty() {
+                        obj.insert(
+                            "guests".to_owned(),
+                            Value::Array(std::mem::take(&mut guests)),
+                        );
+                    }
+                    if !reminders.is_empty() {
+                        reminders.sort_unstable();
+                        reminders.dedup();
+                        obj.insert(
+                            "reminders".to_owned(),
+                            Value::Array(reminders.iter().map(|m| json!(*m)).collect()),
+                        );
+                    }
+                    calendar.events.push(Value::Object(obj));
+                } else {
+                    calendar.invalid_event_count += 1;
                 }
-                if !location.trim().is_empty() {
-                    obj.insert(
-                        "location".to_owned(),
-                        Value::String(location.trim().to_owned()),
-                    );
-                }
-                if !description.trim().is_empty() {
-                    obj.insert(
-                        "description".to_owned(),
-                        Value::String(description.trim().to_owned()),
-                    );
-                }
-                if !url.trim().is_empty() {
-                    obj.insert("url".to_owned(), Value::String(url.trim().to_owned()));
-                }
-                if !rule.trim().is_empty() {
-                    obj.insert("rule".to_owned(), Value::String(rule.trim().to_owned()));
-                }
-                if !guests.is_empty() {
-                    obj.insert(
-                        "guests".to_owned(),
-                        Value::Array(std::mem::take(&mut guests)),
-                    );
-                }
-                if !reminders.is_empty() {
-                    reminders.sort_unstable();
-                    reminders.dedup();
-                    obj.insert(
-                        "reminders".to_owned(),
-                        Value::Array(reminders.iter().map(|m| json!(*m)).collect()),
-                    );
-                }
-                events.push(Value::Object(obj));
             }
             in_event = false;
             in_alarm = false;
             continue;
         }
         if !in_event {
+            if let Some((head, value)) = line.split_once(':') {
+                let prop = head.split(';').next().unwrap_or(head);
+                if prop.eq_ignore_ascii_case("METHOD") {
+                    let method = value.trim().to_owned();
+                    if !method.is_empty() {
+                        calendar.method = Some(method);
+                    }
+                }
+            }
             continue;
         }
         if line.eq_ignore_ascii_case("BEGIN:VALARM") {
@@ -598,6 +664,9 @@ pub fn parse_ics_events(text: &str) -> Vec<Value> {
         }
         match prop.to_ascii_uppercase().as_str() {
             "SUMMARY" => title = unescape_ics_text(value),
+            "UID" => uid = (!value.trim().is_empty()).then(|| value.trim().to_owned()),
+            "SEQUENCE" => sequence = (!value.trim().is_empty()).then(|| value.trim().to_owned()),
+            "RECURRENCE-ID" => recurrence_id = true,
             "DTSTART" => starts = parse_ics_moment(params, value),
             "DTEND" => ends = parse_ics_moment(params, value),
             "LOCATION" => location = unescape_ics_text(value),
@@ -628,14 +697,37 @@ pub fn parse_ics_events(text: &str) -> Vec<Value> {
             _ => {}
         }
     }
-    events
+    if in_event {
+        calendar.invalid_event_count += 1;
+    }
+    let mut seen_uids = std::collections::BTreeSet::new();
+    for event in &calendar.events {
+        if let Some(uid) = event.get("uid").and_then(Value::as_str)
+            && !seen_uids.insert(uid.to_owned())
+        {
+            calendar.duplicate_uid_count += 1;
+        }
+    }
+    calendar
 }
 
 /// File every item in `inbox` and delete what was filed.
 pub fn drain(inbox: &Path, filer: &dyn Filer) -> Report {
+    drain_cancellable(inbox, filer, || Ok(()))
+        .expect("the non-cancellable compatibility drain cannot be cancelled")
+}
+
+/// Drain until empty or cooperatively stop between files and stage chunks. A stopped item stays
+/// in the inbox unless its command already succeeded, in which case the UUID ledger settles it.
+pub fn drain_cancellable(
+    inbox: &Path,
+    filer: &dyn Filer,
+    mut check: impl FnMut() -> crate::error::Result<()>,
+) -> crate::error::Result<Report> {
     let seen = drained(inbox);
     let mut report = Report::default();
     for item in list(inbox) {
+        check()?;
         let uuid = item.uuid.clone();
         if seen.contains(&uuid) {
             let _ = std::fs::remove_dir_all(&item.dir);
@@ -657,10 +749,14 @@ pub fn drain(inbox: &Path, filer: &dyn Filer) -> Report {
                     Err(why) => report.items.push((uuid, Fate::Kept(why))),
                 }
             }
-            Err(why) => report.items.push((uuid, Fate::Kept(why))),
+            Err(why) => {
+                check()?;
+                report.items.push((uuid, Fate::Kept(why)));
+            }
         }
     }
-    report
+    check()?;
+    Ok(report)
 }
 
 fn read_head(payload: &Path) -> Vec<u8> {
@@ -678,11 +774,14 @@ const CHUNK: usize = 64 * 1024;
 
 /// The core as the drain's filer: commands through its one write path, bytes through the stage
 /// door in 64 KiB frames, existence from one read of `entity`.
-pub struct CoreFiler<'a>(pub &'a crate::Handle);
+pub struct CoreFiler<'a> {
+    pub handle: &'a crate::Handle,
+    pub(crate) cancellation: crate::handle::Cancellation,
+}
 
 impl Filer for CoreFiler<'_> {
     fn command(&self, name: &str, input: &Value, invoke_key: &str) -> Result<Value, String> {
-        self.0
+        self.handle
             .command(name, input, invoke_key)
             .map(|outcome| outcome.output)
             .map_err(|error| error.to_string())
@@ -693,7 +792,7 @@ impl Filer for CoreFiler<'_> {
         use std::io::Read as _;
         let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
         let call = |kind: wire::stage_request::Kind| {
-            self.0
+            self.handle
                 .call(&wire::Request {
                     kind: Some(wire::request::Kind::Stage(wire::StageRequest {
                         kind: Some(kind),
@@ -718,6 +817,12 @@ impl Filer for CoreFiler<'_> {
         let mut buffer = vec![0_u8; CHUNK];
         let mut seq = 0_u64;
         loop {
+            if self.cancellation.check().is_err() {
+                let _ = call(wire::stage_request::Kind::Abort(wire::StageAbort {
+                    staging_id: begun.staging_id.clone(),
+                }));
+                return Err("share-in drain cancelled".to_owned());
+            }
             let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
             if read == 0 {
                 break;
@@ -745,7 +850,7 @@ impl Filer for CoreFiler<'_> {
     }
 
     fn exists(&self, id: &str) -> Result<bool, String> {
-        self.0
+        self.handle
             .with_vault(|vault| {
                 vault
                     .read(|connection| Ok(centraid_domain::glance::entity_held(connection, id)?))

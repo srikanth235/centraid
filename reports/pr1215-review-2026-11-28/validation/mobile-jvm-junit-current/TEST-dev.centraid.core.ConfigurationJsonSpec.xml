@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="ConfigurationJsonSpec[jvm]" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-11-28T16:01:30.089Z" hostname="4418e1e57012" time="0.054">
+  <properties/>
+  <testcase name="a plain open carries no seed, and absent is not an empty string[jvm]" classname="dev.centraid.core.ConfigurationJsonSpec" time="0.001"/>
+  <testcase name="the seed rides with its derivation index, because one without the other seals nothing[jvm]" classname="dev.centraid.core.ConfigurationJsonSpec" time="0.03"/>
+  <testcase name="a shelf is opened by its directory, with the demo seed only when a debug build has one[jvm]" classname="dev.centraid.core.ConfigurationJsonSpec" time="0.017"/>
+  <testcase name="no open carries a device secret: a gateway knows the phone by its token (#1080 A21)[jvm]" classname="dev.centraid.core.ConfigurationJsonSpec" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

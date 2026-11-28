@@ -400,7 +400,7 @@ pub(super) fn epoch_ms(value: &str) -> Option<i64> {
 
 /// `ends` carried to a start that moved: the same length after the new start, in the form the
 /// timing keeps (a floating clock to the minute).
-pub(super) fn moved_end(
+pub(crate) fn moved_end(
     timing: Semantics,
     was_starts: &str,
     was_ends: &str,

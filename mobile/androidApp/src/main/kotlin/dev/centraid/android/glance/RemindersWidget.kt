@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Bundle
 import android.widget.RemoteViews
 import dev.centraid.android.R
+import dev.centraid.design.KitWords
 
 public class RemindersWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) =
@@ -30,16 +31,18 @@ public class RemindersWidget : AppWidgetProvider() {
             GlanceWidgets.openUrl(context, null, GlanceWidgets.SLOT_REMINDERS)
                 ?.let { views.setOnClickPendingIntent(R.id.glance_root, it) }
             if (snapshot == null) {
-                views.setTextViewText(R.id.glance_title, "Reminders")
+                views.setTextViewText(R.id.glance_title, KitWords.REMINDERS_LABEL)
                 for (id in intArrayOf(R.id.glance_count, R.id.glance_count_label, R.id.glance_overdue, R.id.glance_flagged)) {
                     views.show(id, false)
                 }
-                views.setTextViewText(R.id.glance_message, "Open Centraid")
+                views.setTextViewText(R.id.glance_message, KitWords.OPEN_CENTRAID)
                 views.show(R.id.glance_message, true)
-                views.describe(R.id.glance_root, "Reminders", "Open Centraid")
+                views.describe(R.id.glance_root, KitWords.REMINDERS_LABEL, KitWords.OPEN_CENTRAID)
                 return views
             }
-            val tasks = snapshot.lines.filter { it.kind == "task" }
+            val stale = snapshot.stale(now)
+            val message = if (stale) snapshot.staleSentence else snapshot.summary
+            val tasks = if (stale) emptyList() else snapshot.lines.filter { it.kind == "task" }
             views.setTextViewText(R.id.glance_title, snapshot.title)
             views.show(R.id.glance_count, tasks.isNotEmpty())
             views.show(R.id.glance_count_label, tasks.isNotEmpty())
@@ -47,12 +50,12 @@ public class RemindersWidget : AppWidgetProvider() {
             views.show(R.id.glance_flagged, false)
             views.show(R.id.glance_message, tasks.isEmpty())
             if (tasks.isEmpty()) {
-                views.setTextViewText(R.id.glance_message, snapshot.summary)
+                views.setTextViewText(R.id.glance_message, message)
             } else {
                 views.setTextViewText(R.id.glance_count, tasks.size.toString())
                 views.setTextViewText(R.id.glance_count_label, snapshot.summary)
             }
-            views.describe(R.id.glance_root, snapshot.title, snapshot.summary)
+            views.describe(R.id.glance_root, snapshot.title, message)
             return views
         }
 
@@ -60,24 +63,28 @@ public class RemindersWidget : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.glance_reminders_wide)
             GlanceWidgets.openUrl(context, null, GlanceWidgets.SLOT_REMINDERS)
                 ?.let { views.setOnClickPendingIntent(R.id.glance_root, it) }
-            GlanceWidgets.openUrl(context, null, GlanceWidgets.SLOT_ADD)
+            GlanceWidgets.openUrl(context, snapshot?.quickAddUrl, GlanceWidgets.SLOT_ADD)
                 ?.let { views.setOnClickPendingIntent(R.id.glance_add, it) }
             if (snapshot == null) {
-                views.setTextViewText(R.id.glance_title, "Reminders")
+                views.setTextViewText(R.id.glance_title, KitWords.REMINDERS_LABEL)
                 views.setTextViewText(R.id.glance_add, "+")
+                views.setContentDescription(R.id.glance_add, KitWords.REMINDERS_QUICK_ADD)
                 views.setTextViewText(R.id.glance_today, "")
-                views.setTextViewText(R.id.glance_message, "Open Centraid")
+                views.setTextViewText(R.id.glance_message, KitWords.OPEN_CENTRAID)
                 views.show(R.id.glance_message, true)
                 for (slot in ROWS.indices) views.show(ROWS[slot], false)
-                views.describe(R.id.glance_root, "Reminders", "Open Centraid")
+                views.describe(R.id.glance_root, KitWords.REMINDERS_LABEL, KitWords.OPEN_CENTRAID)
                 return views
             }
-            val rows = snapshot.lines.filter { it.kind == "task" }.take(ROWS.size)
+            val stale = snapshot.stale(now)
+            val message = if (stale) snapshot.staleSentence else snapshot.summary
+            val rows = if (stale) emptyList() else snapshot.lines.filter { it.kind == "task" }.take(ROWS.size)
             views.setTextViewText(R.id.glance_title, snapshot.title)
-            views.setTextViewText(R.id.glance_today, snapshot.summary)
+            views.setTextViewText(R.id.glance_today, if (stale) "" else snapshot.summary)
             views.setTextViewText(R.id.glance_add, "+")
+            views.setContentDescription(R.id.glance_add, KitWords.REMINDERS_QUICK_ADD)
             views.show(R.id.glance_message, rows.isEmpty())
-            if (rows.isEmpty()) views.setTextViewText(R.id.glance_message, snapshot.summary)
+            if (rows.isEmpty()) views.setTextViewText(R.id.glance_message, message)
             val said = mutableListOf(snapshot.title)
             for (slot in ROWS.indices) {
                 val row = rows.getOrNull(slot)
@@ -92,7 +99,7 @@ public class RemindersWidget : AppWidgetProvider() {
                 views.show(FLAGS[slot], false)
                 said += row.text
             }
-            if (rows.isEmpty()) said += snapshot.summary
+            if (rows.isEmpty()) said += message
             views.describe(R.id.glance_root, *said.toTypedArray())
             return views
         }

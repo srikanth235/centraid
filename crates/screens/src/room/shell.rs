@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::blocks::{self, Confirm, glyph};
 use super::form::{self, Explicit, Save};
 use super::frame::room;
-use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
 use crate::backup::{line, reading};
 use crate::strings::{
@@ -72,7 +72,7 @@ fn status_of(door: &dyn super::door::Door) -> Result<wire::BackupStatusResponse,
                 wire::BackupStatusRequest {},
             )),
         })
-        .map_err(|refused| refused.0)?;
+        .map_err(|_| words::backup_not_ready(EN))?;
     match response.kind {
         Some(wire::response::Kind::BackupStatus(status)) => Ok(status),
         _ => Err(words::backup_not_ready(EN)),
@@ -188,7 +188,7 @@ impl RoomScreen for Settings {
         .into_block();
         let version = blocks::facts(vec![blocks::fact(
             &settings_words::settings_version(EN),
-            &words::settings_version_value(EN),
+            env!("CARGO_PKG_VERSION"),
             wire::RoomFactKind::Text,
         )]);
 
@@ -418,7 +418,14 @@ impl RoomScreen for RecoveryKeyConfirm {
 
     fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "recovery:owner" {
-            return Outcome::say(&shared::owner_reason_reveal(EN));
+            let mut outcome = Outcome::effect(
+                "recovery:opened",
+                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
+                    route: Some(crate::custody::routes::show()),
+                }),
+            );
+            outcome.nav = Nav::Pop;
+            return outcome;
         }
         Outcome::default()
     }

@@ -119,7 +119,7 @@ fn the_database_refuses_to_delete_what_a_row_still_points_at() {
         "DELETE FROM entity WHERE id = 'workout_kind:run'".to_owned(),
     ] {
         if sql.contains("workout_kind") {
-            // Nothing names it yet: it goes, and the same delete is refused once a workout does.
+            // A workout row names this kind, so the database must reject deleting its target.
             let workout = scratch.vault.ids().next();
             scratch
                 .vault
@@ -133,13 +133,17 @@ fn the_database_refuses_to_delete_what_a_row_still_points_at() {
                 })
                 .expect("a workout");
         }
-        let refused = scratch
+        let refusal = scratch
             .vault
             .commit(|tx| {
                 tx.connection().execute_batch(&sql)?;
                 Ok(())
             })
-            .is_err();
-        assert!(refused, "the database took `{sql}`");
+            .expect_err("the database must refuse deleting a referenced row")
+            .to_string();
+        assert!(
+            refusal.contains("FOREIGN KEY constraint failed"),
+            "expected the foreign key to refuse `{sql}`, got {refusal}"
+        );
     }
 }

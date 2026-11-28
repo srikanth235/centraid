@@ -8,8 +8,17 @@ struct RoomTextSync: Equatable, Sendable {
         return lastSentSeq
     }
 
-    func shouldAdopt(remoteValue: String, remoteRev: UInt64, localText: String) -> Bool {
-        remoteValue != localText && remoteRev >= lastSentSeq
+    func shouldAdopt(remoteValue: String, acceptedSeq: UInt64, localText: String) -> Bool {
+        remoteValue != localText && acceptedSeq >= lastSentSeq
+    }
+
+    func shouldAdoptSecret(
+        remoteValue: String,
+        acceptedSeq: UInt64,
+        localText: String,
+        masked: Bool
+    ) -> Bool {
+        !masked && shouldAdopt(remoteValue: remoteValue, acceptedSeq: acceptedSeq, localText: localText)
     }
 }
 
@@ -89,14 +98,14 @@ struct RoomTextField: View {
             let seq = sync.nextSeq()
             onEdit(seq, limited)
         }
-        .onChange(of: text.rev) { _, rev in
-            if sync.shouldAdopt(remoteValue: text.value, remoteRev: rev, localText: typed) {
-                typed = text.value
+        .onChange(of: text.value) { _, remote in
+            if sync.shouldAdopt(remoteValue: remote, acceptedSeq: text.acceptedSeq, localText: typed) {
+                typed = remote
             }
         }
-        .onChange(of: text.value) { _, remote in
-            if sync.shouldAdopt(remoteValue: remote, remoteRev: text.rev, localText: typed) {
-                typed = remote
+        .onChange(of: text.acceptedSeq) { _, _ in
+            if sync.shouldAdopt(remoteValue: text.value, acceptedSeq: text.acceptedSeq, localText: typed) {
+                typed = text.value
             }
         }
         .onChange(of: focusedOnAppear) { _, now in

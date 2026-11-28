@@ -3,7 +3,7 @@
 //!
 //! **THE FORMAT IS PERMANENT ONCE WRITTEN.** A byte of it changing would make every file a member
 //! ever sealed unopenable, so `tests/vectors/lkf1.json` commits a sealed file, a file with its tail
-//! cut off and a file with two chunks swapped, and `tests/locker_sealed_file.rs` holds this module
+//! cut off and a file with two chunks swapped, and `tests/locker_files.rs` holds this module
 //! to them.
 //!
 //! ```text

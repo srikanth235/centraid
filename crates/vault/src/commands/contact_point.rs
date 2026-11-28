@@ -79,6 +79,11 @@ fn invalid(kind: &str, key: &str) -> Option<&'static str> {
     }
 }
 
+/// Validate a normalized contact value for aggregate person-form saves.
+pub(crate) fn invalid_value(kind: &str, key: &str) -> Option<&'static str> {
+    invalid(kind, key)
+}
+
 // ---------------------------------------------------------------------------
 // The follower's `points` field
 // ---------------------------------------------------------------------------

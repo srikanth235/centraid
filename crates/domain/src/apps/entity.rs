@@ -236,7 +236,7 @@ pub const REVISIONS: Read<RevisionRow> = read(
         name: "entity.revisions",
         shape: Shape::BoundedChild,
         sql: "SELECT seq, at, actor, cause FROM revision \
-              WHERE entity_id = :id ORDER BY seq DESC LIMIT 50",
+              WHERE entity_id = :id ORDER BY seq DESC LIMIT 51",
         params: &[param("id", ParamTy::Id)],
         reads: &["revision"],
         across: &[],
@@ -268,7 +268,7 @@ pub const ATTACHMENTS: Read<EntityRef> = read(
         sql: "SELECT e.id AS id, e.kind AS kind, e.title AS title \
               FROM edge x JOIN entity e ON e.id = x.from_id \
               WHERE x.to_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL \
-              ORDER BY x.from_id DESC LIMIT 20",
+              ORDER BY x.from_id DESC LIMIT 21",
         params: &[param("id", ParamTy::Id)],
         reads: &["edge"],
         across: &["entity"],
@@ -289,7 +289,7 @@ pub const LINKED: Read<String> = read(
               SELECT l.a AS id FROM link l \
               WHERE l.b = :id \
                 AND EXISTS (SELECT 1 FROM entity e WHERE e.id = l.a AND e.deleted_at IS NULL) \
-              ORDER BY id LIMIT 50",
+              ORDER BY id LIMIT 51",
         params: &[param("id", ParamTy::Id)],
         reads: &["link"],
         across: &["entity"],
@@ -306,7 +306,7 @@ pub const MENTIONED_IN: Read<Titled> = read(
         sql: "SELECT m.note_id AS id, e.title AS title \
               FROM mention m JOIN entity e ON e.id = m.note_id \
               WHERE m.to_id = :id AND e.deleted_at IS NULL \
-              ORDER BY m.note_id DESC LIMIT 20",
+              ORDER BY m.note_id DESC LIMIT 21",
         params: &[param("id", ParamTy::Id)],
         reads: &["mention"],
         across: &["entity"],
@@ -357,6 +357,30 @@ pub const TITLES_BY_KIND_PAGE: Read<EntitySearchRow> = read(
     EntitySearchRow::of,
 );
 
+/// Unicode-folded substring search over a kind's titles. Filtering happens before the bounded
+/// keyset page, so matches after any number of nonmatching rows remain reachable.
+pub const TITLE_MATCHES_BY_KIND_PAGE: Read<EntitySearchRow> = read(
+    ReadDecl {
+        name: "entity.title_matches_by_kind_page",
+        shape: Shape::PagedList,
+        sql: "SELECT id, kind, title, created_at, created_at AS at FROM entity INDEXED BY entity_by_title_nocase \
+              WHERE kind = :kind AND deleted_at IS NULL \
+                AND centraid_title_matches(title, :query) \
+                AND (title COLLATE NOCASE, created_at, id) > (:after_title, :after_created_at, :after_id) \
+              ORDER BY title COLLATE NOCASE ASC, created_at ASC, id ASC LIMIT :n",
+        params: &[param("kind", ParamTy::Text), param("query", ParamTy::Text)],
+        reads: &["entity"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc("title", "after_title"),
+            asc("created_at", "after_created_at"),
+            asc("id", "after_id"),
+        ],
+    },
+    EntitySearchRow::of,
+);
+
 pub const CONTAINERS_BY_KIND: Read<ContainerRow> = read(
     ReadDecl {
         name: "entity.containers_by_kind",
@@ -364,7 +388,7 @@ pub const CONTAINERS_BY_KIND: Read<ContainerRow> = read(
         sql: "SELECT c.id, c.kind, e.title, c.color, c.icon \
               FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = :kind AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 100",
+              ORDER BY c.id ASC LIMIT 101",
         params: &[param("kind", ParamTy::Text)],
         reads: &["container"],
         across: &["entity"],
@@ -385,6 +409,26 @@ pub const CONTAINERS_BY_KIND_PAGE: Read<ContainerRow> = read(
               WHERE c.kind = :kind AND e.deleted_at IS NULL AND c.id > :after_id \
               ORDER BY c.id ASC LIMIT :n",
         params: &[param("kind", ParamTy::Text)],
+        reads: &["container"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("id", "after_id")],
+    },
+    ContainerRow::of,
+);
+
+/// Unicode-folded substring search over a kind's container titles. The id keyset is unique and
+/// filtering happens before the page limit.
+pub const CONTAINER_MATCHES_BY_KIND_PAGE: Read<ContainerRow> = read(
+    ReadDecl {
+        name: "entity.container_matches_by_kind_page",
+        shape: Shape::PagedList,
+        sql: "SELECT c.id, c.kind, e.title, c.color, c.icon \
+              FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
+              WHERE c.kind = :kind AND e.deleted_at IS NULL \
+                AND centraid_title_matches(e.title, :query) AND c.id > :after_id \
+              ORDER BY c.id ASC LIMIT :n",
+        params: &[param("kind", ParamTy::Text), param("query", ParamTy::Text)],
         reads: &["container"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
@@ -490,6 +534,20 @@ pub struct OriginCursorRow {
     pub retired_at: Option<String>,
 }
 
+/// One stable external key known to a followed Files origin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowedExternalId {
+    pub external_id: String,
+}
+
+impl FollowedExternalId {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            external_id: row.get("external_id")?,
+        })
+    }
+}
+
 impl OriginCursorRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -510,7 +568,7 @@ pub const FILES_FOLLOWED: Read<FollowedStoreRow> = read(
         name: "entity.files_followed",
         shape: Shape::BoundedChild,
         sql: "SELECT id, system, ref, label, device_id, fills, fills_kind, cursor, created_at, retired_at \
-              FROM origin WHERE system = 'files' ORDER BY ref ASC LIMIT 50",
+              FROM origin WHERE system = 'files' ORDER BY ref ASC LIMIT 51",
         params: &[],
         reads: &["origin"],
         across: &[],
@@ -525,7 +583,7 @@ pub const FOLLOWED_STORES: Read<FollowedStoreRow> = read(
         name: "entity.followed_stores",
         shape: Shape::BoundedChild,
         sql: "SELECT id, system, ref, label, device_id, fills, fills_kind, cursor, created_at, retired_at \
-              FROM origin WHERE system = :system ORDER BY ref ASC LIMIT 50",
+              FROM origin WHERE system = :system ORDER BY ref ASC LIMIT 51",
         params: &[param("system", ParamTy::Text)],
         reads: &["origin"],
         across: &[],
@@ -541,7 +599,7 @@ pub const PHONE_DIFFERENCES: Read<PhoneDifferenceRow> = read(
         shape: Shape::BoundedChild,
         sql: "SELECT s.id, s.origin_id, s.system, s.external_id, s.stated, s.stated_title, s.seen_at, o.label AS origin_label \
               FROM source s JOIN origin o ON o.id = s.origin_id \
-              WHERE s.entity_id = :id LIMIT 20",
+              WHERE s.entity_id = :id LIMIT 21",
         params: &[param("id", ParamTy::Id)],
         reads: &["source", "origin"],
         across: &[],
@@ -556,7 +614,7 @@ pub const EARLIER_VERSIONS: Read<EarlierVersionRow> = read(
         name: "entity.earlier_versions",
         shape: Shape::BoundedChild,
         sql: "SELECT seq, at, actor, origin_id, cause, state, body, autosave \
-              FROM revision WHERE entity_id = :id ORDER BY seq DESC LIMIT 50",
+              FROM revision WHERE entity_id = :id ORDER BY seq DESC LIMIT 51",
         params: &[param("id", ParamTy::Id)],
         reads: &["revision"],
         across: &[],
@@ -581,6 +639,26 @@ pub const ORIGIN_CURSOR: Read<OriginCursorRow> = read(
     OriginCursorRow::of,
 );
 
+/// Keyset pages of stable file IDs already associated with one Files origin. The origin's device
+/// pins the source rows, so each external ID is unique on this walk without a deduplicating sort.
+pub const FILE_SOURCE_IDS: Read<FollowedExternalId> = read(
+    ReadDecl {
+        name: "entity.file_source_ids",
+        shape: Shape::PagedList,
+        sql: "SELECT s.external_id AS external_id \
+              FROM origin o CROSS JOIN source s INDEXED BY source_key ON s.origin_id = o.id \
+              WHERE o.system = 'files' AND o.ref = :ref AND s.device_id = o.device_id \
+                AND s.external_id > :a \
+              ORDER BY s.external_id ASC LIMIT :n",
+        params: &[param("ref", ParamTy::Text)],
+        reads: &["origin", "source"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("external_id", "a")],
+    },
+    FollowedExternalId::of,
+);
+
 pub const READS: &[ReadDecl] = &[
     STARRED.decl,
     IN_HOME.decl,
@@ -596,10 +674,13 @@ pub const READS: &[ReadDecl] = &[
     BY_KIND_RECENT.decl,
     CONTAINERS_BY_KIND.decl,
     CONTAINERS_BY_KIND_PAGE.decl,
+    CONTAINER_MATCHES_BY_KIND_PAGE.decl,
     TITLES_BY_KIND_PAGE.decl,
+    TITLE_MATCHES_BY_KIND_PAGE.decl,
     FILES_FOLLOWED.decl,
     FOLLOWED_STORES.decl,
     PHONE_DIFFERENCES.decl,
     EARLIER_VERSIONS.decl,
     ORIGIN_CURSOR.decl,
+    FILE_SOURCE_IDS.decl,
 ];

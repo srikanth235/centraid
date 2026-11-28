@@ -12,9 +12,9 @@
 //! - the follow merge carries on, and the editor-side edits still work;
 //! - the rule is never rewritten or dropped behind the member's back.
 //!
-//! The apps' and screens' halves (the event at its anchor, the detail, the
-//! read-only Custom editor) are in `crates/apps/calendar/tests/stored_rules.rs` and `crates/apps/reminders/tests/stored_rules.rs`
-//! and `crates/screens/tests/agenda_repeat.rs`; they are rewritten at checkpoint 2.
+//! Current event and task rule behavior is exercised in `events.rs`, `tasks.rs` and
+//! `rrule_repeat.rs`; the member-facing event detail and Custom selector are in
+//! `crates/screens/src/room/calendar.rs` and `crates/screens/src/room/reminders.rs`.
 
 mod common;
 

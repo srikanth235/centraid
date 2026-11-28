@@ -60,6 +60,12 @@ internal data class LibraryStageOutcome(
     val priorContentHash: String = "",
 )
 
+internal data class LibraryHashOutcome(
+    val ready: Boolean,
+    val contentHash: String = "",
+    val byteSize: Long = 0L,
+)
+
 internal object LibraryRoll {
     fun page(context: Context, ask: RollPage): RollPageResult = page(context, ask.cursor, ask.limit)
 
@@ -115,37 +121,68 @@ internal object LibraryRoll {
         )
     }
 
+    /** Re-reads metadata for deferred assets without changing the MediaStore scan cursor. */
+    fun assetsForRefs(context: Context, refs: List<String>): List<RollAssetRecord> {
+        val resolver = context.contentResolver
+        return refs.mapNotNull { ref ->
+            val key = LibraryRefs.row(ref) ?: return@mapNotNull null
+            val assetUri = ContentUris.withAppendedId(FILES, key.id)
+            resolver.query(
+                assetUri,
+                PROJECTION,
+                "${MediaStore.Files.FileColumns._ID} = ? AND $TYPED",
+                arrayOf(key.id.toString()),
+                null,
+            ).requireStoreRead().use { cursor ->
+                if (cursor.moveToFirst()) assetOf(context, cursor, after = "", changed = true) else null
+            }
+        }
+    }
+
     private fun assetOf(context: Context, cursor: Cursor, after: String, changed: Boolean): RollAssetRecord {
         val id = cursor.getLong(0)
         val video = cursor.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
         val taken = cursor.getLong(3).takeIf { it > 0L } ?: (cursor.getLong(4) * 1_000L)
         val ref = LibraryRefs.of(video, id)
-        val location = if (video) null else locationOf(context, id)
+        val exif = if (video) null else exifMetadata(context, id)
         return RollAssetRecord(
             after = after,
             video = video,
             byteSize = cursor.getLong(2).coerceAtLeast(0L),
             title = if (cursor.isNull(9)) "" else cursor.getString(9).orEmpty(),
             capturedAt = Instant.ofEpochMilli(taken).toString(),
-            offsetMinutes = if (video) 0 else captureOffsetOf(context, id),
+            offsetMinutes = exif?.offsetMinutes ?: 0,
             captureGroup = if (changed) ref else "",
             changedInPlace = changed,
             ref = ref,
             width = cursor.getInt(6).coerceAtLeast(0),
             height = cursor.getInt(7).coerceAtLeast(0),
             durationSeconds = if (video) cursor.getLong(8).coerceAtLeast(0L) / 1_000.0 else 0.0,
-            latitude = location?.first,
-            longitude = location?.second,
+            latitude = exif?.latitude,
+            longitude = exif?.longitude,
         )
     }
 
-    private fun locationOf(context: Context, id: Long): Pair<Double, Double>? {
+    private data class ExifFacts(val latitude: Double?, val longitude: Double?, val offsetMinutes: Int)
+
+    /** Location and offset are read from one original stream per image row. */
+    private fun exifMetadata(context: Context, id: Long): ExifFacts? {
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
         return try {
-            val original = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.setRequireOriginal(uri) else uri
+            val original = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && keepsLocation(context)) {
+                MediaStore.setRequireOriginal(uri)
+            } else {
+                uri
+            }
             context.contentResolver.openInputStream(original)?.use { stream ->
+                val exif = android.media.ExifInterface(stream)
                 val found = FloatArray(2)
-                if (android.media.ExifInterface(stream).getLatLong(found)) found[0].toDouble() to found[1].toDouble() else null
+                val hasLocation = keepsLocation(context) && exif.getLatLong(found)
+                ExifFacts(
+                    latitude = if (hasLocation) found[0].toDouble() else null,
+                    longitude = if (hasLocation) found[1].toDouble() else null,
+                    offsetMinutes = offsetMinutes(exif.getAttribute(android.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL)),
+                )
             }
         } catch (_: SecurityException) {
             null
@@ -153,22 +190,6 @@ internal object LibraryRoll {
             null
         } catch (_: IOException) {
             null
-        }
-    }
-
-    private fun captureOffsetOf(context: Context, id: Long): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0
-        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-        return try {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                offsetMinutes(android.media.ExifInterface(stream).getAttribute(android.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL))
-            } ?: 0
-        } catch (_: SecurityException) {
-            0
-        } catch (_: UnsupportedOperationException) {
-            0
-        } catch (_: IOException) {
-            0
         }
     }
 
@@ -237,6 +258,56 @@ internal object LibraryRoll {
         }
     }
 
+    /** Hash the current OS-library bytes in Rust without registering or importing the item. */
+    suspend fun hashOnly(
+        context: Context,
+        core: CentraidCore,
+        ref: String,
+        expectedSize: Long,
+    ): LibraryHashOutcome {
+        if (ref.isBlank() || expectedSize <= 0L) return LibraryHashOutcome(ready = false)
+        val uri = uriOf(ref) ?: return LibraryHashOutcome(ready = false)
+        val resolver = context.contentResolver
+        val type = try {
+            resolver.getType(uri) ?: OCTET_STREAM
+        } catch (_: SecurityException) {
+            return LibraryHashOutcome(ready = false)
+        }
+        val descriptor = try {
+            resolver.openFileDescriptor(uri, "r")
+        } catch (_: SecurityException) {
+            null
+        } catch (_: UnsupportedOperationException) {
+            null
+        } catch (_: FileNotFoundException) {
+            null
+        } catch (_: IOException) {
+            null
+        } ?: return LibraryHashOutcome(ready = false)
+        return try {
+            ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+                when (
+                    val result = Stage.stage(
+                        core,
+                        type,
+                        expectedSize,
+                        hashOnly = true,
+                        read = Stage.slices(input),
+                    )
+                ) {
+                    is Stage.Outcome.Refused -> LibraryHashOutcome(ready = false)
+                    is Stage.Outcome.Staged -> LibraryHashOutcome(
+                        ready = true,
+                        contentHash = result.handle.content_hash,
+                        byteSize = result.handle.byte_size,
+                    )
+                }
+            }
+        } catch (_: IOException) {
+            LibraryHashOutcome(ready = false)
+        }
+    }
+
     private suspend fun priorOf(core: CentraidCore, ref: String): Pair<String, String>? {
         val answer = core.call(Envelope(request = Request(library_assets = LibraryAssetsRequest(os_ref = listOf(ref)))))
         val items = (answer as? CoreOutcome.Answered)?.value?.response?.library_assets?.items ?: return null
@@ -244,14 +315,30 @@ internal object LibraryRoll {
         return found.asset_id to Stage.hex(found.content_hash)
     }
 
-    suspend fun derivatives(context: Context, core: CentraidCore, ask: LibraryDerivatives) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        val uri = uriOf(ask.ref) ?: return
-        for (tier in ask.tiers) {
-            val edge = TIER_EDGES[tier] ?: continue
-            val jpeg = render(context, uri, edge) ?: continue
-            Stage.stage(core, JPEG, jpeg.size.toLong(), forHash = ask.for_hash, tier = tier, read = Stage.slices(jpeg.inputStream()))
+    suspend fun derivatives(context: Context, core: CentraidCore, ask: LibraryDerivatives): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val uri = uriOf(ask.ref) ?: return false
+        return derivatives(
+            tiers = ask.tiers,
+            render = { tier -> TIER_EDGES[tier]?.let { edge -> render(context, uri, edge) } },
+            stage = { tier, jpeg ->
+                Stage.stage(core, JPEG, jpeg.size.toLong(), forHash = ask.for_hash, tier = tier, read = Stage.slices(jpeg.inputStream()))
+            },
+        )
+    }
+
+    internal suspend fun derivatives(
+        tiers: List<String>,
+        render: (String) -> ByteArray?,
+        stage: suspend (String, ByteArray) -> Stage.Outcome,
+    ): Boolean {
+        for (tier in tiers) {
+            if (tier !in TIER_EDGES) return false
+            val jpeg = render(tier) ?: return false
+            if (jpeg.size > MAX_DERIVATIVE_BYTES) return false
+            if (stage(tier, jpeg) !is Stage.Outcome.Staged) return false
         }
+        return true
     }
 
     private fun render(context: Context, uri: Uri, edge: Int): ByteArray? {
@@ -263,19 +350,34 @@ internal object LibraryRoll {
         } catch (_: SecurityException) {
             null
         } ?: return null
+        return encodeThumbnail(drawn, edge)
+    }
+
+    internal fun encodeThumbnail(drawn: Bitmap, edge: Int): ByteArray? {
+        require(edge > 0)
         val longest = maxOf(drawn.width, drawn.height)
-        val fitted = if (longest <= edge) {
-            drawn
-        } else {
-            val scale = edge.toDouble() / longest
-            Bitmap.createScaledBitmap(
-                drawn,
-                (drawn.width * scale).toInt().coerceAtLeast(1),
-                (drawn.height * scale).toInt().coerceAtLeast(1),
-                true,
-            )
+        val fitted = try {
+            if (longest <= edge) drawn else {
+                val scale = edge.toDouble() / longest
+                Bitmap.createScaledBitmap(
+                    drawn,
+                    (drawn.width * scale).toInt().coerceAtLeast(1),
+                    (drawn.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+            }
+        } catch (failure: Throwable) {
+            drawn.recycle()
+            throw failure
         }
-        return ByteArrayOutputStream().also { fitted.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }.toByteArray()
+        return try {
+            ByteArrayOutputStream().also { output ->
+                check(fitted.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)) { "thumbnail encode failed" }
+            }.toByteArray()
+        } finally {
+            fitted.recycle()
+            if (fitted !== drawn) drawn.recycle()
+        }
     }
 
     fun uriOf(ref: String): Uri? {
@@ -324,5 +426,6 @@ internal object LibraryRoll {
     private const val OCTET_STREAM = "application/octet-stream"
     private const val JPEG = "image/jpeg"
     private const val JPEG_QUALITY = 80
+    internal const val MAX_DERIVATIVE_BYTES = 32 * 1024 * 1024
     private val TIER_EDGES = mapOf("thumb" to 360, "preview" to 2048)
 }

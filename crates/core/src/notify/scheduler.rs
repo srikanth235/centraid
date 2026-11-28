@@ -48,10 +48,13 @@ struct State {
     delivered: BTreeSet<String>,
     known: BTreeMap<String, i64>,
     last: Option<Pushed>,
+    /// The most recent OS answer, available to screen facts without a second permission store.
+    facts: Option<wire::NotificationsScheduled>,
 }
 
 #[derive(Clone)]
 struct Pushed {
+    owner_vault_id: String,
     all: Vec<wire::PendingNotification>,
     live: Vec<String>,
     cancel: Vec<String>,
@@ -133,8 +136,9 @@ impl Scheduler {
     }
 
     /// What the OS said after it applied a set.
-    pub fn scheduled(&self, scheduled: &wire::NotificationsScheduled) {
+    pub fn scheduled(&self, scheduled: &wire::NotificationsScheduled, owner_vault_id: &str) {
         let mut state = self.lock();
+        state.facts = Some(scheduled.clone());
         state.permission = wire::NotificationPermission::try_from(scheduled.permission).ok();
         if state.permission == Some(wire::NotificationPermission::Granted) {
             state.asking = false;
@@ -142,8 +146,20 @@ impl Scheduler {
         state.delivered = scheduled
             .delivered
             .iter()
+            .filter(|each| each.owner_vault_id == owner_vault_id)
             .map(|each| each.notification_id.clone())
             .collect();
+    }
+
+    /// The latest OS facts, if the shell has answered a schedule yet. Notification identities are
+    /// removed before facts leave Core; screens only need permission and platform capability.
+    #[must_use]
+    pub fn facts(&self) -> Option<wire::NotificationsScheduled> {
+        self.lock().facts.clone().map(|mut facts| {
+            facts.held = 0;
+            facts.delivered.clear();
+            facts
+        })
     }
 
     /// The set as it should be now. `None` when it is what the shell was last given.
@@ -153,6 +169,7 @@ impl Scheduler {
     pub fn refresh(
         &self,
         connection: &Connection,
+        owner_vault_id: &str,
         now_ms: i64,
         words: &dyn Words,
     ) -> Result<Option<wire::ScheduleNotifications>> {
@@ -171,11 +188,13 @@ impl Scheduler {
             .offers
             .values()
             .flat_map(|offer| offer.wanted.clone())
+            .map(|id| desired::extra_id(owner_vault_id, &id))
             .collect();
         let Desired { all, live } = desired::desired(
             connection,
             &Inputs {
                 now_ms,
+                owner_vault_id,
                 zone: &state.zone,
                 cap: state.cap,
                 details: state.details,
@@ -217,13 +236,17 @@ impl Scheduler {
         state.known = known;
         let ask = state.asking && !all.is_empty();
         let pushed = Pushed {
+            owner_vault_id: owner_vault_id.to_owned(),
             all,
             live,
             cancel: cancel.into_iter().collect(),
             ask,
         };
         let same = state.last.as_ref().is_some_and(|last| {
-            last.all == pushed.all && last.live == pushed.live && last.ask == pushed.ask
+            last.owner_vault_id == pushed.owner_vault_id
+                && last.all == pushed.all
+                && last.live == pushed.live
+                && last.ask == pushed.ask
         });
         if same && pushed.cancel.is_empty() {
             return Ok(None);
@@ -238,6 +261,7 @@ impl Scheduler {
             completed_answers: Vec::new(),
             retain_delivered: true,
             cancel_delivered_ids: pushed.cancel.clone(),
+            owner_vault_id: pushed.owner_vault_id.clone(),
         };
         state.last = Some(pushed);
         Ok(Some(schedule))

@@ -575,9 +575,10 @@ message AssistSettled {
   // The one line to say, composed by the runtime from the chat's copy
   // ("Done.", "That changed since. Ask again.").
   string line = 4;
-  // What takes each applied write back, in the order the writes ran: one Undo per write, run
-  // by the kit's one Undo door (`history.undo` through an `ActRequest`). Empty unless `outcome`
-  // is applied; a write with no inverse has no entry.
+  // What takes each landed write back, in order. On an applied outcome this covers every step;
+  // on a refusal after partial progress it covers only the earlier steps that landed. Each Undo
+  // runs through the kit's one Undo door (`history.undo` through an `ActRequest`); a write with no
+  // inverse has an empty action entry.
   repeated AssistUndo undo = 5;
 }
 

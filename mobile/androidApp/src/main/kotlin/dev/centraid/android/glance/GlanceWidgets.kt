@@ -1,5 +1,6 @@
 package dev.centraid.android.glance
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -14,12 +15,10 @@ import dev.centraid.android.MainActivity
 import java.io.IOException
 
 internal object GlanceWidgets {
-    const val ACTION_ADD_REMINDER: String = "dev.centraid.action.ADD_REMINDER"
-    const val EXTRA_TITLE: String = "dev.centraid.extra.REMINDER_TITLE"
-    const val EXTRA_OPEN_KEY: String = "dev.centraid.extra.OPEN_KEY"
     const val ACTION_REFRESH: String = "dev.centraid.action.GLANCE_REFRESH"
 
     private const val WIDE_DP = 220
+    private const val REQUEST_REFRESH = 3001
 
     fun keep(context: Context, document: ByteArray) {
         val file = AtomicFile(GlanceSnapshot.file(context))
@@ -37,12 +36,16 @@ internal object GlanceWidgets {
     fun reload(context: Context) {
         val manager = AppWidgetManager.getInstance(context)
         val snapshot = GlanceSnapshot.load(context)
+        QuickAddShortcut.refresh(context, snapshot)
         val now = System.currentTimeMillis()
+        var placed = false
         for ((provider, render) in PROVIDERS) {
             for (id in manager.getAppWidgetIds(ComponentName(context, provider))) {
+                placed = true
                 manager.updateAppWidget(id, views(context, manager, id, render, snapshot, now))
             }
         }
+        schedule(context, placed, snapshot, now)
     }
 
     private fun views(
@@ -65,6 +68,18 @@ internal object GlanceWidgets {
 
     fun reschedule(context: Context) {
         reload(context)
+    }
+
+    private fun schedule(context: Context, placed: Boolean, snapshot: GlanceSnapshot?, now: Long) {
+        val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val pending = PendingIntent.getBroadcast(
+            context,
+            REQUEST_REFRESH,
+            Intent(ACTION_REFRESH).setClass(context, UpNextWidget::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val at = snapshot?.refreshAfterMs?.takeIf { it > now }
+        if (!placed || at == null) alarms.cancel(pending) else alarms.set(AlarmManager.RTC, at, pending)
     }
 
     fun openUrl(context: Context, url: String?, slot: Int): PendingIntent? {

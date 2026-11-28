@@ -76,6 +76,8 @@ message PendingNotification {
   string channel_id = 10;
   // Opaque raw alert configuration digest; display locale/zone and unrelated edits do not change it.
   string source_fingerprint = 11;
+  // The vault that owns this alert. Shell outboxes and OS identities preserve it across switches.
+  string owner_vault_id = 16;
   // WHAT A TAP OPENS AND WHAT A BUTTON ACTS ON (app-plane §9, D4): `centraid://open/<kind>/<id>`
   // and the alert's own target, which a shell writes into its outbox (D7) and sends back unread.
   // Empty for a notice that names no item (the backup's, the paused one).
@@ -115,12 +117,17 @@ message ScheduleNotifications {
   // all/live_ids rule and clears the departed vault during a known vault switch.
   bool retain_delivered = 8;
   repeated string cancel_delivered_ids = 9;
+  // The vault whose pending/live/cancel set this response describes. A shell applies ordinary
+  // reconciliation only to this owner's notifications; an authoritative active-owner transition
+  // separately cancels the prior owner's OS notifications before adopting the new owner.
+  string owner_vault_id = 10;
 }
 
 // Actual delivered OS inventory, not the desired future set.
 message DeliveredNotification {
   string notification_id = 1;
   string source_fingerprint = 2;
+  string owner_vault_id = 3;
 }
 
 // What the OS said about notifications.
@@ -168,6 +175,7 @@ message NotificationAnswered {
   // press that is sent twice is applied once. Empty (a shell that predates the
   // field) is a press with nothing to deduplicate by.
   string press_id = 3;
+  string owner_vault_id = 4;
 }
 
 // THE NOTIFICATION SERVICE'S DOORS (app-plane §9). The core's scheduler holds the desired set and
@@ -193,6 +201,9 @@ message NotifyPress {
   // When the member pressed it, on the phone's clock: a snooze is an hour from here.
   int64 at_ms = 6;
   string key = 7;
+  // The vault that issued the notification. Empty or mismatched owners are never run on the
+  // currently foregrounded vault.
+  string owner_vault_id = 8;
 }
 
 message NotifyPresses {
@@ -220,12 +231,15 @@ enum NotifyPressOutcome {
   NOTIFY_PRESS_OUTCOME_EXPIRED = 3;
   // The core refused it in its own sentence; the outbox keeps it for the next launch.
   NOTIFY_PRESS_OUTCOME_REFUSED = 4;
+  // The press is unbound or belongs to a different vault; no command was run.
+  NOTIFY_PRESS_OUTCOME_WRONG_VAULT = 5;
 }
 
 message NotifyPressResult {
   string id = 1;
   NotifyPressOutcome outcome = 2;
   string sentence = 3;
+  string owner_vault_id = 4;
 }
 
 message NotifyResponse {

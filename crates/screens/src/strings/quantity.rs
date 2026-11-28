@@ -18,6 +18,7 @@ catalog! {
     plain unit_ml = ("ml", "ml");
     plain unit_per_km = ("/km", "/km");
     plain unit_per_mi = ("/mi", "/mi");
+    plain unit_steps = ("steps", "steps");
     plain duration_hours = ("{h} h {m} min", "{h} h {m} min");
     plain duration_minutes = ("{m} min", "{m} min");
     plain span_hours = ("{h} h {m} min", "{h} h {m} min");

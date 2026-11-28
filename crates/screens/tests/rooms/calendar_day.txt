@@ -28,9 +28,9 @@ room app_place key="calendar"
     section #section/overdue "Overdue"
       row #overdue/01900000-0000-7000-8000-000000000203 "Renew passport" meta="2026-06-10" chips="Overdue":warning
     calendar_grid day anchor="2026-06-15" now=600 prev=#cal/prev next=#cal/next today=#cal/today create=#cal/grid
-      day "2026-06-15" label="15 Jun 2026" today selected
-        item #cal/2026-06-15/event/01900000-0000-7000-8000-000000000103 "Design review" time="14:00" needs_reply
-        item #cal/2026-06-15/event/01900000-0000-7000-8000-000000000102 "Morning standup" time="09:00"
-        item #cal/2026-06-15/task/01900000-0000-7000-8000-000000000202 "Send invoice" time="All day" all_day
-        item #cal/2026-06-15/person-date/9f951893-d319-7d26-86b9-2aeede84ab73 "Priya Nair's birthday" time="All day" all_day
+      day "2026-06-15" label="Mon 15 Jun" today selected a11y="Mon 15 Jun. Design review, 14:00. Needs reply, Morning standup, 09:00, Send invoice, All day, Priya Nair's birthday, All day"
+        item event #cal/2026-06-15/event/01900000-0000-7000-8000-000000000103 "Design review" time="14:00" needs_reply start=840 end=900 hue="petrol" a11y="Design review, 14:00. Needs reply"
+        item event #cal/2026-06-15/event/01900000-0000-7000-8000-000000000102/occurrence/2026-06-15T09:00 "Morning standup" time="09:00" start=540 end=570 hue="petrol" a11y="Morning standup, 09:00"
+        item task #cal/2026-06-15/task/01900000-0000-7000-8000-000000000202 "Send invoice" time="All day" all_day end=30 a11y="Send invoice, All day"
+        item person_date #cal/2026-06-15/person-date/9f951893-d319-7d26-86b9-2aeede84ab73 "Priya Nair's birthday" time="All day" all_day a11y="Priya Nair's birthday, All day"
   search placeholder="Search Calendar" #search

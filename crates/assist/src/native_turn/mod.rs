@@ -164,7 +164,7 @@ impl NativeChat {
     }
 
     /// The member dismissed the card. `false` when `id` is not the pending write.
-    pub fn dismiss(&mut self, id: &str) -> bool {
+    pub fn dismiss(&mut self, id: &str) -> Result<bool, String> {
         self.session.dismiss(id)
     }
 
@@ -246,6 +246,26 @@ pub fn confirmed_line(outcome: &Confirmed) -> String {
     match outcome {
         Confirmed::Done { .. } => say(Say::Applied),
         Confirmed::Stale { .. } => say(Say::Stale),
+        Confirmed::Refused {
+            reason,
+            landed,
+            undo,
+            ..
+        } if *landed > 0 => say_with(
+            Say::Partial,
+            &[
+                ("landed", &landed.to_string()),
+                ("reason", reason),
+                (
+                    "undoable",
+                    &undo
+                        .iter()
+                        .filter(|inverse| !inverse.wire.is_empty())
+                        .count()
+                        .to_string(),
+                ),
+            ],
+        ),
         Confirmed::Refused { reason, .. } => say_with(Say::NotDone, &[("reason", reason)]),
         Confirmed::Locked => say(Say::LockerLocked),
         Confirmed::Unknown => say(Say::NothingWaiting),
@@ -901,8 +921,23 @@ mod tests {
                 predicate: String::new(),
                 reason: "That date is past.".to_owned(),
                 landed: 0,
+                undo: Vec::new(),
             }),
             "Not done. That date is past."
+        );
+        assert_eq!(
+            confirmed_line(&Confirmed::Refused {
+                step: 1,
+                command: "task.complete".to_owned(),
+                predicate: "task_exists".to_owned(),
+                reason: "that task is gone".to_owned(),
+                landed: 1,
+                undo: vec![crate::native::door::Inverse {
+                    app: "reminders".to_owned(),
+                    wire: vec![1],
+                }],
+            }),
+            "1 earlier step(s) applied before the refusal: that task is gone 1 step(s) have Undo."
         );
     }
 }

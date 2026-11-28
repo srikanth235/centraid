@@ -194,20 +194,23 @@ tasks.withType<Test>().configureEach {
         .forEach { key -> systemProperty(key, System.getProperty(key)) }
 }
 
-tasks.register<Test>("recordRoborazziDebug") {
-    group = "verification"
-    description = "Record Roborazzi cropped block goldens for :androidApp debug unit tests."
-    dependsOn("testDebugUnitTest")
-    doFirst {
-        logger.lifecycle("Run with -Droborazzi.test.record=true to record goldens.")
+val roboRecordRequested = gradle.startParameter.taskNames.any { it.endsWith("recordRoborazziDebug") }
+val roboVerifyRequested = gradle.startParameter.taskNames.any { it.endsWith("verifyRoborazziDebug") }
+if (roboRecordRequested || roboVerifyRequested) {
+    tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach {
+        if (roboRecordRequested) systemProperty("roborazzi.test.record", "true")
+        if (roboVerifyRequested) systemProperty("roborazzi.test.verify", "true")
     }
 }
 
-tasks.register<Test>("verifyRoborazziDebug") {
+tasks.register("recordRoborazziDebug") {
+    group = "verification"
+    description = "Record Roborazzi cropped block goldens for :androidApp debug unit tests."
+    dependsOn("testDebugUnitTest")
+}
+
+tasks.register("verifyRoborazziDebug") {
     group = "verification"
     description = "Verify Roborazzi cropped block goldens for :androidApp debug unit tests."
     dependsOn("testDebugUnitTest")
-    doFirst {
-        logger.lifecycle("Run with -Droborazzi.test.verify=true to verify goldens.")
-    }
 }

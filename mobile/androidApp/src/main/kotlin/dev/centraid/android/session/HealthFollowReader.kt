@@ -17,6 +17,7 @@ import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.ChangesTokenRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import dev.centraid.design.KitWords
 import centraid.core.v1.FollowGrant
 import centraid.core.v1.ShellStoreRead
 import java.time.Duration
@@ -151,7 +152,7 @@ internal object HealthFollowReader {
             days.put(JSONObject().put("day", key.second).put("metric", key.first).put("value", value))
         }
 
-        val originWorkouts = JSONObject().put("ref", "health-connect:workouts").put("label", "Health Connect")
+        val originWorkouts = JSONObject().put("ref", "health-connect:workouts").put("label", KitWords.HEALTH_CONNECT_RATIONALE_TITLE)
         if (read.cursor.isNotEmpty()) originWorkouts.put("cursor", read.cursor)
         val input = JSONObject()
             .put("workouts", JSONObject()
@@ -160,7 +161,7 @@ internal object HealthFollowReader {
                 .put("complete", false)
                 .put("gone", gone))
             .put("readings", JSONObject()
-                .put("origin", JSONObject().put("ref", "health-connect:readings").put("label", "Health Connect"))
+                .put("origin", JSONObject().put("ref", "health-connect:readings").put("label", KitWords.HEALTH_CONNECT_RATIONALE_TITLE))
                 .put("records", readings)
                 .put("complete", false))
             .put("totals", JSONObject()

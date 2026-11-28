@@ -16,7 +16,7 @@ Centraid is a **solo-maintained** project. Review bandwidth is the bottleneck. T
 | **Linked issue** | `Fixes #N` / `Refs #N` in the description. |
 | **Testing evidence** | Commands run and results (or why not). |
 | **Screenshots** | For UI changes: each affected platform you claim (iOS / Android). |
-| **Green local gates** | `cargo xtask gate --profile local` while iterating, and `bun run check` when TypeScript changed; `--profile pr` before you push is the entrypoint CI runs. A change under `mobile/` should also pass `cargo xtask gate --profile mobile-jvm`, which CI runs nightly. |
+| **Green local gates** | `cargo xtask gate --profile local` while iterating; `--profile pr` before you push is the entrypoint CI runs. A documentation-site change should pass `bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke`. A change under `mobile/` should also pass `cargo xtask gate --profile mobile-jvm`. |
 
 Low-effort, fully generated PRs with no issue link, no tests, and no evidence the author ran the app will be closed.
 
@@ -51,7 +51,7 @@ Every user-facing gate lands with a **demonstrated red** recorded in the PR desc
 
 - Conventional Commits + issue suffix: `type(scope): subject (#123)`, checked by `.githooks/commit-msg` on each commit and on the PR title (enable the hooks once with `git config core.hooksPath .githooks`)
 - Docs write-back: if you learn a gotcha, update `docs/` ([AGENTS.md](AGENTS.md)) — and a footgun that cost you an hour earns a Pitfalls entry in the skill under `.claude/skills/` for that area
-- Tools via repo entrypoints only — `cargo xtask` for the gate and repo scripts for the TypeScript toolchain; never raw `npx <tool>`
+- Tools via repo entrypoints only — `cargo xtask` for Rust gates and `bun run docs:build && bun run docs:smoke` for the documentation site. Bun is not a TypeScript lint, format, or typecheck toolchain here; never use raw `npx <tool>`.
 
 ## Security
 

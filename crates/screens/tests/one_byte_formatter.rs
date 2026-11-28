@@ -43,7 +43,7 @@ fn no_screen_builds_a_size_by_hand() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     sources(&root, &mut files);
-    assert!(files.len() >= 84, "the scan found {} files", files.len());
+    assert!(files.len() >= 130, "the scan found {} files", files.len());
     let mut found = Vec::new();
     for path in files {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -71,4 +71,23 @@ fn the_scan_catches_a_second_formatter() {
     assert!(hand_made_sizes(comment).is_empty());
     let unit_tests = "fn a() {}\n#[cfg(test)]\nmod t { fn b() { format!(\"{} MB\", 1); } }\n";
     assert!(hand_made_sizes(unit_tests).is_empty());
+}
+
+#[test]
+fn the_source_walk_includes_nested_room_files() {
+    let root = tempfile::tempdir().expect("fixture directory");
+    let source = root.path().join("src");
+    let room = source.join("room");
+    fs::create_dir_all(&room).expect("room source directory");
+    fs::write(source.join("lib.rs"), "pub fn root() {}\n").expect("root source");
+    fs::write(room.join("money.rs"), "pub fn room() {}\n").expect("room source");
+
+    let mut files = Vec::new();
+    sources(&source, &mut files);
+    files.sort();
+    assert_eq!(
+        files,
+        [source.join("lib.rs"), room.join("money.rs")],
+        "the formatter scan must include nested app-room code"
+    );
 }

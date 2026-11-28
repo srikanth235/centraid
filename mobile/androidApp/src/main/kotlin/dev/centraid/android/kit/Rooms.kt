@@ -143,7 +143,7 @@ public val LocalBandClearance: ProvidableCompositionLocal<Dp> = compositionLocal
 /**
  * A MENU'S POPUP IS ITS OWN WINDOW, so the root's `testTagsAsResourceId` (MainActivity, Q-1128-2) does
  * not reach it, any more than it reaches a sheet's: a `DropdownMenu` that tags its items passes this
- * as its `modifier`, and Maestro's `id:` selectors find them (`agenda-view-day`, `row-menu-*`, …).
+ * as its `modifier`, and Maestro's `id:` selectors find them (including screen-specific IDs and `row-menu-*`).
  */
 public fun Modifier.menuTestIds(): Modifier = this.semantics { testTagsAsResourceId = true }
 
@@ -791,8 +791,7 @@ public val LocalStatusActed: ProvidableCompositionLocal<() -> Unit> = compositio
  * THE KIT `StatusLine` MESSAGE: one clause and at most one verb ("Undo"). A
  * refusal is `net` ink and the core's sentence; [onAct] is the screen's own
  * `StatusActed` event when it passes one, else the kit's ([LocalStatusActed]), and
- * [actTag] the id its verb carries (Agenda's is `agenda-status-action`, the string iOS
- * sets). Drawn only when there is a sentence.
+ * [actTag] the id its verb carries, supplied by the room snapshot. Drawn only when there is a sentence.
  */
 @Composable
 public fun StatusLine(

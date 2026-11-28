@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.session.LibraryRollTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:34:40.652Z" hostname="4418e1e57012" time="0.098">
+  <properties/>
+  <testcase name="derivativeRenderFailureDoesNotClaimSuccessOrStage" classname="dev.centraid.android.session.LibraryRollTest" time="0.028"/>
+  <testcase name="largeSourceBitmapIsDownscaledEncodedAndBothBitmapsReleased" classname="dev.centraid.android.session.LibraryRollTest" time="0.048"/>
+  <testcase name="derivativeStageRefusalStopsAndIsReturnedAsFailure" classname="dev.centraid.android.session.LibraryRollTest" time="0.021"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

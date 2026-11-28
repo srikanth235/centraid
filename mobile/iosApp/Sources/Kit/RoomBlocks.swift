@@ -131,6 +131,7 @@ struct RoomChipView: View {
                         .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(KitWords.removeChip(label: chip.label))
                 .accessibilityIdentifier(chip.removeSelectorID)
             }
         }
@@ -378,7 +379,18 @@ struct RoomRowBlock: View {
         .modifier(RoomContextMenuModifier(menu: row.hasMenu ? row.menu : nil, onTap: onTap))
         .modifier(RoomSwipeModifier(swipe: row.hasSwipe ? row.swipe : nil, onTap: onTap))
 
-        content
+        if markSelectorID.isEmpty {
+            content
+        } else {
+            content.accessibilityAction(named: Text(KitWords.toggleMark(label: row.title))) {
+                onTap(markSelectorID)
+            }
+        }
+    }
+
+    private var markSelectorID: String {
+        guard row.hasMark, case .check(let check)? = row.mark.kind else { return "" }
+        return check.selectorID
     }
 
     private var rowBody: some View {
@@ -531,7 +543,7 @@ struct RoomFactsBlock: View {
             if fact.sealed, !fact.revealSelectorID.isEmpty {
                 KitIconKey(
                     iconKey: "Eye",
-                    label: fact.label,
+                    label: KitWords.reveal(label: fact.label),
                     identifier: fact.revealSelectorID,
                     action: { onTap(fact.revealSelectorID) }
                 )
@@ -539,7 +551,7 @@ struct RoomFactsBlock: View {
             if !fact.copySelectorID.isEmpty {
                 KitIconKey(
                     iconKey: "Copy",
-                    label: fact.label,
+                    label: KitWords.copy(label: fact.label),
                     identifier: fact.copySelectorID,
                     action: { onTap(fact.copySelectorID) }
                 )
@@ -777,8 +789,8 @@ struct RoomMediaBlock: View {
 
     private var mediaIcon: String {
         switch media.kind {
-        case .video: return "Video"
-        case .scan: return "Scan"
+        case .video: return KitWords.PHOTO_KIND_VIDEO
+        case .scan: return KitWords.PHOTO_KIND_SCAN
         case .file: return "File"
         case .image, .unspecified, .UNRECOGNIZED: return "Image"
         }
@@ -1075,48 +1087,11 @@ struct RoomConfirmBlock: View {
     let onTap: (String) -> Void
 
     var body: some View {
-        let destructive = confirm.`class` == .outlined
-        VStack(alignment: .leading, spacing: 14) {
-            if !confirm.title.isEmpty {
-                Text(confirm.title)
-                    .kitType(.section)
-                    .foregroundStyle(Surface.ink)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("kit-confirm")
-            }
-            if !confirm.warning.isEmpty {
-                Text(confirm.warning)
-                    .kitType(.row)
-                    .foregroundStyle(StateColor.amber.text)
-                    .accessibilityIdentifier("kit-confirm-warning")
-            }
-            if !confirm.body.isEmpty {
-                Text(confirm.body)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.body)
-            }
-            VStack(spacing: 8) {
-                if !confirm.confirmLabel.isEmpty {
-                    KitInkButton(
-                        label: confirm.confirmLabel,
-                        destructive: destructive,
-                        identifier: confirm.confirmSelectorID,
-                        action: { onTap(confirm.confirmSelectorID) }
-                    )
-                }
-                if !confirm.cancelLabel.isEmpty {
-                    KitLink(
-                        label: confirm.cancelLabel,
-                        tint: Surface.ink,
-                        identifier: confirm.cancelSelectorID,
-                        action: { onTap(confirm.cancelSelectorID) }
-                    )
-                }
-            }
-            .padding(.top, 6)
-        }
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 12)
+        ConfirmSheet(
+            confirm,
+            onConfirm: { onTap(confirm.confirmSelectorID) },
+            onDismiss: { onTap(confirm.cancelSelectorID) }
+        )
     }
 }
 

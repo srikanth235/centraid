@@ -47,9 +47,11 @@
 mod commands;
 mod follow;
 mod guests;
+mod import_ics;
 pub mod reads;
 mod split;
 mod times;
+pub(crate) use times::moved_end;
 
 use rusqlite::Connection;
 
@@ -59,7 +61,11 @@ use crate::model::{DEFAULT_CALENDAR_ID, Kind};
 use crate::time::recurrence::Semantics;
 use crate::time::rrule;
 
-pub use commands::definitions;
+pub fn definitions() -> Vec<crate::commands::CommandDefinition> {
+    let mut definitions = commands::definitions();
+    definitions.extend(import_ics::definitions());
+    definitions
+}
 pub(crate) use follow::{
     follow_home, overrides_canon, overrides_merge, overrides_read, overrides_take, reminders_canon,
     reminders_merge, reminders_read, reminders_take, settle, shape,

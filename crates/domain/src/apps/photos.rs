@@ -292,9 +292,10 @@ pub const BURST: Read<PhotoTile> = read(
         shape: Shape::BoundedChild,
         sql: "SELECT p.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM photo p JOIN entity e ON e.id = p.id \
+              FROM photo p INDEXED BY photo_by_burst JOIN entity e ON e.id = p.id \
               WHERE p.burst = :burst AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-              LIMIT 50",
+              ORDER BY p.taken_at ASC, p.id ASC \
+              LIMIT 51",
         params: &[param("burst", ParamTy::Text)],
         reads: &["photo", "entity"],
         across: &[],
@@ -311,7 +312,7 @@ pub const ALBUMS: Read<AlbumRow> = read(
         sql: "SELECT c.id, e.title, c.cover, c.color, c.icon \
               FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'album' AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 100",
+              ORDER BY c.id ASC LIMIT 101",
         params: &[],
         reads: &["container", "entity"],
         across: &[],
@@ -380,9 +381,10 @@ pub const AT_PLACE_PHOTOS: Read<PhotoTile> = read(
         shape: Shape::BoundedChild,
         sql: "SELECT p.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM photo p JOIN entity e ON e.id = p.id \
+              FROM photo p INDEXED BY photo_by_place JOIN entity e ON e.id = p.id \
               WHERE p.place_id = :place AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-              LIMIT 50",
+              ORDER BY p.taken_at DESC, p.id DESC \
+              LIMIT 51",
         params: &[param("place", ParamTy::Id)],
         reads: &["photo", "entity"],
         across: &[],
@@ -397,9 +399,10 @@ pub const AT_PLACE_EVENTS: Read<PlaceItem> = read(
         name: "photos.at_place_events",
         shape: Shape::BoundedChild,
         sql: "SELECT ev.id, e.title, ev.starts AS at \
-              FROM event ev JOIN entity e ON e.id = ev.id \
+              FROM event ev INDEXED BY event_by_place JOIN entity e ON e.id = ev.id \
               WHERE ev.place_id = :place AND e.deleted_at IS NULL \
-              LIMIT 50",
+              ORDER BY ev.starts DESC, ev.id DESC \
+              LIMIT 51",
         params: &[param("place", ParamTy::Id)],
         reads: &["event"],
         across: &["entity"],
@@ -414,9 +417,10 @@ pub const AT_PLACE_WORKOUTS: Read<PlaceItem> = read(
         name: "photos.at_place_workouts",
         shape: Shape::BoundedChild,
         sql: "SELECT w.id, e.title, w.starts AS at \
-              FROM workout w JOIN entity e ON e.id = w.id \
+              FROM workout w INDEXED BY workout_by_place JOIN entity e ON e.id = w.id \
               WHERE w.place_id = :place AND e.deleted_at IS NULL \
-              LIMIT 50",
+              ORDER BY w.starts DESC, w.id DESC \
+              LIMIT 51",
         params: &[param("place", ParamTy::Id)],
         reads: &["workout"],
         across: &["entity"],
@@ -431,9 +435,10 @@ pub const AT_PLACE_TOUCHES: Read<PlaceItem> = read(
         name: "photos.at_place_touches",
         shape: Shape::BoundedChild,
         sql: "SELECT t.id, e.title, t.starts AS at \
-              FROM touch t JOIN entity e ON e.id = t.id \
+              FROM touch t INDEXED BY touch_by_place JOIN entity e ON e.id = t.id \
               WHERE t.place_id = :place AND e.deleted_at IS NULL \
-              LIMIT 50",
+              ORDER BY t.starts DESC, t.id DESC \
+              LIMIT 51",
         params: &[param("place", ParamTy::Id)],
         reads: &["touch"],
         across: &["entity"],

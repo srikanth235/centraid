@@ -8,8 +8,14 @@ struct ConfirmSheet: View {
     /// Its detents, named so a host that shields it can state them again.
     static let detents: Set<PresentationDetent> = [.height(320), .medium]
 
-    let confirm: Centraid_Core_V1_Confirm
-    var cancelLabel: String = KitWords.CANCEL
+    let title: String
+    let bodyText: String
+    let warning: String
+    let confirmLabel: String
+    let confirmSelectorID: String
+    let cancelLabel: String
+    let cancelSelectorID: String
+    let destructive: Bool
     let onConfirm: () -> Void
     let onDismiss: () -> Void
 
@@ -21,8 +27,31 @@ struct ConfirmSheet: View {
         onConfirm: @escaping () -> Void,
         onDismiss: @escaping () -> Void
     ) {
-        self.confirm = confirm
+        self.title = confirm.title
+        self.bodyText = confirm.body
+        self.warning = confirm.warning
+        self.confirmLabel = confirm.confirmLabel
+        self.confirmSelectorID = "kit-confirm-yes"
         self.cancelLabel = cancelLabel
+        self.cancelSelectorID = "kit-confirm-cancel"
+        self.destructive = confirm.destructive
+        self.onConfirm = onConfirm
+        self.onDismiss = onDismiss
+    }
+
+    init(
+        _ confirm: Centraid_Core_V1_RoomConfirm,
+        onConfirm: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.title = confirm.title
+        self.bodyText = confirm.body
+        self.warning = confirm.warning
+        self.confirmLabel = confirm.confirmLabel
+        self.confirmSelectorID = confirm.confirmSelectorID
+        self.cancelLabel = confirm.cancelLabel
+        self.cancelSelectorID = confirm.cancelSelectorID
+        self.destructive = confirm.`class` == .outlined
         self.onConfirm = onConfirm
         self.onDismiss = onDismiss
     }
@@ -30,22 +59,27 @@ struct ConfirmSheet: View {
     var body: some View {
         // THE VERB, THEN ITS WAY OUT UNDER IT: the same order as every sheet's answers.
         SheetRoom(
-            title: confirm.title,
-            primary: SheetPrimary(label: confirm.confirmLabel, destructive: confirm.destructive, action: onConfirm),
+            title: title,
+            primary: confirmLabel.isEmpty ? nil : SheetPrimary(
+                label: confirmLabel,
+                destructive: destructive,
+                identifier: confirmSelectorID,
+                action: onConfirm
+            ),
             // THE WAY OUT IS A TEXT KEY (the Trash and Cancel-event boards): bold, no outline.
-            outlines: [SheetOutline(label: cancelLabel, link: true, ink: true, identifier: "kit-confirm-cancel", action: onDismiss)],
+            outlines: [SheetOutline(label: cancelLabel, link: true, ink: true, identifier: cancelSelectorID, action: onDismiss)],
             titleIdentifier: "kit-confirm"
         ) {
             // R4 (#1209): one amber line above the body, for a photograph no backup device holds
             // whole. The member can still delete; nothing else about the confirm changes.
-            if !confirm.warning.isEmpty {
-                Text(confirm.warning)
+            if !warning.isEmpty {
+                Text(warning)
                     .kitType(.row)
                     .foregroundStyle(StateColor.amber.text)
                     .accessibilityIdentifier("kit-confirm-warning")
             }
-            if !confirm.body.isEmpty {
-                Text(confirm.body)
+            if !bodyText.isEmpty {
+                Text(bodyText)
                     .kitType(.row)
                     .foregroundStyle(Surface.body)
             }

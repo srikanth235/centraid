@@ -16,6 +16,9 @@ catalog! {
     plain section_details = ("Details", "Details");
     plain section_notes = ("Notes", "Notes");
     plain section_alerts = ("Alerts", "Alerts");
+    plain task_noun = ("Task", "Task");
+    plain alert_at_due_time = ("At due time", "At due time");
+    counted alert_minutes_before = ("{n} min before", "{n} min before");
     plain section_series = ("Series", "Series");
     plain section_attachments = ("Attachments", "Attachments");
     plain section_linked = ("Linked", "Linked");
@@ -45,6 +48,7 @@ catalog! {
     plain field_due_hint = ("YYYY-MM-DD or YYYY-MM-DDTHH:MM", "YYYY-MM-DD or YYYY-MM-DDTHH:MM");
     plain ambiguous_date_review = ("That date wording is unclear. Enter one date as YYYY-MM-DD before adding this reminder.", "That date wording is unclear. Enter one date as YYYY-MM-DD before adding this reminder.");
     plain quick_add_confirm = ("Add reminder", "Add reminder");
+    plain quick_add_title = ("New reminder", "New reminder");
     plain quick_add_preview = ("Review before adding · due {date}", "Review before adding · due {date}");
     plain field_scheduled = ("Scheduled", "Scheduled");
     plain field_list = ("List", "List");

@@ -88,6 +88,15 @@ catalog! {
     plain field_title = ("Title", "Title");
     plain field_title_required = ("Enter a title", "Enter a title");
     plain field_body = ("Note", "Note");
+    plain field_body_hint = ("Start writing…", "Start writing…");
+    plain format_bold = ("Bold", "Bold");
+    plain format_heading = ("Heading", "Heading");
+    plain format_italic = ("Italic", "Italic");
+    plain format_checklist = ("Checklist", "Checklist");
+    plain format_bullet_list = ("Bulleted list", "Bulleted list");
+    plain format_code = ("Code", "Code");
+    plain format_link = ("Link", "Link");
+    plain format_mention = ("Mention", "Mention");
     plain field_journal_on = ("Journal date", "Journal date");
     plain field_notebook_name = ("Notebook name", "Notebook name");
     plain field_tag_name = ("Tag name", "Tag name");
@@ -100,6 +109,7 @@ catalog! {
     plain version_restored = ("Version restored", "Version restored");
     plain shared = ("Ready to share", "Ready to share");
     plain import_note = ("Choose Markdown files to import.", "Choose Markdown files to import.");
+    plain import_summary = ("Imported {notes} notes, skipped {skipped}, ignored {ignored}.", "Imported {notes} notes, skipped {skipped}, ignored {ignored}.");
     plain import_failed = ("This file could not be imported.", "This file could not be imported.");
 
     plain trash_notebook_title = ("Move notebook to trash?", "Move notebook to trash?");

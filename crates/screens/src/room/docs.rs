@@ -1,6 +1,6 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{docs as reads, entity as entity_reads};
-use centraid_domain::read::Args;
+use centraid_domain::read::{Answer, Args, Read};
 use rand::RngCore as _;
 use serde_json::json;
 
@@ -28,6 +28,29 @@ const MAX_BODY_CHARS: usize = 60_000;
 const FILTER_STARRED: &str = "filter/starred";
 const SORT_UPDATED: &str = "sort/updated";
 const SORT_TITLE: &str = "sort/title";
+
+fn load_pages<R: 'static>(
+    b: &mut Build<'_>,
+    read: &Read<R>,
+    args: &Args,
+    loaded: usize,
+) -> Result<Answer<R>, super::door::Refused> {
+    let mut rows = Vec::new();
+    let mut next: Option<String> = None;
+    while rows.len() < loaded {
+        let page_args = next
+            .as_ref()
+            .map_or_else(|| args.clone(), |cursor| args.clone().after(cursor.clone()));
+        let page = b.run(read, &page_args)?;
+        rows.extend(page.rows);
+        next = page.next;
+        if next.is_none() {
+            break;
+        }
+    }
+    rows.truncate(loaded);
+    Ok(Answer { rows, next })
+}
 
 #[must_use]
 pub fn registry() -> Registry {
@@ -368,9 +391,15 @@ impl RoomScreen for DocsList {
         let term = b.ui.search_term().trim().to_owned();
 
         let answer = if only_starred {
-            b.reload(&reads::STARRED, &Args::new(), self.loaded)
+            if self.sort == SORT_TITLE {
+                load_pages(b, &reads::STARRED_BY_TITLE, &Args::new(), self.loaded)
+            } else {
+                load_pages(b, &reads::STARRED, &Args::new(), self.loaded)
+            }
+        } else if self.sort == SORT_TITLE {
+            load_pages(b, &reads::TOP_LEVEL_BY_TITLE, &Args::new(), self.loaded)
         } else {
-            b.reload(&reads::TOP_LEVEL, &Args::new(), self.loaded)
+            load_pages(b, &reads::TOP_LEVEL, &Args::new(), self.loaded)
         };
         let answer = match answer {
             Ok(answer) => answer,
@@ -382,10 +411,7 @@ impl RoomScreen for DocsList {
             }
         };
 
-        let mut rows = answer.rows;
-        if self.sort == SORT_TITLE {
-            rows.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
-        }
+        let rows = answer.rows;
 
         if !term.is_empty()
             && let Err(sentence) = search_view::load(b.ui, b.door, &["document", "folder"], &term)
@@ -555,12 +581,8 @@ impl RoomScreen for DocsList {
             self.sort = SORT_TITLE;
             return Outcome::default();
         }
-        if tag == "next:search/more" {
-            e.ui.advance_search_page();
-            return Outcome::default();
-        }
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
         }
         if tag.starts_with("share:") {
@@ -798,7 +820,8 @@ impl RoomScreen for FolderDetail {
             .run(&reads::SUBFOLDERS, &Args::new().text("folder", &self.id))
             .map(|a| a.rows)
             .unwrap_or_default();
-        let docs = match b.reload(
+        let docs = match load_pages(
+            b,
             &reads::IN_FOLDER,
             &Args::new().text("folder", &self.id),
             self.loaded,
@@ -905,7 +928,7 @@ impl RoomScreen for FolderDetail {
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
     }
@@ -1034,6 +1057,15 @@ impl RoomScreen for NewFolderForm {
         }
         if tag == "name" && matches!(input, Input::Text(_)) {
             self.dirty = true;
+            if let Some(key) = draft_key(e.door, "folder") {
+                let payload = json!({
+                    "v": 1,
+                    "kind": "folder",
+                    "fields": { "name": e.ui.fields.value("name").unwrap_or("") },
+                    "saved_at": e.door.now_ms(),
+                });
+                self.drafted = e.door.device_put(&key, &payload.to_string()).is_ok();
+            }
             return Outcome::default();
         }
         if tag == "save" {
@@ -1048,11 +1080,11 @@ impl RoomScreen for NewFolderForm {
                 input["parent"] = json!(parent);
             }
             match e.door.act(&Act::new("container.create", input)) {
-                Ok(_) => {
+                Ok(done) => {
                     if let Some(key) = draft_key(e.door, "folder") {
                         let _ = e.door.device_delete(&key);
                     }
-                    let mut out = Outcome::done(&words::folder_created(EN), true);
+                    let mut out = Outcome::done(&words::folder_created(EN), done.undo);
                     out.nav = super::screen::Nav::Pop;
                     return out;
                 }
@@ -1133,8 +1165,10 @@ struct TextDocForm {
     id: Option<String>,
     folder_id: Option<String>,
     initialized: bool,
+    expected_rev: Option<i64>,
     error: Option<String>,
     dirty: bool,
+    body_dirty: bool,
     drafted: bool,
     confirm_discard: bool,
 }
@@ -1145,8 +1179,10 @@ impl TextDocForm {
             id: None,
             folder_id,
             initialized: false,
+            expected_rev: None,
             error: None,
             dirty: false,
+            body_dirty: false,
             drafted: false,
             confirm_discard: false,
         }
@@ -1157,8 +1193,10 @@ impl TextDocForm {
             id: Some(id),
             folder_id: None,
             initialized: false,
+            expected_rev: None,
             error: None,
             dirty: false,
+            body_dirty: false,
             drafted: false,
             confirm_discard: false,
         }
@@ -1203,6 +1241,10 @@ impl RoomScreen for TextDocForm {
                     b.ui.fields.get_or("name", &doc.title);
                     b.ui.fields
                         .get_or("body", doc.body_text.as_deref().unwrap_or(""));
+                }
+                if let Ok(answer) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
+                {
+                    self.expected_rev = answer.rows.first().map(|row| row.seq);
                 }
             } else if let Some(key) = draft_key(b.door, "document")
                 && let Some(raw) = b.door.device_get(&key)
@@ -1300,6 +1342,23 @@ impl RoomScreen for TextDocForm {
         }
         if tag == "name" || tag == "body" {
             self.dirty = true;
+            if tag == "body" {
+                self.body_dirty = true;
+            }
+            if self.id.is_none()
+                && let Some(key) = draft_key(e.door, "document")
+            {
+                let payload = json!({
+                    "v": 1,
+                    "kind": "document",
+                    "fields": {
+                        "name": e.ui.fields.value("name").unwrap_or(""),
+                        "body": e.ui.fields.value("body").unwrap_or(""),
+                    },
+                    "saved_at": e.door.now_ms(),
+                });
+                self.drafted = e.door.device_put(&key, &payload.to_string()).is_ok();
+            }
             return Outcome::default();
         }
         if tag == "save" {
@@ -1310,13 +1369,27 @@ impl RoomScreen for TextDocForm {
             }
             let body = e.ui.fields.value("body").unwrap_or("").to_owned();
             if let Some(id) = &self.id {
-                let act = Act::new(
-                    "document.edit",
-                    json!({ "id": id, "title": name, "body_text": body }),
-                );
+                let Some(expected_rev) = self.expected_rev else {
+                    self.error = Some(shared::read_failed(EN));
+                    return Outcome::default();
+                };
+                let mut input = json!({ "id": id, "title": name });
+                input["expected_rev"] = json!(expected_rev);
+                if self.body_dirty {
+                    input["body_text"] = json!(body);
+                }
+                let act = Act::new("document.edit", input);
                 return match e.door.act(&act) {
-                    Ok(_) => {
-                        let mut out = Outcome::done(&words::doc_saved(EN), true);
+                    Ok(done) => {
+                        if let Some(rev) =
+                            done.output.as_ref().and_then(|value| value["rev"].as_i64())
+                        {
+                            self.expected_rev = Some(rev);
+                        }
+                        if !done.supersedes_undo {
+                            return Outcome::pop();
+                        }
+                        let mut out = Outcome::done(&words::doc_saved(EN), done.undo);
                         out.nav = super::screen::Nav::Pop;
                         out
                     }
@@ -1334,11 +1407,11 @@ impl RoomScreen for TextDocForm {
                 input["folder_id"] = json!(folder);
             }
             return match e.door.act(&Act::new("document.create_text", input)) {
-                Ok(_) => {
+                Ok(done) => {
                     if let Some(key) = draft_key(e.door, "document") {
                         let _ = e.door.device_delete(&key);
                     }
-                    let mut out = Outcome::done(&words::doc_created(EN), true);
+                    let mut out = Outcome::done(&words::doc_created(EN), done.undo);
                     out.nav = super::screen::Nav::Pop;
                     out
                 }
@@ -1444,7 +1517,7 @@ impl RoomScreen for DocDetail {
                             &mut b.sel,
                             &format!("linked/{}", target.id),
                             &target.title,
-                            Handler::Tag(format!("open:{}:{}", target.kind, target.id)),
+                            Handler::Open(super::home::route_for_entity(&target.kind, &target.id)),
                         )
                         .menu(super::link_picker::unlink_menu(&mut b.sel, &target.id))
                         .build(),
@@ -1785,7 +1858,7 @@ impl RoomScreen for DocsTrash {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.reload(&reads::TRASH, &Args::new(), self.loaded) {
+        let answer = match load_pages(b, &reads::TRASH, &Args::new(), self.loaded) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TRASH)
@@ -1865,7 +1938,7 @@ impl RoomScreen for DocsTrash {
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
     }
@@ -1956,7 +2029,7 @@ impl RoomScreen for EmptyTrashConfirm {
         if tag == "confirm" {
             let act = Act::new(
                 "entity.empty_trash",
-                json!({ "kinds": ["document", "folder"] }),
+                json!({ "kind": "document", "with_kind": "folder" }),
             );
             return match e.door.act(&act) {
                 Ok(done) => {

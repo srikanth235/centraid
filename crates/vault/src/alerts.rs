@@ -42,7 +42,8 @@ use crate::time::zone::{
 const MINUTE_MS: i64 = 60_000;
 const DAY_MS: i64 = 86_400_000;
 /// How long a one-off row outlives its firing, so a reader can still tell a banner that fired a
-/// moment ago is the item's. A task's stays until the task is resolved (the row goes with it).
+/// moment ago is the item's. One-off rows age out after this window; resolving an item removes its
+/// reminder rows with it.
 pub const KEEP_PAST_MS: i64 = 2 * DAY_MS;
 /// How much earlier than its own now a reader asks for floating rows: a phone in another zone than
 /// the vault's. The widest offset between two zones is 26 hours; a day and a half covers it.
@@ -341,15 +342,6 @@ pub fn forget(connection: &Connection, n: i64) -> Result<()> {
     connection
         .prepare_cached("DELETE FROM alert WHERE n = ?1")?
         .execute([n])?;
-    Ok(())
-}
-
-/// Empty the table (a rebuild's first step).
-///
-/// # Errors
-/// SQLite's refusal.
-pub fn clear(connection: &Connection) -> Result<()> {
-    connection.execute("DELETE FROM alert", [])?;
     Ok(())
 }
 

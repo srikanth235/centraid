@@ -24,7 +24,14 @@ catalog! {
     plain notify_anniversary = ("Anniversary", "Anniversary");
     plain notify_date = ("Date", "Date");
     plain widget_today = ("Today", "Today");
+    plain widget_open_centraid = ("Open Centraid", "Open Centraid");
+    plain open_day_prompt = ("Open Centraid to see your day.", "Open Centraid to see your day.");
+    plain whats_next_intent_title = ("What's next", "What's next");
+    plain widget_up_next_description = ("Today's events and reminders.", "Today's events and reminders.");
+    plain widget_reminders_description = ("Today's reminders.", "Today's reminders.");
+    plain widget_health_description = ("Today's steps, sleep and activity.", "Today's steps, sleep and activity.");
     plain widget_nothing = ("Nothing today", "Nothing today");
+    plain widget_stale = ("Open Centraid to update.", "Open Centraid to update.");
     counted widget_events = ("{n} event", "{n} events");
     counted widget_tasks = ("{n} task", "{n} tasks");
     plain home_title = ("Centraid", "Centraid");
@@ -55,5 +62,4 @@ catalog! {
     plain backup_refused = ("Couldn't back up just now. Try again.", "Couldn't back up just now. Try again.");
     plain device_last_backup = ("Last backed up {when}", "Last backed up {when}");
     plain device_never = ("Never backed up", "Never backed up");
-    plain settings_version_value = ("Centraid", "Centraid");
 }

@@ -24,8 +24,8 @@ room app_place key="photos"
       option "All" id="all"
     photo_grid months
       section "2026-11"
-        tile #tile/01900000-0000-7000-8000-000000003010 a11y="Golden Gate Fog" starred
+        tile kind=photo #tile/01900000-0000-7000-8000-000000003010 thumb="01900000-0000-7000-8000-000000003010" aspect=1333 a11y="Golden Gate Fog" starred
       section "2026-10"
-        tile #tile/01900000-0000-7000-8000-000000003020 a11y="Harbour Waves"
+        tile kind=video #tile/01900000-0000-7000-8000-000000003020 thumb="01900000-0000-7000-8000-000000003020" aspect=1777 a11y="Harbour Waves" duration="0:14"
   search placeholder="Search photos" #search
   selection

@@ -29,5 +29,5 @@ room app_place key="calendar"
     empty glyph="Calendar" "Calendar access is off." body="Turn it on in Settings to import your calendar."
       action "Open Settings" #first/calendar/settings
     calendar_grid day anchor="2026-06-15" now=600 prev=#cal/prev next=#cal/next today=#cal/today create=#cal/grid
-      day "2026-06-15" label="15 Jun 2026" today selected
+      day "2026-06-15" label="Mon 15 Jun" today selected a11y="Mon 15 Jun"
   search placeholder="Search Calendar" #search

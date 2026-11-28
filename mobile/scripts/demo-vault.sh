@@ -21,12 +21,27 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 target="${1:-both}"
+case "$target" in
+  ios|android|both) ;;
+  *) echo "usage: demo-vault.sh [ios|android|both]" >&2; exit 2 ;;
+esac
 staging="${CENTRAID_DEMO_DIR:-/tmp/centraid-demo}"
 world="$root/crates/nativetools/tests/fixtures/world.json"
 stem="demo-vault"
+marker="centraid-demo-vault-v1"
 
-rm -rf "$staging"
-mkdir -p "$staging/$stem"
+mkdir -p -- "$staging"
+staging="$(cd -- "$staging" && pwd -P)"
+demo="$staging/$stem"
+if [ -e "$demo" ] || [ -L "$demo" ]; then
+  [ ! -L "$demo" ] || { echo "error: refusing to replace a symlink at $demo" >&2; exit 1; }
+  [ -f "$demo/.centraid-demo-vault" ] \
+    && [ "$(cat "$demo/.centraid-demo-vault")" = "$marker" ] \
+    || { echo "error: refusing to replace unmarked data at $demo" >&2; exit 1; }
+  rm -rf -- "$demo"
+fi
+mkdir -p -- "$demo"
+printf '%s\n' "$marker" > "$demo/.centraid-demo-vault"
 echo "==> seeding $staging/$stem/vault.db"
 (cd "$root" && cargo run -q -p centraid-nativetools --bin nativetools -- seed "$world" "$staging/$stem/vault.db")
 # The app's byte store is `vault.bytes` beside the file; the seeder keeps its
@@ -53,7 +68,13 @@ place_ios() {
   fi
   local home="$container/Documents/$stem"
   echo "==> ios: $home"
-  rm -rf "$home"
+  if [ -e "$home" ] || [ -L "$home" ]; then
+    [ ! -L "$home" ] || { echo "error: refusing to replace a symlink at $home" >&2; return 1; }
+    [ -f "$home/.centraid-demo-vault" ] \
+      && [ "$(cat "$home/.centraid-demo-vault")" = "$marker" ] \
+      || { echo "error: refusing to replace unmarked app data at $home" >&2; return 1; }
+    rm -rf -- "$home"
+  fi
   mkdir -p "$container/Documents"
   cp -R "$staging/$stem" "$home"
   [ -f "$home/vault.db" ] || { echo "error: vault was not placed in the iOS app container" >&2; return 1; }
@@ -69,12 +90,14 @@ place_android() {
     return 1
   fi
   echo "==> android: files/$stem"
-  "$adb" push "$staging/$stem/vault.db" "/data/local/tmp/$stem.db" >/dev/null
-  "$adb" shell "rm -rf /data/local/tmp/$stem.bytes" >/dev/null 2>&1 || true
+  local scratch="/data/local/tmp/$stem"
+  "$adb" shell "if [ -e $scratch ] || [ -L $scratch ]; then [ ! -L $scratch ] && [ -f $scratch/.centraid-demo-vault ] && [ \"\$(cat $scratch/.centraid-demo-vault)\" = $marker ] || exit 1; rm -rf $scratch; fi; mkdir -p $scratch && printf '%s\\n' $marker > $scratch/.centraid-demo-vault" \
+    || { echo "error: refusing to replace unmarked temporary data at $scratch" >&2; return 1; }
+  "$adb" push "$staging/$stem/vault.db" "$scratch/vault.db" >/dev/null
   if [ -d "$staging/$stem/vault.bytes" ]; then
-    "$adb" push "$staging/$stem/vault.bytes" "/data/local/tmp/$stem.bytes" >/dev/null
+    "$adb" push "$staging/$stem/vault.bytes" "$scratch/vault.bytes" >/dev/null
   fi
-  "$adb" shell "run-as dev.centraid sh -c 'rm -rf files/$stem && mkdir -p files/$stem && cat /data/local/tmp/$stem.db > files/$stem/vault.db && { [ ! -d /data/local/tmp/$stem.bytes ] || cp -R /data/local/tmp/$stem.bytes files/$stem/vault.bytes; }'" \
+  "$adb" shell "run-as dev.centraid sh -c 'if [ -e files/$stem ] || [ -L files/$stem ]; then [ ! -L files/$stem ] && [ -f files/$stem/.centraid-demo-vault ] && [ \"\$(cat files/$stem/.centraid-demo-vault)\" = $marker ] || exit 1; rm -rf files/$stem; fi; mkdir -p files/$stem && cat $scratch/vault.db > files/$stem/vault.db && cp $scratch/.centraid-demo-vault files/$stem/.centraid-demo-vault && { [ ! -d $scratch/vault.bytes ] || cp -R $scratch/vault.bytes files/$stem/vault.bytes; }'" \
     || { echo "error: vault was not placed; install the app and re-run" >&2; return 1; }
   "$adb" shell "run-as dev.centraid test -f files/$stem/vault.db" \
     || { echo "error: vault is missing from the Android app container" >&2; return 1; }

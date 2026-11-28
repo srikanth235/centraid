@@ -20,6 +20,9 @@ pub const HORIZON_DAYS: i64 = 90;
 const DAY_MS: i64 = 86_400_000;
 /// The most delivered ids named at once.
 pub const LIVE_CAP: usize = 64;
+/// Floating alerts are queried from a lookback window to account for wall-clock shifts. Refill
+/// slots those already-fired rows consume before applying the platform cap.
+const FLOATING_SPARE: usize = 64;
 /// What iOS keeps pending for one app; a shell that knows better says so at launch.
 pub const DEFAULT_PENDING_CAP: usize = 64;
 /// The slots of the cap kept for the backup's own notices.
@@ -65,6 +68,8 @@ pub struct Extra {
 
 pub struct Inputs<'a> {
     pub now_ms: i64,
+    /// Stable identity of the vault that owns this schedule.
+    pub owner_vault_id: &'a str,
     pub zone: &'a str,
     /// The most notifications the platform keeps pending, extras included.
     pub cap: usize,
@@ -134,16 +139,25 @@ fn fire_ms(alert: &Alert, zone: &FireZone) -> Option<i64> {
 
 /// The stable id of one firing of one reminder.
 #[must_use]
-pub fn id_of(reminder_id: &str, fire_key: &str) -> String {
-    format!("alert|{reminder_id}|{fire_key}")
+pub fn id_of(owner_vault_id: &str, reminder_id: &str, fire_key: &str) -> String {
+    format!("alert|{owner_vault_id}|{reminder_id}|{fire_key}")
 }
 
 /// The fire key an alert id carries.
 #[must_use]
 pub fn fire_key_of(id: &str) -> Option<&str> {
-    id.strip_prefix("alert|")?
-        .split_once('|')
-        .map(|(_, key)| key)
+    let rest = id.strip_prefix("alert|")?;
+    let parts: Vec<_> = rest.split('|').collect();
+    match parts.as_slice() {
+        // Old in-memory schedule ids remain readable while an existing scheduler drains them.
+        [_, fire_key] => Some(fire_key),
+        [_, _, fire_key] => Some(fire_key),
+        _ => None,
+    }
+}
+
+pub(crate) fn extra_id(owner_vault_id: &str, id: &str) -> String {
+    format!("extra|{owner_vault_id}|{id}")
 }
 
 fn targets_of(
@@ -190,7 +204,8 @@ fn pending_of(
         THREAD_CALENDAR
     };
     Ok(Some(wire::PendingNotification {
-        notification_id: id_of(&alert.reminder_id, &alert.fire_key),
+        notification_id: id_of(inputs.owner_vault_id, &alert.reminder_id, &alert.fire_key),
+        owner_vault_id: inputs.owner_vault_id.to_owned(),
         fire_local: local_of(zone, fire),
         zone: zone.name().to_owned(),
         fire_at_ms: fire,
@@ -201,16 +216,17 @@ fn pending_of(
         immediate: false,
         channel_id: String::new(),
         source_fingerprint: String::new(),
-        open_url: open_url::link(&notice.kind, &notice.entity_id),
+        open_url: open_url::link_owned(&notice.kind, &notice.entity_id, inputs.owner_vault_id),
         entity_id: notice.entity_id,
         date_id: date_id.unwrap_or_default(),
         field_id: field_id.unwrap_or_default(),
     }))
 }
 
-fn extra_of(extra: &Extra, zone: &FireZone) -> wire::PendingNotification {
+fn extra_of(extra: &Extra, zone: &FireZone, owner_vault_id: &str) -> wire::PendingNotification {
     wire::PendingNotification {
-        notification_id: extra.id.clone(),
+        notification_id: extra_id(owner_vault_id, &extra.id),
+        owner_vault_id: owner_vault_id.to_owned(),
         fire_local: local_of(zone, extra.fire_at_ms),
         zone: zone.name().to_owned(),
         fire_at_ms: extra.fire_at_ms,
@@ -233,6 +249,11 @@ fn extra_of(extra: &Extra, zone: &FireZone) -> wire::PendingNotification {
 /// # Errors
 /// The vault's refusal to read the alert index.
 pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> {
+    if inputs.owner_vault_id.is_empty() {
+        return Err(CoreError::InvalidRequest {
+            detail: "a notification schedule must identify its owning vault".to_owned(),
+        });
+    }
     let zone = FireZone::named(inputs.zone)
         .or_else(|_| FireZone::named("UTC"))
         .map_err(|error| CoreError::Invariant {
@@ -252,7 +273,7 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
         connection,
         &format_iso_ms(now),
         &floating_key(wall_now - alerts::FLOATING_SLACK_MS),
-        room,
+        room.saturating_add(FLOATING_SPARE),
     )
     .map_err(|error| CoreError::Invariant {
         context: format!("the alert index will not read: {error}"),
@@ -270,7 +291,11 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
             all.push(pending);
         }
     }
-    all.extend(extras.iter().map(|extra| extra_of(extra, &zone)));
+    all.extend(
+        extras
+            .iter()
+            .map(|extra| extra_of(extra, &zone, inputs.owner_vault_id)),
+    );
     all.sort_by(|a, b| (a.fire_at_ms, &a.notification_id).cmp(&(b.fire_at_ms, &b.notification_id)));
 
     let recent = alerts::recent(
@@ -290,7 +315,12 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
         .filter_map(|alert| {
             fire_ms(&alert, &zone)
                 .filter(|fire| *fire <= now && *fire > now - KEEP_PAST_MS)
-                .map(|fire| (fire, id_of(&alert.reminder_id, &alert.fire_key)))
+                .map(|fire| {
+                    (
+                        fire,
+                        id_of(inputs.owner_vault_id, &alert.reminder_id, &alert.fire_key),
+                    )
+                })
         })
         .collect();
     live.sort_by(|a, b| b.cmp(a));

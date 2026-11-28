@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.notify.NotifyPlanTest" tests="15" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:34:26.001Z" hostname="4418e1e57012" time="0.448">
+  <properties/>
+  <testcase name="anAlarmOverdueByMoreThanTheGraceIsTakenDown" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.022"/>
+  <testcase name="aRequestCodeIsStablePerId" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.025"/>
+  <testcase name="anAlarmForAReminderCompletedAfterItsMomentIsTakenDownNotSounded" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.025"/>
+  <testcase name="aYesToThePromptIsAGrantAndOnlyANoIsDenied" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.023"/>
+  <testcase name="legacyOrVaultSwitchWithdrawalIncludesCardsNoLongerInThePendingRecord" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.094"/>
+  <testcase name="explicitWithdrawalDoesNotCancelTheEditedRecordsNextAlarm" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.027"/>
+  <testcase name="permissionIsAskedOnlyWhenFirstNeededAndOnlyOnce" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.024"/>
+  <testcase name="aFiredCardSurvivesTheFutureSetBecomingEmptyInRetentionMode" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.025"/>
+  <testcase name="theSharedFixtureHoldsOnThisShell" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.02"/>
+  <testcase name="exactWhileTheGrantIsHeldOrBelowApi31" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.042"/>
+  <testcase name="anImmediateOneIsPostedOnceAndNotSetAsAnAlarm" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.024"/>
+  <testcase name="theInstantIsReadFromTheWallClockAndZoneWhenTheyParse" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.03"/>
+  <testcase name="anAlarmThatIsJustDueAndStillOpenAndNotYetSoundedSurvivesAResync" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.02"/>
+  <testcase name="anEmptySetCancelsEverythingHeld" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.02"/>
+  <testcase name="theRecordKeepsWhatIsStillToComeAndTheImmediates" classname="dev.centraid.android.notify.NotifyPlanTest" time="0.019"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

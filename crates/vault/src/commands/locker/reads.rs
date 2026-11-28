@@ -3,7 +3,7 @@
 //! field is a bit (`sealed`), and its ciphertext leaves only through the custody doors the core
 //! opens behind the member's unlock.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::Result;
 
@@ -125,7 +125,7 @@ pub fn fields_of(connection: &Connection, item_id: &str) -> Result<Vec<FieldView
             [item_id],
             |row| row.get(0),
         )
-        .ok();
+        .optional()?;
     let item_type = item_type.unwrap_or_default();
     let mut statement = connection.prepare_cached(
         "SELECT id, field_key, section, label, kind, value_text, value_set_at

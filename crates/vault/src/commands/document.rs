@@ -87,6 +87,24 @@ pub(crate) fn pre_claimable(
             .query_row("SELECT COUNT(*) FROM blob WHERE hash = ?1", [hash], |row| {
                 row.get(0)
             })?;
+    if let Some(blobs) = ctx.blobs() {
+        match blobs.has(hash) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Ok(Some(
+                    "those bytes are not in this device's content store".to_owned(),
+                ));
+            }
+            Err(crate::bytes::BlobError::Io { source, .. }) => return Err(source.into()),
+            Err(error) => {
+                return Err(VaultError::Invariant {
+                    context: format!(
+                        "the content store could not verify the claimed bytes: {error}"
+                    ),
+                });
+            }
+        }
+    }
     let sized = ctx.input.get(size_key).is_some_and(|size| !size.is_null());
     Ok((held == 0 && !sized)
         .then(|| "those bytes have not been counted; say how large they are".to_owned()))
@@ -344,15 +362,20 @@ struct EditDocumentInput {
 
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: EditDocumentInput = ctx.parse_input()?;
+    let mut changed = false;
     if let Some(words) = input.body_text.as_deref() {
         let hash = write_words(ctx, words)?;
         let media_type = media_type_of(ctx, &input.id)?.unwrap_or_default();
-        set_content(ctx, &input.id, &hash, &media_type)?;
+        changed |= set_content(ctx, &input.id, &hash, &media_type)?;
     }
     if let Some(title) = input.title.as_deref() {
-        entity::rename(ctx, &input.id, title.trim())?;
+        changed |= entity::rename(ctx, &input.id, title.trim())?;
     }
-    with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
+    with_rev(
+        ctx,
+        &input.id,
+        serde_json::json!({ "id": input.id, "changed": changed }),
+    )
 }
 
 #[derive(serde::Deserialize)]

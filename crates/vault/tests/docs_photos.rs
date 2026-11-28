@@ -45,9 +45,15 @@ fn id_of(value: &Value) -> String {
     value["id"].as_str().expect("an id").to_owned()
 }
 
-/// Bytes the stage door would have claimed: a hash and a size.
+/// Bytes the stage door would have claimed: persist the fixture in the attached store, then stage
+/// its hash and size just as the upload path does.
 fn bytes(w: &World, seed: &str) -> String {
-    let hash = centraid_vault::blob::content_digest(seed.as_bytes());
+    let hash = w
+        .vault()
+        .blobs()
+        .expect("a store")
+        .put(seed.as_bytes())
+        .expect("stored");
     w.ok("blob.stage", json!({ "hash": hash, "size": seed.len() }));
     hash
 }
@@ -147,7 +153,10 @@ fn a_document_is_refused_with_a_sentence_and_an_upload_is_an_arrival() {
         "document.add",
         json!({ "title": "Ghost", "blob": "ab".repeat(32), "media_type": "text/plain" }),
     );
-    assert!(sentence.contains("not been counted"), "{sentence}");
+    assert!(
+        sentence.contains("not in this device's content store"),
+        "{sentence}"
+    );
     let taxes = folder(&w, "Taxes", None);
     w.ok("entity.trash", json!({ "id": taxes }));
     let sentence = w.refused(
@@ -633,7 +642,13 @@ fn an_edit_keeps_the_originals_date_place_coordinates_and_caption() {
 #[test]
 fn a_live_photograph_keeps_its_clip_and_a_burst_is_one_index_seek() {
     let w = world("dp_photo_motion");
-    let clip = centraid_vault::blob::content_digest(b"the clip");
+    let clip = w
+        .vault()
+        .blobs()
+        .expect("a store")
+        .put(b"the clip")
+        .expect("stored");
+    w.ok("blob.stage", json!({ "hash": clip, "size": 8 }));
     let id = id_of(&photo(
         &w,
         "live",
@@ -661,7 +676,10 @@ fn a_live_photograph_keeps_its_clip_and_a_burst_is_one_index_seek() {
         json!({ "blob": bytes(&w, "y"), "media_type": "image/jpeg",
                  "motion_blob": "cd".repeat(32) }),
     );
-    assert!(sentence.contains("not been counted"), "{sentence}");
+    assert!(
+        sentence.contains("not in this device's content store"),
+        "{sentence}"
+    );
     // The clip is the photograph's, held while it is and collected with it.
     let released = w.ok("blob.collect", json!({}))["released"].clone();
     assert!(
@@ -793,6 +811,51 @@ fn a_named_place_attaches_by_the_members_choice_and_is_found_by_its_name() {
     assert!(
         w.refused("photo.set_place", json!({ "id": id, "place_id": tower }))
             .contains("trash")
+    );
+}
+
+#[test]
+fn photo_edit_revision_guard_refuses_a_stale_capture_form() {
+    let w = world("photo_edit_revision_guard");
+    let id = id_of(&photo(&w, "guarded-photo", json!({})));
+    let first = w.ok(
+        "photo.edit",
+        json!({ "id": id, "lat": 40.0, "lon": -3.0, "expected_rev": 0 }),
+    );
+    assert!(first["rev"].as_i64().is_some());
+
+    assert!(
+        w.refused(
+            "photo.edit",
+            json!({ "id": id, "lat": 48.0, "lon": 2.0, "expected_rev": 0 })
+        )
+        .contains("changed")
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT lat FROM photo WHERE id = ?1", &[&id]),
+        40.0
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT lon FROM photo WHERE id = ?1", &[&id]),
+        -3.0
+    );
+
+    let destination = place(&w, "Guarded place", json!({}));
+    let placed = w.ok(
+        "photo.set_place",
+        json!({ "id": id, "place_id": destination, "expected_rev": 1 }),
+    );
+    assert!(placed["rev"].as_i64().is_some());
+    assert!(
+        w.refused(
+            "photo.set_place",
+            json!({ "id": id, "place_id": null, "expected_rev": 1 })
+        )
+        .contains("changed")
+    );
+    assert_eq!(
+        w.one::<String>("SELECT place_id FROM photo WHERE id = ?1", &[&id]),
+        destination
     );
 }
 
@@ -1011,12 +1074,16 @@ fn derivatives_are_files_or_text_as_the_lookup_says_and_the_words_are_searchable
     );
     assert_eq!(hits(&w, "dog", &id), 1);
     // A poster is a file, a caption is not: the lookup's `has_out` says so, not this crate.
+    let caption_file = bytes(&w, "caption cannot be a file");
     let sentence = w.refused(
         "derivative.write",
-        json!({ "blob": blob, "variant": "caption", "out": "ab".repeat(32), "out_size": 3,
+        json!({ "blob": blob, "variant": "caption", "out": caption_file, "out_size": 25,
                  "media_type": "image/jpeg" }),
     );
-    assert!(!sentence.is_empty());
+    assert_eq!(
+        sentence,
+        "a caption is a value stored with the row, not a file"
+    );
     let poster = bytes(&w, "poster frame");
     w.ok(
         "derivative.write",

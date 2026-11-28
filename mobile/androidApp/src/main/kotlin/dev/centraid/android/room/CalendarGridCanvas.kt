@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -51,6 +52,7 @@ import centraid.core.v1.RoomCalendarPickDay
 import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomCanvasEvent
 import dev.centraid.android.R
+import dev.centraid.design.KitWords
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.HoldGridText
 import dev.centraid.android.kit.KitBadge
@@ -65,8 +67,10 @@ import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.centraidResource
 import dev.centraid.android.kit.kitCard
 import dev.centraid.android.kit.kitTextStyle
+import dev.centraid.android.kit.rememberLargestText
 import kotlin.math.max
 import kotlin.math.min
+import java.time.LocalDate
 
 private const val DEFAULT_START_HOUR = 8
 private const val DEFAULT_END_HOUR = 18
@@ -169,7 +173,7 @@ private fun CalendarControlStrip(
     ) {
         if (hasToday) {
             KitChip(
-                label = "Today",
+                label = KitWords.TODAY,
                 selected = false,
                 onClick = { onTap(grid.today_selector_id) },
                 modifier = Modifier.testTag(grid.today_selector_id),
@@ -179,8 +183,8 @@ private fun CalendarControlStrip(
         }
         if (hasStep) {
             KitStepper(
-                previousLabel = "Previous",
-                nextLabel = "Next",
+                previousLabel = KitWords.PREVIOUS,
+                nextLabel = KitWords.NEXT,
                 onPrevious = { if (grid.prev_selector_id.isNotEmpty()) onTap(grid.prev_selector_id) },
                 onNext = { if (grid.next_selector_id.isNotEmpty()) onTap(grid.next_selector_id) },
                 canPrevious = grid.prev_selector_id.isNotEmpty(),
@@ -243,7 +247,7 @@ private fun CalendarDayView(
                     .testTag("calendar-overdue-group"),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                KitText("Overdue", KitType.Group, StateColor.Red.text)
+                KitText(KitWords.CALENDAR_STATE_OVERDUE, KitType.Group, StateColor.Red.text)
                 overdueTasks.forEachIndexed { idx, item ->
                     CalendarItemRow(item = item, onTap = onTap)
                     if (idx < overdueTasks.lastIndex) RoomHairline()
@@ -263,7 +267,7 @@ private fun CalendarDayView(
                     .testTag("calendar-allday-lane"),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                KitText("All day", KitType.Meta, Surface.meta)
+                KitText(KitWords.ALL_DAY, KitType.Meta, Surface.meta)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -579,8 +583,9 @@ private fun CalendarMonthView(
     onCreateAt: (String, Int, Boolean) -> Unit,
 ) {
     val accent = appAccent("calendar")
-    val weekdays = listOf("M", "T", "W", "T", "F", "S", "S")
-    val weeks = grid.days.chunked(7)
+    val orderedDays = grid.days.sortedBy { runCatching { LocalDate.parse(it.day) }.getOrNull() }
+    val weeks = calendarWeeks(orderedDays)
+    val weekdays = calendarWeekdayLabels(orderedDays)
 
     HoldGridText {
         Column(
@@ -607,7 +612,11 @@ private fun CalendarMonthView(
 
             weeks.forEach { week ->
                 Row(Modifier.fillMaxWidth()) {
-                    week.forEach { day ->
+                    week.forEach dayCell@{ day ->
+                        if (day == null) {
+                            Spacer(Modifier.weight(1f).heightIn(min = 70.dp))
+                            return@dayCell
+                        }
                         val dayNum = extractDayNumber(day)
                         Column(
                             Modifier
@@ -622,7 +631,7 @@ private fun CalendarMonthView(
                                 .semantics(mergeDescendants = true) {
                                     role = Role.Button
                                     selected = day.selected
-                                    contentDescription = day.label.ifEmpty { day.day }
+                                    contentDescription = calendarDayDescription(day)
                                 },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -737,9 +746,11 @@ private fun CalendarYearView(
     onPickDay: (String) -> Unit,
 ) {
     val accent = appAccent("calendar")
-    val months = grid.days.groupBy { day ->
-        if (day.day.length >= 7) day.day.substring(0, 7) else day.day
-    }.entries.toList()
+    val monthsPerRow = if (rememberLargestText()) 1 else 3
+    val months = grid.days.sortedBy { runCatching { LocalDate.parse(it.day) }.getOrNull() }
+        .groupBy { runCatching { LocalDate.parse(it.day).withDayOfMonth(1) }.getOrNull() }
+        .filterKeys { it != null }
+        .entries
 
     HoldGridText {
         Column(
@@ -749,37 +760,49 @@ private fun CalendarYearView(
                 .testTag("calendar-view-year"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            months.chunked(3).forEach { rowMonths ->
+            months.chunked(monthsPerRow).forEach { rowMonths ->
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    rowMonths.forEach { (monthKey, monthDays) ->
+                    rowMonths.forEach { (_, monthDays) ->
+                        val firstDay = monthDays.minByOrNull { it.day } ?: return@forEach
                         val hasToday = monthDays.any { it.today }
+                        val monthTitle = firstDay.month_label.ifEmpty { monthLabel(firstDay) }
                         Column(
                             Modifier
                                 .weight(1f)
                                 .kitCard()
+                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .clickable { onPickDay(firstDay.day) }
+                                .testTag("calendar-month-${firstDay.day}")
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    selected = monthDays.any { it.selected }
+                                    contentDescription = monthTitle
+                                }
                                 .padding(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             KitText(
-                                text = formatMonthHeader(monthKey),
+                                text = monthTitle,
                                 rung = KitType.Badge,
                                 color = if (hasToday) accent.text else Surface.ink,
-                                maxLines = 1,
                             )
-                            monthDays.chunked(7).forEach { week ->
+                            calendarWeeks(monthDays.sortedBy { it.day }).forEach { week ->
                                 Row(Modifier.fillMaxWidth()) {
-                                    week.forEach { day ->
+                                    week.forEach dayCell@{ day ->
+                                        if (day == null) {
+                                            Spacer(Modifier.weight(1f))
+                                            return@dayCell
+                                        }
                                         Box(
                                             Modifier
                                                 .weight(1f)
                                                 .clip(CircleShape)
                                                 .background(if (day.today) accent.fill else Color.Transparent)
-                                                .clickable { onPickDay(day.day) }
                                                 .padding(vertical = 2.dp)
-                                                .testTag("calendar-day-${day.day}"),
+                                                .clearAndSetSemantics { },
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
@@ -800,7 +823,7 @@ private fun CalendarYearView(
                             }
                         }
                     }
-                    repeat(3 - rowMonths.size) { Spacer(Modifier.weight(1f)) }
+                    repeat(monthsPerRow - rowMonths.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -881,7 +904,7 @@ private fun CalendarTimedBlock(
                 )
             }
             if (!compact && !isShort && item.needs_reply) {
-                KitBadge(label = "Needs reply", state = StateColor.Amber)
+                KitBadge(label = KitWords.CALENDAR_STATE_NEEDS_REPLY, state = StateColor.Amber)
             }
         }
     }
@@ -1011,9 +1034,9 @@ private fun CalendarItemRow(
             }
         }
         if (item.overdue && !item.done) {
-            KitBadge(label = "Overdue", state = StateColor.Red)
+            KitBadge(label = KitWords.CALENDAR_STATE_OVERDUE, state = StateColor.Red)
         } else if (item.needs_reply) {
-            KitBadge(label = "Needs reply", state = StateColor.Amber)
+            KitBadge(label = KitWords.CALENDAR_STATE_NEEDS_REPLY, state = StateColor.Amber)
         }
     }
 }
@@ -1120,24 +1143,43 @@ private fun formatHourLabel(hour: Int): String = "${hour.toString().padStart(2, 
 
 private fun formatCompactHour(hour: Int): String = hour.toString().padStart(2, '0')
 
-private fun splitDayHeader(day: RoomCalendarDay): Pair<String, String> {
+internal fun splitDayHeader(day: RoomCalendarDay): Pair<String, String> {
     val tokens = day.label.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     val num = extractDayNumber(day)
-    val weekday = tokens.firstOrNull { it != num && it.any(Char::isLetter) }?.take(3).orEmpty()
+    val weekday = tokens.firstOrNull()?.takeIf { it.any(Char::isLetter) }.orEmpty()
     return weekday to num
 }
+
+internal fun calendarDayDescription(day: RoomCalendarDay): String =
+    day.a11y_label.ifEmpty { day.label.ifEmpty { day.day } }
+
+/** Adds display-only Monday-first blanks. Every nonblank cell retains its real Rust date/selector. */
+internal fun calendarWeeks(days: List<RoomCalendarDay>): List<List<RoomCalendarDay?>> {
+    if (days.isEmpty()) return emptyList()
+    val first = runCatching { LocalDate.parse(days.first().day) }.getOrNull() ?: return days.chunked(7).map { it.map { day -> day } }
+    val cells = List(first.dayOfWeek.value - 1) { null } + days
+    val padded = cells + List((7 - cells.size % 7) % 7) { null }
+    return padded.chunked(7)
+}
+
+internal fun calendarWeekdayLabels(days: List<RoomCalendarDay>): List<String> {
+    if (days.isEmpty()) return emptyList()
+    val byIsoWeekday = days.mapNotNull { day ->
+        val weekday = runCatching { LocalDate.parse(day.day).dayOfWeek.value }.getOrNull() ?: return@mapNotNull null
+        val label = day.label.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        weekday to label
+    }.toMap()
+    return (1..7).map { byIsoWeekday[it]?.take(3).orEmpty() }
+}
+
+private fun monthLabel(firstDay: RoomCalendarDay): String =
+    firstDay.label.trim().split(Regex("\\s+")).lastOrNull()?.takeIf { it.any(Char::isLetter) }.orEmpty()
 
 private fun extractDayNumber(day: RoomCalendarDay): String {
     val fromIso = day.day.split("-").lastOrNull()?.toIntOrNull()
     if (fromIso != null) return fromIso.toString()
     val digits = day.label.filter(Char::isDigit).toIntOrNull()
     return digits?.toString() ?: day.label
-}
-
-private fun formatMonthHeader(yearMonth: String): String {
-    val month = yearMonth.split("-").getOrNull(1)?.toIntOrNull() ?: return yearMonth
-    val names = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-    return names.getOrElse(month - 1) { yearMonth }
 }
 
 @Composable

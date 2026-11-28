@@ -1,0 +1,19 @@
+Android native literal-copy and dead-effect audit
+Date: 2026-11-28
+Worktree: current shared source tree; no device/launcher run.
+
+Commands:
+- rg -n -i 'agenda' mobile/androidApp/src/main
+  Result: no matches after replacing the stale drawable resource name and Android source comments.
+- rg -n 'effect\\.roll_page|effect\\.library_stage|roll_page != null|library_stage != null' mobile/androidApp/src/main/kotlin/dev/centraid/android
+  Result: no matches; the two obsolete effect performer arms are absent. LibraryRoll paging/staging helpers remain used by the camera-roll follow reader.
+- rg -n '"(Folder|Contacts|Health Connect|Photo|Video|Camera roll|Scanned page.pdf)"' mobile/androidApp/src/main/kotlin/dev/centraid/android --glob '*.kt'
+  Result: no matches outside generated catalogue output. Adapter fallbacks/source labels and photo export stems use generated KitWords; scan filename uses DOC_SCAN_DEFAULT_FILENAME.
+- rg -n 'Text\\("[A-Z]|contentDescription\\s*=\\s*"[A-Z]' mobile/androidApp/src/main/kotlin/dev/centraid/android --glob '*.kt'
+  Result: no matches. Remaining capitalized string literals in Android UI source are icon keys, logging diagnostics, data/system identifiers, tests, or comments; visible Room copy is Rust-provided.
+
+Changes in this audit batch are source comments/resource naming or catalogue substitution only. This receipt is a source inventory; it does not claim device or accessibility verification.
+
+Focused native validation after the catalogue substitutions/resource rename:
+- Command: source /tmp/centraid-env.sh && source /tmp/centraid-gradle-proxy.sh && flock /tmp/centraid-gradle.lock /workspace/.tools/gradle-9.7.1/bin/gradle -p mobile -Pcentraid.android=true :androidApp:testDebugUnitTest --tests dev.centraid.android.session.FollowReadersTest --tests dev.centraid.android.session.FileFollowPagingTest --tests dev.centraid.android.session.CameraRollFollowReaderTest --tests dev.centraid.android.kit.ScanDocumentCaptureTest --tests dev.centraid.android.session.LibraryRollTest --tests dev.centraid.android.glance.GlanceSnapshotTest --tests dev.centraid.android.notify.NotifyTapOwnerTest --no-daemon
+- Result: BUILD SUCCESSFUL; 7 suites, 34 tests, 0 failures, 0 errors, 0 skips. JUnit XML is in mobile/androidApp/build/test-results/testDebugUnitTest/.

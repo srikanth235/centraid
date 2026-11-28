@@ -1,7 +1,7 @@
 //! THE SPATIAL INDEX (#1214, A16, H3): one point per photo that has a `lat`/`lon` and per place that
 //! has coordinates, kept by the same queue as the search rows, so the photo and place commands
-//! write nothing of it themselves. Proved with raw rows, as those commands will write them: the
-//! modules are not plugged yet.
+//! write nothing of it themselves. Raw fixture rows isolate index maintenance from command
+//! validation while still passing through the same index writer.
 
 mod common;
 

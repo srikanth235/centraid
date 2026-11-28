@@ -1,0 +1,10 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Finished `test` profile [unoptimized] target(s) in 1.02s
+     Running tests/txn_import.rs (target/debug/deps/txn_import-51b89dc4c1a3edc5)
+
+running 3 tests
+test import_metadata_undo_refuses_stale_layout_or_checkpoint_without_trashing_rows ... ok
+test import_undo_restores_csv_profile_and_ofx_checkpoint_with_rows ... ok
+test shared_csv_reader_and_atomic_import_keep_identity_and_one_undo ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s

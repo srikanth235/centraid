@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
+use centraid_domain::apps::money as money_reads;
+use centraid_domain::read::{Args, Reader};
 use centraid_screens::room::snapshot;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::json;
@@ -24,26 +26,35 @@ const TXN_TR_IN_ID: &str = "01900000-0000-7000-8000-000000000305";
 const RULE_ID: &str = "01900000-0000-7000-8000-000000000401";
 
 fn phone(dir: &std::path::Path) -> Handle {
+    phone_with_clock(dir).0
+}
+
+fn phone_with_clock(dir: &std::path::Path) -> (Handle, Arc<FixedClock>) {
     let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
         .expect("the vector parses")
         .seed();
+    let clock = Arc::new(FixedClock::at(NOW));
     let handle = Core::open(
         CoreConfig::new(dir.join("vault.db"))
             .with_seed(seed, 0)
-            .with_clock(
-                Arc::new(FixedClock::at(NOW)),
-                Arc::new(SeededIds::new("money-rooms")),
-            ),
+            .with_clock(clock.clone(), Arc::new(SeededIds::new("money-rooms"))),
     )
     .expect("the core opens");
+    handle
+        .open_own_bytes(dir.join("bytes"))
+        .expect("blob store opens");
     handle
         .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
         .expect("it founds");
     centraid_screens::attach(&handle);
-    handle
+    (handle, clock)
 }
 
 fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomShown> {
+    room_response(handle, kind).shown
+}
+
+fn room_response(handle: &Handle, kind: wire::room_request::Kind) -> wire::RoomResponse {
     let answer = handle
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Room(wire::RoomRequest {
@@ -54,9 +65,98 @@ fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomS
         .kind
         .expect("an answer");
     match answer {
-        wire::response::Kind::Room(resp) => resp.shown,
+        wire::response::Kind::Room(resp) => resp,
         other => panic!("not a room response: {other:?}"),
     }
+}
+
+fn stage_csv(handle: &Handle, bytes: &[u8]) -> wire::StageHandle {
+    let frame = |kind| {
+        let answer = handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::Stage(wire::StageRequest {
+                    kind: Some(kind),
+                })),
+            })
+            .expect("staging call succeeds")
+            .kind
+            .expect("staging response has a kind");
+        let wire::response::Kind::Stage(response) = answer else {
+            panic!("expected Stage response")
+        };
+        response.kind.expect("staging result exists")
+    };
+    let wire::stage_response::Kind::Begun(begun) =
+        frame(wire::stage_request::Kind::Begin(wire::StageBegin {
+            media_type: "text/csv".to_owned(),
+            byte_size: bytes.len() as u64,
+            source: wire::StageSource::Owned as i32,
+            ..Default::default()
+        }))
+    else {
+        panic!("staging did not begin")
+    };
+    let wire::stage_response::Kind::Chunked(_) =
+        frame(wire::stage_request::Kind::Chunk(wire::StageChunk {
+            staging_id: begun.staging_id.clone(),
+            seq: 0,
+            payload: bytes.to_vec(),
+        }))
+    else {
+        panic!("staging did not accept CSV bytes")
+    };
+    let wire::stage_response::Kind::Handle(staged) =
+        frame(wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: begun.staging_id,
+        }))
+    else {
+        panic!("staging did not return a handle")
+    };
+    staged
+}
+
+fn pick_staged_csv(handle: &Handle, instance: u64, name: &str, bytes: &[u8]) -> wire::RoomShown {
+    let requested = room_response(
+        handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("csv/pick")),
+            }),
+        }),
+    );
+    let picker = requested
+        .effects
+        .iter()
+        .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PickFile(_))))
+        .expect("the import row opens the native picker");
+    let staged = stage_csv(handle, bytes);
+    room_response(
+        handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::EffectResult(
+                    wire::ShellEffectResult {
+                        effect_id: picker.effect_id,
+                        outcome: Some(wire::shell_effect_result::Outcome::Picked(
+                            wire::ShellPicked {
+                                items: vec![wire::ShellPickedItem {
+                                    name: name.to_owned(),
+                                    media_type: "text/csv".to_owned(),
+                                    size: staged.byte_size,
+                                    stage_handle: Some(staged),
+                                    ..Default::default()
+                                }],
+                            },
+                        )),
+                    },
+                )),
+            }),
+        }),
+    )
+    .shown
+    .remove(0)
 }
 
 fn open(handle: &Handle, key: &str, tab: &str, root: bool) -> wire::RoomShown {
@@ -131,6 +231,34 @@ fn cmd(handle: &Handle, name: &str, input: serde_json::Value, key: &str) {
         "{name}: {:?}",
         outcome.reason
     );
+}
+
+fn txn_row(handle: &Handle, id: &str) -> money_reads::TxnDetail {
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    Reader::open(path)
+        .expect("reader")
+        .run(&money_reads::TXN_BY_ID, &Args::new().text("id", id))
+        .expect("transaction read")
+        .rows
+        .into_iter()
+        .next()
+        .expect("transaction exists")
+}
+
+fn budget_rows(handle: &Handle) -> Vec<money_reads::BudgetRow> {
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    Reader::open(path)
+        .expect("reader")
+        .run(
+            &money_reads::BUDGETS_FOR_MONTH,
+            &Args::new().text("month", "2026-11"),
+        )
+        .expect("budget read")
+        .rows
 }
 
 fn seed_money(handle: &Handle) {
@@ -258,11 +386,16 @@ fn home_tile_opens_money_activity_and_list_flows_work() {
     snapshot::assert_room("money_activity", room);
 
     // Search filters in place; Back from detail keeps search term.
-    send(&handle, activity.instance, tap("band/search"));
+    let searching = send(&handle, activity.instance, tap("band/search"))
+        .pop()
+        .expect("opening search rebuilds the activity");
+    let search = searching.room.as_ref().unwrap().search.as_ref().unwrap();
+    let search_selector = search.selector_id.clone();
+    let search_seq = search.accepted_seq + 1;
     let searched = send(
         &handle,
         activity.instance,
-        text_change("search", 1, "Market"),
+        text_change(&search_selector, search_seq, "Market"),
     )
     .remove(0);
     let text = snapshot::render(searched.room.as_ref().unwrap());
@@ -287,7 +420,16 @@ fn home_tile_opens_money_activity_and_list_flows_work() {
         back.room.as_ref().unwrap().search.as_ref().unwrap().term,
         "Market"
     );
-    send(&handle, activity.instance, tap("search/close"));
+    let close_selector = back
+        .room
+        .as_ref()
+        .unwrap()
+        .search
+        .as_ref()
+        .unwrap()
+        .close_selector_id
+        .clone();
+    send(&handle, back.instance, tap(&close_selector));
 
     // Swipe to trash + Undo restores.
     let trashed = send(
@@ -407,6 +549,84 @@ fn home_tile_opens_money_activity_and_list_flows_work() {
 }
 
 #[test]
+fn exhausted_activity_filters_show_a_filtered_empty_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let activity = open(&handle, "money", "home", true);
+
+    send(&handle, activity.instance, tap("filter/pending"));
+    let empty = send(&handle, activity.instance, tap("filter/uncategorized")).remove(0);
+    let rendered = snapshot::render(empty.room.as_ref().unwrap());
+    assert!(
+        rendered.contains("No transactions match these filters."),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("Your money activity will appear here"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn activity_account_and_category_filters_compose() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let activity = open(&handle, "money", "home", true);
+
+    send(
+        &handle,
+        activity.instance,
+        tap(&format!("filter/account/{CHECKING_ID}")),
+    );
+    let filtered = send(
+        &handle,
+        activity.instance,
+        tap(&format!("filter/category/{CAT_GROCERIES_ID}")),
+    )
+    .remove(0);
+    let rendered = snapshot::render(filtered.room.as_ref().unwrap());
+    assert!(rendered.contains("Checking within Groceries"), "{rendered}");
+    assert!(rendered.contains("Market Fresh"), "{rendered}");
+    assert!(!rendered.contains("Payroll"), "{rendered}");
+}
+
+#[test]
+fn activity_filters_are_applied_before_paging() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    for index in 0..51 {
+        cmd(
+            &handle,
+            "txn.add",
+            json!({
+                "id": format!("01900000-0000-7000-8000-{:012x}", 0x1000 + index),
+                "account_id": CHECKING_ID,
+                "posted_on": "2026-11-28",
+                "amount_minor": -100,
+                "title": format!("Pending {index:02}"),
+                "status": "pending"
+            }),
+            &format!("seed-pending-{index}"),
+        );
+    }
+
+    let activity = open(&handle, "money", "home", true);
+    send(&handle, activity.instance, tap("filter/pending"));
+    let first_page = send(&handle, activity.instance, tap("filter/uncategorized")).remove(0);
+    let first_text = snapshot::render(first_page.room.as_ref().unwrap());
+    assert!(first_text.contains("Pending 50"), "{first_text}");
+    assert!(!first_text.contains("Pending 00"), "{first_text}");
+    assert!(first_text.contains("section/activity/next"), "{first_text}");
+
+    let second_page = send(&handle, activity.instance, tap("section/activity/next")).remove(0);
+    let second_text = snapshot::render(second_page.room.as_ref().unwrap());
+    assert!(second_text.contains("Pending 00"), "{second_text}");
+}
+
+#[test]
 fn spending_and_cashflow_emit_charts_and_handle_scrub() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -414,7 +634,7 @@ fn spending_and_cashflow_emit_charts_and_handle_scrub() {
 
     let spending = open(&handle, "money/spending", "home", true);
     let spending_text = snapshot::render(spending.room.as_ref().unwrap());
-    assert!(spending_text.contains("chart #chart/spending"));
+    assert!(spending_text.contains("chart #chart/spending/USD"));
     assert!(spending_text.contains("series bar"));
     assert!(spending_text.contains("$124.50"));
     snapshot::assert_room("money_spending", spending.room.as_ref().unwrap());
@@ -423,20 +643,104 @@ fn spending_and_cashflow_emit_charts_and_handle_scrub() {
     let scrubbed = send(
         &handle,
         spending.instance,
-        chart_scrub("chart/spending", &format!("cat:{CAT_GROCERIES_ID}")),
+        chart_scrub("chart/spending/USD", &format!("cat:{CAT_GROCERIES_ID}")),
     )
     .remove(0);
+    let scrubbed_text = snapshot::render(scrubbed.room.as_ref().unwrap());
     assert!(
-        snapshot::render(scrubbed.room.as_ref().unwrap())
-            .contains(&format!("readout=\"cat:{CAT_GROCERIES_ID}\""))
+        scrubbed_text.contains(&format!("readout=\"cat:{CAT_GROCERIES_ID}\"")),
+        "the USD chart keeps a currency-local point id: {scrubbed_text}"
+    );
+    assert!(
+        scrubbed_text.contains("figure \"Selected category\" \"$124.50\" caption=\"Groceries\""),
+        "scrubbing shows the selected category readout: {scrubbed_text}"
     );
 
     let cashflow = open(&handle, "money/cashflow", "home", true);
     let cf_text = snapshot::render(cashflow.room.as_ref().unwrap());
-    assert!(cf_text.contains("chart #chart/cashflow"));
+    assert!(cf_text.contains("chart #chart/cashflow/USD"));
     assert!(cf_text.contains("series bar \"Income\""));
     assert!(cf_text.contains("series line \"Net\""));
     snapshot::assert_room("money_cashflow", cashflow.room.as_ref().unwrap());
+}
+
+#[test]
+fn spending_and_cashflow_keep_foreign_currencies_and_uncategorized_rows_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    cmd(
+        &handle,
+        "account.add",
+        json!({
+            "id": "01900000-0000-7000-8000-000000000901",
+            "title": "Euro account",
+            "type": "checking",
+            "currency": "EUR",
+            "opening_minor": 0,
+            "opening_on": "2026-01-01"
+        }),
+        "seed-euro-account",
+    );
+    cmd(
+        &handle,
+        "txn.add",
+        json!({
+            "id": "01900000-0000-7000-8000-000000000902",
+            "account_id": "01900000-0000-7000-8000-000000000901",
+            "posted_on": "2026-11-18",
+            "amount_minor": -1500,
+            "title": "Museum ticket"
+        }),
+        "seed-euro-spend",
+    );
+    cmd(
+        &handle,
+        "txn.add",
+        json!({
+            "id": "01900000-0000-7000-8000-000000000903",
+            "account_id": CHECKING_ID,
+            "posted_on": "2026-11-19",
+            "amount_minor": -2300,
+            "title": "Cash purchase"
+        }),
+        "seed-usd-uncategorized",
+    );
+
+    let spending = open(&handle, "money/spending", "home", true);
+    let spending_text = snapshot::render(spending.room.as_ref().unwrap());
+    assert!(
+        spending_text.contains("section #section/currency/EUR \"EUR\""),
+        "{spending_text}"
+    );
+    assert!(
+        spending_text.contains("section #section/currency/USD \"USD\""),
+        "{spending_text}"
+    );
+    assert!(spending_text.contains("€15.00"), "{spending_text}");
+    assert!(spending_text.contains("$167.50"), "{spending_text}");
+    assert!(spending_text.contains("Uncategorized"), "{spending_text}");
+    assert!(
+        !spending_text.contains("$182.50"),
+        "currencies were combined: {spending_text}"
+    );
+
+    let cashflow = open(&handle, "money/cashflow", "home", true);
+    let cashflow_text = snapshot::render(cashflow.room.as_ref().unwrap());
+    assert!(
+        cashflow_text.contains("section #section/currency/EUR \"EUR\""),
+        "{cashflow_text}"
+    );
+    assert!(
+        cashflow_text.contains("section #section/currency/USD \"USD\""),
+        "{cashflow_text}"
+    );
+    assert!(cashflow_text.contains("€15.00"), "{cashflow_text}");
+
+    let home = open(&handle, "home", "home", true);
+    let home_text = snapshot::render(home.room.as_ref().unwrap());
+    assert!(home_text.contains("USD $"), "{home_text}");
+    assert!(!home_text.contains("EUR €"), "{home_text}");
 }
 
 #[test]
@@ -599,6 +903,209 @@ fn txn_detail_shows_splits_statement_says_and_footers() {
 }
 
 #[test]
+fn transaction_form_refuses_stale_save_and_commits_title_with_one_undo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_money(&handle);
+
+    let stale = open(
+        &handle,
+        &format!("money/txn/{TXN_SALARY_ID}/edit"),
+        "home",
+        true,
+    );
+    send(
+        &handle,
+        stale.instance,
+        text_change("field/title", 1, "My draft title"),
+    );
+    send(
+        &handle,
+        stale.instance,
+        int_change("field/amount", 1, 430_000),
+    );
+    cmd(
+        &handle,
+        "entity.retitle",
+        json!({"id":TXN_SALARY_ID, "title":"Concurrent title"}),
+        "concurrent-title-edit",
+    );
+    let refused = send(&handle, stale.instance, tap("form/save"))
+        .into_iter()
+        .next()
+        .expect("stale form stays visible");
+    let status = refused
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("stale save is explained");
+    assert!(status.refused);
+    let unchanged = txn_row(&handle, TXN_SALARY_ID);
+    assert_eq!(unchanged.title, "Concurrent title");
+    assert_eq!(unchanged.amount_minor, 420_000);
+
+    let fresh = open(
+        &handle,
+        &format!("money/txn/{TXN_SALARY_ID}/edit"),
+        "home",
+        true,
+    );
+    send(
+        &handle,
+        fresh.instance,
+        text_change("field/title", 1, "Saved title"),
+    );
+    send(
+        &handle,
+        fresh.instance,
+        int_change("field/amount", 1, 430_000),
+    );
+    let saved = send(&handle, fresh.instance, tap("form/save"))
+        .into_iter()
+        .next()
+        .expect("successful save returns the parent");
+    let status = saved
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("save status");
+    assert!(!status.refused);
+    assert_eq!(status.action_label, "Undo");
+    let changed = txn_row(&handle, TXN_SALARY_ID);
+    assert_eq!(changed.title, "Saved title");
+    assert_eq!(changed.amount_minor, 430_000);
+
+    let undone = send(&handle, saved.instance, tap(&status.action_selector_id))
+        .into_iter()
+        .next()
+        .expect("undo returns the parent");
+    let reverted = txn_row(&handle, TXN_SALARY_ID);
+    assert_eq!(reverted.title, "Concurrent title");
+    assert_eq!(reverted.amount_minor, 420_000);
+    assert!(undone.room.as_ref().unwrap().status_line.is_some());
+}
+
+#[test]
+fn new_account_form_draft_survives_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let form = open(&handle, "money/account/new", "money", true);
+    send(
+        &handle,
+        form.instance,
+        text_change("field/title", 1, "Rainy day"),
+    );
+    send(
+        &handle,
+        form.instance,
+        text_change("field/currency", 1, "EUR"),
+    );
+
+    let reopened = open(&handle, "money/account/new", "money", true);
+    let text = snapshot::render(reopened.room.as_ref().unwrap());
+    assert!(text.contains("Rainy day"), "{text}");
+    assert!(text.contains("EUR"), "{text}");
+    assert!(text.contains("drafted"), "{text}");
+}
+
+#[test]
+fn checkpoint_form_draft_survives_reopen_for_its_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let route = format!("money/account/{CHECKING_ID}/checkpoint");
+    let form = open(&handle, &route, "money", true);
+    send(
+        &handle,
+        form.instance,
+        int_change("field/balance", 1, 98_765),
+    );
+
+    let reopened = open(&handle, &route, "money", true);
+    let text = snapshot::render(reopened.room.as_ref().unwrap());
+    assert!(text.contains("$987.65"), "{text}");
+    assert!(text.contains("drafted"), "{text}");
+}
+
+#[test]
+fn category_create_draft_survives_reopen_without_writing_a_category() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let existing = Reader::open(handle.path())
+        .unwrap()
+        .run(&money_reads::CATEGORIES, &Args::new())
+        .unwrap()
+        .rows
+        .len();
+
+    let form = open(&handle, "money/categories/new", "money", true);
+    send(
+        &handle,
+        form.instance,
+        text_change("field/name", 1, "Travel draft"),
+    );
+    assert_eq!(
+        Reader::open(handle.path())
+            .unwrap()
+            .run(&money_reads::CATEGORIES, &Args::new())
+            .unwrap()
+            .rows
+            .len(),
+        existing,
+        "typing a draft does not create a Vault category"
+    );
+
+    let reopened = open(&handle, "money/categories/new", "money", true);
+    let text = snapshot::render(reopened.room.as_ref().unwrap());
+    assert!(text.contains("Travel draft"), "{text}");
+    assert!(text.contains("drafted"), "{text}");
+}
+
+#[test]
+fn rule_create_draft_survives_reopen_without_writing_a_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let query = Args::new().text("category", CAT_GROCERIES_ID);
+    let existing = Reader::open(handle.path())
+        .unwrap()
+        .run(&money_reads::RULES_BY_CATEGORY, &query)
+        .unwrap()
+        .rows
+        .len();
+
+    let form = open(&handle, "money/rules/new", "money", true);
+    send(
+        &handle,
+        form.instance,
+        text_change("field/text", 1, "market draft"),
+    );
+    send(
+        &handle,
+        form.instance,
+        text_change("field/display", 1, "Market draft"),
+    );
+    assert_eq!(
+        Reader::open(handle.path())
+            .unwrap()
+            .run(&money_reads::RULES_BY_CATEGORY, &query)
+            .unwrap()
+            .rows
+            .len(),
+        existing,
+        "typing a draft does not create a Vault rule"
+    );
+
+    let reopened = open(&handle, "money/rules/new", "money", true);
+    let text = snapshot::render(reopened.room.as_ref().unwrap());
+    assert!(text.contains("market draft"), "{text}");
+    assert!(text.contains("Market draft"), "{text}");
+    assert!(text.contains("drafted"), "{text}");
+}
+
+#[test]
 fn new_txn_form_uses_d3_last_account_and_d1_draft() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -646,7 +1153,7 @@ fn csv_import_maps_columns_previews_three_rows_and_imports() {
     seed_money(&handle);
 
     let csv = open(&handle, "money/import-csv", "home", true);
-    send(
+    let mapped = send(
         &handle,
         csv.instance,
         text_change(
@@ -654,23 +1161,7 @@ fn csv_import_maps_columns_previews_three_rows_and_imports() {
             1,
             "Date,Description,Amount\n2026-11-01,Bakery,-12.50\n2026-11-02,Refund,5.00\n2026-11-03,Transit,-3.25",
         ),
-    );
-    send(
-        &handle,
-        csv.instance,
-        option_change("csv/date_col", 1, "Date"),
-    );
-    send(
-        &handle,
-        csv.instance,
-        option_change("csv/desc_col", 1, "Description"),
-    );
-    let mapped = send(
-        &handle,
-        csv.instance,
-        option_change("csv/amount_col", 1, "Amount"),
-    )
-    .remove(0);
+    ).remove(0);
     let mapped_text = snapshot::render(mapped.room.as_ref().unwrap());
     assert!(mapped_text.contains("Bakery"));
     assert!(mapped_text.contains("-$12.50"));
@@ -683,13 +1174,130 @@ fn csv_import_maps_columns_previews_three_rows_and_imports() {
 }
 
 #[test]
+fn staged_csv_picker_content_is_previewed_and_imported() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let csv = open(&handle, "money/import-csv", "home", true);
+    let bytes = b"Date,Description,Amount\n2026-11-21,Picker Market,-14.75";
+    let picked = pick_staged_csv(&handle, csv.instance, "checking.csv", bytes);
+    let preview = snapshot::render(picked.room.as_ref().unwrap());
+    assert!(preview.contains("checking.csv"), "{preview}");
+    assert!(preview.contains("Picker Market"), "{preview}");
+    assert!(preview.contains("-$14.75"), "{preview}");
+
+    send(&handle, picked.instance, tap("form/save"));
+    let activity = open(&handle, "money", "home", true);
+    let activity_text = snapshot::render(activity.room.as_ref().unwrap());
+    assert!(activity_text.contains("Picker Market"), "{activity_text}");
+}
+
+#[test]
+fn reimporting_the_same_statement_updates_no_duplicate_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, clock) = phone_with_clock(dir.path());
+    seed_money(&handle);
+    let bytes = b"Date,Description,Amount\n2026-11-21,Repeat Market,-14.75";
+
+    let first_import = open(&handle, "money/import-csv", "home", true);
+    let first_preview = pick_staged_csv(&handle, first_import.instance, "repeat.csv", bytes);
+    assert!(snapshot::render(first_preview.room.as_ref().unwrap()).contains("Repeat Market"));
+    let first_done = send(&handle, first_preview.instance, tap("form/save")).remove(0);
+    let first_status = first_done
+        .room
+        .as_ref()
+        .unwrap()
+        .status_line
+        .as_ref()
+        .expect("first import reports a result");
+    assert_eq!(first_status.action_label, "Undo");
+    let first_undo = first_status.action_selector_id.clone();
+
+    // Re-import updates source-seen bookkeeping, but changes no imported entity or statement
+    // metadata. Such maintenance must not replace the preceding real Undo.
+    clock.advance_days(1);
+
+    // Keep the existing root instance on the stack so its Undo remains a
+    // visible, valid action when the no-op reimport closes.
+    let second_import = open(&handle, "money/import-csv", "home", false);
+    let second_preview = pick_staged_csv(&handle, second_import.instance, "repeat.csv", bytes);
+    let second_done = send(&handle, second_preview.instance, tap("form/save")).remove(0);
+    let no_op_text = snapshot::render(second_done.room.as_ref().unwrap());
+    assert!(
+        no_op_text.contains("No transactions changed"),
+        "{no_op_text}"
+    );
+    assert!(no_op_text.contains("0 added"), "{no_op_text}");
+    assert!(no_op_text.contains("0 matched"), "{no_op_text}");
+    assert!(no_op_text.contains("1 unchanged"), "{no_op_text}");
+    assert!(
+        second_done.room.as_ref().unwrap().status_line.is_none(),
+        "no-op import does not claim a new success or Undo"
+    );
+
+    let parent = send(&handle, second_done.instance, tap("back")).remove(0);
+    let parent_status = parent
+        .room
+        .as_ref()
+        .unwrap()
+        .status_line
+        .as_ref()
+        .expect("the earlier import Undo remains visible on the parent");
+    assert_eq!(parent_status.action_selector_id, first_undo);
+
+    let undone = send(&handle, parent.instance, tap(&first_undo));
+    assert!(
+        !undone.is_empty(),
+        "the prior Undo remains eligible after a no-op reimport"
+    );
+
+    let activity = open(&handle, "money", "home", true);
+    let activity_text = snapshot::render(activity.room.as_ref().unwrap());
+    assert!(!activity_text.contains("Repeat Market"), "{activity_text}");
+}
+
+#[test]
+fn csv_import_preserves_quoted_commas_quotes_and_embedded_newlines() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+
+    let csv = open(&handle, "money/import-csv", "home", true);
+    let preview = send(
+        &handle,
+        csv.instance,
+        text_change(
+            "field/csv",
+            1,
+            r#"Date,Description,Amount,Memo
+2026-11-01,"Coffee, ""dark"" roast",-12.50,"bag,
+medium roast""#,
+        ),
+    )
+    .remove(0);
+    let preview_text = snapshot::render(preview.room.as_ref().unwrap());
+    assert!(
+        preview_text.contains("Coffee, \\\"dark\\\" roast"),
+        "{preview_text}"
+    );
+    send(&handle, csv.instance, tap("form/save"));
+
+    let activity = open(&handle, "money", "home", true);
+    let activity_text = snapshot::render(activity.room.as_ref().unwrap());
+    assert!(
+        activity_text.contains("Coffee, \\\"dark\\\" roast"),
+        "{activity_text}"
+    );
+}
+
+#[test]
 fn ambiguous_slash_dates_are_not_importable_until_member_chooses_order() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     seed_money(&handle);
 
     let csv = open(&handle, "money/import-csv", "home", true);
-    send(
+    let before_choice = send(
         &handle,
         csv.instance,
         text_change(
@@ -697,21 +1305,6 @@ fn ambiguous_slash_dates_are_not_importable_until_member_chooses_order() {
             1,
             "Date,Description,Amount\n03/04/2026,Bakery,-12.50\n04/03/2026,Transit,-3.25",
         ),
-    );
-    send(
-        &handle,
-        csv.instance,
-        option_change("csv/date_col", 1, "Date"),
-    );
-    send(
-        &handle,
-        csv.instance,
-        option_change("csv/desc_col", 1, "Description"),
-    );
-    let before_choice = send(
-        &handle,
-        csv.instance,
-        option_change("csv/amount_col", 1, "Amount"),
     )
     .remove(0);
     let before_text = snapshot::render(before_choice.room.as_ref().unwrap());
@@ -820,4 +1413,301 @@ fn accounts_currency_confirm_budgets_rules_categories_and_trash_work() {
     );
     let trash = open(&handle, "money/trash", "home", true);
     snapshot::assert_room("money_trash", trash.room.as_ref().unwrap());
+}
+
+#[test]
+fn money_trash_continues_past_the_first_registered_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let ids: Vec<String> = (0..55)
+        .map(|index| format!("01900000-0000-7000-8000-{index:012x}"))
+        .collect();
+    for (index, id) in ids.iter().enumerate() {
+        cmd(
+            &handle,
+            "txn.add",
+            json!({
+                "id": id,
+                "account_id": CHECKING_ID,
+                "posted_on": format!("2026-11-{:02}", index % 28 + 1),
+                "amount_minor": -100,
+                "title": format!("Trash item {index}")
+            }),
+            &format!("trash-seed-{index}"),
+        );
+    }
+    cmd(&handle, "entity.trash", json!({ "ids": ids }), "trash-many");
+
+    let shown = open(&handle, "money/trash", "home", true);
+    let first = money_trash(&shown);
+    assert_eq!(first.rows.len(), 50);
+    assert!(!first.next_page_selector_id.is_empty());
+    let next = send(&handle, shown.instance, tap(&first.next_page_selector_id)).remove(0);
+    let second = money_trash(&next);
+    assert_eq!(second.rows.len(), 55);
+    assert!(second.next_page_selector_id.is_empty());
+}
+
+#[test]
+fn account_and_category_screens_render_rows_from_later_read_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    for index in 0..55 {
+        cmd(
+            &handle,
+            "account.add",
+            json!({
+                "id": format!("01900000-0000-7000-8000-{:012x}", 0x2000 + index),
+                "title": format!("Paged account {index:03}"),
+                "type": "checking",
+                "currency": "USD",
+                "opening_minor": 0,
+                "opening_on": "2026-01-01"
+            }),
+            &format!("account-page-{index}"),
+        );
+        cmd(
+            &handle,
+            "category.add",
+            json!({
+                "id": format!("01900000-0000-7000-8000-{index:012x}"),
+                "title": format!("Paged category {index:03}")
+            }),
+            &format!("category-page-{index}"),
+        );
+    }
+    let accounts = open(&handle, "money/accounts", "home", true);
+    let accounts_text = snapshot::render(accounts.room.as_ref().unwrap());
+    assert!(
+        accounts_text.contains("Paged account 054"),
+        "{accounts_text}"
+    );
+    let categories = open(&handle, "money/categories", "home", true);
+    let categories_text = snapshot::render(categories.room.as_ref().unwrap());
+    assert!(
+        categories_text.contains("Paged category 054"),
+        "{categories_text}"
+    );
+}
+
+#[test]
+fn transaction_form_can_select_accounts_and_categories_after_page_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let mut last_account = String::new();
+    let mut last_category = String::new();
+    for index in 0..55 {
+        last_account = format!("01900000-0000-7000-8000-{:012x}", 0x3000 + index);
+        last_category = format!("01900000-0000-7000-8000-{:012x}", 0x4000 + index);
+        cmd(
+            &handle,
+            "account.add",
+            json!({
+                "id": last_account,
+                "title": format!("Picker account {index:03}"),
+                "type": "checking",
+                "currency": "USD",
+                "opening_minor": 0,
+                "opening_on": "2026-01-01"
+            }),
+            &format!("picker-account-{index}"),
+        );
+        cmd(
+            &handle,
+            "category.add",
+            json!({"id": last_category, "title": format!("Picker category {index:03}")}),
+            &format!("picker-category-{index}"),
+        );
+    }
+
+    let form = open(&handle, "money/new", "home", true);
+    let changed = send(
+        &handle,
+        form.instance,
+        option_change("field/account/choice", 1, &last_account),
+    )
+    .remove(0);
+    let account_text = snapshot::render(changed.room.as_ref().unwrap());
+    assert!(
+        account_text.contains("Picker account 054\" selected"),
+        "the account choice must include and select the later page: {account_text}"
+    );
+
+    let split = send(&handle, changed.instance, tap("repeat/splits/add")).remove(0);
+    let category = send(
+        &handle,
+        split.instance,
+        option_change("field/split_cat_0/choice", 1, &last_category),
+    )
+    .remove(0);
+    let category_text = snapshot::render(category.room.as_ref().unwrap());
+    assert!(
+        category_text.contains("Picker category 054\" selected"),
+        "the split category choice must include and select the later page: {category_text}"
+    );
+}
+
+fn money_trash(shown: &wire::RoomShown) -> &wire::RoomTrash {
+    shown
+        .room
+        .as_ref()
+        .and_then(|room| match room.state.as_ref() {
+            Some(wire::room::State::Ready(ready)) => {
+                ready
+                    .blocks
+                    .iter()
+                    .find_map(|block| match block.kind.as_ref() {
+                        Some(wire::room_block::Kind::Trash(trash)) => Some(trash),
+                        _ => None,
+                    })
+            }
+            _ => None,
+        })
+        .expect("Money Trash block is rendered")
+}
+
+#[test]
+fn category_merge_requires_every_budget_choice_and_preserves_resolved_amounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    cmd(
+        &handle,
+        "budget.set",
+        json!({
+            "category_id": CAT_DINING_ID,
+            "month": "2026-11",
+            "amount_minor": 22_000,
+            "carry": false
+        }),
+        "seed-budget-dining",
+    );
+    let budgets_before = budget_rows(&handle);
+
+    let picker = open(
+        &handle,
+        &format!("money/category/{CAT_GROCERIES_ID}/merge"),
+        "home",
+        true,
+    );
+    let conflict = send(
+        &handle,
+        picker.instance,
+        tap(&format!("merge/{CAT_DINING_ID}")),
+    )
+    .remove(0);
+    let text = snapshot::render(conflict.room.as_ref().unwrap());
+    assert!(text.contains("Choose budget changes"), "{text}");
+    assert!(text.contains("Nov 2026"), "{text}");
+    assert!(text.contains("USD"), "{text}");
+    assert!(text.contains("Keep source"), "{text}");
+    assert!(text.contains("Keep destination"), "{text}");
+    assert!(text.contains("Combine as"), "{text}");
+
+    // No commit control is offered until every overlapping month is resolved.
+    assert!(!text.contains("This merge cannot be undone."), "{text}");
+    assert!(send(&handle, conflict.instance, tap("merge:yes")).is_empty());
+
+    // Canceling this confirmation is also read-only.
+    let cancelled = send(&handle, conflict.instance, tap("back")).remove(0);
+    let picker_text = snapshot::render(cancelled.room.as_ref().unwrap());
+    assert!(picker_text.contains("Groceries"), "{picker_text}");
+    assert!(picker_text.contains("Dining"), "{picker_text}");
+    assert_eq!(
+        budget_rows(&handle),
+        budgets_before,
+        "Cancel must not write budgets"
+    );
+    let conflict = send(
+        &handle,
+        cancelled.instance,
+        tap(&format!("merge/{CAT_DINING_ID}")),
+    )
+    .remove(0);
+    let conflict_text = snapshot::render(conflict.room.as_ref().unwrap());
+    assert!(conflict_text.contains("$400.00"), "{conflict_text}");
+    assert!(conflict_text.contains("$220.00"), "{conflict_text}");
+
+    let keep_source = send(
+        &handle,
+        conflict.instance,
+        option_change("budget/2026-11/choice", 1, "source"),
+    )
+    .remove(0);
+    let keep_source_text = snapshot::render(keep_source.room.as_ref().unwrap());
+    assert!(
+        keep_source_text.contains("This merge cannot be undone."),
+        "{keep_source_text}"
+    );
+    assert!(
+        !keep_source_text.contains("budget/2026-11/carry"),
+        "{keep_source_text}"
+    );
+    let picker = send(&handle, keep_source.instance, tap("back")).remove(0);
+    let conflict = send(
+        &handle,
+        picker.instance,
+        tap(&format!("merge/{CAT_DINING_ID}")),
+    )
+    .remove(0);
+    let keep_destination = send(
+        &handle,
+        conflict.instance,
+        option_change("budget/2026-11/choice", 1, "destination"),
+    )
+    .remove(0);
+    let keep_destination_text = snapshot::render(keep_destination.room.as_ref().unwrap());
+    assert!(
+        keep_destination_text.contains("This merge cannot be undone."),
+        "{keep_destination_text}"
+    );
+    assert!(
+        !keep_destination_text.contains("budget/2026-11/carry"),
+        "{keep_destination_text}"
+    );
+    let picker = send(&handle, keep_destination.instance, tap("back")).remove(0);
+    let conflict = send(
+        &handle,
+        picker.instance,
+        tap(&format!("merge/{CAT_DINING_ID}")),
+    )
+    .remove(0);
+
+    let selected = send(
+        &handle,
+        conflict.instance,
+        option_change("budget/2026-11/choice", 1, "combine"),
+    )
+    .remove(0);
+    let selected_text = snapshot::render(selected.room.as_ref().unwrap());
+    assert!(selected_text.contains("Carry forward"), "{selected_text}");
+    let carried = send(
+        &handle,
+        selected.instance,
+        option_change("budget/2026-11/carry", 1, "on"),
+    )
+    .remove(0);
+    let resolved_text = snapshot::render(carried.room.as_ref().unwrap());
+    assert!(
+        resolved_text.contains("This merge cannot be undone."),
+        "{resolved_text}"
+    );
+    let merged = send(&handle, carried.instance, tap("confirm/yes")).remove(0);
+    let merged_room = merged.room.as_ref().unwrap();
+    let status = merged_room.status_line.as_ref().expect("merge status");
+    assert!(status.action_selector_id.is_empty(), "{merged_room:#?}");
+    assert_eq!(status.sentence, "Done");
+    let merged_text = snapshot::render(merged_room);
+    assert!(
+        !merged_text.contains(&format!("cat/{CAT_GROCERIES_ID}")),
+        "source category remains visible: {merged_text}"
+    );
+    let budgets = open(&handle, "money/budgets", "home", true);
+    let budgets_text = snapshot::render(budgets.room.as_ref().unwrap());
+    assert!(budgets_text.contains("Dining"), "{budgets_text}");
+    assert!(budgets_text.contains("$620.00"), "{budgets_text}");
+    assert!(budgets_text.contains("Carry over"), "{budgets_text}");
 }

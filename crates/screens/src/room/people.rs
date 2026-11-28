@@ -1,7 +1,9 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::entity as entity_reads;
 use centraid_domain::apps::people as reads;
-use centraid_domain::read::Args;
+use centraid_domain::read::{Args, Read};
 use rand::RngCore as _;
 use serde_json::{Map, Value, json};
 
@@ -10,7 +12,7 @@ use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
-use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen, Status};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, fill, home as home_words, people as words, shared};
@@ -46,6 +48,31 @@ pub const NEW_LIST: &str = "people/lists/new";
 pub const TRASH: &str = "people/trash";
 
 const EN: Locale = Locale::En;
+const MAX_PERSON_CHILDREN: usize = 500;
+
+fn read_person_pages<R: 'static>(
+    b: &mut Build<'_>,
+    read: &Read<R>,
+    base: Args,
+) -> Result<Vec<R>, super::door::Refused> {
+    let mut args = base.clone();
+    let mut rows = Vec::new();
+    let mut seen = BTreeSet::new();
+    loop {
+        let answer = b.run(read, &args)?;
+        rows.extend(answer.rows);
+        if rows.len() > MAX_PERSON_CHILDREN {
+            return Err(super::door::Refused(shared::read_failed(EN)));
+        }
+        let Some(cursor) = answer.next else {
+            return Ok(rows);
+        };
+        if !seen.insert(cursor.clone()) {
+            return Err(super::door::Refused(shared::read_failed(EN)));
+        }
+        args = base.clone().after(cursor);
+    }
+}
 const PREVIEW_LIMIT: usize = 3;
 const MAX_NAME_CHARS: usize = 200;
 const MAX_META_CHARS: usize = 200;
@@ -57,7 +84,7 @@ const SORT_RECENT: &str = "sort/recent";
 fn import_file_name(name: &str) -> String {
     let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
     if leaf.is_empty() || leaf.chars().any(char::is_control) {
-        "Contacts.vcf".to_owned()
+        shared::trash_untitled(EN).to_owned()
     } else {
         leaf.chars().take(200).collect()
     }
@@ -163,13 +190,17 @@ fn mint_uuid_v7(now_ms: i64) -> String {
     )
 }
 
-fn draft_key(door: &dyn Door) -> Option<String> {
+fn draft_key_for(door: &dyn Door, kind: &str) -> Option<String> {
     let vault = door.vault_id();
     if vault.is_empty() {
         None
     } else {
-        Some(format!("draft.{vault}.person"))
+        Some(format!("draft.{vault}.{kind}"))
     }
+}
+
+fn draft_key(door: &dyn Door) -> Option<String> {
+    draft_key_for(door, "person")
 }
 
 fn people_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
@@ -673,7 +704,11 @@ impl RoomScreen for PeopleList {
                             let merged = count("merged");
                             let unchanged = count("unchanged");
                             let declined = count("declined");
-                            let preview = fill(
+                            let truncated = preview
+                                .get("truncated")
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or(0);
+                            let mut preview = fill(
                                 &words::import_review_body(EN),
                                 &[
                                     ("added", &added),
@@ -682,6 +717,11 @@ impl RoomScreen for PeopleList {
                                     ("declined", &declined),
                                 ],
                             );
+                            if truncated > 0 {
+                                let truncated = words::import_truncated(EN, truncated);
+                                preview.push(' ');
+                                preview.push_str(&truncated);
+                            }
                             self.pending_import = Some(PendingPeopleImport {
                                 command,
                                 input,
@@ -720,10 +760,6 @@ impl RoomScreen for PeopleList {
         }
         if let Some(outcome) = handle_more_or_nav(e, tag) {
             return outcome;
-        }
-        if tag == "next:search/more" {
-            e.ui.advance_search_page();
-            return Outcome::default();
         }
         if tag == "next:section/people" {
             self.loaded = self.loaded.saturating_add(50);
@@ -1012,16 +1048,15 @@ impl RoomScreen for PersonDetail {
 
         let mut blocks_out = vec![hero.block()];
 
-        if let Ok(mut points) = b.run(&reads::CONTACT_POINTS, &person_arg)
-            && !points.rows.is_empty()
+        if let Ok(mut points) = read_person_pages(b, &reads::CONTACT_POINTS, person_arg.clone())
+            && !points.is_empty()
         {
-            points.rows.sort_by(|a, c| {
+            points.sort_by(|a, c| {
                 a.position
                     .total_cmp(&c.position)
                     .then_with(|| a.id.cmp(&c.id))
             });
             let facts: Vec<wire::RoomFact> = points
-                .rows
                 .iter()
                 .map(|point| {
                     let label = point
@@ -1046,17 +1081,22 @@ impl RoomScreen for PersonDetail {
             );
         }
 
-        if let Ok(dates) = b.run(&reads::DATES, &person_arg)
-            && !dates.rows.is_empty()
+        if let Ok(dates) = read_person_pages(b, &reads::DATES, person_arg.clone())
+            && !dates.is_empty()
         {
+            let reminder_by_date = read_person_pages(b, &reads::DATE_REMINDERS, person_arg.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|reminder| (reminder.date_id, reminder.reminder_id))
+                .collect::<BTreeMap<String, String>>();
             let mut date_rows = Vec::new();
-            for date in &dates.rows {
+            for date in &dates {
                 let label = date
                     .label
                     .as_deref()
                     .filter(|s| !s.is_empty())
                     .map_or_else(|| date_kind_label(&date.kind), str::to_owned);
-                let (trailing, handler) = match &date.reminder_id {
+                let (trailing, handler) = match reminder_by_date.get(&date.id) {
                     Some(rem_id) => (
                         words::reminder_on(EN),
                         Handler::Tag(format!("rem:off:{rem_id}")),
@@ -1384,14 +1424,11 @@ impl RoomScreen for PersonDetail {
             &entity_reads::PHONE_DIFFERENCES,
             &Args::new().text("id", &person.id),
         ) {
-            let point_values = b
-                .run(&reads::CONTACT_POINTS, &person_arg)
+            let point_values = read_person_pages(b, &reads::CONTACT_POINTS, person_arg.clone())
                 .ok()
-                .filter(|answer| answer.rows.len() < 50)
-                .map(|answer| {
+                .map(|points| {
                     Value::Array(
-                        answer
-                            .rows
+                        points
                             .into_iter()
                             .map(|point| {
                                 let mut value = json!({ "kind": point.kind, "value": point.value });
@@ -1403,14 +1440,11 @@ impl RoomScreen for PersonDetail {
                             .collect(),
                     )
                 });
-            let date_values = b
-                .run(&reads::DATES, &person_arg)
+            let date_values = read_person_pages(b, &reads::DATES, person_arg.clone())
                 .ok()
-                .filter(|answer| answer.rows.len() < 50)
-                .map(|answer| {
+                .map(|dates| {
                     Value::Array(
-                        answer
-                            .rows
+                        dates
                             .into_iter()
                             .map(|date| {
                                 let mut value = json!({ "kind": date.kind, "date": date.date });
@@ -1539,7 +1573,8 @@ impl RoomScreen for PersonDetail {
                 "person.add_note",
                 json!({
                     "id": &self.id,
-                    "text": words::here_note(EN),
+                    "title": words::here_note(EN),
+                    "body": "",
                 }),
             );
             return match e.door.act(&act) {
@@ -1615,6 +1650,11 @@ impl RoomScreen for PersonDetail {
             }
             let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
             return match e.door.act(&act) {
+                Ok(done) if done.supersedes_undo => {
+                    let mut outcome = Outcome::done(&done.sentence, done.undo);
+                    outcome.nav = super::screen::Nav::Pop;
+                    outcome
+                }
                 Ok(_) => Outcome::pop(),
                 Err(refused) => Outcome::refuse(&refused.0),
             };
@@ -1760,6 +1800,7 @@ struct DateDraft {
     date_id: Option<String>,
     kind: String,
     date: String,
+    yearless: bool,
     label: String,
 }
 
@@ -1774,11 +1815,14 @@ fn valid_person_date(value: &str) -> bool {
 
 struct PersonForm {
     editing: Option<String>,
+    expected_rev: Option<i64>,
     initialized: bool,
     dirty: bool,
     drafted: bool,
     confirm_discard: bool,
     name_error: String,
+    cadence_error: String,
+    contact_errors: std::collections::BTreeMap<usize, String>,
     date_errors: std::collections::BTreeMap<usize, String>,
     contacts: Vec<ContactDraft>,
     dates: Vec<DateDraft>,
@@ -1789,11 +1833,14 @@ impl PersonForm {
     fn new_person() -> Self {
         Self {
             editing: None,
+            expected_rev: None,
             initialized: false,
             dirty: false,
             drafted: false,
             confirm_discard: false,
             name_error: String::new(),
+            cadence_error: String::new(),
+            contact_errors: std::collections::BTreeMap::new(),
             date_errors: std::collections::BTreeMap::new(),
             contacts: Vec::new(),
             dates: Vec::new(),
@@ -1804,11 +1851,14 @@ impl PersonForm {
     fn edit_person(id: String) -> Self {
         Self {
             editing: Some(id),
+            expected_rev: None,
             initialized: false,
             dirty: false,
             drafted: false,
             confirm_discard: false,
             name_error: String::new(),
+            cadence_error: String::new(),
+            contact_errors: std::collections::BTreeMap::new(),
             date_errors: std::collections::BTreeMap::new(),
             contacts: Vec::new(),
             dates: Vec::new(),
@@ -1822,8 +1872,27 @@ impl PersonForm {
         }
         self.initialized = true;
         if let Some(id) = self.editing.clone() {
-            if let Ok(ans) = b.run(&reads::BY_ID, &Args::new().text("id", &id))
-                && let Some(p) = ans.rows.into_iter().next()
+            let head = match b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &id)) {
+                Ok(answer) => answer.rows.into_iter().next(),
+                Err(_) => {
+                    self.initialized = false;
+                    return;
+                }
+            };
+            let Some(head) = head else {
+                return;
+            };
+            let person = match b.run(&reads::BY_ID, &Args::new().text("id", &id)) {
+                Ok(answer) => answer.rows.into_iter().next(),
+                Err(_) => {
+                    self.initialized = false;
+                    return;
+                }
+            };
+            let Some(p) = person else {
+                return;
+            };
+            self.expected_rev = Some(head.seq);
             {
                 b.ui.fields.get_or("name", &p.title);
                 b.ui.fields.get_or("role", p.role.as_deref().unwrap_or(""));
@@ -1834,7 +1903,13 @@ impl PersonForm {
                 let cadence = p.cadence_days.map_or_else(String::new, |d| d.to_string());
                 b.ui.fields.get_or("cadence", &cadence);
             }
-            if let Ok(pts) = b.run(&reads::CONTACT_POINTS, &Args::new().text("person", &id)) {
+            let mut point_args = Args::new().text("person", &id);
+            loop {
+                let Ok(pts) = b.run(&reads::CONTACT_POINTS, &point_args) else {
+                    self.expected_rev = None;
+                    self.initialized = false;
+                    return;
+                };
                 for pt in pts.rows {
                     let slot = self.next_slot;
                     self.next_slot += 1;
@@ -1851,9 +1926,21 @@ impl PersonForm {
                         label: pt.label.unwrap_or_default(),
                     });
                 }
+                let Some(cursor) = pts.next else { break };
+                point_args = Args::new().text("person", &id).after(cursor);
             }
-            if let Ok(dts) = b.run(&reads::DATES, &Args::new().text("person", &id)) {
+            let mut date_args = Args::new().text("person", &id);
+            let mut loaded_date_ids = std::collections::BTreeSet::new();
+            loop {
+                let Ok(dts) = b.run(&reads::DATES, &date_args) else {
+                    self.expected_rev = None;
+                    self.initialized = false;
+                    return;
+                };
                 for dt in dts.rows {
+                    if !loaded_date_ids.insert(dt.id.clone()) {
+                        continue;
+                    }
                     let slot = self.next_slot;
                     self.next_slot += 1;
                     b.ui.fields.get_or(&format!("dt_{slot}_val"), &dt.date);
@@ -1865,10 +1952,13 @@ impl PersonForm {
                         slot,
                         date_id: Some(dt.id),
                         kind: dt.kind,
+                        yearless: dt.date.starts_with("--"),
                         date: dt.date,
                         label: dt.label.unwrap_or_default(),
                     });
                 }
+                let Some(cursor) = dts.next else { break };
+                date_args = Args::new().text("person", &id).after(cursor);
             }
             return;
         }
@@ -1904,6 +1994,11 @@ impl PersonForm {
                 fields.insert(name.to_owned(), Value::String(val.to_owned()));
             }
         }
+        if fields.is_empty() {
+            self.clear_draft(e.door);
+            return;
+        }
+        fields.insert("route".to_owned(), Value::String(NEW_PERSON.to_owned()));
         let record = json!({
             "v": 1,
             "kind": "person",
@@ -2021,16 +2116,23 @@ impl RoomScreen for PersonForm {
                 MAX_META_CHARS,
             )
             .build(),
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
-                "cadence",
-                &words::field_cadence(EN),
-                wire::RoomTextKind::Number,
-                "",
-                6,
-            )
-            .build(),
+            {
+                let field = form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "cadence",
+                    &words::field_cadence(EN),
+                    wire::RoomTextKind::Number,
+                    "",
+                    6,
+                );
+                if self.cadence_error.is_empty() {
+                    field
+                } else {
+                    field.error(&self.cadence_error)
+                }
+                .build()
+            },
         ];
 
         let mut contact_groups = Vec::new();
@@ -2056,7 +2158,12 @@ impl RoomScreen for PersonForm {
                 wire::RoomTextKind::Line,
                 &cp.value,
                 MAX_VALUE_CHARS,
-            )
+            );
+            let val_field = if let Some(err) = self.contact_errors.get(&slot) {
+                val_field.error(err)
+            } else {
+                val_field
+            }
             .build();
             let label_field = form::text(
                 &mut b.sel,
@@ -2091,28 +2198,43 @@ impl RoomScreen for PersonForm {
                 kind_opts,
             )
             .build();
-            let val_field = if dt.date.starts_with("--") {
+            let date_field_name = format!("dt_{slot}_val");
+            let date_value =
+                b.ui.fields
+                    .get_or(&date_field_name, &dt.date)
+                    .value()
+                    .to_owned();
+            let yearless = dt.yearless;
+            let yearless_field = form::toggle(
+                &mut b.sel,
+                &format!("dt_{slot}_yearless"),
+                &words::field_yearless(EN),
+                yearless,
+            )
+            .build();
+            let val_field = if yearless {
                 form::text(
                     &mut b.sel,
                     &mut b.ui.fields,
-                    &format!("dt_{slot}_val"),
-                    &words::field_date_value(EN),
+                    &date_field_name,
+                    &words::field_month_day(EN),
                     wire::RoomTextKind::Line,
-                    &dt.date,
+                    &date_value,
                     32,
                 )
+                .hint(&words::yearless_date_hint(EN))
             } else {
                 form::moment(
                     &mut b.sel,
-                    &format!("dt_{slot}_val"),
+                    &date_field_name,
                     &words::field_date_value(EN),
                     wire::RoomMoment {
                         kind: wire::RoomMomentKind::Day as i32,
-                        value: dt.date.clone(),
-                        display: if dt.date.is_empty() {
+                        value: date_value.clone(),
+                        display: if date_value.is_empty() {
                             String::new()
                         } else {
-                            crate::kit::civil::short_day(EN, &dt.date)
+                            crate::kit::civil::short_day(EN, &date_value)
                         },
                         ..wire::RoomMoment::default()
                     },
@@ -2136,7 +2258,7 @@ impl RoomScreen for PersonForm {
             .build();
             date_groups.push(form::group(
                 &format!("repeat/dt/{slot}"),
-                vec![kind_field, val_field, label_field],
+                vec![kind_field, yearless_field, val_field, label_field],
                 Handler::Tag(format!("dt:rm:{slot}")),
                 &mut b.sel,
             ));
@@ -2161,8 +2283,9 @@ impl RoomScreen for PersonForm {
             ),
         ];
 
-        let save_enabled =
-            b.ui.fields
+        let save_enabled = (self.editing.is_none() || self.expected_rev.is_some())
+            && b.ui
+                .fields
                 .get("name")
                 .is_some_and(|f| !f.value().trim().is_empty());
         let explicit = form::explicit(
@@ -2208,6 +2331,7 @@ impl RoomScreen for PersonForm {
                     date_id: None,
                     kind: "birthday".to_owned(),
                     date: String::new(),
+                    yearless: false,
                     label: String::new(),
                 });
                 self.dirty = true;
@@ -2240,50 +2364,24 @@ impl RoomScreen for PersonForm {
                     return Outcome::default();
                 }
                 self.name_error.clear();
-                let mut payload = Map::new();
-                payload.insert("title".to_owned(), Value::String(name));
-                for (field, key) in [
-                    ("role", "role"),
-                    ("org", "org"),
-                    ("nickname", "nickname"),
-                    ("met", "met"),
-                ] {
-                    let val =
-                        e.ui.fields
-                            .get(field)
-                            .map_or("", |f| f.value())
-                            .trim()
-                            .to_owned();
-                    if !val.is_empty() {
-                        payload.insert(key.to_owned(), Value::String(val));
-                    }
-                }
+                self.cadence_error.clear();
+                self.contact_errors.clear();
+                self.date_errors.clear();
                 let cadence_raw = e.ui.fields.get("cadence").map_or("", |f| f.value()).trim();
-                if let Ok(days) = cadence_raw.parse::<i64>()
-                    && days > 0
-                {
-                    payload.insert("cadence_days".to_owned(), Value::from(days));
-                }
-
-                let person_id = if let Some(id) = self.editing.clone() {
-                    payload.insert("id".to_owned(), Value::String(id.clone()));
-                    if let Err(refused) =
-                        e.door.act(&Act::new("person.edit", Value::Object(payload)))
-                    {
-                        return Outcome::refuse(&refused.0);
+                let cadence = if cadence_raw.is_empty() {
+                    Value::Null
+                } else if let Ok(days) = cadence_raw.parse::<i64>() {
+                    if days < 1 {
+                        self.cadence_error = words::field_cadence_invalid(EN);
+                        return Outcome::default();
                     }
-                    id
+                    Value::from(days)
                 } else {
-                    let id = mint_uuid_v7(e.door.now_ms());
-                    payload.insert("id".to_owned(), Value::String(id.clone()));
-                    if let Err(refused) =
-                        e.door.act(&Act::new("person.add", Value::Object(payload)))
-                    {
-                        return Outcome::refuse(&refused.0);
-                    }
-                    id
+                    self.cadence_error = words::field_cadence_invalid(EN);
+                    return Outcome::default();
                 };
 
+                let mut contacts = Vec::new();
                 for cp in &self.contacts {
                     let val =
                         e.ui.fields
@@ -2292,6 +2390,11 @@ impl RoomScreen for PersonForm {
                             .trim()
                             .to_owned();
                     if val.is_empty() {
+                        if cp.point_id.is_some() {
+                            self.contact_errors
+                                .insert(cp.slot, words::field_contact_value_required(EN));
+                            return Outcome::default();
+                        }
                         continue;
                     }
                     let label =
@@ -2300,24 +2403,19 @@ impl RoomScreen for PersonForm {
                             .map_or(cp.label.as_str(), |f| f.value())
                             .trim()
                             .to_owned();
-                    let mut cp_in = Map::new();
-                    cp_in.insert("id".to_owned(), Value::String(person_id.clone()));
-                    cp_in.insert("kind".to_owned(), Value::String(cp.kind.clone()));
-                    cp_in.insert("value".to_owned(), Value::String(val));
+                    let mut item = Map::new();
+                    if let Some(id) = &cp.point_id {
+                        item.insert("point_id".to_owned(), Value::String(id.clone()));
+                    }
+                    item.insert("kind".to_owned(), Value::String(cp.kind.clone()));
+                    item.insert("value".to_owned(), Value::String(val));
                     if !label.is_empty() {
-                        cp_in.insert("label".to_owned(), Value::String(label));
+                        item.insert("label".to_owned(), Value::String(label));
                     }
-                    if let Some(pid) = &cp.point_id {
-                        cp_in.insert("point_id".to_owned(), Value::String(pid.clone()));
-                    }
-                    if let Err(refused) = e
-                        .door
-                        .act(&Act::new("person.save_contact_point", Value::Object(cp_in)))
-                    {
-                        return Outcome::refuse(&refused.0);
-                    }
+                    contacts.push(Value::Object(item));
                 }
 
+                let mut dates = Vec::new();
                 for dt in &self.dates {
                     let val =
                         e.ui.fields
@@ -2326,53 +2424,83 @@ impl RoomScreen for PersonForm {
                             .trim()
                             .to_owned();
                     if val.is_empty() {
+                        if dt.date_id.is_some() {
+                            self.date_errors.insert(dt.slot, shared::date_invalid(EN));
+                            return Outcome::default();
+                        }
                         continue;
                     }
                     if !valid_person_date(&val) {
                         self.date_errors.insert(dt.slot, shared::date_invalid(EN));
                         return Outcome::default();
                     }
-                    self.date_errors.remove(&dt.slot);
                     let label =
                         e.ui.fields
                             .get(&format!("dt_{}_label", dt.slot))
                             .map_or(dt.label.as_str(), |f| f.value())
                             .trim()
                             .to_owned();
-                    if let Some(did) = &dt.date_id {
-                        let mut dt_in = Map::new();
-                        dt_in.insert("date_id".to_owned(), Value::String(did.clone()));
-                        dt_in.insert("date".to_owned(), Value::String(val));
-                        dt_in.insert("kind".to_owned(), Value::String(dt.kind.clone()));
-                        if !label.is_empty() {
-                            dt_in.insert("label".to_owned(), Value::String(label));
-                        }
-                        if let Err(refused) = e
-                            .door
-                            .act(&Act::new("person.edit_date", Value::Object(dt_in)))
-                        {
-                            return Outcome::refuse(&refused.0);
-                        }
-                    } else {
-                        let mut dt_in = Map::new();
-                        dt_in.insert("id".to_owned(), Value::String(person_id.clone()));
-                        dt_in.insert("date".to_owned(), Value::String(val));
-                        dt_in.insert("kind".to_owned(), Value::String(dt.kind.clone()));
-                        if !label.is_empty() {
-                            dt_in.insert("label".to_owned(), Value::String(label));
-                        }
-                        if let Err(refused) = e
-                            .door
-                            .act(&Act::new("person.add_date", Value::Object(dt_in)))
-                        {
-                            return Outcome::refuse(&refused.0);
-                        }
+                    let mut item = Map::new();
+                    if let Some(id) = &dt.date_id {
+                        item.insert("date_id".to_owned(), Value::String(id.clone()));
                     }
+                    item.insert("kind".to_owned(), Value::String(dt.kind.clone()));
+                    item.insert("date".to_owned(), Value::String(val));
+                    if !label.is_empty() {
+                        item.insert("label".to_owned(), Value::String(label));
+                    }
+                    dates.push(Value::Object(item));
                 }
 
+                let create = self.editing.is_none();
+                let person_id = self
+                    .editing
+                    .clone()
+                    .unwrap_or_else(|| mint_uuid_v7(e.door.now_ms()));
+                if !create && self.expected_rev.is_none() {
+                    return Outcome::refuse(&shared::read_failed(EN));
+                }
+                let mut payload = Map::new();
+                payload.insert("create".to_owned(), Value::Bool(create));
+                payload.insert("id".to_owned(), Value::String(person_id));
+                payload.insert("title".to_owned(), Value::String(name));
+                if let Some(expected_rev) = self.expected_rev {
+                    payload.insert("expected_rev".to_owned(), Value::from(expected_rev));
+                }
+                for (field, key) in [
+                    ("role", "role"),
+                    ("org", "org"),
+                    ("nickname", "nickname"),
+                    ("met", "met"),
+                ] {
+                    let value = e.ui.fields.get(field).map_or("", |f| f.value()).trim();
+                    payload.insert(
+                        key.to_owned(),
+                        if value.is_empty() {
+                            Value::Null
+                        } else {
+                            Value::String(value.to_owned())
+                        },
+                    );
+                }
+                payload.insert("cadence_days".to_owned(), cadence);
+                payload.insert("contacts".to_owned(), Value::Array(contacts));
+                payload.insert("dates".to_owned(), Value::Array(dates));
+                let done = match e.door.act(&Act::new("person.save", Value::Object(payload))) {
+                    Ok(done) => done,
+                    Err(refused) => return Outcome::refuse(&refused.0),
+                };
                 self.clear_draft(e.door);
                 self.dirty = false;
-                return Outcome::pop();
+                return Outcome {
+                    nav: super::screen::Nav::Pop,
+                    status: Some(Status {
+                        sentence: done.sentence,
+                        undo: done.undo,
+                        refused: false,
+                    }),
+                    effect: None,
+                };
             }
             _ => {}
         }
@@ -2381,13 +2509,8 @@ impl RoomScreen for PersonForm {
             && let Ok(slot) = slot_str.parse::<usize>()
         {
             if let Some(pos) = self.contacts.iter().position(|c| c.slot == slot) {
-                let removed = self.contacts.remove(pos);
-                if let Some(pid) = removed.point_id {
-                    let _ = e.door.act(&Act::new(
-                        "person.remove_contact_point",
-                        json!({ "point_id": pid }),
-                    ));
-                }
+                self.contacts.remove(pos);
+                self.contact_errors.remove(&slot);
                 self.dirty = true;
             }
             return Outcome::default();
@@ -2396,12 +2519,8 @@ impl RoomScreen for PersonForm {
             && let Ok(slot) = slot_str.parse::<usize>()
         {
             if let Some(pos) = self.dates.iter().position(|d| d.slot == slot) {
-                let removed = self.dates.remove(pos);
-                if let Some(did) = removed.date_id {
-                    let _ = e
-                        .door
-                        .act(&Act::new("person.remove_date", json!({ "date_id": did })));
-                }
+                self.dates.remove(pos);
+                self.date_errors.remove(&slot);
                 self.dirty = true;
             }
             return Outcome::default();
@@ -2427,6 +2546,44 @@ impl RoomScreen for PersonForm {
             return Outcome::default();
         }
 
+        if let Input::Flag(yearless) = input {
+            if let Some(rest) = tag.strip_prefix("dt_")
+                && let Some(slot_str) = rest.strip_suffix("_yearless")
+                && let Ok(slot) = slot_str.parse::<usize>()
+                && let Some(date) = self.dates.iter_mut().find(|date| date.slot == slot)
+            {
+                let field_name = format!("dt_{slot}_val");
+                let current =
+                    e.ui.fields
+                        .get(&field_name)
+                        .map_or(date.date.as_str(), |field| field.value())
+                        .to_owned();
+                date.date = if *yearless {
+                    current
+                        .get(5..)
+                        .filter(|suffix| current.len() == 10 && suffix.contains('-'))
+                        .map_or_else(
+                            || {
+                                current
+                                    .strip_prefix("--")
+                                    .map_or(String::new(), |md| format!("--{md}"))
+                            },
+                            |month_day| format!("--{month_day}"),
+                        )
+                } else {
+                    String::new()
+                };
+                date.yearless = *yearless;
+                self.date_errors.remove(&slot);
+                if let Some(field) = e.ui.fields.get_mut(&field_name) {
+                    field.set(&date.date);
+                }
+                self.dirty = true;
+                self.persist_draft(e);
+            }
+            return Outcome::default();
+        }
+
         if let Some(value) = match input {
             Input::Text(value) | Input::Moment(value) => Some(value.as_str()),
             _ => None,
@@ -2439,6 +2596,11 @@ impl RoomScreen for PersonForm {
                     self.date_errors.remove(&slot);
                 } else {
                     self.date_errors.insert(slot, shared::date_invalid(EN));
+                }
+                if let Some(date) = self.dates.iter_mut().find(|date| date.slot == slot) {
+                    date.date.clear();
+                    date.date.push_str(value);
+                    date.yearless = value.starts_with("--");
                 }
             }
             if tag == "name" {
@@ -2762,7 +2924,9 @@ impl RoomScreen for ListsPage {
 
 #[derive(Default)]
 struct NewListForm {
+    loaded: bool,
     dirty: bool,
+    drafted: bool,
     error: String,
 }
 
@@ -2772,6 +2936,22 @@ impl RoomScreen for NewListForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !self.loaded {
+            self.loaded = true;
+            if let Some(key) = draft_key_for(b.door, "list")
+                && let Some(raw) = b.door.device_get(&key)
+                && let Ok(value) = serde_json::from_str::<Value>(&raw)
+                && value.get("v").and_then(Value::as_i64) == Some(1)
+                && value.get("kind").and_then(Value::as_str) == Some("list")
+                && let Some(fields) = value.get("fields").and_then(Value::as_object)
+                && let Some(title) = fields.get("title").and_then(Value::as_str)
+                && !title.trim().is_empty()
+            {
+                b.ui.fields.get_or("title", title);
+                self.dirty = true;
+                self.drafted = true;
+            }
+        }
         let mut field = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -2796,10 +2976,10 @@ impl RoomScreen for NewListForm {
                 save_label: &shared::kit_save(EN),
                 save: Handler::Tag("save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
+                cancel: Handler::Tag("cancel".to_owned()),
                 save_enabled,
                 dirty: self.dirty,
-                drafted: false,
+                drafted: self.drafted,
             },
         );
         let form_block = form::form(vec![field.build()], Vec::new(), Save::Explicit(explicit));
@@ -2810,6 +2990,36 @@ impl RoomScreen for NewListForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "cancel" {
+            if let Some(key) = draft_key_for(e.door, "list") {
+                let _ = e.door.device_delete(&key);
+            }
+            return Outcome::pop();
+        }
+        if tag == "title" {
+            self.dirty = true;
+            self.error.clear();
+            let title = match input {
+                Input::Text(text) => text.trim().to_owned(),
+                _ => return Outcome::default(),
+            };
+            let Some(key) = draft_key_for(e.door, "list") else {
+                return Outcome::default();
+            };
+            if title.is_empty() {
+                let _ = e.door.device_delete(&key);
+                self.drafted = false;
+            } else {
+                let record = json!({
+                    "v": 1,
+                    "kind": "list",
+                    "fields": {"route": NEW_LIST, "title": title},
+                    "saved_at": e.door.now_ms(),
+                });
+                self.drafted = e.door.device_put(&key, &record.to_string()).is_ok();
+            }
+            return Outcome::default();
+        }
         if tag == "save" {
             let title =
                 e.ui.fields
@@ -2829,13 +3039,22 @@ impl RoomScreen for NewListForm {
                 }),
             );
             return match e.door.act(&act) {
-                Ok(_) => Outcome::pop(),
+                Ok(done) => {
+                    if let Some(key) = draft_key_for(e.door, "list") {
+                        let _ = e.door.device_delete(&key);
+                    }
+                    Outcome {
+                        nav: super::screen::Nav::Pop,
+                        status: Some(super::screen::Status {
+                            sentence: words::list_saved(EN),
+                            undo: done.undo,
+                            refused: false,
+                        }),
+                        ..Outcome::default()
+                    }
+                }
                 Err(refused) => Outcome::refuse(&refused.0),
             };
-        }
-        if matches!(input, Input::Text(_)) {
-            self.dirty = true;
-            self.error.clear();
         }
         Outcome::default()
     }
@@ -2992,6 +3211,11 @@ impl RoomScreen for ListDetail {
         if tag == "trash_list" {
             let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
             return match e.door.act(&act) {
+                Ok(done) if done.supersedes_undo => {
+                    let mut outcome = Outcome::done(&words::member_added(EN), done.undo);
+                    outcome.nav = super::screen::Nav::Pop;
+                    outcome
+                }
                 Ok(_) => Outcome::pop(),
                 Err(refused) => Outcome::refuse(&refused.0),
             };
@@ -3022,8 +3246,8 @@ impl RoomScreen for AddToList {
             .ok()
             .map(|a| a.rows.into_iter().map(|p| p.id).collect())
             .unwrap_or_default();
-        let all = match b.run(&reads::LIST, &Args::new()) {
-            Ok(a) => a.rows,
+        let all = match read_person_pages(b, &reads::LIST, Args::new()) {
+            Ok(rows) => rows,
             Err(refused) => {
                 return room(wire::RoomKind::Sheet, &self.key())
                     .title(&title)
@@ -3076,6 +3300,11 @@ impl RoomScreen for AddToList {
                 json!({ "from": &self.id, "rel": "contains", "to": person_id }),
             );
             return match e.door.act(&act) {
+                Ok(done) if done.supersedes_undo => {
+                    let mut outcome = Outcome::done(&words::member_added(EN), done.undo);
+                    outcome.nav = super::screen::Nav::Pop;
+                    outcome
+                }
                 Ok(_) => Outcome::pop(),
                 Err(refused) => Outcome::refuse(&refused.0),
             };

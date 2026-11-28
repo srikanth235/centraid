@@ -34,7 +34,8 @@ room editor key="person/01900000-0000-7000-8000-000000000010/edit"
             option "Birthday" selected
             option "Anniversary"
             option "Date"
-          moment #field/dt_3_val "Date" "Mon 14 May"
+          toggle #field/dt_3_yearless "Year not known" off
+          moment #field/dt_3_val "Date" "Mon 14 May" value="1990-05-14" zone=
           text #field/dt_3_label "Label"  rev=0
         add "Add date" sym="plus" #repeat/dates/add
       explicit save="Save"#form/save cancel="Cancel"#form/cancel

@@ -345,6 +345,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 #[derive(serde::Deserialize)]
 struct EditInput {
     id: String,
+    title: Option<String>,
     posted_on: Option<String>,
     amount_minor: Option<i64>,
     account_id: Option<String>,
@@ -419,6 +420,9 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         context: format!("`{id}` is not a line, and a precondition said it was"),
     })?;
     let mut changed = false;
+    if let Some(title) = input.title.as_deref() {
+        changed |= entity::rename(ctx, id, title.trim())?;
+    }
     let mut set = |column: &str, value: rusqlite::types::Value| -> Result<()> {
         changed |= connection.execute(
             &format!("UPDATE txn SET {column} = ?2 WHERE id = ?1 AND {column} IS NOT ?2"),
@@ -1046,6 +1050,7 @@ const EDIT_SCHEMA: &str = concat!(
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "maxLength": 200 },
         "posted_on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "amount_minor": { "type": "integer" },
         "account_id": { "type": "string", "minLength": 1 },

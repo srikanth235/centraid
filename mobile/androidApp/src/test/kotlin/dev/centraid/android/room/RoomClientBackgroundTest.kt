@@ -44,7 +44,7 @@ class RoomClientBackgroundTest {
                 room?.open_?.key == "calendar" -> RoomResponse(secure_epoch = 1, shown = listOf(
                     RoomShown(tab = "calendar", instance = 8, secure_epoch = 1, room = Room(secure = false)),
                 ))
-                room?.lifecycle?.phase == RoomLifecycle.Phase.BACKGROUND -> {
+                room?.lifecycle?.phase == RoomLifecycle.Phase.PHASE_BACKGROUND -> {
                     sawMaskedCache = client.tabs.value["locker"] == null && client.tabs.value["calendar"] != null
                     RoomResponse(
                         secure_epoch = 2,
@@ -83,11 +83,11 @@ class RoomClientBackgroundTest {
             val lifecycle = request.request?.room?.lifecycle
             val openKey = request.request?.room?.open_?.key
             val response = when (lifecycle?.phase) {
-                RoomLifecycle.Phase.BACKGROUND -> RoomResponse(
+                RoomLifecycle.Phase.PHASE_BACKGROUND -> RoomResponse(
                     secure_epoch = 2,
                     shown = listOf(RoomShown(tab = "locker", instance = 22, secure_epoch = 2, room = Room(secure = true))),
                 )
-                RoomLifecycle.Phase.FOREGROUND -> RoomResponse(
+                RoomLifecycle.Phase.PHASE_FOREGROUND -> RoomResponse(
                     secure_epoch = 2,
                     shown = listOf(RoomShown(tab = "locker", instance = 23, secure_epoch = 2, room = Room(secure = true))),
                 )
@@ -150,7 +150,7 @@ class RoomClientBackgroundTest {
     fun queuedPreBackgroundOwnerPromptIsDroppedAfterEpochAdvancesButRelockCancelRuns() = runTest {
         val performed = mutableListOf<ShellEffect>()
         val client = RoomClient({ request ->
-            val response = if (request.request?.room?.lifecycle?.phase == RoomLifecycle.Phase.BACKGROUND) {
+            val response = if (request.request?.room?.lifecycle?.phase == RoomLifecycle.Phase.PHASE_BACKGROUND) {
                 RoomResponse(
                     secure_epoch = 2,
                     shown = listOf(RoomShown(tab = "locker", instance = 2, secure_epoch = 2, room = Room(secure = true))),

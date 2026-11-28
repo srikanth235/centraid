@@ -109,7 +109,7 @@ CREATE TABLE vault (
   name       TEXT NOT NULL CHECK (length(trim(name)) > 0),
   self_id    TEXT NOT NULL,
   self_kind  TEXT GENERATED ALWAYS AS ('person') VIRTUAL,
-  currency   TEXT NOT NULL CHECK (length(currency) = 3 AND currency = upper(currency)),
+  currency   TEXT NOT NULL CHECK (length(currency) = 3 AND currency GLOB '[A-Z][A-Z][A-Z]'),
   zone       TEXT CHECK (zone IS NULL OR length(trim(zone)) > 0),
   created_at TEXT NOT NULL CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
   -- How many commits changed something a screen reads, and when the last did, on the vault's
@@ -171,6 +171,7 @@ CREATE TABLE entity (
 CREATE INDEX entity_by_title   ON entity(kind, deleted_at, title, id);
 CREATE INDEX entity_by_updated ON entity(kind, deleted_at, updated_at, id);
 CREATE INDEX entity_by_title_nocase ON entity(kind, title COLLATE NOCASE, created_at, id) WHERE deleted_at IS NULL;
+CREATE INDEX entity_note_by_title_nocase ON entity(kind, title COLLATE NOCASE, id) WHERE kind = 'note' AND title <> '' AND deleted_at IS NULL;
 CREATE INDEX entity_by_created ON entity(kind, created_at, id);
 CREATE INDEX entity_purge      ON entity(purge_at) WHERE purge_at IS NOT NULL;
 CREATE INDEX entity_trashed    ON entity(deleted_at, n) WHERE deleted_at IS NOT NULL;
@@ -632,7 +633,7 @@ CREATE TABLE event (
 CREATE INDEX event_by_start ON event(starts, id);
 CREATE INDEX event_by_rule  ON event(starts, id) WHERE rule IS NOT NULL;
 CREATE INDEX event_long     ON event(starts, id) WHERE long = 1;
-CREATE INDEX event_by_place ON event(place_id) WHERE place_id IS NOT NULL;
+CREATE INDEX event_by_place ON event(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
 
 -- An address is the guest's identity on the event; `person_id` is the person it resolves to. A guest has at
 -- least one of the two. `starts` copies `event.starts` (kept by the triggers below) so a person's timeline
@@ -750,7 +751,7 @@ CREATE TABLE occurrence (
   CHECK (ends   IS NULL OR CASE ifnull(timing, series_timing) WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', ends) IS ends   WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', ends) IS ends   ELSE date(ends) IS ends   END)
 ) STRICT;
 CREATE INDEX occurrence_by_place ON occurrence(place_id) WHERE place_id IS NOT NULL;
-CREATE INDEX occurrence_by_moved ON occurrence(starts, series_id) WHERE starts IS NOT NULL;
+CREATE INDEX occurrence_by_moved ON occurrence(starts, series_id, original_start) WHERE starts IS NOT NULL;
 
 -- A task's home (`entity.parent_id`) is a task list or its parent task, one level deep. `due_timing` is set
 -- exactly when `due` is and `zone` exactly when it is zoned; `scheduled_on` is a bare date.
@@ -816,7 +817,7 @@ CREATE TABLE workout (
 ) STRICT;
 CREATE INDEX workout_by_start ON workout(starts, id);
 CREATE INDEX workout_by_type  ON workout(type_id);
-CREATE INDEX workout_by_place ON workout(place_id) WHERE place_id IS NOT NULL;
+CREATE INDEX workout_by_place ON workout(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
 
 -- L1: People's "log a touch" (a call, a message, a meet-up) is its own kind, linked `with` the people
 -- in it, and its words are its own `notes` (no spawned note `about` the person). Its kind
@@ -835,7 +836,7 @@ CREATE TABLE touch (
 ) STRICT;
 CREATE INDEX touch_by_start ON touch(starts, id);
 CREATE INDEX touch_by_type  ON touch(type_id);
-CREATE INDEX touch_by_place ON touch(place_id) WHERE place_id IS NOT NULL;
+CREATE INDEX touch_by_place ON touch(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
 
 -- One figure per person, day and metric; a correction overwrites it. `origin_id` is the health store it came
 -- from (NULL: typed by hand). `stated` is what the store last said: the figure is overridden when
@@ -893,6 +894,7 @@ CREATE TABLE note (
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX note_by_journal ON note(journal_on, id) WHERE journal_on IS NOT NULL;
+CREATE INDEX note_by_display_title ON note(COALESCE(NULLIF(substr(substr(body, 1, instr(body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE, id);
 
 -- H2: an image or file placed inside a note's body is a CHILD of the note, not an item: in no list,
 -- search result or trash, cascading with the note, its earlier versions kept through `revision_blob`
@@ -955,9 +957,9 @@ CREATE INDEX photo_by_taken       ON photo(taken_at, id);
 CREATE INDEX photo_by_blob        ON photo(blob);
 CREATE INDEX photo_by_form        ON photo(form, taken_at, id);
 CREATE INDEX photo_by_motion      ON photo(motion_blob) WHERE motion_blob IS NOT NULL;
-CREATE INDEX photo_by_place       ON photo(place_id) WHERE place_id IS NOT NULL;
+CREATE INDEX photo_by_place       ON photo(place_id, taken_at DESC, id DESC) WHERE place_id IS NOT NULL;
 CREATE INDEX photo_by_edited_from ON photo(edited_from) WHERE edited_from IS NOT NULL;
-CREATE INDEX photo_by_burst       ON photo(burst) WHERE burst IS NOT NULL;
+CREATE INDEX photo_by_burst       ON photo(burst, taken_at, id) WHERE burst IS NOT NULL;
 -- A photograph is never an edit of its own edit: lineage has no loops, as a home has none
 -- (`entity_home_is_acyclic`). A new row cannot close a loop (nothing names it yet).
 CREATE TRIGGER photo_lineage_is_acyclic BEFORE UPDATE OF edited_from ON photo
@@ -977,7 +979,7 @@ CREATE TABLE account (
   kind          TEXT GENERATED ALWAYS AS ('account') VIRTUAL,
   type          TEXT NOT NULL,
   type_domain   TEXT GENERATED ALWAYS AS ('account_type') VIRTUAL,
-  currency      TEXT NOT NULL CHECK (length(currency) = 3 AND currency = upper(currency)),
+  currency      TEXT NOT NULL CHECK (length(currency) = 3 AND currency GLOB '[A-Z][A-Z][A-Z]'),
   -- Where the account stood on `opening_on`, SIGNED (a card owes: negative). The balance on any day is
   -- this plus the posted lines AFTER `opening_on`, derived at read time.
   opening_minor INTEGER NOT NULL DEFAULT 0,
@@ -989,6 +991,7 @@ CREATE TABLE account (
   FOREIGN KEY (type, type_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
 CREATE INDEX account_by_type ON account(type, id);
+CREATE INDEX account_by_currency ON account(currency, id);
 
 -- A line is `entered` from a 'statement' or by 'hand'; its source never changes, except a hand line confirmed as
 -- a statement line. Any field of either may be edited; a followed statement keeps the member's edit and shows
@@ -1093,7 +1096,9 @@ CREATE TABLE checkpoint (
 
 CREATE TABLE rule (
   id            TEXT PRIMARY KEY,
-  pattern       TEXT NOT NULL CHECK (json_valid(pattern) AND json_type(pattern) = 'object' AND json_extract(pattern, '$.v') IS 1),
+  pattern       TEXT NOT NULL CHECK (json_valid(pattern) AND json_type(pattern) = 'object'
+                 AND ifnull(json_type(pattern, '$.v') = 'integer', 0)
+                 AND json_extract(pattern, '$.v') IS 1),
   -- The name the line shows once the rule has run: the payee, not the bank's words (which stay in
   -- `source.stated`). NULL leaves the line's name alone.
   display_name  TEXT CHECK (display_name IS NULL OR length(trim(display_name)) > 0),
@@ -1102,8 +1107,9 @@ CREATE TABLE rule (
   position      REAL NOT NULL,
   created_at    TEXT NOT NULL CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
   FOREIGN KEY (category_id, category_kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
-  CHECK (json_extract(pattern, '$.match') IN ('is', 'contains', 'matches')
-     AND json_type(pattern, '$.text') = 'text' AND length(trim(json_extract(pattern, '$.text'))) > 0
+  CHECK (ifnull(json_extract(pattern, '$.match') IN ('is', 'contains', 'matches'), 0)
+     AND ifnull(json_type(pattern, '$.text') = 'text', 0)
+     AND ifnull(length(trim(json_extract(pattern, '$.text'))) > 0, 0)
      AND (json_type(pattern, '$.min') IS NULL OR (json_type(pattern, '$.min') = 'integer' AND json_extract(pattern, '$.min') >= 0))
      AND (json_type(pattern, '$.max') IS NULL OR (json_type(pattern, '$.max') = 'integer' AND json_extract(pattern, '$.max') >= 0))
      AND (json_type(pattern, '$.min') IS NULL OR json_type(pattern, '$.max') IS NULL
@@ -1295,7 +1301,7 @@ CREATE TABLE locker_key (
 
 INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unnamed) VALUES
   ('person',1,1,1,0), ('place',1,1,1,0), ('event',1,0,1,1), ('task',1,1,1,0), ('workout',1,1,1,1),
-  ('touch',1,1,1,1), ('reading',0,1,0,1), ('note',1,1,1,0), ('document',1,1,1,0), ('photo',1,1,1,1),
+  ('touch',1,1,1,1), ('reading',0,1,0,1), ('note',1,1,1,1), ('document',1,1,1,0), ('photo',1,1,1,1),
   ('account',1,1,1,1), ('txn',1,1,1,1), ('thread',0,1,1,0), ('locker_item',1,1,1,1),
   ('tag',0,1,1,1), ('category',0,1,1,1), ('workout_kind',0,1,1,1), ('touch_kind',0,1,1,1), ('relation',0,1,1,1),
   ('notebook',0,1,1,1), ('folder',0,1,1,0), ('album',0,1,1,0), ('list',0,1,1,1), ('task_list',0,1,1,1),

@@ -54,6 +54,15 @@ struct LibraryStageOutcome {
     var handle: Centraid_Core_V1_StageHandle?
 }
 
+struct LibraryHashOutcome: Sendable {
+    enum Outcome: Equatable, Sendable { case ready, gone, inCloud, failed, cancelled }
+    var outcome = Outcome.failed
+    var contentHash = ""
+    var byteSize: UInt64 = 0
+    var assetIdentifier = ""
+    var modifiedMillis: Int64 = 0
+}
+
 enum PhoneLibrary {
     enum ArchiveStageResult { case unavailable, staged(String), unreadable }
 
@@ -80,6 +89,24 @@ enum PhoneLibrary {
             return await keysetPage(from: KeysetCursor.parse(rest), token: fields[1].isEmpty ? nil : fields[1], limit: limit)
         }
         return await keysetPage(from: nil, token: ChangeTokens.current(), limit: limit)
+    }
+
+    /// Rebuild a bounded set of previously deferred records from their stable PhotoKit IDs.
+    /// Missing IDs are omitted: the member deleted those assets from Photos, which is not a
+    /// request to delete the vault's copy.
+    static func assets(localIdentifiers: [String]) async -> [RollAssetRecord] {
+        guard !localIdentifiers.isEmpty else { return [] }
+        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: localIdentifiers, options: nil)
+        var byID: [String: PHAsset] = [:]
+        fetched.enumerateObjects { asset, _, _ in byID[asset.localIdentifier] = asset }
+        var assets: [RollAssetRecord] = []
+        assets.reserveCapacity(byID.count)
+        for identifier in localIdentifiers {
+            guard let asset = byID[identifier] else { continue }
+            let cursor = KeysetCursor(epochMillis: epochMillis(of: asset), localID: identifier)
+            assets.append(await describe(asset, cursor: cursor, after: cursor.encoded))
+        }
+        return assets
     }
 
     /// The first walk: `creationDate` keyset. **The predicate is `>=`, and the overlap is skipped
@@ -250,6 +277,77 @@ enum PhoneLibrary {
             staged.outcome = .failed
         }
         return staged
+    }
+
+    /// Hash one current PhotoKit resource through the non-mutating StageDoor path. This deliberately
+    /// avoids the OS-library source, which can update the backup ledger while a delete is still
+    /// being preflighted.
+    static func hashOnly(ref: String, core: any ScreenCore) async -> LibraryHashOutcome {
+        var result = LibraryHashOutcome()
+        guard LibraryRefs.isKnown(ref) else { return result }
+        guard let asset = Self.asset(for: ref) else {
+            result.outcome = .gone
+            return result
+        }
+        let identifier = asset.localIdentifier
+        let version = modifiedMillis(of: asset)
+        if let witness = LibraryRefs.witness(of: ref), witness != version { return result }
+        guard let resource = Self.resource(for: ref) else {
+            result.outcome = .failed
+            return result
+        }
+
+        let stream = libraryStream(resource: resource, allowNetwork: false)
+        defer { stream.close() }
+        switch await stream.first() {
+        case .inCloud:
+            result.outcome = .inCloud
+            return result
+        case .nothing:
+            result.outcome = .failed
+            return result
+        case .failed:
+            result.outcome = .failed
+            return result
+        case .cancelled:
+            result.outcome = .cancelled
+            return result
+        case .data:
+            break
+        }
+
+        var begin = StageDoor.Begin(mediaType: mime(of: resource.uniformTypeIdentifier))
+        begin.hashOnly = true
+        let staged = await withTaskCancellationHandler {
+            await StageDoor.stage(core, begin) { max in
+                try Task.checkCancellation()
+                return try await stream.read(max: max)
+            }
+        } onCancel: {
+            stream.close()
+        }
+        if Task.isCancelled {
+            result.outcome = .cancelled
+            return result
+        }
+        guard case let .staged(handle) = staged else {
+            result.outcome = .failed
+            return result
+        }
+        guard let current = Self.asset(for: ref),
+              current.localIdentifier == identifier,
+              modifiedMillis(of: current) == version,
+              LibraryRefs.witness(of: ref).map({ $0 == version }) ?? true
+        else {
+            result.outcome = .failed
+            return result
+        }
+        result.outcome = .ready
+        result.contentHash = handle.contentHash
+        result.byteSize = handle.byteSize
+        result.assetIdentifier = identifier
+        result.modifiedMillis = version
+        return result
     }
 
     /// THE ARCHIVE'S ONE OS ORIGINAL, STREAMED DIRECTLY THROUGH THE STAGE DOOR.
@@ -456,7 +554,7 @@ enum PhoneLibrary {
         return Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
     }
 
-    private static func modifiedMillis(of asset: PHAsset) -> Int64 {
+    static func modifiedMillis(of asset: PHAsset) -> Int64 {
         guard let date = asset.modificationDate else { return 0 }
         return Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
     }
@@ -588,6 +686,17 @@ enum LibraryRefs {
     static func isCamera(_ ref: String) -> Bool { ref.hasSuffix(cameraSuffix) }
 
     static func isPairedVideo(_ ref: String) -> Bool { ref.hasSuffix(pairedVideoSuffix) }
+
+    static func isKnown(_ ref: String) -> Bool {
+        let identifier = identifier(of: ref)
+        guard !identifier.isEmpty else { return false }
+        if isCamera(ref) { return ref == identifier + cameraSuffix }
+        if isPairedVideo(ref) { return ref == identifier + pairedVideoSuffix }
+        if let version = witness(of: ref) {
+            return ref == rendition(identifier, modifiedMillis: version)
+        }
+        return !ref.isEmpty && !ref.contains("#")
+    }
 }
 
 /// THE PERSISTENT CHANGE TOKEN, KEPT AS TEXT: archived and base64'd, since

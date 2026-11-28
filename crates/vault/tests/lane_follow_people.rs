@@ -197,16 +197,21 @@ fn a_contact_named_like_the_owner_is_added_beside_the_owner_and_an_owner_with_a_
         0
     );
     // A file with the owner followed is refused by the database itself.
+    let refused = w
+        .vault()
+        .commit(|tx| {
+            tx.connection().execute(
+                "UPDATE source SET entity_id = ?1 WHERE external_id = 'c1'",
+                [&owner],
+            )?;
+            Ok(())
+        })
+        .expect_err("a source cannot be assigned to the owner");
     assert!(
-        w.vault()
-            .commit(|tx| {
-                tx.connection().execute(
-                    "UPDATE source SET entity_id = ?1 WHERE external_id = 'c1'",
-                    [&owner],
-                )?;
-                Ok(())
-            })
-            .is_err()
+        refused
+            .to_string()
+            .contains("never names the vault's owner"),
+        "{refused}"
     );
 }
 
@@ -679,5 +684,37 @@ fn an_imported_date_is_silent_until_the_member_asks_and_the_follower_writes_no_r
         w.one::<i64>("SELECT COUNT(*) FROM reminder", &[]),
         1,
         "the follower neither adds to nor takes away the member's reminder"
+    );
+}
+
+#[test]
+fn a_label_does_not_make_a_second_date_for_a_single_kind() {
+    let w = World::new("follow_single_date_label");
+    let records = |label: Option<&str>| {
+        let mut date = json!({ "kind": "birthday", "date": "1990-05-17" });
+        if let Some(label) = label {
+            date["label"] = json!(label);
+        }
+        vec![json!({ "external_id": "g", "fields": {
+            "title": "Grace", "dates": [date]
+        } })]
+    };
+    pass(&w, "phone-1", true, records(None));
+    let grace = id_of(&w, "Grace");
+    pass(&w, "phone-1", true, records(Some("Home")));
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM person_date WHERE person_id = ?1",
+            &[&grace]
+        ),
+        1,
+        "a single-kind label change updates the existing date instead of inserting a duplicate"
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT label FROM person_date WHERE person_id = ?1",
+            &[&grace]
+        ),
+        "Home"
     );
 }

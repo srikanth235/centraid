@@ -30,6 +30,8 @@ pub trait Words {
     fn title(&self) -> String;
     /// "Nothing today".
     fn empty(&self) -> String;
+    /// A neutral sentence shown instead of yesterday's snapshot after local midnight.
+    fn stale_sentence(&self) -> String;
     /// "3 events · 2 tasks".
     fn counts(&self, events: u64, tasks: u64) -> String;
 }
@@ -48,7 +50,11 @@ fn day_parts(zone: &FireZone, now_ms: i64) -> (String, i64, i64) {
         &zone.resolve_wall_time_forward(start).instant,
     )
     .unwrap_or(now_ms);
-    (day, from, from + 86_400_000)
+    let next_day = centraid_domain::civil::shift_day(&day, 1).unwrap_or_else(|| day.clone());
+    let to = centraid_domain::civil::day_start(zone, &next_day)
+        .and_then(|instant| centraid_vault::time::recurrence::parse_instant_ms(&instant))
+        .unwrap_or_else(|| from.saturating_add(86_400_000));
+    (day, from, to)
 }
 
 /// Today's snapshot, as the JSON the widget reads.
@@ -59,6 +65,7 @@ pub fn today(
     connection: &Connection,
     now_ms: i64,
     zone_name: &str,
+    owner_vault_id: &str,
     words: &dyn Words,
 ) -> Result<Value> {
     let zone = FireZone::named(zone_name)
@@ -99,14 +106,17 @@ pub fn today(
     };
     Ok(json!({
         "v": 1,
+        "owner_vault_id": owner_vault_id,
         "title": words.title(),
         "day": day,
+        "refresh_after_ms": to,
+        "stale_sentence": words.stale_sentence(),
         "summary": summary,
         "lines": lines
             .iter()
             .map(|(kind, item)| json!({
                 "text": item.title,
-                "url": open_url::link(kind, &item.id),
+                "url": open_url::link_owned(kind, &item.id, owner_vault_id),
                 "kind": kind,
             }))
             .collect::<Vec<_>>(),
@@ -147,7 +157,13 @@ fn format_metric_figure(metric: &str, value: f64, unit: &str) -> String {
 ///
 /// # Errors
 /// The vault's refusal to read.
-pub fn health(connection: &Connection, now_ms: i64, zone_name: &str) -> Result<Value> {
+pub fn health(
+    connection: &Connection,
+    now_ms: i64,
+    zone_name: &str,
+    owner_vault_id: &str,
+    words: &dyn Words,
+) -> Result<Value> {
     use centraid_domain::apps::{entity, health as health_reads};
     use centraid_domain::read::{Args, door::run_on};
 
@@ -156,7 +172,7 @@ pub fn health(connection: &Connection, now_ms: i64, zone_name: &str) -> Result<V
         .map_err(|error| CoreError::Invariant {
             context: format!("no zone for the widget: {error:?}"),
         })?;
-    let (day, _, _) = day_parts(&zone, now_ms);
+    let (day, from, to) = day_parts(&zone, now_ms);
     let owner = run_on(connection, &entity::VAULT_INFO, &Args::new())
         .map_err(|error| CoreError::Invariant {
             context: format!("the health widget's vault read failed: {error}"),
@@ -188,7 +204,10 @@ pub fn health(connection: &Connection, now_ms: i64, zone_name: &str) -> Result<V
         .rows;
     let today_workouts: Vec<_> = workouts
         .into_iter()
-        .filter(|w| w.starts.starts_with(&day))
+        .filter(|w| {
+            centraid_vault::time::recurrence::parse_instant_ms(&w.starts)
+                .is_some_and(|starts| starts >= from && starts < to)
+        })
         .take(MOST)
         .collect();
 
@@ -222,7 +241,7 @@ pub fn health(connection: &Connection, now_ms: i64, zone_name: &str) -> Result<V
             };
             json!({
                 "text": label,
-                "url": open_url::link("workout", &w.id),
+                "url": open_url::link_owned("workout", &w.id, owner_vault_id),
                 "kind": "workout",
             })
         })
@@ -242,8 +261,12 @@ pub fn health(connection: &Connection, now_ms: i64, zone_name: &str) -> Result<V
 
     Ok(json!({
         "v": 1,
+        "owner_vault_id": owner_vault_id,
         "title": "Health",
+        "open": open_url::health_home_owned(owner_vault_id),
         "day": day,
+        "refresh_after_ms": to,
+        "stale_sentence": words.stale_sentence(),
         "summary": summary,
         "metrics": metrics,
         "lines": lines,
@@ -259,8 +282,10 @@ pub fn refresh_health(
     store: &super::Checked<super::DirStore>,
     now_ms: i64,
     zone: &str,
+    owner_vault_id: &str,
+    words: &dyn Words,
 ) -> Result<bool> {
-    let snapshot = health(connection, now_ms, zone)?.to_string();
+    let snapshot = health(connection, now_ms, zone, owner_vault_id, words)?.to_string();
     if store.get(HEALTH_KEY).ok().flatten().as_deref() == Some(snapshot.as_str()) {
         return Ok(false);
     }
@@ -279,17 +304,18 @@ pub fn refresh(
     store: &super::Checked<super::DirStore>,
     now_ms: i64,
     zone: &str,
+    owner_vault_id: &str,
     words: &dyn Words,
 ) -> Result<bool> {
     let mut wrote = false;
-    let snapshot = today(connection, now_ms, zone, words)?.to_string();
+    let snapshot = today(connection, now_ms, zone, owner_vault_id, words)?.to_string();
     if store.get(KEY).ok().flatten().as_deref() != Some(snapshot.as_str()) {
         store
             .put(KEY, &snapshot)
             .map_err(|detail| CoreError::Unavailable { reason: detail })?;
         wrote = true;
     }
-    if refresh_health(connection, store, now_ms, zone)? {
+    if refresh_health(connection, store, now_ms, zone, owner_vault_id, words)? {
         wrote = true;
     }
     Ok(wrote)
@@ -302,6 +328,23 @@ mod tests {
     use centraid_vault::commands::Registry;
     use centraid_vault::{Command, CommandOutcome, Principal, Vault};
 
+    struct TestWords;
+
+    impl Words for TestWords {
+        fn title(&self) -> String {
+            "Today".to_owned()
+        }
+        fn empty(&self) -> String {
+            "Nothing today".to_owned()
+        }
+        fn stale_sentence(&self) -> String {
+            "Open Centraid to update.".to_owned()
+        }
+        fn counts(&self, events: u64, tasks: u64) -> String {
+            format!("{events} events, {tasks} tasks")
+        }
+    }
+
     fn commit(vault: &Vault, registry: &Registry, cmd: &str, input: Value) -> CommandOutcome {
         vault
             .execute(
@@ -310,6 +353,16 @@ mod tests {
                 &Command::new(cmd, input),
             )
             .expect("commit")
+    }
+
+    #[test]
+    fn freshness_deadline_is_the_next_local_midnight_across_dst() {
+        let zone = FireZone::named("America/New_York").expect("zone");
+        let now = centraid_vault::time::recurrence::parse_instant_ms("2026-03-08T12:00:00.000Z")
+            .expect("instant");
+        let (day, from, to) = day_parts(&zone, now);
+        assert_eq!(day, "2026-03-08");
+        assert_eq!(to - from, 23 * 60 * 60 * 1000);
     }
 
     #[test]
@@ -322,7 +375,16 @@ mod tests {
         let now_ms = 1_795_687_200_000; // 2026-11-27T10:00:00Z
 
         let wrote = vault
-            .read(|c| Ok(refresh_health(c, &store, now_ms, "UTC")))
+            .read(|c| {
+                Ok(refresh_health(
+                    c,
+                    &store,
+                    now_ms,
+                    "UTC",
+                    "vault-test",
+                    &TestWords,
+                ))
+            })
             .expect("read")
             .expect("refresh");
         assert!(wrote);
@@ -330,7 +392,14 @@ mod tests {
         let parsed: Value = serde_json::from_str(&raw).expect("json");
         assert_eq!(parsed["v"], 1);
         assert_eq!(parsed["title"], "Health");
+        assert_eq!(parsed["owner_vault_id"], "vault-test");
         assert_eq!(parsed["summary"], "No health data today");
+        assert_eq!(
+            parsed["open"],
+            "centraid://open/health?owner_vault_id=vault-test"
+        );
+        assert_eq!(parsed["stale_sentence"], "Open Centraid to update.");
+        assert!(parsed["refresh_after_ms"].as_i64().is_some());
 
         let day = parsed["day"].as_str().expect("day").to_owned();
         commit(
@@ -353,7 +422,16 @@ mod tests {
         let workout_id = logged.output["id"].as_str().expect("id").to_owned();
 
         let wrote_again = vault
-            .read(|c| Ok(refresh_health(c, &store, now_ms, "UTC")))
+            .read(|c| {
+                Ok(refresh_health(
+                    c,
+                    &store,
+                    now_ms,
+                    "UTC",
+                    "vault-test",
+                    &TestWords,
+                ))
+            })
             .expect("read")
             .expect("refresh");
         assert!(wrote_again);
@@ -375,7 +453,7 @@ mod tests {
         );
         assert_eq!(
             after["lines"][0]["url"],
-            format!("centraid://open/workout/{workout_id}")
+            open_url::link_owned("workout", &workout_id, "vault-test")
         );
 
         commit(
@@ -385,7 +463,16 @@ mod tests {
             json!({ "id": workout_id }),
         );
         vault
-            .read(|c| Ok(refresh_health(c, &store, now_ms, "UTC")))
+            .read(|c| {
+                Ok(refresh_health(
+                    c,
+                    &store,
+                    now_ms,
+                    "UTC",
+                    "vault-test",
+                    &TestWords,
+                ))
+            })
             .expect("read")
             .expect("refresh");
         let trashed: Value =

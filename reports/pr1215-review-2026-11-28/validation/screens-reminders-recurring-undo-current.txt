@@ -1,0 +1,25 @@
+   Compiling centraid-domain v1.0.0-alpha.0 (/workspace/centraid/crates/domain)
+   Compiling centraid-search v1.0.0-alpha.0 (/workspace/centraid/crates/search)
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+   Compiling centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 31.42s
+     Running tests/room_reminders_recurring_undo.rs (target/debug/deps/room_reminders_recurring_undo-76ca17ed89f2a050)
+
+running 1 test
+
+thread 'recurring_task_completion_undo_removes_only_the_untouched_successor' (684877) panicked at crates/screens/tests/room_reminders_recurring_undo.rs:181:5:
+assertion `left == right` failed: Undo removes its untouched successor: [TaskSummary { id: "01900000-0000-7000-8000-000000000401", title: "Water the plants", parent_id: None, status: "open", priority: 0, due: Some("2026-06-15"), due_timing: Some("all-day"), zone: None, scheduled_on: None, done_at: None, rule: Some("FREQ=DAILY"), series_id: Some("ddeb298e-a7d3-7adf-8f6a-d98585a1d68b"), starred_at: None, at: "2026-06-15" }, TaskSummary { id: "90d8a07e-b7d3-7312-893c-a375ddd6b44d", title: "Water the plants", parent_id: None, status: "open", priority: 0, due: Some("2026-06-16"), due_timing: Some("all-day"), zone: None, scheduled_on: None, done_at: None, rule: Some("FREQ=DAILY"), series_id: Some("ddeb298e-a7d3-7adf-8f6a-d98585a1d68b"), starred_at: None, at: "2026-06-16" }]
+  left: 2
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test recurring_task_completion_undo_removes_only_the_untouched_successor ... FAILED
+
+failures:
+
+failures:
+    recurring_task_completion_undo_removes_only_the_untouched_successor
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+error: test failed, to rerun pass `-p centraid-screens --test room_reminders_recurring_undo`

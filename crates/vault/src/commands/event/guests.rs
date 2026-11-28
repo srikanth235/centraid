@@ -456,16 +456,18 @@ fn write_guest(ctx: &CommandCtx<'_, '_>, id: &str, address: &str, guest: &Json) 
     let row_id = row
         .as_ref()
         .map_or_else(|| ctx.next_id(), |(row_id, _)| row_id.clone());
-    let person = person.filter(|person| {
-        !connection
-            .query_row(
+    let person = match person {
+        Some(person) => {
+            let already_seated = connection.query_row(
                 "SELECT EXISTS (SELECT 1 FROM event_guest
                                  WHERE event_id = ?1 AND person_id = ?2 AND id <> ?3)",
                 rusqlite::params![id, person, row_id],
                 |row| row.get::<_, bool>(0),
-            )
-            .unwrap_or(false)
-    });
+            )?;
+            (!already_seated).then_some(person)
+        }
+        None => None,
+    };
     if organizer {
         connection.execute(
             "UPDATE event_guest SET organizer = 0 WHERE event_id = ?1 AND id <> ?2",

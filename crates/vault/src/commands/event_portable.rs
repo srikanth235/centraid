@@ -14,10 +14,11 @@
 use rusqlite::Connection;
 use serde_json::Value as Json;
 
+use crate::commands::event::moved_end;
 use crate::commands::ical::{self, Writer};
 use crate::commands::{CommandCtx, CommandDefinition, Idempotency, note_portable};
 use crate::error::Result;
-use crate::time::recurrence::parse_instant_ms;
+use crate::time::recurrence::{Semantics, parse_instant_ms};
 use crate::time::rrule;
 use crate::time::zone::{FireZone, add_wall_days, parse_wall_iso};
 
@@ -203,7 +204,7 @@ fn write_day(writer: &mut Writer, exdates: &[(String, String)], day: &Day<'_>) {
         writer.text("DESCRIPTION", notes);
     }
     if let Some(url) = day.url.filter(|u| !u.trim().is_empty()) {
-        writer.line(&format!("URL:{url}"));
+        writer.line(&format!("URL:{}", ical::escape_uri(url)));
     }
     writer.line(&format!(
         "STATUS:{}",
@@ -417,6 +418,15 @@ fn file(connection: &Connection, events: &[Event]) -> Result<String> {
             } else {
                 zone
             };
+            let starts = day.starts.as_deref().unwrap_or(&day.original_start);
+            let derived_ends = event.ends.as_deref().map(|series_ends| {
+                let semantics = match timing {
+                    "floating" => Semantics::Floating,
+                    "all-day" => Semantics::AllDay,
+                    _ => Semantics::Zoned,
+                };
+                moved_end(semantics, &event.starts, series_ends, starts)
+            });
             write_day(
                 &mut writer,
                 &[],
@@ -425,13 +435,10 @@ fn file(connection: &Connection, events: &[Event]) -> Result<String> {
                     recurrence_id: Some(recurrence_id),
                     timing,
                     zone: day_zone,
-                    starts: day.starts.as_deref().unwrap_or(&day.original_start),
-                    ends: day.ends.as_deref().or_else(|| {
-                        day.starts
-                            .is_none()
-                            .then_some(event.ends.as_deref())
-                            .flatten()
-                    }),
+                    starts,
+                    // The series' absolute end belongs to its first occurrence only. An
+                    // override without its own end retains the event's duration at this start.
+                    ends: day.ends.as_deref().or(derived_ends.as_deref()),
                     title: day.title.as_deref().unwrap_or(&event.title),
                     description: day.description.as_deref().or(event.description.as_deref()),
                     url: day.url.as_deref().or(event.url.as_deref()),

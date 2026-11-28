@@ -1,0 +1,837 @@
+{
+  "note": "Full Android Robolectric/JVM verification after hash-only native changes, before later Rust-only Task chooser edits. No physical device/GPU proof. Final source gates still required.",
+  "suite_count": 75,
+  "totals": {
+    "tests": 279,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 3
+  },
+  "suites": [
+    {
+      "suite": "dev.centraid.android.SealedEntriesTest",
+      "stats": {
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "3873172addd388cee8493a19691cce51fa13e64a60247d200b8ef92816757536",
+      "readable_xml_sha256": "3873172addd388cee8493a19691cce51fa13e64a60247d200b8ef92816757536"
+    },
+    {
+      "suite": "dev.centraid.android.a11y.A11yCanaryTest",
+      "stats": {
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "f0fd3ab06ebd8f1c8e82161635b0e92f9c715429d0aff5f3d35d1f20a7728a2f",
+      "readable_xml_sha256": "f0fd3ab06ebd8f1c8e82161635b0e92f9c715429d0aff5f3d35d1f20a7728a2f"
+    },
+    {
+      "suite": "dev.centraid.android.a11y.AccessibilityTest",
+      "stats": {
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "936e0ebfcafef6c5f09ab287c1824abcb9be8681d14e496a7024d1dcf3f20bd8",
+      "readable_xml_sha256": "936e0ebfcafef6c5f09ab287c1824abcb9be8681d14e496a7024d1dcf3f20bd8"
+    },
+    {
+      "suite": "dev.centraid.android.a11y.TraversalTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "1b0b5f5213cb5b793c788ca1781700b4300b1d47a10e0ac236defbb176ba6983",
+      "readable_xml_sha256": "1b0b5f5213cb5b793c788ca1781700b4300b1d47a10e0ac236defbb176ba6983"
+    },
+    {
+      "suite": "dev.centraid.android.backup.BackupNowTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "995e22a5476ec7bb0f725e6ebb90878fdd02525e678b2914daf0fec694b6afb4",
+      "readable_xml_sha256": "995e22a5476ec7bb0f725e6ebb90878fdd02525e678b2914daf0fec694b6afb4"
+    },
+    {
+      "suite": "dev.centraid.android.backup.PassWorkTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "51d507610569b43e8268cf38b9b04ff299420de2012baea2ef4e6e9257a2fdce",
+      "readable_xml_sha256": "51d507610569b43e8268cf38b9b04ff299420de2012baea2ef4e6e9257a2fdce"
+    },
+    {
+      "suite": "dev.centraid.android.glance.GlanceSnapshotTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "2e16ede0406e52830f8152d1aeb94aceea46efde27ec62db02885eb2ef0aa273",
+      "readable_xml_sha256": "2e16ede0406e52830f8152d1aeb94aceea46efde27ec62db02885eb2ef0aa273"
+    },
+    {
+      "suite": "dev.centraid.android.glance.HealthSnapshotTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "02cb88897e9ccdf576602499fcb834709e19141acbe14c47d443c7d3a60c1724",
+      "readable_xml_sha256": "02cb88897e9ccdf576602499fcb834709e19141acbe14c47d443c7d3a60c1724"
+    },
+    {
+      "suite": "dev.centraid.android.health.HealthConnectRationaleManifestTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "1310e54fbb38ec28d6c60b63d51833d5c475e8425e3144c31601d41552780a15",
+      "readable_xml_sha256": "1310e54fbb38ec28d6c60b63d51833d5c475e8425e3144c31601d41552780a15"
+    },
+    {
+      "suite": "dev.centraid.android.kit.BackupCheckControlsTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "93d4a4fa1aa6b5b5e3183a0fc2f3c65226319709f765b5b289fea21782f16e41",
+      "readable_xml_sha256": "93d4a4fa1aa6b5b5e3183a0fc2f3c65226319709f765b5b289fea21782f16e41"
+    },
+    {
+      "suite": "dev.centraid.android.kit.BackupTokenStoreSpec",
+      "stats": {
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "5eca0c649df3c546b300fcbcb5ab2995a279d2bea5628cfb09da1a28702f4d44",
+      "readable_xml_sha256": "5eca0c649df3c546b300fcbcb5ab2995a279d2bea5628cfb09da1a28702f4d44"
+    },
+    {
+      "suite": "dev.centraid.android.kit.BandGlassContrastTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "48b8886cb0c802649a819cc7ebeb723581f74d2f60f47742949082c1a4034d1e",
+      "readable_xml_sha256": "48b8886cb0c802649a819cc7ebeb723581f74d2f60f47742949082c1a4034d1e"
+    },
+    {
+      "suite": "dev.centraid.android.kit.ClipboardDeadlineTest",
+      "stats": {
+        "tests": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "23d420895ab29ce394a69dfb529470c551885f3d8a7bca460820bcba6acea1d2",
+      "readable_xml_sha256": "23d420895ab29ce394a69dfb529470c551885f3d8a7bca460820bcba6acea1d2"
+    },
+    {
+      "suite": "dev.centraid.android.kit.ClipboardSensitivityTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "8089284f9c043f17fc58368e6917e778cc634166603d3d6aa63942beb88475cf",
+      "readable_xml_sha256": "8089284f9c043f17fc58368e6917e778cc634166603d3d6aa63942beb88475cf"
+    },
+    {
+      "suite": "dev.centraid.android.kit.ContentImageTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "a9605bd9650dc320754ee17fc93cc37fe42041ab31980c553fbe924a9f97e393",
+      "readable_xml_sha256": "a9605bd9650dc320754ee17fc93cc37fe42041ab31980c553fbe924a9f97e393"
+    },
+    {
+      "suite": "dev.centraid.android.kit.DeviceSecretMutationsTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "1096a570f3cd183949434aba80d3360b5de124ca2c5e047a3e9c0c67d0627f50",
+      "readable_xml_sha256": "1096a570f3cd183949434aba80d3360b5de124ca2c5e047a3e9c0c67d0627f50"
+    },
+    {
+      "suite": "dev.centraid.android.kit.EditorRoomMenuTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "d2e3d6477d859777ed8c3f78d9b2870c8f5a230fa90a43bfb6e3c78dba82d933",
+      "readable_xml_sha256": "d2e3d6477d859777ed8c3f78d9b2870c8f5a230fa90a43bfb6e3c78dba82d933"
+    },
+    {
+      "suite": "dev.centraid.android.kit.EffectAttemptTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "602763f2ff919fbd3aed99bac80108eaf39bfb0f18b8873f8117fd4428b4abed",
+      "readable_xml_sha256": "602763f2ff919fbd3aed99bac80108eaf39bfb0f18b8873f8117fd4428b4abed"
+    },
+    {
+      "suite": "dev.centraid.android.kit.MediaClockTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "f6747350e5b8bfcb7490d1b2dd31ccf8678d2b12b283ab4d435604319e448fae",
+      "readable_xml_sha256": "f6747350e5b8bfcb7490d1b2dd31ccf8678d2b12b283ab4d435604319e448fae"
+    },
+    {
+      "suite": "dev.centraid.android.kit.ModelFileTransferTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "deee46eb4387f2cdd9efb7af0f3f2cbf936a633e35cdec1f8fc0ae25af515e31",
+      "readable_xml_sha256": "deee46eb4387f2cdd9efb7af0f3f2cbf936a633e35cdec1f8fc0ae25af515e31"
+    },
+    {
+      "suite": "dev.centraid.android.kit.PhoneOriginsTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "2f61a9f66a6bfa9b3bb8ad3ec63c18c7f5f39ae1e6d2ea2b2a2a5ac16b46bb2c",
+      "readable_xml_sha256": "2f61a9f66a6bfa9b3bb8ad3ec63c18c7f5f39ae1e6d2ea2b2a2a5ac16b46bb2c"
+    },
+    {
+      "suite": "dev.centraid.android.kit.PickLimitsTest",
+      "stats": {
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "d1524afded386da29947e80ac71bbd8b570f3510fd33064e0a4aba431d662bd8",
+      "readable_xml_sha256": "d1524afded386da29947e80ac71bbd8b570f3510fd33064e0a4aba431d662bd8"
+    },
+    {
+      "suite": "dev.centraid.android.kit.PickerTypesTest",
+      "stats": {
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "1509c0dffb9afd64ad74d7aeae545759dfdf8284b99da20b99fafa5ae7f149ed",
+      "readable_xml_sha256": "1509c0dffb9afd64ad74d7aeae545759dfdf8284b99da20b99fafa5ae7f149ed"
+    },
+    {
+      "suite": "dev.centraid.android.kit.ReadableColumnTest",
+      "stats": {
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "b9198fb92fc85bd1e8e24ba761dcd02f097c92823f27b540416e18b2f391fea8",
+      "readable_xml_sha256": "b9198fb92fc85bd1e8e24ba761dcd02f097c92823f27b540416e18b2f391fea8"
+    },
+    {
+      "suite": "dev.centraid.android.kit.ReducedMotionTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "4552741db89382445758b490c07d9ad63c9fe2f9aede05179a0f9fe60577629f",
+      "readable_xml_sha256": "4552741db89382445758b490c07d9ad63c9fe2f9aede05179a0f9fe60577629f"
+    },
+    {
+      "suite": "dev.centraid.android.kit.ScanDocumentCaptureTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "733bf0f5936e38603d11da28f247cd8682d2bf7218c825724beec7ca56c90530",
+      "readable_xml_sha256": "733bf0f5936e38603d11da28f247cd8682d2bf7218c825724beec7ca56c90530"
+    },
+    {
+      "suite": "dev.centraid.android.kit.ScreenshotShieldLeaseTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "96658e9cf2a612a5c7ff071e8f50d4a827be9134b494f9c6017acdda34dd6a04",
+      "readable_xml_sha256": "96658e9cf2a612a5c7ff071e8f50d4a827be9134b494f9c6017acdda34dd6a04"
+    },
+    {
+      "suite": "dev.centraid.android.kit.SecretReadTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "016994e97f69616239c6307309fa9a5f44578e541d8cb0baf74f99528b59575e",
+      "readable_xml_sha256": "016994e97f69616239c6307309fa9a5f44578e541d8cb0baf74f99528b59575e"
+    },
+    {
+      "suite": "dev.centraid.android.kit.StoreRefusalTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "f6cd2d3896f04a6807ca3c64f4a286d8a7bbe340bf816e902a3a65c15cab1619",
+      "readable_xml_sha256": "f6cd2d3896f04a6807ca3c64f4a286d8a7bbe340bf816e902a3a65c15cab1619"
+    },
+    {
+      "suite": "dev.centraid.android.kit.TypedTextTest",
+      "stats": {
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "a078c0faa95075bdc1f5baa3440d935b626edd713eab53038c09b834301997cb",
+      "readable_xml_sha256": "a078c0faa95075bdc1f5baa3440d935b626edd713eab53038c09b834301997cb"
+    },
+    {
+      "suite": "dev.centraid.android.notify.NotifyActionsTest",
+      "stats": {
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "843ac0b618a20bf4582a27636fddb0e073dfe48a1ef89357e73c0b6b9a806576",
+      "readable_xml_sha256": "843ac0b618a20bf4582a27636fddb0e073dfe48a1ef89357e73c0b6b9a806576"
+    },
+    {
+      "suite": "dev.centraid.android.notify.NotifyAnswersTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "38343e0d448c0febc4c91eb94d1b3da2a1873ca71cea65f3a95a5d4bfe845df2",
+      "readable_xml_sha256": "38343e0d448c0febc4c91eb94d1b3da2a1873ca71cea65f3a95a5d4bfe845df2"
+    },
+    {
+      "suite": "dev.centraid.android.notify.NotifyCacheTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "ba0e69c6639969db90617abe52572dce71e9df437923b7b5983a2ebe82d10a2b",
+      "readable_xml_sha256": "ba0e69c6639969db90617abe52572dce71e9df437923b7b5983a2ebe82d10a2b"
+    },
+    {
+      "suite": "dev.centraid.android.notify.NotifyDeliveryTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "af1ee999f1ece10334fa101848c1ad9f63f08f0ce0b60678bda251367c15f321",
+      "readable_xml_sha256": "af1ee999f1ece10334fa101848c1ad9f63f08f0ce0b60678bda251367c15f321"
+    },
+    {
+      "suite": "dev.centraid.android.notify.NotifyOutboxTest",
+      "stats": {
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "c441e1e4b7cc96111f192393c80c10891022a37ec626ff9a08069e4b6320eeb2",
+      "readable_xml_sha256": "c441e1e4b7cc96111f192393c80c10891022a37ec626ff9a08069e4b6320eeb2"
+    },
+    {
+      "suite": "dev.centraid.android.notify.NotifyPlanTest",
+      "stats": {
+        "tests": 15,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "7c35044820668a474ecccbd373d7f8dd7ff0cae6bf5aabc5fe23eca23bb87e12",
+      "readable_xml_sha256": "7c35044820668a474ecccbd373d7f8dd7ff0cae6bf5aabc5fe23eca23bb87e12"
+    },
+    {
+      "suite": "dev.centraid.android.notify.NotifyStoreOwnerTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "960d09db3713cbaae2876f32ee45003b4432341151dda6bf51dad2f89d543585",
+      "readable_xml_sha256": "960d09db3713cbaae2876f32ee45003b4432341151dda6bf51dad2f89d543585"
+    },
+    {
+      "suite": "dev.centraid.android.notify.NotifyTapOwnerTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "d6e20a5fcaae7f40a36df60e0e0acf1f1e9e34704adee49fab301b280e244563",
+      "readable_xml_sha256": "d6e20a5fcaae7f40a36df60e0e0acf1f1e9e34704adee49fab301b280e244563"
+    },
+    {
+      "suite": "dev.centraid.android.room.CalendarGridLayoutTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "fd11bc42bb4cf11fb5cda3479388084ef6145cd1fd00d599b5dd84611a8c173a",
+      "readable_xml_sha256": "fd11bc42bb4cf11fb5cda3479388084ef6145cd1fd00d599b5dd84611a8c173a"
+    },
+    {
+      "suite": "dev.centraid.android.room.CalendarYearMonthTargetTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "b39045032b99cb265917f2ee4e1b084222d6a61f251fe33a07beb794ea619ccb",
+      "readable_xml_sha256": "b39045032b99cb265917f2ee4e1b084222d6a61f251fe33a07beb794ea619ccb"
+    },
+    {
+      "suite": "dev.centraid.android.room.CanvasesGoldensTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "9e1d6c014fda1fa395dd3c3a56e6b22a93e4ba23c92dc06ee31eea589bef2881",
+      "readable_xml_sha256": "9e1d6c014fda1fa395dd3c3a56e6b22a93e4ba23c92dc06ee31eea589bef2881"
+    },
+    {
+      "suite": "dev.centraid.android.room.ChartCanvasGoldensTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "4e87ff7b5484610b74285b659915a1292cecb7b303ec98855258b5c75e3134e5",
+      "readable_xml_sha256": "4e87ff7b5484610b74285b659915a1292cecb7b303ec98855258b5c75e3134e5"
+    },
+    {
+      "suite": "dev.centraid.android.room.EarlierVersionsBlockTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "829b35d94adbca25f807fc23a65abe5ab4dd80e69e9f61f27d7e849cdd3f95ee",
+      "readable_xml_sha256": "829b35d94adbca25f807fc23a65abe5ab4dd80e69e9f61f27d7e849cdd3f95ee"
+    },
+    {
+      "suite": "dev.centraid.android.room.PhotoGridLazyTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "1c74e01ca7da1066654393086043eeedfc1fbdfc17198f0fed91656de3f2a36a",
+      "readable_xml_sha256": "1c74e01ca7da1066654393086043eeedfc1fbdfc17198f0fed91656de3f2a36a"
+    },
+    {
+      "suite": "dev.centraid.android.room.RoomBlockAccessibilityTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "28306ea055b5d34c6b91275b9dbd3ef70f985071ef957fec22f3dfb567d11133",
+      "readable_xml_sha256": "28306ea055b5d34c6b91275b9dbd3ef70f985071ef957fec22f3dfb567d11133"
+    },
+    {
+      "suite": "dev.centraid.android.room.RoomBlockGoldensTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "1faf5a51ad139707d6c628ccd1b8eb4461f8d202997d2f04a75c136909e63eea",
+      "readable_xml_sha256": "1faf5a51ad139707d6c628ccd1b8eb4461f8d202997d2f04a75c136909e63eea"
+    },
+    {
+      "suite": "dev.centraid.android.room.RoomClientBackgroundTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "f62eb82d5df1b0309971bb48fddc95bb6cd6c8aada2a7a9f3ffaef47ebcf1579",
+      "readable_xml_sha256": "f62eb82d5df1b0309971bb48fddc95bb6cd6c8aada2a7a9f3ffaef47ebcf1579"
+    },
+    {
+      "suite": "dev.centraid.android.room.RoomClientFollowNoticeTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "35bf86c2a0c862fdef7003652f0f7b54debe6f8dd059aa5adf51acff8c654ff5",
+      "readable_xml_sha256": "35bf86c2a0c862fdef7003652f0f7b54debe6f8dd059aa5adf51acff8c654ff5"
+    },
+    {
+      "suite": "dev.centraid.android.room.RoomClientGlobalEffectTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "68216a6a71a0c70b26684e49ff67594930ddbffcaff8514e42162ed831ab81f5",
+      "readable_xml_sha256": "68216a6a71a0c70b26684e49ff67594930ddbffcaff8514e42162ed831ab81f5"
+    },
+    {
+      "suite": "dev.centraid.android.room.RoomClientPhotoContentTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "920503d1c627feb2e85082ca8f57524581f3885760ee682ca285df800f9db0e3",
+      "readable_xml_sha256": "920503d1c627feb2e85082ca8f57524581f3885760ee682ca285df800f9db0e3"
+    },
+    {
+      "suite": "dev.centraid.android.room.RoomClientRevisionTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "37ba414247d51c937b7d02597e14d3ac04c327d0a3847920dca7ef47bab03084",
+      "readable_xml_sha256": "37ba414247d51c937b7d02597e14d3ac04c327d0a3847920dca7ef47bab03084"
+    },
+    {
+      "suite": "dev.centraid.android.room.RoomRestoreAnchorTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "5adf0b7796f6d532b25a1dfec4edc92468291d8b77aa87a4b735abb6749b04de",
+      "readable_xml_sha256": "5adf0b7796f6d532b25a1dfec4edc92468291d8b77aa87a4b735abb6749b04de"
+    },
+    {
+      "suite": "dev.centraid.android.room.RoomSecretFieldTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "16eaba58b51dab9480463db44fb64f4b3e67d5521fc9bebbebe80ab4cb97b982",
+      "readable_xml_sha256": "16eaba58b51dab9480463db44fb64f4b3e67d5521fc9bebbebe80ab4cb97b982"
+    },
+    {
+      "suite": "dev.centraid.android.room.RoomTextStateTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "ab905934f8e194d665f3fbadd117e2ae864542cb1d2875fe63c66990b9d9a9af",
+      "readable_xml_sha256": "ab905934f8e194d665f3fbadd117e2ae864542cb1d2875fe63c66990b9d9a9af"
+    },
+    {
+      "suite": "dev.centraid.android.room.RustRoomReviewCaptureTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 3
+      },
+      "source_xml_sha256": "4144eb34069f061cdb6b7193e876928e8ee55188d055c16c57d54cda982cba10",
+      "readable_xml_sha256": "4144eb34069f061cdb6b7193e876928e8ee55188d055c16c57d54cda982cba10"
+    },
+    {
+      "suite": "dev.centraid.android.screens.CivilDaysTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "01765179f21bc4dc9453bdc7b90bf76037a333cdbcda19cbf612712eae4fb59a",
+      "readable_xml_sha256": "01765179f21bc4dc9453bdc7b90bf76037a333cdbcda19cbf612712eae4fb59a"
+    },
+    {
+      "suite": "dev.centraid.android.screens.RoomLifecycleRotationTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "fc1ff9e19ab2a09c727837d9350505d123985885a8bd86775198ed1bd81db63f",
+      "readable_xml_sha256": "fc1ff9e19ab2a09c727837d9350505d123985885a8bd86775198ed1bd81db63f"
+    },
+    {
+      "suite": "dev.centraid.android.session.CameraRollFollowReaderTest",
+      "stats": {
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "569c6d39b31e24207f9442ed42d658ee395a943be972471aac3941bfbb25d6c4",
+      "readable_xml_sha256": "569c6d39b31e24207f9442ed42d658ee395a943be972471aac3941bfbb25d6c4"
+    },
+    {
+      "suite": "dev.centraid.android.session.EffectRequestQueuesTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "240ff241323114d73a475bdc707a0e8013982d22af7487e60f6775700bf0c467",
+      "readable_xml_sha256": "240ff241323114d73a475bdc707a0e8013982d22af7487e60f6775700bf0c467"
+    },
+    {
+      "suite": "dev.centraid.android.session.ExifOffsetTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "e3c8b818766d002777ab2b5c606bc88003613a6d26a6d78c043f0471ac517a23",
+      "readable_xml_sha256": "e3c8b818766d002777ab2b5c606bc88003613a6d26a6d78c043f0471ac517a23"
+    },
+    {
+      "suite": "dev.centraid.android.session.FileFollowPagingTest",
+      "stats": {
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "2194bd5da216cf4c265c1012cbbee9a54581fdc2e1425a4048781390569753a9",
+      "readable_xml_sha256": "2194bd5da216cf4c265c1012cbbee9a54581fdc2e1425a4048781390569753a9"
+    },
+    {
+      "suite": "dev.centraid.android.session.FollowReadersTest",
+      "stats": {
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "fa7f4a0a007ba03486fca83a562b5e4300c13d1f77adf95bfc294b8dc67fc882",
+      "readable_xml_sha256": "5ef0f738f41d17677c04668943bc87105ad5d3b8e144e9d83e1ed4c589b5091c"
+    },
+    {
+      "suite": "dev.centraid.android.session.GatewayBrowseTest",
+      "stats": {
+        "tests": 17,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "dda058c8487764d0005960140795176adb51c63acf382c9efd571dcc76266c59",
+      "readable_xml_sha256": "dda058c8487764d0005960140795176adb51c63acf382c9efd571dcc76266c59"
+    },
+    {
+      "suite": "dev.centraid.android.session.GatewayBrowsingTest",
+      "stats": {
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "54e4165bdba5ae1fa16a05d7ee4a47b602574d552874e919e2ea4ab1abc60c0b",
+      "readable_xml_sha256": "54e4165bdba5ae1fa16a05d7ee4a47b602574d552874e919e2ea4ab1abc60c0b"
+    },
+    {
+      "suite": "dev.centraid.android.session.HealthFollowReaderTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "9caef54f30885d9eafd7260f8ae0b17955b73cc5ecdad2efc1583ba4b0abdf5e",
+      "readable_xml_sha256": "9caef54f30885d9eafd7260f8ae0b17955b73cc5ecdad2efc1583ba4b0abdf5e"
+    },
+    {
+      "suite": "dev.centraid.android.session.KeychainEffectTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "ea7a4c7b42ae455fb025dcc65dc773938c60997ae088a1fa749da4c546e2f4d4",
+      "readable_xml_sha256": "ea7a4c7b42ae455fb025dcc65dc773938c60997ae088a1fa749da4c546e2f4d4"
+    },
+    {
+      "suite": "dev.centraid.android.session.LibraryRollTest",
+      "stats": {
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "c062d59a4df72004f84753762ff02d152bcb4f5a81603242aeb0dc62d97e268c",
+      "readable_xml_sha256": "c062d59a4df72004f84753762ff02d152bcb4f5a81603242aeb0dc62d97e268c"
+    },
+    {
+      "suite": "dev.centraid.android.session.PendingUiAskTest",
+      "stats": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "aadef95c1727182438b4094fa745cbd74a4e8345906e4d20a678992dba9c4b96",
+      "readable_xml_sha256": "aadef95c1727182438b4094fa745cbd74a4e8345906e4d20a678992dba9c4b96"
+    },
+    {
+      "suite": "dev.centraid.android.session.RoomShellEffectPerformerTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "8492d5eea4ff010cea046a3c50325e75931f2efc8f199f4123420a86581b811b",
+      "readable_xml_sha256": "8492d5eea4ff010cea046a3c50325e75931f2efc8f199f4123420a86581b811b"
+    },
+    {
+      "suite": "dev.centraid.android.session.ShareCopyCacheTest",
+      "stats": {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "3ed89879357e30c7ae407dfb13be94e59cd2e865e1891a71e4a168e7d6f5249a",
+      "readable_xml_sha256": "3ed89879357e30c7ae407dfb13be94e59cd2e865e1891a71e4a168e7d6f5249a"
+    },
+    {
+      "suite": "dev.centraid.android.session.StageReadTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "91c8ff6c454dbee926ad53c49175277c83c6897ab1b4abfd5d81fefa257326fd",
+      "readable_xml_sha256": "91c8ff6c454dbee926ad53c49175277c83c6897ab1b4abfd5d81fefa257326fd"
+    },
+    {
+      "suite": "dev.centraid.android.session.StorePermissionStatusTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "b7f077065a0bc6a8588e5d772bcb093f60b14b68e8274ab9822ab28a452d3b9e",
+      "readable_xml_sha256": "b7f077065a0bc6a8588e5d772bcb093f60b14b68e8274ab9822ab28a452d3b9e"
+    },
+    {
+      "suite": "dev.centraid.android.session.UiHostTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "39683a1fbd9e47744e1eb1111af23b63eedd48b83b0555d84aa87ceea3d86834",
+      "readable_xml_sha256": "39683a1fbd9e47744e1eb1111af23b63eedd48b83b0555d84aa87ceea3d86834"
+    },
+    {
+      "suite": "dev.centraid.android.share.ShareInboxWriterTest",
+      "stats": {
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "bc6efcd3241988317ac7410811d43c22c3368566a15721353c19b3680a58b172",
+      "readable_xml_sha256": "bc6efcd3241988317ac7410811d43c22c3368566a15721353c19b3680a58b172"
+    },
+    {
+      "suite": "dev.centraid.android.theme.MoneyRenderTest",
+      "stats": {
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "1ef92d15df3bc932e19bbbe6a9192b72780edf10b0691aaed480c6822ae20d09",
+      "readable_xml_sha256": "1ef92d15df3bc932e19bbbe6a9192b72780edf10b0691aaed480c6822ae20d09"
+    }
+  ]
+}

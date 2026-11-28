@@ -93,7 +93,6 @@ fn assert_no_ciphertext_anywhere(vault: &Vault, dir: &std::path::Path) {
             "the word list holds a ciphertext token: {word}"
         );
     }
-    assert!(!TOKEN.is_empty());
 }
 
 #[test]
@@ -106,6 +105,11 @@ fn a_locker_items_plain_fields_and_a_passkeys_site_are_found_and_nothing_sealed_
     assert_eq!(hits(vault, "search", "passkeysite"), 1, "a passkey's rp_id");
     assert_eq!(hits(vault, "search", "bank"), 1, "the title");
     assert_eq!(hits(vault, "search", "lk1"), 0, "no ciphertext");
+    assert_eq!(
+        hits(vault, "search", TOKEN),
+        0,
+        "no token from the ciphertext body"
+    );
     assert_no_ciphertext_anywhere(vault, scratch.dir());
     assert_equals_a_rebuild(scratch.dir(), "with a locker item");
 }

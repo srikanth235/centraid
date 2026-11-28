@@ -23,15 +23,13 @@ fn takes(w: &common::world::World, sql: &str) {
     raw(w, sql).unwrap_or_else(|why| panic!("a good row was refused: {sql}\n{why}"));
 }
 
-fn refuses(w: &common::world::World, sql: &str, rule: &str) {
+fn refuses(w: &common::world::World, sql: &str, rule: &str, expected: &str) {
     match raw(w, sql) {
         Ok(()) => panic!("the database took what it should refuse ({rule}): {sql}"),
         Err(why) => {
             assert!(
-                !["no such", "syntax error", "has no column"]
-                    .iter()
-                    .any(|bad| why.contains(bad)),
-                "`{sql}` failed for a reason that is not a held rule: {why}"
+                why.contains(expected),
+                "`{sql}` refused for `{why}`, not the expected `{expected}` rule ({rule})"
             );
         }
     }
@@ -68,11 +66,13 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
         &w,
         &field("b1", "", "", "sealed"),
         "a sealed field has a sealed value",
+        "value_sealed IS NOT NULL",
     );
     refuses(
         &w,
         &field("b2", ", value_sealed", ", 'lk1:x'", "text"),
         "a plain field holds no sealed value",
+        "value_sealed IS NOT NULL",
     );
     refuses(
         &w,
@@ -83,11 +83,13 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
             "text",
         ),
         "a plain field names no key",
+        "key_id IS NOT NULL",
     );
     refuses(
         &w,
         &field("b4", ", value_text", ", 'x'", "sealed"),
         "a sealed field holds no plain text",
+        "kind IN ('sealed','otp','file')",
     );
     refuses(
         &w,
@@ -98,6 +100,7 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
             "sealed",
         ),
         "a secret has an age",
+        "value_set_at IS NOT NULL",
     );
     refuses(
         &w,
@@ -108,33 +111,39 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
             "sealed",
         ),
         "its generation is the vault's",
+        "FOREIGN KEY constraint failed",
     );
     // A file holds bytes, a sealed name and a generation; nothing else has a blob.
     refuses(
         &w,
         &field("b7", sealed, &sealed_vals, "file"),
         "a file has bytes",
+        "value_blob IS NOT NULL",
     );
     refuses(
         &w,
         &field("b8", ", value_text, value_blob", ", 'x', 'abc'", "text"),
         "only a file names bytes",
+        "kind = 'file'",
     );
     // A date is a date; a single key needs its key; a claimed value is text.
     refuses(
         &w,
         &field("b9", ", value_text", ", 'tomorrow'", "date"),
         "a date is a date",
+        "date(value_text) IS value_text",
     );
     refuses(
         &w,
         &field("b10", ", single", ", 1", "text"),
         "a single field has a key",
+        "single = 0 OR field_key IS NOT NULL",
     );
     refuses(
         &w,
         &field("b11", ", claimed, value_text", ", 1, 'x'", "url"),
         "an alias is text",
+        "claimed = 0 OR (kind = 'text' AND value_text IS NOT NULL)",
     );
     // One single key per item; one holder per alias, whatever its case.
     takes(
@@ -155,6 +164,7 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
             "text",
         ),
         "one single key per item",
+        "UNIQUE constraint failed",
     );
     takes(
         &w,
@@ -174,6 +184,7 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
             "text",
         ),
         "an alias has one holder",
+        "UNIQUE constraint failed",
     );
     // A passkey is for a site and keeps key and generation together.
     let passkey = |id: &str, rp: &str, cols: &str, vals: &str| {
@@ -192,27 +203,36 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
         ),
     );
     takes(&w, &passkey("p2", "bank.example", "", ""));
-    refuses(&w, &passkey("p3", "  ", "", ""), "a passkey is for a site");
+    refuses(
+        &w,
+        &passkey("p3", "  ", "", ""),
+        "a passkey is for a site",
+        "length(trim(rp_id)) > 0",
+    );
     refuses(
         &w,
         &passkey("p4", "x.example", ", private_key", ", 'lk1:x'"),
         "a key names its generation",
+        "(private_key IS NULL) = (key_id IS NULL)",
     );
     refuses(
         &w,
         &passkey("p5", "x.example", ", key_id", &format!(", '{live}'")),
         "a generation names its key",
+        "(private_key IS NULL) = (key_id IS NULL)",
     );
     // The type is a lookup row; there is one key row.
     refuses(
         &w,
         &format!("UPDATE locker_item SET type = 'quantum_key' WHERE id = '{item}'"),
         "a type is a lookup row",
+        "FOREIGN KEY constraint failed",
     );
     refuses(
         &w,
         &format!("INSERT INTO locker_key (key_id, created_at) VALUES ('second', '{AT}')"),
         "one key row",
+        "id = 1",
     );
 }
 

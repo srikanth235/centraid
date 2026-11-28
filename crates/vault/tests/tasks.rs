@@ -602,6 +602,65 @@ fn a_repeating_task_names_its_series_when_the_rule_is_first_set_and_the_successo
 }
 
 #[test]
+fn undoing_repetition_trashes_its_untouched_successor_before_another_completion() {
+    let w = World::new("task_successor_undo");
+    let id = task(
+        &w,
+        json!({ "title": "Water plants", "due": "2026-03-02", "rule": "FREQ=WEEKLY" }),
+    );
+    let done = w.ok("task.complete", json!({ "id": id }));
+    let next_id = done["next_id"].as_str().expect("successor").to_owned();
+    let next_due = done["next_due"].as_str().expect("successor due");
+    w.ok(
+        "task.reopen",
+        json!({ "id": id, "next_id": next_id, "next_due": next_due }),
+    );
+    assert_eq!(status(&w, &id), "open");
+    assert!(
+        w.one::<bool>(
+            "SELECT deleted_at IS NOT NULL FROM entity WHERE id = ?1",
+            &[&next_id]
+        ),
+        "the exact successor made by this completion was removed"
+    );
+    let repeated = w.ok("task.complete", json!({ "id": id }));
+    let fresh = repeated["next_id"].as_str().expect("fresh successor");
+    assert_ne!(fresh, next_id);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM task t JOIN entity e ON e.id = t.id
+              WHERE t.series_id = (SELECT series_id FROM task WHERE id = ?1)
+                AND t.status = 'open' AND e.deleted_at IS NULL",
+            &[&id],
+        ),
+        1
+    );
+}
+
+#[test]
+fn reopening_refuses_to_trash_a_successor_edited_since_completion() {
+    let w = World::new("task_successor_undo_stale");
+    let id = task(
+        &w,
+        json!({ "title": "Water plants", "due": "2026-03-02", "rule": "FREQ=WEEKLY" }),
+    );
+    let done = w.ok("task.complete", json!({ "id": id }));
+    let next_id = done["next_id"].as_str().expect("successor").to_owned();
+    let next_due = done["next_due"].as_str().expect("successor due");
+    w.ok(
+        "task.edit",
+        json!({ "id": next_id, "title": "Water the seedlings too", "expected_rev": 0 }),
+    );
+    let sentence = w.refused(
+        "task.reopen",
+        json!({ "id": id, "next_id": next_id, "next_due": next_due }),
+    );
+    assert!(sentence.contains("successor changed"), "{sentence}");
+    assert_eq!(status(&w, &id), "done", "the refusal is atomic");
+    assert_eq!(status(&w, &next_id), "open");
+}
+
+#[test]
 fn a_series_begins_when_the_rule_is_first_set_by_an_edit_and_a_cleared_rule_keeps_it() {
     let w = World::new("task_series_edit");
     let id = task(&w, json!({ "title": "Water", "due": "2026-03-02" }));
@@ -1020,17 +1079,68 @@ fn today_upcoming_overdue_and_done_read_each_form_of_a_due_as_what_it_is() {
         .read(|c| task_counts::upcoming(c, &day(), 1))
         .unwrap();
     assert_eq!(titles(&two), ["zoned tomorrow"]);
-    // Done: latest first, paged by the instant the page before ended at.
+    // Done: latest first, paged by the completion instant and id.
     let done = w.vault().read(|c| task_counts::done(c, None, 10)).unwrap();
     assert_eq!(titles(&done).len(), 2);
     let page = w
         .vault()
-        .read(|c| task_counts::done(c, done.first().and_then(|r| r.done_at.as_deref()), 10))
+        .read(|c| {
+            task_counts::done(
+                c,
+                done.first()
+                    .and_then(|r| r.done_at.as_deref().map(|at| (at, r.id.as_str()))),
+                10,
+            )
+        })
         .unwrap();
     assert!(
         page.len() < done.len(),
         "the page before the latest leaves it out"
     );
+}
+
+#[test]
+fn done_pages_keep_tied_completion_times() {
+    let w = World::new("task_done_ties");
+    let ids: Vec<String> = ["First", "Second", "Third"]
+        .into_iter()
+        .map(|title| task(&w, json!({ "title": title })))
+        .collect();
+    for id in &ids {
+        w.ok("task.complete", json!({ "id": id }));
+    }
+    let tied_at = "2026-03-01T09:00:00.000Z";
+    w.commit(|tx| {
+        tx.connection().execute(
+            "UPDATE task SET done_at = ?1 WHERE id IN (?2, ?3, ?4)",
+            rusqlite::params![tied_at, ids[0], ids[1], ids[2]],
+        )?;
+        Ok(())
+    });
+    let mut cursor: Option<(String, String)> = None;
+    let mut found = Vec::new();
+    let mut page_sizes = Vec::new();
+    loop {
+        let page = w
+            .vault()
+            .read(|c| {
+                task_counts::done(
+                    c,
+                    cursor.as_ref().map(|(at, id)| (at.as_str(), id.as_str())),
+                    2,
+                )
+            })
+            .unwrap();
+        if page.is_empty() {
+            break;
+        }
+        page_sizes.push(page.len());
+        let last = page.last().expect("nonempty page");
+        cursor = Some((last.done_at.as_deref().unwrap().to_owned(), last.id.clone()));
+        found.extend(page.into_iter().map(|row| row.id));
+    }
+    assert_eq!(page_sizes, [2, 1]);
+    assert_eq!(found.iter().collect::<BTreeSet<_>>(), ids.iter().collect());
 }
 
 #[test]
@@ -1089,7 +1199,15 @@ fn each_read_and_count_is_a_bounded_walk_of_the_index_it_names() {
             &[d.tomorrow, "50"],
             "task_by_due",
         ),
-        (task_counts::DONE, &["9999", "50"], "task_by_done"),
+        (
+            task_counts::DONE,
+            &[
+                "2026-03-01T09:00:00.000Z",
+                "01900000-0000-7000-8000-000000000000",
+                "50",
+            ],
+            "task_by_done",
+        ),
         (task_counts::COUNT_OVERDUE_ZONED, &[d.starts], "task_by_due"),
         (task_counts::COUNT_OVERDUE_DAYS, &[d.today], "task_by_due"),
         (

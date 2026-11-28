@@ -1,8 +1,8 @@
 //! THE ALERT INDEX (#1188, A5; #1214 D2): what a reminder fires next, kept by the index writer.
 //!
-//! The event, task, person and Locker command modules are other lanes', so the items here are raw-SQL
-//! fixtures (committed through the guard, so the index sees them as it sees a command's); the
-//! reminders are made by the reminder commands.
+//! Event, task and person rows are raw-SQL fixtures committed through the guard so the tests isolate
+//! alert indexing and scheduling from entity command validation. Reminders are made by their
+//! command.
 
 mod common;
 

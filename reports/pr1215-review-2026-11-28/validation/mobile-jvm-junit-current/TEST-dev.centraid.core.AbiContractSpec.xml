@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="AbiContractSpec[jvm]" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-11-28T16:01:27.737Z" hostname="4418e1e57012" time="0.478">
+  <properties/>
+  <testcase name="the status codes are the committed header's[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.033"/>
+  <testcase name="an undefined status code is its own failure and never the nearest known one[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.081"/>
+  <testcase name="clause 8: a refusal renders the CODE's sentence and never the core's detail[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.026"/>
+  <testcase name="a code this build has no sentence for gets the generic one, never the detail[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.008"/>
+  <testcase name="clause 9: a panic poisons the handle, and the FIRST diagnostic id is the one kept[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.005"/>
+  <testcase name="clause 7: close unblocks the reader with the terminal answer[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.032"/>
+  <testcase name="clause 8: a call after close is a typed value, not an exception and not a hang[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.002"/>
+  <testcase name="clause 5: nothing is dropped, and every event arrives in order[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.098"/>
+  <testcase name="clause 5: a stalled consumer PARKS the reader instead of draining and dropping[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.038"/>
+  <testcase name="clause 1: every buffer the binding is handed is freed, on every path[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.022"/>
+  <testcase name="the UI-thread assertion fires on a core whose dispatcher IS the UI thread[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.006"/>
+  <testcase name="a call off the UI thread is not asserted[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.005"/>
+  <testcase name="an event that is not an Event body is skipped rather than ending the stream[jvm]" classname="dev.centraid.core.AbiContractSpec" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

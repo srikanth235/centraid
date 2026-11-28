@@ -64,13 +64,17 @@ internal class RoomTextState(initial: String, initialRev: Long = 0L) {
         return bounded to seq
     }
 
+    /** A composing IME update is still current input and must reach Core before the member taps Save. */
+    fun onIncoming(value: TextFieldValue, maxChars: Int = 0): Pair<String, Long>? =
+        onEdit(value.text, maxChars)
+
     // Adopt Rust's value only when it differs and no local edit above Rust's rev is unsent.
-    fun onRustUpdate(remoteValue: String, rev: Long): Boolean {
-        if (rev < lastSentSeq) return false
-        if (rev > seq) seq = rev
+    fun onRustUpdate(remoteValue: String, acceptedSeq: Long): Boolean {
+        if (acceptedSeq < lastSentSeq) return false
+        if (acceptedSeq > seq) seq = acceptedSeq
         if (remoteValue == value) return false
         value = remoteValue
-        lastSentSeq = rev
+        lastSentSeq = acceptedSeq
         return true
     }
 }
@@ -84,12 +88,12 @@ internal fun RoomTextField(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val controller = remember(field.selector_id) { RoomTextState(text.value_, text.rev) }
+    val controller = remember(field.selector_id) { RoomTextState(text.value_, text.accepted_seq) }
     var fieldValue by remember(field.selector_id) {
         mutableStateOf(TextFieldValue(text = text.value_, selection = TextRange(text.value_.length)))
     }
-    LaunchedEffect(text.value_, text.rev) {
-        if (controller.onRustUpdate(text.value_, text.rev)) {
+    LaunchedEffect(text.value_, text.accepted_seq) {
+        if (controller.onRustUpdate(text.value_, text.accepted_seq)) {
             fieldValue = TextFieldValue(text = text.value_, selection = TextRange(text.value_.length))
         }
     }
@@ -155,17 +159,14 @@ internal fun RoomTextField(
                         ),
                     )
                     fieldValue = clamped
-                    // Emit only when composition is absent (committed edit).
-                    if (clamped.composition == null) {
-                        controller.onEdit(clamped.text, max)?.let { (committed, seq) ->
-                            onChange(
-                                RoomChange(
-                                    selector_id = field.selector_id,
-                                    seq = seq,
-                                    text = committed,
-                                ),
-                            )
-                        }
+                    controller.onIncoming(clamped, max)?.let { (committed, seq) ->
+                        onChange(
+                            RoomChange(
+                                selector_id = field.selector_id,
+                                seq = seq,
+                                text = committed,
+                            ),
+                        )
                     }
                 },
                 singleLine = !multiline,

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.session.FollowReadersTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:20:20.296Z" hostname="4418e1e57012" time="0.111">
+  <properties/>
+  <testcase name="aSuccessfulEmptyReadRemainsAnEmptyRead" classname="dev.centraid.android.session.FollowReadersTest" time="0.016"/>
+  <testcase name="failedStoreQueryCannotBecomeAnEmptyCompleteSnapshot" classname="dev.centraid.android.session.FollowReadersTest" time="0.014"/>
+  <testcase name="recurringProviderRowUsesDurationWhenDtendIsNull" classname="dev.centraid.android.session.FollowReadersTest" time="0.024"/>
+  <testcase name="recurringCalendarRowsWithNullEndUseProviderDuration" classname="dev.centraid.android.session.FollowReadersTest" time="0.014"/>
+  <testcase name="releasingOneOfTwoVaultRefsKeepsTheSharedOsGrantUntilTheLastRef" classname="dev.centraid.android.session.FollowReadersTest" time="0.019"/>
+  <testcase name="clearedAndroidContactScalarsAreExplicitNullAndNamesKeepAValidFormAndTitle" classname="dev.centraid.android.session.FollowReadersTest" time="0.02"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

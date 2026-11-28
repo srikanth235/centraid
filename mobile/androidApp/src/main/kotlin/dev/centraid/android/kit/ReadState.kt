@@ -255,7 +255,7 @@ public fun FailureView(
  * screen's own event.
  *
  * A ported app's day one that offers the phone's own data (People's contacts,
- * Agenda's calendar) puts the import's verb in `action_label` and answers it
+ * Calendar events) puts the import's verb in `action_label` and answers it
  * with the screen's own event (#1135); the app's own add stays in its header.
  */
 @Composable
@@ -371,7 +371,7 @@ public fun OutlineButton(
         .heightIn(min = if (stacked) KitGeometry.ROW_MIN else 36.dp)
         .widthIn(min = 44.dp)
         .clip(shape)
-        // THE ACTION ROW'S KEYS ARE WHITE PILLS (AgendaEvent): inside a choice row the outline
+        // THE ACTION ROW'S KEYS ARE WHITE PILLS: inside a choice row the outline
         // sits on a card fill, so the keys read as keys on the page.
         .then(if (inRow) Modifier.background(Surface.card, shape) else Modifier)
         .border(KitGeometry.HAIRLINE, edge, shape)

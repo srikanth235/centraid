@@ -276,7 +276,7 @@ fn a_notes_about_takes_an_anchor_with_its_version_and_touches_the_note_and_no_ot
         false
     );
     assert_eq!(w.stamp(&note), removed);
-    // Adding the same edge with an anchor later sets it; the edge stays one.
+    // Adding the same edge without an anchor later preserves its earlier anchor.
     w.ok(
         "edge.add",
         json!({"from": &other, "rel": "about", "to": &note}),

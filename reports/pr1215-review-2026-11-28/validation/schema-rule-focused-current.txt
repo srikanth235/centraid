@@ -1,0 +1,84 @@
+    Finished `test` profile [unoptimized] target(s) in 0.19s
+     Running tests/commitments.rs (target/debug/deps/commitments-4bb403418514c939)
+
+running 13 tests
+test a_sealed_column_is_named_by_neither_text_writer_as_text ... ok
+test every_blob_column_is_a_slot_or_omitted_and_has_a_renter ... ok
+test every_column_the_past_index_reads_is_findable ... ok
+test a_noop_write_touches_nothing_and_a_mixed_commit_shares_one_instant ... ok
+test every_foreign_key_column_leads_an_index ... ok
+test every_kind_has_exactly_one_host_and_the_hosts_are_exactly_the_composite_cascade_keys ... ok
+test every_hash_in_the_file_sits_in_a_foreign_key_into_blob ... ok
+test no_check_or_trigger_names_a_value_a_lookup_table_holds ... ok
+test every_text_column_is_findable_sealed_or_argued_out ... ok
+test the_lookup_seeds_equal_the_rust_lists_that_mirror_them ... ok
+test the_trash_pair_lives_on_entity_only ... ok
+test a_closed_vault_learns_statistics_for_its_plannable_reads ... ok
+test a_dropped_vault_learns_statistics_for_its_plannable_reads ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+
+     Running tests/ladder_ddl.rs (target/debug/deps/ladder_ddl-8d631d7eedfb1e3b)
+
+running 3 tests
+test the_ddl_fixture_is_not_vacuous ... ok
+test nothing_the_model_deleted_is_founded ... ok
+test the_ddl_fixture_still_describes_what_a_new_vault_founds ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/schema_rules.rs (target/debug/deps/schema_rules-d7867a6768c0d51c)
+
+running 50 tests
+test a_colour_is_a_palette_key_and_only_a_tag_wears_one ... ok
+test a_concept_sits_in_a_concept_of_its_own_kind_and_never_in_itself ... ok
+test a_card_is_an_item_and_a_closed_code_and_a_purged_item_leaves_a_tombstone ... ok
+test a_cursor_is_one_installs_and_a_retired_origin_holds_none ... ok
+test a_chat_needs_a_title_and_a_message_is_a_state_machine_with_lookup_reasons ... ok
+test a_day_has_one_total_of_a_daily_metric_and_never_a_negative_one ... ok
+test a_derivative_is_a_file_or_text_as_its_variant_says ... ok
+test a_contact_point_is_one_per_spelling_and_one_is_preferred_per_kind ... ok
+test a_document_sits_in_a_folder_and_a_folder_in_a_folder_and_nothing_else_is_a_home_for_one ... ok
+test a_floating_time_has_no_seconds_and_a_zoned_one_is_an_instant ... ok
+test a_document_a_folder_an_album_and_a_place_need_a_name_and_a_photograph_does_not ... ok
+test a_home_is_of_a_kind_the_shape_allows_and_never_a_loop ... ok
+test a_kind_that_needs_a_home_has_one_and_a_reading_has_no_name ... ok
+test a_link_has_its_lower_id_first_and_joins_only_linkable_kinds ... ok
+test a_link_pair_is_one_row_and_its_ends_never_change ... ok
+test a_locker_field_holds_the_columns_its_kind_says ... ok
+test a_mention_names_a_linkable_item_or_none_and_waits_again_when_its_target_goes ... ok
+test a_mention_is_one_row_of_its_note_by_ordinal_and_goes_with_it ... ok
+test a_guest_is_one_address_of_an_event_with_one_organizer_and_outlives_its_person ... ok
+test a_note_has_a_real_day_a_known_format_and_assets_that_name_held_bytes_and_go_with_it ... ok
+test a_one_day_override_is_keyed_in_its_series_form_and_belongs_to_its_timing ... ok
+test a_person_date_is_a_day_of_a_kind_the_lookup_holds_and_a_single_kind_is_held_once ... ok
+test a_person_needs_a_name_and_a_form_the_lookup_holds ... ok
+test a_photograph_is_a_picture_with_a_kept_clip_whole_coordinates_and_a_lineage_without_loops ... ok
+test a_reading_may_be_negative_has_a_context_when_it_says_so_and_is_a_person_s ... ok
+test a_revision_is_history_and_a_version_names_only_blobs_the_vault_holds ... ok
+test a_reminder_counts_back_from_a_due_so_a_task_without_one_holds_none ... ok
+test a_repeat_needs_a_due_and_its_series_is_a_minted_id_that_points_at_no_row ... ok
+test a_revision_names_its_actor_and_only_a_store_names_an_origin ... ok
+test a_source_is_of_a_kind_its_system_yields_and_names_a_device_only_where_its_system_does ... ok
+test a_reminder_goes_only_where_there_is_a_time_to_fire_at ... ok
+test a_split_goes_to_a_category_and_a_reading_is_one_of_its_metric ... ok
+test a_tag_goes_only_on_a_linkable_kind ... ok
+test a_touch_has_a_touch_kind_and_does_not_end_before_it_starts ... ok
+test a_task_has_a_title_a_due_in_the_form_its_timing_says_and_a_day_of_its_own ... ok
+test a_snooze_names_a_target_a_reminder_may_name_and_goes_with_its_item ... ok
+test a_trashed_by_names_a_trash_and_an_arrival_has_both_its_words ... ok
+test an_alert_row_is_a_key_in_a_timing_it_says ... ok
+test a_workout_is_of_a_workout_kind_in_a_span_and_a_place_that_is_one ... ok
+test an_album_holds_photographs_in_an_order_and_a_photograph_may_be_in_two ... ok
+test an_edge_joins_the_kinds_a_shape_names_and_wears_what_the_shape_allows ... ok
+test an_attachment_is_a_photo_a_document_or_an_image_and_a_purged_item_leaves_its_label ... ok
+test an_entity_id_is_a_lowercase_uuidv7_or_a_slug_of_its_own_kind ... ok
+test an_origin_fills_the_kind_its_system_says_and_only_a_phone_store_retires_or_names_a_device ... ok
+test an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states ... ok
+test nothing_live_is_made_moved_or_restored_inside_a_trash ... ok
+test an_event_reads_its_times_in_the_form_its_timing_says_and_needs_a_calendar ... ok
+test every_instant_column_carries_the_clocks_form_and_the_database_refuses_the_rest ... ok
+test the_owner_is_nobodys_record_and_a_purged_rows_source_never_takes_a_row_again ... ok
+test the_edge_trigger_joins_exactly_the_pairs_edge_shape_says_over_every_pair_of_kinds ... ok
+
+test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.38s

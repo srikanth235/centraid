@@ -93,6 +93,13 @@ fn named(source: &str) -> Vec<(usize, String)> {
     out
 }
 
+fn missing_keys(source: &str, icons: &BTreeSet<String>) -> Vec<String> {
+    named(source)
+        .into_iter()
+        .filter_map(|(line, key)| (!icons.contains(&key)).then(|| format!("{line}: {key}")))
+        .collect()
+}
+
 #[test]
 fn every_icon_key_a_screen_names_resolves() {
     let icons = catalogue();
@@ -112,20 +119,31 @@ fn every_icon_key_a_screen_names_resolves() {
         if rel.starts_with("strings") {
             continue;
         }
-        for (line, key) in named(&fs::read_to_string(file).expect("readable")) {
-            seen += 1;
-            if !icons.contains(&key) {
-                missing.push(format!("src/{rel}:{line}: \"{key}\""));
-            }
-        }
+        let source = fs::read_to_string(file).expect("readable");
+        let names = named(&source);
+        seen += names.len();
+        missing.extend(
+            missing_keys(&source, &icons)
+                .into_iter()
+                .map(|problem| format!("src/{rel}:{problem}")),
+        );
     }
-    // A scan over nothing passes forever; the #1214 purge left one key, so this ratchets up as rooms land.
-    assert!(seen >= 1, "the scan saw {seen} icon key(s)");
+    assert!(
+        seen >= 13,
+        "the scan should find at least 13 icon-key references; it saw {seen}"
+    );
     assert!(
         missing.is_empty(),
         "icon keys `design/icons.toml` does not hold (a blank mark on both shells):\n{}",
         missing.join("\n")
     );
+}
+
+#[test]
+fn a_missing_icon_key_is_reported_by_the_same_scan() {
+    let icons = BTreeSet::from(["Check".to_owned()]);
+    let missing = missing_keys(r#"const ICON: &str = "CheckBox";"#, &icons);
+    assert_eq!(missing, ["1: CheckBox"]);
 }
 
 #[test]

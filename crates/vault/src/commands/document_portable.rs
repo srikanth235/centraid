@@ -41,6 +41,8 @@ const NAMED: usize = 20;
 pub(crate) const NOT_HERE: &str = "not on this phone";
 /// Why an original is not in the archive: the file is there but cannot be read.
 pub(crate) const UNREADABLE: &str = "could not be read";
+/// Why a whole-vault export cannot place a document in a folder tree.
+const NO_FOLDER_PATH: &str = "not in an exportable folder path";
 
 /// An original an archive could not include: where it would have been, and why.
 pub struct LeftOut {
@@ -349,6 +351,12 @@ fn add_documents_inner<W: Write + Seek>(
             });
         }
         let Some(mut names) = path_of(folders, folder.as_deref(), scope) else {
+            if scope.is_none() {
+                left.push(LeftOut {
+                    name: file_name(&title),
+                    why: NO_FOLDER_PATH,
+                });
+            }
             continue;
         };
         let shown = format!(

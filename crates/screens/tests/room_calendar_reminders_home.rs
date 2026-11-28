@@ -2,6 +2,10 @@ use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
+use centraid_domain::apps::{
+    calendar as calendar_reads, entity as entity_reads, reminders as reminder_reads,
+};
+use centraid_domain::read::{Args, Reader};
 use centraid_screens::room::snapshot;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::json;
@@ -72,13 +76,30 @@ fn open(handle: &Handle, key: &str, tab: &str, root: bool) -> wire::RoomShown {
 }
 
 fn send(handle: &Handle, instance: u64, kind: wire::room_event::Kind) -> Vec<wire::RoomShown> {
-    room_call(
-        handle,
-        wire::room_request::Kind::Send(wire::RoomSend {
-            instance,
-            event: Some(wire::RoomEvent { kind: Some(kind) }),
-        }),
-    )
+    send_response(handle, instance, kind).shown
+}
+
+fn send_response(
+    handle: &Handle,
+    instance: u64,
+    kind: wire::room_event::Kind,
+) -> wire::RoomResponse {
+    let answer = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::Send(wire::RoomSend {
+                    instance,
+                    event: Some(wire::RoomEvent { kind: Some(kind) }),
+                })),
+            })),
+        })
+        .expect("room send answers")
+        .kind
+        .expect("an answer");
+    match answer {
+        wire::response::Kind::Room(response) => response,
+        other => panic!("not a room response: {other:?}"),
+    }
 }
 
 fn tap(id: &str) -> wire::room_event::Kind {
@@ -241,6 +262,29 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
 
     let root = open(&handle, "calendar", "calendar", true);
     snapshot::assert_room("calendar_day", room_of(&root));
+    let grid = room_of(&root)
+        .state
+        .as_ref()
+        .and_then(|state| match state {
+            wire::room::State::Ready(ready) => Some(&ready.blocks),
+            _ => None,
+        })
+        .and_then(|blocks| {
+            blocks.iter().find_map(|block| match block.kind.as_ref() {
+                Some(wire::room_block::Kind::CalendarGrid(grid)) => Some(grid),
+                _ => None,
+            })
+        })
+        .expect("the calendar has a ready day grid");
+    let day = grid
+        .days
+        .iter()
+        .find(|day| day.day == "2026-06-15")
+        .expect("today is in the visible grid");
+    assert!(day.a11y_label.contains("Morning standup"), "{day:?}");
+    assert!(day.a11y_label.contains("Design review"), "{day:?}");
+    assert!(day.a11y_label.contains("Send invoice"), "{day:?}");
+    assert!(day.a11y_label.contains("Priya Nair"), "{day:?}");
 
     // Switch lens to week and verify D3 persistence.
     let week = send(
@@ -265,6 +309,15 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
         "calendar",
         false,
     );
+    let detail_text = snapshot::render(room_of(&detail));
+    assert!(
+        detail_text.contains("Priya Nair"),
+        "guest title is resolved: {detail_text}"
+    );
+    assert!(
+        !detail_text.contains(PERSON_ID),
+        "guest ids stay out of member-facing copy"
+    );
     snapshot::assert_room("calendar_event_detail", room_of(&detail));
 
     // Snooze alert from event detail.
@@ -273,7 +326,7 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
 
     // Import .ics flow.
     let import_room = open(&handle, "calendar/import-ics", "calendar", false);
-    let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Imported Picnic\r\nDTSTART:20260615T160000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:picnic-20260615@example.test\r\nSUMMARY:Imported Picnic\r\nDTSTART:20260615T160000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     let _ = send(
         &handle,
         import_room.instance,
@@ -282,6 +335,45 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
     let imported = send(&handle, import_room.instance, tap("form/save")).remove(0);
     let status = room_of(&imported).status_line.as_ref().expect("status");
     assert_eq!(status.sentence, "Imported 1 event");
+    assert_eq!(
+        status.action_label, "Undo",
+        "one atomic ICS import offers one guarded Undo"
+    );
+    let undo_selector = status.action_selector_id.clone();
+    let event_count = || {
+        let path = handle
+            .with_vault(|vault| Ok(vault.path().to_owned()))
+            .expect("vault path");
+        let reader = Reader::open(path).expect("registered read reader");
+        let mut args = Args::new().text("kind", "event");
+        let mut count = 0;
+        loop {
+            let page = reader
+                .run(&entity_reads::TITLES_BY_KIND_PAGE, &args)
+                .expect("event titles are readable");
+            for entity in page.rows {
+                if entity.title == "Imported Picnic"
+                    && !reader
+                        .run(&calendar_reads::BY_ID, &Args::new().text("id", entity.id))
+                        .expect("event details are readable")
+                        .rows
+                        .is_empty()
+                {
+                    count += 1;
+                }
+            }
+            let Some(cursor) = page.next else { break };
+            args = args.after(cursor);
+        }
+        count
+    };
+    assert!(
+        event_count() > 0,
+        "the imported event is present before Undo"
+    );
+    let undone = send(&handle, imported.instance, tap(&undo_selector)).remove(0);
+    assert!(room_of(&undone).status_line.is_some());
+    assert_eq!(event_count(), 0, "Undo removes the imported event");
 
     // Trash calendar confirm names held event count.
     let confirm = open(
@@ -292,6 +384,87 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
     );
     let ctext = snapshot::render(room_of(&confirm));
     assert!(ctext.contains("2 events"), "{ctext}");
+}
+
+#[test]
+fn calendar_year_uses_one_day_count_projection_with_full_day_labels() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let root = open(&handle, "calendar", "calendar", true);
+    let year_selector = room_of(&root)
+        .header
+        .as_ref()
+        .and_then(|header| header.filter.as_ref())
+        .and_then(|filter| filter.menu.as_ref())
+        .into_iter()
+        .flat_map(|menu| menu.sections.iter())
+        .flat_map(|section| section.items.iter())
+        .find(|item| item.selector_id == "view/year")
+        .expect("Year is a real header-filter option");
+    assert!(year_selector.enabled);
+    let year = send(&handle, root.instance, tap("view/year")).remove(0);
+    let Some(wire::room::State::Ready(ready)) = room_of(&year).state.as_ref() else {
+        panic!("year calendar is ready")
+    };
+    let grid = ready
+        .blocks
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::CalendarGrid(grid)) => Some(grid),
+            _ => None,
+        })
+        .expect("year date grid");
+    assert_eq!(grid.days.len(), 365);
+    let birthday = grid
+        .days
+        .iter()
+        .find(|day| day.day == "2026-06-15")
+        .unwrap();
+    assert_eq!(
+        birthday.more_count, 1,
+        "the yearly birthday mark is counted"
+    );
+    assert_eq!(birthday.label, "Mon 15 Jun");
+    assert_eq!(
+        grid.days
+            .iter()
+            .find(|day| day.day == "2026-06-01")
+            .unwrap()
+            .month_label,
+        "June 2026"
+    );
+
+    let opened_month = send(
+        &handle,
+        year.instance,
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: grid.create_selector_id.clone(),
+            kind: Some(wire::room_canvas_event::Kind::CalendarDay(
+                wire::RoomCalendarPickDay {
+                    day: "2026-06-01".to_owned(),
+                },
+            )),
+        }),
+    )
+    .remove(0);
+    let month_grid = room_of(&opened_month)
+        .state
+        .as_ref()
+        .and_then(|state| match state {
+            wire::room::State::Ready(ready) => Some(&ready.blocks),
+            _ => None,
+        })
+        .and_then(|blocks| {
+            blocks.iter().find_map(|block| match block.kind.as_ref() {
+                Some(wire::room_block::Kind::CalendarGrid(grid)) => Some(grid),
+                _ => None,
+            })
+        })
+        .expect("selecting a year month opens the month grid");
+    assert_eq!(month_grid.view, wire::RoomCalendarView::Month as i32);
+    assert_eq!(month_grid.anchor_day, "2026-06-01");
+    assert_eq!(month_grid.days.len(), 30);
 }
 
 #[test]
@@ -430,6 +603,108 @@ fn reminders_smart_lists_subtasks_typed_date_chips_and_holder_confirm() {
 }
 
 #[test]
+fn editing_task_notes_preserves_zoned_due_and_clears_empty_optional_fields() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    const TIMED_TASK: &str = "01900000-0000-7000-8000-000000000207";
+    cmd(
+        &handle,
+        "task.add",
+        json!({
+            "id": TIMED_TASK,
+            "title": "Call the clinic",
+            "due": "2026-12-02T09:00:00Z",
+            "zone": "America/New_York",
+            "url": "https://example.test/old",
+            "description": "Bring the old note"
+        }),
+        "seed-timed-task",
+    );
+    let _root = open(&handle, "reminders", "reminders", true);
+
+    let form = open(
+        &handle,
+        &format!("reminders/task/{TIMED_TASK}/edit"),
+        "reminders",
+        false,
+    );
+    let form_text = snapshot::render(room_of(&form));
+    assert!(form_text.contains("Wed 2 Dec"), "{form_text}");
+    let form = send(&handle, form.instance, text_change("field/notes", 1, "")).remove(0);
+    let form = send(&handle, form.instance, text_change("field/url", 1, "")).remove(0);
+    let saved = send(&handle, form.instance, tap("form/save")).remove(0);
+    let status = room_of(&saved)
+        .status_line
+        .as_ref()
+        .unwrap_or_else(|| panic!("save response: {saved:?}"));
+    assert!(!status.refused, "{}", status.sentence);
+
+    let detail = open(
+        &handle,
+        &format!("reminders/task/{TIMED_TASK}"),
+        "reminders",
+        false,
+    );
+    let detail_text = snapshot::render(room_of(&detail));
+    assert!(detail_text.contains("Wed 2 Dec · 04:00"), "{detail_text}");
+    assert!(
+        !detail_text.contains("2026-12-02T09:00:00.000Z"),
+        "{detail_text}"
+    );
+    assert!(!detail_text.contains("Bring the old note"), "{detail_text}");
+    assert!(
+        !detail_text.contains("https://example.test/old"),
+        "{detail_text}"
+    );
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    let saved = Reader::open(path)
+        .expect("reader")
+        .run(&reminder_reads::BY_ID, &Args::new().text("id", TIMED_TASK))
+        .expect("task read");
+    let saved = saved.rows.first().expect("task row");
+    assert_eq!(saved.due.as_deref(), Some("2026-12-02T09:00:00.000Z"));
+    assert_eq!(saved.zone.as_deref(), Some("America/New_York"));
+}
+
+#[test]
+fn reminders_use_zoned_due_day_and_display_local_time() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    const PACIFIC_TASK: &str = "01900000-0000-7000-8000-000000000208";
+    cmd(
+        &handle,
+        "task.add",
+        json!({
+            "id": PACIFIC_TASK,
+            "title": "Call before close",
+            "due": "2026-06-16T06:00:00Z",
+            "zone": "America/Los_Angeles"
+        }),
+        "seed-pacific-task",
+    );
+    let root = open(&handle, "reminders", "reminders", true);
+    let list = snapshot::render(room_of(&root));
+    assert!(
+        list.contains("Call before close"),
+        "local day belongs in Today: {list}"
+    );
+    assert!(list.contains("Mon 15 Jun · 23:00"), "{list}");
+    assert!(!list.contains("2026-06-16T06:00"), "{list}");
+
+    let detail = open(
+        &handle,
+        &format!("reminders/task/{PACIFIC_TASK}"),
+        "reminders",
+        false,
+    );
+    let detail = snapshot::render(room_of(&detail));
+    assert!(detail.contains("Mon 15 Jun · 23:00"), "{detail}");
+    assert!(!detail.contains("2026-06-16T06:00"), "{detail}");
+}
+
+#[test]
 fn home_springboard_and_vault_wide_search_with_correction_and_containers() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
@@ -440,20 +715,36 @@ fn home_springboard_and_vault_wide_search_with_correction_and_containers() {
 
     // Open search and search with a 1-letter typo ("standap" -> "standup").
     let opened = send(&handle, home.instance, tap("search")).remove(0);
-    let searched = send(
+    let search_selector = room_of(&opened)
+        .search
+        .as_ref()
+        .expect("search slot")
+        .selector_id
+        .clone();
+    let search_response = send_response(
         &handle,
         opened.instance,
-        text_change("search", 1, "standap"),
-    )
-    .remove(0);
+        text_change(&search_selector, 1, "standap"),
+    );
+    assert!(
+        !search_response.shown.is_empty(),
+        "search input should update the open search room; home instance={}, opened={:?}, response={search_response:?}",
+        home.instance,
+        snapshot::render(room_of(&opened))
+    );
+    let searched = search_response.shown.into_iter().next().unwrap();
     let search_slot = room_of(&searched).search.as_ref().expect("search slot");
     assert!(search_slot.corrected.contains("standup"), "{search_slot:?}");
     assert!(search_slot.ask.is_some());
     assert!(snapshot::render(room_of(&searched)).contains("Morning standup"));
 
     // Search for a container ("Work") populates RoomSearch.containers.
-    let container_search =
-        send(&handle, searched.instance, text_change("search", 2, "Work")).remove(0);
+    let container_search = send(
+        &handle,
+        searched.instance,
+        text_change(&search_selector, 2, "Work"),
+    )
+    .remove(0);
     let cslot = room_of(&container_search)
         .search
         .as_ref()

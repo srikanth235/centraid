@@ -69,6 +69,123 @@ fn made(w: &World, kind: Kind, title: &str) -> String {
         .to_owned()
 }
 
+#[test]
+fn note_import_undo_roots_cover_new_notebooks_without_overlapping_their_notes() {
+    let w = world("note-import-undo-roots");
+    let imported = w.ok(
+        "note.import",
+        json!({
+            "files": [
+                {"path": "New notebook/First.md", "text": "First note body"},
+                {"path": "New notebook/Second.md", "text": "Second note body"}
+            ]
+        }),
+    );
+    assert_eq!(imported["ids"].as_array().unwrap().len(), 2);
+    assert_eq!(imported["created_ids"].as_array().unwrap().len(), 3);
+    assert_eq!(imported["created_items"].as_array().unwrap().len(), 3);
+    let target = &imported["created_items"][0];
+    assert_eq!(target["expected_rev"], 0);
+    let book = w.one::<String>(
+        "SELECT id FROM entity WHERE kind = 'notebook' AND title = 'New notebook'",
+        &[],
+    );
+    assert!(
+        imported["created_items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == book)
+    );
+
+    let undone = w.ok(
+        "history.restore_many",
+        json!({"trash_items": imported["created_items"].clone()}),
+    );
+    assert_eq!(undone["trashed"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE kind = 'note' AND deleted_at IS NOT NULL",
+            &[]
+        ),
+        2
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE kind = 'notebook' AND deleted_at IS NOT NULL",
+            &[]
+        ),
+        1
+    );
+}
+
+#[test]
+fn note_import_undo_refuses_when_a_created_child_was_edited_or_added() {
+    let w = world("note-import-undo-changed-child");
+    let imported = w.ok(
+        "note.import",
+        json!({
+            "files": [
+                {"path": "New notebook/First.md", "text": "First note body"},
+                {"path": "New notebook/Second.md", "text": "Second note body"}
+            ]
+        }),
+    );
+    let note = imported["ids"][0].as_str().unwrap();
+    let book = w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[note]);
+    w.ok(
+        "note.edit",
+        json!({ "id": note, "body": "A later member edit" }),
+    );
+    let before = w.one::<i64>("SELECT writes FROM vault", &[]);
+    assert_eq!(
+        w.refused(
+            "history.restore_many",
+            json!({ "trash_items": imported["created_items"].clone() })
+        ),
+        "This can no longer be undone: it has changed since."
+    );
+    assert_eq!(w.one::<i64>("SELECT writes FROM vault", &[]), before);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE id = ?1 AND deleted_at IS NULL",
+            &[book.as_str()]
+        ),
+        1
+    );
+
+    let added = w.ok(
+        "note.create",
+        json!({ "title": "Later note", "body": "Created after the import", "notebook_id": book }),
+    );
+    let new_child = added["id"].as_str().unwrap();
+    let mut current_guards = imported["created_items"].clone();
+    let first_note = imported["ids"][0].as_str().unwrap();
+    let revision = w.one::<i64>(
+        "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
+        &[first_note],
+    );
+    for item in current_guards.as_array_mut().unwrap() {
+        if item["id"] == first_note {
+            item["expected_rev"] = json!(revision);
+        }
+    }
+    assert_eq!(
+        w.refused(
+            "history.restore_many",
+            json!({ "trash_items": current_guards })
+        ),
+        "That holder now contains records outside this import, so it cannot be undone as one unit."
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE id = ?1 AND deleted_at IS NULL",
+            &[new_child]
+        ),
+        1
+    );
+}
+
 fn note(w: &World, title: &str, body: &str) -> String {
     w.ok("note.create", json!({ "title": title, "body": body }))["id"]
         .as_str()
@@ -194,18 +311,24 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
         );
         assert!(!sentence.is_empty());
     }
-    assert!(
-        w.refused("note.create", json!({ "title": "  " }))
-            .contains("title")
+    let untitled = w.ok(
+        "note.create",
+        json!({ "title": "  ", "body": "First body line\nMore text" }),
+    );
+    let untitled_id = untitled["id"].as_str().unwrap();
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[untitled_id]),
+        ""
     );
     let big = "x".repeat(65 * 1024);
     assert!(
         w.refused("note.create", json!({ "title": "Big", "body": big }))
             .contains("budget")
     );
-    assert!(
-        w.refused("note.edit", json!({ "id": a_note, "title": " " }))
-            .contains("title")
+    w.ok("note.edit", json!({ "id": a_note, "title": " " }));
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&a_note]),
+        ""
     );
     assert!(
         w.refused("note.edit", json!({ "id": person, "body": "x" }))

@@ -1031,7 +1031,7 @@ fn an_events_alerts_are_reminder_rows_set_changed_and_moved_with_the_event() {
             .map_or(true, |outcome| outcome.status
                 != centraid_vault::CommandStatus::Executed)
     );
-    // Cancelling or trashing takes the alerts; null removes them.
+    // Clearing the reminders removes their rows and derived alerts.
     w.ok("event.edit", json!({ "id": &id, "reminders": null }));
     assert!(leads(&w).is_empty() && fire(&w).is_empty());
 }

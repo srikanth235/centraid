@@ -50,8 +50,12 @@ pub enum Say {
     OfferReveal,
     /// A confirmed card ran.
     Applied,
+    /// Earlier steps landed before a later step was refused.
+    Partial,
     /// A confirmed card's rows changed since it was planned.
     Stale,
+    /// The phone could not establish its owner before an owner-only action.
+    OwnerCheck,
     /// `Not done. {reason}`: the vault refused a step of a confirmed card.
     NotDone,
     /// A tap on a card that is no longer waiting.
@@ -96,7 +100,7 @@ pub enum Say {
 
 impl Say {
     /// Every sentence, for the test that holds them against the copy file.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 41] = [
         Self::Cap,
         Self::Count,
         Self::DeclineFabricatedSecret,
@@ -115,7 +119,9 @@ impl Say {
         Self::OfferEditSecret,
         Self::OfferReveal,
         Self::Applied,
+        Self::Partial,
         Self::Stale,
+        Self::OwnerCheck,
         Self::NotDone,
         Self::NothingWaiting,
         Self::StepAddTo,
@@ -160,7 +166,9 @@ impl Say {
             Self::OfferEditSecret => "SAID_OFFER_EDIT_SECRET",
             Self::OfferReveal => "SAID_OFFER_REVEAL",
             Self::Applied => "SAID_APPLIED",
+            Self::Partial => "SAID_PARTIAL",
             Self::Stale => "SAID_STALE",
+            Self::OwnerCheck => "SAID_OWNER_CHECK",
             Self::NotDone => "SAID_NOT_DONE",
             Self::NothingWaiting => "SAID_NOTHING_WAITING",
             Self::StepAddTo => "SAID_STEP_ADD_TO",
@@ -267,6 +275,7 @@ mod tests {
             (Say::Lowest, vec!["field", "value"]),
             (Say::Total, vec!["field", "value"]),
             (Say::Proposed, vec!["what"]),
+            (Say::Partial, vec!["landed", "reason", "undoable"]),
             (Say::NotDone, vec!["reason"]),
             (Say::OfferCode, vec!["title"]),
             (Say::OfferEditSecret, vec!["field", "title"]),

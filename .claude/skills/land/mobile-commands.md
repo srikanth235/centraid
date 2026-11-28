@@ -93,7 +93,7 @@ sed 's/^appId: dev.centraid.Centraid$/appId: dev.centraid/' mobile/maestro/flows
 maestro test "$android_flow_dir/home.yaml"
 ```
 
-The Android package id is `dev.centraid`; the committed selectors are shared across shells. Use the pinned `MAESTRO_VERSION=2.6.1`. There are no committed Roborazzi capture tests or reference images yet; the plugin is not applied, so there are no `record` or `verify` tasks.
+The Android package id is `dev.centraid`; the committed selectors are shared across shells. Use the pinned `MAESTRO_VERSION=2.6.1`. Android's `recordRoborazziDebug` and `verifyRoborazziDebug` tasks run the Robolectric `testDebugUnitTest` suite with the matching Roborazzi mode. The committed `RoomBlockGoldensTest`, `CanvasesGoldensTest`, and `ChartCanvasGoldensTest` verify cropped block, canvas, and chart references. `RustRoomReviewCaptureTest` is separate and opt-in: first produce real Rust Room protobuf fixtures, then run it with `CENTRAID_REVIEW_CAPTURE=1` and `-Droborazzi.test.record=true`; its full-room light/dark PNGs go to `build/reports/review/` and are review artifacts, not committed goldens. Robolectric captures are not device screenshots and do not prove native OS-owner or save effects.
 
 ## Device lanes and reporting
 

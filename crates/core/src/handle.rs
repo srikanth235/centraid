@@ -339,7 +339,7 @@ pub struct HandleState {
     /// which is an honest state (see [`crate::phone`]'s header for why this
     /// library writes no key down).
     pub(crate) keys: Option<crate::phone::Keyring>,
-    pub(crate) locker_session: Mutex<Option<LockerSession>>,
+    pub(crate) locker_session: Arc<Mutex<Option<LockerSession>>>,
     pub(crate) locker_epoch: AtomicU64,
     pub(crate) locker_command_nonce: u64,
     /// THE BACKUP PLANE'S FILES BESIDE THE VAULT (#1080), with the spool
@@ -492,7 +492,7 @@ impl Core {
             plane,
             path,
             keys,
-            locker_session: Mutex::new(None),
+            locker_session: Arc::new(Mutex::new(None)),
             locker_epoch: AtomicU64::new(next_locker_epoch()),
             locker_command_nonce: rand::random(),
             vault: Arc::new(Mutex::new(vault)),
@@ -1355,6 +1355,15 @@ impl HandleState {
     /// somebody else already did.
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        // A chat door may outlive this handle through a parked native session.
+        // Clear the shared session before teardown so retaining that door cannot
+        // retain the Locker key after close.
+        self.locker_epoch
+            .store(next_locker_epoch(), Ordering::SeqCst);
+        *self
+            .locker_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.events.close();
         // THE VAULTS THE SHELF HOLDS GO WITH THE DOOR TO THEM.
         if let Some(vaults) = self.vaults.get() {
@@ -1589,6 +1598,7 @@ impl HandleState {
         crate::assist::door::CoreDoor::new(
             Arc::clone(&self.vault),
             Arc::clone(&self.registry),
+            Arc::clone(&self.locker_session),
             self.events(),
             self.owner(),
             crate::phone::Plane::of(&self.path),
@@ -1799,15 +1809,44 @@ impl HandleState {
                     type_url: "centraid.core.v1.RoomRequest".to_owned(),
                 })?;
                 let mut request = request.clone();
-                if let Some(wire::room_request::Kind::Open(open)) = request.kind.as_mut()
-                    && !open.deep_link.is_empty()
-                {
-                    open.key = crate::device::open_url::parse(&open.deep_link)
-                        .and_then(|open| open.route_key())
-                        .map_err(|error| CoreError::InvalidRequest {
-                            detail: error.to_string(),
-                        })?;
-                    open.deep_link.clear();
+                if let Some(wire::room_request::Kind::Open(open)) = request.kind.as_mut() {
+                    if !open.deep_link.is_empty() {
+                        let parsed =
+                            crate::device::open_url::parse(&open.deep_link).map_err(|error| {
+                                CoreError::InvalidRequest {
+                                    detail: error.to_string(),
+                                }
+                            })?;
+                        if let Some(link_owner) = parsed.owner_vault_id.as_deref() {
+                            if !open.owner_vault_id.is_empty() && open.owner_vault_id != link_owner
+                            {
+                                return Err(CoreError::InvalidRequest {
+                                    detail: "this link belongs to a different vault".to_owned(),
+                                });
+                            }
+                            open.owner_vault_id = link_owner.to_owned();
+                        }
+                        if !open.owner_vault_id.is_empty()
+                            && open.owner_vault_id != crate::rooms::RoomCtx::vault_id(self)
+                        {
+                            return Err(CoreError::InvalidRequest {
+                                detail: "this link belongs to a different vault".to_owned(),
+                            });
+                        }
+                        open.key =
+                            parsed
+                                .route_key()
+                                .map_err(|error| CoreError::InvalidRequest {
+                                    detail: error.to_string(),
+                                })?;
+                        open.deep_link.clear();
+                    } else if !open.owner_vault_id.is_empty()
+                        && open.owner_vault_id != crate::rooms::RoomCtx::vault_id(self)
+                    {
+                        return Err(CoreError::InvalidRequest {
+                            detail: "this link belongs to a different vault".to_owned(),
+                        });
+                    }
                 }
                 Ok(response(wire::response::Kind::Room(
                     host.call(self, &request)?,
@@ -1820,7 +1859,7 @@ impl HandleState {
                 self.follow_call(request)?,
             ))),
             K::ShareIn(request) => Ok(response(wire::response::Kind::ShareIn(
-                self.share_in_call(request)?,
+                self.share_in_call(request, cancellation)?,
             ))),
             K::Notify(request) => Ok(response(wire::response::Kind::Notify(Box::new(
                 self.notify_call(request)?,
@@ -2688,6 +2727,13 @@ impl HandleState {
     /// the spool, under its budget, with what the last pass planned for the
     /// item if it asked for it.
     fn stage_doors(&self, begin: &wire::StageBegin) -> Result<crate::stage::Doors> {
+        if wire::StageSource::try_from(begin.source) == Ok(wire::StageSource::HashOnly) {
+            return Ok(crate::stage::Doors {
+                store: None,
+                seal: None,
+                export: None,
+            });
+        }
         let store = self.bytes().map(|door| door.store().clone());
         let export = if wire::StageSource::try_from(begin.source)
             == Ok(wire::StageSource::ExportArchive)
@@ -2890,6 +2936,14 @@ impl HandleState {
                     export_stage_id: String::new(),
                 })
             }
+            Staged::HashOnly { hash, len } => Ok(wire::StageHandle {
+                content_hash: hash.to_hex(),
+                byte_size: len,
+                already_held: false,
+                derivatives_held: Vec::new(),
+                export_disposition: 0,
+                export_stage_id: String::new(),
+            }),
             Staged::ExportArchive {
                 path,
                 staging_id,
@@ -4665,6 +4719,136 @@ mod tests {
         }))
         .expect_err("an unknown source");
         assert_eq!(refusal.code(), wire::ErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn hash_only_stage_reports_measured_bytes_without_persisting_or_mutating_backup_state() {
+        let scratch = unlocked();
+        let bytes = b"read-only photo bytes";
+        let stage = |request: wire::stage_request::Kind| {
+            ask(
+                &scratch,
+                wire::request::Kind::Stage(wire::StageRequest {
+                    kind: Some(request),
+                }),
+            )
+        };
+        let Ok(wire::response::Kind::Stage(wire::StageResponse {
+            kind: Some(wire::stage_response::Kind::Begun(begun)),
+        })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+            media_type: "image/jpeg".to_owned(),
+            byte_size: 0,
+            source: wire::StageSource::HashOnly as i32,
+            ..wire::StageBegin::default()
+        }))
+        else {
+            panic!("stage begin response");
+        };
+        stage(wire::stage_request::Kind::Chunk(wire::StageChunk {
+            staging_id: begun.staging_id.clone(),
+            seq: 0,
+            payload: bytes.to_vec(),
+        }))
+        .expect("chunk");
+        let ended = stage(wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: begun.staging_id,
+        }))
+        .expect("end");
+        let wire::response::Kind::Stage(wire::StageResponse {
+            kind: Some(wire::stage_response::Kind::Handle(handle)),
+        }) = ended
+        else {
+            panic!("stage handle");
+        };
+        let expected = centraid_blobs::ContentHash::of(bytes);
+        assert_eq!(handle.content_hash, expected.to_hex());
+        assert_eq!(handle.byte_size, bytes.len() as u64);
+        assert!(!handle.already_held);
+        assert!(
+            scratch
+                .handle
+                .bytes()
+                .expect("byte door")
+                .store()
+                .hashes()
+                .expect("hash listing")
+                .is_empty()
+        );
+        assert!(!scratch.handle.plane().snapshot_owed());
+        let wire::response::Kind::Releasable(releasable) = ask(
+            &scratch,
+            wire::request::Kind::Releasable(wire::ReleasableRequest { limit: 10 }),
+        )
+        .expect("releasable query") else {
+            panic!("releasable response");
+        };
+        assert!(releasable.items.is_empty() && releasable.total_bytes == 0);
+
+        let Ok(wire::response::Kind::Stage(wire::StageResponse {
+            kind: Some(wire::stage_response::Kind::Begun(cancelled)),
+        })) = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+            source: wire::StageSource::HashOnly as i32,
+            ..wire::StageBegin::default()
+        }))
+        else {
+            panic!("second hash-only stage begins");
+        };
+        stage(wire::stage_request::Kind::Abort(wire::StageAbort {
+            staging_id: cancelled.staging_id.clone(),
+        }))
+        .expect("abort clears the stream");
+        let cancelled_end = stage(wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: cancelled.staging_id,
+        }))
+        .expect_err("an aborted hash-only stream cannot produce a digest");
+        assert_eq!(cancelled_end.code(), wire::ErrorCode::InvalidRequest);
+
+        let refused = stage(wire::stage_request::Kind::Begin(wire::StageBegin {
+            source: wire::StageSource::HashOnly as i32,
+            os_ref: "must-not-name-a-library-resource".to_owned(),
+            ..wire::StageBegin::default()
+        }))
+        .expect_err("contradictory hash-only metadata is refused");
+        assert_eq!(refused.code(), wire::ErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn trusted_core_room_device_write_persists_and_emits_the_registered_effect() {
+        let scratch = Scratch::founded();
+        crate::rooms::RoomCtx::device_core_write(
+            &*scratch.handle,
+            "settings.appearance",
+            Some(r#"{"v":1,"value":"dark"}"#),
+        )
+        .expect("registered Core settings write");
+        assert_eq!(
+            scratch
+                .handle
+                .device()
+                .expect("device store")
+                .get("settings.appearance")
+                .expect("read")
+                .as_deref(),
+            Some(r#"{"v":1,"value":"dark"}"#)
+        );
+        let event = scratch
+            .handle
+            .next_event(Duration::from_millis(1))
+            .expect("event query")
+            .expect("registered side effect");
+        assert!(matches!(
+            event.kind,
+            Some(wire::event::Kind::Change(wire::ChangeEvent { table, .. }))
+                if table == "appearance"
+        ));
+        assert!(
+            crate::rooms::RoomCtx::device_core_write(
+                &*scratch.handle,
+                "grant.folder",
+                Some("bookmark")
+            )
+            .is_err()
+        );
     }
 
     #[test]

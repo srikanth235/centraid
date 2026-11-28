@@ -1,0 +1,1013 @@
+{
+  "source_review_sha256": "956be09094a05fdae451bce529d4b6e56e3974ebaeea726e112154068717f1f2",
+  "findings": [
+    {
+      "id": "Appendix-01-screens-health-reminders#1",
+      "heading": "HIGH: Health \"load more\" never fires (workouts, vitals, trash)",
+      "status": "verified_fixed",
+      "evidence": "Health workout, vitals, and trash continuation selectors now advance to retained pages. The real Room regressions reach older rows after tapping each rendered selector.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; Health/Reminders target 24/24 and Calendar/Reminders/Home target 7/7. Current aggregate receipt: reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; 24/24 Health/Reminders and 7/7 Reminders/Home/Calendar tests passed."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#2",
+      "heading": "HIGH: A task with a timed due cannot be edited",
+      "status": "verified_fixed",
+      "evidence": "PASS; untouched timed due stays exact in Vault; blank optional URL/notes clear explicitly.",
+      "command": "cargo test -p centraid-screens --test room_calendar_reminders_home editing_task_notes_preserves_zoned_due_and_clears_empty_optional_fields -- --exact --nocapture",
+      "result": "PASS; untouched timed due stays exact in Vault; blank optional URL/notes clear explicitly."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#3",
+      "heading": "MEDIUM: Due-day comparisons ignore the zone",
+      "status": "verified_fixed",
+      "evidence": "PASS; LA 23:00 local due is in Today despite next UTC day; no raw UTC timestamp in list/detail.",
+      "command": "cargo test -p centraid-screens --test room_calendar_reminders_home reminders_use_zoned_due_day_and_display_local_time -- --exact --nocapture",
+      "result": "PASS; LA 23:00 local due is in Today despite next UTC day; no raw UTC timestamp in list/detail."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#4",
+      "heading": "MEDIUM: Reminders lenses, list detail and trash read one page with no way to continue",
+      "status": "verified_fixed",
+      "evidence": "Reminders list root, list-task detail, and Trash retain loaded pages and expose continuation; a real Room test reaches rows from the second page in each.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; Health/Reminders target 24/24 and Calendar/Reminders/Home target 7/7. Current aggregate receipt: reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; 24/24 Health/Reminders and 7/7 Reminders/Home/Calendar tests passed."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#5",
+      "heading": "MEDIUM: Editing a task cannot clear its link or notes",
+      "status": "verified_fixed",
+      "evidence": "Task edit sends explicit nulls for cleared optional URL and notes while preserving an untouched zoned due instant.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; Health/Reminders target 24/24 and Calendar/Reminders/Home target 7/7. Test: `editing_task_notes_preserves_zoned_due_and_clears_empty_optional_fields`. Current aggregate receipt: reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; 24/24 Health/Reminders and 7/7 Reminders/Home/Calendar tests passed."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#6",
+      "heading": "MEDIUM: Editing a workout rounds and drops fields",
+      "status": "verified_fixed",
+      "evidence": "PASS; untouched 3,630 s / 5,234 m / 340.26 kcal remain exact after title edit; notes clear.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat workout_edit_preserves_unmodified_precision_and_clears_notes -- --exact --nocapture",
+      "result": "PASS; untouched 3,630 s / 5,234 m / 340.26 kcal remain exact after title edit; notes clear."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#7",
+      "heading": "MEDIUM: Health day navigation cannot move forward",
+      "status": "verified_fixed",
+      "evidence": "Health navigation shows a next-day selector in historical view, advances back to today, and removes the forward selector at today.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; Health/Reminders target 24/24 and Calendar/Reminders/Home target 7/7. Test: `health_day_navigation_returns_to_today_and_keeps_historical_typical_range`. Current aggregate receipt: reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; 24/24 Health/Reminders and 7/7 Reminders/Home/Calendar tests passed."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#8",
+      "heading": "MEDIUM: Re-saving a reading drifts the stored value",
+      "status": "verified_fixed",
+      "evidence": "PASS; unedited display conversion does not drift the stored reading.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat reading_edit_preserves_unmodified_imperial_conversion -- --exact --nocapture",
+      "result": "PASS; unedited display conversion does not drift the stored reading."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#9",
+      "heading": "MEDIUM-LOW: The Health chart band is not the typical range and includes the partial day",
+      "status": "verified_fixed",
+      "evidence": "Health summary chart uses the completed-day typical range and excludes partial-today values; the band and axis regression passes.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; Health/Reminders target 24/24 and Calendar/Reminders/Home target 7/7. Test: `health_summary_axis_and_band_ignore_a_small_partial_today_value`. Current aggregate receipt: reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; 24/24 Health/Reminders and 7/7 Reminders/Home/Calendar tests passed."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#10",
+      "heading": "LOW: Read failures are shown as empty",
+      "status": "verified_fixed",
+      "evidence": "Primary Reminders and Health reads fail into a retry state rather than rendering empty content; shared read-failure handling drops stale mutations.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; Health/Reminders target 24/24 and Calendar/Reminders/Home target 7/7. Test: `primary_reminder_and_health_picker_read_failures_render_retry_state`. Current aggregate receipt: reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; 24/24 Health/Reminders and 7/7 Reminders/Home/Calendar tests passed."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#11",
+      "heading": "LOW: Inbox and list caps hide rows",
+      "status": "implemented_pending_verification",
+      "evidence": "Current Reminders source has no 500-row cap on Inbox continuation and pages Lists through typed `b.reload`. Existing tests prove 501-list chooser access and continuation across list tasks/trash, but no dedicated >500 Inbox rows/count reachability assertion exists.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat task_form_parent_list_chooser_pages_past_five_hundred_lists -- --exact; cargo test -p centraid-screens --test room_health_locker_chat reminders_lists_task_rows_and_trash_continue_past_the_first_page -- --exact",
+      "result": "Both tests pass in the current 24/24 target receipt; the >500 Inbox assertion remains an evidence gap."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#12",
+      "heading": "LOW: A stale snooze target",
+      "status": "verified_fixed",
+      "evidence": "Snooze computes its target at event dispatch time, not room-build time; the test advances the clock before tapping and asserts tap-time + one hour.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; Health/Reminders target 24/24 and Calendar/Reminders/Home target 7/7. Test: `reminder_snooze_uses_tap_time_not_room_build_time`. Current aggregate receipt: reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; 24/24 Health/Reminders and 7/7 Reminders/Home/Calendar tests passed."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#13",
+      "heading": "LOW: Unchecked slicing and parsing",
+      "status": "verified_fixed",
+      "evidence": "Health date slicing uses checked string ranges; workout numeric input is finite-checked and duration conversion is checked. Malformed numeric input refuses without writing.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; Health/Reminders target 24/24 and Calendar/Reminders/Home target 7/7. Test: `workout_form_refuses_non_finite_distance_without_logging`; the old unchecked slices are absent in current source. Current aggregate receipt: reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; 24/24 Health/Reminders and 7/7 Reminders/Home/Calendar tests passed."
+    },
+    {
+      "id": "Appendix-01-screens-health-reminders#14",
+      "heading": "LOW: Hard-coded English in the Reminders detail, and an unconditional \"workout\" noun",
+      "status": "partial_verified",
+      "evidence": "The reading purge uses the correct localized reading noun, and Reminders detail copy was moved to the string catalogue. The mixed finding still lacks a focused assertion for each localized detail/reminder sentence.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; Health/Reminders target 24/24 and Calendar/Reminders/Home target 7/7. Test: `health_reading_purge_uses_the_reading_noun`; remaining gap is copy-specific regression coverage."
+    },
+    {
+      "id": "Appendix-01-screens-money#1",
+      "heading": "CSV import is not atomic, and the preview accepts days the command later refuses. MEDIUM",
+      "status": "verified_fixed",
+      "evidence": "The statement preview and execution use the same Vault CSV/OFX parser, and `txn.import` applies a normalized batch atomically with mixed created/updated inverse receipts. Ambiguous dates remain blocked pending an explicit choice; invalid command dates refuse without writes.",
+      "command": "cargo test -p centraid-screens --test room_money; cargo test -p centraid-vault --test txn_import",
+      "result": "Screens Money suite PASS 23/23 in validation/screens-money-photos-current.txt; Vault txn_import PASS 4/4 in validation/vault-full-current-pass.txt. Includes staged file preview, slash-date choice, unchanged reimport, atomic invalid-date refusal, mixed import Undo, and profile/checkpoint Undo."
+    },
+    {
+      "id": "Appendix-01-screens-money#2",
+      "heading": "CSV rows are split on every comma, with no quote handling. MEDIUM",
+      "status": "verified_fixed",
+      "evidence": "Money import now uses the canonical quote-aware CSV parser; commas, escaped quotes, and embedded newlines round-trip through preview and import.",
+      "command": "cargo test -p centraid-screens --test room_money csv_import_preserves_quoted_commas_quotes_and_embedded_newlines -- --exact",
+      "result": "PASS in 20/20 `validation/screens-money-current.txt`."
+    },
+    {
+      "id": "Appendix-01-screens-money#3",
+      "heading": "Money Trash can never load past the first 50 rows. MEDIUM",
+      "status": "verified_fixed",
+      "evidence": "Money Trash now registers and handles the rendered next-page selector, accumulates bounded TRASH cursor pages rather than Build::reload\u2019s 500-row cap, and reports read/cursor failures. A real-Core test trashes 55 transactions, checks 50 on page one, then 55 after Next with no further cursor.",
+      "command": "cargo test -p centraid-screens --test room_money money_trash_continues_past_the_first_registered_page -- --exact",
+      "result": "PASS 1/1, also included in the current 22/22 `room_money` run at reports/pr1215-review-2026-11-28/validation/screens-money-current.txt."
+    },
+    {
+      "id": "Appendix-01-screens-money#4",
+      "heading": "Picker and aggregate reads take only the first page of accounts and categories. MEDIUM",
+      "status": "verified_fixed",
+      "evidence": "Account/category screens and picker consumers use typed cursor traversal. Real-Core tests seed 55 extra accounts/categories, verify the last page on both screens, and select a page-two account and category in the transaction form.",
+      "command": "cargo test -p centraid-screens --test room_money transaction_form_can_select_accounts_and_categories_after_page_one -- --exact --nocapture; cargo test -p centraid-screens --test room_money account_and_category_screens_render_rows_from_later_read_pages -- --exact",
+      "result": "Both focused tests PASS 1/1. The prior full Money suite passed 22/22 at reports/pr1215-review-2026-11-28/validation/screens-money-current.txt; new picker proof is at reports/pr1215-review-2026-11-28/validation/screens-money-picker-pagination-current.txt."
+    },
+    {
+      "id": "Appendix-01-screens-money#5",
+      "heading": "Activity filters run client-side on the loaded page, so the empty state can lie. MEDIUM",
+      "status": "verified_fixed",
+      "evidence": "PASS, 4/4 current-source activity integration tests: account/category compose, filtering before a second 51-row page, exhausted filtered-empty, and the existing Money activity/list flow. The old misleading page-count subtitle is removed.",
+      "command": "cargo test -p centraid-screens --test room_money activity_ -- --nocapture",
+      "result": "PASS, 4 passed; 0 failed. Log: reports/pr1215-review-2026-11-28/validation/screens-luna-focused-current.txt. Subsequent chain stopped at an unrelated Vault ICS visibility compile error before Photos/People targets."
+    },
+    {
+      "id": "Appendix-01-screens-money#6",
+      "heading": "Spending total leaves out uncategorised transactions and disagrees with Cashflow and the home tile. MEDIUM",
+      "status": "verified_fixed",
+      "evidence": "Spending/cashflow render posted amounts by currency, include uncategorized rows, and do not combine currencies. The Home tile scopes to the vault default currency and includes its currency code.",
+      "command": "cargo test -p centraid-screens --test room_money",
+      "result": "PASS 23/23 in validation/screens-money-photos-current.txt; the multi-currency test verifies separate EUR/USD totals, uncategorized USD spend, and the vault-scoped Home tile."
+    },
+    {
+      "id": "Appendix-01-screens-money#7",
+      "heading": "Read failures render as zero or empty. MEDIUM",
+      "status": "verified_fixed",
+      "evidence": "The shared Build read-failure boundary replaces rooms whose registered read failed with a failed/retry state and drops stale mutating handlers. Money aggregate and required-currency reads also explicitly propagate failure rather than reporting zero.",
+      "command": "cargo test -p centraid-screens --test rooms a_read_failure_fails_closed_and_retry_rebuilds_instead_of_saving_empty_data -- --exact; cargo test -p centraid-screens --test room_money",
+      "result": "The read-boundary regression passes in validation/screens-full-current-pass.txt; Money suite passes 23/23 in validation/screens-money-photos-current.txt."
+    },
+    {
+      "id": "Appendix-01-screens-money#8",
+      "heading": "Txn edit discards the retitle result and reports success. LOW-MEDIUM",
+      "status": "verified_fixed",
+      "evidence": "Txn edit captures and sends the loaded parent revision, and title+fields save atomically with one Undo. The regression verifies stale-save refusal and the one-Undo path.",
+      "command": "cargo test -p centraid-screens --test room_money transaction_form_refuses_stale_save_and_commits_title_with_one_undo -- --exact",
+      "result": "PASS in 20/20 `validation/screens-money-current.txt`."
+    },
+    {
+      "id": "Appendix-01-screens-money#9",
+      "heading": "Smaller items. LOW",
+      "status": "implemented_pending_verification",
+      "evidence": "Spending totals use checked negation/addition and fail visibly on overflow; current arithmetic regression batch is pending.",
+      "command": "cargo test -p centraid-screens --test room_money",
+      "result": "Implemented in current source; not yet verified."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#1",
+      "heading": "HIGH. Calendar event form saves `starts` and `ends` in different time forms, so new or edited events are refused or end hours off",
+      "status": "verified_fixed",
+      "evidence": "Changing an event start shifts only an untouched end and preserves a non-UTC zone; concurrent edits refuse stale saves and retain the local draft.",
+      "command": "cargo test -p centraid-screens --test room_calendar_regressions",
+      "result": "PASS 15/15 in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt. Includes `changing_a_start_shifts_its_untouched_end_and_keeps_a_non_utc_zone` and `concurrent_event_edit_refuses_stale_save_and_keeps_local_draft`."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#2",
+      "heading": "HIGH. Editing a recurring event rewrites its rule to a bare `FREQ=...`, and \"Never\" cannot remove a rule",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#3",
+      "heading": "HIGH. New-person save is not atomic, so a later failure and a retry creates duplicate people, contact points and dates",
+      "status": "verified_fixed",
+      "evidence": "People form sends one atomic `person.save` command with full contacts/dates state and a loaded parent revision. Screens regressions cover new-person save and child removal in one undoable save; Vault tests cover validation-before-write, stale complete-state refusal, atomic replacement, and a single Undo restoring person plus children.",
+      "command": "cargo test -p centraid-screens --test room_people -- --nocapture; cargo test -p centraid-vault --test person_save -- --nocapture",
+      "result": "Screens room_people passed 13/13 in reports/pr1215-review-2026-11-28/validation/screens-people-current.txt; Vault person_save suite passed at reports/pr1215-review-2026-11-28/validation/vault-person-save-current.txt."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#4",
+      "heading": "HIGH. \"Empty trash\" in Calendar and Photos sends a payload the command schema rejects",
+      "status": "verified_fixed",
+      "evidence": "All app Empty Trash screens now use valid registered scopes; the real-Core test confirms each scope purges only its own kinds and preserves foreign Notes trash until the Notes scope runs.",
+      "command": "cargo test -p centraid-screens --test room_empty_trash",
+      "result": "PASS in validation/screens-full-current-pass.txt: `app_empty_trash_routes_use_valid_scopes_and_keep_foreign_trash`."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#5",
+      "heading": "MEDIUM-HIGH. Editing an event overwrites its zone with \"UTC\"",
+      "status": "verified_fixed",
+      "evidence": "Event edits preserve the stored non-UTC zone instead of replacing it with UTC.",
+      "command": "cargo test -p centraid-screens --test room_calendar_regressions",
+      "result": "PASS 15/15 in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt. Includes `changing_a_start_shifts_its_untouched_end_and_keeps_a_non_utc_zone` and `title_edit_preserves_complex_rrule_and_zone_and_never_clears_it_explicitly`."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#6",
+      "heading": "MEDIUM. Grid, list and detail render raw stored strings, so zoned events show in UTC on the wrong day",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#7",
+      "heading": "MEDIUM. Export and import on the Lists, Calendars, Albums and Places tabs do nothing after the prompt",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#8",
+      "heading": "MEDIUM. Person form: removing a contact or date commits at once, ignores failure, and survives Cancel",
+      "status": "verified_fixed",
+      "evidence": "Contact/date removal stays local until the full-state person.save; Cancel discards the staged changes, Save applies them atomically, and one Undo restores the person and children.",
+      "command": "cargo test -p centraid-screens --test room_people person_child_removals_wait_for_atomic_save_and_one_undo_restores_them -- --exact",
+      "result": "PASS in the 13/13 room_people run at reports/pr1215-review-2026-11-28/validation/screens-people-current.txt; Vault atomic Undo passed at validation/vault-person-save-current.txt."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#9",
+      "heading": "MEDIUM. Calendar edit cannot clear fields, and People edit cannot clear role, org, nickname, met or cadence",
+      "status": "partial_verified",
+      "evidence": "People edit explicitly sends null for cleared role, organization, nickname, met, and cadence. A real Vault readback test verifies all five become absent. Calendar field clearing is owned by iOS and remains pending current verification.",
+      "command": "cargo test -p centraid-screens --test room_people person_edit_can_clear_optional_profile_fields -- --exact",
+      "result": "People optional-field clear/readback PASS in the 13/13 room_people run at reports/pr1215-review-2026-11-28/validation/screens-people-current.txt. Calendar remains open."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#10",
+      "heading": "MEDIUM. Pickers and lists that read only the first page",
+      "status": "partial_verified",
+      "evidence": "Money, People, Photos and Reminders page-two readers/pickers are covered by current tests; Calendar list/picker pagination remains assigned to iOS and is not closed by this Screens lane receipt.",
+      "command": "cargo test -p centraid-screens --test room_money --test room_people --test room_photo_neighbors --test room_health_locker_chat",
+      "result": "PASS for the covered owned-app targets in validation/screens-money-photos-current.txt, screens-people-current.txt, screens-photo-viewer-interactions-current.txt, and screens-full-current-pass.txt; Calendar remains open."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#11",
+      "heading": "MEDIUM. People trash, merge, purge and list changes give no status or undo",
+      "status": "partial_verified",
+      "evidence": "List membership add/remove now preserves the actual committed Done/Undo through Pop, while no-op actions do not replace status. The real Room test verifies one Undo restores membership state; trash/purge and merge coverage exists but the broader status/Undo finding remains only partially evidenced.",
+      "command": "cargo test -p centraid-screens --test room_people",
+      "result": "PASS 13/13; durable output reports/pr1215-review-2026-11-28/validation/screens-people-current.txt. Includes list add/remove Undo, trash/purge, and merge behavior tests; no claim that every individual trash/purge/merge action has a separate one-Undo assertion."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#12",
+      "heading": "MEDIUM-LOW. ICS import is not atomic and can duplicate on retry",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#13",
+      "heading": "MEDIUM-LOW. Read errors are swallowed into \"empty\" or \"none\"",
+      "status": "verified_fixed",
+      "evidence": "PASS; registered read failure fails closed and retry rebuilds; stale Save does not write.",
+      "command": "cargo test -p centraid-screens --test rooms a_read_failure_fails_closed_and_retry_rebuilds_instead_of_saving_empty_data -- --exact --nocapture",
+      "result": "PASS; registered read failure fails closed and retry rebuilds; stale Save does not write."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#14",
+      "heading": "MEDIUM-LOW. The event \"Split\" menu item can only split at the series' first day, which is a no-op",
+      "status": "verified_fixed",
+      "evidence": "The selected recurring occurrence splits with \u201cthis and following\u201d and preserves downstream recurrence state.",
+      "command": "cargo test -p centraid-screens --test room_calendar_regressions; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "Current full Screens checkpoint PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; calendar_regressions is 15/15. Includes `split_this_and_following_uses_the_selected_series_occurrence`."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#15",
+      "heading": "LOW. Calendar trash never loads past 50",
+      "status": "verified_fixed",
+      "evidence": "Calendar Trash pages beyond the first 50 and reaches the 60th trashed event.",
+      "command": "cargo test -p centraid-screens --test room_calendar_regressions; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "Current full Screens checkpoint PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; calendar_regressions is 15/15. Includes `calendar_trash_includes_all_sixty_rows`."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#16",
+      "heading": "LOW. New-event form restores a stale draft over the tapped day",
+      "status": "verified_fixed",
+      "evidence": "Opening a new event for a tapped day overrides an abandoned stale draft day.",
+      "command": "cargo test -p centraid-screens --test room_calendar_regressions; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "Current full Screens checkpoint PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; calendar_regressions is 15/15. Includes `tapping_new_event_day_overrides_an_abandoned_draft_day`."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#17",
+      "heading": "LOW. Guest field asks for a \"person id\"",
+      "status": "verified_fixed",
+      "evidence": "Guest entry accepts an email address and selection of a known person without email; the UI does not request a person ID.",
+      "command": "cargo test -p centraid-screens --test room_calendar_regressions; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "Current full Screens checkpoint PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; calendar_regressions is 15/15. Includes `event_form_invites_by_email_without_asking_for_a_person_id` and `event_form_can_invite_a_known_person_without_an_email_address`."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#18",
+      "heading": "LOW. Person-date form cannot make a year-less date",
+      "status": "verified_fixed",
+      "evidence": "A reachable Year not known toggle changes the new date field to a text control that accepts `--MM-DD`; a real-Core readback verifies `--02-29` is stored.",
+      "command": "cargo test -p centraid-screens --test room_people person_form_preserves_yearless_leap_day_date -- --exact",
+      "result": "PASS in the 13/13 room_people run at reports/pr1215-review-2026-11-28/validation/screens-people-current.txt."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#19",
+      "heading": "LOW. Photo viewer, slideshow and library behaviours",
+      "status": "partial_verified",
+      "evidence": "PhotoViewer and Slideshow now traverse typed pages for owner index/neighbors/count and page navigation; the real-Core suite checks 61-item navigation and continuation past row 500. Empty Starred/Videos/Scans results now show a dedicated filtered-empty state with Clear filters rather than first-open import copy. Trash purge prompts resolve the trashed row kind across TRASH pages and say album/place/photo accurately; unavailable kind/read errors fail closed. Album draft persistence is tested. Other grouped library behaviors remain open.",
+      "command": "cargo test -p centraid-screens --test room_photo_neighbors --test room_photos_no_cap --no-fail-fast; cargo test -p centraid-screens --test room_photo_selection -- --nocapture",
+      "result": "Viewer/no-cap: PASS 2/2 in reports/pr1215-review-2026-11-28/validation/screens-photo-viewer-interactions-current.txt. Selection, filtered-empty, trash noun, and album draft: PASS 10/10 in reports/pr1215-review-2026-11-28/validation/screens-people-photos-current.txt. This grouped finding remains partial."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#20",
+      "heading": "LOW. Dead search code and copy outside the strings table in Calendar",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-02-screens-calendar-photos-people#21",
+      "heading": "LOW. \"New note\" on a person creates a note whose text is the menu label",
+      "status": "verified_fixed",
+      "evidence": "Here \u2192 New note sends an explicit title and empty body; a registered Note read confirms title, body, and About edge.",
+      "command": "cargo test -p centraid-screens --test room_people person_new_note_uses_the_menu_label_as_title_not_body -- --exact",
+      "result": "PASS in the 13/13 room_people run at reports/pr1215-review-2026-11-28/validation/screens-people-current.txt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#1",
+      "heading": "HIGH: \"Show more\" never works in Locker items, Locker starred, Locker trash and the Chat threads list",
+      "status": "partial_verified",
+      "evidence": "Workout continuation PASS; Notes/Docs/Photos/Chat/Locker per-room continuations are not yet all verified.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat health_workout_next_uses_the_rendered_section_continuation -- --exact --nocapture",
+      "result": "Workout continuation PASS; Notes/Docs/Photos/Chat/Locker per-room continuations are not yet all verified."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#2",
+      "heading": "MEDIUM-HIGH: Linked-item and attachment rows in Notes and Docs are dead taps",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#3",
+      "heading": "MEDIUM: Note autosave ignores revisions; a restored or externally changed note is overwritten by stale editor text",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#4",
+      "heading": "MEDIUM: Editing a text document picked from Files can erase its content",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#5",
+      "heading": "MEDIUM: Locker detail \"open\" for a linked transaction never matches (kind is `txn`)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#6",
+      "heading": "MEDIUM: Locker search is a client-side substring filter over the first page of titles",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#7",
+      "heading": "MEDIUM-LOW: New-item drafts are read but never written in Notes and Docs forms",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#8",
+      "heading": "LOW: The 500-row cap leaves a \"more\" row that does nothing",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#9",
+      "heading": "LOW: The Starred tab has no Lock action and no search while Locker is open",
+      "status": "partial_verified",
+      "evidence": "Locker Starred now exposes the Lock action, with a real Locker Room test verifying the action invokes the shared fail-closed lock flow. The Starred tab still calls `locker_band(..., allow_search=false, allow_lock=true)`, so search is unavailable there while Locker is unlocked.",
+      "command": "cargo test -p centraid-screens --test room_locker_security",
+      "result": "PASS 3/3 in validation/screens-locker-security-current.txt; remaining behavior is Starred-tab search."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#10",
+      "heading": "LOW: Chat cards for notes, documents, photos, events and tasks are not tappable",
+      "status": "verified_fixed",
+      "evidence": "The real Chat card integration now seeds photo bytes into FsBlobStore before `photo.add`; all five supported card kinds rebuild their Rust-owned destinations.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat chat_cards_open_every_supported_app_entity_kind -- --exact",
+      "result": "PASS in 24/24 `reports/pr1215-review-2026-11-28/validation/screens-luna-owned-regressions-current.txt`."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#11",
+      "heading": "LOW: Mention suggestion appends `[[title]]` at the end of the body and leaves the typed trigger",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#12",
+      "heading": "LOW: A note with an empty title is never saved",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-03-screens-notes-docs-locker-chat#13",
+      "heading": "LOW: Locker Earlier versions does not follow the masked-row ruling",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#1",
+      "heading": "Paging: the canonical tag is `next:<section selector id>`; ten rooms compare the wrong string. HIGH. Confidence high.",
+      "status": "verified_fixed",
+      "evidence": "PASS; central NextPage routing distinguishes FTS continuations from ordinary section paging.",
+      "command": "cargo test -p centraid-screens --test room_search_fts home_search_uses_fts_across_pages_non_ascii_and_note_bodies -- --exact",
+      "result": "PASS; central NextPage routing distinguishes FTS continuations from ordinary section paging."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#2",
+      "heading": "The Backup notification offers and \"Allow notifications\" are wired to nothing. HIGH. Confidence medium-high.",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#3",
+      "heading": "Settings \"Show recovery key\" is a dead end. HIGH. Confidence high.",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#4",
+      "heading": "Home tile counts are the size of the first page. MEDIUM. Confidence high. Related to C19, \"Counts show only loaded rows\".",
+      "status": "pending_verification",
+      "evidence": "Confirmed source gap: `first::count` uses one `entity.by_kind_recent` page (`DEFAULT_PAGE=50`) and returns `rows.len()` as the Home tile count. A vault with more than 50 entities of a kind is undercounted. No count aggregate or full page walk is used.",
+      "command": null,
+      "result": "Behavior is still missing; needs a bounded count read or complete count path and a >50-entity Home tile regression."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#5",
+      "heading": "`unindexed_title_rows` walks every page of a kind on every keystroke. MEDIUM. Confidence medium.",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#6",
+      "heading": "Hard-coded member-facing English, raw error strings shown, and about 90 dead catalogue keys. LOW (rule break). Confidence high.",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#7",
+      "heading": "Undo is one global slot, not scoped to the status line that offers it. LOW. Confidence medium. (Also C13: CONFIRMED, see below.)",
+      "status": "verified_fixed",
+      "evidence": "Rooms binds each Undo affordance to the current Door undo generation, retains it through no-op/navigation, invalidates it after successful writes, and restores the retry affordance after a refused Undo only while the prior inverse remains current. The stale-status test correction is independent: its second tapped action was entity.trash, not note.edit.",
+      "command": "cargo test -p centraid-screens --test rooms",
+      "result": "PASS 22/22 in `reports/pr1215-review-2026-11-28/validation/screens-luna-owned-regressions-current.txt`; Photo-specific Undo paths also pass in the earlier 8/8 room_photo_selection receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#8",
+      "heading": "\"Show more\" replaces the page in Organize and the link picker. LOW. Confidence high.",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#9",
+      "heading": "`field.rs` helpers are kept alive with `#[allow(dead_code)]`. LOW. Confidence high.",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#10",
+      "heading": "Settings shows the app \"version\" as the literal word \"Centraid\". LOW. Confidence high.",
+      "status": "implemented_unverified",
+      "evidence": "Active Room Settings now renders `env!(\"CARGO_PKG_VERSION\")`; the dead catalogue literal `Centraid` was removed. Focused golden/test remains pending.",
+      "command": "Not yet run",
+      "result": "Source change made; not marked verified until Settings Room golden/test passes."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#11",
+      "heading": "Failures swallowed into \"nothing\" or a generic line. LOW. Confidence medium.",
+      "status": "verified_fixed",
+      "evidence": "PASS for shared Build/Rooms failure boundary and stale write suppression; remaining individually swallowed cases still need inventory.",
+      "command": "cargo test -p centraid-screens --test rooms a_read_failure_fails_closed_and_retry_rebuilds_instead_of_saving_empty_data -- --exact --nocapture",
+      "result": "PASS for shared Build/Rooms failure boundary and stale write suppression; remaining individually swallowed cases still need inventory."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#12",
+      "heading": "Stale doc and dead parameter in test support. LOW. Confidence high.",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#13",
+      "heading": "An effect result for a covered room is dropped and its `pending` entry is kept. LOW. Confidence medium.",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#14",
+      "heading": "\"Select all\" can exceed `MAX_TARGETS` and then every rebuild of the room fails. LOW. Confidence low-medium.",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-04-screens-room-runtime#15",
+      "heading": "The 500-row cap keeps advertising \"load more\". LOW. Confidence medium.",
+      "status": "verified_fixed",
+      "evidence": "Photos uses typed continuation pages per read instead of Build::reload\u2019s single 500-row cap; a real Room test seeds 501 photos, follows the rendered next selector across pages, and reaches photo 501 without a repeating More row.",
+      "command": "cargo test -p centraid-screens --test room_photos_no_cap library_continuations_reach_photo_501_without_a_total_row_cap -- --exact",
+      "result": "PASS 1/1. Fresh command output observed after the latest Core compile fix; no separate durable log was written."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#1",
+      "heading": "medium `crates/screens/tests/icon_keys.rs:123`",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#2",
+      "heading": "medium `crates/screens/tests/one_byte_formatter.rs:46`",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#3",
+      "heading": "low `crates/screens/tests/room_health_locker_chat.rs:420-421` (the `locker_secure_wall_masked_facts...` test)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#4",
+      "heading": "low `crates/screens/tests/room_health_locker_chat.rs:777`",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#5",
+      "heading": "low `crates/screens/tests/room_health_locker_chat.rs:15`",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#6",
+      "heading": "low `crates/screens/tests/room_locker_security.rs:~327`",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#7",
+      "heading": "low `crates/screens/tests/room_front_shelf_follow.rs:26-40`",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#8",
+      "heading": "low `crates/screens/tests/room_notes_docs_photos.rs` is outside this bucket. In this bucket, `crates/screens/tests/room_health_locker_chat.rs:~340` (`workout version/1` restore)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#1",
+      "heading": "Event-detail golden encodes a raw person UUID as the guest's name. MEDIUM",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#2",
+      "heading": "`no_saved_paths` in the export test looks in the wrong directory, so it can never fail. MEDIUM",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#3",
+      "heading": "The \"first vault gets starter notes, later ones do not\" tests were deleted, but the behaviour still exists and nothing covers it. MEDIUM",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#4",
+      "heading": "Tests promise more than they check (name or comment vs assertions). LOW",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#5",
+      "heading": "The review-artifact \"test\" passes vacuously by default. LOW",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#6",
+      "heading": "`screens/Cargo.toml` keeps a dependency and comments whose reason was deleted. LOW",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#7",
+      "heading": "`unlocks()` in the shelf tests now swallows an error as \"not keyed\". LOW",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#8",
+      "heading": "Goldens bless unpolished strings a member would read. LOW",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#9",
+      "heading": "The follow tests poll with a 20 ms timeout, and negative assertions depend on it. LOW",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#10",
+      "heading": "Coverage gaps against the PR claims (no failing test would exist for these). MEDIUM overall",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#1",
+      "heading": "medium `crates/screens/src/room/snapshot.rs:717-731, 746-775, 628-640`",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#2",
+      "heading": "medium `crates/screens/src/room/snapshot.rs:1069`",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#3",
+      "heading": "medium `crates/screens/tests/room_money.rs:726-747` (`ambiguous_slash_dates_are_not_importable_until_member_chooses_order`)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#4",
+      "heading": "medium `crates/screens/tests/room_locker_security.rs:274-` (`owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_background`)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#5",
+      "heading": "low `crates/screens/tests/room_day_one.rs:414` (`home_widgets_run_the_import_directly_and_health_shows_its_card_only_before_it_holds_anything`)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#6",
+      "heading": "low `crates/screens/tests/room_money.rs:751-` (`accounts_currency_confirm_budgets_rules_categories_and_trash_work`)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#7",
+      "heading": "low `crates/screens/tests/rooms.rs:511` (`a_covered_room_is_not_reloaded_but_is_built_again_when_uncovered`)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#8",
+      "heading": "low `crates/screens/tests/room_search_fts.rs:387-397` (`a_commit_refreshes_an_open_fts_query_so_purged_rows_disappear`)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#9",
+      "heading": "low `crates/screens/tests/room_link_picker.rs:611-613`",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#10",
+      "heading": "low `crates/screens/tests/room_link_picker.rs:248` (`staged_file_picker_adds_a_real_homed_attachment_with_undo`)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#11",
+      "heading": "low `crates/screens/tests/room_locker_security.rs:333-` (`seed_item`, plaintext refusal, lines 257-270)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#12",
+      "heading": "low `crates/screens/tests/room_day_one.rs:322` (`first_launch_asks_the_phone_for_nothing`)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F1",
+      "heading": "HIGH. Empty-trash is refused in eight rooms: payload sends `kinds`, schema takes `kind` and `with_kind`",
+      "status": "verified_fixed",
+      "evidence": "PASS for app-specific trash scopes using canonical validated `kinds`; Vault and Locker focused tests are separate.",
+      "command": "cargo test -p centraid-screens --test room_empty_trash -- --nocapture",
+      "result": "PASS for app-specific trash scopes using canonical validated `kinds`; Vault and Locker focused tests are separate."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F2",
+      "heading": "HIGH. Undo is offered but the inverse command is refused for most \"add\" and several \"pair\" actions",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F3",
+      "heading": "MEDIUM-HIGH. Editing any event rewrites its recurrence rule to a bare FREQ and forces zone UTC; \"no repeat\" cannot clear",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F4",
+      "heading": "MEDIUM. Money bulk \"reviewed\" tag sends `tag`, schema requires `label`",
+      "status": "pending_verification",
+      "evidence": "Confirmed source gap: the Money bulk \u201cMark reviewed\u201d handler calls `tag.add` with `{ids, tag:\"reviewed\"}` at `crates/screens/src/room/money.rs` around line 1001. The registered action schema requires `label`, so the action is refused.",
+      "command": null,
+      "result": "Behavior is still missing; use the registered `label` payload and add a Room-level action test proving the reviewed tag is applied."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F5",
+      "heading": "MEDIUM. Workout \"take the phone's distance\" sends `{id, fields:[..]}`; schema takes `{entity, field, origin?}`",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F6",
+      "heading": "MEDIUM. Edit forms omit a blank field instead of sending `null` (new places; tasks, people and readings are already reported)",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F7",
+      "heading": "MEDIUM. Money transaction edit cannot remove splits",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F8",
+      "heading": "MEDIUM. CSV import: non-atomic loop, silent USD fallback, per-row Undo only keeps the last",
+      "status": "verified_fixed",
+      "evidence": "Screens previews and imports use the shared parser; one txn.import action commits the batch and retains created/updated rows plus selected layout/checkpoint metadata for a single guarded Undo. Reimport reports unchanged counts and preserves the previous Undo.",
+      "command": "cargo test -p centraid-screens --test room_money; cargo test -p centraid-vault --test txn_import",
+      "result": "Screens PASS 23/23; Vault txn_import PASS 4/4. Logs: validation/screens-money-photos-current.txt and validation/vault-full-current-pass.txt."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F9",
+      "heading": "MEDIUM. Revision guards are not used where they matter; the editor's `base_revision_id` is echoed and ignored",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F10",
+      "heading": "MEDIUM. People form: partial saves, duplicate person on retry, deletes that run before Save and swallow errors",
+      "status": "verified_fixed",
+      "evidence": "Atomic `person.save` keeps child removals local until Save; a single guarded Undo restores the removed contact and date. Concurrent edits after form open now fail the `expected_rev` guard while preserving the draft.",
+      "command": "cargo test -p centraid-screens --test room_people person_child_removals_wait_for_atomic_save_and_one_undo_restores_them -- --exact && cargo test -p centraid-screens --test room_people person_full_form_save_refuses_when_parent_revision_changed_after_open -- --exact",
+      "result": "PASS both focused tests (2026-11-28)."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F11",
+      "heading": "LOW. Vault test sends the wrong keys and passes for the wrong reason",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "Appendix-20-payload-crosscheck#F12",
+      "heading": "LOW. Note import reports \"Done\" regardless of what was imported; guest field asks for a \"person id\"",
+      "status": "pending_verification",
+      "evidence": "Not yet individually inspected and/or no current focused regression receipt.",
+      "command": null,
+      "result": "Not yet individually inspected and/or no current focused regression receipt."
+    },
+    {
+      "id": "C1",
+      "heading": "The first page of every A-to-Z text-sorted list drops rows. HIGH, VERIFIED",
+      "status": "verified_fixed",
+      "evidence": "Ascending text keysets now use an affinity-correct first-page sentinel. The domain regression covers low lexical text titles, and the populated page walk covers every registered PagedList. Screen integrations exercise second pages for Money, People, Reminders, Photos, Notes, Locker and Chat.",
+      "command": "cargo test -p centraid-domain --test read_registry first_page_sentinels_match_integer_and_text_sqlite_affinity -- --exact; cargo test -p centraid-domain --test read_registry first_ascending_text_page_includes_low_lexical_titles -- --exact; cargo test -p centraid-domain --test read_registry_populated_pages; cargo test -p centraid-screens --all-targets",
+      "result": "Domain sentinel/read tests pass in validation/domain-read-registry-current.txt and validation/domain-all-paged-reads-current.txt; full Screens suite passes in validation/screens-full-current-pass.txt."
+    },
+    {
+      "id": "C2",
+      "heading": "Recurring Calendar events never repeat. HIGH, VERIFIED",
+      "status": "verified_fixed",
+      "evidence": "Calendar recurrence expansion uses the shared bounded engine and current-source integration tests find weekly occurrences plus skip/move overrides in the visible month.",
+      "command": "cargo test -p centraid-screens --test room_calendar_regressions; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "Current full Screens checkpoint PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; calendar_regressions is 15/15. Includes `weekly_series_expands_each_occurrence_in_the_visible_month` and `floating_series_skip_and_move_overrides_match_their_canonical_wall_keys`."
+    },
+    {
+      "id": "C3",
+      "heading": "Calendar month and year navigation step a fixed number of days. MEDIUM, VERIFIED",
+      "status": "verified_fixed",
+      "evidence": "Month navigation clamps calendar dates across short months and the Year projection has full real day labels.",
+      "command": "cargo test -p centraid-screens --test room_calendar_regressions; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "Current full Screens checkpoint PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; calendar_regressions is 15/15. Includes `month_navigation_keeps_the_selected_day_after_a_short_month`, Monday-first week navigation, and the Year count projection test."
+    },
+    {
+      "id": "C4",
+      "heading": "The photo viewer and thumbnails still pass the blob hash, not the owner id. MEDIUM, VERIFIED",
+      "status": "verified_fixed",
+      "evidence": "The Rust photo grid, viewer, and slideshow use owner IDs; the real Core test resolves emitted refs through ContentUrls to staged content locations. Native ContentUrls image decoding remains tracked in native validation, not this Screens disposition.",
+      "command": "cargo test -p centraid-screens --test room_notes_docs_photos photo_grid_and_viewer_refs_resolve_through_content_urls -- --exact",
+      "result": "PASS in validation/screens-notes-docs-photo-bytes-current.txt (5/5 target)."
+    },
+    {
+      "id": "C5",
+      "heading": "The photo viewer's neighbour lookup only reads the first page. MEDIUM, REPORTED",
+      "status": "verified_fixed",
+      "evidence": "PhotoViewer walks every bounded LIBRARY_GRID page to locate the owner, its previous/next IDs, index, and count. Read errors and a missing owner fail the room instead of fabricating an empty library or position zero. A real-Core regression checks owner index 55 of 61 and exact adjacent IDs; an injected Door reader failure checks propagation.",
+      "command": "cargo test -p centraid-screens --test room_photo_neighbors --test room_photos_no_cap --no-fail-fast; cargo test -p centraid-screens --lib viewer_neighbor_read_failure_is_not_treated_as_an_empty_library",
+      "result": "PASS viewer/neighbors and page navigation plus 501-row continuation, 2/2 in validation/screens-photo-viewer-interactions-current.txt; injected read-error unit PASS 1/1 in validation/screens-photo-neighbor-error-current.txt."
+    },
+    {
+      "id": "C7",
+      "heading": "Money totals add amounts across currencies. HIGH, REPORTED twice independently",
+      "status": "verified_fixed",
+      "evidence": "Currency aggregates are paged and grouped by currency, posted-only, and include uncategorized posted spend. Screens render one section per currency; the Home tile displays only the vault-default currency with its code.",
+      "command": "cargo test -p centraid-screens --test room_money",
+      "result": "PASS 23/23 in validation/screens-money-photos-current.txt, including EUR/USD separation, uncategorized spend, and default-currency Home scope."
+    },
+    {
+      "id": "C8",
+      "heading": "Calendar multi-day and overnight timed events render wrong. MEDIUM, REPORTED",
+      "status": "verified_fixed",
+      "evidence": "Overnight, multiday and midnight event intervals are clipped per visible civil day.",
+      "command": "cargo test -p centraid-screens --test room_calendar_regressions; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "Current full Screens checkpoint PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; calendar_regressions is 15/15. Includes `overnight_multiday_and_midnight_events_are_clipped_per_civil_day`."
+    },
+    {
+      "id": "C9",
+      "heading": "Calendar range reads take only the first page. MEDIUM, REPORTED",
+      "status": "verified_fixed",
+      "evidence": "Calendar range reads continue beyond the first bounded page.",
+      "command": "cargo test -p centraid-screens --test room_calendar_regressions; cargo test -p centraid-screens --test room_calendar_reminders_home",
+      "result": "Current full Screens checkpoint PASS in reports/pr1215-review-2026-11-28/validation/screens-full-current-pass.txt; calendar_regressions is 15/15. Includes `month_range_reads_continue_past_the_first_page`."
+    },
+    {
+      "id": "C13",
+      "heading": "Undo is lost after a failure. MEDIUM, REPORTED",
+      "status": "verified_fixed",
+      "evidence": "Rooms now bind Undo eligibility to the status generation that owns it, retain retry eligibility after a refused Undo, and preserve older valid Undo across no-op interactions without allowing a stale status to invoke a newer write.",
+      "command": "cargo test -p centraid-screens --test rooms; cargo test -p centraid-screens --lib room::host::inverse_tests",
+      "result": "Rooms PASS 22/22 and host inverse tests PASS 8/8 in validation/screens-full-current-pass.txt and validation/screens-host-inverse-tests-current.txt."
+    },
+    {
+      "id": "C19",
+      "heading": "Smaller correctness items. REPORTED",
+      "status": "partial_verified",
+      "evidence": "Several related Screen correctness items have focused evidence in the canonical appendix entries; this broad cross-lane collection remains open until each index row is reconciled.",
+      "command": "See the per-finding Appendix entries in this ledger.",
+      "result": "Partial only; no blanket C19 closure claimed."
+    },
+    {
+      "id": "D5",
+      "heading": "Trashed Locker items:",
+      "status": "transferred_pending_verification",
+      "evidence": "Vault/Domain owns the trashed Locker item behavior and associated regression. Screens exposes the current Locker route; no Screens-side D5 fix is claimed.",
+      "command": "Vault owner to record the current focused command.",
+      "result": "Transferred to Vault/Domain; awaiting that lane\u2019s receipt."
+    },
+    {
+      "id": "Appendix-06-vault-commands-b#13",
+      "heading": "A person import silently truncates a file at 20,000 cards, and `note.import` reports success when nothing was imported. LOW",
+      "status": "partial_verified",
+      "evidence": "People preview now reads the Vault `truncated` count and adds localized singular/plural omission copy only when nonzero. A real staged 20,001-card VCard preview shows the omitted count before confirmation and offers no Undo/write. Vault owns the separate `note.import` truthful-result subfinding.",
+      "command": "cargo test -p centraid-screens --test room_people_import vcard_preview_reports_cards_beyond_the_import_limit -- --exact",
+      "result": "PASS in 2/2 `reports/pr1215-review-2026-11-28/validation/screens-luna-import-free-space-current.txt`; note.import result disclosure remains with Vault/Notes owner."
+    }
+  ]
+}

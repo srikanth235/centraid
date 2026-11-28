@@ -181,36 +181,42 @@ pub fn parse(text: &str, exponent: u32) -> Option<i64> {
     if cleaned.is_empty() {
         return None;
     }
-    let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let grouped_integer = |s: &str| {
+        if digits(s) {
+            return true;
+        }
+        let groups: Vec<&str> = s.split(['.', ',']).collect();
+        groups.len() > 1
+            && (1..=3).contains(&groups[0].len())
+            && digits(groups[0])
+            && groups[1..]
+                .iter()
+                .all(|group| group.len() == 3 && digits(group))
+    };
     let point = cleaned.rfind(['.', ',']);
     let (whole, fraction) = match point {
         Some(at) if exponent > 0 && cleaned.len() - at - 1 <= exponent as usize => {
-            let whole: String = cleaned[..at]
-                .chars()
-                .filter(|c| !matches!(c, '.' | ','))
-                .collect();
+            let whole = cleaned[..at].to_owned();
             (whole, cleaned[at + 1..].to_owned())
         }
-        Some(_) if exponent == 0 => (
-            cleaned
-                .chars()
-                .filter(|c| !matches!(c, '.' | ','))
-                .collect(),
-            String::new(),
-        ),
+        Some(_) if exponent == 0 => (cleaned.clone(), String::new()),
         Some(_) => return None,
         None => (cleaned, String::new()),
     };
-    if (whole.is_empty() && fraction.is_empty()) || !digits(&whole) || !digits(&fraction) {
+    if (whole.is_empty() && fraction.is_empty())
+        || (!whole.is_empty() && !grouped_integer(&whole))
+        || (!fraction.is_empty() && !digits(&fraction))
+    {
         return None;
     }
     let padded = format!("{fraction:0<width$}", width = exponent as usize);
-    let whole = if whole.is_empty() {
-        "0"
+    let whole_digits = if whole.is_empty() {
+        "0".to_owned()
     } else {
-        whole.as_str()
+        whole.chars().filter(|c| !matches!(c, '.' | ',')).collect()
     };
-    format!("{whole}{padded}").parse().ok()
+    format!("{whole_digits}{padded}").parse().ok()
 }
 
 /// A minor amount as a member types it: `231.40`, `4250` for a currency with no
@@ -279,6 +285,11 @@ mod tests {
         assert_eq!(parse("1,234.5", 2), Some(123_450));
         assert_eq!(parse("1.234,50", 2), Some(123_450));
         assert_eq!(parse("12.345", 2), None);
+        assert_eq!(parse("12.34.56", 2), None);
+        assert_eq!(parse("1,2,3", 2), None);
+        assert_eq!(parse("1.2.3", 2), None);
+        assert_eq!(parse("1,234.56", 2), Some(123_456));
+        assert_eq!(parse("1.234,56", 2), Some(123_456));
         assert_eq!(parse("500", 0), Some(500));
         assert_eq!(parse("1,500", 0), Some(1500));
         assert_eq!(parse("-5", 2), None);

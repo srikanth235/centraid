@@ -216,6 +216,80 @@ fn home_search_uses_fts_across_pages_non_ascii_and_note_bodies() {
 }
 
 #[test]
+fn reopening_search_uses_a_new_input_selector_and_rejects_old_edits() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let handle = phone(dir.path());
+    let opened = search_start(&handle, "first query");
+    let old_selector = opened
+        .room
+        .as_ref()
+        .and_then(|room| room.search.as_ref())
+        .expect("search is open")
+        .selector_id
+        .clone();
+    let closed = send(&handle, opened.instance, tap("search/close"));
+    let band_search = closed
+        .room
+        .as_ref()
+        .and_then(|room| room.band.as_ref())
+        .expect("Home band is shown")
+        .search_selector_id
+        .clone();
+    let reopened = send(&handle, closed.instance, tap(&band_search));
+    let new_selector = reopened
+        .room
+        .as_ref()
+        .and_then(|room| room.search.as_ref())
+        .expect("search reopened")
+        .selector_id
+        .clone();
+    assert_ne!(old_selector, new_selector);
+
+    let stale = call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: reopened.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: old_selector,
+                    seq: 1,
+                    value: Some(wire::room_change::Value::Text("stale term".to_owned())),
+                })),
+            }),
+        }),
+    );
+    assert!(
+        stale.is_empty(),
+        "the old input address is no longer active"
+    );
+    let current = send(
+        &handle,
+        reopened.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: new_selector,
+            seq: 1,
+            value: Some(wire::room_change::Value::Text("current term".to_owned())),
+        }),
+    );
+    assert_eq!(
+        current.room.as_ref().unwrap().search.as_ref().unwrap().term,
+        "current term"
+    );
+    assert_eq!(
+        current
+            .room
+            .as_ref()
+            .unwrap()
+            .search
+            .as_ref()
+            .unwrap()
+            .accepted_seq,
+        1
+    );
+    assert!(current.revision > reopened.revision);
+}
+
+#[test]
 fn home_search_finds_unindexed_containers_past_a_page_with_unicode_folding() {
     let dir = tempfile::tempdir().expect("a scratch directory");
     let handle = phone(dir.path());
@@ -385,10 +459,12 @@ fn a_commit_refreshes_an_open_fts_query_so_purged_rows_disappear() {
         .command("entity.purge", &json!({ "id": id }), "purge-search-row")
         .expect("the note is purged");
     let mut refreshed = None;
-    while let Some(event) = handle
-        .next_event(std::time::Duration::from_millis(20))
-        .unwrap()
-    {
+    loop {
+        let event = match handle.next_event(std::time::Duration::ZERO) {
+            Ok(Some(event)) => event,
+            Ok(None) => break,
+            Err(error) => panic!("the core event queue stays open: {error}"),
+        };
         if let Some(wire::event::Kind::Room(shown)) = event.kind
             && shown.instance == first.instance
         {

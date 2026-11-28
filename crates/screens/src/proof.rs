@@ -1,4 +1,4 @@
-//! The proof screen, `proof.counter`: how many events are upcoming.
+//! The proof screen, `proof.counter`: a fixed counter used to exercise the screen runtime.
 //!
 //! It exists to prove the runtime end to end with one `load`: a re-render when
 //! the table changes, an effect (the clipboard) and a timer (the clipboard

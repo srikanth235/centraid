@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.room.CalendarYearMonthTargetTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:20:08.011Z" hostname="4418e1e57012" time="1.404">
+  <properties/>
+  <testcase name="monthCardIsOneAccessibleTargetThatOpensItsFirstRealDay" classname="dev.centraid.android.room.CalendarYearMonthTargetTest" time="0.748"/>
+  <testcase name="largestTextShowsFullMonthHeadingsInSingleColumnCards" classname="dev.centraid.android.room.CalendarYearMonthTargetTest" time="0.578"/>
+  <testcase name="largestTextStacksCalendarViewChoicesWithoutTruncatingMonth" classname="dev.centraid.android.room.CalendarYearMonthTargetTest" time="0.075"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

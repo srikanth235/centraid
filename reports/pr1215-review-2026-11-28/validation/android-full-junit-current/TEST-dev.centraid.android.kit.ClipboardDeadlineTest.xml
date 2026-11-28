@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.kit.ClipboardDeadlineTest" tests="12" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:05:08.921Z" hostname="4418e1e57012" time="0.378">
+  <properties/>
+  <testcase name="aMatchingClearSpendsOnlyItsOwnDeadline" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.094"/>
+  <testcase name="aLockWithAnUnobservableClipDefersAsDueNowUntilFocusRestoresOwnershipMetadata" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.044"/>
+  <testcase name="aTextOnlyTimerCannotClearTheSameTextWhenItsVaultIsUnknown" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.036"/>
+  <testcase name="anUnobservableClipboardPreservesExpiredCleanupUntilAFocusedSweepCanSeeIt" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.025"/>
+  <testcase name="aStaleNullReadCannotShortenANewerSameTextLeaseDeadline" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.022"/>
+  <testcase name="aLockAfterProcessRecreationUsesOnlyThePersistedOwnedClipLease" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.019"/>
+  <testcase name="aLockClearsTheLatestSensitiveCopyButLeavesAnUnrelatedReplacementAlone" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.027"/>
+  <testcase name="persistenceUsesTheOsWriteTimeAsTheOriginalDeadlineAnchor" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.02"/>
+  <testcase name="anUnobservableStaleClearDoesNotAdvanceANewerClipDeadline" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.019"/>
+  <testcase name="aVisibleLeaseWithUnreadableTextRemainsPendingUntilFocusCanVerifyIt" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.018"/>
+  <testcase name="aClearForAnOlderClipPreservesTheNewClipAndItsPersistedDeadline" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.031"/>
+  <testcase name="aLockFromAnotherVaultDoesNotInspectOrClearTheCurrentVaultCopy" classname="dev.centraid.android.kit.ClipboardDeadlineTest" time="0.018"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

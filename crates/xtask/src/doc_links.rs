@@ -498,9 +498,31 @@ fn repository_path(
         return None;
     }
     let root = value.split('/').next()?;
-    let known_root = files
-        .iter()
-        .any(|file| file.starts_with(&format!("{root}/")))
+    // Keep repository-root recognition independent of today's directory
+    // contents. Otherwise deleting a top-level tree (for example
+    // `packages/test-kit`) makes the stale citation look like an ordinary
+    // crate-relative example and silently removes it from the gate.
+    const ROOTS: &[&str] = &[
+        ".claude",
+        ".githooks",
+        ".github",
+        ".vscode",
+        "contracts",
+        "copy",
+        "crates",
+        "design",
+        "deploy",
+        "docs",
+        "mobile",
+        "packages",
+        "reports",
+        "scripts",
+        "tests",
+    ];
+    let known_root = ROOTS.contains(&root)
+        || files
+            .iter()
+            .any(|file| file.starts_with(&format!("{root}/")))
         || directories
             .iter()
             .any(|directory| *directory == root || directory.starts_with(&format!("{root}/")));
@@ -1195,6 +1217,19 @@ mod tests {
             )]
         );
         assert!(report.findings[0].why.contains("crates/missing/src/lib.rs"));
+    }
+
+    #[test]
+    fn a_missing_path_under_a_deleted_top_level_tree_is_still_a_finding() {
+        let report = run(&[(
+            "README.md",
+            "The old helper was `packages/test-kit/src/year3-vault.ts`.\n",
+        )]);
+        assert_eq!(report.findings.len(), 1, "{:?}", report.findings);
+        assert_eq!(
+            report.findings[0].dest,
+            "packages/test-kit/src/year3-vault.ts"
+        );
     }
 
     #[test]

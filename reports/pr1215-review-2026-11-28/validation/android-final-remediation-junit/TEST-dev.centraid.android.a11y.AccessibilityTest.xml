@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.a11y.AccessibilityTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:45:36.673Z" hostname="4418e1e57012" time="2.847">
+  <properties/>
+  <testcase name="lightScaleOne" classname="dev.centraid.android.a11y.AccessibilityTest" time="1.288"/>
+  <testcase name="lightScaleTwo" classname="dev.centraid.android.a11y.AccessibilityTest" time="0.528"/>
+  <testcase name="darkScaleOne" classname="dev.centraid.android.a11y.AccessibilityTest" time="0.454"/>
+  <testcase name="darkScaleTwo" classname="dev.centraid.android.a11y.AccessibilityTest" time="0.569"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

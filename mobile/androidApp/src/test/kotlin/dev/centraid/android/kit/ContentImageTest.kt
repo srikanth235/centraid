@@ -1,0 +1,45 @@
+package dev.centraid.android.kit
+
+import android.graphics.BitmapFactory
+import android.os.Looper
+import androidx.compose.ui.graphics.asImageBitmap
+import java.io.File
+import java.util.Base64
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ContentImageTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun contentImageDecoderRunsOffTheMainLooperAndReadsAValidImage() = runBlocking {
+        val png = File(temporary.root, "tiny.png").apply {
+            writeBytes(Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg=="))
+        }
+        var decodedOnMain = true
+        val image = loadContentImage(png.absolutePath) { path ->
+            decodedOnMain = Looper.myLooper() == Looper.getMainLooper()
+            BitmapFactory.decodeFile(path)?.asImageBitmap()
+        }
+
+        assertNotNull("the source fixture is a valid decodable PNG", image)
+        assertFalse("disk IO and bitmap decoding must not block Compose's main thread", decodedOnMain)
+    }
+
+    @Test
+    fun largeImagesAreSampledWithinTheBoundedDimension() {
+        assertEquals(2, contentImageSampleSize(4000, 3000))
+        assertEquals(8, contentImageSampleSize(9000, 6000))
+        assertEquals(1, contentImageSampleSize(1500, 1200))
+    }
+}

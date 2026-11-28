@@ -166,6 +166,9 @@ impl<'a> Ctx<'a> {
     /// This context over the runtime's one alert board (`kit::permission::AlertBoard`).
     #[must_use]
     pub(crate) fn with_alerts(mut self, alerts: crate::kit::permission::AlertBoard) -> Self {
+        if let Some(facts) = self.core.notify_facts() {
+            alerts.set(crate::kit::permission::AlertFacts::of(&facts));
+        }
         self.alerts = alerts;
         self
     }
@@ -196,6 +199,10 @@ impl<'a> Ctx<'a> {
     #[must_use]
     pub fn alerts(&self) -> &crate::kit::permission::AlertBoard {
         &self.alerts
+    }
+
+    pub(crate) fn core(&self) -> &dyn ScreenCtx {
+        self.core
     }
 
     /// Whether this core holds the vault's keys.

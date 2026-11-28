@@ -17,6 +17,7 @@ struct ChatAsset: Codable, Hashable, Sendable {
     let sha256: String
     let bytes: UInt64
     let directory: String
+    let transferID: String?
     /// The member allowed mobile data for this transfer (absent in a task an earlier build made).
     let allowCellular: Bool?
 
@@ -28,9 +29,19 @@ struct ChatAsset: Codable, Hashable, Sendable {
         sha256 = download.sha256
         bytes = download.bytes
         directory = download.modelsDir
+        transferID = nil
     }
 
-    init(vision: Bool, url: String, fileName: String, sha256: String, bytes: UInt64, directory: String, allowCellular: Bool? = nil) {
+    init(
+        vision: Bool,
+        url: String,
+        fileName: String,
+        sha256: String,
+        bytes: UInt64,
+        directory: String,
+        allowCellular: Bool? = nil,
+        transferID: String? = nil
+    ) {
         self.vision = vision
         self.url = url
         self.fileName = fileName
@@ -38,10 +49,11 @@ struct ChatAsset: Codable, Hashable, Sendable {
         self.bytes = bytes
         self.directory = directory
         self.allowCellular = allowCellular
+        self.transferID = transferID
     }
 
     var isVision: Bool { vision }
-    var staging: String { ".download-\(sha256).part" }
+    var staging: String { ".download-\(sha256)-\(transferID ?? "unbound").part" }
 
     var directoryURL: URL { URL(fileURLWithPath: directory, isDirectory: true) }
     var key: String { "\(directory)|\(fileName)|\(sha256)" }
@@ -59,6 +71,19 @@ struct ChatAsset: Codable, Hashable, Sendable {
 
     var encoded: String? {
         (try? JSONEncoder().encode(self)).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    func forTransfer(_ id: String) -> ChatAsset {
+        ChatAsset(
+            vision: vision,
+            url: url,
+            fileName: fileName,
+            sha256: sha256,
+            bytes: bytes,
+            directory: directory,
+            allowCellular: allowCellular,
+            transferID: id
+        )
     }
 
     static func decode(_ text: String?) -> ChatAsset? {
@@ -106,6 +131,12 @@ enum ChatModelStore {
 /// dropped, so a truncated file or an error page can never reach the core
 /// as a model.
 final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    enum WaitResult: Equatable, Sendable {
+        case kept
+        case failed
+        case cancelled
+    }
+
     static let shared = ChatModelDownloader()
 
     /// The asset a task is fetching.
@@ -126,9 +157,11 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     @MainActor private var watching = false
     @MainActor private struct Waiter {
         let id: UUID
-        let continuation: CheckedContinuation<Bool, Never>
+        let continuation: CheckedContinuation<WaitResult, Never>
+        let cancelTransfer: @MainActor () -> Void
     }
     @MainActor private var completionWaiters: [String: [Waiter]] = [:]
+    @MainActor private var activeTransferIDs: [String: String] = [:]
     private let redirectLock = NSLock()
     private var redirectCounts: [Int: Int] = [:]
 
@@ -150,7 +183,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
 
     /// Start the transfer of `asset`, or pick up the one already running.
     @MainActor func start(_ asset: ChatAsset) {
-        guard asset.isValid, asset.encoded != nil else { finish(asset, kept: false); return }
+        guard asset.isValid, asset.encoded != nil else { finishWithoutTransfer(asset, kept: false); return }
         ChatModelStore.prepareDirectory()
         if asset.allowCellular == true { cellularAllowed.insert(asset.vision) } else { cellularAllowed.remove(asset.vision) }
         if !watching {
@@ -161,51 +194,136 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         }
         let session = session
         session.getAllTasks { [weak self] tasks in
-            guard let self else { return }
-            if let running = tasks.first(where: {
-                self.asset(of: $0)?.key == asset.key && ($0.state == .running || $0.state == .suspended)
-            }) {
-                running.resume()
-                DispatchQueue.main.async { self.enforce() }
-                return
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let running = tasks.first(where: {
+                    self.asset(of: $0)?.key == asset.key && ($0.state == .running || $0.state == .suspended)
+                }) {
+                    var runningAsset = self.asset(of: running) ?? asset
+                    if runningAsset.transferID == nil {
+                        runningAsset = self.trackTransfer(runningAsset, task: running)
+                    } else {
+                        self.activeTransferIDs[asset.key] = runningAsset.transferID
+                    }
+                    self.activeTransferIDs[asset.key] = runningAsset.transferID
+                    running.resume()
+                    self.enforce()
+                    return
+                }
+                guard let url = URL(string: asset.url), asset.isValid else {
+                    self.finishWithoutTransfer(asset, kept: false)
+                    return
+                }
+                let transferAsset = asset.forTransfer(UUID().uuidString)
+                let task = session.downloadTask(with: url)
+                _ = self.trackTransfer(transferAsset, task: task)
+                task.resume()
+                self.enforce()
             }
-            guard let url = URL(string: asset.url), asset.isValid else {
-                Task { @MainActor [weak self] in self?.finish(asset, kept: false) }
-                return
-            }
-            let task = session.downloadTask(with: url)
-            task.taskDescription = asset.encoded
-            task.resume()
-            DispatchQueue.main.async { self.enforce() }
         }
     }
 
-    @MainActor func startAndWait(_ asset: ChatAsset) async -> Bool {
-        guard asset.isValid, asset.encoded != nil, !Task.isCancelled else { return false }
+    @MainActor func startAndWait(_ asset: ChatAsset) async -> WaitResult {
+        guard asset.isValid, asset.encoded != nil else { return .failed }
+        guard !Task.isCancelled else { return .cancelled }
         let final = asset.directoryURL.appendingPathComponent(asset.fileName)
-        if Self.verified(final, asset: asset) { return true }
+        if Self.verified(final, asset: asset) { return .kept }
+        return await waitForTransfer(
+            asset,
+            startTransfer: { self.start(asset) },
+            cancelTransfer: { self.cancelTransfer(key: asset.key) }
+        )
+    }
+
+    @MainActor
+    func waitForTransfer(
+        _ asset: ChatAsset,
+        startTransfer: @escaping @MainActor () -> Void,
+        cancelTransfer: @escaping @MainActor () -> Void
+    ) async -> WaitResult {
         let id = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                if Task.isCancelled { continuation.resume(returning: false); return }
-                completionWaiters[asset.key, default: []].append(Waiter(id: id, continuation: continuation))
-                start(asset)
+                if Task.isCancelled { continuation.resume(returning: .cancelled); return }
+                completionWaiters[asset.key, default: []].append(Waiter(
+                    id: id,
+                    continuation: continuation,
+                    cancelTransfer: cancelTransfer
+                ))
+                startTransfer()
             }
         } onCancel: {
             Task { @MainActor [weak self] in self?.cancelWaiter(id, key: asset.key) }
         }
     }
 
-    @MainActor private func finish(_ asset: ChatAsset, kept: Bool) {
+    @MainActor func finish(_ asset: ChatAsset, kept: Bool) {
+        guard let transferID = asset.transferID,
+              activeTransferIDs[asset.key] == transferID else { return }
+        activeTransferIDs[asset.key] = nil
         let waiters = completionWaiters.removeValue(forKey: asset.key) ?? []
-        waiters.forEach { $0.continuation.resume(returning: kept) }
+        let result: WaitResult = kept ? .kept : .failed
+        waiters.forEach { $0.continuation.resume(returning: result) }
+    }
+
+    @MainActor private func finishWithoutTransfer(_ asset: ChatAsset, kept: Bool) {
+        guard activeTransferIDs[asset.key] == nil else { return }
+        let waiters = completionWaiters.removeValue(forKey: asset.key) ?? []
+        waiters.forEach { $0.continuation.resume(returning: kept ? .kept : .failed) }
     }
 
     @MainActor private func cancelWaiter(_ id: UUID, key: String) {
         guard var waiters = completionWaiters[key], let index = waiters.firstIndex(where: { $0.id == id }) else { return }
         let waiter = waiters.remove(at: index)
         completionWaiters[key] = waiters.isEmpty ? nil : waiters
-        waiter.continuation.resume(returning: false)
+        waiter.continuation.resume(returning: .cancelled)
+        guard waiters.isEmpty else { return }
+        waiter.cancelTransfer()
+    }
+
+    @MainActor private func cancelTransfer(key: String) {
+        guard let expectedTransferID = activeTransferIDs[key] else { return }
+        session.getAllTasks { [weak self] tasks in
+            Task { @MainActor [weak self] in
+                guard let self, self.cancelTransferIfUnclaimed(
+                    key: key,
+                    expectedTransferID: expectedTransferID,
+                    tasks: tasks
+                ) else { return }
+            }
+        }
+    }
+
+    @MainActor
+    func trackTransfer(_ asset: ChatAsset, task: URLSessionTask) -> ChatAsset {
+        let tracked = asset.transferID == nil ? asset.forTransfer(UUID().uuidString) : asset
+        task.taskDescription = tracked.encoded
+        activeTransferIDs[tracked.key] = tracked.transferID
+        return tracked
+    }
+
+    @MainActor
+    func forgetTransfer(_ asset: ChatAsset) {
+        guard activeTransferIDs[asset.key] == asset.transferID else { return }
+        activeTransferIDs[asset.key] = nil
+    }
+
+    @MainActor
+    func cancelTransferIfUnclaimed(
+        key: String,
+        expectedTransferID: String,
+        tasks: [URLSessionTask],
+        cancel: (URLSessionTask) -> Void = { $0.cancel() }
+    ) -> Bool {
+        guard completionWaiters[key]?.isEmpty != false,
+              activeTransferIDs[key] == expectedTransferID,
+              let transfer = tasks.first(where: {
+                  guard let asset = asset(of: $0) else { return false }
+                  return asset.key == key && asset.transferID == expectedTransferID
+              }),
+              transfer.state == .running || transfer.state == .suspended else { return false }
+        cancel(transfer)
+        return true
     }
 
     private func takeRedirect(_ taskID: Int) -> Int {

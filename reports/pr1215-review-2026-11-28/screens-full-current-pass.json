@@ -1,0 +1,12 @@
+{
+  "command": "cargo test -p centraid-screens --no-fail-fast",
+  "result": "PASS",
+  "exit_code": 0,
+  "source": "Coordinated held remediation source checkpoint based on bf85015926bce8ef9c21c94bf004abdcf3c856aa; later source changes need their own checks. Not whole-PR or platform proof.",
+  "test_summaries": 60,
+  "passed": 761,
+  "failed": 0,
+  "ignored": 3,
+  "original_sha256": "fb56fbff89e88998c324fa7994a08af49470084e3f584d3954f785a30306b30b",
+  "readable_copy_sha256": "b195dc7c44765dc5f35e03a09cbd9c2a12e541a1a309f7c59b75bf6e02dea09e"
+}

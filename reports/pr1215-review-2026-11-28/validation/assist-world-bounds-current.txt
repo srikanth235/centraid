@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized] target(s) in 0.22s
+     Running unittests src/lib.rs (target/debug/deps/centraid_assist-0211bab028e61f74)
+
+running 5 tests
+test native::world::edge_window_tests::edge_window_refuses_a_truncated_prefix ... ok
+test native::world::bounded_reads_tests::health_daily_figures_exclude_the_in_progress_local_day ... ok
+test native::world::bounded_reads_tests::transaction_world_uses_a_bounded_window_and_marks_older_rows ... ok
+test native::world::edge_window_tests::edge_window_returns_all_rows_when_the_window_is_complete ... ok
+test native::world::bounded_reads_tests::relation_reads_are_keyed_to_loaded_rows_in_bounded_chunks ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 224 filtered out; finished in 0.00s

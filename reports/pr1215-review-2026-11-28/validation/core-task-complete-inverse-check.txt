@@ -1,0 +1,6 @@
+   Compiling centraid-domain v1.0.0-alpha.0 (/workspace/centraid/crates/domain)
+    Checking centraid-search v1.0.0-alpha.0 (/workspace/centraid/crates/search)
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+    Checking centraid-nativetools v1.0.0-alpha.0 (/workspace/centraid/crates/nativetools)
+    Checking centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+    Finished `dev` profile [unoptimized] target(s) in 13.84s

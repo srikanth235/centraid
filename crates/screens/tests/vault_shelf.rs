@@ -8,13 +8,15 @@ mod vault_support;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::vaults::Vaults;
+use centraid_domain::apps::notes as note_reads;
+use centraid_domain::read::{Args, Reader};
 use centraid_screens::strings::{self, Locale};
 use centraid_screens::vault::{Found, FoundRefusal, Restored, files};
 use vault_support::*;
 
 /// Whether the core in front holds the vault's keys: only a keyed core does.
 fn unlocks(phone: &Phone) -> bool {
-    phone.driver.handle.keyed().unwrap_or(false)
+    phone.driver.handle.keyed().expect("keyed() answers")
 }
 
 fn made(found: &Found) -> &str {
@@ -331,6 +333,53 @@ fn two_vaults_made_before_the_first_is_recorded_never_share_an_index() {
         .collect();
     indices.sort_unstable();
     assert_eq!(indices, [0, 1]);
+}
+
+#[test]
+fn only_the_first_founded_vault_receives_the_two_starter_notes() {
+    let mut phone = Phone::new();
+    phone.keep_seed();
+    phone.launch();
+
+    let first = phone.shelf.found(None, "First");
+    assert!(matches!(first.value, Found::Made(_)));
+    phone.apply(&first.writes);
+    let first_home = phone.homes().into_iter().next().expect("first vault home");
+    let first_path = first_home.join(files::VAULT_FILE);
+    let first_titles: std::collections::BTreeSet<_> = Reader::open(first_path)
+        .expect("first vault reader")
+        .run(&note_reads::LIST, &Args::new())
+        .expect("first vault notes")
+        .rows
+        .into_iter()
+        .map(|row| row.title)
+        .collect();
+    assert_eq!(
+        first_titles,
+        ["Link with [[", "This note is yours"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    );
+
+    let second = phone.shelf.found(None, "Second");
+    assert!(matches!(second.value, Found::Made(_)));
+    phone.apply(&second.writes);
+    let second_path = phone
+        .homes()
+        .into_iter()
+        .find(|home| home != &first_home)
+        .expect("second vault home")
+        .join(files::VAULT_FILE);
+    let second_titles = Reader::open(second_path)
+        .expect("second vault reader")
+        .run(&note_reads::LIST, &Args::new())
+        .expect("second vault notes")
+        .rows;
+    assert!(
+        second_titles.is_empty(),
+        "second vault does not get starters"
+    );
 }
 
 #[test]

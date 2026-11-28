@@ -8,11 +8,10 @@
 //! device that minted it only, so a read from another device is told nothing ([`read`] answers
 //! none) and does a complete read; the first batch it commits takes the origin over.
 //!
-//! Every command that brings in records for such a store takes its cursor with them
-//! (`photo.add`'s `roll_cursor` and `roll_device`; a follow's `origin.cursor`) and calls
-//! [`advance`] before it does anything else, so the records and the cursor are one commit: a batch
-//! the vault refuses leaves the cursor where it was. `follow.advance_cursor` moves a cursor that
-//! no record rides with (an asset with nothing to bring in, the end of a page).
+//! Follow commands that bring in records take `origin.cursor` and call [`advance`] in the same
+//! transaction, so a batch the vault refuses leaves the cursor where it was.
+//! `follow.advance_cursor` moves a cursor that no record rides with (an asset with nothing to
+//! bring in, the end of a page). Photo-library arrivals use their own origin path.
 //!
 //! **What the file holds about a cursor, the database refuses too** (`origin`'s checks and key): only
 //! an origin that names a device holds one, a retired origin holds none, and only a system that

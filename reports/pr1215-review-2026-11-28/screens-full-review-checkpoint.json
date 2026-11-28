@@ -1,0 +1,111 @@
+{
+  "command": "cargo test -p centraid-screens --no-fail-fast",
+  "result": "FAIL",
+  "exit_code": 101,
+  "source": "mutable remediation tree; this is a regression checkpoint, not final proof",
+  "test_summaries": 58,
+  "passed": 726,
+  "failed": 22,
+  "ignored": 3,
+  "failed_targets": [
+    {
+      "target": "tests/room_blocks.rs (target/debug/deps/room_blocks-084c4e64b0312bc2)",
+      "tests": [
+        "test the_room_with_every_block_reads_as_text ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_calendar_reminders_home.rs (target/debug/deps/room_calendar_reminders_home-307d30eed9174f65)",
+      "tests": [
+        "test reminders_smart_lists_subtasks_typed_date_chips_and_holder_confirm ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_core.rs (target/debug/deps/room_core-35790dea20ba2948)",
+      "tests": [
+        "test the_device_store_refuses_an_unlisted_key_and_a_value_without_its_version ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_day_one.rs (target/debug/deps/room_day_one-4126b14060a12ae2)",
+      "tests": [
+        "test a_refused_permission_is_open_settings_alone_on_the_app_and_never_the_status_line ... FAILED",
+        "test first_launch_asks_the_phone_for_nothing ... FAILED",
+        "test home_calendar_widget_asks_the_phone_directly_and_health_subtitle_tracks_hold_state ... FAILED",
+        "test every_apps_first_open_is_one_sentence_its_import_and_the_plus ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_front_shelf.rs (target/debug/deps/room_front_shelf-1569855ff2553907)",
+      "tests": [
+        "test front_shelf_keeps_room_navigation_local_and_reads_the_foreground_vault ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_front_shelf_follow.rs (target/debug/deps/room_front_shelf_follow-4b137b050f45680f)",
+      "tests": [
+        "test a_late_contacts_pass_cannot_cross_vaults_and_returning_reasks ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_front_shelf_notify.rs (target/debug/deps/room_front_shelf_notify-2652b734f1d3c16b)",
+      "tests": [
+        "test shelf_launch_commit_and_widget_reads_use_the_foreground_child ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_link_picker.rs (target/debug/deps/room_link_picker-5c273a832d24ec37)",
+      "tests": [
+        "test staged_file_picker_adds_a_real_homed_attachment_with_undo ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_locker_security.rs (target/debug/deps/room_locker_security-0307da1d8db03c7c)",
+      "tests": [
+        "test starred_locker_items_keep_the_lock_action_available ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_money.rs (target/debug/deps/room_money-88897832552d2825)",
+      "tests": [
+        "test new_txn_form_uses_d3_last_account_and_d1_draft ... FAILED",
+        "test spending_and_cashflow_emit_charts_and_handle_scrub ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_photos_free_space.rs (target/debug/deps/room_photos_free_space-3af73f06afd3c6ed)",
+      "tests": [
+        "test free_space_releases_only_the_exact_os_confirmed_live_photo_part ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_runtime_vault_boundary.rs (target/debug/deps/room_runtime_vault_boundary-76c53088d2c15721)",
+      "tests": [
+        "test vault_changes_drop_old_drafts_and_never_reuse_room_instances ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/room_shell.rs (target/debug/deps/room_shell-45d250c2d28ee4af)",
+      "tests": [
+        "test back_from_settings_returns_to_home_where_it_was ... FAILED",
+        "test home_is_a_placeholder_room_with_the_band_and_two_tiles ... FAILED",
+        "test settings_shows_the_choices_the_device_keeps_and_saves_a_pick ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/rooms.rs (target/debug/deps/rooms-9398d37c589f5624)",
+      "tests": [
+        "test a_failed_undo_keeps_its_retry_status ... FAILED",
+        "test a_new_room_action_cannot_be_undone_from_an_older_status_line ... FAILED"
+      ]
+    },
+    {
+      "target": "tests/vault_shelf.rs (target/debug/deps/vault_shelf-d8386de36c417b01)",
+      "tests": [
+        "test only_the_first_founded_vault_receives_the_two_starter_notes ... FAILED"
+      ]
+    }
+  ],
+  "original_sha256": "e93fb402639e09cfe3909a97560177a4e43d4a23523fc970de29552c092b3f73",
+  "readable_copy_sha256": "e93fb402639e09cfe3909a97560177a4e43d4a23523fc970de29552c092b3f73"
+}

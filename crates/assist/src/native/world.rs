@@ -17,10 +17,10 @@ pub const EVENT_DAYS_AHEAD: i64 = 120;
 
 /// The months of transactions the world holds, this month and the ones before it (#1099,
 /// R-1099-8): the chat answers about what the member just spent, and a world is re-read after
-/// every write, so the read is bounded by months and never walks a ledger's years. A question
+/// every write, so the read is bounded by months and rows and never walks a ledger's years. A question
 /// about an older month finds nothing here and says so.
 pub const TRANSACTION_MONTHS: u32 = 3;
-/// The days of Health the world holds, today and the ones before it (#1135): the chat answers
+/// The completed days of Health the world holds before today (#1135): the chat answers
 /// about how the member slept and moved lately, and a world is re-read after every write, so the
 /// read is bounded by days and never walks the years the store backfilled. A figure's `value` is
 /// read to the nearest whole unit (a weight to the kilogram); Health's own Trends keep the
@@ -297,6 +297,12 @@ impl World {
         world.currency = text(vault, "currency").unwrap_or_else(|| "USD".to_owned());
         world.calendar = "calendar:default".to_owned();
 
+        let mut pinned = pinned.clone();
+        if !world.me.is_empty() {
+            // The owner's person row anchors the prompt and `respond` writes even when it is
+            // older than the ordinary recent-person window.
+            pinned.insert(world.me.clone());
+        }
         let held = entities_by_id(door, &pinned.iter().cloned().collect::<Vec<_>>())?;
         let mut scopes = Scopes::default();
         for vault_kind in WINDOWED {
@@ -404,14 +410,41 @@ impl World {
                 nonempty(text(event, "description")),
             );
             let mut row = row_of(Kind::Event, &id, entity, fields);
-            let starts = text(event, "starts").and_then(|value| Stamp::parse(&value));
-            let ends = text(event, "ends").and_then(|value| Stamp::parse(&value));
+            let timing = text(event, "timing").unwrap_or_else(|| "floating".to_owned());
+            let zone = text(event, "zone");
+            let starts_raw = text(event, "starts");
+            let ends_raw = text(event, "ends");
+            let stamp = |value: &str| {
+                if timing == "zoned" {
+                    local_stamp(zone.as_deref().unwrap_or("UTC"), value)
+                } else {
+                    Stamp::parse(value)
+                }
+            };
+            let starts = starts_raw.as_deref().and_then(stamp);
+            let ends = ends_raw.as_deref().and_then(stamp);
             shape_event(&mut row, starts, ends);
-            if let Some(timing) = text(event, "timing") {
-                row.extra.insert("timing", timing);
+            if timing == "zoned"
+                && let (Some(start), Some(end)) = (starts_raw.as_deref(), ends_raw.as_deref())
+                && let (Some(start_ms), Some(end_ms)) = (
+                    centraid_vault::time::parse_instant_ms(start),
+                    centraid_vault::time::parse_instant_ms(end),
+                )
+            {
+                let minutes = end_ms.saturating_sub(start_ms).div_euclid(60_000);
+                if minutes > 0 {
+                    row.fields.insert("duration", Val::Num(minutes));
+                }
             }
+            row.extra.insert("timing", timing);
             if let Some(zone) = text(event, "zone") {
                 row.extra.insert("zone", zone);
+            }
+            if let Some(starts) = starts_raw {
+                row.extra.insert("starts_raw", starts);
+            }
+            if let Some(ends) = ends_raw {
+                row.extra.insert("ends_raw", ends);
             }
             if let Some(rule) = text(event, "rule") {
                 row.extra.insert("rrule", rule);
@@ -449,7 +482,7 @@ impl World {
         let tasks = by_ids(
             door,
             "task",
-            "id, status, priority, due, done_at, rule, description",
+            "id, status, priority, due, due_timing, zone, done_at, rule, anchor, series_id, description",
             &ids,
         )?;
         let spec = Kind::Task.spec();
@@ -487,9 +520,31 @@ impl World {
             );
             fields.insert("starred", Val::Bool(is_flagged(entity, "starred_at")));
             let mut row = row_of(Kind::Task, &id, entity, fields);
-            row.date = text(task, "due").and_then(|value| Stamp::parse(&value));
+            let timing = text(task, "due_timing").unwrap_or_else(|| "all-day".to_owned());
+            let zone = text(task, "zone");
+            let due_raw = text(task, "due");
+            row.date = due_raw.as_deref().and_then(|value| {
+                if timing == "zoned" {
+                    local_stamp(zone.as_deref().unwrap_or("UTC"), value)
+                } else {
+                    Stamp::parse(value)
+                }
+            });
+            row.extra.insert("due_timing", timing);
+            if let Some(zone) = zone {
+                row.extra.insert("due_zone", zone);
+            }
+            if let Some(due_raw) = due_raw {
+                row.extra.insert("due_raw", due_raw);
+            }
             if let Some(rule) = text(task, "rule") {
                 row.extra.insert("rrule", rule);
+            }
+            if let Some(anchor) = text(task, "anchor") {
+                row.extra.insert("anchor", anchor);
+            }
+            if let Some(series_id) = text(task, "series_id") {
+                row.extra.insert("series_id", series_id);
             }
             self.insert(row);
             if let Some(parent) = text(entity, "parent_id") {
@@ -696,14 +751,20 @@ impl World {
         scopes: &Scopes,
     ) -> Result<(), String> {
         let floor = month_floor(today_of(door, at), TRANSACTION_MONTHS.saturating_sub(1));
-        let txns = door.table_where(
-            "txn",
-            "id, account_id, posted_on, amount_minor, status",
-            "posted_on",
-            "id",
-            "posted_on >= ?",
-            &[floor],
-        )?;
+        let window = door.window(&WindowQuery {
+            table: "txn",
+            columns: "id, account_id, posted_on, amount_minor, status",
+            sort: "posted_on",
+            pk: "id",
+            predicate: "posted_on >= ?",
+            binds: &[floor],
+            limit: WINDOW_ROWS,
+            newest_first: true,
+        })?;
+        if window.more {
+            self.older.insert(Kind::Transaction);
+        }
+        let txns = window.rows;
         let ids: Vec<String> = txns.iter().filter_map(|row| text(row, "id")).collect();
         let entities = entities_by_id(door, &ids)?;
         let account_entities = &scopes.of("account").entities;
@@ -741,11 +802,9 @@ impl World {
             }
         }
         let mut transfers: BTreeMap<String, String> = BTreeMap::new();
-        for row in door.table("transfer", "a, b", "a", "b")? {
-            if let (Some(a), Some(b)) = (text(&row, "a"), text(&row, "b")) {
-                transfers.insert(a.clone(), b.clone());
-                transfers.insert(b, a);
-            }
+        for (a, b) in pairs_touching(door, "transfer", "a", "b", &ids)? {
+            transfers.insert(a.clone(), b.clone());
+            transfers.insert(b, a);
         }
         let spec = Kind::Transaction.spec();
         for txn in &txns {
@@ -954,17 +1013,18 @@ impl World {
     }
 
     fn load_health(&mut self, door: &dyn Door, at: Option<&Standing>) -> Result<(), String> {
-        let floor = today_of(door, at)
+        let today = today_of(door, at);
+        let floor = today
             .checked_sub(jiff::Span::new().days(HEALTH_DAYS))
             .map_err(|error| format!("the health window is out of range: {error}"))?
             .to_string();
         let figures = door.table_where(
             "measurement",
-            "day, metric, value",
+            "day, metric, value, stated, origin_id",
             "day",
             "metric",
-            "person_id = ? AND day >= ?",
-            &[self.me.clone(), floor.clone()],
+            "person_id = ? AND day >= ? AND day < ?",
+            &[self.me.clone(), floor.clone(), today.to_string()],
         )?;
         let spec = Kind::DailyFigure.spec();
         for figure in figures {
@@ -984,6 +1044,24 @@ impl World {
             let mut fields = BTreeMap::new();
             fields.insert("metric", Val::Enum(metric_val));
             fields.insert("value", Val::Num(value));
+            let mut extra = BTreeMap::new();
+            if let Some(raw) = figure.get("value").and_then(|cell| match cell {
+                centraid_domain::row::Cell::Real(value) => Some(*value),
+                centraid_domain::row::Cell::Integer(value) => Some(*value as f64),
+                _ => None,
+            }) {
+                extra.insert("measurement_raw_value", raw.to_string());
+            }
+            if let Some(stated) = figure.get("stated").and_then(|cell| match cell {
+                centraid_domain::row::Cell::Real(value) => Some(*value),
+                centraid_domain::row::Cell::Integer(value) => Some(*value as f64),
+                _ => None,
+            }) {
+                extra.insert("measurement_stated_value", stated.to_string());
+            }
+            if let Some(origin) = text(&figure, "origin_id") {
+                extra.insert("measurement_origin_id", origin);
+            }
             self.insert(Row {
                 kind: Kind::DailyFigure,
                 id: format!("{day}:{metric}"),
@@ -993,21 +1071,30 @@ impl World {
                 trashed: false,
                 created: String::new(),
                 updated: String::new(),
-                extra: BTreeMap::new(),
+                extra,
             });
         }
+        let reading_floor = floor
+            .parse::<jiff::civil::Date>()
+            .map_err(|error| format!("the reading window is out of range: {error}"))?
+            .checked_sub(jiff::Span::new().days(1))
+            .map_err(|error| format!("the reading window is out of range: {error}"))?
+            .to_string();
         let readings = door.table_where(
             "reading",
             "id, metric, at, value",
             "at",
             "id",
             "person_id = ? AND metric = ? AND at >= ?",
-            &[self.me.clone(), "weight_kg".to_owned(), floor.clone()],
+            &[self.me.clone(), "weight_kg".to_owned(), reading_floor],
         )?;
         for reading in readings {
             let at_str = text(&reading, "at").unwrap_or_default();
-            let day = at_str.get(..10).unwrap_or_default().to_owned();
-            if day.len() != 10 {
+            let Some(stamp) = local_stamp(&self.zone, &at_str) else {
+                continue;
+            };
+            let day = stamp.date.to_string();
+            if day < floor || day >= today.to_string() {
                 continue;
             }
             let value = match reading.get("value") {
@@ -1022,7 +1109,7 @@ impl World {
                 kind: Kind::DailyFigure,
                 id: format!("{day}:weight_kg"),
                 name: "weight_kg".to_owned(),
-                date: Stamp::parse(&day),
+                date: Some(stamp),
                 fields,
                 trashed: false,
                 created: String::new(),
@@ -1115,10 +1202,7 @@ impl World {
                 self.edge((*from_kind, from), (*to_kind, to), via);
             }
         }
-        for row in door.table("link", "a, b", "a", "b")? {
-            let (Some(a), Some(b)) = (text(&row, "a"), text(&row, "b")) else {
-                continue;
-            };
+        for (a, b) in pairs_touching(door, "link", "a", "b", &from_ids)? {
             let (Some(ka), Some(kb)) = (kinds.get(&a), kinds.get(&b)) else {
                 continue;
             };
@@ -1210,7 +1294,7 @@ fn shape_event(row: &mut Row, starts: Option<Stamp>, ends: Option<Stamp>) {
     }
 }
 
-fn local_stamp(zone: &str, iso: &str) -> Option<Stamp> {
+pub(crate) fn local_stamp(zone: &str, iso: &str) -> Option<Stamp> {
     let tz = jiff::tz::TimeZone::get(zone).unwrap_or(jiff::tz::TimeZone::UTC);
     let ts: jiff::Timestamp = iso.parse().ok()?;
     let dt = ts.to_zoned(tz).datetime();
@@ -1218,6 +1302,11 @@ fn local_stamp(zone: &str, iso: &str) -> Option<Stamp> {
         date: dt.date(),
         time: Some(dt.time()),
     })
+}
+
+pub(crate) fn parse_day(day: &str) -> Option<Stamp> {
+    let date = day.parse::<jiff::civil::Date>().ok()?;
+    (date.to_string() == day).then_some(Stamp { date, time: None })
 }
 
 fn local_created_stamp(zone: &str, iso: &str) -> Option<Stamp> {
@@ -1344,6 +1433,36 @@ fn by_ids(
     Ok(out)
 }
 
+/// Read only relation pairs touching the rows this world loaded. Query both key columns in bounded
+/// chunks because `link` is canonicalized by endpoint order and the local row can be either side.
+fn pairs_touching(
+    door: &dyn Door,
+    table: &str,
+    left: &str,
+    right: &str,
+    ids: &[String],
+) -> Result<Vec<(String, String)>, String> {
+    let mut pairs = BTreeSet::new();
+    for chunk in ids.chunks(IN_CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(", ");
+        for key in [left, right] {
+            for row in door.table_where(
+                table,
+                &format!("{left}, {right}"),
+                left,
+                right,
+                &format!("{key} IN ({marks})"),
+                chunk,
+            )? {
+                if let (Some(a), Some(b)) = (text(&row, left), text(&row, right)) {
+                    pairs.insert((a, b));
+                }
+            }
+        }
+    }
+    Ok(pairs.into_iter().collect())
+}
+
 fn edges_from(door: &dyn Door, rel: &str, ids: &[String]) -> Result<Vec<(String, String)>, String> {
     edges_by(door, rel, "from_id", ids)
 }
@@ -1373,12 +1492,7 @@ fn edges_by(
             limit: EDGES_PER_CHUNK,
             newest_first: true,
         })?;
-        out.extend(
-            found
-                .rows
-                .iter()
-                .filter_map(|row| Some((text(row, "from_id")?, text(row, "to_id")?))),
-        );
+        out.extend(edge_rows(found)?);
     }
     Ok(out)
 }
@@ -1426,4 +1540,199 @@ pub fn field_type(kind: Kind, name: &str) -> Option<FieldType> {
 #[must_use]
 pub fn vault_kind_of(kind: Kind) -> Option<&'static str> {
     Some(kind.spec().entity)
+}
+
+fn edge_rows(window: crate::native::door::Window) -> Result<Vec<(String, String)>, String> {
+    if window.more {
+        // The context stores links as a complete set. Returning a bounded prefix here would make
+        // the model answer as if the omitted edges did not exist. Door has no edge cursor, so fail
+        // the world read closed until it can provide the complete set.
+        return Err("the linked rows exceed the complete read window".to_owned());
+    }
+    Ok(window
+        .rows
+        .iter()
+        .filter_map(|row| Some((text(row, "from_id")?, text(row, "to_id")?)))
+        .collect())
+}
+
+#[cfg(test)]
+mod edge_window_tests {
+    use super::*;
+    use crate::native::door::Window;
+    use centraid_domain::row::Cell;
+
+    #[test]
+    fn edge_window_refuses_a_truncated_prefix() {
+        let row = BTreeMap::from([
+            ("from_id".to_owned(), Cell::Text("a".to_owned())),
+            ("to_id".to_owned(), Cell::Text("b".to_owned())),
+        ]);
+        assert!(
+            edge_rows(Window {
+                rows: vec![row],
+                more: true
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn edge_window_returns_all_rows_when_the_window_is_complete() {
+        let row = BTreeMap::from([
+            ("from_id".to_owned(), Cell::Text("a".to_owned())),
+            ("to_id".to_owned(), Cell::Text("b".to_owned())),
+        ]);
+        assert_eq!(
+            edge_rows(Window {
+                rows: vec![row],
+                more: false
+            })
+            .unwrap(),
+            vec![("a".to_owned(), "b".to_owned())]
+        );
+    }
+}
+
+#[cfg(test)]
+mod bounded_reads_tests {
+    use super::*;
+    use crate::native::door::{Call, Ran, Window};
+    use centraid_domain::row::Cell;
+    use serde_json::Value;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct ReadLog {
+        table_reads: Vec<String>,
+        filtered: Vec<(String, String, Vec<String>)>,
+        windows: Vec<(String, usize)>,
+    }
+
+    struct ReadDoor(Mutex<ReadLog>);
+
+    impl Door for ReadDoor {
+        fn table(&self, table: &str, _: &str, _: &str, _: &str) -> Result<Vec<VaultRow>, String> {
+            self.0.lock().unwrap().table_reads.push(table.to_owned());
+            if table == "vault" {
+                Ok(vec![BTreeMap::from([
+                    ("id".to_owned(), Cell::Text("vault".to_owned())),
+                    ("self_id".to_owned(), Cell::Text("member".to_owned())),
+                    ("currency".to_owned(), Cell::Text("USD".to_owned())),
+                ])])
+            } else {
+                Ok(Vec::new())
+            }
+        }
+
+        fn table_where(
+            &self,
+            table: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            predicate: &str,
+            binds: &[String],
+        ) -> Result<Vec<VaultRow>, String> {
+            self.0.lock().unwrap().filtered.push((
+                table.to_owned(),
+                predicate.to_owned(),
+                binds.to_vec(),
+            ));
+            Ok(Vec::new())
+        }
+
+        fn window(&self, query: &WindowQuery<'_>) -> Result<Window, String> {
+            self.0
+                .lock()
+                .unwrap()
+                .windows
+                .push((query.table.to_owned(), query.limit));
+            Ok(Window {
+                rows: Vec::new(),
+                more: query.table == "txn",
+            })
+        }
+
+        fn search(
+            &self,
+            _: &str,
+            _: &str,
+            _: usize,
+        ) -> Result<Vec<centraid_search::Target>, String> {
+            Ok(Vec::new())
+        }
+        fn act(&self, _: &Call, _: Value) -> Result<Ran, String> {
+            Err("read-only test door".to_owned())
+        }
+        fn advance(&self) {}
+        fn now_ms(&self) -> i64 {
+            0
+        }
+        fn mint_id(&self) -> String {
+            "unused".to_owned()
+        }
+    }
+
+    #[test]
+    fn relation_reads_are_keyed_to_loaded_rows_in_bounded_chunks() {
+        let door = ReadDoor(Mutex::new(ReadLog::default()));
+        let ids = (0..5_000)
+            .map(|n| format!("txn-{n:04}"))
+            .collect::<Vec<_>>();
+        assert!(
+            pairs_touching(&door, "link", "a", "b", &ids)
+                .expect("bounded pair reads")
+                .is_empty()
+        );
+        let log = door.0.lock().unwrap();
+        assert_eq!(log.filtered.len(), 2 * ids.len().div_ceil(IN_CHUNK));
+        assert!(log.filtered.iter().all(|(table, predicate, binds)| {
+            table == "link" && predicate.contains(" IN (") && binds.len() <= IN_CHUNK
+        }));
+        assert!(log.table_reads.is_empty());
+    }
+
+    #[test]
+    fn transaction_world_uses_a_bounded_window_and_marks_older_rows() {
+        let door = ReadDoor(Mutex::new(ReadLog::default()));
+        let mut world = World {
+            currency: "USD".to_owned(),
+            ..World::default()
+        };
+        world
+            .load_transactions(&door, None, &Scopes::default())
+            .expect("transaction window loads");
+        assert!(world.older.contains(&Kind::Transaction));
+        assert!(
+            door.0
+                .lock()
+                .unwrap()
+                .windows
+                .contains(&("txn".to_owned(), WINDOW_ROWS))
+        );
+    }
+
+    #[test]
+    fn health_daily_figures_exclude_the_in_progress_local_day() {
+        let door = ReadDoor(Mutex::new(ReadLog::default()));
+        let mut world = World {
+            me: "member".to_owned(),
+            zone: "America/Los_Angeles".to_owned(),
+            ..World::default()
+        };
+        let standing = Standing {
+            today: "2026-11-28".parse().expect("ISO date"),
+            tz: "America/Los_Angeles".to_owned(),
+        };
+        world
+            .load_health(&door, Some(&standing))
+            .expect("health window loads");
+        let log = door.0.lock().unwrap();
+        assert!(log.filtered.iter().any(|(table, predicate, binds)| {
+            table == "measurement"
+                && predicate == "person_id = ? AND day >= ? AND day < ?"
+                && binds.last().is_some_and(|day| day == "2026-11-28")
+        }));
+    }
 }

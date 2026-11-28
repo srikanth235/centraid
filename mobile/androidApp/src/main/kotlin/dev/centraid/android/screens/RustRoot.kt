@@ -1,5 +1,6 @@
 package dev.centraid.android.screens
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -7,12 +8,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +48,8 @@ import dev.centraid.android.kit.TransferScreen
 import dev.centraid.design.KitWords
 import dev.centraid.android.room.RoomClient
 import dev.centraid.android.room.LocalRoomPhotoContentResolver
+import dev.centraid.android.room.LocalRoomPhotoGridStateHolder
+import dev.centraid.android.room.PhotoGridStateOwners
 import dev.centraid.android.room.RoomPhotoContentResolver
 import dev.centraid.android.room.RoomView
 import dev.centraid.android.screens.backup.BackupHomeScreen
@@ -229,6 +236,18 @@ internal class RustRoot {
             return
         }
         val photoScopeKey = "${System.identityHashCode(roomClient)}:${shown.instance}:${room.key}"
+        val photoGridStateHolder = rememberSaveableStateHolder()
+        val photoGridOwners = remember { PhotoGridStateOwners() }
+        LaunchedEffect(tabs, photoGridStateHolder) {
+            tabs.values.forEach { roomShown ->
+                photoGridOwners.apply(roomShown).forEach(photoGridStateHolder::removeState)
+            }
+        }
+        if (room.ready?.blocks.orEmpty().any { it.photo_grid != null }) {
+            LaunchedEffect(photoScopeKey, shown.tab, shown.instance, shown.depth) {
+                photoGridOwners.register(photoScopeKey, shown.tab, shown.instance, shown.depth)
+            }
+        }
         val photoResolver = remember(roomClient, photoScopeKey) {
             RoomPhotoContentResolver(photoScopeKey) { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) }
         }
@@ -236,14 +255,19 @@ internal class RustRoot {
             roomClient.activatePhotoResolutionScope(photoScopeKey)
             onDispose { roomClient.clearPhotoResolutionScope(photoScopeKey) }
         }
-        CompositionLocalProvider(LocalRoomPhotoContentResolver provides photoResolver) {
-            RoomView(
-                room = room,
-                onTap = { selectorId -> scope?.launch { roomClient.tap(shown.instance, selectorId) } },
-                onChange = { change -> scope?.launch { roomClient.change(shown.instance, change) } },
-                onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(shown.instance, anchor, fraction) } },
-                onCanvas = { event -> scope?.launch { roomClient.canvas(shown.instance, event) } },
-            )
+        CompositionLocalProvider(
+            LocalRoomPhotoContentResolver provides photoResolver,
+            LocalRoomPhotoGridStateHolder provides photoGridStateHolder,
+        ) {
+            key(shown.instance, room.key) {
+                RoomView(
+                    room = room,
+                    onTap = { selectorId -> scope?.launch { roomClient.tap(shown.instance, selectorId) } },
+                    onChange = { change -> scope?.launch { roomClient.change(shown.instance, change) } },
+                    onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(shown.instance, anchor, fraction) } },
+                    onCanvas = { event -> scope?.launch { roomClient.canvas(shown.instance, event) } },
+                )
+            }
         }
     }
 
@@ -266,7 +290,9 @@ internal class RustRoot {
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_START -> scope?.launch { open.foreground(true) }
-                    Lifecycle.Event.ON_STOP -> scope?.launch { open.foreground(false) }
+                    Lifecycle.Event.ON_STOP -> if (shouldBackgroundOnStop(lifecycleOwner)) {
+                        scope?.launch { open.foreground(false) }
+                    }
                     else -> Unit
                 }
             }
@@ -339,3 +365,6 @@ internal class RustRoot {
         const val HIDDEN = "imports-"
     }
 }
+
+internal fun shouldBackgroundOnStop(owner: androidx.lifecycle.LifecycleOwner): Boolean =
+    (owner as? Activity)?.isChangingConfigurations != true

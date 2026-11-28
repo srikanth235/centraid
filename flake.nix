@@ -95,10 +95,9 @@
               pkgs.kotlin
               pkgs.gradle
 
-              # The v0 tree, which stays the pinned oracle until wave 6, and the
-              # `ts-static` and `v0-oracle` gate steps that drive it.
+              # Bun and Node run the Astro documentation-site build and smoke scripts.
               pkgs.bun
-              pkgs.nodejs_22
+              pkgs.nodejs_24
 
               pkgs.git
               pkgs.curl

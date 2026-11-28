@@ -476,7 +476,7 @@ struct KitOutlineButton: View {
             .padding(.horizontal, inRow ? 8 : 18)
             .padding(.vertical, 8)
             .frame(maxWidth: stacked ? .infinity : nil, minHeight: CentraidGeometry.targetMinCoarse)
-            // THE ACTION ROW'S KEYS ARE WHITE PILLS (AgendaEvent): inside a `KitChoiceRow` the
+            // THE ACTION ROW'S KEYS ARE WHITE PILLS: inside a `KitChoiceRow` the
             // outline sits on a card fill, so the three read as keys on the page.
             .background(inRow ? Surface.card : Color.clear, in: KitPillShape())
             .overlay(

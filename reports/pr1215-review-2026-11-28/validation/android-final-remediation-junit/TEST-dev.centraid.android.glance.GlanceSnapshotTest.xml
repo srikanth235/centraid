@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.glance.GlanceSnapshotTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:45:40.053Z" hostname="4418e1e57012" time="1.577">
+  <properties/>
+  <testcase name="rejectsWrongVersionOrMalformedJson" classname="dev.centraid.android.glance.GlanceSnapshotTest" time="1.259"/>
+  <testcase name="remindersWidgetUsesCoreProvidedOwnerBoundQuickAddUrl" classname="dev.centraid.android.glance.GlanceSnapshotTest" time="0.185"/>
+  <testcase name="parsesD6WidgetTodaySnapshot" classname="dev.centraid.android.glance.GlanceSnapshotTest" time="0.028"/>
+  <testcase name="loadNeverChoosesAnUnorderedVaultDirectory" classname="dev.centraid.android.glance.GlanceSnapshotTest" time="0.035"/>
+  <testcase name="staleStateUsesOnlyTheCoreSentenceAtTheEndExclusiveRefreshTime" classname="dev.centraid.android.glance.GlanceSnapshotTest" time="0.02"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

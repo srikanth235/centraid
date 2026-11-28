@@ -2,7 +2,7 @@ import AppIntents
 import Foundation
 
 struct WhatsNextIntent: AppIntent {
-    static let title: LocalizedStringResource = "What's next"
+    static let title: LocalizedStringResource = KitWords.WHATS_NEXT_INTENT_TITLE
     static let openAppWhenRun: Bool = false
 
     init() {}
@@ -15,10 +15,10 @@ struct WhatsNextIntent: AppIntent {
             } else if !snapshot.summary.isEmpty {
                 spoken = snapshot.summary
             } else {
-                spoken = "Open Centraid to see your day."
+                spoken = KitWords.OPEN_DAY_PROMPT
             }
         } else {
-            spoken = "Open Centraid to see your day."
+            spoken = KitWords.OPEN_DAY_PROMPT
         }
         return .result(dialog: IntentDialog(stringLiteral: spoken))
     }

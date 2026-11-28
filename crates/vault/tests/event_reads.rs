@@ -271,10 +271,14 @@ fn assert_walk(plan: &[String], index: &str) {
     let text = plan.join("\n");
     assert!(text.contains(index), "no `{index}` in:\n{text}");
     assert!(!text.contains("TEMP B-TREE"), "a sort in:\n{text}");
+    assert!(
+        text.contains("SEARCH "),
+        "no indexed range/key search in:\n{text}"
+    );
     for line in plan {
         assert!(
-            !line.starts_with("SCAN ") || line.contains("USING"),
-            "a scan in:\n{text}"
+            !line.starts_with("SCAN "),
+            "a full table or index scan in:\n{text}"
         );
     }
 }
@@ -334,7 +338,7 @@ fn every_statement_of_a_calendar_read_is_an_index_walk() {
 }
 
 #[test]
-fn a_long_event_is_found_by_its_own_index_and_costs_a_window_nothing_it_did_not_hold() {
+fn a_long_event_is_found_by_its_own_index_and_short_events_seek_the_window() {
     let w = World::new("event_reads_long");
     event(
         &w,
@@ -369,23 +373,27 @@ fn a_long_event_is_found_by_its_own_index_and_costs_a_window_nothing_it_did_not_
             "Trip@2026-03-08"
         ]
     );
-    // The rows the walk reads are counted by SQLite, not timed: the long events plus the week behind
-    // the window, never the months of short events elsewhere.
-    let (short, long): (i64, i64) = read(&w, |c| {
-        Ok((
-            c.query_row(
-                "SELECT COUNT(*) FROM event WHERE long IS NULL AND starts >= '2026-03-02' AND starts < '2026-03-11'",
-                [],
-                |r| r.get(0),
-            )?,
-            c.query_row("SELECT COUNT(*) FROM event WHERE long = 1", [], |r| r.get(0))?,
-        ))
-    });
-    assert_eq!(
-        (short, long),
-        (1, 2),
-        "{} events in the vault, 3 of them read",
-        w.one::<i64>("SELECT COUNT(*) FROM event", &[])
+    // The test rows above prove the window's result. The plan independently proves the short
+    // event walk seeks the window's start range instead of scanning the entire event index.
+    let singles = plan(
+        &w,
+        reads::SINGLES,
+        &[
+            "2026-03-02T00:00",
+            "2026-03-11T00:00",
+            "floating",
+            "2026-03-02T00:00",
+        ],
+    );
+    assert_walk(&singles, "event_by_start");
+    assert!(
+        singles.iter().any(|line| {
+            line.contains("SEARCH")
+                && line.contains("event_by_start")
+                && line.contains("starts>?")
+                && line.contains("starts<?")
+        }),
+        "the short-event read must constrain both ends of the indexed starts range: {singles:?}"
     );
     // A day moved into a window from months away is found by its own index.
     let id = event(

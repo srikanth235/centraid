@@ -18,6 +18,39 @@ pub struct AccountSummary {
     pub starred_at: Option<String>,
 }
 
+/// The account identifiers needed to match an imported bank statement.
+/// `external_ref` is the member-entered bank number, when present; callers
+/// should derive a display mask locally and must not show this value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountImportRef {
+    pub account_id: String,
+    pub currency: String,
+    pub external_ref: Option<String>,
+}
+
+impl AccountImportRef {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            account_id: row.get("account_id")?,
+            currency: row.get("currency")?,
+            external_ref: row.get("external_ref")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrencyCode {
+    pub currency: String,
+}
+
+impl CurrencyCode {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            currency: row.get("currency")?,
+        })
+    }
+}
+
 /// A possible match between a hand-entered line and a followed statement line.
 /// This is only a suggestion; confirming it remains an explicit transaction action.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -414,6 +447,7 @@ impl TransferPair {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpendingTotal {
+    pub currency: String,
     pub total_minor: i64,
     pub line_count: i64,
 }
@@ -421,6 +455,7 @@ pub struct SpendingTotal {
 impl SpendingTotal {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
+            currency: row.get("currency")?,
             total_minor: row.get("total_minor")?,
             line_count: row.get("line_count")?,
         })
@@ -429,6 +464,7 @@ impl SpendingTotal {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CashflowTotal {
+    pub currency: String,
     pub inflow_minor: i64,
     pub outflow_minor: i64,
     pub line_count: i64,
@@ -437,6 +473,7 @@ pub struct CashflowTotal {
 impl CashflowTotal {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
+            currency: row.get("currency")?,
             inflow_minor: row.get("inflow_minor")?,
             outflow_minor: row.get("outflow_minor")?,
             line_count: row.get("line_count")?,
@@ -451,6 +488,27 @@ pub struct BudgetRow {
     pub month: String,
     pub amount_minor: i64,
     pub carry: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BudgetConflict {
+    pub month: String,
+    pub source_amount_minor: i64,
+    pub source_carry: bool,
+    pub destination_amount_minor: i64,
+    pub destination_carry: bool,
+}
+
+impl BudgetConflict {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            month: row.get("month")?,
+            source_amount_minor: row.get("source_amount_minor")?,
+            source_carry: row.get("source_carry")?,
+            destination_amount_minor: row.get("destination_amount_minor")?,
+            destination_carry: row.get("destination_carry")?,
+        })
+    }
 }
 
 impl BudgetRow {
@@ -610,6 +668,16 @@ const ACCOUNT_PARAM: &[Param] = &[param("account", ParamTy::Id)];
 const BY_ID_PARAM: &[Param] = &[param("id", ParamTy::Id)];
 const TXN_PARAM: &[Param] = &[param("txn", ParamTy::Id)];
 const CATEGORY_PARAM: &[Param] = &[param("category", ParamTy::Id)];
+const FILTERED_ACTIVITY_PARAMS: &[Param] = &[
+    param("account_id", ParamTy::Text),
+    param("category_id", ParamTy::Text),
+    param("pending_only", ParamTy::Int),
+    param("uncategorized_only", ParamTy::Int),
+];
+const BUDGET_CONFLICT_PARAMS: &[Param] = &[
+    param("source", ParamTy::Id),
+    param("destination", ParamTy::Id),
+];
 const MONTH_PARAM: &[Param] = &[param("month", ParamTy::Text)];
 const BALANCE_PARAMS: &[Param] = &[
     param("account", ParamTy::Id),
@@ -744,6 +812,28 @@ pub const ACCOUNTS: Read<AccountSummary> = read(
     AccountSummary::of,
 );
 
+pub const ACCOUNT_IMPORT_REFS: Read<AccountImportRef> = read(
+    ReadDecl {
+        name: "money.account_import_refs",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id AS account_id, e.title AS title, a.currency AS currency, \
+                     CASE WHEN o.ref IS e.id THEN NULL ELSE o.ref END AS external_ref \
+              FROM entity e INDEXED BY entity_by_title \
+              CROSS JOIN account a INDEXED BY sqlite_autoindex_account_1 ON a.id = e.id \
+              LEFT JOIN origin o INDEXED BY origin_one_per_home \
+                ON o.fills = e.id AND o.system = 'statement' \
+              WHERE e.kind = 'account' AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+                AND (e.title, e.id) > (:after_title, :after_id) \
+              ORDER BY e.title ASC, e.id ASC LIMIT :n",
+        params: &[],
+        reads: &["account"],
+        across: &["entity", "origin"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("title", "after_title"), asc("account_id", "after_id")],
+    },
+    AccountImportRef::of,
+);
+
 pub const ACCOUNTS_ARCHIVED: Read<AccountSummary> = read(
     ReadDecl {
         name: "money.accounts_archived",
@@ -842,6 +932,47 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
     TxnSummary::of,
 );
 
+/// Activity with every selected filter applied before the bounded date/id page. Empty account
+/// and category values mean “all”; booleans are passed as closed integer flags. A category view
+/// keeps the established per-transaction sum for that category.
+pub const TXN_ACTIVITY_FILTERED: Read<TxnSummary> = read(
+    ReadDecl {
+        name: "money.txn_activity_filtered",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id AS id, e.title AS title, t.account_id AS account_id, \
+                     ae.title AS account_title, a.currency AS currency, \
+                     t.posted_on AS posted_on, \
+                     CASE WHEN :category_id <> '' THEN COALESCE(( \
+                         SELECT SUM(s.amount_minor) FROM txn_split s \
+                         WHERE s.txn_id = t.id AND s.category_id = :category_id \
+                     ), 0) ELSE t.amount_minor END AS amount_minor, \
+                     t.status AS status, t.entered AS entered, t.memo AS memo, \
+                     e.starred_at AS starred_at \
+              FROM txn t INDEXED BY txn_by_day \
+              JOIN entity e ON e.id = t.id \
+              JOIN account a ON a.id = t.account_id \
+              JOIN entity ae ON ae.id = a.id \
+              WHERE e.deleted_at IS NULL \
+                AND (:account_id = '' OR t.account_id = :account_id) \
+                AND (:category_id = '' OR EXISTS ( \
+                    SELECT 1 FROM txn_split s \
+                    WHERE s.txn_id = t.id AND s.category_id = :category_id \
+                )) \
+                AND (:pending_only = 0 OR t.status = 'pending') \
+                AND (:uncategorized_only = 0 OR NOT EXISTS ( \
+                    SELECT 1 FROM txn_split s WHERE s.txn_id = t.id \
+                )) \
+                AND (t.posted_on, t.id) < (:after_day, :after_id) \
+              ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
+        params: FILTERED_ACTIVITY_PARAMS,
+        reads: &["txn", "txn_split", "account"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc("posted_on", "after_day"), desc("id", "after_id")],
+    },
+    TxnSummary::of,
+);
+
 pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
     ReadDecl {
         name: "money.txn_by_account",
@@ -873,7 +1004,7 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
         shape: Shape::PagedList,
         sql: "SELECT t.id AS id, e.title AS title, t.account_id AS account_id, \
                      ae.title AS account_title, a.currency AS currency, \
-                     t.posted_on AS posted_on, s.amount_minor AS amount_minor, \
+                     t.posted_on AS posted_on, SUM(s.amount_minor) AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
                      e.starred_at AS starred_at \
               FROM txn_split s INDEXED BY txn_split_by_category \
@@ -883,6 +1014,7 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
               JOIN entity ae ON ae.id = a.id \
               WHERE s.category_id = :category AND e.deleted_at IS NULL \
                 AND s.txn_id < :after_id \
+              GROUP BY s.txn_id \
               ORDER BY s.txn_id DESC LIMIT :n",
         params: CATEGORY_PARAM,
         reads: &["txn_split", "txn", "account"],
@@ -927,7 +1059,7 @@ pub const TXN_SPLITS: Read<TxnSplit> = read(
               FROM txn_split s \
               JOIN entity ce ON ce.id = s.category_id \
               WHERE s.txn_id = :txn \
-              ORDER BY s.position ASC LIMIT 50",
+              ORDER BY s.position ASC LIMIT 51",
         params: TXN_PARAM,
         reads: &["txn_split"],
         across: &["entity"],
@@ -944,7 +1076,7 @@ pub const TXN_SOURCES: Read<TxnSource> = read(
         sql: "SELECT s.id AS id, s.stated_title AS stated_title, s.stated AS stated, s.seen_at AS seen_at \
               FROM source s INDEXED BY source_by_entity \
               WHERE s.entity_id = :txn \
-              LIMIT 10",
+              LIMIT 11",
         params: TXN_PARAM,
         reads: &[],
         across: &["source"],
@@ -977,7 +1109,7 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
               JOIN txn ta ON ta.id = tr.a JOIN entity ea ON ea.id = tr.a JOIN account aa ON aa.id = ta.account_id \
               JOIN txn tb ON tb.id = tr.b JOIN entity eb ON eb.id = tr.b JOIN account ab ON ab.id = tb.account_id \
               WHERE tr.b = :txn AND ea.deleted_at IS NULL AND eb.deleted_at IS NULL \
-              LIMIT 2",
+              LIMIT 3",
         params: TXN_PARAM,
         reads: &["transfer", "txn", "account"],
         across: &["entity"],
@@ -990,21 +1122,47 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
 pub const SPENDING_BY_CATEGORY: Read<SpendingTotal> = read(
     ReadDecl {
         name: "money.spending_by_category",
-        shape: Shape::Aggregate,
-        sql: "SELECT COALESCE(SUM(s.amount_minor), 0) AS total_minor, COUNT(*) AS line_count \
-              FROM txn_split s INDEXED BY txn_split_by_category \
-              JOIN txn t ON t.id = s.txn_id \
-              JOIN entity e ON e.id = t.id \
-              WHERE s.category_id = :category \
+        shape: Shape::PagedList,
+        sql: "SELECT a.currency AS currency, SUM(s.amount_minor) AS total_minor, COUNT(*) AS line_count \
+              FROM account a INDEXED BY account_by_currency \
+              CROSS JOIN txn t INDEXED BY txn_by_account_day ON t.account_id = a.id \
+              CROSS JOIN txn_split s ON s.txn_id = t.id \
+              CROSS JOIN entity e ON e.id = t.id \
+              WHERE a.currency > :after_currency AND s.category_id = :category \
                 AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND e.deleted_at IS NULL \
+                AND t.status = 'posted' AND e.deleted_at IS NULL \
                 AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id)",
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id) \
+              GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
         params: SPENDING_PARAMS,
-        reads: &["txn_split", "txn", "transfer"],
+        reads: &["txn_split", "txn", "account", "transfer"],
         across: &["entity"],
-        bound: 1,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("currency", "after_currency")],
+    },
+    SpendingTotal::of,
+);
+
+/// Posted expenses without any category split, kept separate from category totals.
+pub const SPENDING_UNCATEGORIZED: Read<SpendingTotal> = read(
+    ReadDecl {
+        name: "money.spending_uncategorized",
+        shape: Shape::PagedList,
+        sql: "SELECT a.currency AS currency, SUM(t.amount_minor) AS total_minor, COUNT(*) AS line_count \
+              FROM account a INDEXED BY account_by_currency \
+              CROSS JOIN txn t INDEXED BY txn_by_account_day ON t.account_id = a.id \
+              CROSS JOIN entity e ON e.id = t.id \
+              WHERE a.currency > :after_currency AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
+                AND t.status = 'posted' AND t.amount_minor < 0 AND e.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id) \
+              GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
+        params: WINDOW_PARAMS,
+        reads: &["txn", "account", "txn_split", "transfer"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("currency", "after_currency")],
     },
     SpendingTotal::of,
 );
@@ -1012,23 +1170,44 @@ pub const SPENDING_BY_CATEGORY: Read<SpendingTotal> = read(
 pub const CASHFLOW_WINDOW: Read<CashflowTotal> = read(
     ReadDecl {
         name: "money.cashflow_window",
-        shape: Shape::Aggregate,
-        sql: "SELECT COALESCE(SUM(CASE WHEN t.amount_minor > 0 THEN t.amount_minor ELSE 0 END), 0) AS inflow_minor, \
+        shape: Shape::PagedList,
+        sql: "SELECT a.currency AS currency, \
+                     COALESCE(SUM(CASE WHEN t.amount_minor > 0 THEN t.amount_minor ELSE 0 END), 0) AS inflow_minor, \
                      COALESCE(SUM(CASE WHEN t.amount_minor < 0 THEN -t.amount_minor ELSE 0 END), 0) AS outflow_minor, \
                      COUNT(*) AS line_count \
-              FROM txn t INDEXED BY txn_by_day \
-              JOIN entity e ON e.id = t.id \
-              WHERE t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND e.deleted_at IS NULL \
+              FROM account a INDEXED BY account_by_currency \
+              CROSS JOIN txn t INDEXED BY txn_by_account_day ON t.account_id = a.id \
+              CROSS JOIN entity e ON e.id = t.id \
+              WHERE a.currency > :after_currency AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
+                AND t.status = 'posted' AND e.deleted_at IS NULL \
                 AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id)",
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id) \
+              GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
         params: WINDOW_PARAMS,
-        reads: &["txn", "transfer"],
+        reads: &["txn", "account", "transfer"],
         across: &["entity"],
-        bound: 1,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("currency", "after_currency")],
     },
     CashflowTotal::of,
+);
+
+pub const CURRENCIES: Read<CurrencyCode> = read(
+    ReadDecl {
+        name: "money.currencies",
+        shape: Shape::PagedList,
+        sql: "SELECT a.currency AS currency \
+              FROM account a INDEXED BY account_by_currency \
+              CROSS JOIN entity e ON e.id = a.id \
+              WHERE a.currency > :after_currency AND e.deleted_at IS NULL \
+              GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
+        params: &[],
+        reads: &["account"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("currency", "after_currency")],
+    },
+    CurrencyCode::of,
 );
 
 pub const BUDGETS_FOR_MONTH: Read<BudgetRow> = read(
@@ -1040,7 +1219,7 @@ pub const BUDGETS_FOR_MONTH: Read<BudgetRow> = read(
               FROM budget b INDEXED BY budget_by_month \
               JOIN entity ce ON ce.id = b.category_id \
               WHERE b.month = :month AND ce.deleted_at IS NULL \
-              ORDER BY b.category_id ASC LIMIT 200",
+              ORDER BY b.category_id ASC LIMIT 201",
         params: MONTH_PARAM,
         reads: &["budget"],
         across: &["entity"],
@@ -1048,6 +1227,30 @@ pub const BUDGETS_FOR_MONTH: Read<BudgetRow> = read(
         cursor: &[],
     },
     BudgetRow::of,
+);
+
+pub const BUDGET_CONFLICTS: Read<BudgetConflict> = read(
+    ReadDecl {
+        name: "money.budget_conflicts",
+        shape: Shape::PagedList,
+        sql: "SELECT source.month AS month, source.amount_minor AS source_amount_minor, \
+                     source.carry AS source_carry, destination.amount_minor AS destination_amount_minor, \
+                     destination.carry AS destination_carry \
+              FROM budget source INDEXED BY sqlite_autoindex_budget_1 \
+              JOIN budget destination ON destination.month = source.month \
+                AND destination.category_id = :destination \
+              JOIN entity se ON se.id = source.category_id \
+              JOIN entity de ON de.id = destination.category_id \
+              WHERE source.category_id = :source AND source.month > :after_month \
+                AND se.deleted_at IS NULL AND de.deleted_at IS NULL \
+              ORDER BY source.month ASC LIMIT :n",
+        params: BUDGET_CONFLICT_PARAMS,
+        reads: &["budget"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("month", "after_month")],
+    },
+    BudgetConflict::of,
 );
 
 pub const CATEGORIES: Read<CategoryRow> = read(
@@ -1078,7 +1281,7 @@ pub const RULES_BY_CATEGORY: Read<RuleRow> = read(
               FROM rule r INDEXED BY rule_by_category \
               JOIN entity ce ON ce.id = r.category_id \
               WHERE r.category_id = :category AND ce.deleted_at IS NULL \
-              LIMIT 100",
+              LIMIT 101",
         params: CATEGORY_PARAM,
         reads: &["rule"],
         across: &["entity"],
@@ -1095,7 +1298,7 @@ pub const CHECKPOINTS: Read<CheckpointRow> = read(
         sql: "SELECT c.account_id AS account_id, c.day AS day, c.balance_minor AS balance_minor \
               FROM checkpoint c \
               WHERE c.account_id = :account \
-              ORDER BY c.day DESC LIMIT 100",
+              ORDER BY c.day DESC LIMIT 101",
         params: ACCOUNT_PARAM,
         reads: &["checkpoint"],
         across: &[],
@@ -1166,7 +1369,7 @@ pub const LINKED: Read<Id> = read(
               SELECT l.a AS id FROM link l \
               WHERE l.b = :id \
                 AND EXISTS (SELECT 1 FROM entity e WHERE e.id = l.a AND e.deleted_at IS NULL) \
-              ORDER BY id LIMIT 50",
+              ORDER BY id LIMIT 51",
         params: BY_ID_PARAM,
         reads: &[],
         across: &["link", "entity"],
@@ -1183,7 +1386,7 @@ pub const MENTIONED_IN: Read<Titled> = read(
         sql: "SELECT m.note_id AS id, e.title AS title \
               FROM mention m JOIN entity e ON e.id = m.note_id \
               WHERE m.to_id = :id AND e.deleted_at IS NULL \
-              ORDER BY m.note_id DESC LIMIT 20",
+              ORDER BY m.note_id DESC LIMIT 21",
         params: BY_ID_PARAM,
         reads: &[],
         across: &["mention", "entity"],
@@ -1200,7 +1403,7 @@ pub const ATTACHMENTS: Read<EntityRef> = read(
         sql: "SELECT e.id AS id, e.kind AS kind, e.title AS title \
               FROM edge x JOIN entity e ON e.id = x.from_id \
               WHERE x.to_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL \
-              ORDER BY x.from_id DESC LIMIT 20",
+              ORDER BY x.from_id DESC LIMIT 21",
         params: BY_ID_PARAM,
         reads: &[],
         across: &["edge", "entity"],
@@ -1244,11 +1447,13 @@ pub const READS: &[ReadDecl] = &[
     ACCOUNT_LINES.decl,
     VAULT_CURRENCY.decl,
     ACCOUNTS.decl,
+    ACCOUNT_IMPORT_REFS.decl,
     ACCOUNTS_ARCHIVED.decl,
     ACCOUNT_BY_ID.decl,
     ACCOUNT_BALANCE.decl,
     ACCOUNT_LAYOUT.decl,
     TXN_ACTIVITY.decl,
+    TXN_ACTIVITY_FILTERED.decl,
     TXN_BY_ACCOUNT.decl,
     TXN_BY_CATEGORY.decl,
     TXN_BY_ID.decl,
@@ -1256,8 +1461,11 @@ pub const READS: &[ReadDecl] = &[
     TXN_SOURCES.decl,
     TXN_TRANSFER.decl,
     SPENDING_BY_CATEGORY.decl,
+    SPENDING_UNCATEGORIZED.decl,
     CASHFLOW_WINDOW.decl,
+    CURRENCIES.decl,
     BUDGETS_FOR_MONTH.decl,
+    BUDGET_CONFLICTS.decl,
     CATEGORIES.decl,
     RULES_BY_CATEGORY.decl,
     CHECKPOINTS.decl,

@@ -1,10 +1,13 @@
 //! The room runtime: selectors, the shared text field, keep-my-place and reload-on-write, driven
 //! through the same `RoomEvent`s a shell sends.
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::notes;
+use centraid_domain::read::Args;
 use centraid_screens::room::blocks;
 use centraid_screens::room::form::{self, Save};
 use centraid_screens::room::frame::room;
@@ -20,30 +23,70 @@ struct Recorder {
     acts: Mutex<Vec<String>>,
     undone: Mutex<u32>,
     refuse: Mutex<bool>,
+    refuse_undo: Mutex<bool>,
+    no_op: Mutex<bool>,
+    read_calls: AtomicUsize,
+    locker_open: AtomicBool,
+    undo_generation: AtomicU64,
+    reader_path: Mutex<Option<PathBuf>>,
 }
 
 impl Door for Recorder {
+    fn undo_generation(&self) -> u64 {
+        self.undo_generation.load(Ordering::SeqCst)
+    }
+
     fn act(&self, act: &Act) -> Result<Done, Refused> {
         if *self.refuse.lock().unwrap() {
             return Err(Refused("That note changed. Reload.".to_owned()));
         }
         self.acts.lock().unwrap().push(act.name.clone());
+        if *self.no_op.lock().unwrap() {
+            return Ok(Done {
+                sentence: "Nothing changed".to_owned(),
+                undo: false,
+                supersedes_undo: false,
+                output: None,
+            });
+        }
+        self.undo_generation.fetch_add(1, Ordering::SeqCst);
         Ok(Done {
             sentence: "Note moved to trash".to_owned(),
             undo: true,
+            supersedes_undo: true,
+            output: None,
         })
     }
 
     fn undo(&self) -> Result<Done, Refused> {
+        if *self.refuse_undo.lock().unwrap() {
+            return Err(Refused("That record changed. Try again.".to_owned()));
+        }
         *self.undone.lock().unwrap() += 1;
         Ok(Done {
             sentence: "Back where it was".to_owned(),
             undo: false,
+            supersedes_undo: false,
+            output: None,
         })
     }
 
     fn now_ms(&self) -> i64 {
         0
+    }
+
+    fn locker_unlocked(&self) -> bool {
+        self.locker_open.load(Ordering::Relaxed)
+    }
+
+    fn reader(&self) -> Result<centraid_domain::read::Reader, Refused> {
+        self.read_calls.fetch_add(1, Ordering::Relaxed);
+        let path = self.reader_path.lock().unwrap().clone();
+        match path {
+            Some(path) => centraid_domain::read::Reader::open(path)
+                .map_err(|error| Refused(error.to_string())),
+            None => Err(Refused("read fixture unavailable".to_owned())),
+        }
     }
 }
 
@@ -129,6 +172,28 @@ impl RoomScreen for Note {
             .title(&self.0)
             .back(&mut b.sel, "Notes")
             .ready(vec![blocks::prose("A body")])
+            .build()
+    }
+}
+
+struct ReaderParent;
+
+impl RoomScreen for ReaderParent {
+    fn key(&self) -> String {
+        "reader-parent".to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let _ = b.reader();
+        let row = blocks::row(
+            &mut b.sel,
+            "open-child",
+            "Open child",
+            Handler::Open("note/n3".to_owned()),
+        );
+        room(wire::RoomKind::AppPlace, "reader-parent")
+            .title("Reader parent")
+            .ready(vec![row.into_block()])
             .build()
     }
 }
@@ -241,6 +306,9 @@ fn registry() -> Registry {
         .exact("notes", || Box::new(List))
         .exact("twice", || Box::new(Twice))
         .exact("typing", || Box::new(Typing))
+        .exact("tagged-action", || Box::new(TaggedAction))
+        .exact("read-before-save", || Box::new(ReadBeforeSave))
+        .exact("locker", || Box::new(LockerWall))
         .exact("calendar", || {
             Box::new(Calendar {
                 anchor: "2026-11-26".to_owned(),
@@ -250,6 +318,195 @@ fn registry() -> Registry {
             key.strip_prefix("note/")
                 .map(|id| Box::new(Note(id.to_owned())) as Box<dyn RoomScreen>)
         }))
+}
+
+struct LockerWall;
+
+impl RoomScreen for LockerWall {
+    fn key(&self) -> String {
+        "locker".to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let unlock = blocks::action(
+            &mut b.sel,
+            "unlock",
+            "Unlock",
+            "",
+            Handler::Tag("unlock".to_owned()),
+        );
+        room(wire::RoomKind::SystemPlace, "locker")
+            .title("Locker")
+            .secure()
+            .ready(vec![blocks::wall("Locker", "Open", unlock, "Locked")])
+            .build()
+    }
+}
+
+struct ReadBeforeSave;
+
+impl RoomScreen for ReadBeforeSave {
+    fn key(&self) -> String {
+        "read-before-save".to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let rows = b
+            .run(&notes::TRASH, &Args::new())
+            .map(|answer| answer.rows)
+            .unwrap_or_default();
+        let mut room = room(wire::RoomKind::Editor, "read-before-save")
+            .title("Edit")
+            .key(
+                &mut b.sel,
+                "save",
+                wire::RoomKeyRole::Verb,
+                "Check",
+                "Save",
+                Handler::Tag("save".to_owned()),
+            );
+        let _ = rows;
+        room = room.ready(Vec::new());
+        room.build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag == "save" {
+            return match e
+                .door
+                .act(&Act::new("note.edit", json!({ "id": "note-1" })))
+            {
+                Ok(done) => Outcome::done(&done.sentence, done.undo),
+                Err(error) => Outcome::refuse(&error.0),
+            };
+        }
+        Outcome::default()
+    }
+}
+
+struct TaggedAction;
+
+impl RoomScreen for TaggedAction {
+    fn key(&self) -> String {
+        "tagged-action".to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        room(wire::RoomKind::Editor, "tagged-action")
+            .title("Tagged action")
+            .ready(vec![
+                blocks::row(
+                    &mut b.sel,
+                    "run-action",
+                    "Run",
+                    Handler::Tag("run".to_owned()),
+                )
+                .into_block(),
+            ])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag != "run" {
+            return Outcome::default();
+        }
+        match e.door.act(&Act::new("note.edit", json!({"id":"note-1"}))) {
+            Ok(done) => Outcome::done(&done.sentence, done.undo),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+#[test]
+fn a_read_failure_fails_closed_and_retry_rebuilds_instead_of_saving_empty_data() {
+    let door = Recorder::default();
+    let mut rooms = Rooms::new(registry());
+    let opened = rooms
+        .open(&door, "read-before-save", "home", true)
+        .expect("room opens");
+    let Some(wire::room::State::Failed(failed)) = opened.room.state.as_ref() else {
+        panic!("a failed primary read must not become an empty editor")
+    };
+    assert_eq!(failed.sentence, "Couldn't read this. Try again.");
+    assert!(opened.room.header.as_ref().unwrap().keys.is_empty());
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 1);
+
+    assert!(
+        rooms
+            .event(&door, opened.instance, &tap("save"))
+            .expect("stale Save selector is ignored")
+            .is_none()
+    );
+    assert!(door.acts.lock().unwrap().is_empty());
+
+    let retried = rooms
+        .event(&door, opened.instance, &tap(&failed.retry_selector_id))
+        .expect("retry rebuilds the room")
+        .expect("retry returns a shown room");
+    assert!(matches!(
+        retried.room.state,
+        Some(wire::room::State::Failed(_))
+    ));
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 2);
+    assert!(door.acts.lock().unwrap().is_empty());
+}
+
+#[test]
+fn snapshots_have_increasing_revisions_for_one_room_instance() {
+    let door = Recorder::default();
+    let mut rooms = Rooms::new(registry());
+    let opened = rooms.open(&door, "notes", "home", true).unwrap();
+    let search_open = rooms
+        .event(&door, opened.instance, &tap("search"))
+        .unwrap()
+        .unwrap();
+    let search_selector = search_open
+        .room
+        .search
+        .as_ref()
+        .expect("search open")
+        .selector_id
+        .clone();
+    let changed = rooms
+        .event(
+            &door,
+            opened.instance,
+            &type_into(&search_selector, 1, "bread"),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(opened.instance, search_open.instance);
+    assert_eq!(opened.instance, changed.instance);
+    assert!(opened.revision < search_open.revision);
+    assert!(search_open.revision < changed.revision);
+}
+
+#[test]
+fn background_relock_failure_keeps_only_the_locked_wall_and_refusal() {
+    let door = Recorder::default();
+    let mut rooms = Rooms::new(registry());
+    let opened = rooms.open(&door, "locker", "home", true).unwrap();
+    let attempted = AtomicBool::new(false);
+    let locked = rooms.background_lock_locker(&door, || {
+        attempted.store(true, Ordering::Relaxed);
+        Err::<(), _>("injected")
+    });
+    assert!(attempted.load(Ordering::Relaxed));
+    assert_eq!(locked.len(), 1);
+    let wall = &locked[0].room;
+    assert!(wall.secure);
+    assert_eq!(wall.key, "locker");
+    let Some(wire::room::State::Ready(ready)) = wall.state.as_ref() else {
+        panic!("the wall remains ready")
+    };
+    assert!(matches!(
+        ready.blocks[0].kind.as_ref(),
+        Some(wire::room_block::Kind::Wall(_))
+    ));
+    let status = wall.status_line.as_ref().expect("neutral refused status");
+    assert!(status.refused);
+    assert_eq!(status.sentence, "That didn't work. Try again.");
+    assert!(locked[0].revision > opened.revision);
 }
 
 struct Harness {
@@ -402,6 +659,181 @@ fn a_swipe_runs_the_catalogue_action_and_the_status_line_offers_undo() {
 }
 
 #[test]
+fn a_new_room_action_cannot_be_undone_from_an_older_status_line() {
+    let (mut rooms, door) = rooms();
+    let first = rooms.open("notes", "first", true).unwrap();
+    let first = rooms
+        .event(first.instance, &tap("row/n1/trash"))
+        .unwrap()
+        .unwrap();
+    let old_undo = first.room.status_line.unwrap().action_selector_id;
+
+    let second = rooms.open("notes", "second", true).unwrap();
+    let second = rooms
+        .event(second.instance, &tap("row/n2/trash"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        !second
+            .room
+            .status_line
+            .unwrap()
+            .action_selector_id
+            .is_empty()
+    );
+
+    let stale = rooms
+        .event(first.instance, &tap(&old_undo))
+        .unwrap()
+        .unwrap();
+    assert!(
+        stale
+            .room
+            .status_line
+            .unwrap()
+            .action_selector_id
+            .is_empty()
+    );
+    assert!(
+        rooms
+            .event(first.instance, &tap(&old_undo))
+            .unwrap()
+            .is_none(),
+        "a stale second tap remains inert after the refused status rebuild"
+    );
+    assert_eq!(*door.undone.lock().unwrap(), 0);
+    assert_eq!(
+        door.acts.lock().unwrap().as_slice(),
+        ["entity.trash", "entity.trash"],
+        "stale Undo taps do not run the later room's inverse"
+    );
+}
+
+#[test]
+fn a_tag_action_in_another_room_invalidates_the_older_undo() {
+    let (mut rooms, door) = rooms();
+    let first = rooms.open("notes", "first", true).unwrap();
+    let first = rooms
+        .event(first.instance, &tap("row/n1/trash"))
+        .unwrap()
+        .unwrap();
+    let old_undo = first.room.status_line.unwrap().action_selector_id;
+
+    let second = rooms.open("tagged-action", "second", true).unwrap();
+    let second = rooms
+        .event(second.instance, &tap("run-action"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        second.room.status_line.unwrap().sentence,
+        "Note moved to trash"
+    );
+
+    let stale = rooms
+        .event(first.instance, &tap(&old_undo))
+        .unwrap()
+        .expect("first stale tap shows the refusal");
+    let line = stale.room.status_line.unwrap();
+    assert!(line.refused);
+    assert!(line.action_selector_id.is_empty());
+    assert!(
+        rooms
+            .event(first.instance, &tap(&old_undo))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(*door.undone.lock().unwrap(), 0);
+}
+
+#[test]
+fn a_refused_action_does_not_invalidate_an_older_undo() {
+    let (mut rooms, door) = rooms();
+    let first = rooms.open("notes", "first", true).unwrap();
+    let first = rooms
+        .event(first.instance, &tap("row/n1/trash"))
+        .unwrap()
+        .unwrap();
+    let undo = first.room.status_line.unwrap().action_selector_id;
+
+    let second = rooms.open("notes", "second", true).unwrap();
+    *door.refuse.lock().unwrap() = true;
+    let refused = rooms
+        .event(second.instance, &tap("row/n2/trash"))
+        .unwrap()
+        .unwrap();
+    assert!(refused.room.status_line.unwrap().refused);
+
+    *door.refuse.lock().unwrap() = false;
+    let undone = rooms.event(first.instance, &tap(&undo)).unwrap().unwrap();
+    assert_eq!(
+        undone.room.status_line.unwrap().sentence,
+        "Back where it was"
+    );
+    assert_eq!(*door.undone.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_noop_action_does_not_invalidate_an_older_undo() {
+    let (mut rooms, door) = rooms();
+    let first = rooms.open("notes", "first", true).unwrap();
+    let first = rooms
+        .event(first.instance, &tap("row/n1/trash"))
+        .unwrap()
+        .unwrap();
+    let undo = first.room.status_line.unwrap().action_selector_id;
+
+    let second = rooms.open("notes", "second", true).unwrap();
+    *door.no_op.lock().unwrap() = true;
+    let no_op = rooms
+        .event(second.instance, &tap("row/n2/trash"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        no_op
+            .room
+            .status_line
+            .unwrap()
+            .action_selector_id
+            .is_empty()
+    );
+
+    let undone = rooms.event(first.instance, &tap(&undo)).unwrap().unwrap();
+    assert_eq!(
+        undone.room.status_line.unwrap().sentence,
+        "Back where it was"
+    );
+    assert_eq!(*door.undone.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_failed_undo_keeps_its_retry_status() {
+    let (mut rooms, door) = rooms();
+    let first = rooms.open("notes", "first", true).unwrap();
+    let first = rooms
+        .event(first.instance, &tap("row/n1/trash"))
+        .unwrap()
+        .unwrap();
+    let undo = first.room.status_line.unwrap().action_selector_id;
+
+    *door.refuse_undo.lock().unwrap() = true;
+    let failed = rooms.event(first.instance, &tap(&undo)).unwrap().unwrap();
+    let line = failed.room.status_line.unwrap();
+    assert!(line.refused);
+    assert!(!line.action_selector_id.is_empty());
+
+    *door.refuse_undo.lock().unwrap() = false;
+    let retried = rooms
+        .event(failed.instance, &tap(&line.action_selector_id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        retried.room.status_line.unwrap().sentence,
+        "Back where it was"
+    );
+    assert_eq!(*door.undone.lock().unwrap(), 1);
+}
+
+#[test]
 fn a_refused_action_shows_the_cores_sentence_and_nothing_else() {
     let (mut rooms, door) = rooms();
     *door.refuse.lock().unwrap() = true;
@@ -457,9 +889,26 @@ fn keep_my_place_saves_on_push_and_restores_once_on_pop() {
     let first = rooms.open("notes", "t", true).unwrap();
     let id = first.instance;
     assert!(rooms.event(id, &scrolled("row/n2", 420)).unwrap().is_none());
-    rooms.event(id, &tap("search")).unwrap();
+    let search_open = first
+        .room
+        .search
+        .as_ref()
+        .expect("search control exists")
+        .selector_id
+        .clone();
+    let opened_search = rooms
+        .event(id, &tap(&search_open))
+        .unwrap()
+        .expect("search opens");
+    let search_input = opened_search
+        .room
+        .search
+        .as_ref()
+        .expect("search input exists")
+        .selector_id
+        .clone();
     let typed = rooms
-        .event(id, &type_into("search", 1, "bread"))
+        .event(id, &type_into(&search_input, 1, "bread"))
         .unwrap()
         .unwrap();
     assert_eq!(titles(&typed.room), ["Bread", "Banana bread"]);
@@ -509,18 +958,41 @@ fn a_commit_reloads_only_the_rooms_whose_reads_it_reaches() {
 
 #[test]
 fn a_covered_room_is_not_reloaded_but_is_built_again_when_uncovered() {
-    let (mut rooms, _) = rooms();
-    let first = rooms.open("notes", "t", true).unwrap();
+    let database = tempfile::NamedTempFile::new().expect("reader database");
+    let door = Recorder::default();
+    *door.reader_path.lock().unwrap() = Some(database.path().to_owned());
+    let registry = Registry::new()
+        .exact("reader-parent", || Box::new(ReaderParent))
+        .with(Box::new(|key| {
+            key.strip_prefix("note/")
+                .map(|id| Box::new(Note(id.to_owned())) as Box<dyn RoomScreen>)
+        }));
+    let mut rooms = Rooms::new(registry);
+    let first = rooms.open(&door, "reader-parent", "t", true).unwrap();
+    let reads_after_first_build = door.read_calls.load(Ordering::Relaxed);
+    assert_eq!(reads_after_first_build, 1);
     let child = rooms
-        .event(first.instance, &tap("row/n3"))
+        .event(&door, first.instance, &tap("open-child"))
         .unwrap()
         .unwrap();
     assert!(
-        rooms.changed(["entity"]).is_empty(),
+        rooms.changed(&door, ["entity"]).is_empty(),
         "the child reads nothing"
     );
-    let back = rooms.event(child.instance, &tap("back")).unwrap().unwrap();
+    assert_eq!(
+        door.read_calls.load(Ordering::Relaxed),
+        reads_after_first_build,
+        "a covered parent does not run its build reads"
+    );
+    let back = rooms
+        .event(&door, child.instance, &tap("back"))
+        .unwrap()
+        .unwrap();
     assert_eq!(back.instance, first.instance);
+    assert!(
+        door.read_calls.load(Ordering::Relaxed) > reads_after_first_build,
+        "uncovering rebuilds the parent and runs its declared read"
+    );
 }
 
 #[test]

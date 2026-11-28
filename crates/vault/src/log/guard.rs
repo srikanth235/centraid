@@ -82,6 +82,12 @@ pub struct Pending {
     /// The first instant a handler stamped with (`touch`, `insert_entity`): the commit's drain
     /// stamps the entities the triggers found with the same one, so a commit is one instant.
     instant: Option<String>,
+    /// The timestamp supplied to command handlers. It is separate from `instant` because fixture
+    /// and maintenance commits may deliberately stamp rows with a historical value.
+    command_instant: Option<String>,
+    /// Blob files whose database claims were collected by a command. The files are removed only
+    /// after the outermost transaction commits and a final reference check succeeds.
+    released_blobs: BTreeSet<String>,
     /// The command (or other producer) the commit is for: the `cause` of the history it keeps.
     producer: String,
     /// Whether the commit is a quiet save (an editor's autosave): see [`CommitTx::set_quiet`].
@@ -110,6 +116,27 @@ impl<'conn> CommitTx<'conn> {
     #[must_use]
     pub const fn connection(&self) -> &'conn Connection {
         self.connection
+    }
+
+    /// The one timestamp shared by every nested command in this commit.
+    ///
+    /// The first caller supplies the clock value; later nested callers receive that same value.
+    pub fn instant(&self, proposed: impl FnOnce() -> String) -> String {
+        let mut pending = self.pending.borrow_mut();
+        pending.command_instant.get_or_insert_with(proposed).clone()
+    }
+
+    /// Defer deleting a collected blob's device file until the outer transaction is durable.
+    ///
+    /// Invalid hashes are ignored so this cleanup path cannot be used to address arbitrary store
+    /// paths. The outer commit performs a final database reference check before removal.
+    pub fn defer_blob_release(&self, hash: &str) {
+        if crate::blob::is_hash(hash) {
+            self.pending
+                .borrow_mut()
+                .released_blobs
+                .insert(hash.to_owned());
+        }
     }
 
     /// Name the producer of this commit — a command name, an import, the
@@ -245,12 +272,27 @@ pub struct ChangeCensus {
 #[derive(Debug, Clone)]
 pub struct CommitResult<T> {
     pub value: T,
+    /// Entity states this transaction actually changed, with their settled revision heads.
+    /// This is captured after history settles and before COMMIT, so callers never have to infer
+    /// their own revision from reads that can race a later writer.
+    pub settled_entities: Vec<SettledEntity>,
     /// Rows the `update_hook` saw. Zero is an honest answer: a body that wrote
     /// nothing moved nothing.
     pub rows: usize,
     /// The tables that changed, in name order. **This is what a change event
     /// is made of** — the shell re-reads the screens that read these tables.
     pub tables: Vec<String>,
+}
+
+/// An entity whose canonical history state changed in the enclosing commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledEntity {
+    /// The entity whose state changed.
+    pub id: String,
+    /// Whether this commit created the entity (new rows have revision head zero).
+    pub created: bool,
+    /// Revision head after history settled in this transaction.
+    pub revision_head: i64,
 }
 
 /// What the hook fills and the guard reads: the tables and the row count.
@@ -290,6 +332,7 @@ impl Vault {
             let value = body(&tx)?;
             return Ok(CommitResult {
                 value,
+                settled_entities: Vec::new(),
                 rows: 0,
                 tables: Vec::new(),
             });
@@ -316,7 +359,7 @@ impl Vault {
         };
 
         *self.pending.borrow_mut() = Pending::default();
-        let outcome = (|| -> Result<T> {
+        let outcome = (|| -> Result<(T, Vec<SettledEntity>, Vec<String>)> {
             let connection = self.connection();
             let tx = CommitTx {
                 connection: &connection,
@@ -324,14 +367,16 @@ impl Vault {
                 pending: &self.pending,
             };
             let value = body(&tx)?;
-            let now = self.clock().now_text();
+            let (now, stamp_now) = {
+                let mut pending = self.pending.borrow_mut();
+                let now = pending
+                    .command_instant
+                    .get_or_insert_with(|| self.clock().now_text())
+                    .clone();
+                let stamp_now = pending.instant.clone().unwrap_or_else(|| now.clone());
+                (now, stamp_now)
+            };
             // Entities the triggers found take the instant the handlers already stamped with.
-            let stamp_now = self
-                .pending
-                .borrow()
-                .instant
-                .clone()
-                .unwrap_or_else(|| now.clone());
             // Auto-derive touched entities from the connection's TEMP triggers: every direct
             // mutation to an entity, host row, child row, or edge stamps `updated_at` (when
             // appropriate) and joins `owed` for search + alerts automatically.
@@ -360,16 +405,23 @@ impl Vault {
             // The history is part of the commit too: the states it replaced are kept with the
             // change that replaced them, or neither lands.
             let settling = self.pending.borrow().settling();
-            crate::history::settle(&connection, &now, &settling)?;
+            let settled_entities = crate::history::settle(&connection, &now, &settling)?;
             bump_writes(&connection, &census, &now)?;
-            Ok(value)
+            let released_blobs = self
+                .pending
+                .borrow()
+                .released_blobs
+                .iter()
+                .cloned()
+                .collect();
+            Ok((value, settled_entities, released_blobs))
         })();
 
         self.depth.set(0);
         *self.pending.borrow_mut() = Pending::default();
 
         match outcome {
-            Ok(value) => {
+            Ok((value, settled_entities, released_blobs)) => {
                 if let Err(error) = crate::stage::reached(crate::stage::Stage::BeforeCommit) {
                     let _ = self.connection().execute_batch("ROLLBACK");
                     let _ = hook.take(&census);
@@ -385,6 +437,17 @@ impl Vault {
                     let _ = hook.take(&census);
                     return Err(VaultError::from_sqlite("committing", error));
                 }
+                // The SQL claim was collected inside the transaction, but removing its file is
+                // irreversible. Recheck all keeping references only after the outer COMMIT, then
+                // remove files while this commit path still owns the vault connection.
+                if let (Some(store), Ok(unclaimed)) = (
+                    self.blobs(),
+                    crate::blob::unclaimed_hashes(&self.connection(), &released_blobs),
+                ) {
+                    for hash in unclaimed {
+                        let _ = store.remove(&hash);
+                    }
+                }
                 // The commit is durable; a fault test may stop the process here.
                 let _ = crate::stage::reached(crate::stage::Stage::Committed);
                 // READ AFTER THE COMMIT, and cleared only then. A census read
@@ -399,6 +462,7 @@ impl Vault {
                 tracing::debug!(rows, tables = tables.len(), "commit");
                 Ok(CommitResult {
                     value,
+                    settled_entities,
                     rows,
                     tables,
                 })

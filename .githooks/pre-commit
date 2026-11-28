@@ -112,22 +112,61 @@ EOF
 fi
 
 SECRET_RE='BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}'
-MODEL_RE='\b(claude-(3|4|opus|sonnet|haiku)|gpt-[345]|chatgpt|gemini-[12]|o[13]-(preview|mini))\b'
+MODEL_RE='(^|[^[:alnum:]_])(claude-(3|4|opus|sonnet|haiku)|gpt-[345]|chatgpt|gemini-[12]|o[13]-(preview|mini))([^[:alnum:]_]|$)'
+
+# A grep compile/read failure is different from "no match". Check each
+# pattern before scanning, then handle grep's 0/1/other statuses explicitly.
+check_pattern() {
+  if printf '' | grep -"$2" "$1" >/dev/null 2>&1; then
+    return 0
+  else
+    code=$?
+    if [ "$code" -ne 1 ]; then
+      fail "grep could not compile a content-scan pattern (exit $code)"
+      return 1
+    fi
+  fi
+}
+
+scan_files() {
+  pattern="$1"
+  files="$2"
+  matches="$3"
+  flags="$4"
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    [ -f "$file" ] || continue
+    if grep -"$flags" "$pattern" "$file" >/dev/null 2>&1; then
+      printf '%s\n' "$file" >> "$matches"
+    else
+      code=$?
+      if [ "$code" -ne 1 ]; then
+        fail "grep could not scan $file (exit $code)"
+      fi
+    fi
+  done < "$files"
+}
+
+check_pattern "$SECRET_RE" E || STATUS=1
+check_pattern "$MODEL_RE" Ei || STATUS=1
+
+SECRET_HITS="$TMP_DIR/secret-hits"
+MODEL_HITS="$TMP_DIR/model-hits"
+: > "$SECRET_HITS"
+: > "$MODEL_HITS"
 
 if [ -s "$TMP_CONTENT" ]; then
+  scan_files "$SECRET_RE" "$TMP_CONTENT" "$SECRET_HITS" E
   while IFS= read -r hit; do
     [ -n "$hit" ] && fail "possible secret in content: $hit"
-  done <<EOF
-$(tr '\n' '\0' < "$TMP_CONTENT" | xargs -0 -r grep -El "$SECRET_RE" 2>/dev/null || true)
-EOF
+  done < "$SECRET_HITS"
 fi
 
 if [ -s "$TMP_MODELS" ]; then
+  scan_files "$MODEL_RE" "$TMP_MODELS" "$MODEL_HITS" Ei
   while IFS= read -r hit; do
     [ -n "$hit" ] && fail "model name refused: $hit"
-  done <<EOF
-$(tr '\n' '\0' < "$TMP_MODELS" | xargs -0 -r grep -Eil "$MODEL_RE" 2>/dev/null || true)
-EOF
+  done < "$MODEL_HITS"
 fi
 
 if [ "$DESIGN_TOUCHED" -eq 1 ] && [ "$ALL" -eq 0 ]; then

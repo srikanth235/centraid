@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized] target(s) in 0.19s
+     Running tests/tasks.rs (target/debug/deps/tasks-7aa6decef2284f08)
+
+running 1 test
+test reopening_refuses_to_trash_a_successor_edited_since_completion ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.18s

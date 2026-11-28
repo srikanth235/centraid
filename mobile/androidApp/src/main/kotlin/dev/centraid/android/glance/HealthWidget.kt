@@ -9,21 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.util.AtomicFile
 import android.util.SizeF
 import android.widget.RemoteViews
-import dev.centraid.android.MainActivity
 import dev.centraid.android.R
-import java.io.IOException
+import dev.centraid.design.KitWords
 
-/**
- * HEALTH (#1185): today's steps, sleep and activity, 2x2 (the first figure big) and 4x2 (a 2x2 grid
- * of figures). A framework `AppWidgetProvider` over `RemoteViews`, like Agenda's: it draws the one
- * snapshot file Rust's `health.glance` service keeps ([HealthSnapshot.FILE] under `filesDir`) and
- * never opens the vault. The app pushes redraws ([keep]); the one timer is an inexact alarm at the
- * snapshot's `refresh_after` that redraws into the stale words. Privacy ruling: `home_screen` only
- * (see `glance_health_info.xml`), never the lock screen.
- */
+/** A view over the selected vault's Core-owned `widget.health` snapshot. */
 public class HealthWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) = reload(context)
 
@@ -34,50 +25,24 @@ public class HealthWidget : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) = reload(context)
 
-    /** The refresh alarm lands here (it is aimed at this receiver); everything else is the platform's. */
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == ACTION_REFRESH) reload(context) else super.onReceive(context, intent)
     }
 
     internal companion object {
-        /** A Health widget's tap: the app on this action with one OPAQUE KEY as [GlanceWidgets.EXTRA_OPEN_KEY]. */
-        const val ACTION_HEALTH_OPEN: String = "dev.centraid.action.HEALTH_OPEN"
-
-        /** The alarm's broadcast: redraw, so a snapshot past its `refresh_after` shows its stale words. */
         const val ACTION_REFRESH: String = "dev.centraid.action.HEALTH_GLANCE_REFRESH"
-
         private const val SLOT_OPEN = 400
-        private const val REQUEST_REFRESH = 4
-
-        /** The width from which the 4x2 layout is drawn (dp), as Agenda's. */
         private const val WIDE_DP = 220
-
         private val GRID_LABELS = intArrayOf(R.id.health_label_0, R.id.health_label_1, R.id.health_label_2, R.id.health_label_3)
         private val GRID_TEXTS = intArrayOf(R.id.health_text_0, R.id.health_text_1, R.id.health_text_2, R.id.health_text_3)
         private val GRID_CELLS = intArrayOf(R.id.health_cell_0, R.id.health_cell_1, R.id.health_cell_2, R.id.health_cell_3)
 
-        /**
-         * WRITE THE DOCUMENT, THEN REDRAW. Atomic, readable by the widget the moment it lands. [name]
-         * is the file Rust named; only a plain name is written. Throws [IOException] when the file
-         * could not be written (the effect is then answered failed).
-         */
         fun keep(context: Context, name: String, document: ByteArray) {
-            if (name.isEmpty() || name.contains('/') || name == "." || name == "..") {
-                throw IOException("the snapshot's file name is not a plain name")
-            }
-            val file = AtomicFile(HealthSnapshot.file(context, name))
-            val out = file.startWrite()
-            try {
-                out.write(document)
-                file.finishWrite(out)
-            } catch (error: IOException) {
-                file.failWrite(out)
-                throw error
-            }
+            if (name != HealthSnapshot.KEY) return
+            HealthSnapshot.store(context, document.toString(Charsets.UTF_8))
             reload(context)
         }
 
-        /** Redraw every placed Health widget from the file as it is now, and set the timer. */
         fun reload(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val snapshot = HealthSnapshot.load(context)
@@ -97,123 +62,92 @@ public class HealthWidget : AppWidgetProvider() {
             schedule(context, ids.isNotEmpty(), snapshot, now)
         }
 
-        /**
-         * The one timer: an inexact alarm (no exact-alarm permission, does not wake the phone) at a
-         * ready snapshot's `refresh_after`. Cancelled when no widget is placed or the time has passed.
-         */
         private fun schedule(context: Context, placed: Boolean, snapshot: HealthSnapshot?, now: Long) {
             val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val pending = PendingIntent.getBroadcast(
                 context,
-                REQUEST_REFRESH,
+                SLOT_OPEN,
                 Intent(ACTION_REFRESH).setClass(context, HealthWidget::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            val at = snapshot?.takeIf { it.state == "ready" }?.refreshAtMillis()
-            if (!placed || at == null || at <= now) alarms.cancel(pending) else alarms.set(AlarmManager.RTC, at, pending)
+            val at = snapshot?.refreshAfterMs?.takeIf { it > now }
+            if (!placed || at == null) alarms.cancel(pending) else alarms.set(AlarmManager.RTC, at, pending)
         }
 
-        /** A TAP: the app on [ACTION_HEALTH_OPEN] with the core's opaque [key]; with none, the app as its launcher icon opens it. */
-        private fun open(context: Context, key: String?): PendingIntent? {
-            if (key.isNullOrEmpty()) {
-                val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
-                return PendingIntent.getActivity(context, SLOT_OPEN, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            }
-            val intent = Intent(context, MainActivity::class.java)
-                .setAction(ACTION_HEALTH_OPEN)
-                .putExtra(GlanceWidgets.EXTRA_OPEN_KEY, key)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            return PendingIntent.getActivity(context, SLOT_OPEN, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        }
-
-        /**
-         * The one sentence drawn instead of figures, or null when the figures are the truth: empty
-         * and unavailable say so; a stale document says [HealthWords.stale] (its hint rides under it);
-         * a ready one with no figure says [HealthWords.nothing].
-         */
-        private fun sentence(snapshot: HealthSnapshot, now: Long): String? = when {
-            snapshot.state == "empty" -> snapshot.words.empty
-            snapshot.state != "ready" -> snapshot.words.unavailable
-            snapshot.isStale(now) -> snapshot.words.stale
-            snapshot.figures.isEmpty() -> snapshot.words.nothing
-            else -> null
-        }
-
-        private fun hint(snapshot: HealthSnapshot, now: Long): String? =
-            if (snapshot.state == "ready" && snapshot.isStale(now)) snapshot.words.staleHint else null
-
-        fun small(context: Context, snapshot: HealthSnapshot?, now: Long): RemoteViews {
+        private fun small(context: Context, snapshot: HealthSnapshot?, now: Long): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.glance_health_small)
             open(context, snapshot?.open)?.let { views.setOnClickPendingIntent(R.id.glance_root, it) }
             if (snapshot == null) return bare(context, views)
-            val message = sentence(snapshot, now)
-            val hint = hint(snapshot, now)
-            val first = if (message == null) snapshot.figures.first() else null
-            val caption = if (first?.metric == "steps") snapshot.words.stepsCaption else ""
-            val sleep = if (message == null) snapshot.sleepLine else ""
-            views.setTextViewText(R.id.glance_title, snapshot.words.title)
+            val stale = snapshot.stale(now)
+            val first = if (stale) null else snapshot.metrics.firstOrNull()
+            val line = if (stale) "" else snapshot.lines.firstOrNull()?.text.orEmpty()
+            val message = if (stale) snapshot.staleSentence else snapshot.summary
+            views.setTextViewText(R.id.glance_title, snapshot.title)
             views.show(R.id.health_figure, first != null)
-            views.show(R.id.health_caption, caption.isNotEmpty())
-            views.show(R.id.health_sleep, sleep.isNotEmpty())
-            views.show(R.id.glance_message, message != null)
-            views.show(R.id.health_hint, hint != null)
-            if (first != null) views.setTextViewText(R.id.health_figure, first.text)
-            views.setTextViewText(R.id.health_caption, caption)
-            views.setTextViewText(R.id.health_sleep, sleep)
-            if (message != null) views.setTextViewText(R.id.glance_message, message)
-            if (hint != null) views.setTextViewText(R.id.health_hint, hint)
-            views.describe(R.id.glance_root, snapshot.words.title, first?.text.orEmpty(), caption, sleep, message.orEmpty(), hint.orEmpty())
+            views.show(R.id.health_caption, first?.label?.isNotEmpty() == true)
+            views.show(R.id.health_sleep, line.isNotEmpty())
+            views.show(R.id.glance_message, first == null && message.isNotEmpty())
+            views.show(R.id.health_hint, false)
+            if (first != null) {
+                views.setTextViewText(R.id.health_figure, first.text)
+                views.setTextViewText(R.id.health_caption, first.label)
+            }
+            if (line.isNotEmpty()) views.setTextViewText(R.id.health_sleep, line)
+            if (first == null) views.setTextViewText(R.id.glance_message, message)
+            views.describe(R.id.glance_root, snapshot.title, first?.label.orEmpty(), first?.text.orEmpty(), line, message)
             return views
         }
 
-        fun wide(context: Context, snapshot: HealthSnapshot?, now: Long): RemoteViews {
+        private fun wide(context: Context, snapshot: HealthSnapshot?, now: Long): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.glance_health_wide)
             open(context, snapshot?.open)?.let { views.setOnClickPendingIntent(R.id.glance_root, it) }
             if (snapshot == null) {
-                // Every slot is set every time: an update re-applies onto the view already on screen.
                 hideCells(views, 0)
                 views.show(R.id.health_hint, false)
                 return bare(context, views)
             }
-            val message = sentence(snapshot, now)
-            val hint = hint(snapshot, now)
-            val figures = if (message == null) snapshot.figures.take(GRID_CELLS.size) else emptyList()
-            views.setTextViewText(R.id.glance_title, snapshot.words.title)
-            views.show(R.id.glance_message, message != null)
-            views.show(R.id.health_hint, hint != null)
-            if (message != null) views.setTextViewText(R.id.glance_message, message)
-            if (hint != null) views.setTextViewText(R.id.health_hint, hint)
-            val said = mutableListOf(snapshot.words.title)
-            figures.forEachIndexed { slot, figure ->
-                views.show(GRID_CELLS[slot], true)
-                views.setTextViewText(GRID_LABELS[slot], figure.label)
-                views.setTextViewText(GRID_TEXTS[slot], figure.text)
-                views.describe(GRID_CELLS[slot], figure.label, figure.text)
-                said += figure.label
-                said += figure.text
+            val stale = snapshot.stale(now)
+            val message = if (stale) snapshot.staleSentence else snapshot.summary
+            val metrics = if (stale) emptyList() else snapshot.metrics.take(GRID_CELLS.size)
+            views.setTextViewText(R.id.glance_title, snapshot.title)
+            views.show(R.id.glance_message, metrics.isEmpty() && message.isNotEmpty())
+            views.show(R.id.health_hint, false)
+            if (metrics.isEmpty()) views.setTextViewText(R.id.glance_message, message)
+            val spoken = mutableListOf(snapshot.title)
+            metrics.forEachIndexed { index, metric ->
+                views.show(GRID_CELLS[index], true)
+                views.setTextViewText(GRID_LABELS[index], metric.label)
+                views.setTextViewText(GRID_TEXTS[index], metric.text)
+                views.describe(GRID_CELLS[index], metric.label, metric.text)
+                spoken += metric.label
+                spoken += metric.text
             }
-            hideCells(views, figures.size)
-            said += message.orEmpty()
-            said += hint.orEmpty()
-            views.describe(R.id.glance_root, *said.toTypedArray())
+            hideCells(views, metrics.size)
+            spoken += message
+            views.describe(R.id.glance_root, *spoken.toTypedArray())
             return views
         }
 
         private fun hideCells(views: RemoteViews, from: Int) {
-            for (slot in from until GRID_CELLS.size) views.show(GRID_CELLS[slot], false)
+            for (index in from until GRID_CELLS.size) views.show(GRID_CELLS[index], false)
         }
 
         private fun bare(context: Context, views: RemoteViews): RemoteViews {
-            val name = "Health"
-            val unavailable = "Open Centraid"
-            views.setTextViewText(R.id.glance_title, name)
-            views.setTextViewText(R.id.glance_message, unavailable)
+            val title = context.applicationInfo.loadLabel(context.packageManager).toString()
+            views.setTextViewText(R.id.glance_title, title)
+            views.setTextViewText(R.id.glance_message, KitWords.OPEN)
             views.show(R.id.glance_message, true)
             for (id in intArrayOf(R.id.health_figure, R.id.health_caption, R.id.health_sleep, R.id.health_hint)) {
                 views.show(id, false)
             }
-            views.describe(R.id.glance_root, name, unavailable)
+            views.describe(
+                R.id.glance_root,
+                title,
+                KitWords.OPEN,
+            )
             return views
         }
+
+        private fun open(context: Context, url: String?) = GlanceWidgets.openUrl(context, url, SLOT_OPEN)
     }
 }

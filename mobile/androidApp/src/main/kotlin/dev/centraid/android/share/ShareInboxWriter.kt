@@ -19,6 +19,8 @@ internal object ShareInboxWriter {
     const val TYPE_URL: String = "url"
 
     private const val CHUNK_BYTES: Int = 64 * 1024
+    const val MAX_FILE_BYTES: Long = 512L * 1024L * 1024L
+    const val MAX_TEXT_BYTES: Int = 1024 * 1024
     private val random = SecureRandom()
 
     fun inboxDir(context: Context): File = File(context.applicationContext.filesDir, INBOX_DIR)
@@ -75,6 +77,7 @@ internal object ShareInboxWriter {
         val effectiveMime = mime.ifBlank {
             if (type == TYPE_URL) "text/uri-list" else "text/plain"
         }
+        require(text.toByteArray(Charsets.UTF_8).size <= MAX_TEXT_BYTES) { "shared text is too large" }
         return writeItem(
             inboxDir = inboxDir,
             uuid = uuid,
@@ -105,7 +108,9 @@ internal object ShareInboxWriter {
         fromApp = fromApp,
         receivedAtMs = receivedAtMs,
     ) { out ->
-        out.write(text.toByteArray(Charsets.UTF_8))
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_TEXT_BYTES) { "shared text is too large" }
+        out.write(bytes)
     }
 
     fun writeUrl(
@@ -125,7 +130,9 @@ internal object ShareInboxWriter {
         fromApp = fromApp,
         receivedAtMs = receivedAtMs,
     ) { out ->
-        out.write(url.trim().toByteArray(Charsets.UTF_8))
+        val bytes = url.trim().toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_TEXT_BYTES) { "shared URL is too large" }
+        out.write(bytes)
     }
 
     fun writeFile(
@@ -136,6 +143,7 @@ internal object ShareInboxWriter {
         fromApp: String = "",
         receivedAtMs: Long = System.currentTimeMillis(),
         uuid: String = newUuidV7(receivedAtMs),
+        maxBytes: Long = MAX_FILE_BYTES,
     ): File = writeItem(
         inboxDir = inboxDir,
         uuid = uuid,
@@ -145,11 +153,17 @@ internal object ShareInboxWriter {
         fromApp = fromApp,
         receivedAtMs = receivedAtMs,
     ) { out ->
+        require(maxBytes in 0L..MAX_FILE_BYTES) { "invalid share size limit" }
         val buffer = ByteArray(CHUNK_BYTES)
+        var totalBytes = 0L
         while (true) {
             val read = source.read(buffer)
             if (read <= 0) break
+            if (read.toLong() > maxBytes - totalBytes) {
+                throw IOException("shared file exceeds the size limit")
+            }
             out.write(buffer, 0, read)
+            totalBytes += read
         }
     }
 

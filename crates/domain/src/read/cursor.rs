@@ -89,20 +89,21 @@ pub fn decode(read: &ReadDecl, cursor: &str) -> Result<Vec<Term>> {
         .collect()
 }
 
-/// The terms a first page binds: a value past every key, so the keyset predicate keeps its index
-/// seek. The highest string, `char(1114111)`, sorts after any id, instant or slug, and after every
-/// number (SQLite orders a number before any text); a key that runs upward binds `i64::MIN`,
-/// which sorts before any text and any number.
+/// The terms a first page binds. Empty text is below every valid ascending text key and keeps the
+/// keyset predicate indexable; integer sentinels are not interchangeable with text in SQLite.
 #[must_use]
 pub fn first_page(read: &ReadDecl) -> Vec<Term> {
     read.cursor
         .iter()
-        .map(|key| {
-            if key.ascending {
-                Term::Int(i64::MIN)
-            } else {
+        .map(|key| match (key.ascending, key.term) {
+            (true, super::ParamTy::Text | super::ParamTy::Id | super::ParamTy::Day) => {
+                Term::Text(String::new())
+            }
+            (false, super::ParamTy::Text | super::ParamTy::Id | super::ParamTy::Day) => {
                 Term::Text(char::MAX.to_string())
             }
+            (true, super::ParamTy::Int) => Term::Int(i64::MIN),
+            (false, super::ParamTy::Int) => Term::Int(i64::MAX),
         })
         .collect()
 }
@@ -192,15 +193,46 @@ mod tests {
     fn the_first_page_binds_a_value_past_every_key() {
         let keys = first_page(&TWO);
         assert_eq!(keys[1], Term::Text("\u{10FFFF}".to_owned()));
+        let text_up = ReadDecl {
+            cursor: &[Key {
+                column: "title",
+                param: "title",
+                ascending: true,
+                term: super::super::ParamTy::Text,
+            }],
+            ..TWO
+        };
+        assert_eq!(first_page(&text_up), vec![Term::Text(String::new())]);
+        let int_up = ReadDecl {
+            cursor: &[Key {
+                column: "position",
+                param: "position",
+                ascending: true,
+                term: super::super::ParamTy::Int,
+            }],
+            ..TWO
+        };
+        assert_eq!(first_page(&int_up), vec![Term::Int(i64::MIN)]);
         let up = ReadDecl {
             cursor: &[Key {
                 column: "at",
                 param: "a",
                 ascending: true,
+                term: super::super::ParamTy::Text,
             }],
             ..TWO
         };
-        assert_eq!(first_page(&up), vec![Term::Int(i64::MIN)]);
+        assert_eq!(first_page(&up), vec![Term::Text(String::new())]);
+        let int_down = ReadDecl {
+            cursor: &[Key {
+                column: "position",
+                param: "position",
+                ascending: false,
+                term: super::super::ParamTy::Int,
+            }],
+            ..TWO
+        };
+        assert_eq!(first_page(&int_down), vec![Term::Int(i64::MAX)]);
     }
 
     #[test]

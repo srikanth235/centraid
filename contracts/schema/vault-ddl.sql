@@ -13,6 +13,9 @@
 -- `crates/vault/tests/ladder_ddl.rs` founds a vault and diffs this file
 -- against its live schema on every run.
 
+-- index account_by_currency on account
+CREATE INDEX account_by_currency ON account(currency, id);
+
 -- index account_by_type on account
 CREATE INDEX account_by_type ON account(type, id);
 
@@ -88,6 +91,9 @@ CREATE INDEX entity_by_trashed_by ON entity(trashed_by) WHERE trashed_by IS NOT 
 -- index entity_by_updated on entity
 CREATE INDEX entity_by_updated ON entity(kind, deleted_at, updated_at, id);
 
+-- index entity_note_by_title_nocase on entity
+CREATE INDEX entity_note_by_title_nocase ON entity(kind, title COLLATE NOCASE, id) WHERE kind = 'note' AND title <> '' AND deleted_at IS NULL;
+
 -- index entity_pinned on entity
 CREATE INDEX entity_pinned     ON entity(kind, pinned_at, id)   WHERE pinned_at IS NOT NULL;
 
@@ -101,7 +107,7 @@ CREATE INDEX entity_starred    ON entity(kind, starred_at, id)  WHERE starred_at
 CREATE INDEX entity_trashed    ON entity(deleted_at, n) WHERE deleted_at IS NOT NULL;
 
 -- index event_by_place on event
-CREATE INDEX event_by_place ON event(place_id) WHERE place_id IS NOT NULL;
+CREATE INDEX event_by_place ON event(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
 
 -- index event_by_rule on event
 CREATE INDEX event_by_rule  ON event(starts, id) WHERE rule IS NOT NULL;
@@ -199,11 +205,14 @@ CREATE INDEX note_asset_by_blob ON note_asset(blob);
 -- index note_asset_by_note on note_asset
 CREATE INDEX note_asset_by_note ON note_asset(note_id, position, id);
 
+-- index note_by_display_title on note
+CREATE INDEX note_by_display_title ON note(COALESCE(NULLIF(substr(substr(body, 1, instr(body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE, id);
+
 -- index note_by_journal on note
 CREATE INDEX note_by_journal ON note(journal_on, id) WHERE journal_on IS NOT NULL;
 
 -- index occurrence_by_moved on occurrence
-CREATE INDEX occurrence_by_moved ON occurrence(starts, series_id) WHERE starts IS NOT NULL;
+CREATE INDEX occurrence_by_moved ON occurrence(starts, series_id, original_start) WHERE starts IS NOT NULL;
 
 -- index occurrence_by_place on occurrence
 CREATE INDEX occurrence_by_place ON occurrence(place_id) WHERE place_id IS NOT NULL;
@@ -239,7 +248,7 @@ CREATE UNIQUE INDEX person_date_one_of_a_single_kind ON person_date(person_id, k
 CREATE INDEX photo_by_blob        ON photo(blob);
 
 -- index photo_by_burst on photo
-CREATE INDEX photo_by_burst       ON photo(burst) WHERE burst IS NOT NULL;
+CREATE INDEX photo_by_burst       ON photo(burst, taken_at, id) WHERE burst IS NOT NULL;
 
 -- index photo_by_edited_from on photo
 CREATE INDEX photo_by_edited_from ON photo(edited_from) WHERE edited_from IS NOT NULL;
@@ -251,7 +260,7 @@ CREATE INDEX photo_by_form        ON photo(form, taken_at, id);
 CREATE INDEX photo_by_motion      ON photo(motion_blob) WHERE motion_blob IS NOT NULL;
 
 -- index photo_by_place on photo
-CREATE INDEX photo_by_place       ON photo(place_id) WHERE place_id IS NOT NULL;
+CREATE INDEX photo_by_place       ON photo(place_id, taken_at DESC, id DESC) WHERE place_id IS NOT NULL;
 
 -- index photo_by_taken on photo
 CREATE INDEX photo_by_taken       ON photo(taken_at, id);
@@ -320,7 +329,7 @@ CREATE INDEX task_by_scheduled ON task(scheduled_on, id) WHERE scheduled_on IS N
 CREATE INDEX task_by_series    ON task(series_id, due, id) WHERE series_id IS NOT NULL;
 
 -- index touch_by_place on touch
-CREATE INDEX touch_by_place ON touch(place_id) WHERE place_id IS NOT NULL;
+CREATE INDEX touch_by_place ON touch(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
 
 -- index touch_by_start on touch
 CREATE INDEX touch_by_start ON touch(starts, id);
@@ -344,7 +353,7 @@ CREATE INDEX txn_match_dismissal_by_statement ON txn_match_dismissal(statement_i
 CREATE INDEX txn_split_by_category ON txn_split(category_id, txn_id);
 
 -- index workout_by_place on workout
-CREATE INDEX workout_by_place ON workout(place_id) WHERE place_id IS NOT NULL;
+CREATE INDEX workout_by_place ON workout(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
 
 -- index workout_by_start on workout
 CREATE INDEX workout_by_start ON workout(starts, id);
@@ -358,7 +367,7 @@ CREATE TABLE account (
   kind          TEXT GENERATED ALWAYS AS ('account') VIRTUAL,
   type          TEXT NOT NULL,
   type_domain   TEXT GENERATED ALWAYS AS ('account_type') VIRTUAL,
-  currency      TEXT NOT NULL CHECK (length(currency) = 3 AND currency = upper(currency)),
+  currency      TEXT NOT NULL CHECK (length(currency) = 3 AND currency GLOB '[A-Z][A-Z][A-Z]'),
   -- Where the account stood on `opening_on`, SIGNED (a card owes: negative). The balance on any day is
   -- this plus the posted lines AFTER `opening_on`, derived at read time.
   opening_minor INTEGER NOT NULL DEFAULT 0,
@@ -1040,7 +1049,9 @@ CREATE TABLE revision_blob (
 -- table rule on rule
 CREATE TABLE rule (
   id            TEXT PRIMARY KEY,
-  pattern       TEXT NOT NULL CHECK (json_valid(pattern) AND json_type(pattern) = 'object' AND json_extract(pattern, '$.v') IS 1),
+  pattern       TEXT NOT NULL CHECK (json_valid(pattern) AND json_type(pattern) = 'object'
+                 AND ifnull(json_type(pattern, '$.v') = 'integer', 0)
+                 AND json_extract(pattern, '$.v') IS 1),
   -- The name the line shows once the rule has run: the payee, not the bank's words (which stay in
   -- `source.stated`). NULL leaves the line's name alone.
   display_name  TEXT CHECK (display_name IS NULL OR length(trim(display_name)) > 0),
@@ -1049,8 +1060,9 @@ CREATE TABLE rule (
   position      REAL NOT NULL,
   created_at    TEXT NOT NULL CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
   FOREIGN KEY (category_id, category_kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
-  CHECK (json_extract(pattern, '$.match') IN ('is', 'contains', 'matches')
-     AND json_type(pattern, '$.text') = 'text' AND length(trim(json_extract(pattern, '$.text'))) > 0
+  CHECK (ifnull(json_extract(pattern, '$.match') IN ('is', 'contains', 'matches'), 0)
+     AND ifnull(json_type(pattern, '$.text') = 'text', 0)
+     AND ifnull(length(trim(json_extract(pattern, '$.text'))) > 0, 0)
      AND (json_type(pattern, '$.min') IS NULL OR (json_type(pattern, '$.min') = 'integer' AND json_extract(pattern, '$.min') >= 0))
      AND (json_type(pattern, '$.max') IS NULL OR (json_type(pattern, '$.max') = 'integer' AND json_extract(pattern, '$.max') >= 0))
      AND (json_type(pattern, '$.min') IS NULL OR json_type(pattern, '$.max') IS NULL
@@ -1208,7 +1220,7 @@ CREATE TABLE vault (
   name       TEXT NOT NULL CHECK (length(trim(name)) > 0),
   self_id    TEXT NOT NULL,
   self_kind  TEXT GENERATED ALWAYS AS ('person') VIRTUAL,
-  currency   TEXT NOT NULL CHECK (length(currency) = 3 AND currency = upper(currency)),
+  currency   TEXT NOT NULL CHECK (length(currency) = 3 AND currency GLOB '[A-Z][A-Z][A-Z]'),
   zone       TEXT CHECK (zone IS NULL OR length(trim(zone)) > 0),
   created_at TEXT NOT NULL CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
   -- How many commits changed something a screen reads, and when the last did, on the vault's

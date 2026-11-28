@@ -1,0 +1,21 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 2.13s
+     Running tests/room_calendar_regressions.rs (target/debug/deps/room_calendar_regressions-e34c3abeff6a4db2)
+
+running 14 tests
+test concurrent_event_edit_refuses_stale_save_and_keeps_local_draft ... ok
+test changing_a_start_shifts_its_untouched_end_and_keeps_a_non_utc_zone ... ok
+test event_form_can_invite_a_known_person_without_an_email_address ... ok
+test month_navigation_keeps_the_selected_day_after_a_short_month ... ok
+test event_form_invites_by_email_without_asking_for_a_person_id ... ok
+test floating_series_skip_and_move_overrides_match_their_canonical_wall_keys ... ok
+test overnight_multiday_and_midnight_events_are_clipped_per_civil_day ... ok
+test tapping_new_event_day_overrides_an_abandoned_draft_day ... ok
+test split_this_and_following_uses_the_selected_series_occurrence ... ok
+test month_range_reads_continue_past_the_first_page ... ok
+test calendar_trash_includes_all_sixty_rows ... ok
+test week_navigation_displays_the_monday_first_civil_week ... ok
+test title_edit_preserves_complex_rrule_and_zone_and_never_clears_it_explicitly ... ok
+test weekly_series_expands_each_occurrence_in_the_visible_month ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s

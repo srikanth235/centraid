@@ -69,6 +69,30 @@ class CameraRollFollowReaderTest {
     }
 
     @Test
+    fun deferredCursorIsOpaqueBoundedAndRetriesOnlyLater() {
+        val refs = (0 until 32).map { "video:$it" }
+        val cursor = requireNotNull(CameraRollFollowReader.encodeCursor("v|store|94|2026|91", refs))
+        val decoded = CameraRollFollowReader.decodeCursor(cursor)
+
+        assertEquals("v|store|94|2026|91", decoded.scanCursor)
+        assertEquals(refs, decoded.deferredRefs)
+        assertTrue(cursor.length <= 4_096)
+        assertTrue(CameraRollFollowReader.encodeCursor("next", refs + "image:33") == null)
+
+        val waiting = JSONObject(
+            CameraRollFollowReader.snapshotJson(
+                RollPageResult(emptyList(), cursor, exhausted = false),
+                emptyList(),
+                emptyList(),
+                hasMore = false,
+            ),
+        )
+        assertFalse(waiting.getBoolean("complete"))
+        assertFalse(waiting.getBoolean("has_more"))
+        assertEquals(cursor, waiting.getJSONObject("origin").getString("cursor"))
+    }
+
+    @Test
     fun byteBoundedPrefixResumesFromLastStagedAssetWithoutSkippingRemainder() {
         val first = RollAssetRecord(
             after = "after-first", video = false, byteSize = 8, title = "one.jpg",

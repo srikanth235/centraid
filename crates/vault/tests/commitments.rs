@@ -21,6 +21,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use centraid_vault::Clock;
 use centraid_vault::backup::files::RENTERS;
 use centraid_vault::commands::follow::SYSTEMS;
 use centraid_vault::lookups::LOOKUP_TABLES;
@@ -735,10 +736,21 @@ fn is_structural(connection: &Connection, table: &str, column: &str) -> bool {
             |row| row.get(0),
         )
         .unwrap_or(false);
-    if keyed || LOOKUP_TABLES.contains(&table) {
-        return true;
-    }
-    if column == "id" || column == "kind" || column.ends_with("_id") || column.ends_with("_kind") {
+    let primary_key: bool = connection
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_xinfo(?1) WHERE name = ?2 AND pk > 0)",
+            [table, column],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+    // A text identity key is structural even if it is a UNIQUE column rather than rowid PK.
+    if keyed
+        || primary_key
+        || column == "id"
+        || column.ends_with("_id")
+        || column == "external_id"
+        || LOOKUP_TABLES.contains(&table)
+    {
         return true;
     }
     let sql = table_sql(connection, table)
@@ -748,14 +760,83 @@ fn is_structural(connection: &Connection, table: &str, column: &str) -> bool {
     let own = column_definition(&sql, column);
     own.contains("REFERENCES")
         || own.contains("GENERATED")
-        || own.contains(&format!("{column} IN ("))
-        || sql.contains(&format!("{column} IN ("))
-        || sql.contains(&format!("json_valid({column})"))
-        || sql.contains(&format!("date({column})"))
-        || sql.contains(&format!("length({column}) = 64"))
+        || (own.contains("CHECK") && own.contains(" IN ("))
+        || sql.contains(&format!("CHECK ({column} IN ("))
+        || own.contains(&format!("json_valid({column})"))
+        || own.contains(&format!("date({column})"))
         || ["%Y-%m-%dT%H:%M:%fZ", "%Y-%m-%dT%H:%M"]
             .iter()
-            .any(|shape| sql.contains(&format!("strftime('{shape}', {column}) IS {column}")))
+            .any(|shape| {
+                sql.replace(' ', "")
+                    .contains(&format!("strftime('{shape}',{column})IS{column}"))
+            })
+        || sql.contains(&format!("date({column}) IS {column}"))
+        || own.contains(&format!("length({column}) = 64"))
+        || ["%Y-%m-%dT%H:%M:%fZ", "%Y-%m-%dT%H:%M"]
+            .iter()
+            .any(|shape| {
+                own.replace(' ', "")
+                    .contains(&format!("strftime('{shape}',{column})IS{column}"))
+                    || sql
+                        .replace(' ', "")
+                        .contains(&format!("strftime('{shape}',{column})IS{column}"))
+            })
+}
+
+/// Does one of the two text writers actually select this column from its declared table? Ignore
+/// comments and match a select-list expression and its FROM scope, not a substring anywhere in the
+/// writer source.
+fn selected_by_text_writer(table: &str, column: &str) -> bool {
+    let source = TEXT_OF
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    let mut rest = source.as_str();
+    while let Some((_, after_select)) = rest.split_once("select ") {
+        rest = after_select;
+        let Some((select_list, after_from)) = rest.split_once(" from ") else {
+            continue;
+        };
+        let from_scope = after_from
+            .split(" where ")
+            .next()
+            .unwrap_or(after_from)
+            .split(" order by ")
+            .next()
+            .unwrap_or(after_from)
+            .split(" group by ")
+            .next()
+            .unwrap_or(after_from)
+            .split(" limit ")
+            .next()
+            .unwrap_or(after_from)
+            .split(" union ")
+            .next()
+            .unwrap_or(after_from);
+        let tables: Vec<&str> = from_scope
+            .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+            .filter(|word| !word.is_empty())
+            .collect();
+        let selects_column = select_list.split(',').any(|expression| {
+            let expression = expression.trim();
+            let expression = expression
+                .split_once(" as ")
+                .map_or(expression, |(selected, _)| selected.trim());
+            expression == column || expression.ends_with(&format!(".{column}"))
+        });
+        if selects_column && tables.contains(&table) {
+            return true;
+        }
+    }
+    table == "entity"
+        && column == "title"
+        && include_str!("../src/index.rs").contains("INSERT INTO search (rowid, title, body)")
+        && include_str!("../src/index.rs").contains("row.title")
 }
 
 fn why_of(table: &str, column: &str) -> Option<&'static Text> {
@@ -789,7 +870,6 @@ const TEXT: &[(&str, &str, Text)] = &[
         "arrived_label",
         Text::Not("a file or device name an item came in with, cut to a length, never content"),
     ),
-    ("action_key", "key", Text::Not("an act's correlation token")),
     (
         "action_key",
         "asked",
@@ -828,11 +908,6 @@ const TEXT: &[(&str, &str, Text)] = &[
         "revision",
         "cause",
         Text::Not("the name of the command that made the change"),
-    ),
-    (
-        "revision_blob",
-        "slot",
-        Text::Not("which column a kept blob was in"),
     ),
     ("revision_blob", "media_type", Text::Not("a MIME type")),
     ("derivative", "media_type", Text::Not("a MIME type")),
@@ -893,7 +968,6 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("photo", "burst", Text::Not("a group key the camera minted")),
     ("account", "currency", Text::Not("an ISO code")),
     ("txn", "original_currency", Text::Not("an ISO code")),
-    ("budget", "month", Text::Not("a month")),
     (
         "rule",
         "display_name",
@@ -978,7 +1052,6 @@ const TEXT: &[(&str, &str, Text)] = &[
         "after",
         Text::Not("a cursor in id order over what a label feeds, not prose"),
     ),
-    ("alert", "reminder_id", Text::Not("a reminder's id")),
     (
         "alert",
         "timing",
@@ -994,11 +1067,6 @@ const TEXT: &[(&str, &str, Text)] = &[
         "search_word",
         "word",
         Text::Not("the index's own vocabulary, kept as a list"),
-    ),
-    (
-        "index_state",
-        "self_id",
-        Text::Not("the id of the vault this file belongs to"),
     ),
 ];
 
@@ -1018,6 +1086,7 @@ fn every_text_column_is_findable_sealed_or_argued_out() {
         let mut seen = BTreeSet::new();
         let mut unplaced = Vec::new();
         let mut redundant = Vec::new();
+        let mut unselected = Vec::new();
         for schema in ["main", "ix"] {
             let names: Vec<String> = connection
                 .prepare(&format!(
@@ -1041,20 +1110,24 @@ fn every_text_column_is_findable_sealed_or_argued_out() {
                     [&table],
                     |row| row.get(0),
                 )?;
-                let columns: Vec<(String, String)> = connection
+                let columns: Vec<(String, String, i64)> = connection
                     .prepare(&format!(
-                        "SELECT name, type FROM pragma_table_xinfo('{table}', '{schema}')"
+                        "SELECT name, type, pk FROM pragma_table_xinfo('{table}', '{schema}')"
                     ))?
-                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
                     .collect::<rusqlite::Result<_>>()?;
                 let _ = sql;
-                for (column, declared) in columns {
+                for (column, declared, primary_key) in columns {
                     if !declared.eq_ignore_ascii_case("TEXT") {
                         continue;
                     }
                     seen.insert((table.clone(), column.clone()));
                     let placed = TEXT.iter().any(|(t, c, _)| *t == table && *c == column);
-                    let structural = schema == "main" && is_structural(connection, &table, &column);
+                    let structural = if schema == "main" {
+                        is_structural(connection, &table, &column)
+                    } else {
+                        primary_key > 0 || column == "id" || column.ends_with("_id")
+                    };
                     if !placed && !structural {
                         unplaced.push(format!("{table}.{column}"));
                     }
@@ -1084,11 +1157,8 @@ fn every_text_column_is_findable_sealed_or_argued_out() {
         );
         for (table, column, why) in TEXT {
             // A column called findable is one the index's text or past-words writer reads.
-            if matches!(why, Text::Found) {
-                assert!(
-                    TEXT_OF.contains(&format!("\"{column}\"")) || TEXT_OF.contains(column),
-                    "{table}.{column} is called findable and no text writer names `{column}`"
-                );
+            if matches!(why, Text::Found) && !selected_by_text_writer(table, column) {
+                unselected.push(format!("{table}.{column}"));
             }
             if let Text::Not(reason) = why {
                 assert!(
@@ -1097,6 +1167,10 @@ fn every_text_column_is_findable_sealed_or_argued_out() {
                 );
             }
         }
+        assert!(
+            unselected.is_empty(),
+            "TEXT calls these columns findable but neither index writer selects them: {unselected:?}"
+        );
         Ok(())
     });
 }
@@ -1135,4 +1209,161 @@ fn a_sealed_column_is_named_by_neither_text_writer_as_text() {
             );
         }
     }
+}
+
+fn vault_with_plannable_rows(path: &std::path::Path) -> centraid_vault::Vault {
+    let vault = centraid_vault::Vault::create(path).expect("creates a vault");
+    vault.found("Stats", "Stats Owner").expect("founds it");
+    for n in 0..200 {
+        let id = vault.ids().next();
+        let title = format!("Stats note {n}");
+        vault
+            .commit(|tx| {
+                tx.insert_entity(&id, Kind::Note, &title, "2026-03-01T09:00:00.000Z")?;
+                tx.connection().execute(
+                    "INSERT INTO note (id, body) VALUES (?1, 'searchable words')",
+                    [&id],
+                )?;
+                Ok(())
+            })
+            .expect("inserts a note");
+    }
+    vault
+        .read(|connection| {
+            let _: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM entity WHERE kind = 'note' AND deleted_at IS NULL AND title = 'Stats note 7'",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(())
+        })
+        .expect("plans a selective read");
+    vault
+}
+
+fn assert_entity_statistics(path: &std::path::Path) {
+    let connection = rusqlite::Connection::open(path).expect("opens the closed file");
+    let analyzed: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = 'entity'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("reads planner statistics");
+    assert!(analyzed > 0, "close/drop runs PRAGMA optimize");
+}
+
+fn updated_at(vault: &centraid_vault::Vault, id: &str) -> String {
+    vault
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT updated_at FROM entity WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )?)
+        })
+        .expect("reads the timestamp")
+}
+
+#[test]
+fn a_noop_write_touches_nothing_and_a_mixed_commit_shares_one_instant() {
+    const AT: &str = "2026-03-01T09:00:00.000Z";
+    let w = World::new("commit_noop_touch");
+    let vault = w.vault();
+    let event = vault.ids().next();
+    let note = vault.ids().next();
+    let other = vault.ids().next();
+    vault
+        .commit(|tx| {
+            let connection = tx.connection();
+            tx.insert_entity_in(&event, Kind::Event, "Series", Some("calendar:default"), AT)?;
+            connection.execute(
+                "INSERT INTO event (id, starts, timing, rule)
+                 VALUES (?1, '2026-03-02', 'all-day', 'FREQ=WEEKLY')",
+                [&event],
+            )?;
+            tx.insert_entity(&note, Kind::Note, "Note", AT)?;
+            connection.execute("INSERT INTO note (id, body) VALUES (?1, 'same')", [&note])?;
+            tx.insert_entity(&other, Kind::Note, "Other", AT)?;
+            connection.execute("INSERT INTO note (id, body) VALUES (?1, 'same')", [&other])?;
+            Ok(())
+        })
+        .expect("a series and two notes");
+
+    let upsert = |starts: &str| {
+        vault
+            .commit(|tx| {
+                let changed = tx.connection().execute(
+                    "INSERT INTO occurrence (series_id, series_timing, original_start, starts, timing)
+                     VALUES (?1, 'all-day', '2026-03-09', ?2, 'all-day')
+                     ON CONFLICT (series_id, original_start)
+                     DO UPDATE SET starts = excluded.starts
+                     WHERE occurrence.starts IS NOT excluded.starts",
+                    rusqlite::params![&event, starts],
+                )?;
+                if changed > 0 {
+                    tx.touch(&event, &w.scratch.clock.now_text())?;
+                }
+                Ok(())
+            })
+            .expect("upserts an occurrence");
+    };
+    w.scratch.clock.advance_ms(60_000);
+    upsert("2026-03-10");
+    let first = updated_at(vault, &event);
+    assert_ne!(first, AT, "a changed occurrence stamps its series");
+    w.scratch.clock.advance_ms(60_000);
+    upsert("2026-03-10");
+    assert_eq!(
+        updated_at(vault, &event),
+        first,
+        "same values stamp nothing"
+    );
+    vault
+        .commit(|tx| {
+            tx.connection()
+                .execute("UPDATE note SET body = 'same' WHERE id = ?1", [&note])?;
+            Ok(())
+        })
+        .expect("a no-op host update");
+    assert_eq!(
+        updated_at(vault, &note),
+        AT,
+        "a no-op update stamps nothing"
+    );
+
+    let before = w.scratch.clock.now_text();
+    w.scratch.clock.advance_ms(60_000);
+    vault
+        .commit(|tx| {
+            tx.touch(&note, &before)?;
+            tx.connection()
+                .execute("UPDATE note SET body = 'changed' WHERE id = ?1", [&other])?;
+            Ok(())
+        })
+        .expect("a mixed commit");
+    assert_eq!(updated_at(vault, &note), before);
+    assert_eq!(
+        updated_at(vault, &other),
+        before,
+        "the automatic stamp shares the touch instant"
+    );
+}
+
+#[test]
+fn a_closed_vault_learns_statistics_for_its_plannable_reads() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let path = dir.path().join("vault.db");
+    let vault = vault_with_plannable_rows(&path);
+    vault.close().expect("closes");
+    assert_entity_statistics(&path);
+}
+
+#[test]
+fn a_dropped_vault_learns_statistics_for_its_plannable_reads() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let path = dir.path().join("vault.db");
+    let vault = vault_with_plannable_rows(&path);
+    drop(vault);
+    assert_entity_statistics(&path);
 }

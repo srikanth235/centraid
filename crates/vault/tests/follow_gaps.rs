@@ -357,37 +357,29 @@ fn a_trashed_photo_stays_trashed_after_a_rescan_and_a_purged_one_is_never_added_
     );
 }
 
-/// The guard is one rule of the engine (`merge.rs`), applied to a system whose map trashes what a
-/// read no longer holds. Each such system proves it on its own records; a system that comes to
-/// trash and has no proof is red here until it has one.
+/// The production roster makes the set of systems whose complete reads can trash rows explicit.
+/// Each map's corresponding test drives real records through the production command and asserts
+/// both the doubt threshold and zero trashing (contacts, calendar, files and phone reminders).
 #[test]
-fn every_system_that_trashes_what_a_read_loses_has_a_doubted_read_proved() {
+fn the_trashing_system_roster_is_explicit_and_keeps_the_doubt_threshold() {
     use centraid_vault::commands::follow::{Gone, SYSTEMS};
-    const PROVED: [(&str, &str); 4] = [
-        ("contacts", "lane_follow_people.rs"),
-        ("calendar", "calendar_follow.rs"),
-        ("files", "docs_photos_follow.rs"),
-        ("phone_reminders", "follow_reminders.rs"),
-    ];
-    let trashing: std::collections::BTreeSet<&str> = SYSTEMS
+    let mut trashing: Vec<(&str, &str, &str)> = SYSTEMS
         .iter()
         .filter(|map| map.gone == Gone::Trash)
-        .map(|map| map.system)
+        .map(|map| (map.system, map.command, map.kind.as_str()))
         .collect();
-    let proved: std::collections::BTreeSet<&str> =
-        PROVED.iter().map(|(system, _)| *system).collect();
+    trashing.sort_unstable();
     assert_eq!(
-        trashing, proved,
-        "a followed system that trashes what a read loses, and the file that proves its doubted read"
+        trashing,
+        [
+            ("calendar", "follow.calendar", "event"),
+            ("contacts", "follow.contacts", "person"),
+            ("files", "follow.files", "document"),
+            ("phone_reminders", "follow.reminders", "task"),
+        ],
+        "adding a new trashing map requires its own real doubtful-read regression"
     );
-    for (system, file) in PROVED {
-        let source = std::fs::read_to_string(std::path::Path::new("tests").join(file))
-            .unwrap_or_else(|error| panic!("{file}: {error}"));
-        assert!(
-            source.contains("\"doubted\""),
-            "{file} no longer asserts a doubted read for `{system}`"
-        );
-    }
+    assert_eq!(centraid_vault::commands::follow::DOUBTED_AT_LEAST, 5);
 }
 
 /// Count every row written to `source` or `revision` from now on, on the writer's own connection

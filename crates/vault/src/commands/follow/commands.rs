@@ -12,7 +12,7 @@ use crate::commands::{
 use crate::error::{Result, VaultError};
 
 use super::merge::{current, known_origin, write_fields};
-use super::{Gone, Maps, SYSTEMS, SystemMap, Systems, apply};
+use super::{Maps, SYSTEMS, SystemMap, Systems, apply};
 
 // ---------------------------------------------------------------------------
 // What the system says that differs
@@ -259,6 +259,55 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         )));
     }
     let records = ctx.input.get("records").and_then(Json::as_array);
+    let gone = ctx.input.get("gone").and_then(Json::as_array);
+    let device_id = ctx
+        .input
+        .get("origin")
+        .and_then(|origin| origin.get("device_id"))
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    if let Some(gone) = gone {
+        if gone.len() > 20_000 {
+            return Ok(Some(
+                "At most 20,000 explicitly gone source IDs can be sent at once.".to_owned(),
+            ));
+        }
+        let explicit_file_gone = map.command == "follow.files" && map.gone == super::Gone::Trash;
+        if map.gone != super::Gone::Forget && !explicit_file_gone {
+            return Ok(Some(format!(
+                "`{}` forgets no deleted record: its rows follow a complete read",
+                map.system
+            )));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for value in gone {
+            let Some(id) = value.as_str() else {
+                return Ok(Some("A gone source ID is not readable.".to_owned()));
+            };
+            if id.trim().is_empty() || id.trim() != id {
+                return Ok(Some(
+                    "Every gone source needs its stable source ID.".to_owned(),
+                ));
+            }
+            if !seen.insert(id) {
+                return Ok(Some(
+                    "A source ID was listed as gone more than once.".to_owned(),
+                ));
+            }
+            if records.into_iter().flatten().any(|record| {
+                record.get("external_id").and_then(Json::as_str) == Some(id)
+                    && record
+                        .get("device_id")
+                        .and_then(Json::as_str)
+                        .unwrap_or_default()
+                        == device_id
+            }) {
+                return Ok(Some(
+                    "A source ID cannot be both present and gone in one pass.".to_owned(),
+                ));
+            }
+        }
+    }
     for record in records.into_iter().flatten() {
         let id = record
             .get("external_id")
@@ -347,12 +396,6 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "a cursor is a phone store's, with the install that read it".to_owned(),
         ));
     }
-    if ctx.input.get("gone").is_some() && map.gone != Gone::Forget {
-        return Ok(Some(format!(
-            "`{}` forgets no deleted record: its rows follow a complete read",
-            map.system
-        )));
-    }
     Ok(None)
 }
 
@@ -398,8 +441,9 @@ const SCHEMA: &str = r#"{
     },
     "complete": { "type": "boolean" },
     "since": { "type": "string" },
-    "gone": { "type": "array", "items": { "type": "string" },
-      "description": "The source ids the store says were deleted since the cursor (a delta's, in place of a complete read): the row is kept and its source forgotten. Only for a map whose gone rows are kept." }
+    "gone": { "type": "array", "maxItems": 20000, "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Stable source IDs explicitly confirmed absent by a completed metadata walk. For files with Gone::Trash these exact IDs are settled as absent while omitted content-page rows remain unchanged; only Core may send them after walk_complete. For maps whose policy is Forget, only these source links are forgotten." }
   }
 }"#;
 

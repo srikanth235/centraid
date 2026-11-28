@@ -168,6 +168,51 @@ fn an_export_is_a_vcf_that_reads_back_and_a_list_is_its_own_file() {
 }
 
 #[test]
+fn contact_import_reports_created_and_updated_targets_for_one_atomic_undo() {
+    let w = World::new();
+    let existing = w.ok("person.add", json!({ "title": "Maya Rao" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cards = "BEGIN:VCARD\nVERSION:3.0\nFN:Maya Rao\nTITLE:Designer\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:New Person\nEMAIL:new@example.com\nEND:VCARD\n";
+    let imported = w.ok("person.import_vcf", json!({ "cards": cards }));
+    assert_eq!(imported["created_items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        imported["updated_items"].as_array().unwrap().len(),
+        1,
+        "{imported}"
+    );
+    let updated = &imported["updated_items"][0];
+    assert_eq!(updated["id"], existing);
+    let undone = w.ok(
+        "history.restore_many",
+        json!({
+            "items": [{
+                "id": updated["id"],
+                "seq": updated["seq"],
+                "expected_rev": updated["expected_rev"]
+            }],
+            "trash_items": imported["created_items"].clone()
+        }),
+    );
+    assert_eq!(undone["items"].as_array().unwrap().len(), 1);
+    assert_eq!(undone["trashed"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        w.count(&format!(
+            "SELECT COUNT(*) FROM person WHERE id = '{existing}' AND role IS NULL"
+        )),
+        1
+    );
+    let created = imported["created_items"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        w.count(&format!(
+            "SELECT COUNT(*) FROM entity WHERE id = '{created}' AND deleted_at IS NOT NULL"
+        )),
+        1
+    );
+}
+
+#[test]
 fn one_person_is_their_own_card_named_for_them() {
     let w = World::new();
     w.ok("person.import_vcf", json!({ "cards": FILE }));
@@ -325,4 +370,71 @@ fn a_spreadsheet_round_trips_the_same_people_and_a_matching_row_only_adds() {
     let said = other.ok("person.import_csv", json!({ "csv": sparse }));
     assert_eq!(said["merged"], 1);
     assert_eq!(dates(&other, "Sam"), ["birthday:--03-14:"]);
+}
+
+#[test]
+fn person_date_normalize_refuses_non_ascii_without_panicking() {
+    for invalid in ["--aéa", "aé-b-cd-ef", "--02-0é"] {
+        assert_eq!(
+            centraid_vault::commands::person_date::normalize(invalid),
+            None
+        );
+    }
+    assert_eq!(
+        centraid_vault::commands::person_date::normalize("--02-29").as_deref(),
+        Some("--02-29")
+    );
+}
+
+#[test]
+fn two_contact_matches_do_not_add_a_single_date_twice_in_one_import() {
+    let w = World::new();
+    let bob = w.ok("person.add", json!({ "title": "Bob Smith" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    w.ok(
+        "person.save_contact_point",
+        json!({ "id": bob, "kind": "phone", "value": "+1 555 012 3456" }),
+    );
+    let cards = concat!(
+        "BEGIN:VCARD\nVERSION:3.0\nFN:Robert Smith\nBDAY:1990-01-01\nTEL:+1 555 012 3456\nEND:VCARD\n",
+        "BEGIN:VCARD\nVERSION:3.0\nFN:Bobby Smith\nBDAY:1990-02-02\nTEL:+1 555 012 3456\nEND:VCARD\n"
+    );
+    let preview = w.ok(
+        "person.import_vcf",
+        json!({ "cards": cards, "dry_run": true }),
+    );
+    assert_eq!(preview["cards"], 2);
+    let imported = w.ok("person.import_vcf", json!({ "cards": cards }));
+    assert_eq!(imported["added"], 0);
+    assert_eq!(
+        w.count(&format!(
+            "SELECT COUNT(*) FROM person_date WHERE person_id = '{bob}' AND kind = 'birthday'"
+        )),
+        1
+    );
+}
+
+#[test]
+fn a_vcard_preview_reports_cards_beyond_the_bounded_import_window() {
+    let w = World::new();
+    let mut cards = String::new();
+    for number in 0..20_001 {
+        cards.push_str(&format!(
+            "BEGIN:VCARD\nVERSION:3.0\nFN:Person {number}\nEND:VCARD\n"
+        ));
+    }
+    let preview = w.ok(
+        "person.import_vcf",
+        json!({ "cards": cards, "dry_run": true }),
+    );
+    assert_eq!(preview["cards"], 20_000);
+    assert_eq!(preview["truncated"], 1);
+    assert_eq!(preview["added"], 20_000);
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM person"),
+        1,
+        "preview writes no people"
+    );
 }

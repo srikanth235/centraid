@@ -78,14 +78,8 @@ fn handle_shell_band(tag: &str) -> Option<Outcome> {
 }
 
 fn entity_route(kind: &str, id: &str) -> Option<String> {
-    match kind {
-        "person" => Some(format!("person/{id}")),
-        "workout" => Some(format!("health/workout/{id}")),
-        "locker_item" => Some(format!("locker/item/{id}")),
-        "txn" => Some(format!("money/txn/{id}")),
-        "account" => Some(format!("money/account/{id}")),
-        _ => None,
-    }
+    let route = super::home::route_for_entity(kind, id);
+    (route != super::shell::HOME).then_some(route)
 }
 
 struct ChatRootRoom;
@@ -312,12 +306,8 @@ impl RoomScreen for ThreadsListRoom {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "next:search/more" {
-            e.ui.advance_search_page();
-            return Outcome::default();
-        }
-        if tag == "next_page" {
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag.starts_with("next:") {
             self.loaded = self.page_size().saturating_add(50);
         }
         Outcome::default()

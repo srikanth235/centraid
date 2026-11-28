@@ -4,13 +4,18 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::READS;
-use centraid_domain::apps::{self, entity};
+use centraid_domain::apps::{self, calendar, entity, money, people};
+use centraid_domain::read::door::run_on;
 use centraid_domain::read::plan::{Allowlist, Finding};
-use centraid_domain::read::{Args, Key, Param, ParamTy, ReadDecl, ReadError, Shape, desc, param};
+use centraid_domain::read::{
+    Args, Key, Param, ParamTy, Read, ReadDecl, ReadError, Shape, asc, asc_int, desc, desc_int,
+    param, read,
+};
 use common::{World, Year3Shape};
+use proptest::prelude::*;
 
 fn root() -> std::path::PathBuf {
     centraid_ontology::scratch::repo_root()
@@ -24,6 +29,34 @@ fn the_registry() -> &'static [ReadDecl] {
 fn every_declared_read_passes_its_authorizer_and_its_plan_gate() {
     let world = World::new("reads-gate");
     let reader = world.reader();
+    let series_plan = reader
+        .inspect(&calendar::OCCURRENCES_BY_SERIES.decl)
+        .expect("series exception read has a valid plan");
+    assert!(
+        series_plan
+            .plan
+            .iter()
+            .any(|line| line.detail.contains("sqlite_autoindex_occurrence_1")),
+        "series exceptions use the composite primary key: {:?}",
+        series_plan.plan
+    );
+    assert!(
+        series_plan.findings.is_empty(),
+        "{:?}",
+        series_plan.findings
+    );
+    let moved_plan = reader
+        .inspect(&calendar::MOVED_OCCURRENCES.decl)
+        .expect("moved exception read has a valid plan");
+    assert!(
+        moved_plan
+            .plan
+            .iter()
+            .any(|line| line.detail.contains("occurrence_by_moved")),
+        "moved exceptions use their start index: {:?}",
+        moved_plan.plan
+    );
+    assert!(moved_plan.findings.is_empty(), "{:?}", moved_plan.findings);
     let allowlist = Allowlist::load(&root()).expect("the ledger");
     let mut excused = BTreeSet::new();
     let mut names = BTreeSet::new();
@@ -62,6 +95,131 @@ fn every_declared_read_passes_its_authorizer_and_its_plan_gate() {
 }
 
 #[test]
+fn filtered_title_reads_find_unicode_substrings_before_the_page_limit() {
+    let world = World::new("filtered-title-reads");
+    let notebook = world.notebook("Search fixture");
+    for index in 0..260 {
+        world.note(&format!("Archive {index:03}"), &notebook);
+    }
+    let target = world.note("Zebra Café planning", &notebook);
+
+    let reader = world.reader();
+    let first = reader
+        .run(
+            &entity::TITLE_MATCHES_BY_KIND_PAGE,
+            &Args::new().text("kind", "note").text("query", "cafe plan"),
+        )
+        .expect("filtered title page");
+    assert_eq!(first.rows.len(), 1);
+    assert_eq!(first.rows[0].id, target);
+    assert!(first.next.is_none());
+
+    let notebook_match = reader
+        .run(
+            &entity::CONTAINER_MATCHES_BY_KIND_PAGE,
+            &Args::new()
+                .text("kind", "notebook")
+                .text("query", "fixture"),
+        )
+        .expect("filtered container page");
+    assert_eq!(notebook_match.rows.len(), 1);
+    assert_eq!(notebook_match.rows[0].id, notebook);
+}
+
+#[test]
+fn money_activity_filters_apply_before_the_posted_date_page() {
+    let world = World::new("money-filtered-activity");
+    let account = world.ok(
+        "account.add",
+        serde_json::json!({ "title": "Everyday", "type": "checking", "currency": "USD" }),
+    )["id"]
+        .as_str()
+        .expect("account id")
+        .to_owned();
+    let category = world.ok(
+        "category.add",
+        serde_json::json!({ "title": "Test category", "parent_id": "category:food" }),
+    )["id"]
+        .as_str()
+        .expect("category id")
+        .to_owned();
+    for index in 0..60 {
+        world.ok(
+            "txn.add",
+            serde_json::json!({
+                "account_id": account,
+                "posted_on": format!("2026-03-{:02}", (index % 28) + 1),
+                "amount_minor": -100,
+                "title": format!("Recent {index}"),
+            }),
+        );
+    }
+    let pending_categorized = world.ok(
+        "txn.add",
+        serde_json::json!({
+            "account_id": account,
+            "posted_on": "2026-01-01",
+            "amount_minor": -300,
+            "title": "Older pending category",
+            "status": "pending",
+        }),
+    )["id"]
+        .as_str()
+        .expect("transaction id")
+        .to_owned();
+    world.ok(
+        "txn.split",
+        serde_json::json!({
+            "id": pending_categorized,
+            "parts": [{ "category_id": category, "amount_minor": -300 }],
+        }),
+    );
+    let pending_uncategorized = world.ok(
+        "txn.add",
+        serde_json::json!({
+            "account_id": account,
+            "posted_on": "2025-12-31",
+            "amount_minor": -200,
+            "title": "Older pending uncat",
+            "status": "pending",
+        }),
+    )["id"]
+        .as_str()
+        .expect("transaction id")
+        .to_owned();
+
+    let reader = world.reader();
+    let categorized = reader
+        .run(
+            &money::TXN_ACTIVITY_FILTERED,
+            &Args::new()
+                .text("account_id", &account)
+                .text("category_id", &category)
+                .int("pending_only", 1)
+                .int("uncategorized_only", 0),
+        )
+        .expect("pending category page");
+    assert_eq!(categorized.rows.len(), 1);
+    assert_eq!(categorized.rows[0].id, pending_categorized);
+    assert_eq!(categorized.rows[0].amount_minor, -300);
+    assert!(categorized.next.is_none());
+
+    let uncat = reader
+        .run(
+            &money::TXN_ACTIVITY_FILTERED,
+            &Args::new()
+                .text("account_id", &account)
+                .text("category_id", "")
+                .int("pending_only", 1)
+                .int("uncategorized_only", 1),
+        )
+        .expect("pending uncategorized page");
+    assert_eq!(uncat.rows.len(), 1);
+    assert_eq!(uncat.rows[0].id, pending_uncategorized);
+    assert!(uncat.next.is_none());
+}
+
+#[test]
 fn every_name_is_a_module_and_a_read_and_every_paged_list_has_a_cursor() {
     for read in the_registry() {
         let (module, name) = read.name.split_once('.').expect("<module>.<read>");
@@ -81,6 +239,7 @@ fn every_name_is_a_module_and_a_read_and_every_paged_list_has_a_cursor() {
 
 const HOME: &[Param] = &[param("home", ParamTy::Id)];
 const BY_ID: &[Param] = &[param("id", ParamTy::Id)];
+const BY_ID_AND_DAY: &[Param] = &[param("id", ParamTy::Id), param("day", ParamTy::Day)];
 const ID_AND_KIND: &[Param] = &[param("id", ParamTy::Id), param("kind", ParamTy::Text)];
 const TITLE: &[Param] = &[param("title", ParamTy::Text)];
 
@@ -241,8 +400,42 @@ fn a_read_only_selects_and_calls_only_the_allowed_functions() {
     let reader = world.reader();
     for (sql, why) in [
         ("SELECT random() FROM entity WHERE id = :id", "random"),
+        ("SELECT date('now') FROM entity WHERE id = :id", "clock"),
+        ("SELECT datetime('now') FROM entity WHERE id = :id", "clock"),
+        ("SELECT time('now') FROM entity WHERE id = :id", "clock"),
         (
-            "SELECT date('now') FROM entity WHERE id = :id AND load_extension('x') IS NULL",
+            "SELECT strftime('%Y', 'now') FROM entity WHERE id = :id",
+            "clock",
+        ),
+        (
+            "SELECT date('n' || 'ow') FROM entity WHERE id = :id",
+            "clock",
+        ),
+        ("SELECT date('now ') FROM entity WHERE id = :id", "clock"),
+        (
+            "SELECT date(char(110, 111, 119)) FROM entity WHERE id = :id",
+            "clock",
+        ),
+        (
+            "SELECT date(substr('now', 1)) FROM entity WHERE id = :id",
+            "clock",
+        ),
+        (
+            "SELECT date('now' /* comment hides nothing */) FROM entity WHERE id = :id",
+            "clock",
+        ),
+        (
+            "SELECT date('now' /* unterminated comment) FROM entity WHERE id = :id",
+            "clock",
+        ),
+        ("SELECT date(title) FROM entity WHERE id = :id", "clock"),
+        (
+            "SELECT date(title) FROM entity WHERE id = :id /* date('2026-01-01') */",
+            "clock",
+        ),
+        ("SELECT date(:kind) FROM entity WHERE id = :id", "clock"),
+        (
+            "SELECT load_extension('x') FROM entity WHERE id = :id",
             "load_extension",
         ),
     ] {
@@ -253,10 +446,46 @@ fn a_read_only_selects_and_calls_only_the_allowed_functions() {
             ..SCANS
         };
         assert!(
-            matches!(reader.inspect(&wrong), Err(ReadError::Refused { why: found, .. }) if found.contains(why) || why == "load_extension"),
+            matches!(reader.inspect(&wrong), Err(ReadError::Refused { why: found, .. }) if found.contains(why)),
             "{sql}"
         );
     }
+    let spoofed_match_day = ReadDecl {
+        name: "money.match_proposals",
+        shape: Shape::ByKey,
+        sql: "WITH h AS (SELECT 'now' AS posted_on FROM entity WHERE id = :id) \
+              SELECT date(h.posted_on) AS day FROM h",
+        params: BY_ID,
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    };
+    assert!(matches!(
+        reader.inspect(&spoofed_match_day),
+        Err(ReadError::Refused { why, .. }) if why.contains("clock")
+    ));
+    let deterministic = ReadDecl {
+        name: "t.deterministic_day",
+        sql: "SELECT date('2026-01-01') AS day FROM entity WHERE id = :id",
+        params: BY_ID,
+        ..SCANS
+    };
+    assert!(reader.inspect(&deterministic).is_ok());
+    let deterministic_math = ReadDecl {
+        name: "t.deterministic_day_math",
+        sql: "SELECT date('2026-01-01', '+1 day') AS day FROM entity WHERE id = :id",
+        params: BY_ID,
+        ..SCANS
+    };
+    assert!(reader.inspect(&deterministic_math).is_ok());
+    let typed_day = ReadDecl {
+        name: "t.validated_day_parameter",
+        sql: "SELECT date(:day, '+1 day') AS day FROM entity WHERE id = :id",
+        params: BY_ID_AND_DAY,
+        ..SCANS
+    };
+    assert!(reader.inspect(&typed_day).is_ok());
     let writes = ReadDecl {
         name: "t.writes",
         sql: "DELETE FROM entity WHERE id = :id",
@@ -317,6 +546,344 @@ fn a_page_walk_serves_each_row_once_newest_first_and_the_extra_row_only_decides_
     let mut newest_first = made.clone();
     newest_first.reverse();
     assert_eq!(seen, newest_first);
+}
+
+#[test]
+fn moved_calendar_exceptions_page_same_series_same_start_without_skipping() {
+    let world = World::new("calendar-moved-exception-pages");
+    let series = world.ok(
+        "event.propose",
+        serde_json::json!({
+            "title": "Daily series",
+            "starts": "2026-03-01T09:00",
+            "ends": "2026-03-01T09:30",
+            "timing": "floating",
+            "rule": "FREQ=DAILY;COUNT=51"
+        }),
+    )["id"]
+        .as_str()
+        .expect("series id")
+        .to_owned();
+    for offset in 0..51 {
+        let day = if offset < 31 {
+            format!("2026-03-{:02}", offset + 1)
+        } else {
+            format!("2026-04-{:02}", offset - 30)
+        };
+        world.ok(
+            "event.edit_occurrence",
+            serde_json::json!({
+                "id": &series,
+                "original_start": format!("{day}T09:00"),
+                "action": "override",
+                "starts": "2026-04-20T10:00",
+                "ends": "2026-04-20T10:30"
+            }),
+        );
+    }
+
+    let reader = world.reader();
+    let mut overrides = Vec::new();
+    let mut after = None;
+    loop {
+        let mut args = Args::new()
+            .text("series_id", &series)
+            .text("low", "2026-03-01T00:00")
+            .text("high", "2026-05-01T00:00");
+        if let Some(cursor) = after.take() {
+            args = args.after(cursor);
+        }
+        let page = reader
+            .run(&calendar::OCCURRENCES_BY_SERIES, &args)
+            .expect("series exception page");
+        overrides.extend(page.rows);
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(overrides.len(), 51);
+
+    let mut moved = Vec::new();
+    let mut after = None;
+    loop {
+        let mut args = Args::new()
+            .text("low", "2026-04-20T00:00")
+            .text("high", "2026-04-21T00:00");
+        if let Some(cursor) = after.take() {
+            args = args.after(cursor);
+        }
+        let page = reader
+            .run(&calendar::MOVED_OCCURRENCES, &args)
+            .expect("moved exception page");
+        moved.extend(page.rows);
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(moved.len(), 51);
+    assert!(moved.iter().all(|row| row.series_id == series));
+    assert!(
+        moved
+            .iter()
+            .all(|row| row.starts.as_deref() == Some("2026-04-20T10:00"))
+    );
+    assert_eq!(
+        moved
+            .iter()
+            .map(|row| row.original_start.as_str())
+            .collect::<BTreeSet<_>>()
+            .len(),
+        51,
+        "same-start moved rows retain unique original keys across pages"
+    );
+}
+
+#[test]
+fn calendar_guest_projection_prefers_person_name_then_guest_name_then_address() {
+    let world = World::new("calendar-guest-display-name");
+    let person = world.ok("person.add", serde_json::json!({ "title": "Rhea Rao" }))["id"]
+        .as_str()
+        .expect("person id")
+        .to_owned();
+    let event = world.ok(
+        "event.propose",
+        serde_json::json!({
+            "title": "Review",
+            "starts": "2026-03-01T09:00",
+            "timing": "floating"
+        }),
+    )["id"]
+        .as_str()
+        .expect("event id")
+        .to_owned();
+    world.ok(
+        "event.add_guest",
+        serde_json::json!({
+            "id": event,
+            "person_id": person,
+            "name": "Outdated import name",
+            "address": "rhea@example.test"
+        }),
+    );
+    let guest = world
+        .reader()
+        .run(&calendar::GUESTS, &Args::new().text("event_id", &event))
+        .expect("guest read")
+        .rows
+        .into_iter()
+        .next()
+        .expect("guest row");
+    assert_eq!(guest.name.as_deref(), Some("Rhea Rao"));
+}
+
+#[test]
+fn file_source_ids_are_unique_keyset_pages_over_the_origin_device() {
+    let world = World::new("file-source-id-pages");
+    let mut connection = rusqlite::Connection::open(world.vault.path()).expect("fixture writer");
+    connection
+        .pragma_update(None, "foreign_keys", "ON")
+        .expect("foreign keys");
+    let tx = connection.transaction().expect("fixture transaction");
+    tx.execute(
+        "INSERT INTO origin (id, system, ref, label, device_id, created_at)
+         VALUES ('origin:files:pages', 'files', '/Docs', 'Docs', 'phone-a', '2026-03-01T09:00:00.000Z')",
+        [],
+    )
+    .expect("Files origin");
+    for index in 0..111 {
+        tx.execute(
+            "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
+             VALUES (?1, 'origin:files:pages', 'files', ?2, 'phone-a', NULL, NULL, '{}', '2026-03-01T09:00:00.000Z')",
+            rusqlite::params![format!("source:{index:03}"), format!("/Docs/{index:03}.pdf")],
+        )
+        .expect("source row");
+    }
+    tx.commit().expect("fixture data");
+    drop(connection);
+
+    let reader = world.reader();
+    let inspection = reader
+        .inspect(&entity::FILE_SOURCE_IDS.decl)
+        .expect("registered source-id page plan");
+    assert!(
+        inspection
+            .plan
+            .iter()
+            .any(|line| line.detail.contains("source_key")),
+        "stable source key index: {:?}",
+        inspection.plan
+    );
+    assert!(inspection.findings.is_empty(), "{:?}", inspection.findings);
+    let mut ids = Vec::new();
+    let mut after = None;
+    loop {
+        let mut args = Args::new().text("ref", "/Docs");
+        if let Some(cursor) = after.take() {
+            args = args.after(cursor);
+        }
+        let page = reader
+            .run(&entity::FILE_SOURCE_IDS, &args)
+            .expect("source id page");
+        assert!(page.rows.len() <= entity::FILE_SOURCE_IDS.decl.bound);
+        ids.extend(page.rows.into_iter().map(|row| row.external_id));
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(ids.len(), 111);
+    assert_eq!(ids[0], "/Docs/000.pdf");
+    assert_eq!(ids[110], "/Docs/110.pdf");
+    assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), 111);
+}
+
+#[test]
+fn people_child_reads_page_the_complete_contact_and_date_state() {
+    let world = World::new("people-child-pages");
+    let person = world.ok("person.add", serde_json::json!({ "title": "Paged Person" }))["id"]
+        .as_str()
+        .expect("person id")
+        .to_owned();
+    let mut connection = rusqlite::Connection::open(world.vault.path()).expect("fixture writer");
+    connection
+        .pragma_update(None, "foreign_keys", "ON")
+        .expect("foreign keys");
+    let tx = connection.transaction().expect("fixture transaction");
+    for index in 0..111 {
+        let n = format!("{index:03}");
+        tx.execute(
+            "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
+             VALUES (?1, ?2, 'email', ?3, ?3, ?4)",
+            rusqlite::params![
+                format!("point:{n}"),
+                person,
+                format!("person{n}@example.test"),
+                index as f64
+            ],
+        )
+        .expect("contact point");
+        tx.execute(
+            "INSERT INTO person_date (id, person_id, kind, single, date, position)
+             VALUES (?1, ?2, 'other', 0, ?3, ?4)",
+            rusqlite::params![
+                format!("date:{n}"),
+                person,
+                format!("2000-01-{:02}", index % 28 + 1),
+                index as f64 / 7.0
+            ],
+        )
+        .expect("person date");
+        tx.execute(
+            "INSERT INTO reminder (id, entity_id, entity_kind, date_id, offset_min)
+             VALUES (?1, ?2, 'person', ?3, ?4)",
+            rusqlite::params![
+                format!("reminder:{n}"),
+                person,
+                format!("date:{n}"),
+                index as i64
+            ],
+        )
+        .expect("date reminder");
+    }
+    tx.commit().expect("fixture data");
+    drop(connection);
+
+    let reader = world.reader();
+    for read in [
+        &people::CONTACT_POINTS.decl,
+        &people::DATES.decl,
+        &people::DATE_REMINDERS.decl,
+    ] {
+        let inspection = reader.inspect(read).expect("people child read plan");
+        assert!(
+            inspection.findings.is_empty(),
+            "{}: {:?}; plan: {:?}",
+            read.name,
+            inspection.findings,
+            inspection.plan
+        );
+    }
+    assert!(
+        people::DATE_REMINDERS
+            .decl
+            .cursor
+            .iter()
+            .any(|key| key.term == ParamTy::Int)
+    );
+    let point_ids = walk_ids(
+        &reader,
+        &people::CONTACT_POINTS,
+        Args::new().text("person", &person),
+        111,
+        |row| row.id.clone(),
+    );
+    let date_ids = walk_ids(
+        &reader,
+        &people::DATES,
+        Args::new().text("person", &person),
+        111,
+        |row| row.id.clone(),
+    );
+    let reminder_ids = walk_ids(
+        &reader,
+        &people::DATE_REMINDERS,
+        Args::new().text("person", &person),
+        111,
+        |row| row.reminder_id.clone(),
+    );
+    assert_eq!(point_ids.first().map(String::as_str), Some("point:000"));
+    assert_eq!(date_ids.first().map(String::as_str), Some("date:000"));
+    assert_eq!(
+        reminder_ids.first().map(String::as_str),
+        Some("reminder:000")
+    );
+}
+
+#[test]
+fn account_import_refs_page_without_exposing_the_fallback_as_a_bank_number() {
+    use centraid_domain::apps::money;
+
+    let world = World::new("account-import-refs");
+    let mut ids = Vec::new();
+    for index in 0..111 {
+        let mut input = serde_json::json!({
+            "title": format!("Import account {index:03}"),
+            "type": "checking",
+            "currency": "USD"
+        });
+        if index % 2 == 0 {
+            input["external_ref"] = serde_json::json!(format!("000000000000{index:03}"));
+        }
+        let result = world.ok("account.add", input);
+        ids.push(result["id"].as_str().expect("account id").to_owned());
+    }
+
+    let reader = world.reader();
+    let inspection = reader
+        .inspect(&money::ACCOUNT_IMPORT_REFS.decl)
+        .expect("account import refs plan");
+    assert!(inspection.findings.is_empty(), "{:?}", inspection.findings);
+    let rows = walk_ids(
+        &reader,
+        &money::ACCOUNT_IMPORT_REFS,
+        Args::new(),
+        111,
+        |row| row.account_id.clone(),
+    );
+    assert_eq!(rows.len(), 111);
+    let page = reader
+        .run(&money::ACCOUNT_IMPORT_REFS, &Args::new())
+        .expect("first account import-ref page");
+    assert_eq!(page.rows.len(), money::ACCOUNT_IMPORT_REFS.decl.bound);
+    let by_id: BTreeMap<_, _> = page
+        .rows
+        .iter()
+        .map(|row| (row.account_id.as_str(), row.external_ref.as_deref()))
+        .collect();
+    assert!(by_id.values().any(|reference| reference.is_some()));
+    assert!(ids.iter().any(|id| by_id.get(id.as_str()) == Some(&None)));
 }
 
 fn walk_ids<R: 'static>(
@@ -382,14 +949,14 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
         row.id.clone()
     });
     assert!(people_seen.contains(&ids.first_person));
-    let contact_window = reader
-        .run(
-            &people::CONTACT_POINTS,
-            &Args::new().text("person", &ids.first_person),
-        )
-        .expect("bounded contact-point window");
-    assert_eq!(contact_window.rows.len(), people::CONTACT_POINTS.decl.bound);
-    assert!(contact_window.rows.len() < shape.contact_points);
+    let contact_rows = walk_ids(
+        &reader,
+        &people::CONTACT_POINTS,
+        Args::new().text("person", &ids.first_person),
+        shape.contact_points,
+        |row| row.id.clone(),
+    );
+    assert_eq!(contact_rows.len(), shape.contact_points);
     assert_eq!(
         walk_ids(&reader, &people::LIST_STARRED, Args::new(), 1, |row| row
             .id
@@ -536,17 +1103,17 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
         .run(&reminders::INBOX_COUNT, &Args::new())
         .expect("exact inbox count");
     assert_eq!(inbox_count.rows, vec![shape.tasks as i64]);
-    let health_window = reader
-        .run(
+    assert!(matches!(
+        reader.run(
             &health::METRIC_TREND,
             &Args::new()
                 .text("metric", &ids.measurement_metric)
                 .text("person", &ids.reading_person)
                 .day("from_day", "2025-01-01")
                 .day("to_day", "2025-12-31"),
-        )
-        .expect("bounded health trend");
-    assert_eq!(health_window.rows.len(), health::METRIC_TREND.decl.bound);
+        ),
+        Err(ReadError::Bound { bound: 90, .. })
+    ));
 }
 
 #[test]
@@ -932,4 +1499,702 @@ fn glance_reads_run_through_the_registered_reads() {
     assert!(event_ids.contains(&long_id.as_str()), "{event_ids:?}");
     assert!(task_ids.contains(&due_id.as_str()), "{task_ids:?}");
     assert!(task_ids.contains(&sched_id.as_str()), "{task_ids:?}");
+}
+
+#[test]
+fn first_ascending_text_page_includes_low_lexical_titles() {
+    let world = World::new("cursor-text-floor");
+    let mut expected = BTreeSet::new();
+    for title in ["! Ada", "(Ada", "-1 Ada", "Apple"] {
+        expected.insert(world.made("person.add", serde_json::json!({"title": title})));
+    }
+    let answer = world
+        .reader()
+        .run(&people::LIST, &Args::new())
+        .expect("the first text page");
+    let found: BTreeSet<_> = answer.rows.into_iter().map(|row| row.id).collect();
+    assert!(
+        expected.is_subset(&found),
+        "missing low lexical titles: {:?}",
+        expected.difference(&found).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn bounded_child_overfetch_reports_overflow_instead_of_truncating() {
+    let connection = rusqlite::Connection::open_in_memory().expect("in-memory SQLite");
+    connection
+        .execute_batch("CREATE TABLE item(value INTEGER); INSERT INTO item VALUES (1),(2),(3);")
+        .expect("fixture rows");
+    let read = read(
+        ReadDecl {
+            name: "t.bounded",
+            shape: Shape::BoundedChild,
+            sql: "SELECT value FROM item ORDER BY value LIMIT 3",
+            params: &[],
+            reads: &["item"],
+            across: &[],
+            bound: 2,
+            cursor: &[],
+        },
+        |row| row.get::<_, i64>(0),
+    );
+    assert!(matches!(
+        run_on(&connection, &read, &Args::new()),
+        Err(ReadError::Bound { bound: 2, .. })
+    ));
+}
+
+#[test]
+fn calendar_people_dates_map_february_twenty_ninth_to_february_twenty_eighth_only_in_common_years()
+{
+    let world = World::new("calendar-leap-day");
+    for (name, date) in [
+        ("Yearful leap", "2000-02-29"),
+        ("Future leap", "2032-02-29"),
+        ("Yearless leap", "--02-29"),
+        ("February twenty-eight", "2001-02-28"),
+    ] {
+        let person = world.made("person.add", serde_json::json!({"title": name}));
+        world.ok(
+            "person.add_date",
+            serde_json::json!({"id": person, "date": date}),
+        );
+    }
+    let reader = world.reader();
+    let non_leap = reader
+        .run(
+            &apps::calendar::PERSON_DATES_ON_MD,
+            &Args::new().text("md", "02-28").int("year", 2025),
+        )
+        .expect("common-year date names");
+    let leap_day_rows = reader
+        .run(
+            &apps::calendar::PERSON_DATES_FEB29,
+            &Args::new().int("year", 2025),
+        )
+        .expect("bounded Feb 29 names");
+    assert_eq!(non_leap.rows.len() + leap_day_rows.rows.len(), 3);
+    let leap = reader
+        .run(
+            &apps::calendar::PERSON_DATES_ON_MD,
+            &Args::new().text("md", "02-29").int("year", 2024),
+        )
+        .expect("leap-year date names");
+    assert_eq!(leap.rows.len(), 2);
+
+    let month_day_counts = reader
+        .run(
+            &apps::calendar::PERSON_DATE_COUNTS_BY_MD,
+            &Args::new().int("year", 2025),
+        )
+        .expect("bounded month-day date counts");
+    assert_eq!(month_day_counts.rows.len(), 366);
+    let common_counts =
+        apps::calendar::person_date_counts_for_year(month_day_counts.rows.clone(), 2025);
+    assert_eq!(
+        common_counts
+            .iter()
+            .find(|row| row.day == "2025-02-28")
+            .map(|row| row.count),
+        Some(3)
+    );
+    assert!(!common_counts.iter().any(|row| row.day == "2025-02-29"));
+    let leap_month_day_counts = reader
+        .run(
+            &apps::calendar::PERSON_DATE_COUNTS_BY_MD,
+            &Args::new().int("year", 2024),
+        )
+        .expect("leap-year month-day date counts");
+    let leap_counts = apps::calendar::person_date_counts_for_year(leap_month_day_counts.rows, 2024);
+    assert_eq!(
+        leap_counts
+            .iter()
+            .find(|row| row.day == "2024-02-29")
+            .map(|row| row.count),
+        Some(2)
+    );
+    let future_month_day_counts = reader
+        .run(
+            &apps::calendar::PERSON_DATE_COUNTS_BY_MD,
+            &Args::new().int("year", 2032),
+        )
+        .expect("future-origin dates are eligible in their first year");
+    let future_counts =
+        apps::calendar::person_date_counts_for_year(future_month_day_counts.rows, 2032);
+    assert_eq!(
+        future_counts
+            .iter()
+            .find(|row| row.day == "2032-02-29")
+            .map(|row| row.count),
+        Some(3)
+    );
+}
+
+#[test]
+fn locker_child_metadata_is_not_readable_after_its_item_is_trashed() {
+    let world = World::new("locker-trashed-read");
+    let item_id = "018f0000-0000-7000-8000-000000000001";
+    world.ok(
+        "locker.add_item",
+        serde_json::json!({
+            "item_id": item_id,
+            "type": "login",
+            "title": "Mailbox",
+            "fields": [{"field_key": "username", "value": "reader"}]
+        }),
+    );
+    let reader = world.reader();
+    let args = Args::new().text("item_id", item_id);
+    assert_eq!(
+        reader
+            .run(&apps::locker::FIELDS_OF_ITEM, &args)
+            .expect("live item fields")
+            .rows
+            .len(),
+        1
+    );
+    world.ok("entity.trash", serde_json::json!({"ids": [item_id]}));
+    assert!(
+        reader
+            .run(&apps::locker::FIELDS_OF_ITEM, &args)
+            .expect("trashed item fields")
+            .rows
+            .is_empty()
+    );
+    assert!(
+        reader
+            .run(&apps::locker::PASSKEYS_OF_ITEM, &args)
+            .expect("trashed item passkeys")
+            .rows
+            .is_empty()
+    );
+}
+
+#[test]
+fn money_window_aggregates_are_posted_only_and_separate_by_currency() {
+    let world = World::new("money-currency-aggregates");
+    let usd = world.made(
+        "account.add",
+        serde_json::json!({"title": "Dollar", "type": "checking", "currency": "USD"}),
+    );
+    let eur = world.made(
+        "account.add",
+        serde_json::json!({"title": "Euro", "type": "checking", "currency": "EUR"}),
+    );
+    let category = world.made(
+        "category.add",
+        serde_json::json!({"title": "Food Currency Fixture"}),
+    );
+    for (account, amount, status) in [
+        (&usd, -125, "posted"),
+        (&eur, -240, "posted"),
+        (&usd, -900, "pending"),
+    ] {
+        world.ok(
+            "txn.add",
+            serde_json::json!({
+                "account_id": account, "posted_on": "2026-03-10", "amount_minor": amount,
+                "title": "Groceries", "status": status, "category_id": category
+            }),
+        );
+    }
+    world.ok(
+        "txn.add",
+        serde_json::json!({
+            "account_id": usd, "posted_on": "2026-03-11", "amount_minor": -75,
+            "title": "Uncategorized", "status": "posted"
+        }),
+    );
+    let reader = world.reader();
+    let window = Args::new()
+        .day("from_day", "2026-03-01")
+        .day("to_day", "2026-03-31");
+    let cashflow = reader
+        .run(&apps::money::CASHFLOW_WINDOW, &window)
+        .expect("currency cashflow");
+    let cash: BTreeMap<_, _> = cashflow
+        .rows
+        .into_iter()
+        .map(|row| (row.currency, row.outflow_minor))
+        .collect();
+    assert_eq!(cash.get("USD"), Some(&200));
+    assert_eq!(cash.get("EUR"), Some(&240));
+    let spending = reader
+        .run(
+            &apps::money::SPENDING_BY_CATEGORY,
+            &Args::new()
+                .text("category", &category)
+                .day("from_day", "2026-03-01")
+                .day("to_day", "2026-03-31"),
+        )
+        .expect("currency spending");
+    let spent: BTreeMap<_, _> = spending
+        .rows
+        .into_iter()
+        .map(|row| (row.currency, row.total_minor))
+        .collect();
+    assert_eq!(spent.get("USD"), Some(&-125));
+    assert_eq!(spent.get("EUR"), Some(&-240));
+    let uncategorized = reader
+        .run(
+            &apps::money::SPENDING_UNCATEGORIZED,
+            &Args::new()
+                .day("from_day", "2026-03-01")
+                .day("to_day", "2026-03-31"),
+        )
+        .expect("uncategorized spending by currency");
+    let uncategorized: BTreeMap<_, _> = uncategorized
+        .rows
+        .into_iter()
+        .map(|row| (row.currency, row.total_minor))
+        .collect();
+    assert_eq!(uncategorized.get("USD"), Some(&-75));
+    assert_eq!(uncategorized.get("EUR"), None);
+}
+
+#[test]
+fn currency_catalogue_pages_every_live_account_currency_once() {
+    let world = World::new("money-currency-pages");
+    let euro = world.made(
+        "account.add",
+        serde_json::json!({"title":"Euro", "type":"checking", "currency":"EUR"}),
+    );
+    let dollar = world.made(
+        "account.add",
+        serde_json::json!({"title":"Dollar", "type":"checking", "currency":"USD"}),
+    );
+    let category = world.made(
+        "category.add",
+        serde_json::json!({"title":"Paged currency category"}),
+    );
+    let mut accounts = vec![(euro, "EUR".to_owned()), (dollar, "USD".to_owned())];
+    for ordinal in 0..101 {
+        let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let currency = format!(
+            "X{}{}",
+            char::from(letters[ordinal / 26]),
+            char::from(letters[ordinal % 26])
+        );
+        let account = world.made(
+            "account.add",
+            serde_json::json!({"title": format!("Currency {ordinal}"), "type":"checking", "currency":currency}),
+        );
+        accounts.push((account, currency));
+    }
+    for (account, _) in &accounts {
+        world.ok(
+            "txn.add",
+            serde_json::json!({
+                "account_id": account, "posted_on": "2026-03-10", "amount_minor": -25,
+                "title": "Paged currency purchase", "status": "posted", "category_id": category
+            }),
+        );
+    }
+    let reader = world.reader();
+    let mut currencies = Vec::new();
+    let mut after = None;
+    loop {
+        let args = after
+            .take()
+            .map_or_else(Args::new, |cursor| Args::new().after(cursor));
+        let page = reader
+            .run(&apps::money::CURRENCIES, &args)
+            .expect("currency page");
+        assert!(page.rows.len() <= apps::money::CURRENCIES.decl.bound);
+        currencies.extend(page.rows.into_iter().map(|row| row.currency));
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    let all: BTreeSet<_> = currencies.into_iter().collect();
+    assert_eq!(all.len(), 103);
+    assert!(all.contains("EUR") && all.contains("USD"));
+
+    let mut spending_rows = Vec::new();
+    let mut after = None;
+    loop {
+        let mut args = Args::new()
+            .text("category", &category)
+            .day("from_day", "2026-03-01")
+            .day("to_day", "2026-03-31");
+        if let Some(cursor) = after.take() {
+            args = args.after(cursor);
+        }
+        let page = reader
+            .run(&apps::money::SPENDING_BY_CATEGORY, &args)
+            .expect("currency-spending page");
+        spending_rows.extend(page.rows);
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(spending_rows.len(), 103);
+    let spending: BTreeMap<_, _> = spending_rows
+        .into_iter()
+        .map(|row| (row.currency, row.total_minor))
+        .collect();
+    assert_eq!(spending.len(), 103);
+    assert!(spending.values().all(|total| *total == -25));
+
+    let mut cashflow_rows = Vec::new();
+    let mut after = None;
+    loop {
+        let mut args = Args::new()
+            .day("from_day", "2026-03-01")
+            .day("to_day", "2026-03-31");
+        if let Some(cursor) = after.take() {
+            args = args.after(cursor);
+        }
+        let page = reader
+            .run(&apps::money::CASHFLOW_WINDOW, &args)
+            .expect("currency-cashflow page");
+        cashflow_rows.extend(page.rows);
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(cashflow_rows.len(), 103);
+    assert!(cashflow_rows.iter().all(|row| row.outflow_minor == 25));
+
+    for read in [
+        &apps::money::SPENDING_BY_CATEGORY.decl,
+        &apps::money::SPENDING_UNCATEGORIZED.decl,
+        &apps::money::CASHFLOW_WINDOW.decl,
+    ] {
+        let inspection = reader.inspect(read).expect("aggregate plan");
+        eprintln!("{}: {:#?}", read.name, inspection.plan);
+        assert!(
+            inspection.findings.is_empty(),
+            "{} must keep indexed grouping without scans or temp sorts: {:#?}",
+            read.name,
+            inspection.findings
+        );
+        assert!(
+            inspection
+                .plan
+                .iter()
+                .any(|line| { line.detail.contains("account_by_currency") }),
+            "{} must stream currencies from account_by_currency: {:#?}",
+            read.name,
+            inspection.plan
+        );
+    }
+}
+
+#[test]
+fn photo_location_reads_have_stable_index_order_and_refuse_overflow() {
+    use rusqlite::{Connection, params};
+
+    let world = World::new("photo-location-order");
+    let connection = Connection::open(world.vault.path()).expect("fixture connection");
+    let form: String = connection
+        .query_row(
+            "SELECT code FROM vocab WHERE domain = 'photo_form' ORDER BY code LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .expect("photo form");
+    let blob = "a".repeat(64);
+    connection
+        .execute("INSERT INTO blob(hash, size) VALUES (?1, 1)", [&blob])
+        .expect("blob");
+    let place = "place:photo-order";
+    let at = "2026-01-01T00:00:00.000Z";
+    connection.execute(
+        "INSERT INTO entity(id,kind,title,created_at,updated_at) VALUES (?1,'place','Place',?2,?2)",
+        params![place, at],
+    ).expect("place entity");
+    connection
+        .execute("INSERT INTO place(id) VALUES (?1)", [place])
+        .expect("place");
+
+    let insert_photo =
+        |id: &str, when: &str, burst: Option<&str>, photo_place: &str| {
+            let photo_id = format!("photo:{id}");
+            connection.execute(
+            "INSERT INTO entity(id,kind,title,created_at,updated_at) VALUES (?1,'photo',?2,?3,?3)",
+            params![photo_id, id, at],
+        ).expect("photo entity");
+            connection.execute(
+            "INSERT INTO photo(id,blob,media_type,form,taken_at,width,height,burst,place_id) \
+             VALUES (?1,?2,'image/jpeg',?3,?4,1,1,?5,?6)",
+            params![photo_id, blob, form, when, burst, photo_place],
+        ).expect("photo");
+            photo_id
+        };
+    let oldest = insert_photo("old", "2026-01-01T00:00:00.000Z", Some("burst-1"), place);
+    let middle = insert_photo("middle", "2026-01-02T00:00:00.000Z", Some("burst-1"), place);
+    let newest = insert_photo("new", "2026-01-03T00:00:00.000Z", Some("burst-1"), place);
+    let crowded_place = "place:photo-overflow";
+    connection.execute(
+        "INSERT INTO entity(id,kind,title,created_at,updated_at) VALUES (?1,'place','Crowded',?2,?2)",
+        params![crowded_place, at],
+    ).expect("crowded place entity");
+    connection
+        .execute("INSERT INTO place(id) VALUES (?1)", [crowded_place])
+        .expect("crowded place");
+    for index in 0..51 {
+        insert_photo(
+            &format!("crowded-{index:02}"),
+            "2026-01-04T00:00:00.000Z",
+            None,
+            crowded_place,
+        );
+    }
+    drop(connection);
+
+    let reader = world.reader();
+    let burst = reader
+        .run(&apps::photos::BURST, &Args::new().text("burst", "burst-1"))
+        .expect("burst order");
+    assert_eq!(
+        burst
+            .rows
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        [oldest.as_str(), middle.as_str(), newest.as_str()]
+    );
+    let at_place = reader
+        .run(
+            &apps::photos::AT_PLACE_PHOTOS,
+            &Args::new().text("place", place),
+        )
+        .expect("place newest first");
+    assert_eq!(
+        at_place
+            .rows
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        [newest.as_str(), middle.as_str(), oldest.as_str()]
+    );
+    assert!(matches!(
+        reader.run(
+            &apps::photos::AT_PLACE_PHOTOS,
+            &Args::new().text("place", crowded_place)
+        ),
+        Err(ReadError::Bound { bound: 50, .. })
+    ));
+
+    for read in [
+        &apps::photos::BURST.decl,
+        &apps::photos::AT_PLACE_PHOTOS.decl,
+        &apps::photos::AT_PLACE_EVENTS.decl,
+        &apps::photos::AT_PLACE_WORKOUTS.decl,
+        &apps::photos::AT_PLACE_TOUCHES.decl,
+    ] {
+        let inspection = reader.inspect(read).expect("the location read plan");
+        assert!(
+            inspection
+                .findings
+                .iter()
+                .all(|finding| !matches!(finding, Finding::TempBTree(_))),
+            "{} must use its deterministic index order: {:#?}",
+            read.name,
+            inspection.plan,
+        );
+    }
+}
+
+#[test]
+fn txn_category_groups_same_category_splits_and_pages_unique_transactions() {
+    let world = World::new("txn-category-split-cursor");
+    let account = world.made(
+        "account.add",
+        serde_json::json!({"title": "Everyday", "type": "checking", "currency": "USD"}),
+    );
+    let category = world.made(
+        "category.add",
+        serde_json::json!({"title": "Food Cursor Fixture"}),
+    );
+    let first = world.made(
+        "txn.add",
+        serde_json::json!({
+            "account_id": account, "posted_on": "2026-03-09", "amount_minor": -5,
+            "title": "Split receipt", "splits": [
+                {"category_id": category, "amount_minor": -2},
+                {"category_id": category, "amount_minor": -3}
+            ]
+        }),
+    );
+    let mut ids = BTreeSet::from([first.clone()]);
+    for n in 0..50 {
+        ids.insert(world.made(
+            "txn.add",
+            serde_json::json!({
+                "account_id": account, "posted_on": "2026-03-10", "amount_minor": -1,
+                "title": format!("Transaction {n}"), "category_id": category
+            }),
+        ));
+    }
+    let reader = world.reader();
+    let mut after = None;
+    let mut rows = Vec::new();
+    loop {
+        let mut args = Args::new().text("category", &category);
+        if let Some(cursor) = after.take() {
+            args = args.after(cursor);
+        }
+        let page = reader
+            .run(&apps::money::TXN_BY_CATEGORY, &args)
+            .expect("category page");
+        assert!(page.rows.len() <= apps::money::TXN_BY_CATEGORY.decl.bound);
+        rows.extend(page.rows);
+        if let Some(cursor) = page.next {
+            after = Some(cursor);
+        } else {
+            break;
+        }
+    }
+    assert_eq!(rows.len(), 51);
+    let found: BTreeSet<_> = rows.iter().map(|row| row.id.clone()).collect();
+    assert_eq!(
+        found, ids,
+        "each transaction has one stable row across pages"
+    );
+    let split = rows
+        .iter()
+        .find(|row| row.id == first)
+        .expect("the split transaction");
+    assert_eq!(split.amount_minor, -5);
+}
+
+#[test]
+fn first_page_sentinels_match_integer_and_text_sqlite_affinity() {
+    use centraid_domain::read::{asc, asc_int};
+    const NUMERIC_KEYS: &[Key] = &[asc_int("rank", "after_rank"), asc("id", "after_id")];
+    const TEXT_KEYS: &[Key] = &[asc("title", "after_title"), asc("id", "after_id")];
+    let connection = rusqlite::Connection::open_in_memory().expect("in-memory SQLite");
+    connection
+        .execute_batch(
+            "CREATE TABLE item(rank INTEGER NOT NULL, title TEXT NOT NULL, id TEXT NOT NULL);\
+         INSERT INTO item VALUES (-1,'a','a'),(0,'b','b'),(1,'c','c');\
+         CREATE INDEX item_rank_id ON item(rank,id);\
+         CREATE TABLE title_item(title TEXT NOT NULL, id TEXT NOT NULL);\
+         INSERT INTO title_item VALUES ('!','1'),(' ','2'),('(x)','3'),('-1','4');\
+         CREATE INDEX title_item_title_id ON title_item(title,id);",
+        )
+        .expect("typed fixture tables");
+    let numeric = read(
+        ReadDecl {
+            name: "t.numeric",
+            shape: Shape::PagedList,
+            sql: "SELECT rank AS rank, id FROM item WHERE (rank,id) > (:after_rank,:after_id) ORDER BY rank,id LIMIT :n",
+            params: &[],
+            reads: &["item"],
+            across: &[],
+            bound: 50,
+            cursor: NUMERIC_KEYS,
+        },
+        |row| row.get::<_, i64>("rank"),
+    );
+    assert_eq!(
+        run_on(&connection, &numeric, &Args::new())
+            .expect("integer first page")
+            .rows,
+        vec![-1, 0, 1]
+    );
+    let text = read(
+        ReadDecl {
+            name: "t.text",
+            shape: Shape::PagedList,
+            sql: "SELECT title, id FROM title_item WHERE (title,id) > (:after_title,:after_id) ORDER BY title,id LIMIT :n",
+            params: &[],
+            reads: &["title_item"],
+            across: &[],
+            bound: 50,
+            cursor: TEXT_KEYS,
+        },
+        |row| row.get::<_, String>("title"),
+    );
+    assert_eq!(
+        run_on(&connection, &text, &Args::new())
+            .expect("text first page")
+            .rows
+            .len(),
+        4
+    );
+}
+
+#[test]
+fn populated_keyset_walks_match_sqlite_order_for_text_integer_ties_and_both_directions() {
+    const TEXT_ASC_KEYS: &[Key] = &[asc("title", "after_title"), asc("id", "after_id")];
+    const TEXT_DESC_KEYS: &[Key] = &[desc("title", "after_title"), desc("id", "after_id")];
+    const INT_ASC_KEYS: &[Key] = &[asc_int("rank", "after_rank"), asc("id", "after_id")];
+    const INT_DESC_KEYS: &[Key] = &[desc_int("rank", "after_rank"), desc("id", "after_id")];
+    const TEXT_ASC: ReadDecl = ReadDecl {
+        name: "test.text_asc",
+        shape: Shape::PagedList,
+        sql: "SELECT title,id FROM item WHERE (title,id) > (:after_title,:after_id) ORDER BY title,id LIMIT :n",
+        params: &[],
+        reads: &["item"],
+        across: &[],
+        bound: 3,
+        cursor: TEXT_ASC_KEYS,
+    };
+    const TEXT_DESC: ReadDecl = ReadDecl {
+        name: "test.text_desc",
+        sql: "SELECT title,id FROM item WHERE (title,id) < (:after_title,:after_id) ORDER BY title DESC,id DESC LIMIT :n",
+        cursor: TEXT_DESC_KEYS,
+        ..TEXT_ASC
+    };
+    const INT_ASC: ReadDecl = ReadDecl {
+        name: "test.int_asc",
+        sql: "SELECT rank,id FROM item WHERE (rank,id) > (:after_rank,:after_id) ORDER BY rank,id LIMIT :n",
+        cursor: INT_ASC_KEYS,
+        ..TEXT_ASC
+    };
+    const INT_DESC: ReadDecl = ReadDecl {
+        name: "test.int_desc",
+        sql: "SELECT rank,id FROM item WHERE (rank,id) < (:after_rank,:after_id) ORDER BY rank DESC,id DESC LIMIT :n",
+        cursor: INT_DESC_KEYS,
+        ..TEXT_ASC
+    };
+
+    fn collect<R: 'static>(connection: &rusqlite::Connection, query: &Read<R>) -> Vec<R> {
+        let mut result = Vec::new();
+        let mut after = None;
+        loop {
+            let args = after
+                .take()
+                .map_or_else(Args::new, |cursor| Args::new().after(cursor));
+            let answer = run_on(connection, query, &args).expect("a keyset page");
+            result.extend(answer.rows);
+            match answer.next {
+                Some(cursor) => after = Some(cursor),
+                None => return result,
+            }
+        }
+    }
+
+    proptest!(|(records in prop::collection::vec(("[ -~]{0,5}", -8_i64..=8), 1..25))| {
+        let connection = rusqlite::Connection::open_in_memory().expect("SQLite fixture");
+        connection.execute_batch("CREATE TABLE item(id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, rank INTEGER NOT NULL)").expect("fixture schema");
+        for (index, (title, rank)) in records.iter().enumerate() {
+            connection.execute("INSERT INTO item VALUES (?1,?2,?3)", rusqlite::params![format!("id-{index:03}"), title, rank]).expect("fixture row");
+        }
+
+        let mut text_expected: Vec<(String, String)> = records.iter().enumerate()
+            .map(|(index, (title, _))| (title.clone(), format!("id-{index:03}"))).collect();
+        text_expected.sort();
+        let text_asc = read(TEXT_ASC, |row| Ok((row.get(0)?, row.get(1)?)));
+        prop_assert_eq!(collect(&connection, &text_asc), text_expected.clone());
+        text_expected.reverse();
+        let text_desc = read(TEXT_DESC, |row| Ok((row.get(0)?, row.get(1)?)));
+        prop_assert_eq!(collect(&connection, &text_desc), text_expected);
+
+        let mut int_expected: Vec<(i64, String)> = records.iter().enumerate()
+            .map(|(index, (_, rank))| (*rank, format!("id-{index:03}"))).collect();
+        int_expected.sort();
+        let int_asc = read(INT_ASC, |row| Ok((row.get(0)?, row.get(1)?)));
+        prop_assert_eq!(collect(&connection, &int_asc), int_expected.clone());
+        int_expected.reverse();
+        let int_desc = read(INT_DESC, |row| Ok((row.get(0)?, row.get(1)?)));
+        prop_assert_eq!(collect(&connection, &int_desc), int_expected);
+    });
 }

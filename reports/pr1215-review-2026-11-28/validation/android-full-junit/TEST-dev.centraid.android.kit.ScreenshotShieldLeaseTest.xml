@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.kit.ScreenshotShieldLeaseTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:20:05.983Z" hostname="4418e1e57012" time="0.888">
+  <properties/>
+  <testcase name="disposingHostReleasesOnlyItsCountedWindowHold" classname="dev.centraid.android.kit.ScreenshotShieldLeaseTest" time="0.887"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

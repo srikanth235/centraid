@@ -216,13 +216,13 @@ pub const FIELDS_OF_ITEM: Read<LockerFieldMeta> = read(
     ReadDecl {
         name: "locker.fields_of_item",
         shape: Shape::BoundedChild,
-        sql: "SELECT id, item_id, field_key, kind, section, label, value_text, value_set_at, position \
-              FROM locker_item_field \
-              WHERE item_id = :item_id \
-              ORDER BY position ASC, id ASC LIMIT 200",
+        sql: "SELECT f.id, f.item_id, f.field_key, f.kind, f.section, f.label, f.value_text, f.value_set_at, f.position \
+              FROM locker_item_field f JOIN entity e ON e.id = f.item_id \
+              WHERE f.item_id = :item_id AND e.deleted_at IS NULL \
+              ORDER BY f.position ASC, f.id ASC LIMIT 201",
         params: &[param("item_id", ParamTy::Id)],
         reads: &["locker_item_field"],
-        across: &[],
+        across: &["entity"],
         bound: 200,
         cursor: &[],
     },
@@ -234,13 +234,13 @@ pub const PASSKEYS_OF_ITEM: Read<LockerPasskeyMeta> = read(
     ReadDecl {
         name: "locker.passkeys_of_item",
         shape: Shape::BoundedChild,
-        sql: "SELECT id, item_id, rp_id, user_handle, display_name, created_at \
-              FROM locker_item_passkey \
-              WHERE item_id = :item_id \
-              ORDER BY id ASC LIMIT 50",
+        sql: "SELECT p.id, p.item_id, p.rp_id, p.user_handle, p.display_name, p.created_at \
+              FROM locker_item_passkey p JOIN entity e ON e.id = p.item_id \
+              WHERE p.item_id = :item_id AND e.deleted_at IS NULL \
+              ORDER BY p.id ASC LIMIT 51",
         params: &[param("item_id", ParamTy::Id)],
         reads: &["locker_item_passkey"],
-        across: &[],
+        across: &["entity"],
         bound: 50,
         cursor: &[],
     },
@@ -258,7 +258,7 @@ pub const EXPIRY_ALERTS: Read<LockerExpiryAlert> = read(
               JOIN locker_item_field f ON f.id = r.field_id \
               LEFT JOIN snooze s ON s.field_id = r.field_id \
               WHERE r.entity_kind = 'locker_item' AND e.deleted_at IS NULL \
-              ORDER BY r.entity_id ASC LIMIT 100",
+              ORDER BY r.entity_id ASC LIMIT 101",
         params: &[],
         reads: &["locker_item_field"],
         across: &["reminder", "entity", "snooze"],

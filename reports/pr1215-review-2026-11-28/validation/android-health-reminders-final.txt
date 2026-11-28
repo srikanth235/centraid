@@ -1,0 +1,7 @@
+Android Health / Reminders final focused integration check
+
+Worktree: /workspace/centraid, shared PR1215 review tree (no commit created by this lane)
+Command: source /tmp/centraid-env.sh && export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4 && flock /tmp/centraid-cargo.lock cargo test -p centraid-screens --test room_health_locker_chat
+Result: PASS; 22 passed, 0 failed, 0 ignored.
+Coverage includes TaskForm parent-list keyset paging across 501 lists, invalid explicit-date refusal and common-word save with due-date preservation, tap-time snooze, reading purge noun, Health workout/reading stale revisions and precision, elapsed-day chart gaps, Health/Reminders primary read-failure retry states, and Chat cards opening every supported entity kind.
+No Android device/system Health Connect interaction was run. The separate full Android unit and cropped-golden verification remains recorded in android-final-remediation-verify.txt (282 passed, 3 opt-in captures skipped).

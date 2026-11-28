@@ -174,7 +174,13 @@ fn has_router_table(body: &str) -> bool {
 pub fn check_skills(root: &Path) -> Result<(usize, Vec<SkillIssue>)> {
     let skills_dir = root.join(".claude/skills");
     if !skills_dir.is_dir() {
-        return Ok((0, Vec::new()));
+        return Ok((
+            0,
+            vec![SkillIssue {
+                file: ".claude/skills".to_owned(),
+                message: "missing skills directory".to_owned(),
+            }],
+        ));
     }
     let mut entries: Vec<String> = fs::read_dir(&skills_dir)?
         .flatten()
@@ -261,9 +267,6 @@ pub fn check_skills(root: &Path) -> Result<(usize, Vec<SkillIssue>)> {
 
 pub fn rule_report(root: &Path) -> RuleReport {
     const NAME: &str = "skills";
-    if !root.join(".claude/skills").is_dir() {
-        return RuleReport::pending(NAME, "no .claude/skills directory");
-    }
     match check_skills(root) {
         Ok((scanned, issues)) => RuleReport::applied(
             NAME,
@@ -295,6 +298,18 @@ mod tests {
     use super::*;
 
     const ROUTER: &str = "\n| Topic | Read |\n| --- | --- |\n| Guide | [guide.md](guide.md) |\n";
+
+    #[test]
+    fn a_missing_skills_directory_is_a_finding() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let report = rule_report(dir.path());
+        assert_eq!(report.name, "skills");
+        assert!(
+            !report.findings.is_empty(),
+            "missing skills must fail the gate"
+        );
+        assert!(report.findings.join("\n").contains(".claude/skills"));
+    }
 
     fn fixture(skills: &[(&str, Option<&str>)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("tempdir");

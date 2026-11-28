@@ -1,0 +1,22 @@
+    Finished `test` profile [unoptimized] target(s) in 0.36s
+     Running tests/kind_action_registry.rs (target/debug/deps/kind_action_registry-f13dc62c868195b9)
+
+running 16 tests
+test a_formatter_makes_finished_plain_text ... ok
+test chat_input_metadata_is_preserved_when_builder_methods_precede_say ... ok
+test an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails ... ok
+test every_action_has_an_inverse_or_asks_first_and_chat_reaches_it ... ok
+test every_command_with_an_action_verb_is_an_action_and_no_system_command_is ... ok
+test a_kind_missing_a_promise_fails_the_registry ... ok
+test every_actions_input_is_its_commands_own_input_type ... ok
+test pairs_take_each_other_back ... ok
+test tag_catalogue_matches_the_kinds_allowed_by_the_tagged_wildcard ... ok
+test the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules ... ok
+test a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too ... ok
+test the_action_verbs_and_the_system_verbs_are_the_vaults_verbs ... ok
+test what_chat_says_names_one_action_and_each_action_one_verb ... ok
+test every_kind_keeps_every_promise_its_row_declares ... ok
+test the_flag_tag_edge_and_task_pairs_run_both_ways ... ok
+test undo_pairs_put_a_whole_set_back_in_one_commit ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s

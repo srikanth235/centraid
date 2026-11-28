@@ -56,6 +56,7 @@ catalog! {
     plain workouts_empty_body = ("Log a workout or follow your phone's health store.", "Log a workout or follow your phone's health store.");
     plain workout_add = ("Log workout", "Log workout");
     plain workout_edit = ("Edit workout", "Edit workout");
+    plain workout_not_found = ("Workout not found.", "Workout not found.");
     plain workout_saved = ("Workout saved", "Workout saved");
     plain workout_type_label = ("Type", "Type");
     plain workout_title_label = ("Title", "Title");

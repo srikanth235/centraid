@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import dev.centraid.android.kit.ClipboardDeadline
+import dev.centraid.android.kit.KitWords
 import dev.centraid.android.notify.Notify
 import dev.centraid.android.notify.NotifyTaps
 import dev.centraid.android.screens.RustRoot
@@ -73,7 +74,10 @@ public class MainActivity : FragmentActivity() {
         setIntent(intent)
         NotifyTaps.note(intent)
         val open = AppSession.current.value ?: return
-        open.scope.launch { NotifyTaps.flush(open.rooms, open.screens) }
+        open.scope.launch {
+            deliverShareFailure(open)
+            NotifyTaps.flush(open.rooms, open.screens, open.awaitCurrentVaultOwnerId())
+        }
     }
 
     override fun onDestroy() {
@@ -121,8 +125,9 @@ public class MainActivity : FragmentActivity() {
                     AppSession.unpin()
                     try {
                         rust.attach(opened, scope)
+                        deliverShareFailure(opened)
                         value = opened
-                        NotifyTaps.flush(opened.rooms, opened.screens)
+                        NotifyTaps.flush(opened.rooms, opened.screens, opened.awaitCurrentVaultOwnerId())
                         opened.scope.launch { Notify.drain(applicationContext) }
                         awaitCancellation()
                     } finally {
@@ -186,5 +191,15 @@ public class MainActivity : FragmentActivity() {
 
         /** One vault's file in its directory (`vault::files`). */
         const val VAULT_FILE: String = "vault.db"
+    }
+
+    private fun deliverShareFailure(open: AppSession.Open) {
+        val incoming = intent ?: return
+        val failed = incoming.getIntExtra(dev.centraid.android.share.ShareInReceiverActivity.EXTRA_FAILED_ITEMS, 0)
+        if (failed > 0) {
+            open.rooms.appendNotice(KitWords.shareInFailed(failed))
+            incoming.removeExtra(dev.centraid.android.share.ShareInReceiverActivity.EXTRA_FAILED_ITEMS)
+            setIntent(incoming)
+        }
     }
 }

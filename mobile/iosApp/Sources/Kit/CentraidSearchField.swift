@@ -227,7 +227,7 @@ struct CentraidSearchField: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Clear search")
+                        .accessibilityLabel(KitWords.CLEAR_SEARCH)
                     }
                 }
                 .padding(.leading, BandMetrics.searchGlyphLead)
@@ -381,7 +381,7 @@ struct BandSearchField: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
+                .accessibilityLabel(KitWords.CLEAR_SEARCH)
                 .accessibilityIdentifier("\(identifier)-clear")
             }
         }

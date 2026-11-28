@@ -547,7 +547,7 @@ public fun ChoiceFieldRow(
 
 /**
  * A party hue to its colour. The state carries either the theme's colour role
- * itself (`cRose` — People) or a wheel key (`rose` — Agenda), and both
+ * itself (`cRose` — People) or a wheel key (`rose`), and both
  * draw the same role. An unknown value draws slate, the neutral for "no party".
  */
 @Composable

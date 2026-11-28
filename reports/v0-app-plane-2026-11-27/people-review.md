@@ -2,6 +2,8 @@
 
 This packet records observable People behavior for owner review. It does not request or record M3 approval, and it does not mark a progress checkbox.
 
+Historical evidence: captures and results below predate the 2026-11-28 full review. That review identified omitted first-page rows (C1), unsafe/non-atomic form saves, Unicode/date import failures (C10/C11), and insufficient proof of matched-contact proposals (C12). The [current Screens](../pr1215-review-2026-11-28/screens.md) and [Vault/Domain ledgers](../pr1215-review-2026-11-28/vault-domain.md) track each repair and its limits. The older P2/P4/P6 evidence does not prove those paths safe, and M3 remains unapproved.
+
 ## Evidence scope
 
 The Room captures below are protobuf `Room` responses from the real Rust Core runtime after registered vault commands. Android previews use Compose/Robolectric rendering of those Room protobufs. They are not device screenshots, native UI approval, or evidence that an OS action completed. The renderer produced light and dark variants.

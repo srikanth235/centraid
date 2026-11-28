@@ -47,6 +47,17 @@ die() {
 
 say() { echo "install.sh: $*" >&2; }
 
+sha256_of() {
+  file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  else
+    die "sha256sum or shasum is required to verify the release"
+  fi
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) version="${2:-}"; shift 2 ;;
@@ -106,13 +117,16 @@ fi
 say "verifying ${tarball} against SHA256SUMS"
 (
   cd "$work"
-  # `--ignore-missing` so a SHA256SUMS covering every triple verifies the one
-  # we actually have; `grep` first so an absent line is an abort and not a
-  # vacuous pass over zero files, which is how `sha256sum -c --ignore-missing`
-  # reports success on an empty selection.
-  grep -q "  ${tarball}\$" SHA256SUMS \
+  # Select this triple's entry explicitly; `--ignore-missing` is not portable
+  # across the Linux and macOS checksum tools.
+  expected="$(awk -v name="$tarball" '$2 == name || $2 == "*" name { print $1; exit }' SHA256SUMS)"
+  [ -n "$expected" ] \
     || { echo "install.sh: SHA256SUMS has no line for ${tarball}" >&2; exit 1; }
-  sha256sum -c --ignore-missing SHA256SUMS >/dev/null
+  [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]] \
+    || { echo "install.sh: SHA256SUMS has an invalid digest for ${tarball}" >&2; exit 1; }
+  actual="$(sha256_of "$tarball")"
+  [ "$expected" = "$actual" ] \
+    || { echo "install.sh: SHA256SUMS digest does not match ${tarball}" >&2; exit 1; }
 )
 say "checksum ok"
 
@@ -123,19 +137,24 @@ tar -xzf "${work}/${tarball}" -C "$work"
 # sha and the artifact digest it was built from; the release publishes the same
 # digest in `centraid-<triple>.identity.json`. Checking them here is what makes
 # "the shell refuses a stale artifact" true on the install path as well as at
-# `open`. When the release carries no identity file the script SAYS the check
-# did not run — a silent skip is the failure mode the whole scheme exists to
-# avoid.
+# `open`. Missing identity data is a refusal: continuing with an unchecked
+# artifact would contradict the purpose of this stamp.
 identity_expected=""
 if [ -n "$local_tarball" ]; then
   candidate="${local_tarball%.tar.gz}.identity.json"
-  [ -f "$candidate" ] && identity_expected="$candidate"
-else
-  if curl --proto '=https' --tlsv1.2 -sSfL \
-    "${BASE_URL}/${version}/centraid-${triple}.identity.json" \
-    -o "${work}/identity.json" 2>/dev/null; then
-    identity_expected="${work}/identity.json"
+  if [ -f "$candidate" ]; then
+    identity_expected="$candidate"
+  else
+    identity_expected="${work}/centraid-${triple}.identity.json"
+    [ -f "$identity_expected" ] \
+      || die "no identity JSON beside the local archive or inside it"
   fi
+else
+  curl --proto '=https' --tlsv1.2 -sSfL \
+    "${BASE_URL}/${version}/centraid-${triple}.identity.json" \
+    -o "${work}/identity.json" \
+    || die "could not download the release identity JSON"
+  identity_expected="${work}/identity.json"
 fi
 
 if [ -n "$identity_expected" ]; then
@@ -169,9 +188,6 @@ if [ -n "$identity_expected" ]; then
     fi
   done
   say "identity ok (gitSha, digest, schemaVersion all match the release)"
-else
-  say "NO IDENTITY FILE was published beside this artifact, so the stamp was NOT checked."
-  say "  This is the check that catches a stale or swapped core."
 fi
 
 install -d "${prefix}/bin"

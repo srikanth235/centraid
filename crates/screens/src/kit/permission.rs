@@ -341,8 +341,30 @@ impl AlertBoard {
     /// A PRODUCER'S WORD: what `producer` wants held and which of its delivered notices are still
     /// wanted (an empty offer withdraws it). The service hears of a change and speaks again.
     pub fn offer(&self, ctx: &crate::screen::Ctx, producer: &str, offer: Offer) {
-        if self.hold(producer, offer) {
-            Self::signal(ctx);
+        self.hold(producer, offer.clone());
+        let owner = ctx.foreground_vault_id();
+        let core_offer = centraid_core::notify::Offer {
+            notices: offer
+                .notices
+                .into_iter()
+                .map(|notice| centraid_core::notify::Extra {
+                    id: notice.id,
+                    backup: notice.channel == Channel::Backup,
+                    fire_at_ms: notice.fire_at_ms,
+                    title: notice.title,
+                    body: notice.body,
+                    open_url: if notice.opens.screen == crate::backup::HOME {
+                        centraid_core::device::open_url::backup_home_owned(&owner)
+                    } else {
+                        tracing::warn!(screen = %notice.opens.screen, "notification route has no Core deep-link mapping");
+                        String::new()
+                    },
+                })
+                .collect(),
+            wanted: offer.wanted,
+        };
+        if let Err(error) = ctx.core().notify_offer(producer, core_offer) {
+            tracing::warn!(%error, "notification offer could not reach Core scheduler");
         }
     }
 
@@ -357,21 +379,14 @@ impl AlertBoard {
         }
     }
 
-    fn signal(ctx: &crate::screen::Ctx) {
-        ctx.post(
-            crate::backup::alerts::NAME,
-            wire::ScreenEvent {
-                kind: Some(wire::screen_event::Kind::Signalled(wire::Signalled {})),
-            },
-        );
-    }
-
     /// THE MEMBER SAID "Allow notifications" on a screen that explained why (Backup's sheet): the
     /// service's next sync starts the system prompt, through the same one path as Calendar's. A
     /// producer's notices alone never ask; only this does.
     pub fn ask(&self, ctx: &crate::screen::Ctx) {
         self.request_ask();
-        Self::signal(ctx);
+        if let Err(error) = ctx.core().notify_ask_permission() {
+            tracing::warn!(%error, "notification permission request could not reach Core scheduler");
+        }
     }
 
     /// `ask` for a caller with no `Ctx`; send the service a `Signalled` after it.

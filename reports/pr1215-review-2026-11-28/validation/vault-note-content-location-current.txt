@@ -1,0 +1,9 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+    Finished `test` profile [unoptimized] target(s) in 20.39s
+     Running tests/content_location.rs (target/debug/deps/content_location-141af8b5b036244d)
+
+running 1 test
+test a_note_attachment_id_resolves_its_bytes_and_media_type ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s

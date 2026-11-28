@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.notify.NotifyOutboxTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:17:19.063Z" hostname="4418e1e57012" time="0.122">
+  <properties/>
+  <testcase name="failedPersistenceDoesNotAuthorizeBannerDismissalOrDelivery" classname="dev.centraid.android.notify.NotifyOutboxTest" time="0.045"/>
+  <testcase name="pressOwnerEchoMustMatchTheSavedOwnerBeforeAcknowledgement" classname="dev.centraid.android.notify.NotifyOutboxTest" time="0.033"/>
+  <testcase name="onlyTheExactTerminalTripleRetiresAPress" classname="dev.centraid.android.notify.NotifyOutboxTest" time="0.018"/>
+  <testcase name="pressRetainsVaultOwnerAcrossOutboxRecreationAndLegacyRowsStayUnbound" classname="dev.centraid.android.notify.NotifyOutboxTest" time="0.019"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -23,6 +23,8 @@ import dev.centraid.android.backup.LibraryRefs
 import dev.centraid.android.kit.EffectReason
 import dev.centraid.android.kit.writeFailureReason
 import dev.centraid.android.session.Stage
+import dev.centraid.design.KitWords
+import dev.centraid.android.session.ShareCopyCache
 import dev.centraid.core.CentraidCore
 import dev.centraid.core.CoreOutcome
 import java.io.File
@@ -31,7 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val COPIES_AUTHORITY_SUFFIX = ".photocopies"
-private const val BATCH_DIR = "shared-copies/batch"
+private const val ORIGINAL_SCRATCH_DIR = "photo-original-scratch"
 
 internal fun mediaPermissions(): Array<String> = when {
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
@@ -60,8 +62,9 @@ internal suspend fun performExportOriginals(
     fun exported(status: OriginalsExported.Status, handed: Int = 0) = EffectResult(
         originals_exported = OriginalsExported(status = status, handed = handed, missing = missing),
     )
-    if (located.originals.isEmpty()) return exported(OriginalsExported.Status.STATUS_NONE_HERE)
-    return when (export.mode) {
+    try {
+      if (located.originals.isEmpty()) return exported(OriginalsExported.Status.STATUS_NONE_HERE)
+      return when (export.mode) {
         ExportOriginals.Mode.MODE_SEND -> {
             val files = withContext(Dispatchers.IO) {
                 prepareCopies(context, located.originals) { storageFull = true }
@@ -72,21 +75,26 @@ internal suspend fun performExportOriginals(
                     OriginalsExported.Status.STATUS_LOCATION_NOT_REMOVABLE
                 },
             )
-            val authority = context.packageName + COPIES_AUTHORITY_SUFFIX
-            val uris = ArrayList(files.map { FileProvider.getUriForFile(context, authority, it) })
-            val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                type = when {
-                    located.originals.all { it.isVideo } -> "video/*"
-                    located.originals.none { it.isVideo } -> "image/*"
-                    else -> "*/*"
+            val directory = files.firstOrNull()?.parentFile
+            try {
+                val authority = context.packageName + COPIES_AUTHORITY_SUFFIX
+                val uris = ArrayList(files.map { FileProvider.getUriForFile(context, authority, it) })
+                val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = when {
+                        located.originals.all { it.isVideo } -> "video/*"
+                        located.originals.none { it.isVideo } -> "image/*"
+                        else -> "*/*"
+                    }
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (directory != null) ShareCopyCache.retain(directory)
+                context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                exported(OriginalsExported.Status.STATUS_DONE, files.size)
+            } catch (_: Exception) {
+                directory?.let(ShareCopyCache::discard)
+                exported(OriginalsExported.Status.STATUS_FAILED)
             }
-            context.startActivity(
-                Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-            exported(OriginalsExported.Status.STATUS_DONE, files.size)
         }
         ExportOriginals.Mode.MODE_SAVE -> {
             val saved = withContext(Dispatchers.IO) {
@@ -101,6 +109,9 @@ internal suspend fun performExportOriginals(
             }
         }
         else -> EffectResult(failed = EffectFailed(reason = EffectReason.UNSUPPORTED))
+      }
+    } finally {
+        located.scratch?.deleteRecursively()
     }
 }
 
@@ -193,6 +204,7 @@ private data class LocatedOriginal(
 private data class LocatedBatch(
     val originals: List<LocatedOriginal>,
     val missing: Int,
+    val scratch: File? = null,
 )
 
 private suspend fun locateOriginals(
@@ -203,11 +215,12 @@ private suspend fun locateOriginals(
     val ids = photoIds.filter { it.isNotEmpty() }.distinct()
     if (ids.isEmpty()) return LocatedBatch(emptyList(), 0)
     val found = mutableListOf<LocatedOriginal>()
-    val scratch = File(context.cacheDir, "$BATCH_DIR/lib").apply {
+    val scratch = File(context.cacheDir, "$ORIGINAL_SCRATCH_DIR/${java.util.UUID.randomUUID()}").apply {
         deleteRecursively()
         mkdirs()
     }
-    for (chunk in ids.chunked(100)) {
+    try {
+      for (chunk in ids.chunked(100)) {
         val refs = chunk.map { id -> ContentRef(content_id = id, owner_type = "photo", owner_id = id) }
         val response = when (
             val outcome = core.call(
@@ -242,8 +255,12 @@ private suspend fun locateOriginals(
                 if (copied) found.add(LocatedOriginal(dest, mime, isVideo))
             }
         }
+      }
+      return LocatedBatch(found, (ids.size - found.size).coerceAtLeast(0), scratch)
+    } catch (error: Throwable) {
+      scratch.deleteRecursively()
+      throw error
     }
-    return LocatedBatch(found, (ids.size - found.size).coerceAtLeast(0))
 }
 
 private fun prepareCopies(
@@ -251,10 +268,7 @@ private fun prepareCopies(
     originals: List<LocatedOriginal>,
     onStorageFull: () -> Unit,
 ): List<File>? {
-    val folder = File(context.cacheDir, BATCH_DIR).apply {
-        deleteRecursively()
-        mkdirs()
-    }
+    val folder = try { ShareCopyCache.create(context) } catch (_: Exception) { return null }
     val out = mutableListOf<File>()
     for ((index, item) in originals.withIndex()) {
         // Fail closed: formats ExifInterface cannot strip are never sent with location intact.
@@ -269,7 +283,7 @@ private fun prepareCopies(
             out.add(target)
         } catch (error: Exception) {
             if (error.writeFailureReason(EffectReason.FAILED) == EffectReason.STORAGE_FULL) onStorageFull()
-            folder.deleteRecursively()
+            ShareCopyCache.discard(folder)
             return null
         }
     }
@@ -285,7 +299,7 @@ private fun saveToLibrary(
     var saved = 0
     for ((index, item) in originals.withIndex()) {
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(item.mediaType).orEmpty()
-        val stem = if (item.isVideo) "Video" else "Photo"
+        val stem = if (item.isVideo) KitWords.PHOTO_KIND_VIDEO else KitWords.PHOTO_KIND_PHOTO
         val name = if (ext.isEmpty()) "$stem ${index + 1}" else "$stem ${index + 1}.$ext"
         val collection = if (item.isVideo) {
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI

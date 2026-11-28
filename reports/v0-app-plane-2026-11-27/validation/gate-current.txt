@@ -12,11 +12,11 @@ Failing cases:
 - centraid-assist::model_record::a_drifted_adapter_is_refused
 - centraid-assist::model_record::every_pinned_model_matches_the_runtime_it_runs_on
 - centraid-nativetools::export_fixture::the_committed_export_is_what_the_binary_writes
-These are the excluded model/data/export work. No Core or Screens regression case failed in this hosted run. No fixture or pin was regenerated to pass them.
+These are failures in this PR evidence. On 2026-11-28 the owner authorized local pin and export-fixture repair; dataset regeneration/model runs remain excluded. No Core or Screens regression case failed in this hosted run. No fixture or pin was regenerated to pass them.
 
 Other failures:
 - rules: DATA-PIN stale-at mismatch; every other structural rule passed.
-- buf lint: room.proto:934 FOREGROUND and :935 BACKGROUND must have PHASE_ prefix. Protocol/CI cleanup remains out of scope.
+- buf lint: room.proto:934 FOREGROUND and :935 BACKGROUND must have PHASE_ prefix. This enum is introduced by this PR; protocol/CI repair is included in the 2026-11-28 review pass.
 - model-record: the same two model-record tests above.
 
 CI policy passed: all14 GitHub YAML files use pinned actions and pass actionlint. The SC2155 export-assignment warning in the added device step is fixed and no longer fails this check. No audit baseline, exemption or test threshold was changed.

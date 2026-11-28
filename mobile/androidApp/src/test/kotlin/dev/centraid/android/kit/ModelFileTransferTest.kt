@@ -64,6 +64,21 @@ class ModelFileTransferTest {
     }
 
     @Test
+    fun stalePartialIsRemovedBeforeTheNextVerifiedTransfer() = runTest {
+        val bytes = "verified after interruption".toByteArray()
+        val transfer = request("https://models.example/model", bytes)
+        val stale = java.io.File(temp.root, ".text-model.bin.interrupted.part").apply { writeText("partial") }
+
+        val completed = ModelFileTransfer.downloadTo(transfer, unmetered = true) { url ->
+            Connection(url, 200, body = bytes)
+        }
+
+        assertTrue(completed)
+        assertFalse(stale.exists())
+        assertEquals(bytes.toList(), modelFile(transfer).readBytes().toList())
+    }
+
+    @Test
     fun unmeteredTextAndVisionTransfersStayBoundToTheApprovedNetwork() = runTest {
         val bytes = "existing model".toByteArray()
         val transfer = request("https://models.example/projector", bytes).copy(vision = true, allow_cellular = false)

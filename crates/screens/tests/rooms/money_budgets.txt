@@ -33,6 +33,6 @@ room pushed_page key="money/budgets"
           option "Transit and rideshare"
           option "Transport"
           option "Utilities"
-        money #field/amount "Amount" "$0.00"
+        money #field/amount "Amount" "$0.00" minor=0 currency="USD" exponent=2
         toggle #field/carry "Carry over" off
         explicit save="Save"#form/save cancel="Cancel"#form/cancel

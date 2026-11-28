@@ -1,0 +1,28 @@
+   Compiling xtask v1.0.0-alpha.0 (/workspace/centraid/crates/xtask)
+    Finished `test` profile [unoptimized] target(s) in 6.34s
+     Running unittests src/main.rs (target/debug/deps/xtask-74b6e947a8f3c2e1)
+
+running 1 test
+test journey_rules::missing_subject_tests::a_missing_journey_ledger_is_a_finding ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 298 filtered out; finished in 0.00s
+
+     Running tests/repo_root.rs (target/debug/deps/repo_root-6f5da1bc1d92a0e9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running unittests src/main.rs (target/debug/deps/xtask-74b6e947a8f3c2e1)
+
+running 1 test
+test skill_rules::tests::a_missing_skills_directory_is_a_finding ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 298 filtered out; finished in 0.00s
+
+     Running tests/repo_root.rs (target/debug/deps/repo_root-6f5da1bc1d92a0e9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s

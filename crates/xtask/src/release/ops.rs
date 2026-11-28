@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,7 +14,6 @@ use crate::release::surfaces::{
     build_surface_matrix, default_ship_surface_ids, resolve_ship_surfaces,
 };
 
-const FIXED_WORKSPACES: [&str; 2] = ["desktop/electron", "extension"];
 const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
 
 pub fn parse_semver_triple(version: &str) -> Result<(u64, u64, u64)> {
@@ -73,28 +72,71 @@ pub struct SyncVersionsReport {
     pub workspaces: Vec<String>,
 }
 
-fn collect_package_jsons(root: &Path) -> Vec<PathBuf> {
-    let mut out = vec![root.join("package.json")];
-    let packages = root.join("packages");
-    if packages.is_dir()
-        && let Ok(entries) = fs::read_dir(&packages)
-    {
-        let mut names: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-        names.sort();
-        for dir in names {
-            let p = dir.join("package.json");
-            if p.is_file() {
-                out.push(p);
+fn workspace_version(root: &Path) -> Result<String> {
+    let path = root.join("Cargo.toml");
+    let text = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let doc: toml::Value = toml::from_str(&text).context("parse Cargo.toml")?;
+    doc.get("workspace")
+        .and_then(|v| v.get("package"))
+        .and_then(|v| v.get("version"))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("Cargo.toml has no [workspace.package].version"))
+}
+
+fn replace_workspace_version(text: &str, version: &str) -> Result<String> {
+    let mut in_workspace_package = false;
+    let mut replaced = false;
+    let mut out = String::with_capacity(text.len() + version.len());
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_workspace_package = trimmed == "[workspace.package]";
+        }
+        if in_workspace_package && trimmed.starts_with("version") {
+            let (prefix, value) = line
+                .split_once('=')
+                .ok_or_else(|| anyhow::anyhow!("malformed workspace version line"))?;
+            if value.trim().starts_with('"') {
+                let ending = if line.ends_with('\n') { "\n" } else { "" };
+                out.push_str(prefix);
+                out.push_str("= \"");
+                out.push_str(version);
+                out.push('"');
+                out.push_str(ending);
+                replaced = true;
+                continue;
             }
         }
+        out.push_str(line);
     }
-    for rel in FIXED_WORKSPACES {
-        let p = root.join(rel).join("package.json");
-        if p.is_file() {
-            out.push(p);
+    if !replaced {
+        bail!("Cargo.toml has no [workspace.package].version assignment");
+    }
+    Ok(out)
+}
+
+fn replace_android_version_name(text: &str, version: &str) -> Result<String> {
+    let mut out = String::with_capacity(text.len() + version.len());
+    let mut replaced = false;
+    for line in text.split_inclusive('\n') {
+        if !replaced && line.trim_start().starts_with("versionName =") {
+            let indent = &line[..line.len() - line.trim_start().len()];
+            let ending = if line.ends_with('\n') { "\n" } else { "" };
+            out.push_str(indent);
+            out.push_str("versionName = \"");
+            out.push_str(version);
+            out.push('"');
+            out.push_str(ending);
+            replaced = true;
+        } else {
+            out.push_str(line);
         }
     }
-    out
+    if !replaced {
+        bail!("Android build.gradle.kts has no versionName assignment");
+    }
+    Ok(out)
 }
 
 pub fn run_sync_versions(
@@ -102,42 +144,30 @@ pub fn run_sync_versions(
     version: Option<&str>,
     dry_run: bool,
 ) -> Result<SyncVersionsReport> {
-    let root_pkg_path = root.join("package.json");
-    let root_text = fs::read_to_string(&root_pkg_path)
-        .with_context(|| format!("read {}", root_pkg_path.display()))?;
-    let root_pkg: Value = serde_json::from_str(&root_text).context("parse package.json")?;
-    let prev = root_pkg
-        .get("version")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::anyhow!("package.json has no version"))?
-        .to_owned();
+    let prev = workspace_version(root)?;
     let ver = version.unwrap_or(&prev).to_owned();
-    if !is_strict_semver(&ver) {
+    if !is_version_string(&ver) {
         bail!("unparseable version {ver}");
     }
     let build = native_build_number(&ver)?;
-    let mut workspaces = Vec::new();
-    for p in collect_package_jsons(root) {
-        let text = fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
-        let mut doc: Value =
-            serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))?;
-        let matches_prev = doc.get("version").and_then(Value::as_str) == Some(prev.as_str());
-        if matches_prev || p == root_pkg_path {
-            if let Some(obj) = doc.as_object_mut() {
-                obj.insert("version".to_owned(), Value::String(ver.clone()));
-            }
-            if !dry_run {
-                let rendered = format!("{}\n", serde_json::to_string_pretty(&doc)?);
-                fs::write(&p, rendered).with_context(|| format!("write {}", p.display()))?;
-            }
-            let rel = p
-                .strip_prefix(root)
-                .unwrap_or(&p)
-                .to_string_lossy()
-                .replace('\\', "/");
-            workspaces.push(rel);
-        }
+    let cargo_path = root.join("Cargo.toml");
+    let android_path = root.join("mobile/androidApp/build.gradle.kts");
+    let cargo_text = fs::read_to_string(&cargo_path)
+        .with_context(|| format!("read {}", cargo_path.display()))?;
+    let android_text = fs::read_to_string(&android_path)
+        .with_context(|| format!("read {}", android_path.display()))?;
+    let cargo_updated = replace_workspace_version(&cargo_text, &ver)?;
+    let android_updated = replace_android_version_name(&android_text, &ver)?;
+    if !dry_run {
+        fs::write(&cargo_path, cargo_updated)
+            .with_context(|| format!("write {}", cargo_path.display()))?;
+        fs::write(&android_path, android_updated)
+            .with_context(|| format!("write {}", android_path.display()))?;
     }
+    let workspaces = vec![
+        "Cargo.toml".to_owned(),
+        "mobile/androidApp/build.gradle.kts".to_owned(),
+    ];
     Ok(SyncVersionsReport {
         prev,
         version: ver,
@@ -145,6 +175,26 @@ pub fn run_sync_versions(
         dry_run,
         workspaces,
     })
+}
+
+fn is_version_string(version: &str) -> bool {
+    let mut parts = version.splitn(2, '-');
+    let core = parts.next().unwrap_or_default();
+    let Some((major, minor, patch)) = core.split_once('.').and_then(|(major, rest)| {
+        rest.split_once('.')
+            .map(|(minor, patch)| (major, minor, patch))
+    }) else {
+        return false;
+    };
+    [major, minor, patch]
+        .iter()
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        && parts.next().is_none_or(|suffix| {
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        })
 }
 
 pub fn now_epoch_ms() -> i64 {
@@ -237,20 +287,6 @@ pub struct SecretsReport {
 
 pub fn probe_secrets() -> SecretsReport {
     let defs: &[(&str, &[&str])] = &[
-        (
-            "desktop-apple",
-            &["APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"],
-        ),
-        (
-            "desktop-azure",
-            &[
-                "AZURE_TENANT_ID",
-                "AZURE_CLIENT_ID",
-                "AZURE_CLIENT_SECRET",
-                "AZURE_CODE_SIGNING_ACCOUNT",
-                "AZURE_CERT_PROFILE",
-            ],
-        ),
         ("gateway-image", &["GITHUB_TOKEN"]),
         (
             "mobile",
@@ -369,14 +405,7 @@ pub fn run_prepare(
             return Ok(None);
         }
     }
-    let pkg: Value = serde_json::from_str(
-        &fs::read_to_string(root.join("package.json")).context("read package.json")?,
-    )?;
-    let current = pkg
-        .get("version")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::anyhow!("package.json has no version"))?
-        .to_owned();
+    let current = workspace_version(root)?;
     let class_out = classify_bump(&commits_since_last_tag(root)?);
     if !class_out.candidate {
         eprintln!("{}", class_out.rationale);
@@ -407,7 +436,7 @@ pub fn run_prepare(
         "bump": bump,
         "rationale": class_out.rationale,
         "versioning": {
-            "product": "One monorepo semver; stamp all packages; surfaces may skip ship not stamps.",
+            "product": "Cargo workspace version is canonical; Android versionName is synchronized; docs package metadata is independent.",
             "buildNumber": "Script-derived major*1e6+minor*1e3+patch; resubmit needs a new patch.",
             "protocol": "Connect gate only; see GATEWAY_PROTOCOL_VERSION.",
         },
@@ -480,14 +509,7 @@ pub fn run_publish(root: &Path, args: &PublishArgs) -> Result<Option<Value>> {
         return Ok(None);
     }
 
-    let root_pkg: Value = serde_json::from_str(
-        &fs::read_to_string(root.join("package.json")).context("read package.json")?,
-    )?;
-    let prev = root_pkg
-        .get("version")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let prev = workspace_version(root)?;
     let tag = if args.beta {
         format!("v{}-beta.{beta_n}", args.version)
     } else {
@@ -500,7 +522,7 @@ pub fn run_publish(root: &Path, args: &PublishArgs) -> Result<Option<Value>> {
         "surfaces": resolved_ship,
         "matrix": build_surface_matrix(Some(resolved_ship.clone())),
         "createdAt": format_iso_utc(now_epoch_ms()),
-        "note": "Monorepo stamps all packages; ship set is intent for which workflows must go green.",
+        "note": "Cargo workspace version is canonical; Android versionName is synchronized; docs package metadata is independent.",
     });
 
     eprintln!(
@@ -616,7 +638,7 @@ pub fn run_publish(root: &Path, args: &PublishArgs) -> Result<Option<Value>> {
 mod tests {
     use super::*;
 
-    const FIXTURE_VERSION: &str = "0.4.2";
+    const FIXTURE_VERSION: &str = "1.0.0-alpha.0";
     const REPO_POINTING_GIT_VARS: [&str; 7] = [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -647,12 +669,23 @@ mod tests {
     fn make_fixture_repo(subjects: &[&str]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("tempdir");
         fs::write(
+            dir.path().join("Cargo.toml"),
+            format!("[workspace.package]\nversion = \"{FIXTURE_VERSION}\"\n"),
+        )
+        .expect("write Cargo.toml");
+        fs::create_dir_all(dir.path().join("mobile/androidApp")).expect("mkdir Android fixture");
+        fs::write(
+            dir.path().join("mobile/androidApp/build.gradle.kts"),
+            format!("android {{\n    defaultConfig {{\n        versionName = \"{FIXTURE_VERSION}\"\n    }}\n}}\n"),
+        )
+        .expect("write Android gradle fixture");
+        fs::write(
             dir.path().join("package.json"),
             format!(
                 "{}\n",
                 serde_json::to_string_pretty(&json!({
                     "name": "release-fixture",
-                    "version": FIXTURE_VERSION,
+                    "version": "0.1.0",
                 }))
                 .expect("json")
             ),
@@ -686,52 +719,75 @@ mod tests {
     }
 
     #[test]
-    fn sync_versions_stamps_only_matching_workspaces_and_honours_dry_run() {
+    fn sync_versions_stamps_cargo_and_android_but_keeps_docs_metadata_independent() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         fs::write(
+            root.join("Cargo.toml"),
+            "[workspace.package]\nversion = \"0.1.0\"\n",
+        )
+        .expect("write cargo");
+        fs::create_dir_all(root.join("mobile/androidApp")).expect("mkdir");
+        fs::write(
+            root.join("mobile/androidApp/build.gradle.kts"),
+            "android {\n defaultConfig {\n versionCode = 1\n versionName = \"0.1.0\"\n }\n}\n",
+        )
+        .expect("write gradle");
+        fs::write(
             root.join("package.json"),
-            r#"{"name":"centraid","version":"0.1.0"}"#,
+            r#"{"name":"centraid-docs","version":"0.1.0"}"#,
         )
         .expect("write");
-        fs::create_dir_all(root.join("desktop/electron")).expect("mkdir");
+        fs::create_dir_all(root.join("desktop/electron")).expect("mkdir dead target");
         fs::write(
             root.join("desktop/electron/package.json"),
-            r#"{"name":"@centraid/desktop","version":"0.1.0"}"#,
+            r#"{"version":"0.1.0"}"#,
         )
-        .expect("write");
-        fs::create_dir_all(root.join("packages/pinned")).expect("mkdir");
-        fs::write(
-            root.join("packages/pinned/package.json"),
-            r#"{"name":"@centraid/pinned","version":"9.9.9"}"#,
-        )
-        .expect("write");
+        .expect("write dead package");
 
         run_sync_versions(root, Some("0.2.1"), true).expect("dry-run");
-        let untouched: Value =
-            serde_json::from_str(&fs::read_to_string(root.join("package.json")).expect("read"))
-                .expect("json");
-        assert_eq!(untouched["version"], "0.1.0");
+        assert!(
+            fs::read_to_string(root.join("Cargo.toml"))
+                .unwrap()
+                .contains("version = \"0.1.0\"")
+        );
+        assert!(
+            fs::read_to_string(root.join("mobile/androidApp/build.gradle.kts"))
+                .unwrap()
+                .contains("versionName = \"0.1.0\"")
+        );
 
         let report = run_sync_versions(root, Some("0.2.1"), false).expect("sync");
         assert_eq!(report.version, "0.2.1");
         assert_eq!(report.build, 2001);
         assert_eq!(
             report.workspaces,
-            vec!["package.json", "desktop/electron/package.json"]
+            vec!["Cargo.toml", "mobile/androidApp/build.gradle.kts"]
         );
-        let desktop: Value = serde_json::from_str(
-            &fs::read_to_string(root.join("desktop/electron/package.json")).expect("read"),
-        )
-        .expect("json");
-        assert_eq!(desktop["version"], "0.2.1");
-        let pinned: Value = serde_json::from_str(
-            &fs::read_to_string(root.join("packages/pinned/package.json")).expect("read"),
-        )
-        .expect("json");
-        assert_eq!(pinned["version"], "9.9.9");
+        assert_eq!(workspace_version(root).unwrap(), "0.2.1");
+        assert!(
+            fs::read_to_string(root.join("mobile/androidApp/build.gradle.kts"))
+                .unwrap()
+                .contains("versionName = \"0.2.1\"")
+        );
+        let docs: Value =
+            serde_json::from_str(&fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+        assert_eq!(docs["version"], "0.1.0");
+        assert_eq!(
+            fs::read_to_string(root.join("desktop/electron/package.json")).unwrap(),
+            r#"{"version":"0.1.0"}"#
+        );
 
         assert!(run_sync_versions(root, Some("v1"), false).is_err());
+    }
+
+    #[test]
+    fn release_secret_groups_cover_only_live_surfaces() {
+        let groups = probe_secrets().groups;
+        assert!(groups.contains_key("mobile"));
+        assert!(groups.contains_key("gateway-image"));
+        assert!(!groups.contains_key("desktop-apple"));
+        assert!(!groups.contains_key("desktop-azure"));
     }
 
     #[test]
@@ -814,11 +870,16 @@ mod tests {
         let beta_report = run_publish(root, &beta).expect("ok").expect("some");
         assert_eq!(beta_report["tag"], "v0.5.0-beta.3");
 
-        // Dry run leaves package.json untouched.
+        // Dry run touches neither canonical artifact metadata nor docs metadata.
+        assert_eq!(workspace_version(root).unwrap(), FIXTURE_VERSION);
+        assert!(
+            fs::read_to_string(root.join("mobile/androidApp/build.gradle.kts"))
+                .unwrap()
+                .contains(FIXTURE_VERSION)
+        );
         let pkg: Value =
-            serde_json::from_str(&fs::read_to_string(root.join("package.json")).expect("read"))
-                .expect("json");
-        assert_eq!(pkg["version"], FIXTURE_VERSION);
+            serde_json::from_str(&fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+        assert_eq!(pkg["version"], "0.1.0");
     }
 
     #[test]
@@ -839,10 +900,10 @@ mod tests {
             .expect("some");
         assert_eq!(patch["bump"], "patch");
         assert_eq!(patch["current"], FIXTURE_VERSION);
-        assert_eq!(patch["next"], "0.4.3");
+        assert_eq!(patch["next"], "1.0.1");
         assert_eq!(
             patch["publishCommand"],
-            "cargo xtask release publish --version 0.4.3 --issue N --surfaces gateway-image,prebuilt-core"
+            "cargo xtask release publish --version 1.0.1 --issue N --surfaces gateway-image,prebuilt-core"
         );
 
         // Dirty tree refused when allow_dirty is false.
@@ -859,7 +920,7 @@ mod tests {
             .expect("ok")
             .expect("some");
         assert_eq!(minor["bump"], "minor");
-        assert_eq!(minor["next"], "0.5.0");
+        assert_eq!(minor["next"], "1.1.0");
 
         // Refuses when no commit is releasable.
         let dir3 = make_fixture_repo(&["chore(release): 0.4.2 (#9)"]);

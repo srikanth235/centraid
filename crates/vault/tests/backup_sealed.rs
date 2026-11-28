@@ -2,9 +2,9 @@
 //! before they reach the blob store. Such a file is ALWAYS sent with a backup, whatever the member's
 //! exclusions; its bytes are NEVER freed from the phone; no derivative is ever made from it.
 //!
-//! The Locker command module is not plugged in yet, so the item and its file field are written as
-//! raw rows (the Locker lane has nothing to add here: the rule is read from the schema's own
-//! `locker_item_field.value_blob` and from the version slot that names an earlier file).
+//! The fixture writes the sealed field directly so this backup test isolates retention and restore
+//! behavior from Locker command validation; the schema's `locker_item_field.value_blob` and version
+//! slot still determine which encrypted bytes are retained.
 
 mod backup_support;
 

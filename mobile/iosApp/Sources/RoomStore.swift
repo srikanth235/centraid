@@ -1,4 +1,5 @@
 import Combine
+import CryptoKit
 import Foundation
 import SwiftUI
 import LocalAuthentication
@@ -12,6 +13,69 @@ import UniformTypeIdentifiers
 import UserNotifications
 @preconcurrency import HealthKit
 #endif
+
+struct CameraRollCursor: Codable, Equatable {
+    var v = 2
+    var scan: String
+    var deferred: [String]
+
+    static let prefix = "ios2:"
+    static let deferredLimit = 32
+    static let encodedLimit = 4096
+    static let perAssetStageLimit = UInt64(448 * 1024 * 1024)
+    static let pageStageLimit = UInt64(128 * 1024 * 1024)
+
+    static func stagedPageTotal(current: UInt64, incoming: UInt64) -> UInt64? {
+        guard incoming <= perAssetStageLimit else { return nil }
+        let (total, overflow) = current.addingReportingOverflow(incoming)
+        guard !overflow, total <= pageStageLimit else { return nil }
+        return total
+    }
+
+    static func decode(_ value: String) -> CameraRollCursor? {
+        if value.hasPrefix(prefix) {
+            var encoded = String(value.dropFirst(prefix.count))
+                .replacingOccurrences(of: "-", with: "+")
+                .replacingOccurrences(of: "_", with: "/")
+            while encoded.count % 4 != 0 { encoded.append("=") }
+            guard let data = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters),
+                  let cursor = try? JSONDecoder().decode(CameraRollCursor.self, from: data), cursor.v == 2
+            else { return nil }
+            return cursor
+        }
+        return CameraRollCursor(scan: value, deferred: [])
+    }
+
+    var encoded: String? {
+        guard deferred.count <= Self.deferredLimit else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(self) else { return nil }
+        let token = Self.prefix + data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        return token.utf8.count <= Self.encodedLimit ? token : nil
+    }
+
+    mutating func rememberFailure(_ identifier: String, advancingTo nextScan: String) -> Bool {
+        if !deferred.contains(identifier) {
+            guard deferred.count < Self.deferredLimit else { return false }
+            deferred.append(identifier)
+            deferred.sort()
+            guard encoded != nil else {
+                deferred.removeAll { $0 == identifier }
+                return false
+            }
+        }
+        scan = nextScan
+        return true
+    }
+
+    mutating func resolved(_ identifier: String) {
+        deferred.removeAll { $0 == identifier }
+    }
+}
 
 private final class RoomDirectoryEnumerationStatus: @unchecked Sendable {
     private let lock = NSLock()
@@ -91,11 +155,41 @@ final class RoomStore: ObservableObject {
     @Published private(set) var sheet: Centraid_Core_V1_RoomShown?
     @Published private(set) var stage: Centraid_Core_V1_RoomShown?
     @Published private(set) var lastTransition: Centraid_Core_V1_RoomTransition = .unspecified
-    @Published private(set) var errorSentence: String?
-    @Published private(set) var followSentence: String?
-    @Published private(set) var shareInNotice: String?
+    @Published private(set) var errorSentence: String? {
+        didSet {
+            if errorSentence != nil {
+                followSentence = nil
+                shareInNotice = nil
+            }
+        }
+    }
+    @Published private(set) var followSentence: String? {
+        didSet {
+            if followSentence != nil {
+                errorSentence = nil
+                shareInNotice = nil
+            }
+        }
+    }
+    @Published private(set) var shareInNotice: String? {
+        didSet {
+            if shareInNotice != nil {
+                errorSentence = nil
+                followSentence = nil
+            }
+        }
+    }
+
+    var hostStatusSentence: String? {
+        Self.hostStatusSentence(error: errorSentence, shareIn: shareInNotice, follow: followSentence)
+    }
+
+    static func hostStatusSentence(error: String?, shareIn: String?, follow: String?) -> String? {
+        [error, shareIn, follow].compactMap { $0 }.first { !$0.isEmpty }
+    }
 
     var onAppearanceChanged: ((ColorScheme?) -> Void)?
+    var onOpenScreenRoute: ((Centraid_Core_V1_Route) -> Void)?
 
     private let core: any ScreenCore
     let photoContentScope = UUID()
@@ -107,18 +201,26 @@ final class RoomStore: ObservableObject {
     private var effectTask: Task<Void, Never>?
     private var coreEffectTasks: [UUID: Task<Void, Never>] = [:]
     private var changeTask: Task<Void, Never>?
+    private var widgetSyncGeneration: UInt64 = 0
     private var started = false
+    private var starting = false
+    private var pendingDeepLinks: [(url: URL, ownerVaultId: String)] = []
     private var ownerContext: LAContext?
     private var secureEpochFloor: UInt64 = 0
+    private var roomRevisionByInstance: [UInt64: UInt64] = [:]
     private var backgrounded = false
     private var phoneWatchTokens: [String: NSObjectProtocol] = [:]
     #if os(iOS)
     private var cameraRollWatcher: RoomPhotoLibraryWatch?
+    private var healthWatchStore: HKHealthStore?
+    private weak var activeShareController: UIActivityViewController?
     #endif
     private var healthWatchQueries: [HKObserverQuery] = []
     private var filesWatchers: [String: RoomFileWatch] = [:]
+    private var roomFilesWalks: [String: FileFollowWalk] = [:]
     private var fileTriggerScheduled = false
     private var cameraRollTriggerScheduled = false
+    private var shareInDrainInFlight = false
 
     init(core: any ScreenCore, shellEffectPerformer: ShellEffectPerformer? = nil, nativeFollowReader: NativeFollowReader? = nil) {
         self.core = core
@@ -135,8 +237,9 @@ final class RoomStore: ObservableObject {
     }
 
     func start() async {
-        guard !started else { return }
-        started = true
+        guard !started, !starting else { return }
+        starting = true
+        Self.cleanupTemporaryPickedFiles()
         let stream = core.roomUpdates
         pumpTask = Task { [weak self] in
             for await shown in stream {
@@ -160,15 +263,28 @@ final class RoomStore: ObservableObject {
             for await change in changes {
                 if Task.isCancelled { break }
                 if change.table == "appearance" { await self?.refreshAppearance() }
+                if Self.widgetSnapshotTables.contains(change.table) {
+                    if change.table == "vault", let self {
+                        self.clearWidgetSnapshots()
+                        await Notifications.launch(core: self.core)
+                    }
+                    await self?.refreshWidgetSnapshots()
+                }
             }
         }
         await refreshAppearance()
-        await TodayGlanceWriter.sync(rooms: self)
         await open(key: "home", tab: RustScreens.homeTab, root: true)
+        started = true
+        starting = false
+        let deepLinks = pendingDeepLinks
+        pendingDeepLinks.removeAll()
+        for link in deepLinks { await open(deepLink: link.url, ownerVaultId: link.ownerVaultId) }
         await drainShareInbox()
     }
 
     func stop() {
+        started = false
+        starting = false
         pumpTask?.cancel()
         pumpTask = nil
         effectTask?.cancel()
@@ -180,10 +296,23 @@ final class RoomStore: ObservableObject {
         changeTask = nil
         phoneWatchTokens.values.forEach(NotificationCenter.default.removeObserver)
         phoneWatchTokens.removeAll()
-        healthWatchQueries.forEach(HKHealthStore().stop)
+        #if os(iOS)
+        if let cameraRollWatcher {
+            PHPhotoLibrary.shared().unregisterChangeObserver(cameraRollWatcher)
+        }
+        cameraRollWatcher = nil
+        if let healthWatchStore {
+            healthWatchQueries.forEach(healthWatchStore.stop)
+        }
+        healthWatchStore = nil
+        #endif
         healthWatchQueries.removeAll()
         filesWatchers.values.forEach { $0.cancel() }
         filesWatchers.removeAll()
+        #if os(iOS)
+        activeShareController?.dismiss(animated: false)
+        activeShareController = nil
+        #endif
     }
 
     func open(key: String, tab: String = RustScreens.homeTab, root: Bool = false) async {
@@ -193,19 +322,35 @@ final class RoomStore: ObservableObject {
         open.root = root
         open.platform = "ios"
         open.timeZone = TimeZone.current.identifier
+        open.photoDeleteSupported = Self.photoDeleteSupported
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
     }
 
-    func open(deepLink: URL) async {
+    func open(deepLink: URL, ownerVaultId: String = "") async {
+        guard started else {
+            pendingDeepLinks.append((deepLink, ownerVaultId))
+            return
+        }
         var open = Centraid_Core_V1_RoomOpen()
         open.deepLink = deepLink.absoluteString
+        open.ownerVaultId = ownerVaultId
         open.platform = "ios"
         open.timeZone = TimeZone.current.identifier
+        open.photoDeleteSupported = Self.photoDeleteSupported
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
+    }
+
+    private static var photoDeleteSupported: Bool {
+        #if os(iOS)
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        return photoDeleteCanProveAbsence(status)
+        #else
+        return false
+        #endif
     }
 
     func lifecycle(foreground: Bool) {
@@ -215,12 +360,19 @@ final class RoomStore: ObservableObject {
                 backgrounded = true
             }
             cancelOwnerCheck()
+            roomFilesWalks.removeAll()
             errorSentence = nil
             for tab in Array(stacks.keys) {
                 stacks[tab] = stacks[tab]?.map { $0.room.secure ? Self.maskSecureRoom($0) : $0 }
             }
-            if let secureSheet = sheet, secureSheet.room.secure { sheet = Self.maskSecureRoom(secureSheet) }
-            if let secureStage = stage, secureStage.room.secure { stage = Self.maskSecureRoom(secureStage) }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                sheet = nil
+                stage = nil
+            }
+            activeShareController?.dismiss(animated: false)
+            activeShareController = nil
         } else {
             backgrounded = false
         }
@@ -325,6 +477,36 @@ final class RoomStore: ObservableObject {
         return answer.value
     }
 
+    private static let widgetSnapshotTables: Set<String> = [
+        "event", "task", "entity", "vault", "measurement", "workout", "reading",
+    ]
+
+    func refreshWidgetSnapshots() async {
+        widgetSyncGeneration &+= 1
+        let generation = widgetSyncGeneration
+
+        if let raw = await deviceGet(TodayGlanceSnapshot.deviceKey),
+           let data = raw.data(using: .utf8),
+           TodayGlanceSnapshot.decode(data) != nil,
+           generation == widgetSyncGeneration {
+            try? TodayGlanceWriter.keep(data)
+        }
+        guard generation == widgetSyncGeneration else { return }
+
+        if let raw = await deviceGet(HealthGlanceSnapshot.deviceKey),
+           let data = raw.data(using: .utf8),
+           HealthGlanceSnapshot.decode(data) != nil,
+           generation == widgetSyncGeneration {
+            try? HealthGlanceWriter.keep(document: data)
+        }
+    }
+
+    func clearWidgetSnapshots() {
+        widgetSyncGeneration &+= 1
+        TodayGlanceWriter.clear()
+        HealthGlanceWriter.clear()
+    }
+
     func photoContentPaths(_ references: [String], instance: UInt64) async -> [String: String] {
         let refs = Array(Set(references.filter(Self.isOpaquePhotoReference))).sorted()
         guard !refs.isEmpty else { return [:] }
@@ -363,7 +545,7 @@ final class RoomStore: ObservableObject {
         topRoom?.instance == instance || sheet?.instance == instance || stage?.instance == instance
     }
 
-    static func isOpaquePhotoReference(_ value: String) -> Bool {
+    nonisolated static func isOpaquePhotoReference(_ value: String) -> Bool {
         guard !value.isEmpty else { return false }
         if value.hasPrefix("/") || FileManager.default.fileExists(atPath: value) { return false }
         if value.contains("://") { return false }
@@ -422,7 +604,11 @@ final class RoomStore: ObservableObject {
 
     @discardableResult
     func drainShareInbox(inboxURL: URL? = ShareInboxWriter.inboxDirectoryURL()) async -> [Centraid_Core_V1_ShareInItem] {
-        guard let inboxURL, ShareInboxWriter.hasPendingItems(in: inboxURL) else { return [] }
+        guard !shareInDrainInFlight,
+              let inboxURL,
+              ShareInboxWriter.hasPendingItems(in: inboxURL) else { return [] }
+        shareInDrainInFlight = true
+        defer { shareInDrainInFlight = false }
         errorSentence = nil
         var shareIn = Centraid_Core_V1_ShareInRequest()
         shareIn.inboxDir = inboxURL.path
@@ -622,13 +808,19 @@ final class RoomStore: ObservableObject {
             for ref in Set(folderRefs).sorted() {
                 guard let value = await deviceGet("grant.\(ref)"),
                       let grant = FileGrantStore.decode(ref: ref, value: value) else { continue }
-                var stale = false
-                guard let root = try? URL(resolvingBookmarkData: grant.bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale),
-                      !stale, root.startAccessingSecurityScopedResource() else {
+                guard let resolved = try? FileGrantStore.resolve(grant),
+                      resolved.url.startAccessingSecurityScopedResource() else {
                     replacements.values.forEach { $0.cancel() }
                     return false
                 }
-                let watcher = RoomFileWatch(root: root, onChange: { [weak self] in
+                if resolved.refreshed.bookmark != grant.bookmark,
+                   let stored = FileGrantStore.encode(resolved.refreshed),
+                   !(await devicePut("grant.\(ref)", value: stored)) {
+                    resolved.url.stopAccessingSecurityScopedResource()
+                    replacements.values.forEach { $0.cancel() }
+                    return false
+                }
+                let watcher = RoomFileWatch(root: resolved.url, onChange: { [weak self] in
                     Task { @MainActor in self?.scheduleFilesTrigger() }
                 })
                 NSFileCoordinator.addFilePresenter(watcher)
@@ -643,27 +835,30 @@ final class RoomStore: ObservableObject {
             return true
         }
         if system == "health" {
-            let store = HKHealthStore()
             guard HKHealthStore.isHealthDataAvailable() else { return false }
             if !on {
-                healthWatchQueries.forEach(store.stop)
+                if let healthWatchStore {
+                    healthWatchQueries.forEach(healthWatchStore.stop)
+                }
                 healthWatchQueries.removeAll()
-                let types = Self.healthWatchTypes()
-                for type in types { store.disableBackgroundDelivery(for: type) { _, _ in } }
+                healthWatchStore = nil
                 return true
             }
             guard healthWatchQueries.isEmpty else { return true }
+            let store = HKHealthStore()
+            healthWatchStore = store
             let types = Self.healthWatchTypes()
             guard !types.isEmpty else { return false }
             for type in types {
                 let query = HKObserverQuery(sampleType: type, predicate: nil) { [weak self] _, completion, error in
-                    completion()
-                    guard error == nil else { return }
-                    Task { @MainActor in await self?.triggerFollow("health") }
+                    guard error == nil else { completion(); return }
+                    Task { @MainActor in
+                        await self?.triggerFollow("health")
+                        completion()
+                    }
                 }
                 store.execute(query)
                 healthWatchQueries.append(query)
-                store.enableBackgroundDelivery(for: type, frequency: .hourly) { _, _ in }
             }
             return true
         }
@@ -775,22 +970,52 @@ final class RoomStore: ObservableObject {
         let grant = Self.followGrant(status)
         guard grant == .granted || grant == .limited else { return (grant, "") }
 
-        // A room PASS is one bounded page. Core will ask again with the cursor we return until
-        // PhotoKit's keyset/change-token walker is exhausted. Staging is streamed one resource at
-        // a time, so the page never retains photo bytes in memory.
-        // Keep a PhotoKit pass below the shared stage-budget ceiling even when the offered
-        // assets are large videos. The core follows incomplete cursors until exhausted.
-        let page = await PhoneLibrary.page(cursor: read.cursor, limit: 1)
+        // One PASS is bounded by item count and stage bytes. Unstageable originals remain in the
+        // opaque cursor's deferred set while the scan advances to later good photos. Deferred
+        // assets are retried on the next trigger, not through an immediate hot loop.
+        guard var cursor = CameraRollCursor.decode(read.cursor) else { return (.unavailable, "") }
+        let page = await PhoneLibrary.page(cursor: cursor.scan, limit: 64)
+        let deferredAssets = await PhoneLibrary.assets(localIdentifiers: cursor.deferred)
+        let foundDeferred = Set(deferredAssets.map(\.localIdentifier))
+        cursor.deferred.removeAll { !foundDeferred.contains($0) }
+        var stagedBytes: UInt64 = 0
         var records: [[String: Any]] = []
-        records.reserveCapacity(page.assets.count)
-        let perAssetStageLimit = UInt64(448 * 1024 * 1024)
-        for asset in page.assets {
+        records.reserveCapacity(deferredAssets.count + page.assets.count)
+        var stoppedAtCursorBound = false
+
+        let candidates = deferredAssets.map { (asset: $0, isDeferred: true) }
+            + page.assets.map { (asset: $0, isDeferred: false) }
+        for candidate in candidates {
+            let asset = candidate.asset
             guard let original = asset.resources.first(where: { if case .original = $0.role { return true }; return false }) else {
-                return (.unavailable, "")
+                if !candidate.isDeferred {
+                    guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
+                        stoppedAtCursorBound = true
+                        break
+                    }
+                }
+                continue
             }
             let primary = await stageRollResource(original.ref)
-            guard case .ready = primary.outcome, let handle = primary.handle,
-                  primary.byteSize <= perAssetStageLimit else { return (.unavailable, "") }
+            guard case .ready = primary.outcome, let handle = primary.handle else {
+                if !candidate.isDeferred {
+                    guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
+                        stoppedAtCursorBound = true
+                        break
+                    }
+                }
+                continue
+            }
+            guard let primaryTotal = CameraRollCursor.stagedPageTotal(current: stagedBytes, incoming: handle.byteSize) else {
+                if !candidate.isDeferred {
+                    guard cursor.rememberFailure(asset.localIdentifier, advancingTo: asset.after) else {
+                        stoppedAtCursorBound = true
+                        break
+                    }
+                }
+                continue
+            }
+            stagedBytes = primaryTotal
             var fields: [String: Any] = [
                 "blob": primary.contentHash,
                 "media_type": primary.mediaType,
@@ -808,22 +1033,36 @@ final class RoomStore: ObservableObject {
 
             if let motion = asset.resources.first(where: { if case .pairedVideo = $0.role { return true }; return false }) {
                 let staged = await stageRollResource(motion.ref)
-                let (combinedBytes, overflow) = primary.byteSize.addingReportingOverflow(staged.byteSize)
-                guard case .ready = staged.outcome, let motionHandle = staged.handle,
-                      !overflow, combinedBytes <= perAssetStageLimit else { return (.unavailable, "") }
-                fields["motion_blob"] = staged.contentHash
-                fields["motion_size"] = motionHandle.byteSize
+                let combinedBytes = CameraRollCursor.stagedPageTotal(current: primary.byteSize, incoming: staged.byteSize)
+                let pageBytes = CameraRollCursor.stagedPageTotal(current: stagedBytes, incoming: staged.byteSize)
+                if case .ready = staged.outcome, let motionHandle = staged.handle,
+                   let combinedBytes, let pageBytes,
+                   combinedBytes <= CameraRollCursor.pageStageLimit,
+                   pageBytes <= CameraRollCursor.pageStageLimit {
+                    fields["motion_blob"] = staged.contentHash
+                    fields["motion_size"] = motionHandle.byteSize
+                    stagedBytes = pageBytes
+                }
             }
             records.append([
                 "external_id": asset.localIdentifier,
                 "size": handle.byteSize,
                 "fields": fields,
             ])
+            cursor.resolved(asset.localIdentifier)
+            if !candidate.isDeferred { cursor.scan = asset.after }
         }
+        if !stoppedAtCursorBound {
+            cursor.scan = page.nextCursor
+        }
+        guard let nextCursor = cursor.encoded else { return (.unavailable, "") }
+        let hasMore = !page.exhausted && !stoppedAtCursorBound
+        let complete = page.exhausted && cursor.deferred.isEmpty && !stoppedAtCursorBound
         guard let inputJSON = Self.cameraRollInputJSON(
-            cursor: page.nextCursor,
+            cursor: nextCursor,
             records: records,
-            complete: page.exhausted
+            complete: complete,
+            hasMore: hasMore
         ) else { return (.unavailable, "") }
         return (grant, inputJSON)
     }
@@ -839,7 +1078,8 @@ final class RoomStore: ObservableObject {
     static func cameraRollInputJSON(
         cursor: String,
         records: [[String: Any]],
-        complete: Bool
+        complete: Bool,
+        hasMore: Bool = false
     ) -> String? {
         guard records.allSatisfy({
             guard let externalID = $0["external_id"] as? String, !externalID.isEmpty,
@@ -854,12 +1094,14 @@ final class RoomStore: ObservableObject {
             "origin": ["ref": "camera-roll", "label": "Camera roll", "cursor": cursor],
             "records": records,
             "complete": complete,
+            "has_more": hasMore,
         ]
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         else { return nil }
         return String(data: data, encoding: .utf8)
     }
+
 
     private static func contactsSnapshot(askPermission: Bool) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
         let store = CNContactStore()
@@ -877,6 +1119,24 @@ final class RoomStore: ObservableObject {
             limited = false
         }
         guard status == .authorized || limited else { return (followGrant(status), "") }
+        guard let data = await Task.detached(priority: .utility, operation: {
+            Self.contactsRecordsData()
+        }).value,
+              let records = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
+        else { return (.unavailable, "") }
+        let payload: [String: Any] = [
+            "origin": ["ref": "contacts", "label": "Contacts"],
+            "records": records,
+            "complete": !limited,
+        ]
+        guard let payloadData = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+              let inputJSON = String(data: payloadData, encoding: .utf8)
+        else { return (.unavailable, "") }
+        return (limited ? .limited : .granted, inputJSON)
+    }
+
+    private nonisolated static func contactsRecordsData() -> Data? {
+        let store = CNContactStore()
         let keys: [CNKeyDescriptor] = [
             CNContactIdentifierKey as CNKeyDescriptor,
             CNContactTypeKey as CNKeyDescriptor,
@@ -900,21 +1160,15 @@ final class RoomStore: ObservableObject {
         var records: [[String: Any]] = []
         let request = CNContactFetchRequest(keysToFetch: keys)
         do {
-            try store.enumerateContacts(with: request) { contact, _ in
+            try store.enumerateContacts(with: request) { contact, stop in
+                guard !Task.isCancelled else { stop.pointee = true; return }
                 if let record = Self.contactRecord(contact) { records.append(record) }
             }
         } catch {
-            return (.unavailable, "")
+            return nil
         }
-        let payload: [String: Any] = [
-            "origin": ["ref": "contacts", "label": "Contacts"],
-            "records": records,
-            "complete": !limited,
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
-              let inputJSON = String(data: data, encoding: .utf8)
-        else { return (.unavailable, "") }
-        return (limited ? .limited : .granted, inputJSON)
+        guard !Task.isCancelled else { return nil }
+        return try? JSONSerialization.data(withJSONObject: records, options: [.sortedKeys])
     }
 
     private static func calendarSnapshot(askPermission: Bool, daysBack: Int, daysOn: Int) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
@@ -932,34 +1186,49 @@ final class RoomStore: ObservableObject {
             status = EKEventStore.authorizationStatus(for: .event)
         }
         guard status == .fullAccess || status == .authorized else { return (followGrant(status), "") }
+        let timeZoneID = TimeZone.current.identifier
+        guard let inputJSON = await Task.detached(priority: .utility, operation: {
+            Self.calendarRecordsJSON(daysBack: daysBack, daysOn: daysOn, timeZoneID: timeZoneID)
+        }).value else { return (.unavailable, "") }
+        return (.granted, inputJSON)
+    }
+
+    private nonisolated static func calendarRecordsJSON(daysBack: Int, daysOn: Int, timeZoneID: String) -> String? {
+        let store = EKEventStore()
         let calendars = store.calendars(for: .event)
         let iso = ISO8601DateFormatter()
+        iso.timeZone = TimeZone(secondsFromGMT: 0)
+        let timeZone = TimeZone(identifier: timeZoneID) ?? .current
         let day = DateFormatter()
         day.calendar = Calendar(identifier: .gregorian)
         day.locale = Locale(identifier: "en_US_POSIX")
-        day.timeZone = TimeZone.current
+        day.timeZone = timeZone
         day.dateFormat = "yyyy-MM-dd"
         let floating = DateFormatter()
         floating.calendar = Calendar(identifier: .gregorian)
         floating.locale = Locale(identifier: "en_US_POSIX")
-        floating.timeZone = TimeZone.current
+        floating.timeZone = timeZone
         floating.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        let calendarClock = Calendar.autoupdatingCurrent
+        var calendarClock = Calendar(identifier: .gregorian)
+        calendarClock.timeZone = timeZone
         let today = calendarClock.startOfDay(for: Date())
         let from = calendarClock.date(byAdding: .day, value: -max(daysBack, 0), to: today) ?? today
         let until = calendarClock.date(byAdding: .day, value: max(daysOn, 1), to: today) ?? today
         var snapshots: [[String: Any]] = []
         for calendar in calendars {
+            guard !Task.isCancelled else { return nil }
             let predicate = store.predicateForEvents(withStart: from, end: until, calendars: [calendar])
             let events = store.events(matching: predicate)
             var seen = Set<String>()
-            let records: [[String: Any]] = events.compactMap { event in
+            var records: [[String: Any]] = []
+            for event in events {
+                guard !Task.isCancelled else { return nil }
                 let itemID = event.calendarItemIdentifier
                 let recurring = !(event.recurrenceRules ?? []).isEmpty || event.isDetached
                 let externalID = recurring
                     ? Self.calendarOccurrenceID(itemID: itemID, occurrenceDate: event.occurrenceDate ?? event.startDate)
                     : (event.eventIdentifier ?? itemID)
-                guard !itemID.isEmpty, seen.insert(externalID).inserted else { return nil }
+                guard !itemID.isEmpty, seen.insert(externalID).inserted else { continue }
                 let timing = event.isAllDay ? "all-day" : (event.timeZone == nil ? "floating" : "zoned")
                 let starts: String
                 let ends: String
@@ -991,7 +1260,7 @@ final class RoomStore: ObservableObject {
                     "busy": event.availability == .free ? 0 : 1, "overrides": NSNull(),
                     "reminders": alarms, "attendees": attendees,
                 ]
-                return ["external_id": externalID, "fields": fields]
+                records.append(["external_id": externalID, "fields": fields])
             }
             let color = calendar.cgColor.components?.map { String(format: "%.4f", $0) }.joined(separator: ",") ?? ""
             snapshots.append([
@@ -999,7 +1268,10 @@ final class RoomStore: ObservableObject {
                 "records": records, "complete": false,
             ])
         }
-        return encodeSnapshots(snapshots)
+        guard !Task.isCancelled,
+              let data = try? JSONSerialization.data(withJSONObject: ["snapshots": snapshots], options: [.sortedKeys])
+        else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     private static func remindersSnapshot(askPermission: Bool) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
@@ -1046,57 +1318,247 @@ final class RoomStore: ObservableObject {
                 guard let grant = try? FileGrantStore.make(url: url),
                       let stored = FileGrantStore.encode(grant),
                       await devicePut("grant.\(grant.ref)", value: stored)
-                else { return (.unavailable, "") }
+                else {
+                    for addedGrant in added {
+                        _ = await deviceDelete("grant.\(addedGrant.ref)")
+                    }
+                    return (.unavailable, "")
+                }
                 added.append(grant)
             }
         }
-        let refs = Array(Set(read.folderRefs + added.map(\.ref))).sorted()
-        guard !refs.isEmpty else { return (.unavailable, "") }
-        var grants = added
-        for ref in refs where !grants.contains(where: { $0.ref == ref }) {
-            guard let value = await deviceGet("grant.\(ref)"),
-                  let grant = FileGrantStore.decode(ref: ref, value: value) else { return (.unavailable, "") }
-            grants.append(grant)
-        }
-        guard !grants.isEmpty else { return (.unavailable, "") }
         var snapshots: [[String: Any]] = []
-        for grant in grants {
-            var stale = false
-            guard let root = try? URL(resolvingBookmarkData: grant.bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale), !stale else {
-                _ = await deviceDelete("grant.\(grant.ref)")
-                return (.unavailable, "")
+        if let cursor = read.folderCursors.first {
+            guard read.folderRefs.contains(cursor.ref),
+                  let snapshot = await existingFileFolderSnapshot(cursor) else {
+                for grant in added {
+                    _ = await deviceDelete("grant.\(grant.ref)")
+                }
+                return (Task.isCancelled ? .cancelled : .unavailable, "")
             }
-            let scoped = root.startAccessingSecurityScopedResource()
-            guard scoped else { return (.unavailable, "") }
-            defer { root.stopAccessingSecurityScopedResource() }
-            let enumerationStatus = RoomDirectoryEnumerationStatus()
-            guard let paths = await Task.detached(priority: .utility, operation: {
-                Self.enumerateRoomFiles(at: root, status: enumerationStatus)
-            }).value else { return (.unavailable, "") }
-            guard enumerationStatus.canCommit else { return (.unavailable, "") }
-            var records: [[String: Any]] = []
-            for url in paths {
-                let values: URLResourceValues
-                do { values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) }
-                catch { return (.unavailable, "") }
-                guard let size = values.fileSize, size >= 0 else { return (.unavailable, "") }
-                let mediaType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                guard case .staged(let handle) = await StageDoor.stage(core, file: url.path, mediaType: mediaType) else { return (.unavailable, "") }
-                let digest = handle.contentHash.lowercased()
-                guard digest.utf8.count == 64,
-                      digest.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }),
-                      handle.byteSize == UInt64(size) else { return (.unavailable, "") }
-                let relative = String(url.path.dropFirst(root.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                let stat = values.contentModificationDate.map { ISO8601DateFormatter().string(from: $0) } ?? ""
-                records.append([
-                    "external_id": relative,
-                    "size": handle.byteSize,
-                    "fields": ["title": url.lastPathComponent, "blob": digest, "media_type": mediaType, "stat": stat],
-                ])
-            }
-            snapshots.append(["origin": ["ref": grant.ref, "label": grant.label], "records": records, "complete": enumerationStatus.complete])
+            snapshots.append(snapshot)
         }
+        for grant in added {
+            guard let snapshot = await newFileFolderSnapshot(grant) else {
+                for addedGrant in added {
+                    _ = await deviceDelete("grant.\(addedGrant.ref)")
+                }
+                return (Task.isCancelled ? .cancelled : .unavailable, "")
+            }
+            snapshots.append(snapshot)
+        }
+        guard !snapshots.isEmpty else { return (.unavailable, "") }
         return Self.encodeSnapshots(snapshots)
+    }
+
+    private func existingFileFolderSnapshot(_ cursor: Centraid_Core_V1_ShellFolderCursor) async -> [String: Any]? {
+        guard let persisted = await deviceGet("grant.\(cursor.ref)"),
+              let grant = FileGrantStore.decode(ref: cursor.ref, value: persisted),
+              let resolved = try? FileGrantStore.resolve(grant) else {
+            return nil
+        }
+        let root = resolved.url
+        guard root.startAccessingSecurityScopedResource() else { return nil }
+        defer { root.stopAccessingSecurityScopedResource() }
+        if resolved.refreshed.bookmark != grant.bookmark {
+            guard let value = FileGrantStore.encode(resolved.refreshed),
+                  await devicePut("grant.\(grant.ref)", value: value) else { return nil }
+        }
+        let walk: FileFollowWalk
+        if let cached = roomFilesWalks[cursor.walkID], cached.ref == cursor.ref {
+            walk = cached
+        } else {
+            guard let enumerated = await enumerateFileWalk(root: root, grant: resolved.refreshed) else { return nil }
+            walk = enumerated
+            guard Self.fileWalkWeight(walk) <= 8 * 1024 * 1024 else { return nil }
+            roomFilesWalks = [cursor.walkID: walk]
+        }
+        guard walk.fingerprint.utf8.count <= 128 else { return nil }
+        if cursor.phase == 1 {
+            let present = Set(walk.entries.map(\.externalID))
+            let gone = walk.complete
+                ? cursor.knownExternalIds.filter { !present.contains($0) }
+                : []
+            return [
+                "walk_id": cursor.walkID,
+                "origin": ["ref": grant.ref, "label": grant.label, "cursor": cursor.cursor],
+                "records": [],
+                "complete": false,
+                "walk_complete": walk.complete,
+                "walk_fingerprint": walk.fingerprint,
+                "gone": gone,
+            ]
+        }
+        guard cursor.phase == 2,
+              cursor.walkFingerprint == walk.fingerprint,
+              let page = await importFilePage(walk: walk, sourceCursor: cursor.cursor) else { return nil }
+        let hasMore = page.hasMore
+        if !hasMore { roomFilesWalks.removeValue(forKey: cursor.walkID) }
+        return [
+            "walk_id": cursor.walkID,
+            "origin": ["ref": grant.ref, "label": grant.label, "cursor": page.cursor],
+            "records": page.records,
+            "complete": page.complete,
+            "has_more": hasMore,
+            "walk_complete": page.walkComplete,
+            "walk_fingerprint": walk.fingerprint,
+        ]
+    }
+
+    private func newFileFolderSnapshot(_ grant: FileGrantStore.Grant) async -> [String: Any]? {
+        guard let resolved = try? FileGrantStore.resolve(grant) else { return nil }
+        let root = resolved.url
+        guard root.startAccessingSecurityScopedResource() else { return nil }
+        defer { root.stopAccessingSecurityScopedResource() }
+        if resolved.refreshed.bookmark != grant.bookmark {
+            guard let value = FileGrantStore.encode(resolved.refreshed),
+                  await devicePut("grant.\(grant.ref)", value: value) else { return nil }
+        }
+        guard let walk = await enumerateFileWalk(root: root, grant: resolved.refreshed),
+              Self.fileWalkWeight(walk) <= 8 * 1024 * 1024,
+              let page = await importFilePage(walk: walk, sourceCursor: "") else { return nil }
+        return [
+            "origin": ["ref": grant.ref, "label": grant.label, "cursor": page.cursor],
+            "records": page.records,
+            "complete": page.complete,
+        ]
+    }
+
+    private struct FileImportPage {
+        let records: [[String: Any]]
+        let cursor: String
+        let hasMore: Bool
+        let complete: Bool
+        let walkComplete: Bool
+    }
+
+    private func importFilePage(walk: FileFollowWalk, sourceCursor: String) async -> FileImportPage? {
+        guard var cursor = FileFollowCursor.decode(sourceCursor) else { return nil }
+        if cursor.fingerprint != walk.fingerprint {
+            cursor.afterExternalID = ""
+            cursor.fingerprint = walk.fingerprint
+        }
+        let byID = Dictionary(uniqueKeysWithValues: walk.entries.map { ($0.externalID, $0) })
+        var records: [[String: Any]] = []
+        var stagedBytes: UInt64 = 0
+        var visitedDeferred = Set<String>()
+        for externalID in cursor.deferredExternalIDs {
+            guard !Task.isCancelled else { return nil }
+            visitedDeferred.insert(externalID)
+            guard let entry = byID[externalID] else {
+                cursor.resolve(externalID)
+                continue
+            }
+            if let record = await stageFileEntry(entry, currentBytes: stagedBytes) {
+                let size = record["size"] as? UInt64 ?? 0
+                guard let total = FileFollowPaging.nextTotal(current: stagedBytes, adding: size) else {
+                    continue
+                }
+                stagedBytes = total
+                records.append(record)
+                cursor.resolve(externalID)
+            }
+            if records.count >= FileFollowPaging.recordLimit { break }
+        }
+        var stoppedBeforeEntry = false
+        if records.count < FileFollowPaging.recordLimit {
+            for entry in walk.entries where entry.externalID > cursor.afterExternalID && !visitedDeferred.contains(entry.externalID) {
+                guard !Task.isCancelled else { return nil }
+                if let size = entry.size, size >= 0,
+                   FileFollowPaging.nextTotal(current: stagedBytes, adding: UInt64(size)) == nil,
+                   !records.isEmpty {
+                    stoppedBeforeEntry = true
+                    break
+                }
+                if let size = entry.size, size < 0 || UInt64(size) > FileFollowPaging.perFileLimit {
+                    guard cursor.deferItem(entry.externalID) else { break }
+                    cursor.afterExternalID = entry.externalID
+                    continue
+                }
+                guard let record = await stageFileEntry(entry, currentBytes: stagedBytes) else {
+                    guard cursor.deferItem(entry.externalID) else { break }
+                    cursor.afterExternalID = entry.externalID
+                    continue
+                }
+                let size = record["size"] as? UInt64 ?? 0
+                guard let total = FileFollowPaging.nextTotal(current: stagedBytes, adding: size) else {
+                    guard cursor.deferItem(entry.externalID) else { break }
+                    cursor.afterExternalID = entry.externalID
+                    continue
+                }
+                stagedBytes = total
+                records.append(record)
+                cursor.afterExternalID = entry.externalID
+                if records.count >= FileFollowPaging.recordLimit { break }
+            }
+        }
+        guard let encoded = cursor.encoded else { return nil }
+        let remainingNormal = walk.entries.contains {
+            $0.externalID > cursor.afterExternalID && !visitedDeferred.contains($0.externalID)
+        }
+        let hasMore = stoppedBeforeEntry || remainingNormal
+        let noDebt = cursor.deferredExternalIDs.isEmpty
+        var walkComplete = walk.complete
+        if !hasMore && noDebt && walk.complete {
+            if let verified = await enumerateFileWalk(rootPath: walk.rootPath, grant: nil) {
+                walkComplete = verified.complete && verified.fingerprint == walk.fingerprint
+                if !walkComplete { cursor.afterExternalID = "" }
+            } else {
+                walkComplete = false
+                cursor.afterExternalID = ""
+            }
+        }
+        return FileImportPage(
+            records: records,
+            cursor: cursor.encoded ?? encoded,
+            hasMore: hasMore && cursor.encoded != sourceCursor,
+            complete: !hasMore && noDebt && walkComplete,
+            walkComplete: walkComplete
+        )
+    }
+
+    private func stageFileEntry(_ entry: FileFollowEntry, currentBytes: UInt64) async -> [String: Any]? {
+        let handle: Centraid_Core_V1_StageHandle
+        switch await StageDoor.stage(core, file: entry.path, mediaType: entry.mediaType) {
+        case .staged(let staged): handle = staged
+        case .refused: return nil
+        }
+        let digest = handle.contentHash.lowercased()
+        guard digest.utf8.count == 64,
+              digest.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }),
+              FileFollowPaging.nextTotal(current: currentBytes, adding: handle.byteSize) != nil else { return nil }
+        return [
+            "external_id": entry.externalID,
+            "size": handle.byteSize,
+            "fields": ["title": entry.title, "blob": digest, "media_type": entry.mediaType, "stat": entry.modified],
+        ]
+    }
+
+    private func enumerateFileWalk(root: URL, grant: FileGrantStore.Grant) async -> FileFollowWalk? {
+        let status = RoomDirectoryEnumerationStatus()
+        let work = Task.detached(priority: .utility) {
+            Self.enumerateRoomFiles(at: root, status: status)
+        }
+        guard let entries = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() }),
+              status.canCommit,
+              let fingerprint = FileFollowWalk.fingerprint(entries) else { return nil }
+        return FileFollowWalk(ref: grant.ref, label: grant.label, rootPath: root.path, entries: entries, fingerprint: fingerprint, complete: status.complete)
+    }
+
+    private func enumerateFileWalk(rootPath: String, grant: FileGrantStore.Grant?) async -> FileFollowWalk? {
+        let root = URL(fileURLWithPath: rootPath, isDirectory: true)
+        let status = RoomDirectoryEnumerationStatus()
+        let work = Task.detached(priority: .utility) {
+            Self.enumerateRoomFiles(at: root, status: status)
+        }
+        guard let entries = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() }),
+              status.canCommit,
+              let fingerprint = FileFollowWalk.fingerprint(entries) else { return nil }
+        return FileFollowWalk(ref: grant?.ref ?? "", label: grant?.label ?? "", rootPath: rootPath, entries: entries, fingerprint: fingerprint, complete: status.complete)
+    }
+
+    private static func fileWalkWeight(_ walk: FileFollowWalk) -> Int {
+        walk.entries.reduce(0) { $0 + $1.externalID.utf8.count + $1.path.utf8.count + $1.title.utf8.count + $1.mediaType.utf8.count + $1.modified.utf8.count + 64 }
     }
 
     private static func reminderTasks(in store: EKEventStore, list: EKCalendar) async -> Data? {
@@ -1149,20 +1611,22 @@ final class RoomStore: ObservableObject {
         return (.granted, json)
     }
 
-    private nonisolated static func enumerateRoomFiles(at root: URL, status: RoomDirectoryEnumerationStatus) -> [URL]? {
+    private nonisolated static func enumerateRoomFiles(at root: URL, status: RoomDirectoryEnumerationStatus) -> [FileFollowEntry]? {
         guard let enumerator = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey],
             options: [],
             errorHandler: { _, _ in status.fail(); return false }
         ) else { return nil }
-        var paths: [URL] = []
+        var entries: [FileFollowEntry] = []
+        var cacheBytes = 0
         var visited = 0
         for case let url as URL in enumerator {
-            guard visited < 50_000 else { status.fail(); break }
+            if Task.isCancelled { status.fail(); break }
+            guard visited < 50_000 else { status.markPartial(); break }
             visited += 1
             let values: URLResourceValues
-            do { values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .isPackageKey]) }
+            do { values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey]) }
             catch { status.fail(); break }
             if values.isHidden == true || values.isSymbolicLink == true {
                 status.markPartial()
@@ -1173,9 +1637,27 @@ final class RoomStore: ObservableObject {
                 enumerator.skipDescendants()
                 continue
             }
-            if values.isRegularFile == true { paths.append(url) }
+            guard values.isRegularFile == true else { continue }
+            let relative = String(url.path.dropFirst(root.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !relative.isEmpty else { status.markPartial(); continue }
+            let depth = relative.split(separator: "/").count
+            guard depth <= 64 else { status.markPartial(); continue }
+            let mediaType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            let modified = values.contentModificationDate.map { ISO8601DateFormatter().string(from: $0) } ?? ""
+            let entry = FileFollowEntry(
+                externalID: relative,
+                path: url.path,
+                title: url.lastPathComponent,
+                mediaType: mediaType,
+                size: values.fileSize.map(Int64.init),
+                modified: modified
+            )
+            let entryBytes = relative.utf8.count + url.path.utf8.count + url.lastPathComponent.utf8.count + mediaType.utf8.count + modified.utf8.count + 64
+            guard cacheBytes + entryBytes <= 8 * 1024 * 1024 else { status.markPartial(); break }
+            cacheBytes += entryBytes
+            entries.append(entry)
         }
-        return paths
+        return entries.sorted { $0.externalID < $1.externalID }
     }
 
     static func encodeSnapshot(origin: [String: Any], records: [[String: Any]], complete: Bool) -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
@@ -1184,7 +1666,7 @@ final class RoomStore: ObservableObject {
         return (.granted, json)
     }
 
-    private static func participantState(_ status: EKParticipantStatus) -> String {
+    private nonisolated static func participantState(_ status: EKParticipantStatus) -> String {
         switch status {
         case .accepted: return "accepted"
         case .declined: return "declined"
@@ -1194,7 +1676,7 @@ final class RoomStore: ObservableObject {
         }
     }
 
-    static func calendarOccurrenceID(itemID: String, occurrenceDate: Date) -> String {
+    nonisolated static func calendarOccurrenceID(itemID: String, occurrenceDate: Date) -> String {
         let millis = Int64((occurrenceDate.timeIntervalSince1970 * 1000).rounded(.down))
         return "\(itemID)#\(millis)"
     }
@@ -1254,7 +1736,7 @@ final class RoomStore: ObservableObject {
         return parts.joined(separator: ";")
     }
 
-    static func contactRecord(_ contact: CNContact) -> [String: Any]? {
+    nonisolated static func contactRecord(_ contact: CNContact) -> [String: Any]? {
         let points = contactPoints(contact)
         let displayName = CNContactFormatter.string(from: contact, style: .fullName)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let firstReachable = points.first { ($0["value"] as? String)?.isEmpty == false }?["value"] as? String
@@ -1280,11 +1762,11 @@ final class RoomStore: ObservableObject {
         return ["external_id": contact.identifier, "fields": fields]
     }
 
-    static func contactForm(_ type: CNContactType) -> String {
+    nonisolated static func contactForm(_ type: CNContactType) -> String {
         type == .organization ? "org" : "person"
     }
 
-    private static func contactPoints(_ contact: CNContact) -> [[String: Any]] {
+    private nonisolated static func contactPoints(_ contact: CNContact) -> [[String: Any]] {
         var points: [[String: Any]] = []
         for value in contact.phoneNumbers {
             let label = value.label.map(CNLabeledValue<NSString>.localizedString(forLabel:))
@@ -1313,7 +1795,7 @@ final class RoomStore: ObservableObject {
         return points
     }
 
-    private static func contactDates(_ contact: CNContact) -> [[String: Any]] {
+    private nonisolated static func contactDates(_ contact: CNContact) -> [[String: Any]] {
         guard let birthday = contact.birthday,
               let month = birthday.month,
               let day = birthday.day,
@@ -1367,6 +1849,13 @@ final class RoomStore: ObservableObject {
             return
         }
         switch effect.kind {
+        case .openScreen(let openScreen)?:
+            guard openScreen.hasRoute, let onOpenScreenRoute else {
+                answer(effect, instance: instance, failed: EffectReason.unavailable)
+                return
+            }
+            onOpenScreenRoute(openScreen.route)
+            answer(effect, instance: instance, done: true)
         case .openSettings?:
             guard let url = URL(string: UIApplication.openSettingsURLString) else {
                 answer(effect, instance: instance, failed: EffectReason.unsupported)
@@ -1376,6 +1865,9 @@ final class RoomStore: ObservableObject {
                 self?.answer(effect, instance: instance, done: opened)
             }
         case .share(let share)?:
+            guard !backgrounded,
+                  Self.allows(effect: effect, responseEpoch: responseEpoch, secureEpochFloor: secureEpochFloor)
+            else { return }
             var items: [Any] = []
             for item in share.items {
                 if !item.text.isEmpty { items.append(item.text) }
@@ -1392,6 +1884,12 @@ final class RoomStore: ObservableObject {
                 return
             }
             let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+            activeShareController = sheet
+            sheet.completionWithItemsHandler = { [weak self, weak sheet] _, _, _, _ in
+                Task { @MainActor in
+                    if self?.activeShareController === sheet { self?.activeShareController = nil }
+                }
+            }
             if !share.subject.isEmpty { sheet.setValue(share.subject, forKey: "subject") }
             sheet.popoverPresentationController?.sourceView = controller.view
             controller.present(sheet, animated: true) { [weak self] in
@@ -1563,8 +2061,20 @@ final class RoomStore: ObservableObject {
             }
         case .photoDelete(let deletion)?:
             Task { [weak self] in
-                let outcome = await Self.deletePhonePhotos(deletion.ids)
-                self?.answer(effect, instance: instance, outcome: outcome)
+                guard let self else { return }
+                if deletion.items.isEmpty {
+                    self.answer(
+                        effect,
+                        instance: instance,
+                        outcome: await Self.deletePhonePhotos(deletion.ids)
+                    )
+                } else {
+                    self.answer(
+                        effect,
+                        instance: instance,
+                        outcome: await Self.deletePhonePhotos(deletion.items, core: self.core)
+                    )
+                }
             }
         case .modelDownload(let download)?:
             guard download.hasTransfer else {
@@ -1573,8 +2083,14 @@ final class RoomStore: ObservableObject {
             }
             let asset = ChatAsset(download.transfer)
             Task { [weak self] in
-                let kept = await ChatModelDownloader.shared.startAndWait(asset)
-                self?.answer(effect, instance: instance, done: kept, failed: kept ? nil : EffectReason.failed)
+                switch await ChatModelDownloader.shared.startAndWait(asset) {
+                case .kept:
+                    self?.answer(effect, instance: instance, done: true)
+                case .failed:
+                    self?.answer(effect, instance: instance, failed: EffectReason.failed)
+                case .cancelled:
+                    self?.answer(effect, instance: instance, failed: EffectReason.cancelled)
+                }
             }
         default:
             answer(effect, instance: instance, failed: EffectReason.unavailable)
@@ -1583,6 +2099,13 @@ final class RoomStore: ObservableObject {
 
     func stagePickedItems(_ items: [Centraid_Core_V1_ShellPickedItem]) async -> [Centraid_Core_V1_ShellPickedItem]? {
         guard !items.isEmpty else { return nil }
+        defer {
+            for item in items where !item.path.isEmpty {
+                let url = URL(fileURLWithPath: item.path).standardizedFileURL
+                guard Self.isTemporaryPickedFile(url) else { continue }
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
         var staged: [Centraid_Core_V1_ShellPickedItem] = []
         staged.reserveCapacity(items.count)
         for var item in items {
@@ -1593,6 +2116,23 @@ final class RoomStore: ObservableObject {
             staged.append(item)
         }
         return staged
+    }
+
+    nonisolated static func isTemporaryPickedFile(_ url: URL, fileManager: FileManager = .default) -> Bool {
+        let root = fileManager.temporaryDirectory.standardizedFileURL
+        let path = url.standardizedFileURL.path
+        for directory in ["room-picks", "room-scans"] {
+            let ownedRoot = root.appendingPathComponent(directory, isDirectory: true).standardizedFileURL.path
+            if path.hasPrefix(ownedRoot + "/") { return true }
+        }
+        return false
+    }
+
+    static func cleanupTemporaryPickedFiles(fileManager: FileManager = .default) {
+        for directory in ["room-picks", "room-scans"] {
+            let url = fileManager.temporaryDirectory.appendingPathComponent(directory, isDirectory: true)
+            try? fileManager.removeItem(at: url)
+        }
     }
 
     private func answer(
@@ -1764,7 +2304,7 @@ final class RoomStore: ObservableObject {
             return ["external_id": workout.uuid.uuidString, "fields": fields]
         }
         let gone = (delta.1 ?? []).map { $0.uuid.uuidString }
-        let origin = ["ref": "healthkit", "label": "Health", "cursor": anchorData.base64EncodedString()]
+        let origin = ["ref": "healthkit", "label": KitWords.HEALTH_LABEL, "cursor": anchorData.base64EncodedString()]
         let workoutSnapshot: [String: Any] = [
             "origin": origin, "records": workouts,
             "complete": false, "gone": gone,
@@ -1785,7 +2325,7 @@ final class RoomStore: ObservableObject {
         ]
         guard let json = healthInputJSON(
             workouts: workoutSnapshot,
-            readings: ["origin": ["ref": "healthkit-readings", "label": "Health"], "records": readings, "complete": false],
+            readings: ["origin": ["ref": "healthkit-readings", "label": KitWords.HEALTH_LABEL], "records": readings, "complete": false],
             totals: totals
         ) else { return (.unavailable, "") }
         // HealthKit intentionally does not disclose per-type read permission. An incomplete pass
@@ -2006,6 +2546,175 @@ final class RoomStore: ObservableObject {
             }
         }
     }
+
+    private static func deletePhonePhotos(
+        _ items: [Centraid_Core_V1_ShellPhotoDeleteItem],
+        core: any ScreenCore
+    ) async -> Centraid_Core_V1_ShellEffectResult.OneOf_Outcome {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else {
+            return photoDeleteFailure(EffectReason.denied, denied: true)
+        }
+        guard let byRef = uniquePhotoDeleteItems(items) else {
+            return photoDeleteFailure(EffectReason.unreadable)
+        }
+
+        var verified: [String: LibraryHashOutcome] = [:]
+        var alreadyAbsentRefs = Set<String>()
+        for item in byRef.values {
+            let witness = await PhoneLibrary.hashOnly(ref: item.osRef, core: core)
+            if witness.outcome == .gone {
+                let currentAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+                guard photoDeleteCanProveAbsence(currentAuthorization) else {
+                    let denied = currentAuthorization == .denied || currentAuthorization == .notDetermined
+                    return photoDeleteFailure(denied ? EffectReason.denied : EffectReason.unreadable, denied: denied)
+                }
+                alreadyAbsentRefs.insert(item.osRef)
+                continue
+            }
+            guard witness.outcome == .ready,
+                  photoDeleteWitnessMatches(item, hash: witness.contentHash, byteSize: witness.byteSize)
+            else {
+                let reason = witness.outcome == .cancelled ? EffectReason.cancelled : EffectReason.unreadable
+                return photoDeleteFailure(reason, cancelled: reason == EffectReason.cancelled)
+            }
+            let identifier = witness.assetIdentifier
+            if let previous = verified[identifier], previous.modifiedMillis != witness.modifiedMillis {
+                return photoDeleteFailure(EffectReason.unreadable)
+            }
+            verified[identifier] = witness
+        }
+
+        // Refetch every asset after hashing. The modification witness closes the window where a
+        // member edits or replaces the library resource while the streamed hash is in progress.
+        let identifiers = Array(verified.keys).sorted()
+        if !identifiers.isEmpty {
+            let currentAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            guard currentAuthorization == .authorized else {
+                let denied = currentAuthorization == .denied || currentAuthorization == .notDetermined
+                return photoDeleteFailure(denied ? EffectReason.denied : EffectReason.unreadable, denied: denied)
+            }
+            let current = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
+            guard current.count == identifiers.count else {
+                return photoDeleteFailure(EffectReason.unreadable)
+            }
+            var currentByID: [String: PHAsset] = [:]
+            current.enumerateObjects { asset, _, _ in currentByID[asset.localIdentifier] = asset }
+            for (identifier, witness) in verified {
+                guard let asset = currentByID[identifier],
+                      PhoneLibrary.modifiedMillis(of: asset) == witness.modifiedMillis
+                else {
+                    return photoDeleteFailure(EffectReason.unreadable)
+                }
+            }
+
+            let outcome: Result<Void, Error> = await withCheckedContinuation { continuation in
+                PHPhotoLibrary.shared().performChanges({
+                    PHAssetChangeRequest.deleteAssets(current)
+                }) { success, error in
+                    if success {
+                        continuation.resume(returning: .success(()))
+                    } else {
+                        continuation.resume(returning: .failure(error ?? NSError(domain: "Photos", code: 0)))
+                    }
+                }
+            }
+            if case .failure(let error) = outcome {
+                let nsError = error as NSError
+                let reason = nsError.domain == PHPhotosErrorDomain
+                    && nsError.code == PHPhotosError.userCancelled.rawValue
+                    ? EffectReason.cancelled
+                    : EffectReason.ofWrite(error, otherwise: EffectReason.failed)
+                return photoDeleteFailure(reason, cancelled: reason == EffectReason.cancelled)
+            }
+
+            // A generic OS success is not the acknowledgement. Return only refs whose exact asset
+            // is now absent; Core releases only those acknowledged library copies.
+            let remaining = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
+            var remainingIDs = Set<String>()
+            remaining.enumerateObjects { asset, _, _ in remainingIDs.insert(asset.localIdentifier) }
+            alreadyAbsentRefs.formUnion(Set(identifiers).subtracting(remainingIDs).flatMap { identifier in
+                byRef.keys.filter { LibraryRefs.identifier(of: $0) == identifier }
+            })
+        }
+        // With full library authorization, a ref PhotoKit could not resolve before staging is
+        // already absent. Limited-library scope cannot distinguish deletion from lost visibility.
+        let finalAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard photoDeleteCanProveAbsence(finalAuthorization) else {
+            let denied = finalAuthorization == .denied || finalAuthorization == .notDetermined
+            return photoDeleteFailure(denied ? EffectReason.denied : EffectReason.unreadable, denied: denied)
+        }
+        let deletedIDs = Set(alreadyAbsentRefs.map(LibraryRefs.identifier(of:)))
+        let absentRefs = photoDeleteAcknowledgedRefs(
+            items,
+            deletedAssetIdentifiers: deletedIDs,
+            authorization: finalAuthorization
+        )
+        guard !absentRefs.isEmpty else {
+            return photoDeleteFailure(EffectReason.unreadable)
+        }
+        var deleted = Centraid_Core_V1_ShellPhotoDeleted()
+        deleted.osRefs = Array(absentRefs).sorted()
+        return .photoDeleted(deleted)
+    }
+
+    private static func photoDeleteFailure(
+        _ reason: String,
+        denied: Bool = false,
+        cancelled: Bool = false
+    ) -> Centraid_Core_V1_ShellEffectResult.OneOf_Outcome {
+        var failed = Centraid_Core_V1_ShellFailed()
+        failed.grant = Self.followGrant(reason)
+        failed.reason = reason
+        failed.denied = denied
+        failed.cancelled = cancelled
+        return .failed(failed)
+    }
+
+    static func uniquePhotoDeleteItems(
+        _ items: [Centraid_Core_V1_ShellPhotoDeleteItem]
+    ) -> [String: Centraid_Core_V1_ShellPhotoDeleteItem]? {
+        guard !items.isEmpty else { return nil }
+        var byRef: [String: Centraid_Core_V1_ShellPhotoDeleteItem] = [:]
+        for item in items {
+            guard LibraryRefs.isKnown(item.osRef), item.contentHash.count == 32, item.byteSize > 0 else {
+                return nil
+            }
+            if let prior = byRef[item.osRef] {
+                guard prior.contentHash == item.contentHash, prior.byteSize == item.byteSize else {
+                    return nil
+                }
+            } else {
+                byRef[item.osRef] = item
+            }
+        }
+        return byRef
+    }
+
+    static func photoDeleteWitnessMatches(
+        _ item: Centraid_Core_V1_ShellPhotoDeleteItem,
+        hash: String,
+        byteSize: UInt64
+    ) -> Bool {
+        item.contentHash.count == 32
+            && StageDoor.raw(hash) == item.contentHash
+            && byteSize == item.byteSize
+    }
+
+    static func photoDeleteAcknowledgedRefs(
+        _ items: [Centraid_Core_V1_ShellPhotoDeleteItem],
+        deletedAssetIdentifiers: Set<String>,
+        authorization: PHAuthorizationStatus
+    ) -> [String] {
+        guard photoDeleteCanProveAbsence(authorization) else { return [] }
+        return Array(Set(items.compactMap { item in
+            deletedAssetIdentifiers.contains(LibraryRefs.identifier(of: item.osRef)) ? item.osRef : nil
+        })).sorted()
+    }
+
+    static func photoDeleteCanProveAbsence(_ authorization: PHAuthorizationStatus) -> Bool {
+        authorization == .authorized
+    }
     #endif
 
     private static func frontController() -> UIViewController? {
@@ -2034,6 +2743,10 @@ final class RoomStore: ObservableObject {
 
     func apply(_ shown: Centraid_Core_V1_RoomShown) {
         guard !shown.room.secure || shown.secureEpoch >= secureEpochFloor else { return }
+        if shown.revision > 0 {
+            guard shown.revision > (roomRevisionByInstance[shown.instance] ?? 0) else { return }
+            roomRevisionByInstance[shown.instance] = shown.revision
+        }
         secureEpochFloor = max(secureEpochFloor, shown.secureEpoch)
         let tab = shown.tab.isEmpty ? activeTab : shown.tab
         lastTransition = shown.transition
@@ -2100,8 +2813,9 @@ final class RoomStore: ObservableObject {
         secureEpochFloor: UInt64
     ) -> Bool {
         guard responseEpoch < secureEpochFloor else { return true }
+        if isLifecycleControl(effect) { return true }
         switch effect.kind {
-        case .ownerCheck?, .clipboardCopy?: return false
+        case .ownerCheck?, .clipboardCopy?, .share?: return false
         default: return true
         }
     }

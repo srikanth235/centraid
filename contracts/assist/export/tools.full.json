@@ -229,6 +229,9 @@
           "amount": {
             "type": "string"
           },
+          "anchor": {
+            "type": "string"
+          },
           "area": {
             "type": "string"
           },
@@ -339,6 +342,9 @@
           "role": {
             "type": "string"
           },
+          "rule": {
+            "type": "string"
+          },
           "starred": {
             "type": "string"
           },
@@ -382,6 +388,9 @@
             "type": "string"
           },
           "amount": {
+            "type": "string"
+          },
+          "anchor": {
             "type": "string"
           },
           "area": {
@@ -492,6 +501,9 @@
           },
           "rows": {
             "description": "#n, @n list",
+            "type": "string"
+          },
+          "rule": {
             "type": "string"
           },
           "starred": {

@@ -3,13 +3,11 @@ package dev.centraid.android.session
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.PersistableBundle
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import centraid.core.v1.BackgroundStatus
@@ -40,7 +38,9 @@ import dev.centraid.android.backup.BackupNow
 import dev.centraid.android.backup.PassWork
 import dev.centraid.android.kit.ClipboardDeadline
 import dev.centraid.android.kit.EffectReason
+import dev.centraid.android.kit.ClipboardSensitivity
 import dev.centraid.android.kit.SecretStores
+import dev.centraid.android.kit.SecretRead
 import dev.centraid.android.kit.ModelFileTransfer
 import dev.centraid.android.kit.effectAttempt
 import dev.centraid.android.notify.Notify
@@ -98,6 +98,8 @@ internal class ShellEffects(
     private val queues = EffectRequestQueues(scope) { request -> run(request) }
 
     fun start() {
+        ShareCopyCache.sweep(context)
+        ShareCopyCache.sweepScratch(context)
         scope.launch {
             screens.views.collect { browsing.retain(screens.views.value.keys) }
         }
@@ -111,22 +113,34 @@ internal class ShellEffects(
     suspend fun performShell(effect: ShellEffect): ShellEffectResult = roomShellEffectPerformer.perform(effect)
 
     suspend fun performFollow(effect: ShellEffect): FollowRequest {
+        val activeUi = ui
         val read = requireNotNull(effect.store_read)
         var healthGranted: Set<String>? = null
         var healthRefused = emptyList<String>()
         var healthBackgroundRefused = false
         var folderRefs = read.folder_refs
-        val pickedFolder = if (read.system == "files" && read.ask_permission) ui?.pickFollowFolder()
+        val pickedFolder = if (read.system == "files" && read.ask_permission) activeUi?.pickFollowFolder()
             ?: FollowFolderPick(FollowGrant.FOLLOW_GRANT_UNAVAILABLE) else null
         val grant = when (read.system) {
-            "camera_roll" -> ui?.followCameraRoll(read.ask_permission) ?: FollowGrant.FOLLOW_GRANT_UNAVAILABLE
+            "camera_roll" -> activeUi?.followCameraRoll(read.ask_permission)
+                ?: existingStoreGrant(context, "camera_roll")
             "contacts" -> {
-                val allowed = ui?.askStorePermission("contacts", read.ask_permission) ?: false
-                if (!allowed) FollowGrant.FOLLOW_GRANT_REFUSED else FollowGrant.FOLLOW_GRANT_GRANTED
+                if (activeUi == null) {
+                    existingStoreGrant(context, "contacts")
+                } else if (activeUi.askStorePermission("contacts", read.ask_permission)) {
+                    FollowGrant.FOLLOW_GRANT_GRANTED
+                } else {
+                    FollowGrant.FOLLOW_GRANT_REFUSED
+                }
             }
             "calendar" -> {
-                val allowed = ui?.askStorePermission("calendar", read.ask_permission) ?: false
-                if (!allowed) FollowGrant.FOLLOW_GRANT_REFUSED else FollowGrant.FOLLOW_GRANT_GRANTED
+                if (activeUi == null) {
+                    existingStoreGrant(context, "calendar")
+                } else if (activeUi.askStorePermission("calendar", read.ask_permission)) {
+                    FollowGrant.FOLLOW_GRANT_GRANTED
+                } else {
+                    FollowGrant.FOLLOW_GRANT_REFUSED
+                }
             }
             "files" -> when {
                 read.ask_permission && pickedFolder?.grant != FollowGrant.FOLLOW_GRANT_GRANTED ->
@@ -178,7 +192,7 @@ internal class ShellEffects(
                 read.system == "calendar" -> withContext(Dispatchers.IO) {
                     FollowReaders.calendar(context, read, java.time.ZoneId.systemDefault())
                 }
-                read.system == "files" -> withContext(Dispatchers.IO) { FollowReaders.files(context, core, folderRefs) }
+                read.system == "files" -> withContext(Dispatchers.IO) { FollowReaders.files(context, core, read, folderRefs) }
                 read.system == "camera_roll" -> withContext(Dispatchers.IO) {
                     CameraRollFollowReader.read(context, core, read.cursor)
                 }
@@ -228,6 +242,8 @@ internal class ShellEffects(
                 effect.phone_watch!!.folder_refs,
             )
             effect.release_grant != null -> releaseGrant(effect.release_grant!!.ref)
+            effect.open_screen != null ->
+                ui?.performShell(effect) ?: ShellEffectResult(failed = ShellFailed(reason = EffectReason.NO_WINDOW))
             effect.share != null -> share(effect.share!!)
             effect.model_download != null -> {
                 val transfer = effect.model_download!!.transfer
@@ -258,9 +274,7 @@ internal class ShellEffects(
         val leaseId = ClipboardDeadline.newLeaseId(copy.owner_vault_id, copy.lease_s * 1000L)
         val clip = ClipData.newPlainText("", copy.text)
         ClipboardDeadline.markOwnedClip(clip, leaseId)
-        if (copy.sealed_ && Build.VERSION.SDK_INT >= 33) {
-            clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-        }
+        if (copy.sealed_) ClipboardSensitivity.mark(clip)
         val issuedAt = try {
             withContext(Dispatchers.Main) {
                 val now = System.currentTimeMillis()
@@ -395,24 +409,29 @@ internal class ShellEffects(
 
     private suspend fun share(share: centraid.core.v1.ShellShare): ShellEffectResult {
         val text = share.items.map { it.text }.filter(String::isNotEmpty).joinToString("\n\n")
+        val folder = if (share.items.any { it.path.isNotEmpty() }) ShareCopyCache.create(context) else null
         val staged = try {
             withContext(Dispatchers.IO) {
                 share.items.filter { it.path.isNotEmpty() }.map { item ->
                     val source = File(item.path)
                     if (!source.isFile) error("missing share file")
-                    val directory = File(context.cacheDir, "shared-copies").apply { mkdirs() }
                     val name = File(item.name.ifBlank { source.name }).name
-                    val target = File(directory, "${java.util.UUID.randomUUID()}-$name")
+                    val target = File(requireNotNull(folder), name)
                     source.inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output, 64 * 1024) } }
                     target
                 }
             }
         } catch (cancelled: CancellationException) {
+            folder?.let(ShareCopyCache::discard)
             throw cancelled
         } catch (_: Exception) {
+            folder?.let(ShareCopyCache::discard)
             return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
         }
-        if (text.isEmpty() && staged.isEmpty()) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+        if (text.isEmpty() && staged.isEmpty()) {
+            folder?.let(ShareCopyCache::discard)
+            return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+        }
         val uris = ArrayList(staged.map { file ->
             FileProvider.getUriForFile(context, context.packageName + ".photocopies", file)
         })
@@ -430,7 +449,27 @@ internal class ShellEffects(
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         if (share.subject.isNotEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, share.subject)
-        return asShell(start(Intent.createChooser(send, share.subject.ifEmpty { null })))
+        return try {
+            folder?.let(ShareCopyCache::retain)
+            asShell(start(Intent.createChooser(send, share.subject.ifEmpty { null })))
+        } catch (cancelled: CancellationException) {
+            folder?.let(ShareCopyCache::discard)
+            throw cancelled
+        } catch (_: Exception) {
+            folder?.let(ShareCopyCache::discard)
+            ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+        }
+    }
+
+    fun shareReturned() {
+        ShareCopyCache.sweep(context, clearRetained = true)
+        ShareCopyCache.sweepScratch(context)
+    }
+
+    fun backgrounded() {
+        // Preserve directories leased to the current share target, and sweep only abandoned copies.
+        ShareCopyCache.sweep(context)
+        ShareCopyCache.sweepScratch(context)
     }
 
     private suspend fun run(request: EffectRequest) {
@@ -475,17 +514,12 @@ internal class ShellEffects(
             } ?: failed(EffectReason.NO_WINDOW)
             effect.uploads != null -> failed(EffectReason.UNAVAILABLE)
             effect.camera_roll != null -> cameraRoll(effect.camera_roll!!)
-            effect.roll_page != null -> {
-                withContext(Dispatchers.IO) { LibraryRoll.page(context, effect.roll_page!!) }
-                done
-            }
-            effect.library_stage != null -> {
-                withContext(Dispatchers.IO) { LibraryRoll.stage(context, core, effect.library_stage!!) }
-                done
-            }
             effect.library_derivatives != null -> {
-                withContext(Dispatchers.IO) { LibraryRoll.derivatives(context, core, effect.library_derivatives!!) }
-                done
+                if (withContext(Dispatchers.IO) { LibraryRoll.derivatives(context, core, effect.library_derivatives!!) }) {
+                    done
+                } else {
+                    failed(EffectReason.UNAVAILABLE)
+                }
             }
             effect.browse_gateways != null ->
                 if (request.instance !in screens.views.value) {
@@ -497,9 +531,7 @@ internal class ShellEffects(
                 val set = effect.clipboard_set!!
                 val clip = ClipData.newPlainText("", set.text)
                 val leaseId = ClipboardDeadline.newLeaseId(set.owner_vault_id, set.clear_after_ms)
-                if (set.sensitive && Build.VERSION.SDK_INT >= 33) {
-                    clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-                }
+                if (set.sensitive) ClipboardSensitivity.mark(clip)
                 ClipboardDeadline.markOwnedClip(clip, leaseId)
                 val issuedAtMs = try {
                     withContext(Dispatchers.Main) {
@@ -612,21 +644,11 @@ internal class ShellEffects(
         else -> failed(EffectReason.UNSUPPORTED)
     }
 
-    private fun keychain(op: KeychainOp): EffectResult = when (op.op) {
-        KeychainOp.Op.OP_GET -> {
-            val value = SecretStores.read(context, op.key)
-            EffectResult(keychain = KeychainValue(found = value != null, value_ = (value ?: "").encodeUtf8()))
-        }
-        KeychainOp.Op.OP_SET -> {
-            SecretStores.write(context, op.key, op.value_.utf8())
-            EffectResult(done = EffectDone())
-        }
-        KeychainOp.Op.OP_DELETE -> {
-            SecretStores.write(context, op.key, "")
-            EffectResult(done = EffectDone())
-        }
-        else -> failed(EffectReason.UNSUPPORTED)
-    }
+    private fun keychain(op: KeychainOp): EffectResult = performKeychain(
+        op = op,
+        read = { SecretStores.readForEffect(context, op.key) },
+        write = { value -> SecretStores.write(context, op.key, value) },
+    )
 
     private fun settingsDoor(door: HomeStatus.Destination): EffectResult = when (door) {
         HomeStatus.Destination.DESTINATION_NOTIFICATIONS -> start(
@@ -648,6 +670,29 @@ internal class ShellEffects(
     private fun clipboard(): ClipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
     private fun failed(reason: String) = EffectResult(failed = EffectFailed(reason = reason))
+}
+
+internal fun performKeychain(
+    op: KeychainOp,
+    read: () -> SecretRead,
+    write: (String) -> Boolean,
+): EffectResult = try {
+    when (op.op) {
+        KeychainOp.Op.OP_GET -> {
+            val result = read()
+            if (result.failed) EffectResult(failed = EffectFailed(reason = EffectReason.UNREADABLE))
+            else EffectResult(keychain = KeychainValue(found = result.value != null, value_ = (result.value ?: "").encodeUtf8()))
+        }
+        KeychainOp.Op.OP_SET -> if (write(op.value_.utf8())) {
+            EffectResult(done = EffectDone())
+        } else EffectResult(failed = EffectFailed(reason = EffectReason.UNWRITABLE))
+        KeychainOp.Op.OP_DELETE -> if (write("")) {
+            EffectResult(done = EffectDone())
+        } else EffectResult(failed = EffectFailed(reason = EffectReason.UNWRITABLE))
+        else -> EffectResult(failed = EffectFailed(reason = EffectReason.UNAVAILABLE))
+    }
+} catch (_: Exception) {
+    EffectResult(failed = EffectFailed(reason = if (op.op == KeychainOp.Op.OP_GET) EffectReason.UNREADABLE else EffectReason.UNWRITABLE))
 }
 
 internal fun grantAllowsSnapshot(system: String, grant: FollowGrant): Boolean =

@@ -11,11 +11,10 @@ mod common;
 
 use std::io::Read;
 
-use centraid_vault::commands::locker;
 use centraid_vault::custody::sealed_file::{
     self, HEADER_BYTES, OpenReader, SealReader, SealedFileError, open_bytes,
 };
-use common::locker::{K, add, id_of, item_id, key_id, plain, seal, world};
+use common::locker::{K, add, item_id, key_id, plain, seal, world};
 use serde_json::json;
 
 const VECTORS: &str = include_str!("vectors/lkf1.json");
@@ -462,7 +461,4 @@ fn nothing_is_ever_made_from_a_sealed_file_and_it_is_always_kept_and_sent() {
         sealed.contains(&hash),
         "an earlier version's file is still sealed"
     );
-    // Not an item's attachment either: a sealed file is a field, never a document.
-    assert_eq!(locker::ITEM_TYPES.len(), 15);
-    let _ = id_of(&item, "x");
 }

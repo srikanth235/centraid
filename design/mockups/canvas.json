@@ -1,22 +1,6 @@
 {
   "attachments": {},
   "boards": {
-    "AgendaWidgets.dc.html": {
-      "h": 1290,
-      "page": "light",
-      "title": "1 · Widgets (iPhone and Android)",
-      "w": 880,
-      "x": 0,
-      "y": 23200
-    },
-    "AgendaWidgetsDark.dc.html": {
-      "h": 1290,
-      "page": "dark",
-      "title": "1 · Widgets (iPhone and Android) · dark",
-      "w": 880,
-      "x": 0,
-      "y": 23200
-    },
     "AndroidChat.dc.html": {
       "h": 915,
       "page": "light",
@@ -105,6 +89,22 @@
       "x": 1410,
       "y": 20880
     },
+    "AndroidHealthConnect.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "Health Connect, Android",
+      "w": 412,
+      "x": 1410,
+      "y": 20880
+    },
+    "AndroidHealthConnectDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "Health Connect, Android · dark",
+      "w": 412,
+      "x": 1410,
+      "y": 20880
+    },
     "AndroidHealthDark.dc.html": {
       "h": 915,
       "page": "dark",
@@ -112,6 +112,22 @@
       "w": 412,
       "x": 1410,
       "y": 20880
+    },
+    "AndroidHealthRationale.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "Health Connect permission rationale · Android",
+      "w": 412,
+      "x": 940,
+      "y": 63200
+    },
+    "AndroidHealthRationaleDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "Health Connect permission rationale · Android · dark",
+      "w": 412,
+      "x": 940,
+      "y": 63200
     },
     "AndroidHome.dc.html": {
       "h": 915,
@@ -288,6 +304,22 @@
       "w": 412,
       "x": 3290,
       "y": 22040
+    },
+    "AndroidShareInFailure.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "Android share-in partial failure",
+      "w": 412,
+      "x": 1880,
+      "y": 77700
+    },
+    "AndroidShareInFailureDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "Android share-in partial failure · dark",
+      "w": 412,
+      "x": 1880,
+      "y": 77700
     },
     "AndroidTrash.dc.html": {
       "h": 915,
@@ -999,6 +1031,22 @@
       "title": "10 · Edit calendar · dark",
       "w": 804,
       "x": 4230,
+      "y": 3480
+    },
+    "CalendarYear.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Calendar (Year view)",
+      "w": 390,
+      "x": 940,
+      "y": 3480
+    },
+    "CalendarYearDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Calendar (Year view) · dark",
+      "w": 390,
+      "x": 940,
       "y": 3480
     },
     "Chat.dc.html": {
@@ -2553,6 +2601,22 @@
       "x": 470,
       "y": 10440
     },
+    "MoneyCategoryMergeConflict.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Money category merge conflict",
+      "w": 390,
+      "x": 0,
+      "y": 62000
+    },
+    "MoneyCategoryMergeConflictDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Money category merge conflict · dark",
+      "w": 390,
+      "x": 0,
+      "y": 62000
+    },
     "MoneyCsvDateOrder.dc.html": {
       "h": 844,
       "page": "light",
@@ -2576,6 +2640,22 @@
       "w": 390,
       "x": 0,
       "y": 9280
+    },
+    "MoneyFilteredEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Activity · filters have no matches",
+      "w": 390,
+      "x": 7050,
+      "y": 10440
+    },
+    "MoneyFilteredEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Activity · filters have no matches · dark",
+      "w": 390,
+      "x": 7050,
+      "y": 10440
     },
     "MoneyImport.dc.html": {
       "h": 844,
@@ -2607,6 +2687,54 @@
       "title": "Import statement · Done and status · dark",
       "w": 390,
       "x": 5170,
+      "y": 10440
+    },
+    "MoneyImportOfxAccounts.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · Choose the statement account",
+      "w": 390,
+      "x": 6580,
+      "y": 10440
+    },
+    "MoneyImportOfxAccountsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · Choose the statement account · dark",
+      "w": 390,
+      "x": 6580,
+      "y": 10440
+    },
+    "MoneyImportStart.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "6 · Choose a statement file",
+      "w": 390,
+      "x": 6110,
+      "y": 10440
+    },
+    "MoneyImportStartDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "6 · Choose a statement file · dark",
+      "w": 390,
+      "x": 6110,
+      "y": 10440
+    },
+    "MoneyImportUnchanged.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Import statement · unchanged result",
+      "w": 390,
+      "x": 2820,
+      "y": 10440
+    },
+    "MoneyImportUnchangedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Import statement · unchanged result · dark",
+      "w": 390,
+      "x": 2820,
       "y": 10440
     },
     "MoneyMatch.dc.html": {
@@ -4048,6 +4176,22 @@
       "w": 390,
       "x": 940,
       "y": 12760
+    },
+    "PhotosFilteredEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos · filtered view with no matches",
+      "w": 390,
+      "x": 600,
+      "y": 70840
+    },
+    "PhotosFilteredEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos · filtered view with no matches · dark",
+      "w": 390,
+      "x": 600,
+      "y": 70840
     },
     "PhotosLibrary.dc.html": {
       "h": 844,
@@ -5595,6 +5739,7 @@
     "BackupRunning.dc.html",
     "Calendar.dc.html",
     "CalendarMonth.dc.html",
+    "CalendarYear.dc.html",
     "CalendarSelection.dc.html",
     "Main.dc.html",
     "RemindersFilterMenu.dc.html",
@@ -5611,8 +5756,6 @@
     "CalendarStyleEdit.dc.html",
     "CustomRepeat.dc.html",
     "EventEditorRows.dc.html",
-    "AgendaEventAttachments.dc.html",
-    "AgendaTaskDetail.dc.html",
     "ImportReminders.dc.html",
     "Locker.dc.html",
     "LockerItem.dc.html",
@@ -5632,6 +5775,11 @@
     "MoneyRecurring.dc.html",
     "MoneyTarget.dc.html",
     "MoneyImport.dc.html",
+    "MoneyImportUnchanged.dc.html",
+    "MoneyFilteredEmpty.dc.html",
+    "MoneyFilteredEmptyDark.dc.html",
+    "MoneyImportStart.dc.html",
+    "MoneyImportOfxAccounts.dc.html",
     "MoneyCsvDateOrder.dc.html",
     "MoneySearch.dc.html",
     "NotesHome.dc.html",
@@ -5646,11 +5794,6 @@
     "PhotoEditor.dc.html",
     "PhotoEditedCopy.dc.html",
     "MoneyTransaction.dc.html",
-    "AgendaEvent.dc.html",
-    "AgendaEventCancel.dc.html",
-    "AgendaEventMenu.dc.html",
-    "AgendaProject.dc.html",
-    "AgendaCatchUp.dc.html",
     "ChatList.dc.html",
     "NoteHistory.dc.html",
     "DocVersions.dc.html",
@@ -5686,6 +5829,7 @@
     "AndroidFirstHome.dc.html",
     "AndroidEmptyReminders.dc.html",
     "AndroidHealth.dc.html",
+    "AndroidHealthConnect.dc.html",
     "AndroidLocker.dc.html",
     "AndroidPeople.dc.html",
     "AndroidDocs.dc.html",
@@ -5694,9 +5838,8 @@
     "AndroidPhotos.dc.html",
     "AndroidChat.dc.html",
     "AndroidRecoveryKey.dc.html",
-    "AgendaWidgets.dc.html",
+    "HomeWidgets.dc.html",
     "HealthWidgets.dc.html",
-    "AgendaQuickAddChip.dc.html",
     "WelcomeDark.dc.html",
     "HomeWidgetsDark.dc.html",
     "BackupSettingsDark.dc.html",
@@ -5723,8 +5866,6 @@
     "CalendarStyleEditDark.dc.html",
     "CustomRepeatDark.dc.html",
     "EventEditorRowsDark.dc.html",
-    "AgendaEventAttachmentsDark.dc.html",
-    "AgendaTaskDetailDark.dc.html",
     "ImportRemindersDark.dc.html",
     "LockerDark.dc.html",
     "LockerItemDark.dc.html",
@@ -5756,11 +5897,6 @@
     "DocEditorDark.dc.html",
     "PhotoEditorDark.dc.html",
     "MoneyTransactionDark.dc.html",
-    "AgendaEventDark.dc.html",
-    "AgendaEventCancelDark.dc.html",
-    "AgendaEventMenuDark.dc.html",
-    "AgendaProjectDark.dc.html",
-    "AgendaCatchUpDark.dc.html",
     "ChatListDark.dc.html",
     "NoteHistoryDark.dc.html",
     "DocVersionsDark.dc.html",
@@ -5802,8 +5938,7 @@
     "AndroidPhotosDark.dc.html",
     "AndroidChatDark.dc.html",
     "AndroidRecoveryKeyDark.dc.html",
-    "AgendaWidgetsDark.dc.html",
-    "AgendaQuickAddChipDark.dc.html",
+    "HomeWidgetsDark.dc.html",
     "NotesImport.dc.html",
     "NotesAbout.dc.html",
     "NotesAboutPage.dc.html",
@@ -5826,7 +5961,6 @@
     "MoreMoney.dc.html",
     "MoreNotes.dc.html",
     "MoreDocs.dc.html",
-    "ReadsPage.dc.html",
     "UndoNotes.dc.html",
     "UndoPeople.dc.html",
     "UndoHealth.dc.html",
@@ -5951,6 +6085,8 @@
     "NoteEditorConflictDark.dc.html",
     "MorePhotos.dc.html",
     "MorePhotosDark.dc.html",
+    "PhotosFilteredEmpty.dc.html",
+    "PhotosFilteredEmptyDark.dc.html",
     "DocsText.dc.html",
     "PhotoVideo.dc.html",
     "PhotoVideoDark.dc.html",
@@ -5999,8 +6135,6 @@
     "CalendarRefusedDark.dc.html",
     "PeopleTouchEmpty.dc.html",
     "PeopleTouchEmptyDark.dc.html",
-    "CalendarInvitesEmpty.dc.html",
-    "CalendarInvitesEmptyDark.dc.html",
     "NotesJournalEmpty.dc.html",
     "NotesJournalEmptyDark.dc.html",
     "BackupUnpaired.dc.html",
@@ -6029,7 +6163,10 @@
     "MoneyMatchHands.dc.html",
     "MoneyMatchCandidates.dc.html",
     "MoneyMatchConfirm.dc.html",
-    "HealthToday.dc.html"
+    "HealthToday.dc.html",
+    "MoneyCategoryMergeConflict.dc.html",
+    "MoneyCategoryMergeConflictDark.dc.html",
+    "AndroidHealthRationale.dc.html"
   ],
   "pages": [
     {

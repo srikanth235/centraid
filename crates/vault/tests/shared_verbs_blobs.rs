@@ -217,17 +217,21 @@ fn a_derivative_is_one_row_per_variant_and_checks_its_own_shape() {
     );
     assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM derivative", &[]), 1);
     let missing = centraid_vault::blob::content_digest(b"never staged");
+    let refusal = w
+        .vault()
+        .execute(
+            &w.registry,
+            &Principal::owner("p"),
+            &Command::new(
+                "derivative.write",
+                json!({"blob": &missing, "variant": "text", "text": "x"}),
+            ),
+        )
+        .expect_err("a derivative cannot name an unheld source blob")
+        .to_string();
     assert!(
-        w.vault()
-            .execute(
-                &w.registry,
-                &Principal::owner("p"),
-                &Command::new(
-                    "derivative.write",
-                    json!({"blob": &missing, "variant": "text", "text": "x"})
-                ),
-            )
-            .is_err()
+        refusal.contains("the bytes this is derived from are not held here yet"),
+        "{refusal}"
     );
     w.ok(
         "derivative.drop",

@@ -67,7 +67,7 @@
          and workouts, asked for when the member taps Connect on Health's
          Connect page and for exactly the types chosen there, never at launch
          (`kit/ScreenEffects.kt`). No WRITE_ permission is ever
-         declared: nothing is written back (`HealthConnectReadOnlySpec`). The
+         declared: nothing is written back (`cargo xtask rules`, health-read-only).
          last three are a workout's figures; READ_HEALTH_DATA_HISTORY lets the
          first read reach the year it keeps, not only the 30 days before the
          grant. READ_HEALTH_DATA_IN_BACKGROUND (D16) lets the background
@@ -155,6 +155,27 @@
             </intent-filter>
         </activity>
 
+        <!-- Health Connect opens these entries to show why the app reads selected health data. -->
+        <activity
+            android:name="dev.centraid.android.health.HealthConnectRationaleActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity-alias
+            android:name="dev.centraid.android.health.HealthConnectViewPermissionUsage"
+            android:targetActivity="dev.centraid.android.health.HealthConnectRationaleActivity"
+            android:exported="true"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
         <activity
             android:name="dev.centraid.android.share.ShareInReceiverActivity"
             android:excludeFromRecents="true"
@@ -191,7 +212,7 @@
         <receiver
             android:name="dev.centraid.android.glance.UpNextWidget"
             android:exported="true"
-            android:label="Today">
+            android:label="@string/widget_today">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -202,7 +223,7 @@
         <receiver
             android:name="dev.centraid.android.glance.RemindersWidget"
             android:exported="true"
-            android:label="Reminders">
+            android:label="@string/widget_reminders">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -213,7 +234,7 @@
         <receiver
             android:name="dev.centraid.android.glance.HealthWidget"
             android:exported="true"
-            android:label="Health">
+            android:label="@string/widget_health">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

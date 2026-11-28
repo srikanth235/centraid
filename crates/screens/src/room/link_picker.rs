@@ -51,8 +51,9 @@ pub struct LinkPicker {
     parent: String,
     app_title: String,
     searched: String,
-    after: Option<PageCursor>,
+    loaded_pages: usize,
     next: Option<PageCursor>,
+    loaded: Vec<centraid_search::Target>,
 }
 
 impl LinkPicker {
@@ -62,8 +63,9 @@ impl LinkPicker {
             parent,
             app_title,
             searched: String::new(),
-            after: None,
+            loaded_pages: 1,
             next: None,
+            loaded: Vec::new(),
         }
     }
 }
@@ -116,58 +118,81 @@ impl RoomScreen for LinkPicker {
         let mut sections = vec![form];
         if query != self.searched {
             self.searched.clone_from(&query);
-            self.after = None;
+            self.loaded_pages = 1;
+            self.loaded.clear();
         }
         self.next = None;
         if !query.trim().is_empty() {
-            let mut request =
-                SearchRequest::across(Vec::new(), query, SEARCH_LIMIT).excluding(excluded);
-            if let Some(after) = self.after.clone() {
-                request.page = PageRequest::after(SEARCH_LIMIT, after);
-            }
-            match b.door.search_page(&request) {
-                Ok(SearchAnswer::Data { page, .. }) if page.rows.is_empty() => sections.push(
-                    blocks::empty(glyph("Link", ""), &shared::link_no_results(EN), "", None),
-                ),
-                Ok(SearchAnswer::Data { page, .. }) => {
-                    self.next = page.next.clone();
-                    let rows: Vec<wire::RoomBlock> = page
-                        .rows
-                        .into_iter()
-                        .map(|target| {
-                            blocks::row(
-                                &mut b.sel,
-                                &format!("target/{}", target.id),
-                                &target.title,
-                                Handler::Tag(format!("add:{}", target.id)),
-                            )
-                            .meta(&target.subtitle)
-                            .into_block()
-                        })
-                        .collect();
-                    let mut section =
-                        blocks::section(&mut b.sel, "section/results", &shared::link_results(EN))
-                            .blocks(rows);
-                    if self.next.is_some() {
-                        section = section.block(
-                            blocks::row(
-                                &mut b.sel,
-                                "results/next",
-                                &shared::kit_show_more(EN),
-                                Handler::Tag("next".to_owned()),
-                            )
-                            .into_block(),
-                        );
-                    }
-                    sections.push(section.into_block());
+            let mut after = None;
+            let mut loaded = Vec::new();
+            for _ in 0..self.loaded_pages {
+                let mut request =
+                    SearchRequest::across(Vec::<String>::new(), query.clone(), SEARCH_LIMIT)
+                        .excluding(excluded.clone());
+                if let Some(cursor) = after.clone() {
+                    request.page = PageRequest::after(SEARCH_LIMIT, cursor);
                 }
-                Ok(SearchAnswer::Denied(denial)) => sections.push(blocks::prose(
-                    denial
-                        .message
-                        .as_deref()
-                        .unwrap_or(&shared::read_failed(EN)),
-                )),
-                Err(_) => sections.push(blocks::prose(&shared::read_failed(EN))),
+                let page = match b.door.search_page(&request) {
+                    Ok(SearchAnswer::Data { page, .. }) => page,
+                    Ok(SearchAnswer::Denied(denial)) => {
+                        sections.push(blocks::prose(
+                            denial
+                                .message
+                                .as_deref()
+                                .unwrap_or(&shared::read_failed(EN)),
+                        ));
+                        break;
+                    }
+                    Err(_) => {
+                        sections.push(blocks::prose(&shared::read_failed(EN)));
+                        break;
+                    }
+                };
+                after = page.next.clone();
+                loaded.extend(page.rows);
+                if after.is_none() {
+                    break;
+                }
+            }
+            self.next = after;
+            self.loaded = loaded;
+            if self.loaded.is_empty() {
+                sections.push(blocks::empty(
+                    glyph("Link", ""),
+                    &shared::link_no_results(EN),
+                    "",
+                    None,
+                ));
+            } else {
+                let rows: Vec<wire::RoomBlock> = self
+                    .loaded
+                    .iter()
+                    .map(|target| {
+                        blocks::row(
+                            &mut b.sel,
+                            &format!("target/{}", target.id),
+                            &target.title,
+                            Handler::Tag(format!("add:{}", target.id)),
+                        )
+                        .meta(&target.subtitle)
+                        .into_block()
+                    })
+                    .collect();
+                let mut section =
+                    blocks::section(&mut b.sel, "section/results", &shared::link_results(EN))
+                        .blocks(rows);
+                if self.next.is_some() {
+                    section = section.block(
+                        blocks::row(
+                            &mut b.sel,
+                            "results/next",
+                            &shared::kit_show_more(EN),
+                            Handler::Tag("next".to_owned()),
+                        )
+                        .into_block(),
+                    );
+                }
+                sections.push(section.into_block());
             }
         }
         room(wire::RoomKind::Sheet, &self.key())
@@ -179,7 +204,9 @@ impl RoomScreen for LinkPicker {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag == "next" {
-            self.after = self.next.clone();
+            if self.next.is_some() {
+                self.loaded_pages = self.loaded_pages.saturating_add(1);
+            }
             return Outcome::default();
         }
         if tag == "cancel" {

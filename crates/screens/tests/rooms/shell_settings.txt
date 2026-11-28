@@ -24,4 +24,4 @@ room system_place key="settings"
       row #row/recovery-key "Recovery key" meta="Show recovery key"
     section #section/about "About"
       facts
-        fact "Version" "Centraid" kind=text
+        fact "Version" "1.0.0-alpha.0" kind=text

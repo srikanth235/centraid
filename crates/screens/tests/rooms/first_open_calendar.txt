@@ -28,5 +28,5 @@ room app_place key="calendar"
     empty glyph="Calendar" body="Your events and invitations, day by day. Or tap + to write one."
       action "Import your calendar" #first/calendar/action
     calendar_grid day anchor="2026-06-15" now=600 prev=#cal/prev next=#cal/next today=#cal/today create=#cal/grid
-      day "2026-06-15" label="15 Jun 2026" today selected
+      day "2026-06-15" label="Mon 15 Jun" today selected a11y="Mon 15 Jun"
   search placeholder="Search Calendar" #search

@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
+use centraid_domain::apps::photos as photo_reads;
+use centraid_domain::read::{Args, Reader};
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::json;
 
@@ -11,6 +13,7 @@ const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon aba
 const NOW: i64 = 1_795_687_200_000;
 const PHOTO_A: &str = "01900000-0000-7000-8000-000000009101";
 const PHOTO_B: &str = "01900000-0000-7000-8000-000000009102";
+const ALBUM_ID: &str = "01900000-0000-7000-8000-000000009103";
 const BLOB_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BLOB_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -257,6 +260,277 @@ fn a_noop_bulk_flag_does_not_offer_a_false_undo() {
             .map(|line| line.action_label.as_str()),
         Some("Undo")
     );
+}
+
+#[test]
+fn empty_photo_filter_is_not_the_first_open_import_state_and_can_clear() {
+    let dir = tempfile::tempdir().expect("temporary vault dir");
+    let handle = phone(dir.path());
+    let shown = open(&handle, "photos", true);
+    let filtered = tap(&handle, shown.instance, "filter/videos")
+        .pop()
+        .expect("filter rebuilds the library");
+    let text = centraid_screens::room::snapshot::render(filtered.room.as_ref().unwrap());
+    assert!(text.contains("No photos match these filters."), "{text}");
+    assert!(!text.contains("Import photos"), "{text}");
+    assert!(text.contains("filters/clear"), "{text}");
+
+    let cleared = tap(&handle, filtered.instance, "filters/clear")
+        .pop()
+        .expect("clear filters rebuilds the library");
+    let text = centraid_screens::room::snapshot::render(cleared.room.as_ref().unwrap());
+    assert!(text.contains("tile/"), "the library photos return: {text}");
+}
+
+#[test]
+fn photo_trash_purge_prompt_uses_the_trashed_entity_kind() {
+    let dir = tempfile::tempdir().expect("temporary vault dir");
+    let handle = phone(dir.path());
+    for (command, input, key, id, expected) in [
+        (
+            "container.create",
+            json!({"id":"01900000-0000-7000-8000-000000009111","kind":"album","title":"Trip"}),
+            "create-album",
+            "01900000-0000-7000-8000-000000009111",
+            "Delete this album forever?",
+        ),
+        (
+            "place.add",
+            json!({"id":"01900000-0000-7000-8000-000000009112","title":"Harbor"}),
+            "create-place",
+            "01900000-0000-7000-8000-000000009112",
+            "Delete this place forever?",
+        ),
+    ] {
+        call(&handle, command, input, key);
+        call(
+            &handle,
+            "entity.trash",
+            json!({"ids":[id]}),
+            &format!("trash-{key}"),
+        );
+        let confirm = open(&handle, &format!("photos/trash/purge/{id}"), true)
+            .room
+            .expect("purge confirmation");
+        let text = centraid_screens::room::snapshot::render(&confirm);
+        assert!(text.contains(expected), "wrong entity noun: {text}");
+    }
+}
+
+#[test]
+fn a_noop_bulk_flag_keeps_the_previous_real_undo_eligible() {
+    let dir = tempfile::tempdir().expect("temporary vault dir");
+    let handle = phone(dir.path());
+    let shown = open(&handle, "photos", true);
+    let selected = tap(&handle, shown.instance, "header/select")
+        .pop()
+        .expect("selection mode shown");
+    let selected = tap(&handle, selected.instance, &format!("tile/{PHOTO_B}"))
+        .pop()
+        .expect("the unstarred photo is selected");
+    let changed = tap(&handle, selected.instance, "selection/star")
+        .pop()
+        .expect("the first star changes state");
+    assert_eq!(
+        changed
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .map(|line| line.action_label.as_str()),
+        Some("Undo")
+    );
+    let prior_undo = changed
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("the first change owns Undo")
+        .action_selector_id
+        .clone();
+
+    let selected = tap(&handle, changed.instance, "header/select")
+        .pop()
+        .expect("selection mode reopens on the visible room");
+    let selected = tap(&handle, selected.instance, &format!("tile/{PHOTO_A}"))
+        .pop()
+        .expect("the already-starred photo is selected");
+    let unchanged = tap(&handle, selected.instance, "selection/star")
+        .pop()
+        .expect("the no-op flag answer is shown");
+    assert_eq!(
+        unchanged
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .map(|line| line.action_label.as_str()),
+        Some("Undo"),
+        "the no-op keeps the prior successful Undo attached to this room"
+    );
+
+    assert_eq!(unchanged.instance, changed.instance);
+    let undo_selector = unchanged
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .filter(|line| line.action_label == "Undo")
+        .expect("the previous real Undo stays eligible after the no-op")
+        .action_selector_id
+        .clone();
+    assert_eq!(undo_selector, prior_undo);
+    let undone = tap(&handle, unchanged.instance, &undo_selector);
+    assert!(!undone.is_empty(), "the previous real Undo executes");
+    assert!(read_photo(&handle, PHOTO_A).starred);
+    assert!(!read_photo(&handle, PHOTO_B).starred);
+}
+
+#[test]
+fn new_album_form_persists_and_restores_its_draft() {
+    let dir = tempfile::tempdir().expect("temporary vault dir");
+    let handle = phone(dir.path());
+    let form = open(&handle, "photos/albums/new", true);
+    let changed = room_call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: form.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: "field/name".to_owned(),
+                    seq: 1,
+                    value: Some(wire::room_change::Value::Text("Trip photos".to_owned())),
+                })),
+            }),
+        }),
+    );
+    assert!(!changed.is_empty(), "name change rebuilds the form");
+    let reopened = open(&handle, "photos/albums/new", true);
+    let text = centraid_screens::room::snapshot::render(reopened.room.as_ref().unwrap());
+    assert!(text.contains("Trip photos"), "{text}");
+    assert!(text.contains("drafted"), "{text}");
+}
+
+#[test]
+fn new_place_form_draft_survives_reopen() {
+    let dir = tempfile::tempdir().expect("temporary vault dir");
+    let handle = phone(dir.path());
+    let form = open(&handle, "photos/places/new", true);
+    for (selector, value) in [("field/name", "Cabin"), ("field/address", "Lake Road")] {
+        room_call(
+            &handle,
+            wire::room_request::Kind::Send(wire::RoomSend {
+                instance: form.instance,
+                event: Some(wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
+                        selector_id: selector.to_owned(),
+                        seq: 1,
+                        value: Some(wire::room_change::Value::Text(value.to_owned())),
+                    })),
+                }),
+            }),
+        );
+    }
+    let reopened = open(&handle, "photos/places/new", true);
+    let text = centraid_screens::room::snapshot::render(reopened.room.as_ref().unwrap());
+    assert!(text.contains("Cabin"), "{text}");
+    assert!(text.contains("Lake Road"), "{text}");
+    assert!(text.contains("drafted"), "{text}");
+}
+
+#[test]
+fn duplicate_album_add_keeps_the_prior_photo_undo() {
+    let dir = tempfile::tempdir().expect("temporary vault dir");
+    let handle = phone(dir.path());
+    call(
+        &handle,
+        "container.create",
+        json!({"id": ALBUM_ID, "kind": "album", "title": "Already linked"}),
+        "seed-album",
+    );
+    call(
+        &handle,
+        "edge.add",
+        json!({"from": ALBUM_ID, "rel": "contains", "to": PHOTO_B}),
+        "seed-existing-album-edge",
+    );
+
+    let viewer = open(&handle, &format!("photos/photo/{PHOTO_B}"), true);
+    let starred = tap(&handle, viewer.instance, "viewer/menu/star")
+        .pop()
+        .expect("star action refreshes photo detail");
+    assert_eq!(
+        starred
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .map(|line| line.action_label.as_str()),
+        Some("Undo")
+    );
+    assert!(
+        read_photo(&handle, PHOTO_B).starred,
+        "star action changes the photo"
+    );
+    let members_before = album_member_count(&handle, ALBUM_ID);
+    assert_eq!(members_before, 1);
+
+    let picker = tap(&handle, starred.instance, "viewer/menu/album")
+        .pop()
+        .expect("album picker opens");
+    let returned = tap(&handle, picker.instance, &format!("album/{ALBUM_ID}"))
+        .pop()
+        .expect("idempotent edge add returns to the photo");
+    assert_eq!(
+        returned.room.as_ref().unwrap().key,
+        format!("photos/photo/{PHOTO_B}")
+    );
+    assert_eq!(
+        returned
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .map(|line| line.action_label.as_str()),
+        Some("Undo"),
+        "a duplicate add must not replace the earlier actionable status"
+    );
+    assert_eq!(album_member_count(&handle, ALBUM_ID), members_before);
+    assert!(
+        read_photo(&handle, PHOTO_B).starred,
+        "the duplicate add must leave the starred state intact"
+    );
+
+    let undone = tap(&handle, returned.instance, "status/undo")
+        .pop()
+        .expect("prior star Undo remains available");
+    assert_eq!(
+        undone.room.as_ref().unwrap().key,
+        format!("photos/photo/{PHOTO_B}")
+    );
+    let after_undo = read_photo(&handle, PHOTO_B);
+    assert!(
+        !after_undo.starred,
+        "the earlier Undo must still clear its own star; after_undo={undone:#?}, photo={after_undo:#?}"
+    );
+    assert_eq!(album_member_count(&handle, ALBUM_ID), members_before);
+}
+
+fn read_photo(handle: &Handle, id: &str) -> centraid_domain::apps::photos::PhotoDetail {
+    Reader::open(handle.path())
+        .expect("photo read opens")
+        .run(&photo_reads::BY_ID, &Args::new().text("id", id))
+        .expect("photo detail is registered and readable")
+        .rows
+        .into_iter()
+        .next()
+        .expect("photo remains")
+}
+
+fn album_member_count(handle: &Handle, album_id: &str) -> usize {
+    Reader::open(handle.path())
+        .expect("album member read opens")
+        .run(
+            &photo_reads::ALBUM_MEMBERS,
+            &Args::new().text("album", album_id),
+        )
+        .expect("album member read is registered")
+        .rows
+        .len()
 }
 
 #[test]

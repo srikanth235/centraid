@@ -1,0 +1,168 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 2.10s
+     Running tests/room_blocks.rs (target/debug/deps/room_blocks-084c4e64b0312bc2)
+
+running 2 tests
+test every_block_has_a_builder_and_each_selector_is_claimed_once ... ok
+test the_room_with_every_block_reads_as_text ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/room_money.rs (target/debug/deps/room_money-88897832552d2825)
+
+running 20 tests
+test ambiguous_slash_dates_are_not_importable_until_member_chooses_order ... ok
+test activity_account_and_category_filters_compose ... ok
+test accounts_currency_confirm_budgets_rules_categories_and_trash_work ... ok
+test category_create_draft_survives_reopen_without_writing_a_category ... ok
+test checkpoint_form_draft_survives_reopen_for_its_account ... ok
+test csv_import_preserves_quoted_commas_quotes_and_embedded_newlines ... ok
+test csv_import_maps_columns_previews_three_rows_and_imports ... ok
+test exhausted_activity_filters_show_a_filtered_empty_state ... ok
+test category_merge_requires_every_budget_choice_and_preserves_resolved_amounts ... ok
+test new_account_form_draft_survives_reopen ... ok
+test activity_filters_are_applied_before_paging ... ok
+test home_tile_opens_money_activity_and_list_flows_work ... ok
+test reimporting_the_same_statement_updates_no_duplicate_transaction ... ok
+test new_txn_form_uses_d3_last_account_and_d1_draft ... ok
+test rule_create_draft_survives_reopen_without_writing_a_rule ... ok
+test spending_and_cashflow_emit_charts_and_handle_scrub ... FAILED
+test spending_and_cashflow_keep_foreign_currencies_and_uncategorized_rows_separate ... ok
+test staged_csv_picker_content_is_previewed_and_imported ... ok
+test transaction_form_refuses_stale_save_and_commits_title_with_one_undo ... ok
+test txn_detail_shows_splits_statement_says_and_footers ... ok
+
+failures:
+
+---- spending_and_cashflow_emit_charts_and_handle_scrub stdout ----
+
+thread 'spending_and_cashflow_emit_charts_and_handle_scrub' (655641) panicked at crates/screens/src/room/snapshot.rs:1161:30:
+room `money_cashflow` differs from /workspace/centraid/crates/screens/tests/rooms/money_cashflow.txt: expected:
+room app_place key="money/cashflow"
+  header title="Cash flow" subtitle="Nov 2026"
+    key tool sym="ChevronLeft" "Previous month" #key/prev
+    key tool sym="ChevronRight" "Next month" #key/next
+  band home=#band/home search=#band/search more=#band/more
+    tab "Activity" sym="Activity" #tab/activity
+    tab "Spending" sym="BarChart2" #tab/spending
+    tab "Cash flow" sym="Coin" selected #tab/cashflow
+    menu #band/more/menu
+      section
+        item "Accounts" #more/accounts
+        item "Budgets" #more/budgets
+        item "Rules" #more/rules
+        item "Categories" #more/categories
+        item "Transfers" #more/transfers
+        item "Match dismissals" #more/dismissals
+        item "Match lines" #more/match-lines
+        item "Recurring" #more/recurring
+        item "Import CSV" #more/import-csv
+        item "Export" #more/export
+        item "Trash" secondary="30 days, then erased" #more/trash
+  ready
+    figure "Net" "+$4,055.50" caption="Income $4,200.00 · Spending $144.50" tone=net
+    chart #chart/cashflow summary="Income and spending over six months" empty="No cash flow in this period."
+      series bar "Income" points=6
+        point "in:2026-06" x="Jun 2026" y="$0.00"
+        point "in:2026-07" x="Jul 2026" y="$0.00"
+        point "in:2026-08" x="Aug 2026" y="$0.00"
+        point "in:2026-09" x="Sep 2026" y="$0.00"
+        point "in:2026-10" x="Oct 2026" y="$0.00"
+        point "in:2026-11" x="Nov 2026" y="$4,200.00"
+      series bar "Spending" points=6
+        point "out:2026-06" x="Jun 2026" y="$0.00"
+        point "out:2026-07" x="Jul 2026" y="$0.00"
+        point "out:2026-08" x="Aug 2026" y="$0.00"
+        point "out:2026-09" x="Sep 2026" y="$0.00"
+        point "out:2026-10" x="Oct 2026" y="$0.00"
+        point "out:2026-11" x="Nov 2026" y="$144.50"
+      series line "Net" points=6
+        point "net:2026-06" x="Jun 2026" y="$0.00"
+        point "net:2026-07" x="Jul 2026" y="$0.00"
+        point "net:2026-08" x="Aug 2026" y="$0.00"
+        point "net:2026-09" x="Sep 2026" y="$0.00"
+        point "net:2026-10" x="Oct 2026" y="$0.00"
+        point "net:2026-11" x="Nov 2026" y="+$4,055.50"
+      rule "$0.00"
+    section #section/months "By month"
+      row #cf/2026-06 "Jun 2026" meta="$0.00 · -$0.00" trailing="$0.00":net
+      row #cf/2026-07 "Jul 2026" meta="$0.00 · -$0.00" trailing="$0.00":net
+      row #cf/2026-08 "Aug 2026" meta="$0.00 · -$0.00" trailing="$0.00":net
+      row #cf/2026-09 "Sep 2026" meta="$0.00 · -$0.00" trailing="$0.00":net
+      row #cf/2026-10 "Oct 2026" meta="$0.00 · -$0.00" trailing="$0.00":net
+      row #cf/2026-11 "Nov 2026" meta="$4,200.00 · -$144.50" trailing="+$4,055.50":net
+
+actual:
+room app_place key="money/cashflow"
+  header title="Cash flow" subtitle="Nov 2026"
+    key tool sym="ChevronLeft" "Previous month" #key/prev
+    key tool sym="ChevronRight" "Next month" #key/next
+  band home=#band/home search=#band/search more=#band/more
+    tab "Activity" sym="Activity" #tab/activity
+    tab "Spending" sym="BarChart2" #tab/spending
+    tab "Cash flow" sym="Coin" selected #tab/cashflow
+    menu #band/more/menu
+      section
+        item "Accounts" #more/accounts
+        item "Budgets" #more/budgets
+        item "Rules" #more/rules
+        item "Categories" #more/categories
+        item "Transfers" #more/transfers
+        item "Match dismissals" #more/dismissals
+        item "Match lines" #more/match-lines
+        item "Recurring" #more/recurring
+        item "Import CSV" #more/import-csv
+        item "Export" #more/export
+        item "Trash" secondary="30 days, then erased" #more/trash
+  ready
+    section #section/currency/USD "USD"
+      figure "Net" "+$4,055.50" caption="Income $4,200.00 · Spending $144.50" tone=net
+      chart #chart/cashflow/USD summary="Income and spending over six months" empty="No cash flow in this period."
+        series bar "Income" points=6
+          point "in:2026-06" x="Jun 2026" y="$0.00" a11y="Jun 2026 Income: $0.00"
+          point "in:2026-07" xv=1 x="Jul 2026" y="$0.00" a11y="Jul 2026 Income: $0.00"
+          point "in:2026-08" xv=2 x="Aug 2026" y="$0.00" a11y="Aug 2026 Income: $0.00"
+          point "in:2026-09" xv=3 x="Sep 2026" y="$0.00" a11y="Sep 2026 Income: $0.00"
+          point "in:2026-10" xv=4 x="Oct 2026" y="$0.00" a11y="Oct 2026 Income: $0.00"
+          point "in:2026-11" xv=5 yv=420000 x="Nov 2026" y="$4,200.00" a11y="Nov 2026 Income: $4,200.00"
+        series bar "Spending" points=6
+          point "out:2026-06" x="Jun 2026" y="$0.00" a11y="Jun 2026 Spending: $0.00"
+          point "out:2026-07" xv=1 x="Jul 2026" y="$0.00" a11y="Jul 2026 Spending: $0.00"
+          point "out:2026-08" xv=2 x="Aug 2026" y="$0.00" a11y="Aug 2026 Spending: $0.00"
+          point "out:2026-09" xv=3 x="Sep 2026" y="$0.00" a11y="Sep 2026 Spending: $0.00"
+          point "out:2026-10" xv=4 x="Oct 2026" y="$0.00" a11y="Oct 2026 Spending: $0.00"
+          point "out:2026-11" xv=5 yv=14450 x="Nov 2026" y="$144.50" a11y="Nov 2026 Spending: $144.50"
+        series line "Net" points=6
+          point "net:2026-06" x="Jun 2026" y="$0.00" a11y="Jun 2026 Net: $0.00"
+          point "net:2026-07" xv=1 x="Jul 2026" y="$0.00" a11y="Jul 2026 Net: $0.00"
+          point "net:2026-08" xv=2 x="Aug 2026" y="$0.00" a11y="Aug 2026 Net: $0.00"
+          point "net:2026-09" xv=3 x="Sep 2026" y="$0.00" a11y="Sep 2026 Net: $0.00"
+          point "net:2026-10" xv=4 x="Oct 2026" y="$0.00" a11y="Oct 2026 Net: $0.00"
+          point "net:2026-11" xv=5 yv=405550 x="Nov 2026" y="+$4,055.50" a11y="Nov 2026 Net: +$4,055.50"
+        rule "$0.00"
+        x_tick "Jun 2026"
+        x_tick at=1 "Jul 2026"
+        x_tick at=2 "Aug 2026"
+        x_tick at=3 "Sep 2026"
+        x_tick at=4 "Oct 2026"
+        x_tick at=5 "Nov 2026"
+        y_tick "$0.00"
+        y_tick at=420000 "$4,200.00"
+      section #section/months/USD "By month"
+        row #cf/USD/2026-06 "Jun 2026" meta="$0.00 · -$0.00" trailing="$0.00"
+        row #cf/USD/2026-07 "Jul 2026" meta="$0.00 · -$0.00" trailing="$0.00"
+        row #cf/USD/2026-08 "Aug 2026" meta="$0.00 · -$0.00" trailing="$0.00"
+        row #cf/USD/2026-09 "Sep 2026" meta="$0.00 · -$0.00" trailing="$0.00"
+        row #cf/USD/2026-10 "Oct 2026" meta="$0.00 · -$0.00" trailing="$0.00"
+        row #cf/USD/2026-11 "Nov 2026" meta="$4,200.00 · -$144.50" trailing="+$4,055.50":net
+
+run with CENTRAID_BLESS=1 outside CI only if the change is meant
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    spending_and_cashflow_emit_charts_and_handle_scrub
+
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.30s
+
+error: test failed, to rerun pass `-p centraid-screens --test room_money`

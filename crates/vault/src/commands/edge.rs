@@ -169,7 +169,7 @@ pub(crate) fn put(
     to: &str,
     label_id: Option<&str>,
     extras: &Extras,
-) -> Result<()> {
+) -> Result<bool> {
     let (start, end) = (
         require(ctx.connection(), from)?,
         require(ctx.connection(), to)?,
@@ -201,27 +201,39 @@ pub(crate) fn put(
         }
         None => None,
     };
+    let existing: Option<(Option<f64>, Option<String>)> = ctx
+        .connection()
+        .query_row(
+            "SELECT position, anchor FROM edge
+              WHERE from_id = ?1 AND rel = ?2 AND to_id = ?3
+                AND ifnull(label_id, '') = ifnull(?4, '')",
+            rusqlite::params![from, rel.as_str(), to, label_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let position = match (&existing, extras.position) {
+        (Some((position, _)), requested) => requested.or(*position),
+        (None, requested) => requested.or(next),
+    };
+    let anchor = anchor.or_else(|| existing.as_ref().and_then(|(_, anchor)| anchor.clone()));
+    let changed = existing.as_ref().is_none_or(|(old_position, old_anchor)| {
+        *old_position != position || old_anchor.as_ref() != anchor.as_ref()
+    });
+    if !changed {
+        return Ok(false);
+    }
     ctx.connection().execute(
         "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
-         VALUES (?1, ?2, ?3, ?4, COALESCE(?5, ?6), ?7, ?8)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT (from_id, rel, to_id, ifnull(label_id, ''))
-         DO UPDATE SET position = COALESCE(?5, position),
-                       anchor = COALESCE(?7, anchor)",
-        rusqlite::params![
-            from,
-            rel.as_str(),
-            to,
-            label_id,
-            extras.position,
-            next,
-            anchor,
-            ctx.now
-        ],
+         DO UPDATE SET position = excluded.position,
+                       anchor = excluded.anchor",
+        rusqlite::params![from, rel.as_str(), to, label_id, position, anchor, ctx.now],
     )?;
     if shape.is_some_and(|shape| shape.anchored) {
         ctx.touch(from)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 #[derive(serde::Deserialize)]
@@ -255,7 +267,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         }
         _ => None,
     };
-    put(
+    let changed = put(
         ctx,
         &input.from,
         rel,
@@ -269,7 +281,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 .map(|value| value.to_string()),
         },
     )?;
-    Ok(serde_json::json!({ "label": label_id }))
+    Ok(serde_json::json!({ "label": label_id, "changed": changed }))
 }
 
 fn pre_remove(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {

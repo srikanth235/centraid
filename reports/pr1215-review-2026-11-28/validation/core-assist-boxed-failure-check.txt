@@ -1,0 +1,13 @@
+    Checking rcgen v0.14.10
+    Checking centraid-ontology v1.0.0-alpha.0 (/workspace/centraid/crates/ontology)
+    Checking centraid-api-proto v1.0.0-alpha.0 (/workspace/centraid/crates/api-proto)
+    Checking centraid-gateway v1.0.0-alpha.0 (/workspace/centraid/crates/gateway)
+    Checking centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Checking centraid-protocol v1.0.0-alpha.0 (/workspace/centraid/crates/protocol)
+    Checking centraid-domain v1.0.0-alpha.0 (/workspace/centraid/crates/domain)
+    Checking centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+    Checking centraid-search v1.0.0-alpha.0 (/workspace/centraid/crates/search)
+    Checking centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+    Checking centraid-nativetools v1.0.0-alpha.0 (/workspace/centraid/crates/nativetools)
+    Checking centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+    Finished `dev` profile [unoptimized] target(s) in 26.72s

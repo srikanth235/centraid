@@ -90,8 +90,13 @@ fn a_reminder_is_a_todo_with_its_due_status_priority_rule_and_alerts() {
         l.iter().any(|x| x.starts_with("X-CENTRAID-SERIES:")),
         "a repeat names its series"
     );
-    // The alerts are the reminder rows: the one stated (15) and the timed default (0) are both there.
-    assert!(has(&l, "TRIGGER:-PT15M"));
+    // A stated reminder replaces the timed default; export the exact set, not merely one member.
+    let triggers: Vec<&str> = l
+        .iter()
+        .filter(|line| line.starts_with("TRIGGER:"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(triggers, ["TRIGGER:-PT15M"]);
 
     let (list, text) = file(&w, json!({ "list_id": errands }));
     assert_eq!(list["name"], "Errands.ics");

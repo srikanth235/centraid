@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized] target(s) in 0.45s
+     Running tests/room_calendar_reminders_home.rs (target/debug/deps/room_calendar_reminders_home-e7bc47f076025515)
+
+running 1 test
+test calendar_day_grid_needs_reply_detail_ics_and_trash ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.45s

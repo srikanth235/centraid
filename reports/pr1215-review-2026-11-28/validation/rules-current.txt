@@ -1,0 +1,57 @@
+  FAIL    sql-confinement — 2 finding(s) in 502 file(s) scanned (319 in the allowed crates, 38 in the rule runner)
+        crates/screens/tests/room_calendar_reminders_home.rs: string literal contains SQL (SELECT). SQL lives only under crates/ontology, crates/vault, crates/search, crates/domain — a query outside them means a crate reached past its layer (#1020)
+        crates/screens/tests/room_notes_docs_data_loss.rs: string literal contains SQL (DELETE, SELECT). SQL lives only under crates/ontology, crates/vault, crates/search, crates/domain — a query outside them means a crate reached past its layer (#1020)
+  ok      abi-five-symbols — 10 file(s) scanned, clean
+  ok      no-listening-socket — 820 file(s) scanned, clean (38 in the rule runner, 1 named in the listener allowlist)
+  ok      commonmain-no-platform-import — 6 file(s) scanned, clean
+  ok      gateway-harness-out-of-release — 24 file(s) scanned, clean
+  ok      vault-connections-do-not-checkpoint — 4 file(s) scanned, clean
+  ok      no-kmp-shared — 380 file(s) scanned, clean
+  ok      sqlite-page-flag — 177 file(s) scanned, clean
+  ok      no-command-request — 31 file(s) scanned, clean
+  ok      native-accessibility — 313 file(s) scanned, clean
+  ok      native-room-accessibility-labels — 2 file(s) scanned, clean
+  ok      no-tasks-namespace — 201 file(s) scanned, clean
+  ok      native-spells-no-screen-id — 198 file(s) scanned, clean (9 registered screen id(s))
+  ok      native-names-no-command — 209 file(s) scanned, clean (150 registered command(s))
+  ok      walker-platform-law — 198 file(s) scanned, clean
+  ok      native-effect-reasons — 196 file(s) scanned, clean
+  ok      native-room-confirmation — 4 file(s) scanned, clean
+  ok      health-read-only — 3 file(s) scanned, clean
+  ok      native-shell-parity — 222 file(s) scanned, clean (817 item(s) in 14 proto file(s), 50 in the register)
+  ok      no-host-clock-in-ddl — 5 file(s) scanned, clean
+  ok      every-database-has-an-id-and-a-ladder — 4 file(s) scanned, clean
+  ok      no-key-value-state-table — 5 file(s) scanned, clean
+  ok      phone-authority-needs-verify — 12 file(s) scanned, clean
+  ok      generated-lists-are-fresh — 1 file(s) scanned, clean
+  ok      page-state — 144 file(s) scanned, clean
+  FAIL    data-pin — 1 finding(s) in 1 file(s) scanned
+        the runtime's hashes could not be read: runtime_hashes failed: error[E0382]: borrow of moved value: `before`
+   --> crates/vault/src/commands/measurement.rs:500:19
+    |
+491 |     let before: Option<(f64, Option<f64>, Option<String>)> = ctx
+    |         ------ move occurs because `before` has type `Option<(f64, Option<f64>, Option<String>)>`, which does not implement the `Copy` trait
+...
+499 |     let replaced = before.map(|(value, _, _)| value);
+    |                    ------ -------------------------- `before` moved due to this method call
+    |                    |
+    |                    help: consider calling `.as_ref()` or `.as_mut()` to borrow the type's contents
+500 |     let changed = before.as_ref().is_some_and(|(value, stated, origin)| {
+    |                   ^^^^^^ value borrowed here after move
+    |
+note: `std::option::Option::<T>::map` takes ownership of the receiver `self`, which moves `before`
+   --> /rustc/e408947bfd200af42db322daf0fadfe7e26d3bd1/library/core/src/option.rs:1160:27
+    = note: the full name for the type has been written to '/workspace/centraid/target/debug/deps/centraid_vault-095bafd2613939f0.long-type-3628856368051952291.txt'
+    = note: consider using `--verbose` to print the full type name to the console
+help: you can `clone` the value and consume it, but this might not be your desired behavior
+    |
+499 |     let replaced = before.clone().map(|(value, _, _)| value);
+    |                          ++++++++
+
+For more information about this error, try `rustc --explain E0382`.
+error: could not compile `centraid-vault` (lib) due to 1 previous error
+
+  FAIL    copy-budget — 1 finding(s) in 26 file(s) scanned
+        copy-dot-join crates/screens/src/strings/money.rs: 1 (budget 0) — cut the words; run `cargo xtask rules copy --list`
+  ok      journey-ledger — 22 file(s) scanned, clean
+  ok      skills — 8 file(s) scanned, clean

@@ -29,9 +29,8 @@
 //! live item's, not something that was typed into an earlier version, so a row never holds one.
 //!
 //! **Only a kind with an Earlier versions page has past rows** ([`EARLIER_KINDS`]): the hit
-//! opens that page, where the words can be read. A Locker item has none: its history is sealed
-//! (owner decisions D4 and D11), and the plain cells it keeps are no more findable from the past
-//! than a sealed one.
+//! opens that page, where the words can be read. A Locker item has past rows for plain fields;
+//! sealed cells remain masked in history and are excluded from text indexing.
 //!
 //! ## What a reader may ask
 //!
@@ -61,6 +60,9 @@ pub const EARLIER_COLUMNS: &[(&str, &[&str])] = &[
     ("txn", &["memo"]),
     ("txn_split", &["memo"]),
     ("event", &["description", "url"]),
+    // Guest names and addresses belong to their event. They are ordinary text, but still pass the
+    // common ciphertext-prefix gate in `plain` before tokenisation.
+    ("event_guest", &["name", "address"]),
     ("task", &["description", "url"]),
     // A Locker item's PLAIN fields and a passkey's site (K3): never `value_sealed`, `private_key`
     // or any `lk1:` value ([`plain`]).
@@ -84,8 +86,8 @@ pub fn past_rowid(n: i64, seq: i64) -> Option<i64> {
 /// words a hit matched can be read (note, event, task, person, document, photo, transaction,
 /// activity: a workout's page is Health's). A container, a chat thread or a place keeps
 /// versions, but no screen lists them, and a hit that opens an item whose past cannot be seen
-/// would be a hit the member cannot check. A Locker item has none: its history is sealed (owner
-/// decisions D4 and D11).
+/// would be a hit the member cannot check. Locker item's plain fields have Earlier versions rows;
+/// sealed cells are masked and excluded from this index.
 ///
 /// An activity has no typed text column of its own (its kind, its place and its times are
 /// concepts, links and instants, and a workout's measures are numbers), so its past row holds
@@ -280,7 +282,7 @@ fn texts(connection: &Connection, id: &str) -> Result<Vec<(i64, String, String)>
 }
 
 /// The text each earlier version of an item indexes, newest first, for a reader that wants a
-/// snippet of a match found in the past. A Locker item has none.
+/// snippet of a match found in the past. Plain Locker fields are included; sealed cells are not.
 ///
 /// # Errors
 /// SQLite's refusal.

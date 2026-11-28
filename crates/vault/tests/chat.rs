@@ -373,9 +373,13 @@ fn a_chat_is_no_link_end_no_title_target_and_takes_no_tag() {
         "a thread does not take a tag"
     );
     // A hand-made link names a chat at neither end.
-    for (from, to) in [(&note, &thread), (&thread, &note)] {
-        let sentence = w.refused("link.add", json!({ "from": from, "to": to }));
-        assert!(!sentence.is_empty(), "{sentence}");
+    let thread_noun = Kind::Thread.noun();
+    for (a, b) in [(&note, &thread), (&thread, &note)] {
+        let sentence = w.refused("link.add", json!({ "a": a, "b": b }));
+        assert!(
+            sentence.contains("cannot be linked") && sentence.contains(thread_noun.as_str()),
+            "expected the linkable-kind guard to refuse a thread, got: {sentence}"
+        );
     }
     assert_eq!(count(&w, "SELECT count(*) FROM link", &[]), 0);
 }

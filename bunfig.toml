@@ -1,6 +1,4 @@
-# Use hoisted node_modules layout so React Native / Metro / Electron native
-# loaders can resolve transitive deps via the conventional node_modules walk.
-# Bun's default "isolated" layout (with .bun/<pkg>@<ver>+<hash>/) confuses
-# Metro and various RN tooling.
+# Keep the repository's hoisted dependency layout for the Astro documentation
+# and home-site scripts that run through Node.
 [install]
 linker = "hoisted"

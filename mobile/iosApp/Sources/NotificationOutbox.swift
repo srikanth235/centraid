@@ -28,23 +28,32 @@ struct NotificationOutboxStore: Sendable {
         return (try? JSONDecoder().decode([NotificationOutbox.Press].self, from: data)) ?? []
     }
 
-    func write(_ presses: [NotificationOutbox.Press]) {
+    @discardableResult
+    func write(_ presses: [NotificationOutbox.Press]) -> Bool {
         var url = fileURL
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(Envelope(items: presses)) else { return }
-        try? FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        guard let data = try? encoder.encode(Envelope(items: presses)) else { return false }
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            return false
+        }
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? url.setResourceValues(values)
+        return true
     }
 }
 
 enum NotificationOutbox {
+    static let maximumPending = 256
+    static let retentionMilliseconds: Int64 = 30 * 24 * 60 * 60 * 1000
+
     struct Press: Codable, Equatable, Sendable {
         var pressID: String
         var action: String
@@ -55,6 +64,7 @@ enum NotificationOutbox {
         var fieldID: String = ""
         var atMs: Int64 = 0
         var key: String = ""
+        var ownerVaultId: String = ""
 
         enum CodingKeys: String, CodingKey {
             case pressID = "id"
@@ -66,6 +76,7 @@ enum NotificationOutbox {
             case fieldID = "field_id"
             case atMs = "at"
             case key
+            case ownerVaultId = "owner_vault_id"
         }
 
         init(
@@ -77,7 +88,8 @@ enum NotificationOutbox {
             dateID: String = "",
             fieldID: String = "",
             atMs: Int64 = 0,
-            key: String = ""
+            key: String = "",
+            ownerVaultId: String = ""
         ) {
             self.pressID = pressID
             self.action = action ?? Self.actionName(for: verb)
@@ -88,6 +100,7 @@ enum NotificationOutbox {
             self.fieldID = fieldID
             self.atMs = atMs
             self.key = key.isEmpty ? pressID : key
+            self.ownerVaultId = ownerVaultId
         }
 
         init(from decoder: Decoder) throws {
@@ -105,6 +118,7 @@ enum NotificationOutbox {
             self.atMs = try container.decodeIfPresent(Int64.self, forKey: .atMs) ?? 0
             let decodedKey = try container.decodeIfPresent(String.self, forKey: .key) ?? ""
             self.key = decodedKey.isEmpty ? decodedID : decodedKey
+            self.ownerVaultId = try container.decodeIfPresent(String.self, forKey: .ownerVaultId) ?? ""
         }
 
         func proto() -> Centraid_Core_V1_NotifyPress? {
@@ -117,6 +131,7 @@ enum NotificationOutbox {
             press.fieldID = fieldID
             press.atMs = atMs
             press.key = key.isEmpty ? pressID : key
+            press.ownerVaultID = ownerVaultId
             return press
         }
 
@@ -159,9 +174,10 @@ enum NotificationOutbox {
         entityID: String = "",
         dateID: String = "",
         fieldID: String = "",
+        ownerVaultId: String = "",
         atMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
         store: NotificationOutboxStore? = nil
-    ) -> Press {
+    ) -> Press? {
         let id = UUID().uuidString
         let press = Press(
             pressID: id,
@@ -171,28 +187,53 @@ enum NotificationOutbox {
             dateID: dateID,
             fieldID: fieldID,
             atMs: atMs,
-            key: id
+            key: id,
+            ownerVaultId: ownerVaultId
         )
-        mutate(in: store) { $0.append(press) }
+        guard mutate(in: store, nowMs: atMs) { $0.append(press) } else { return nil }
         return press
     }
 
     static func remove(_ pressID: String, store: NotificationOutboxStore? = nil) {
-        mutate(in: store) { $0.removeAll { $0.pressID == pressID } }
+        _ = mutate(in: store) { $0.removeAll { $0.pressID == pressID } }
     }
 
-    static func pending(store: NotificationOutboxStore? = nil) -> [Press] {
+    static func pending(
+        store: NotificationOutboxStore? = nil,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> [Press] {
         lock.lock()
         defer { lock.unlock() }
-        return (store ?? defaultStore)?.read() ?? []
+        guard let resolved = store ?? defaultStore else { return [] }
+        let stored = resolved.read()
+        let items = bounded(stored, nowMs: nowMs)
+        if items != stored { _ = resolved.write(items) }
+        return items
     }
 
-    private static func mutate(in store: NotificationOutboxStore?, _ change: (inout [Press]) -> Void) {
+    private static func mutate(
+        in store: NotificationOutboxStore?,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        _ change: (inout [Press]) -> Void
+    ) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let resolved = store ?? defaultStore else { return }
-        var presses = resolved.read()
+        guard let resolved = store ?? defaultStore else { return false }
+        var presses = bounded(resolved.read(), nowMs: nowMs)
         change(&presses)
-        resolved.write(presses)
+        let result = bounded(presses, nowMs: nowMs)
+        return resolved.write(result)
+    }
+
+    private static func bounded(_ presses: [Press], nowMs: Int64) -> [Press] {
+        let fresh = presses.filter { press in
+            guard press.atMs > 0, press.atMs <= nowMs else { return false }
+            return nowMs - press.atMs <= retentionMilliseconds
+        }
+        guard fresh.count > maximumPending else { return fresh }
+        return Array(fresh.sorted {
+            if $0.atMs != $1.atMs { return $0.atMs < $1.atMs }
+            return $0.pressID < $1.pressID
+        }.suffix(maximumPending))
     }
 }

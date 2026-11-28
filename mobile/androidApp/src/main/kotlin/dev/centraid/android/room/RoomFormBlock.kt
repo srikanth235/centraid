@@ -22,6 +22,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -430,8 +431,9 @@ private fun RoomSecretField(
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var seq by remember(field.selector_id) { mutableLongStateOf(0L) }
-    var text by remember(field.selector_id, secret.value_) { mutableStateOf(secret.value_) }
+    val input = remember(field.selector_id) { WriteOnlySecretInput(secret.accepted_seq) }
+    var text by remember(field.selector_id) { mutableStateOf("") }
+    LaunchedEffect(secret.accepted_seq) { input.acknowledge(secret.accepted_seq) }
     val writeOnlyMasked = secret.masked && secret.reveal_selector_id.isEmpty()
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
     Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -458,7 +460,7 @@ private fun RoomSecretField(
                     value = text,
                     onValueChange = { next ->
                         text = next
-                        seq += 1L
+                        val seq = input.edit()
                         onChange(RoomChange(selector_id = field.selector_id, seq = seq, text = next))
                     },
                     singleLine = true,
@@ -486,13 +488,34 @@ private fun RoomSecretField(
             }
             if (secret.reveal_selector_id.isNotEmpty()) {
                 KitLink(
-                    label = if (secret.masked) KitWords.OPEN else KitWords.DISMISS,
+                    label = if (secret.masked) {
+                        KitWords.reveal(field.label.ifBlank { KitWords.DETAILS })
+                    } else {
+                        KitWords.hide(field.label.ifBlank { KitWords.DETAILS })
+                    },
                     onClick = { onTap(secret.reveal_selector_id) },
                     dense = true,
                     modifier = Modifier.testTag(secret.reveal_selector_id),
                 )
             }
         }
+    }
+}
+
+/** Rust deliberately echoes no secret value. Its accepted sequence acknowledges input only. */
+internal class WriteOnlySecretInput(initialAcceptedSeq: Long = 0L) {
+    private var sequence = initialAcceptedSeq
+    private var lastSubmitted = initialAcceptedSeq
+
+    fun edit(): Long {
+        sequence = maxOf(sequence, lastSubmitted) + 1L
+        lastSubmitted = sequence
+        return sequence
+    }
+
+    fun acknowledge(acceptedSeq: Long) {
+        if (acceptedSeq > sequence) sequence = acceptedSeq
+        if (acceptedSeq > lastSubmitted) lastSubmitted = acceptedSeq
     }
 }
 

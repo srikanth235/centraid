@@ -991,16 +991,24 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
     w.takes(&format!(
         "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES ('{h3}', '{a2}', '2026-03-01', -9, 'hand')"
     ));
-    // A transfer: two accounts, two directions, the lower id first, a line in one pair, and a paired
-    // line keeps its account and direction; the pair goes with either line.
+    // Transfer relationships are guarded both by the row CHECK/UNIQUE keys and by cross-row
+    // triggers. Keep a spare line of each useful account/direction/ID shape for those controls.
+    w.takes(&format!(
+        "UPDATE txn SET amount_minor = 300 WHERE id = '{h1}'; UPDATE txn SET amount_minor = -300 WHERE id = '{h2}'"
+    ));
     let (lo, hi) = if h1 < h2 {
         (h1.clone(), h2.clone())
     } else {
         (h2.clone(), h1.clone())
     };
-    w.refuses(&format!(
-        "INSERT INTO transfer (a, b) VALUES ('{hi}', '{lo}')"
-    ));
+    w.refuses_with(
+        &format!("INSERT INTO transfer (a, b) VALUES ('{h3}', '{h3}')"),
+        "a transfer moves money out of one account and into another",
+    );
+    w.refuses_with(
+        &format!("INSERT INTO transfer (a, b) VALUES ('{hi}', '{lo}')"),
+        "CHECK constraint failed",
+    );
     w.refuses_with(
         &format!("INSERT INTO transfer (a, b) VALUES ('{h2}', '{h3}')"),
         "out of one account",
@@ -1008,8 +1016,69 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
     w.takes(&format!(
         "INSERT INTO transfer (a, b) VALUES ('{lo}', '{hi}')"
     ));
+    w.takes(&format!(
+        "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES ('{}', '{a2}', '2026-03-01', -300, 'hand')",
+        id(44)
+    ));
     w.refuses_with(
-        &format!("UPDATE txn SET amount_minor = -5 WHERE id = '{h2}'"),
+        &format!("INSERT INTO transfer (a, b) VALUES ('{}', '{lo}')", id(44)),
+        "a line is in at most one transfer",
+    );
+    let cross_b = line(54, &a1, "", "");
+    w.takes(&cross_b);
+    w.takes(&format!(
+        "UPDATE txn SET amount_minor = 300 WHERE id = '{}'",
+        id(54)
+    ));
+    w.refuses_with(
+        &format!("INSERT INTO transfer (a, b) VALUES ('{hi}', '{}')", id(54)),
+        "a line is in at most one transfer",
+    );
+    let reused_a = line(50, &a2, "", "");
+    w.takes(&reused_a);
+    w.refuses_with(
+        &format!("INSERT INTO transfer (a, b) VALUES ('{lo}', '{}')", id(50)),
+        "UNIQUE constraint failed",
+    );
+    w.takes(&format!(
+        "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES ('{}', '{a1}', '2026-03-01', 300, 'hand')",
+        id(45)
+    ));
+    w.takes(&format!(
+        "UPDATE txn SET amount_minor = 300 WHERE id = '{}'",
+        id(45)
+    ));
+    w.refuses_with(
+        &format!("INSERT INTO transfer (a, b) VALUES ('{}', '{hi}')", id(45)),
+        "UNIQUE constraint failed",
+    );
+    let update_a = line(51, &a1, "", "");
+    let update_b = line(52, &a2, "", "");
+    let update_b_id = id(52);
+    w.takes(&update_a);
+    w.takes(&update_b);
+    w.takes(&format!(
+        "UPDATE txn SET amount_minor = 300 WHERE id = '{update_b_id}'"
+    ));
+    w.takes(&format!(
+        "INSERT INTO transfer (a, b) VALUES ('{}', '{update_b_id}')",
+        id(51)
+    ));
+    let update_target = line(53, &a1, "", "");
+    let update_target_id = id(53);
+    w.takes(&update_target);
+    w.takes(&format!(
+        "UPDATE txn SET amount_minor = 300 WHERE id = '{update_target_id}'"
+    ));
+    w.refuses_with(
+        &format!(
+            "UPDATE transfer SET a = '{hi}', b = '{update_target_id}' WHERE a = '{}'",
+            id(51)
+        ),
+        "a line is in at most one transfer",
+    );
+    w.refuses_with(
+        &format!("UPDATE txn SET amount_minor = 5 WHERE id = '{h2}'"),
         "keeps its account",
     );
     w.refuses_with(
@@ -1017,7 +1086,7 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
         "keeps its account",
     );
     w.takes(&format!(
-        "UPDATE txn SET amount_minor = 400 WHERE id = '{h2}'"
+        "UPDATE txn SET amount_minor = -400 WHERE id = '{h2}'"
     ));
     // A budget has a real month and an amount that is not negative; no currency column.
     w.refuses("INSERT INTO budget (category_id, month, amount_minor) VALUES ('category:food', '2026-13', 5)");
@@ -1031,6 +1100,15 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
         )
     };
     w.refuses(&rule(60, r#"{"match":"is","text":"x"}"#, "NULL"));
+    // SQLite CHECK accepts NULL, so every required JSON member must make the predicate false
+    // rather than unknown when it is absent or explicitly null.
+    w.refuses(&rule(67, r#"{"v":1}"#, "NULL"));
+    w.refuses(&rule(72, r#"{"v":true,"match":"is","text":"x"}"#, "NULL"));
+    w.refuses(&rule(73, r#"{"v":1.0,"match":"is","text":"x"}"#, "NULL"));
+    w.refuses(&rule(68, r#"{"v":1,"match":"is"}"#, "NULL"));
+    w.refuses(&rule(69, r#"{"v":1,"text":"x"}"#, "NULL"));
+    w.refuses(&rule(70, r#"{"v":1,"match":null,"text":"x"}"#, "NULL"));
+    w.refuses(&rule(71, r#"{"v":1,"match":"is","text":null}"#, "NULL"));
     w.refuses(&rule(61, r#"{"v":1,"match":"fuzzy","text":"x"}"#, "NULL"));
     w.refuses(&rule(62, r#"{"v":1,"match":"is","text":"  "}"#, "NULL"));
     w.refuses(&rule(
@@ -1374,24 +1452,20 @@ fn a_note_has_a_real_day_a_known_format_and_assets_that_name_held_bytes_and_go_w
         &format!("INSERT INTO note (id, format) VALUES ('{note}', 'rtf')"),
         "CHECK",
     );
-    // A note needs a title (`entity_kind.may_be_unnamed = 0`), a blank one is none; a kind that may
-    // be unnamed (a photograph) takes an empty one. The words' size is the command's budget, not a rule.
-    for blank in ["", "  "] {
-        w.refuses_with(
-            &format!(
-                "INSERT INTO entity (id, kind, title, created_at, updated_at)
-                 VALUES ('{}', 'note', '{blank}', '{AT}', '{AT}')",
-                id(203)
-            ),
-            "FOREIGN KEY",
-        );
+    // Notes may be body-only, so blank titles fit the kind rule. The words' size is the command's
+    // budget, not a database rule.
+    for (offset, blank) in ["", "  "].into_iter().enumerate() {
+        w.takes(&format!(
+            "INSERT INTO entity (id, kind, title, created_at, updated_at)
+             VALUES ('{}', 'note', '{blank}', '{AT}', '{AT}')",
+            id(203 + u64::try_from(offset).expect("two fixture rows"))
+        ));
     }
-    w.entity(204, "photo", "");
+    w.entity(205, "photo", "");
     w.takes(&format!("INSERT INTO note (id) VALUES ('{note}')"));
-    w.refuses_with(
-        &format!("UPDATE entity SET title = ' ' WHERE id = '{note}'"),
-        "FOREIGN KEY",
-    );
+    w.takes(&format!(
+        "UPDATE entity SET title = ' ' WHERE id = '{note}'"
+    ));
     w.takes(&format!(
         "UPDATE note SET journal_on = '2026-03-01' WHERE id = '{note}'"
     ));
@@ -2798,8 +2872,16 @@ fn every_instant_column_carries_the_clocks_form_and_the_database_refuses_the_res
     );
     w.refuses("UPDATE origin SET retired_at = '2026-03-01' WHERE id = 'o'");
     let note = w.entity(902, "note", "n");
-    w.refuses(&format!(
-        "INSERT INTO revision (entity_id, seq, at) VALUES ('{note}', 1, '2026-03-01T09:00:00')"
+    w.refuses_with(
+        &format!(
+            "INSERT INTO revision (entity_id, seq, at, actor, shape)
+             VALUES ('{note}', 1, '2026-03-01T09:00:00', 'member', 1)"
+        ),
+        "strftime",
+    );
+    w.takes(&format!(
+        "INSERT INTO revision (entity_id, seq, at, actor, shape)
+         VALUES ('{note}', 1, '{AT}', 'member', 1)"
     ));
     let thread = w.entity(903, "thread", "t");
     w.takes(&format!("INSERT INTO thread (id) VALUES ('{thread}')"));

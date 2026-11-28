@@ -1,4 +1,5 @@
-Locker write-only secret editor validation
+Historical Locker write-only secret editor validation
+Exact source commit: not recorded for this intermediate local run.
 ==========================================
 
 Source coverage:
@@ -13,6 +14,6 @@ Checks (all run under `flock /tmp/centraid-cargo.lock`):
 - `cargo test -p centraid-screens --test room_locker_security`: passed, 1/1.
 - `cargo test -p centraid-screens --test room_blocks`: passed, 2/2.
 - `cargo test -p centraid-screens room::field::tests`: passed, 9/9.
-- The final full screens rerun passed 623 tests across 44 targets after this editor revision; see screens.txt.
+- An intermediate full Screens run passed 623 tests across 44 targets after this editor revision. It was superseded by the separately recorded 629-test/48-suite run in screens.txt; neither run verifies the 2026-11-28 changes.
 
 Durable full test output: screens.txt. Clippy receipt: locker-clippy.txt.

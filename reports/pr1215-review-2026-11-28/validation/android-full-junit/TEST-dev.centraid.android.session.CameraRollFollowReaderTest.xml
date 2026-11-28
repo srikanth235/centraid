@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.session.CameraRollFollowReaderTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:20:20.082Z" hostname="4418e1e57012" time="0.097">
+  <properties/>
+  <testcase name="byteBoundedPrefixResumesFromLastStagedAssetWithoutSkippingRemainder" classname="dev.centraid.android.session.CameraRollFollowReaderTest" time="0.023"/>
+  <testcase name="snapshotCarriesStageHashMediaStoreCursorAndStableAssetReference" classname="dev.centraid.android.session.CameraRollFollowReaderTest" time="0.017"/>
+  <testcase name="emptyMediaStoreTraversalIsCompleteAndThePassGrantCarriesLimitedAccess" classname="dev.centraid.android.session.CameraRollFollowReaderTest" time="0.015"/>
+  <testcase name="deferredCursorIsOpaqueBoundedAndRetriesOnlyLater" classname="dev.centraid.android.session.CameraRollFollowReaderTest" time="0.038"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

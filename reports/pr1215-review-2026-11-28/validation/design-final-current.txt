@@ -1,0 +1,4 @@
+design: 445 files from design/tokens.toml
+
+Command: cargo xtask design --check
+Result: PASS after registration of PhotosFilteredEmpty light/dark boards.

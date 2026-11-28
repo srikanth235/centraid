@@ -192,10 +192,9 @@ fn stage_fixture(
 }
 
 #[test]
+#[ignore = "writes review protobufs and screenshot fixtures under mobile/androidApp/build/review/rooms"]
 fn emit_review_room_artifacts_when_opted_in() {
-    if std::env::var("CENTRAID_REVIEW_CAPTURE").ok().as_deref() != Some("1") {
-        return;
-    }
+    assert!(std::env::var("CENTRAID_REVIEW_CAPTURE").is_ok_and(|value| value == "1"));
 
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../mobile/androidApp/build/review/rooms");
@@ -748,7 +747,7 @@ fn emit_review_room_artifacts_when_opted_in() {
             .lines()
             .filter(|line| line.trim_start().starts_with("row #row/"))
             .count()
-            >= 40,
+            == 40,
         "layout fixture has 40 transaction rows to extend behind the footer: {glass_text}"
     );
     std::fs::write(
@@ -790,4 +789,118 @@ fn emit_review_room_artifacts_when_opted_in() {
         serde_json::to_vec_pretty(&manifest).expect("manifest encodes"),
     )
     .expect("manifest is written");
+}
+
+fn fresh_locked_locker_room_bytes() -> Vec<u8> {
+    let locker_dir = tempfile::tempdir().expect("Locker fixture vault directory");
+    let locker = phone(locker_dir.path());
+    let locked_wall = open(&locker, "locker", "home", true);
+    let locked_room = locked_wall.room.expect("Locker room");
+    assert!(locked_room.secure, "fresh Core Locker root must be locked");
+    let rendered = snapshot::render(&locked_room);
+    assert!(
+        locked_room.secure && rendered.contains("wall \"Your passwords and secure notes\""),
+        "fixture must be the Core locked wall; rendered snapshot: {rendered}"
+    );
+    locked_room.encode_to_vec()
+}
+
+#[test]
+fn locker_wall_fixture_matches_the_real_core_runtime() {
+    let expected_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../mobile/androidApp/src/test/resources/locker_wall.pb");
+    let expected = std::fs::read(&expected_path).unwrap_or_else(|error| {
+        panic!("tracked real-Core Locker fixture is missing at {expected_path:?}: {error}")
+    });
+    assert_eq!(
+        fresh_locked_locker_room_bytes(),
+        expected,
+        "Core Locker wall fixture drifted"
+    );
+}
+
+/// Opt-in writer for the one small Room scene consumed by Android reading-order tests.
+#[test]
+#[ignore = "writes the locked Locker Room fixture under mobile/androidApp/build/review/rooms"]
+fn emit_locker_wall_fixture_when_opted_in() {
+    assert!(std::env::var("CENTRAID_REVIEW_CAPTURE").is_ok_and(|value| value == "1"));
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../mobile/androidApp/build/review/rooms");
+    std::fs::create_dir_all(&root).expect("Locker fixture artifact directory exists");
+    let bytes = fresh_locked_locker_room_bytes();
+    std::fs::write(root.join("locker_wall.pb"), &bytes).expect("locked wall protobuf is written");
+    std::fs::write(
+        root.join("locker_wall.json"),
+        serde_json::to_vec_pretty(&json!({
+            "file": "locker_wall.pb",
+            "screen_key": "locker",
+            "scenario": "fresh registered vault renders its actual locked Locker wall",
+            "source_test": "review_room_artifacts::emit_locker_wall_fixture_when_opted_in",
+            "origin": "real Core registered vault + Room runtime",
+            "owner_review_fixture": false,
+            "native_owner_or_save_effect_performed": false
+        }))
+        .expect("Locker fixture metadata encodes"),
+    )
+    .expect("Locker fixture metadata is written");
+}
+
+fn fresh_calendar_year_room_bytes() -> Vec<u8> {
+    let calendar_dir = tempfile::tempdir().expect("Calendar fixture vault directory");
+    let calendar = phone(calendar_dir.path());
+    let month = open(&calendar, "calendar", "calendar", true);
+    let year = tap(&calendar, &month, "view/year");
+    let room = year.room.expect("Calendar Year Room");
+    assert_eq!(room.key, "calendar");
+    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
+        panic!("real Core Calendar Year is ready")
+    };
+    let grid = ready
+        .blocks
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::CalendarGrid(grid)) => Some(grid),
+            _ => None,
+        })
+        .expect("Calendar Year has a real Core calendar grid");
+    assert_eq!(grid.days.len(), 365);
+    let november_second = grid
+        .days
+        .iter()
+        .find(|day| day.day == "2026-11-02")
+        .expect("real November date");
+    assert_eq!(november_second.label, "Mon 2 Nov");
+    let november_first = grid
+        .days
+        .iter()
+        .find(|day| day.day == "2026-11-01")
+        .expect("first date of November");
+    assert_eq!(november_first.month_label, "November 2026");
+    room.encode_to_vec()
+}
+
+/// Opt-in Core-derived scene for a Calendar Year layout review; never a committed full-room golden.
+#[test]
+#[ignore = "writes a real Core Calendar Year protobuf under mobile/androidApp/build/review/rooms"]
+fn emit_calendar_year_fixture_when_opted_in() {
+    assert_eq!(std::env::var("CENTRAID_REVIEW_CAPTURE").as_deref(), Ok("1"));
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../mobile/androidApp/build/review/rooms");
+    std::fs::create_dir_all(&root).expect("Calendar fixture artifact directory exists");
+    let bytes = fresh_calendar_year_room_bytes();
+    std::fs::write(root.join("calendar_year.pb"), &bytes).expect("Calendar fixture is written");
+    std::fs::write(
+        root.join("calendar_year.json"),
+        serde_json::to_vec_pretty(&json!({
+            "file": "calendar_year.pb",
+            "screen_key": "calendar",
+            "scenario": "real Core Calendar Year opened through the actual view filter",
+            "source_test": "review_room_artifacts::emit_calendar_year_fixture_when_opted_in",
+            "origin": "real Core registered vault + Calendar room runtime",
+            "full_room_png_is_artifact_only": true,
+            "native_owner_or_save_effect_performed": false
+        }))
+        .expect("Calendar fixture metadata encodes"),
+    )
+    .expect("Calendar fixture metadata is written");
 }

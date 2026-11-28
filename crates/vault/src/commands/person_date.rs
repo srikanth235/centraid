@@ -26,6 +26,9 @@ use crate::error::Result;
 #[must_use]
 pub fn normalize(raw: &str) -> Option<String> {
     let raw = raw.trim();
+    if !raw.is_ascii() {
+        return None;
+    }
     let real = |year: Option<&str>, month: &str, day: &str| -> Option<String> {
         let tail = format!("{month}-{day}");
         let check = format!("{}-{tail}", year.unwrap_or("2000"));
@@ -186,8 +189,8 @@ fn kind_refusal(connection: &Connection, kind: &str) -> Result<Option<String>> {
     Ok((!known).then(|| format!("“{kind}” is not a kind of date")))
 }
 
-/// The kind a date of this person is when the member names none: the kind that is not `single`
-/// and sorts first (the lookup says which are single; no name is read here).
+/// The kind a date of this person is when the member names none: the greatest-code non-`single`
+/// kind (the lookup says which are single; no name is read here).
 fn plain_kind(connection: &Connection) -> Result<String> {
     Ok(connection.query_row(
         "SELECT code FROM person_date_kind WHERE single = 0 ORDER BY code DESC LIMIT 1",
@@ -416,10 +419,12 @@ type Said = (String, Option<String>);
 /// with no label, its day, so two plain dates of a kind stay two. A `single` kind has one date,
 /// whatever its day: the label is empty and the day is not in its key (see [`keyed`]).
 fn key_of(kind: &str, label: Option<&str>, date: &str, plain: bool) -> String {
+    if !plain {
+        return kind.to_owned();
+    }
     match label.filter(|label| !label.trim().is_empty()) {
         Some(label) => format!("{kind}:{}", crate::model::fold_label(label)),
-        None if plain => format!("{kind}:{date}"),
-        None => kind.to_owned(),
+        None => format!("{kind}:{date}"),
     }
 }
 

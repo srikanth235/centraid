@@ -16,20 +16,14 @@ path = "src/lib.rs"
 centraid-domain = { path = "../domain" }
 centraid-api-proto = { path = "../api-proto" }
 centraid-core = { path = "../core" }
-# Quick add reads a typed date with the app's own `nl_date` parser (#1173).
-# The folder walk: a document's path, a folder page's crumbs and a Move sheet's labels are
-# the docs crate's one `folder_path` (#1135).
-# The chat's scopes are the assistant's apps (`App::ALL`) and a scope's name is the app's own.
-centraid-assist = { path = "../assist" }
 centraid-search = { path = "../search" }
 prost.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 base64.workspace = true
 # THE ONE PARTY HUE WHEEL: a project and a calendar are drawn in the hue their id lands on.
 centraid-design = { path = "../design" }
-# Locker's one-time-code seed rule is the app crate's (`totp::seed_of`): the
-# editor says why a seed is refused with the core's own sentence, not a copy.
-# The generator draws from the operating system's CSPRNG.
+# OS CSPRNG for generated ids and secrets.
 rand.workspace = true
 zeroize = "1"
 # The keyed test driver derives the vault seed from the recovery words.

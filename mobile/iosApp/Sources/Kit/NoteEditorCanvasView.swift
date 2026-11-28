@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct NoteEditorSync: Equatable, Sendable {
     private(set) var lastSentSeq: UInt64 = 0
@@ -75,35 +76,157 @@ enum NoteMarkdownFormat {
         var id: String { rawValue }
     }
 
+    struct Edit: Equatable {
+        let text: String
+        let selection: NSRange
+    }
+
     static func apply(_ action: Action, to body: String) -> String {
+        apply(action, to: body, selection: NSRange(location: (body as NSString).length, length: 0)).text
+    }
+
+    static func apply(_ action: Action, to body: String, selection: NSRange) -> Edit {
+        let source = body as NSString
+        let location = min(max(selection.location, 0), source.length)
+        let length = min(max(selection.length, 0), source.length - location)
+        let selectedRange = NSRange(location: location, length: length)
         switch action {
-        case .heading:
-            return appendLinePrefix("# ", to: body)
-        case .checklist:
-            return appendLinePrefix("- [ ] ", to: body)
-        case .bullet:
-            return appendLinePrefix("- ", to: body)
-        case .bold:
-            return body + "**text**"
-        case .italic:
-            return body + "*text*"
-        case .code:
-            return body + "`code`"
-        case .wikilink:
-            return body + "[["
+        case .heading: return prefixLines("# ", in: body, selection: selectedRange)
+        case .checklist: return prefixLines("- [ ] ", in: body, selection: selectedRange)
+        case .bullet: return prefixLines("- ", in: body, selection: selectedRange)
+        case .bold: return wrap("**", around: source, selection: selectedRange, placeholder: "text")
+        case .italic: return wrap("*", around: source, selection: selectedRange, placeholder: "text")
+        case .code: return wrap("`", around: source, selection: selectedRange, placeholder: "code")
+        case .wikilink: return wrap("[[", around: source, selection: selectedRange, placeholder: "link", suffix: "]]" )
         case .mention:
-            if let last = body.last, !last.isWhitespace {
-                return body + " @"
-            }
-            return body + "@"
+            let before = source.substring(to: location).last
+            let insertion = before.map { $0.isWhitespace ? "@" : " @" } ?? "@"
+            let next = source.replacingCharacters(in: NSRange(location: location, length: 0), with: insertion)
+            let insertedLength = (insertion as NSString).length
+            return Edit(text: next, selection: NSRange(location: location + insertedLength, length: 0))
         }
     }
 
-    private static func appendLinePrefix(_ prefix: String, to body: String) -> String {
-        if body.isEmpty || body.hasSuffix("\n") {
-            return body + prefix
+    private static func wrap(
+        _ marker: String,
+        around source: NSString,
+        selection: NSRange,
+        placeholder: String,
+        suffix: String? = nil
+    ) -> Edit {
+        let close = suffix ?? marker
+        let selected = selection.length > 0 ? source.substring(with: selection) : placeholder
+        let needsTrailingSpace = selection.length == 0
+            && selection.location < source.length
+            && source.substring(from: selection.location).first.map { !$0.isWhitespace } == true
+        let replacement = marker + selected + close + (needsTrailingSpace ? " " : "")
+        let text = source.replacingCharacters(in: selection, with: replacement)
+        let innerStart = selection.location + (marker as NSString).length
+        let innerLength = (selected as NSString).length
+        return Edit(text: text, selection: NSRange(location: innerStart, length: innerLength))
+    }
+
+    private static func prefixLines(_ prefix: String, in body: String, selection: NSRange) -> Edit {
+        let source = body as NSString
+        var starts: [Int] = []
+        let selectedEnd = selection.location + selection.length
+        var cursor = selection.location
+        while true {
+            let line = source.lineRange(for: NSRange(location: cursor, length: 0))
+            if starts.last != line.location { starts.append(line.location) }
+            if line.location + line.length >= selectedEnd || line.length == 0 { break }
+            cursor = line.location + line.length
         }
-        return body + "\n" + prefix
+        var result = body
+        var insertedStarts: [Int] = []
+        for start in starts.reversed() {
+            let current = result as NSString
+            let prefixLength = (prefix as NSString).length
+            if current.length - start >= prefixLength,
+               current.substring(with: NSRange(location: start, length: prefixLength)) == prefix { continue }
+            result = current.replacingCharacters(in: NSRange(location: start, length: 0), with: prefix)
+            insertedStarts.append(start)
+        }
+        let insertedBefore = insertedStarts.filter { $0 <= selection.location }.count * (prefix as NSString).length
+        let insertedInSelection = insertedStarts.filter { $0 > selection.location && $0 < selectedEnd }.count * (prefix as NSString).length
+        return Edit(
+            text: result,
+            selection: NSRange(
+                location: selection.location + insertedBefore,
+                length: selection.length + insertedInSelection
+            )
+        )
+    }
+}
+
+@MainActor
+struct NoteBodyTextEditor: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var selection: NSRange
+    @Binding var isFocused: Bool
+    let accessibilityID: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.delegate = context.coordinator
+        view.backgroundColor = .clear
+        view.isScrollEnabled = false
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.adjustsFontForContentSizeCategory = true
+        view.accessibilityIdentifier = accessibilityID
+        applyStyle(to: view)
+        view.text = text
+        view.selectedRange = selection
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.parent = self
+        applyStyle(to: view)
+        if view.text != text { view.text = text }
+        let length = (text as NSString).length
+        let safeSelection = NSRange(
+            location: min(selection.location, length),
+            length: min(selection.length, max(length - min(selection.location, length), 0))
+        )
+        if view.selectedRange != safeSelection { view.selectedRange = safeSelection }
+        if isFocused && !view.isFirstResponder { view.becomeFirstResponder() }
+        if !isFocused && view.isFirstResponder { view.resignFirstResponder() }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 300
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: max(220, size.height))
+    }
+
+    private func applyStyle(to view: UITextView) {
+        let face = centraidTypeFaces["sans"]?[400] ?? "InstrumentSans-Book"
+        let base = UIFont(name: face, size: CentraidScale.rowSize) ?? UIFont.preferredFont(forTextStyle: .body)
+        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
+        view.textColor = UIColor(named: "CentraidTextInk") ?? .label
+        view.accessibilityIdentifier = accessibilityID
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: NoteBodyTextEditor
+
+        init(_ parent: NoteBodyTextEditor) { self.parent = parent }
+
+        func textViewDidChange(_ textView: UITextView) {
+            parent.text = textView.text ?? ""
+            parent.selection = textView.selectedRange
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            parent.selection = textView.selectedRange
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) { parent.isFocused = true }
+        func textViewDidEndEditing(_ textView: UITextView) { parent.isFocused = false }
     }
 }
 
@@ -119,6 +242,7 @@ struct NoteEditorCanvasView: View {
 
     @State private var localTitle: String
     @State private var localBody: String
+    @State private var bodySelection = NSRange(location: 0, length: 0)
     @State private var lastEmittedTitle: String
     @State private var lastEmittedBody: String
     @State private var sync = NoteEditorSync()
@@ -233,14 +357,17 @@ struct NoteEditorCanvasView: View {
 
             KitHairline()
 
-            TextField("", text: $localBody, axis: .vertical)
-                .focused($focusedField, equals: .body)
-                .kitType(.row)
-                .foregroundStyle(Surface.ink)
-                .lineLimit(8...)
+            NoteBodyTextEditor(
+                text: $localBody,
+                selection: $bodySelection,
+                isFocused: Binding(
+                    get: { focusedField == .body },
+                    set: { focusedField = $0 ? .body : nil }
+                ),
+                accessibilityID: "\(editor.selectorID)-body"
+            )
                 .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                 .accessibilityLabel(KitWords.NOTE_EDITOR_BODY)
-                .accessibilityIdentifier("\(editor.selectorID)-body")
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
     }
@@ -308,14 +435,14 @@ struct NoteEditorCanvasView: View {
     private var formattingBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                formatButton(action: .heading, iconKey: "Hash", label: "Heading")
-                formatButton(action: .checklist, iconKey: "ListChecks", label: "Checklist")
-                formatButton(action: .bullet, iconKey: "List", label: "List")
-                formatTextButton(action: .bold, symbol: "B", label: "Bold", bold: true)
-                formatTextButton(action: .italic, symbol: "I", label: "Italic", italic: true)
-                formatButton(action: .code, iconKey: "Code", label: "Code")
-                formatButton(action: .wikilink, iconKey: "Link", label: "Link")
-                formatButton(action: .mention, iconKey: "User", label: "Mention")
+                formatButton(action: .heading, iconKey: "Hash", label: KitWords.NOTE_FORMAT_HEADING)
+                formatButton(action: .checklist, iconKey: "ListChecks", label: KitWords.NOTE_FORMAT_CHECKLIST)
+                formatButton(action: .bullet, iconKey: "List", label: KitWords.NOTE_FORMAT_BULLET_LIST)
+                formatTextButton(action: .bold, symbol: "B", label: KitWords.NOTE_FORMAT_BOLD, bold: true)
+                formatTextButton(action: .italic, symbol: "I", label: KitWords.NOTE_FORMAT_ITALIC, italic: true)
+                formatButton(action: .code, iconKey: "Code", label: KitWords.NOTE_FORMAT_CODE)
+                formatButton(action: .wikilink, iconKey: "Link", label: KitWords.NOTE_FORMAT_LINK)
+                formatButton(action: .mention, iconKey: "User", label: KitWords.NOTE_FORMAT_MENTION)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
@@ -362,7 +489,9 @@ struct NoteEditorCanvasView: View {
 
     private func applyFormat(_ action: NoteMarkdownFormat.Action) {
         guard !editor.readOnly else { return }
-        localBody = NoteMarkdownFormat.apply(action, to: localBody)
+        let edit = NoteMarkdownFormat.apply(action, to: localBody, selection: bodySelection)
+        localBody = edit.text
+        bodySelection = edit.selection
         focusedField = .body
     }
 

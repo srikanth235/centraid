@@ -15,7 +15,12 @@ fn world(seed: &str) -> World {
 }
 
 fn bytes(w: &World, seed: &str) -> String {
-    let hash = centraid_vault::blob::content_digest(seed.as_bytes());
+    let hash = w
+        .vault()
+        .blobs()
+        .expect("a content store")
+        .put(seed.as_bytes())
+        .expect("stored bytes");
     w.ok("blob.stage", json!({ "hash": hash, "size": seed.len() }));
     hash
 }

@@ -466,6 +466,10 @@ mod tests {
     struct TestDoor;
 
     impl super::super::door::Door for TestDoor {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
         fn act(&self, _: &Act) -> Result<Done, Refused> {
             Err(Refused("not used".to_owned()))
         }

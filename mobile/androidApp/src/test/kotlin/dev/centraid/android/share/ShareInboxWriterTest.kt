@@ -1,6 +1,7 @@
 package dev.centraid.android.share
 
 import android.content.Intent
+import android.net.Uri
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -16,6 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -134,6 +136,28 @@ class ShareInboxWriterTest {
     }
 
     @Test
+    fun fileCopyStopsAtConfiguredByteLimitAndRemovesPartialItem() {
+        val inbox = tempInbox()
+        try {
+            val id = ShareInboxWriter.newUuidV7(1_732_680_007_000L)
+            val failure = org.junit.Assert.assertThrows(IOException::class.java) {
+                ShareInboxWriter.writeFile(
+                    inboxDir = inbox,
+                    source = ByteArrayInputStream(byteArrayOf(1, 2, 3, 4, 5, 6)),
+                    mime = "application/octet-stream",
+                    name = "large.bin",
+                    uuid = id,
+                    maxBytes = 4,
+                )
+            }
+            assertEquals("shared file exceeds the size limit", failure.message)
+            assertFalse(File(inbox, id).exists())
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
     fun idempotentDirectoryLayoutByUuidAndFailedWriteCleanup() {
         val inbox = tempInbox()
         try {
@@ -185,6 +209,59 @@ class ShareInboxWriterTest {
             assertEquals(3, items.size)
             val types = items.map { JSONObject(File(it, ShareInboxWriter.MANIFEST_FILE).readText()).getString("type") }.sorted()
             assertEquals(listOf("text", "text", "url"), types)
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun multipleShareKeepsGrantedContentAndRejectsPrivateFileUri() {
+        val app = RuntimeEnvironment.getApplication()
+        val inbox = tempInbox()
+        val file = File(app.filesDir, "must-not-import.txt").apply { writeText("private") }
+        val granted = Uri.parse("content://sender/shared/1")
+        shadowOf(app.contentResolver).registerInputStream(granted, ByteArrayInputStream("shared".toByteArray()))
+        try {
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "text/plain"
+                putParcelableArrayListExtra(
+                    Intent.EXTRA_STREAM,
+                    arrayListOf(Uri.fromFile(file), granted),
+                )
+            }
+
+            val result = ShareInReceiverActivity.ingestResult(app, intent, inboxDir = inbox)
+            assertEquals(1, result.written)
+            assertEquals(1, result.failed)
+            val items = inbox.listFiles()?.filter { it.isDirectory }.orEmpty()
+            assertEquals(1, items.size)
+            assertEquals("shared", File(items.single(), ShareInboxWriter.PAYLOAD_FILE).readText())
+        } finally {
+            inbox.deleteRecursively()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun oversizedTextItemIsReportedWithoutDroppingOtherItems() {
+        val app = RuntimeEnvironment.getApplication()
+        val inbox = tempInbox()
+        try {
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "text/plain"
+                putStringArrayListExtra(
+                    Intent.EXTRA_TEXT,
+                    arrayListOf("kept note", "x".repeat(ShareInboxWriter.MAX_TEXT_BYTES + 1)),
+                )
+            }
+
+            val result = ShareInReceiverActivity.ingestResult(app, intent, inboxDir = inbox)
+
+            assertEquals(1, result.written)
+            assertEquals(1, result.failed)
+            val items = inbox.listFiles()?.filter { it.isDirectory }.orEmpty()
+            assertEquals(1, items.size)
+            assertEquals("kept note", File(items.single(), ShareInboxWriter.PAYLOAD_FILE).readText())
         } finally {
             inbox.deleteRecursively()
         }

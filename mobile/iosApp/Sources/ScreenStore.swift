@@ -68,6 +68,8 @@ final class ScreenStore: ObservableObject {
     var onHomeAppeared: (() -> Void)?
     /// Called when the core closes screen instances.
     var onClosed: (([UInt64]) -> Void)?
+    /// Called after Core refreshes the current notification/widget snapshot.
+    var onNotificationsChanged: (() -> Void)?
     private var homeTold: UInt64?
 
     /// Background windows awaiting their matching `PassWindowDone` event.
@@ -110,6 +112,7 @@ final class ScreenStore: ObservableObject {
                 for await schedule in core.notifyUpdates {
                     if Task.isCancelled { break }
                     await Notifications.applyScheduleAndReport(schedule, core: core)
+                    self.onNotificationsChanged?()
                 }
             }
             #endif
@@ -168,11 +171,17 @@ final class ScreenStore: ObservableObject {
     /// Waits for the schedule caused by this exact notification answer. `true`
     /// means scheduling completed; it does not claim the underlying write committed.
     @discardableResult
-    func answerNotification(id: String, verb: Centraid_Core_V1_NotificationVerb, pressID: String = "") async -> Bool {
+    func answerNotification(
+        id: String,
+        verb: Centraid_Core_V1_NotificationVerb,
+        pressID: String = "",
+        ownerVaultID: String = ""
+    ) async -> Bool {
         var answered = Centraid_Core_V1_NotificationAnswered()
         answered.notificationID = id
         answered.verb = verb
         answered.pressID = pressID
+        answered.ownerVaultID = ownerVaultID
         var shell = Centraid_Core_V1_ShellFact()
         shell.fact = .notificationAnswered(answered)
         let key = NotificationAnswerKey(id: id, verb: verb, pressID: pressID)
@@ -514,14 +523,6 @@ final class ScreenStore: ObservableObject {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
             }
             #endif
-            answer(request, done)
-        case .rollPage(let page)?:
-            _ = await Task.detached(priority: .utility) {
-                await PhoneLibrary.page(cursor: page.cursor, limit: Int(page.limit))
-            }.value
-            answer(request, done)
-        case .libraryStage(let stage)?:
-            _ = await PhoneLibrary.stage(stage, core: core)
             answer(request, done)
         case .libraryDerivatives(let derivatives)?:
             await PhoneLibrary.derivatives(derivatives, core: core)

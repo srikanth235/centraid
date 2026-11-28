@@ -83,6 +83,7 @@ pub mod task_portable;
 pub mod thread;
 pub mod touch;
 pub mod txn;
+pub mod txn_import;
 pub mod txn_portable;
 pub mod vault;
 pub mod vault_export;
@@ -485,6 +486,7 @@ impl Registry {
             touch::definitions,
             txn::definitions,
             txn_portable::definitions,
+            txn_import::definitions,
             vault::definitions,
             vault_export::definitions,
             workout::definitions,
@@ -629,6 +631,10 @@ pub struct CommandOutcome {
     /// `update_hook`. What a change event is made of (#1029 §1).
     pub tables: Vec<String>,
     pub output: serde_json::Value,
+    /// Entity states this command actually changed, with revision heads settled before its
+    /// transaction committed. Internal callers use this for race-safe inverse construction;
+    /// it contains no row images or secret field values.
+    pub settled_entities: Vec<crate::SettledEntity>,
     /// The owner-facing sentence, on a refusal.
     pub reason: Option<String>,
     /// The raw predicate that refused.
@@ -719,7 +725,9 @@ impl Vault {
                     replayed: true,
                 });
             }
-            let at = self.clock().now_text();
+            // Every handler nested in one outer commit receives the same instant. Ordinary
+            // one-command commits pin their instant here as well.
+            let at = tx.instant(|| self.clock().now_text());
             let refused = |sentence: String, predicate: &str| -> Result<Ran> {
                 Ok(Ran {
                     refusal: Some((sentence, predicate.to_owned())),
@@ -755,6 +763,15 @@ impl Vault {
 
             // Gate 5. Inside the guard, so the writes are one commit.
             let output = (definition.handler)(&ctx)?;
+
+            // Binary files live outside SQLite. Defer unlinking to the outermost successful
+            // commit so a later command refusal can roll back rows without losing bytes, and
+            // the commit guard can recheck that no later command claimed the same hash.
+            if let Some(released) = output.get("released").and_then(serde_json::Value::as_array) {
+                for hash in released.iter().filter_map(serde_json::Value::as_str) {
+                    tx.defer_blob_release(hash);
+                }
+            }
 
             // Gate 6. A FAILED POSTCONDITION ROLLS THE WHOLE COMMIT BACK. The
             // handler's writes are not "mostly right"; either the command's own
@@ -792,27 +809,15 @@ impl Vault {
             Some((sentence, predicate)) => (CommandStatus::Failed, Some(sentence), Some(predicate)),
             None => (CommandStatus::Executed, None, None),
         };
-        // A purge collected the blobs nothing names any more, inside its own
-        // commit; with the commit made, their files go from this device's store.
-        // A file that will not delete is left for a later sweep: the rows are
-        // already gone, so nothing refers to it.
-        // A replayed run is answered from the key and ran nothing now: the hashes
-        // it names may have been claimed again since, so none of them is touched.
-        if status == CommandStatus::Executed
-            && !replayed
-            && let (Some(store), Some(released)) = (
-                self.blobs(),
-                output.get("released").and_then(serde_json::Value::as_array),
-            )
-        {
-            for hash in released.iter().filter_map(serde_json::Value::as_str) {
-                let _ = store.remove(hash);
-            }
-        }
         Ok(CommandOutcome {
             status,
             tables: result.tables,
             output,
+            settled_entities: if status == CommandStatus::Executed && !replayed {
+                result.settled_entities
+            } else {
+                Vec::new()
+            },
             reason,
             predicate,
             replayed,

@@ -247,7 +247,7 @@ impl Home {
             home_words::tile_empty_people(EN)
         };
         let money_line = if has_money {
-            money::month_spend(b, b.door.now_ms())
+            money::month_spend(b, b.door.now_ms()).unwrap_or_else(|_| shared::read_failed(EN))
         } else {
             home_words::tile_empty_money(EN)
         };
@@ -438,7 +438,11 @@ impl RoomScreen for Home {
         let mut search_slot = wire::RoomSearch {
             open: b.ui.search_open(),
             selector_id: b.sel.on(
-                "search",
+                if b.ui.search_open() {
+                    b.ui.search_selector_id()
+                } else {
+                    "search".to_owned()
+                },
                 if b.ui.search_open() {
                     Handler::SearchTerm
                 } else {
@@ -446,6 +450,7 @@ impl RoomScreen for Home {
                 },
             ),
             term: b.ui.search_term().to_owned(),
+            accepted_seq: b.ui.fields.get("search").map_or(0, |field| field.seq()),
             placeholder: home_words::home_search_placeholder(EN),
             corrected: String::new(),
             close_selector_id: if b.ui.search_open() {
@@ -671,10 +676,6 @@ impl RoomScreen for Home {
             first::START => {
                 first::mark_welcomed(e.door);
                 Outcome::replace(HOME)
-            }
-            tag if tag.starts_with("next:search/section/") => {
-                e.ui.advance_search_page();
-                Outcome::default()
             }
             tag if tag.starts_with("go:") => Outcome::push(&tag["go:".len()..]),
             _ => Outcome::default(),

@@ -19,3 +19,4 @@ The gate's `sites` step runs `bun install --frozen-lockfile && bun run docs:buil
 - **Themes are `light` and `dark`.** The sites key on `[data-theme='dark']` (no attribute follows the system). Write an inline theme override only when the member chose one and remove it otherwise.
 - **One page and one face.** The sites and the shells share `--bg` / `colors.bg`. Every role is Instrument Sans; `--t-mono` is tabular figures, not monospace; `--font-code` is only for code, an inline literal, or a path.
 - **No tooling packages.** `package.json` holds only `astro`, `jsdom`, and `pagefind` for the sites. Do not add `oxfmt`, `oxlint`, `vitest`, or `typescript`.
+- **Sub-4px spacing uses only the named roles.** Use `--sp-hair`, `--sp-gutter`, or `--sp-chip` from the generated token sheet; do not add one-off tiny spacing literals. The site linter does not validate spacing or radii, so review those values against `design/tokens.toml`.

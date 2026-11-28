@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="AbiRoundTripSpec[jvm]" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-28T16:01:28.219Z" hostname="4418e1e57012" time="0.709">
+  <properties/>
+  <testcase name="open, call, next_event, free and close, against the real library[jvm]" classname="dev.centraid.core.AbiRoundTripSpec" time="0.485"/>
+  <testcase name="the five calls' latencies, reported for the two screens' reads[jvm]" classname="dev.centraid.core.AbiRoundTripSpec" time="0.164"/>
+  <testcase name="the other four symbols, timed[jvm]" classname="dev.centraid.core.AbiRoundTripSpec" time="0.055"/>
+  <system-out><![CDATA[{"marker":"abi-command","status":"ACT_STATUS_EXECUTED"}
+{"marker":"mobile-jvm-abi","reads":{"photos.grid":{"p50Us":423,"p95Us":692}},"samplesPerRead":200}
+{"marker":"mobile-jvm-symbols","openUs":34782,"nextEventTimeoutUs":122,"closeUs":3437,"freeUs":"inside call, by contract"}
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

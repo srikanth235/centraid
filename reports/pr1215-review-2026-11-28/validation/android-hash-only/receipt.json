@@ -1,0 +1,27 @@
+{
+  "note": "Focused Robolectric/JVM test XML; no phone/GPU/OS confirmation proof. Source remains mutable, final gate still required.",
+  "suites": [
+    {
+      "suite": "dev.centraid.android.session.StageReadTest",
+      "stats": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "13d86b4fcb68c95d9224cafd657a47191dcde58283c0815673366833b405fae0",
+      "readable_xml_sha256": "13d86b4fcb68c95d9224cafd657a47191dcde58283c0815673366833b405fae0"
+    },
+    {
+      "suite": "dev.centraid.android.session.LibraryRollTest",
+      "stats": {
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "source_xml_sha256": "9f10eefd44e475421268c8d1b34312a7ce99a1f17044db67d8454d0299ca72f9",
+      "readable_xml_sha256": "9f10eefd44e475421268c8d1b34312a7ce99a1f17044db67d8454d0299ca72f9"
+    }
+  ]
+}

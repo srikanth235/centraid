@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.health.HealthConnectRationaleManifestTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:45:41.682Z" hostname="4418e1e57012" time="0.029">
+  <properties/>
+  <testcase name="declaredHealthReadsHaveBothRequiredRationaleEntrypoints" classname="dev.centraid.android.health.HealthConnectRationaleManifestTest" time="0.028"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

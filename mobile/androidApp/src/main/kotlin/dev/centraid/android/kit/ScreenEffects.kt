@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
+import android.view.Window
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -35,8 +36,11 @@ import centraid.core.v1.ShellDone
 import centraid.core.v1.ShellPicked
 import centraid.core.v1.ShellPickedItem
 import centraid.core.v1.ShellPhotoDelete
+import centraid.core.v1.ShellPhotoDeleted
+import centraid.core.v1.ShellOpenScreen
 import android.provider.MediaStore
 import dev.centraid.android.backup.LibraryRefs
+import dev.centraid.android.backup.LibraryDeletion
 import centraid.core.v1.OwnerCheck
 import centraid.core.v1.OwnerChecked
 import dev.centraid.android.screens.mediaPermissions
@@ -44,15 +48,27 @@ import dev.centraid.android.screens.performExportOriginals
 import dev.centraid.android.screens.words.CodeScanDoor
 import dev.centraid.android.session.AppSession
 import dev.centraid.android.session.Stage
+import dev.centraid.android.session.LibraryRoll
+import dev.centraid.core.CentraidCore
+import dev.centraid.android.session.PendingUiAsk
 import dev.centraid.android.session.UiHost
 import java.io.File
 import android.util.Log
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.toByteString
+
+internal fun performOpenScreenEffect(
+    requested: ShellOpenScreen,
+    openRoute: (Route) -> Unit,
+): EffectResult {
+    val route = requested.route
+        ?: return EffectResult(failed = EffectFailed(reason = EffectReason.UNAVAILABLE))
+    openRoute(route)
+    return EffectResult(done = EffectDone())
+}
 
 /**
  * THE ACTIVITY'S HALF OF THE PLATFORM WORK (#1135). The session performs every effect that needs
@@ -60,9 +76,8 @@ import okio.ByteString.Companion.toByteString
  * activity — a haptic, a system prompt, a picker, the owner's check, a scan, a sheet, a page pushed —
  * for as long as it is composed, and nothing else. Nothing here names a screen or decides anything.
  *
- * [docs] performs Docs' `PickFile`, `FollowFolder` and `StopFollowing`; [health] answers `HealthRead`
- * with Health Connect's own permission sheet; [openRoute] is `OpenRoute`; [deleter] performs Free up
- * space's `LibraryDelete` behind the system's confirmation.
+ * The active room supplies the effect selectors and payloads. This layer only runs Android-owned
+ * prompts, pickers, scans, owner checks, and system confirmations, then returns their typed result.
  */
 @Composable
 internal fun HostScreenEffects(
@@ -71,25 +86,25 @@ internal fun HostScreenEffects(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val asking = remember { Ask<Boolean>() }
+    val asking = session.uiAsks.permission
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { asking.answer(it) }
-    val mediaAsk = remember { Ask<Unit>() }
+    val mediaAsk = session.uiAsks.media
     val mediaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { mediaAsk.answer(Unit) }
-    val picking = remember { Ask<android.net.Uri?>() }
+    val picking = session.uiAsks.file
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picking.answer(it) }
-    val pickingMany = remember { Ask<List<android.net.Uri>>() }
+    val pickingMany = session.uiAsks.files
     val manyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { pickingMany.answer(it) }
-    val photoPicking = remember { Ask<List<android.net.Uri>>() }
+    val photoPicking = session.uiAsks.photos
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { photoPicking.answer(it) }
-    val photoPickingSingle = remember { Ask<android.net.Uri?>() }
+    val photoPickingSingle = session.uiAsks.photo
     val photoPickerSingle = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { photoPickingSingle.answer(it) }
-    val deleting = remember { Ask<Int>() }
+    val deleting = session.uiAsks.delete
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { deleting.answer(it.resultCode) }
-    val pickingFolder = remember { Ask<android.net.Uri?>() }
+    val pickingFolder = session.uiAsks.folder
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { pickingFolder.answer(it) }
-    val takingScan = remember { Ask<Boolean>() }
+    val takingScan = session.uiAsks.scan
     val scanCamera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { takingScan.answer(it) }
-    val askingHealth = remember { Ask<Set<String>>() }
+    val askingHealth = session.uiAsks.health
     val healthPermissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         askingHealth.answer(it)
     }
@@ -100,7 +115,7 @@ internal fun HostScreenEffects(
 
     val host = remember(session) {
         object : UiHost {
-            private var shielded = false
+            val screenshotShield = ScreenshotShieldLease()
 
         override suspend fun askMedia() {
             withContext(Dispatchers.Main) { mediaAsk.ask { mediaLauncher.launch(mediaPermissions()) } }
@@ -185,9 +200,17 @@ internal fun HostScreenEffects(
                     scanCamera::launch,
                 )
                 effect.photo_delete != null -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    deletePhotos(context, effect.photo_delete!!, deleting, deleteLauncher::launch)
+                    deletePhotos(context, session.core, effect.photo_delete!!, deleting, deleteLauncher::launch)
                 } else {
                     ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+                }
+                effect.open_screen != null -> {
+                    val opened = performOpenScreenEffect(effect.open_screen!!, openRoute)
+                    if (opened.done != null) {
+                        ShellEffectResult(done = ShellDone())
+                    } else {
+                        ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+                    }
                 }
                 else -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
             }
@@ -203,11 +226,7 @@ internal fun HostScreenEffects(
                     }
                     effect.screenshot_shield != null -> {
                         // COUNTED with the secure views' holds (`SecureHolds`): one shield is one hold.
-                        context.activity()?.window?.let { window ->
-                            val on = effect.screenshot_shield!!.on
-                            if (on && !shielded) SecureHolds.take(window) else if (!on && shielded) SecureHolds.release(window)
-                            shielded = on
-                        }
+                        screenshotShield.set(effect.screenshot_shield!!.on, context.activity()?.window)
                         EffectResult(done = EffectDone())
                     }
                     effect.owner_check != null -> OwnerPrompt.check(context, effect.owner_check!!)
@@ -253,7 +272,31 @@ internal fun HostScreenEffects(
     }
     DisposableEffect(session, host) {
         session.effects.ui = host
-        onDispose { if (session.effects.ui === host) session.effects.ui = null }
+        onDispose {
+            host.screenshotShield.release()
+            if (session.effects.ui === host) session.effects.ui = null
+        }
+    }
+}
+
+/** One UI host's counted FLAG_SECURE lease; survives Activity disposal only until that host leaves. */
+internal class ScreenshotShieldLease {
+    private var heldWindow: Window? = null
+
+    fun set(on: Boolean, window: Window?) {
+        if (on) {
+            if (heldWindow == null && window != null) {
+                SecureHolds.take(window)
+                heldWindow = window
+            }
+        } else {
+            release()
+        }
+    }
+
+    fun release() {
+        heldWindow?.let(SecureHolds::release)
+        heldWindow = null
     }
 }
 
@@ -283,26 +326,9 @@ internal fun shellOwnerAnswer(cancelRequested: Boolean, checked: EffectResult): 
 
 /** The save sheet's answer, held for the life of the process (see [HostScreenEffects]). */
 private object SaveSheet {
-    val ask = Ask<android.net.Uri?>()
+    val ask = PendingUiAsk<android.net.Uri?>()
 }
 
-/** One system prompt or sheet out at a time, and its answer. */
-private class Ask<T> {
-    private var waiting: CompletableDeferred<T>? = null
-
-    suspend fun ask(launch: () -> Unit): T {
-        val answer = CompletableDeferred<T>()
-        waiting?.cancel()
-        waiting = answer
-        launch()
-        return answer.await()
-    }
-
-    fun answer(value: T) {
-        waiting?.complete(value)
-        waiting = null
-    }
-}
 
 private fun limitsOf(pick: centraid.core.v1.PickBytes) = PickLimits(perFile = pick.max_bytes, total = pick.max_total_bytes)
 
@@ -330,7 +356,7 @@ private suspend fun pickedItems(context: Context, core: dev.centraid.core.Centra
                 val resolver = context.contentResolver
                 val displayName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(0) else null
-                } ?: "Picked file"
+                }.orEmpty()
                 val mediaType = resolver.getType(uri).orEmpty().ifBlank { "application/octet-stream" }
                 val handle = resolver.openInputStream(uri)?.use { input ->
                     when (val result = Stage.stage(core, mediaType, 0L, read = Stage.slices(input))) {
@@ -357,16 +383,79 @@ private suspend fun pickedItems(context: Context, core: dev.centraid.core.Centra
 @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.R)
 private suspend fun deletePhotos(
     context: Context,
+    core: CentraidCore,
     request: ShellPhotoDelete,
-    asking: Ask<Int>,
+    asking: PendingUiAsk<Int>,
     launch: (IntentSenderRequest) -> Unit,
 ): ShellEffectResult {
-    if (request.ids.isEmpty()) return ShellEffectResult(done = ShellDone())
-    val uris = request.ids.map { ref ->
-        val row = LibraryRefs.row(ref) ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
-        val collection = if (row.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        android.content.ContentUris.withAppendedId(collection, row.id)
+    if (request.ids.isEmpty() && request.items.isEmpty()) return ShellEffectResult(done = ShellDone())
+    if (request.items.isNotEmpty()) {
+        val entries = request.items.map { item ->
+            if (item.os_ref.isBlank() || item.byte_size <= 0L) {
+                return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+            }
+            val target = LibraryDeletion.target("image/*", item.os_ref)
+                ?: LibraryDeletion.target("video/*", item.os_ref)
+                ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+            val collection = if (target.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            item to android.content.ContentUris.withAppendedId(collection, target.id)
+        }
+        val result = try {
+            LibraryDeletion.deleteVerified(
+                items = entries,
+                expected = { (item, _) -> LibraryDeletion.Observation(Stage.hex(item.content_hash), item.byte_size) },
+                observe = { (item, _) ->
+                    withContext(Dispatchers.IO) {
+                        val hashed = LibraryRoll.hashOnly(
+                            context,
+                            core,
+                            ref = item.os_ref,
+                            expectedSize = item.byte_size,
+                        )
+                        if (hashed.ready) LibraryDeletion.Observation(hashed.contentHash, hashed.byteSize) else null
+                    }
+                },
+                confirm = {
+                    val pending = MediaStore.createDeleteRequest(context.contentResolver, entries.map { it.second })
+                    asking.ask { launch(IntentSenderRequest.Builder(pending.intentSender).build()) } == android.app.Activity.RESULT_OK
+                },
+                stillThere = { (_, uri) ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val cursor = context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                                ?: return@runCatching null
+                            cursor.use { it.moveToFirst() }
+                        }.getOrNull()
+                    }
+                },
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNWRITABLE))
+        }
+        return when (result) {
+                is LibraryDeletion.VerifiedDelete.Deleted<*> ->
+                ShellEffectResult(
+                    photo_deleted = ShellPhotoDeleted(
+                            os_refs = result.items.mapNotNull {
+                                (it as? Pair<*, *>)?.first as? centraid.core.v1.ShellPhotoDeleteItem
+                            }.map { it.os_ref },
+                    ),
+                )
+            LibraryDeletion.VerifiedDelete.Changed -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+            LibraryDeletion.VerifiedDelete.Cancelled -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
+            LibraryDeletion.VerifiedDelete.Failed -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+        }
     }
+
+    val entries =
+        request.ids.map { ref ->
+            val row = LibraryRefs.row(ref) ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+            val collection = if (row.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            ref to android.content.ContentUris.withAppendedId(collection, row.id)
+        }
+    val uris = entries.map { it.second }
     val pending = try {
         MediaStore.createDeleteRequest(context.contentResolver, uris)
     } catch (_: Exception) {

@@ -1,0 +1,17 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Finished `test` profile [unoptimized] target(s) in 1.19s
+     Running tests/person_save.rs (target/debug/deps/person_save-7704ae44cffc51e6)
+
+running 1 test
+test person_here_note_creates_a_blank_body_with_explicit_title_and_about_edge ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.16s
+
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Finished `test` profile [unoptimized] target(s) in 1.03s
+     Running tests/note_import_counts.rs (target/debug/deps/note_import_counts-5c8ecd13cc27efdc)
+
+running 1 test
+test repeated_note_owner_key_counts_shared_assets_once ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s

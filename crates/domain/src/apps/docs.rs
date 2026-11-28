@@ -1,7 +1,7 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc, param, read};
+use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, desc, param, read};
 
 use super::{Trashed, trash};
 
@@ -168,6 +168,50 @@ pub const STARRED: Read<DocRow> = read(
     DocRow::of,
 );
 
+/// Top-level documents alphabetically by title, with stable creation/id ties.
+pub const TOP_LEVEL_BY_TITLE: Read<DocRow> = read(
+    ReadDecl {
+        name: "docs.top_level_by_title",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
+                     e.parent_id, e.updated_at AS at, e.starred_at IS NOT NULL AS starred, \
+                     d.blob, d.media_type, b.size \
+              FROM entity e INDEXED BY entity_by_title_nocase \
+              JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
+              WHERE e.kind = 'document' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
+                AND ((e.title COLLATE NOCASE), e.created_at, e.id) > (:a COLLATE NOCASE, :b, :c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
+        params: &[],
+        reads: &["entity", "document", "blob"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("title_key", "a"), asc("sort_key", "b"), asc("id", "c")],
+    },
+    DocRow::of,
+);
+
+/// Starred top-level and folder documents alphabetically by title.
+pub const STARRED_BY_TITLE: Read<DocRow> = read(
+    ReadDecl {
+        name: "docs.starred_by_title",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
+                     e.parent_id, e.starred_at AS at, 1 AS starred, d.blob, d.media_type, b.size \
+              FROM entity e INDEXED BY entity_by_title_nocase \
+              JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
+              WHERE e.kind = 'document' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
+                AND ((e.title COLLATE NOCASE), e.created_at, e.id) > (:a COLLATE NOCASE, :b, :c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
+        params: &[],
+        reads: &["entity", "document", "blob"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("title_key", "a"), asc("sort_key", "b"), asc("id", "c")],
+    },
+    DocRow::of,
+);
+
 pub const FOLDERS: Read<FolderRow> = read(
     ReadDecl {
         name: "docs.folders",
@@ -175,7 +219,7 @@ pub const FOLDERS: Read<FolderRow> = read(
         sql: "SELECT c.id, e.title, e.parent_id, c.color, c.icon \
               FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'folder' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 100",
+              ORDER BY c.id ASC LIMIT 101",
         params: &[],
         reads: &["container", "entity"],
         across: &[],
@@ -193,7 +237,7 @@ pub const SUBFOLDERS: Read<FolderRow> = read(
               FROM entity e LEFT JOIN container c INDEXED BY container_by_kind \
                 ON c.kind = 'folder' AND c.id = e.id \
               WHERE e.parent_id = :folder AND e.kind = 'folder' AND e.deleted_at IS NULL \
-              ORDER BY e.updated_at DESC, e.id DESC LIMIT 100",
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT 101",
         params: &[param("folder", ParamTy::Id)],
         reads: &["entity", "container"],
         across: &[],
@@ -228,7 +272,7 @@ pub const FOLLOWED_FOLDERS: Read<FollowedFolder> = read(
         shape: Shape::BoundedChild,
         sql: "SELECT id, ref, label, fills, retired_at \
               FROM origin WHERE system = 'files' \
-              ORDER BY ref ASC LIMIT 50",
+              ORDER BY ref ASC LIMIT 51",
         params: &[],
         reads: &["origin"],
         across: &[],
@@ -242,8 +286,10 @@ pub const TRASH: Read<Trashed> = trash!("docs.trash", "'document', 'folder'");
 
 pub const READS: &[ReadDecl] = &[
     TOP_LEVEL.decl,
+    TOP_LEVEL_BY_TITLE.decl,
     IN_FOLDER.decl,
     STARRED.decl,
+    STARRED_BY_TITLE.decl,
     FOLDERS.decl,
     SUBFOLDERS.decl,
     BY_ID.decl,

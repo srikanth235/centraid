@@ -11,11 +11,11 @@ room pushed_page key="reminders/task/01900000-0000-7000-8000-000000000202"
           item "Move to trash" destructive #menu/trash
   ready
     hero "Send invoice" noun="Task" mark=glyph:Check chips="Starred":accent
-      line "2026-06-15"
+      line "Mon 15 Jun"
       primary "Done" sym="Check" #hero/done
     facts
       fact "Status" "Open" kind=text
-      fact "Due" "2026-06-15" kind=date
+      fact "Due" "Mon 15 Jun" kind=date
       fact "Priority" "High" kind=text
       fact "List" "Work" kind=text
     section #section/subtasks "Subtasks"

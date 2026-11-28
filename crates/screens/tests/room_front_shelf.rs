@@ -40,14 +40,19 @@ fn tap(handle: &centraid_core::Handle, instance: u64, selector_id: &str) -> wire
     .expect("a successful navigation shows its destination")
 }
 
-fn search(handle: &centraid_core::Handle, instance: u64, term: &str) -> wire::RoomShown {
+fn search(
+    handle: &centraid_core::Handle,
+    instance: u64,
+    selector_id: &str,
+    term: &str,
+) -> wire::RoomShown {
     call_room(
         handle,
         wire::room_request::Kind::Send(wire::RoomSend {
             instance,
             event: Some(wire::RoomEvent {
                 kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
-                    selector_id: "search".to_owned(),
+                    selector_id: selector_id.to_owned(),
                     seq: 1,
                     value: Some(wire::room_change::Value::Text(term.to_owned())),
                 })),
@@ -176,7 +181,18 @@ fn front_shelf_keeps_room_navigation_local_and_reads_the_foreground_vault() {
     .last()
     .expect("Home reopens for search");
     let searching = tap(&handle, home.instance, "search");
-    let results = search(&handle, searching.instance, "Second Vault Person");
+    let search_selector = searching
+        .room
+        .as_ref()
+        .and_then(|room| room.search.as_ref())
+        .map(|search| search.selector_id.as_str())
+        .expect("Home exposes the current search selector");
+    let results = search(
+        &handle,
+        searching.instance,
+        search_selector,
+        "Second Vault Person",
+    );
     let search_slot = results.room.as_ref().unwrap().search.as_ref().unwrap();
     assert_eq!(search_slot.term, "Second Vault Person");
     assert!(snapshot::render(results.room.as_ref().unwrap()).contains("Second Vault Person"));

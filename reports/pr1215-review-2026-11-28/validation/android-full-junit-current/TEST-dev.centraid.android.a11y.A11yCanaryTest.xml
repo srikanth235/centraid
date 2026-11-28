@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.a11y.A11yCanaryTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:04:49.041Z" hostname="4418e1e57012" time="10.018">
+  <properties/>
+  <testcase name="aSmallTargetIsRefused" classname="dev.centraid.android.a11y.A11yCanaryTest" time="8.546"/>
+  <testcase name="greyOnGreyTextIsRefused" classname="dev.centraid.android.a11y.A11yCanaryTest" time="0.25"/>
+  <testcase name="theSameControlsDoneRightPass" classname="dev.centraid.android.a11y.A11yCanaryTest" time="0.26"/>
+  <testcase name="aGlyphLostInItsGroundIsRefused" classname="dev.centraid.android.a11y.A11yCanaryTest" time="0.2"/>
+  <testcase name="twoControlsThatSayTheSameAreRefused" classname="dev.centraid.android.a11y.A11yCanaryTest" time="0.225"/>
+  <testcase name="anUnlabelledControlIsRefused" classname="dev.centraid.android.a11y.A11yCanaryTest" time="0.127"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

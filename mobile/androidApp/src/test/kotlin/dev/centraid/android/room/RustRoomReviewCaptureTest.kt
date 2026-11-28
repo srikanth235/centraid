@@ -14,6 +14,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBlock
 import androidx.compose.ui.semantics.SemanticsActions
+import dev.centraid.android.a11y.A11yStage
 import dev.centraid.android.theme.CentraidTheme
 import java.io.File
 import org.json.JSONObject
@@ -167,6 +168,44 @@ class RustRoomReviewCaptureTest {
                 "The final transaction row must scroll entirely above the footer: row=$lastRowBounds footer=$finalFooterBounds",
                 lastRowBounds.bottom <= finalFooterBounds.top,
             )
+        }
+    }
+
+    @Test
+    fun capturesCoreCalendarYearInLightDarkAndLargeText() {
+        assumeTrue("Set CENTRAID_REVIEW_CAPTURE=1 to render Rust room fixtures", System.getenv("CENTRAID_REVIEW_CAPTURE") == "1")
+        val fixture = File("build/review/rooms/calendar_year.pb")
+        val sidecar = File("build/review/rooms/calendar_year.json")
+        assertTrue("Missing real Core Calendar Year fixture: ${fixture.path}", fixture.isFile && fixture.length() > 0)
+        assertTrue("Missing Calendar fixture provenance: ${sidecar.path}", sidecar.isFile)
+        val room = Room.ADAPTER.decode(fixture.readBytes())
+        assertEquals("calendar", room.key)
+        val grid = room.ready?.blocks.orEmpty().mapNotNull(RoomBlock::calendar_grid).firstOrNull()
+        assertTrue("Fixture uses real complete-year date rows", grid != null && grid.days.size == 365)
+        assertEquals("Rust owns the month heading", "November 2026", grid!!.days.first { it.day == "2026-11-01" }.month_label)
+
+        val stage = A11yStage()
+        rule.setContent { stage.Host() }
+        val reportDir = File("build/reports/review/calendar-year")
+        reportDir.mkdirs()
+        File(reportDir, "fixture.json").writeText(sidecar.readText(Charsets.UTF_8), Charsets.UTF_8)
+        File(reportDir, "README.txt").writeText(
+            "Real Core Calendar Year Room, rendered by Compose/Robolectric. Large text uses the platform scale cap; these are not device screenshots.\n",
+            Charsets.UTF_8,
+        )
+        val variants = listOf(
+            Triple("light", false, 1f),
+            Triple("dark", true, 1f),
+            Triple("large-text", false, 2f),
+        )
+        variants.forEach { (name, dark, fontScale) ->
+            stage.show(rule, dark, fontScale) { RoomView(room = room, onTap = {}, onChange = {}) }
+            val image = File(reportDir, "$name.png")
+            rule.onRoot().captureRoboImage(filePath = image.path)
+            assertTrue("Robolectric did not write Calendar review PNG: ${image.path}", image.isFile && image.length() > 0)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(image.path, bounds)
+            assertTrue("Calendar review PNG has invalid dimensions: ${image.path}", bounds.outWidth > 0 && bounds.outHeight > 0)
         }
     }
 

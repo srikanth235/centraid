@@ -1218,6 +1218,10 @@ pub fn emit(root: &Path) -> Result<Emitted> {
         format!("{SWIFT_DIR}/Words.swift"),
         design_words::swift(&words),
     );
+    put(
+        format!("{ANDROID_RES}/values/strings.xml"),
+        design_words::android_xml(&words),
+    );
 
     // The redesign's colours, scale and radii.
     let assets = color_assets(&tokens);

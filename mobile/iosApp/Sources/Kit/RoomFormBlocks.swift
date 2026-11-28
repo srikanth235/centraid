@@ -140,7 +140,7 @@ struct RoomFieldView: View {
     }
 }
 
-private enum RoomMomentCodec {
+enum RoomMomentCodec {
     private static func makeFormatter(_ format: String, zone: String) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -150,15 +150,15 @@ private enum RoomMomentCodec {
         return formatter
     }
 
-    static func parse(_ value: String, kind: Centraid_Core_V1_RoomMomentKind, zone: String) -> Date {
-        guard !value.isEmpty else { return Date() }
+    static func parse(_ value: String, kind: Centraid_Core_V1_RoomMomentKind, zone: String) -> Date? {
+        guard !value.isEmpty else { return nil }
         let format: String
         switch kind {
         case .time: format = "HH:mm"
         case .dayTime: format = "yyyy-MM-dd'T'HH:mm"
         case .day, .unspecified, .UNRECOGNIZED: format = "yyyy-MM-dd"
         }
-        return makeFormatter(format, zone: zone).date(from: value) ?? Date()
+        return makeFormatter(format, zone: zone).date(from: value)
     }
 
     static func encode(_ date: Date, kind: Centraid_Core_V1_RoomMomentKind, zone: String) -> String {
@@ -220,7 +220,22 @@ private struct RoomMomentField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if dynamicTypeSize >= Theme.reflowSize {
+            if moment.value.isEmpty {
+                Button {
+                    let now = Date()
+                    date = now
+                    let seq = sync.nextSeq()
+                    onChange(seq, RoomMomentCodec.encode(now, kind: moment.kind, zone: moment.zone))
+                } label: {
+                    Text(KitWords.setMoment(label: label))
+                        .kitType(.row)
+                        .foregroundStyle(Surface.ink)
+                        .frame(minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(selectorID)
+            } else if dynamicTypeSize >= Theme.reflowSize {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(label)
                         .kitType(.row)
@@ -258,10 +273,14 @@ private struct RoomMomentField: View {
             }
         }
         .onAppear {
-            date = RoomMomentCodec.parse(moment.value, kind: moment.kind, zone: moment.zone)
+            if !moment.value.isEmpty {
+                date = RoomMomentCodec.parse(moment.value, kind: moment.kind, zone: moment.zone)
+            }
         }
         .onChange(of: moment.value) { _, next in
-            date = RoomMomentCodec.parse(next, kind: moment.kind, zone: moment.zone)
+            if !next.isEmpty {
+                date = RoomMomentCodec.parse(next, kind: moment.kind, zone: moment.zone)
+            }
         }
     }
 }
@@ -366,7 +385,7 @@ private struct RoomSecretField: View {
                 if !secret.revealSelectorID.isEmpty {
                     KitIconKey(
                         iconKey: "Eye",
-                        label: label,
+                        label: KitWords.reveal(label: label),
                         identifier: secret.revealSelectorID,
                         action: { onTap(secret.revealSelectorID) }
                     )
@@ -379,7 +398,7 @@ private struct RoomSecretField: View {
             }
         }
         .onAppear {
-            typed = secret.value
+            typed = secret.masked ? "" : secret.value
             if focusedOnAppear { isFocused = true }
         }
         .onChange(of: typed) { _, next in
@@ -387,7 +406,31 @@ private struct RoomSecretField: View {
             onEdit(seq, next)
         }
         .onChange(of: secret.value) { _, remote in
-            if remote != typed { typed = remote }
+            guard sync.shouldAdoptSecret(
+                remoteValue: remote,
+                acceptedSeq: secret.acceptedSeq,
+                localText: typed,
+                masked: secret.masked
+            ) else { return }
+            typed = remote
+        }
+        .onChange(of: secret.acceptedSeq) { _, _ in
+            guard sync.shouldAdoptSecret(
+                remoteValue: secret.value,
+                acceptedSeq: secret.acceptedSeq,
+                localText: typed,
+                masked: secret.masked
+            ) else { return }
+            typed = secret.value
+        }
+        .onChange(of: secret.masked) { _, masked in
+            guard sync.shouldAdoptSecret(
+                remoteValue: secret.value,
+                acceptedSeq: secret.acceptedSeq,
+                localText: typed,
+                masked: masked
+            ) else { return }
+            typed = secret.value
         }
     }
 }

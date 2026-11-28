@@ -1769,9 +1769,9 @@ const FROM_TODAY: &str = r#"{"from":{"unit":"day","rel":0}}"#;
 /// And for "up to today".
 const UNTIL_TODAY: &str = r#"{"to":{"unit":"day","rel":0}}"#;
 
-/// The kinds a schedule dates (due or starting, upcoming or past): none until the catalogue declares one.
-fn scheduled(_kind: Kind) -> bool {
-    false
+/// The kinds a schedule dates (a task's due date and an event's start).
+fn scheduled(kind: Kind) -> bool {
+    matches!(kind, Kind::Task | Kind::Event)
 }
 
 /// "next" as the nearest upcoming one: the word is there, what follows it is not a date unit
@@ -1837,12 +1837,73 @@ fn is_from_today(value: &Value) -> bool {
     parsed.is_some_and(|parsed| parsed == json!({"from": {"unit": "day", "rel": 0}}))
 }
 
+fn starts_today(value: &Value, now: DateTime) -> bool {
+    let parsed = match value {
+        Value::String(text) => serde_json::from_str::<Value>(text).ok(),
+        other => Some(other.clone()),
+    };
+    parsed
+        .and_then(|value| dates::parse(&value).ok())
+        .and_then(|expr| dates::evaluate(&expr, now, None).ok())
+        .is_some_and(|resolved| match resolved {
+            Resolved::Days { from, .. } => from == now.date(),
+            Resolved::At(at) => at.date() == now.date(),
+            Resolved::Between { from, .. } => from.date() == now.date(),
+        })
+}
+
 fn is_blank(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => true,
         Some(Value::String(text)) => text.trim().is_empty(),
         _ => false,
     }
+}
+
+fn has_status_condition(kind: Kind, value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_str)
+        .and_then(|where_text| crate::native::whr::parse(kind, where_text).ok())
+        .is_some_and(|conditions| {
+            conditions.iter().any(|condition| match condition {
+                crate::native::whr::Cond::Number { field, .. }
+                | crate::native::whr::Cond::Text { field, .. }
+                | crate::native::whr::Cond::Enum { field, .. }
+                | crate::native::whr::Cond::Bool { field, .. }
+                | crate::native::whr::Cond::Contains { field, .. }
+                | crate::native::whr::Cond::In { field, .. }
+                | crate::native::whr::Cond::Presence { field, .. } => *field == "status",
+                crate::native::whr::Cond::LinkCount { .. } => false,
+            })
+        })
+}
+
+fn add_where(out: &mut Map<String, Value>, clause: &str) {
+    let current = out.get("where").and_then(Value::as_str).unwrap_or_default();
+    let combined = if current.trim().is_empty() {
+        clause.to_owned()
+    } else {
+        format!("{current} and {clause}")
+    };
+    out.insert("where".to_owned(), Value::String(combined));
+}
+
+fn says_everything(words: &[String]) -> bool {
+    words.iter().enumerate().any(|(index, word)| {
+        matches!(
+            word.as_str(),
+            "all" | "everything" | "everyone" | "each" | "both"
+        ) || matches!(
+            word.as_str(),
+            "completed" | "finished" | "cancelled" | "closed"
+        ) || word == "done"
+            && !index
+                .checked_sub(1)
+                .and_then(|i| words.get(i))
+                .is_some_and(|previous| {
+                    matches!(previous.as_str(), "not" | "never" | "haven't" | "havent")
+                })
+    })
 }
 
 impl Session {
@@ -1980,6 +2041,64 @@ impl Session {
                 );
             }
         }
+        let has_status = has_status_condition(kind, out.get("where"));
+        let everything = says_everything(&words);
+        let next_shape = out
+            .get("order")
+            .and_then(Value::as_str)
+            .is_some_and(|order| order.trim().eq_ignore_ascii_case("date asc"))
+            && self_limit(&out) == Some(1)
+            && out
+                .get("when")
+                .is_some_and(|when| starts_today(when, self.now));
+        let next_query = scheduled(kind) && next_shape;
+        let listing_or_aggregate = tool == "find" || tool == "compute" || tool == "answer";
+        if listing_or_aggregate && !has_status && !everything {
+            let through_task_container = kind == Kind::Task
+                && selector
+                    .linked_to
+                    .iter()
+                    .any(|(linked, _)| matches!(*linked, Kind::Task | Kind::List));
+            let active_words = matches!(kind, Kind::Task | Kind::Event)
+                && words.iter().any(|word| {
+                    matches!(
+                        word.as_str(),
+                        "open" | "left" | "remaining" | "still" | "overdue" | "due"
+                    )
+                });
+            let should_filter = through_task_container && defaults.active
+                || tool != "find" && kind == Kind::Task && defaults.status_words && active_words
+                || kind == Kind::Task && next_query
+                || kind == Kind::Event
+                    && ((defaults.status_words
+                        && tool != "find"
+                        && words
+                            .iter()
+                            .any(|word| matches!(word.as_str(), "left" | "still" | "remaining")))
+                        || next_query);
+            if should_filter {
+                match kind {
+                    Kind::Task => add_where(&mut out, "status = open"),
+                    Kind::Event => add_where(&mut out, "status != cancelled"),
+                    _ => {}
+                }
+                if through_task_container && kind == Kind::Task {
+                    notes.push(ACTIVE_NOTE.to_owned());
+                } else if next_query {
+                    notes.push(match kind {
+                        Kind::Task => "next: the call reads the next one; left out completed and cancelled rows (status = open).".to_owned(),
+                        Kind::Event => "next: the call reads the next one; left out cancelled rows (status != cancelled).".to_owned(),
+                        _ => unreachable!(),
+                    });
+                } else if kind == Kind::Event {
+                    notes.push("status: the message asks what is left; left out cancelled events (status != cancelled).".to_owned());
+                } else {
+                    notes.push(
+                        "status: the message asks what is left; used status = open.".to_owned(),
+                    );
+                }
+            }
+        }
         if defaults.biggest
             && tool == "answer"
             && op.is_none()
@@ -2022,9 +2141,105 @@ fn self_limit(object: &Map<String, Value>) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::door::{Call as DoorCall, Door, Ran};
+    use centraid_domain::row::{Cell, Row as VaultRow};
+
+    struct EmptyDoor;
+
+    impl Door for EmptyDoor {
+        fn table(&self, table: &str, _: &str, _: &str, _: &str) -> Result<Vec<VaultRow>, String> {
+            if table != "vault" {
+                return Ok(Vec::new());
+            }
+            Ok(vec![std::collections::BTreeMap::from([
+                ("id".to_owned(), Cell::Text("vault".to_owned())),
+                ("self_id".to_owned(), Cell::Text("member".to_owned())),
+                ("currency".to_owned(), Cell::Text("USD".to_owned())),
+            ])])
+        }
+
+        fn table_where(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+        ) -> Result<Vec<VaultRow>, String> {
+            Ok(Vec::new())
+        }
+
+        fn search(
+            &self,
+            _: &str,
+            _: &str,
+            _: usize,
+        ) -> Result<Vec<centraid_search::Target>, String> {
+            Ok(Vec::new())
+        }
+
+        fn act(&self, _: &DoorCall, _: Value) -> Result<Ran, String> {
+            Err("read-only test door".to_owned())
+        }
+
+        fn advance(&self) {}
+        fn now_ms(&self) -> i64 {
+            1_797_120_000_000
+        }
+        fn mint_id(&self) -> String {
+            "generated".to_owned()
+        }
+    }
+
+    fn convention(tool: &str, message: &str, args: Value) -> (Value, Vec<String>) {
+        let mut session = crate::native::session::Session::with_door(
+            Box::new(EmptyDoor),
+            now(),
+            "Member",
+            crate::native::session::Flags::default(),
+        )
+        .expect("empty world loads");
+        session.message = message.to_owned();
+        let (out, notes) = session.conventions(tool, args.as_object().expect("object args"));
+        (Value::Object(out), notes)
+    }
 
     fn now() -> DateTime {
         dates::parse_now("2026-08-19T09:00").unwrap()
+    }
+
+    #[test]
+    fn task_status_words_and_next_event_skip_inactive_rows_but_explicit_status_wins() {
+        let (tasks, task_notes) =
+            convention("answer", "what tasks are left", json!({"kind":"task"}));
+        assert_eq!(tasks["where"], "status = open");
+        assert!(task_notes.iter().any(|note| note.contains("status = open")));
+
+        let (events, event_notes) = convention(
+            "answer",
+            "what is next",
+            json!({
+                "kind":"event", "order":"date asc", "limit":1,
+                "when":{"from":{"unit":"day","rel":0}}
+            }),
+        );
+        assert_eq!(events["where"], "status != cancelled");
+        assert!(
+            event_notes
+                .iter()
+                .any(|note| note.contains("status != cancelled"))
+        );
+
+        let (explicit, explicit_notes) = convention(
+            "answer",
+            "what tasks are left",
+            json!({
+                "kind":"task", "where":"status = completed"
+            }),
+        );
+        assert_eq!(explicit["where"], "status = completed");
+        assert!(explicit_notes.is_empty());
     }
 
     fn only_day(message: &str) -> Option<String> {

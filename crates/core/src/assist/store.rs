@@ -547,6 +547,7 @@ mod tests {
             predicate: "task_exists".to_owned(),
             reason: "That task is gone.".to_owned(),
             landed: 0,
+            undo: Vec::new(),
         };
         assert_eq!(settled_word(&done), Some("applied"));
         assert_eq!(

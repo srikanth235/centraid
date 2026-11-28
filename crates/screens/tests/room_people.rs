@@ -2,6 +2,10 @@ use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
+use centraid_domain::{
+    apps::{notes as note_reads, people as people_reads},
+    read::{Args, Reader},
+};
 use centraid_screens::room::snapshot;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::json;
@@ -126,6 +130,14 @@ fn text_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
         selector_id: id.to_owned(),
         seq,
         value: Some(wire::room_change::Value::Text(value.to_owned())),
+    })
+}
+
+fn flag_change(id: &str, seq: u64, value: bool) -> wire::room_event::Kind {
+    wire::room_event::Kind::Change(wire::RoomChange {
+        selector_id: id.to_owned(),
+        seq,
+        value: Some(wire::room_change::Value::Flag(value)),
     })
 }
 
@@ -303,7 +315,19 @@ fn home_tile_opens_people_and_list_flows_work() {
             .unwrap()
             .open
     );
-    let searched = send(&handle, people.instance, text_change("search", 1, "Priya")).remove(0);
+    let search_selector = opened_search
+        .room
+        .as_ref()
+        .and_then(|room| room.search.as_ref())
+        .expect("search field is present")
+        .selector_id
+        .clone();
+    let searched = send(
+        &handle,
+        people.instance,
+        text_change(&search_selector, 1, "Priya"),
+    )
+    .remove(0);
     assert!(snapshot::render(searched.room.as_ref().unwrap()).contains("Priya Nair"));
     assert!(!snapshot::render(searched.room.as_ref().unwrap()).contains("Rohan Patel"));
 
@@ -620,6 +644,220 @@ fn new_and_edit_person_forms_keep_and_clear_d1_drafts() {
 }
 
 #[test]
+fn new_list_form_draft_survives_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+    let form = open(&handle, "people/lists/new", "people", true);
+    send(
+        &handle,
+        form.instance,
+        text_change("field/title", 1, "Family"),
+    );
+
+    let reopened = open(&handle, "people/lists/new", "people", true);
+    let text = snapshot::render(reopened.room.as_ref().unwrap());
+    assert!(text.contains("Family"), "{text}");
+    assert!(text.contains("drafted"), "{text}");
+}
+
+#[test]
+fn person_form_preserves_yearless_leap_day_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let form = open(&handle, "people/new", "home", true);
+    send(
+        &handle,
+        form.instance,
+        text_change("field/name", 1, "Leap Day Friend"),
+    );
+    let added = send(&handle, form.instance, tap("repeat/dates/add")).remove(0);
+    let date_mode = snapshot::render(added.room.as_ref().unwrap());
+    assert!(date_mode.contains("toggle #field/dt_1_yearless \"Year not known\" off"));
+    let yearless = send(
+        &handle,
+        form.instance,
+        flag_change("field/dt_1_yearless", 1, true),
+    )
+    .remove(0);
+    let yearless_form = snapshot::render(yearless.room.as_ref().unwrap());
+    assert!(yearless_form.contains("text #field/dt_1_val \"Month and day\""));
+    assert!(yearless_form.contains("Use --MM-DD when the year is unknown."));
+    send(
+        &handle,
+        form.instance,
+        text_change("field/dt_1_val", 1, "--02-29"),
+    );
+    send(&handle, form.instance, tap("form/save"));
+
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    let reader = Reader::open(path).expect("reader");
+    let person = reader
+        .run(&people_reads::LIST, &Args::new())
+        .expect("people list")
+        .rows
+        .into_iter()
+        .find(|person| person.title == "Leap Day Friend")
+        .expect("saved person");
+    let dates = reader
+        .run(
+            &people_reads::DATES,
+            &Args::new().text("person", &person.id),
+        )
+        .expect("person dates");
+    assert_eq!(dates.rows.len(), 1);
+    assert_eq!(dates.rows[0].date, "--02-29");
+}
+
+#[test]
+fn person_new_note_uses_the_menu_label_as_title_not_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+
+    let detail = open(&handle, &format!("person/{PRIYA_ID}"), "home", true);
+    let created = send(&handle, detail.instance, tap("here/note")).remove(0);
+    assert!(created.room.as_ref().unwrap().status_line.is_some());
+
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    let reader = Reader::open(path).expect("reader");
+    let notes = reader
+        .run(&people_reads::NOTES, &Args::new().text("person", PRIYA_ID))
+        .expect("person notes");
+    let note_id = notes
+        .rows
+        .into_iter()
+        .next()
+        .expect("new note linked to the person")
+        .0;
+    let note = reader
+        .run(&note_reads::BY_ID, &Args::new().text("id", note_id))
+        .expect("note detail")
+        .rows
+        .into_iter()
+        .next()
+        .expect("note exists");
+    assert_eq!(note.title, "New note");
+    assert!(note.body.is_empty());
+}
+
+#[test]
+fn person_child_removals_wait_for_atomic_save_and_one_undo_restores_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+
+    let edit = open(&handle, &format!("person/{PRIYA_ID}/edit"), "home", true);
+    let removed_contact = send(&handle, edit.instance, tap("repeat/cp/1/remove"));
+    let removed_date = send(&handle, edit.instance, tap("repeat/dt/3/remove"));
+    let mut cancelled = send(&handle, edit.instance, tap("form/cancel"));
+    assert_eq!(removed_contact.len(), 1);
+    assert_eq!(removed_date.len(), 1);
+    let discard = cancelled.remove(0);
+    assert!(snapshot::render(discard.room.as_ref().unwrap()).contains("Discard changes?"));
+    send(&handle, discard.instance, tap("confirm/yes"));
+
+    let unchanged = open(&handle, &format!("person/{PRIYA_ID}/edit"), "home", true);
+    let unchanged_text = snapshot::render(unchanged.room.as_ref().unwrap());
+    assert!(unchanged_text.contains("priya@studionorth.example"));
+    assert!(unchanged_text.contains("Mon 14 May"));
+
+    send(&handle, unchanged.instance, tap("repeat/cp/1/remove"));
+    send(&handle, unchanged.instance, tap("repeat/dt/3/remove"));
+    let saved = send(&handle, unchanged.instance, tap("form/save")).remove(0);
+    let saved_room = saved.room.as_ref().unwrap();
+    let status = saved_room.status_line.as_ref().expect("one save status");
+    assert_eq!(
+        status.action_label, "Undo",
+        "aggregate removal must be one undoable commit"
+    );
+
+    let restored = send(&handle, saved.instance, tap("status/undo")).remove(0);
+    assert!(restored.room.as_ref().unwrap().status_line.is_some());
+    let edit_again = open(&handle, &format!("person/{PRIYA_ID}/edit"), "home", true);
+    let restored_text = snapshot::render(edit_again.room.as_ref().unwrap());
+    assert!(restored_text.contains("priya@studionorth.example"));
+    assert!(restored_text.contains("Mon 14 May"));
+}
+
+#[test]
+fn person_full_form_save_refuses_when_parent_revision_changed_after_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+
+    let edit = open(&handle, &format!("person/{PRIYA_ID}/edit"), "home", true);
+    send(
+        &handle,
+        edit.instance,
+        text_change("field/name", 1, "Stale local name"),
+    );
+
+    // A separate writer changes the person after the editor captured its expected revision.
+    cmd(
+        &handle,
+        "person.edit",
+        json!({ "id": PRIYA_ID, "title": "Priya Newer" }),
+        "concurrent-person-edit",
+    );
+    let refused = send(&handle, edit.instance, tap("form/save")).remove(0);
+    let status = refused
+        .room
+        .as_ref()
+        .unwrap()
+        .status_line
+        .as_ref()
+        .expect("stale aggregate save refusal");
+    assert!(status.refused, "{:#?}", refused.room);
+    let stale_form = snapshot::render(refused.room.as_ref().unwrap());
+    assert!(stale_form.contains("Stale local name"), "{stale_form}");
+
+    let latest = open(&handle, &format!("person/{PRIYA_ID}/edit"), "home", true);
+    let latest_text = snapshot::render(latest.room.as_ref().unwrap());
+    assert!(latest_text.contains("Priya Newer"), "{latest_text}");
+    assert!(
+        latest_text.contains("priya@studionorth.example"),
+        "{latest_text}"
+    );
+    assert!(latest_text.contains("Mon 14 May"), "{latest_text}");
+}
+
+#[test]
+fn person_edit_can_clear_optional_profile_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+    let edit = open(&handle, &format!("person/{PRIYA_ID}/edit"), "home", true);
+    for (selector, seq) in [
+        ("field/role", 1),
+        ("field/org", 1),
+        ("field/nickname", 1),
+        ("field/met", 1),
+        ("field/cadence", 1),
+    ] {
+        send(&handle, edit.instance, text_change(selector, seq, ""));
+    }
+    send(&handle, edit.instance, tap("form/save"));
+    let detail = Reader::open(handle.path())
+        .unwrap()
+        .run(&people_reads::BY_ID, &Args::new().text("id", PRIYA_ID))
+        .unwrap()
+        .rows
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(detail.role, None);
+    assert_eq!(detail.org, None);
+    assert_eq!(detail.nickname, None);
+    assert_eq!(detail.met, None);
+    assert_eq!(detail.cadence_days, None);
+}
+
+#[test]
 fn merge_confirms_and_runs_person_merge() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -648,7 +886,7 @@ fn merge_confirms_and_runs_person_merge() {
 }
 
 #[test]
-fn lists_add_remove_members_and_never_take_members_on_delete() {
+fn list_members_can_be_added_removed_and_survive_list_deletion() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     seed_people(&handle);
@@ -658,27 +896,179 @@ fn lists_add_remove_members_and_never_take_members_on_delete() {
         json!({ "id": LIST_ID, "kind": "list", "title": "Studio" }),
         "seed-list",
     );
-    cmd(
-        &handle,
-        "edge.add",
-        json!({ "from": LIST_ID, "rel": "contains", "to": PRIYA_ID }),
-        "seed-member",
-    );
-
-    let lists = open(&handle, "people/lists", "home", true);
+    let lists = open(&handle, "people/lists", "people/lists", true);
     snapshot::assert_room("people_lists", lists.room.as_ref().unwrap());
 
-    let detail = send(&handle, lists.instance, tap(&format!("row/{LIST_ID}"))).remove(0);
+    let add = open(
+        &handle,
+        &format!("people/list/{LIST_ID}/add"),
+        "people/lists",
+        false,
+    );
+    assert!(snapshot::render(add.room.as_ref().unwrap()).contains("Priya Nair"));
+    let added = send(&handle, add.instance, tap(&format!("pick/{PRIYA_ID}")))
+        .pop()
+        .expect("member add returns to the list");
+    assert_eq!(
+        added
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .map(|line| line.action_label.as_str()),
+        Some("Undo"),
+        "adding a member exposes its real Undo: {:#?}",
+        added.room
+    );
+    send(&handle, added.instance, tap("status/undo"))
+        .pop()
+        .expect("Undo removes the newly added membership");
+    let members_after_undo = Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &people_reads::LIST_MEMBERS,
+            &Args::new().text("list", LIST_ID),
+        )
+        .unwrap()
+        .rows;
+    assert!(members_after_undo.is_empty());
+    let add = open(
+        &handle,
+        &format!("people/list/{LIST_ID}/add"),
+        "people/lists",
+        false,
+    );
+    send(&handle, add.instance, tap(&format!("pick/{PRIYA_ID}")));
+
+    let detail = open(
+        &handle,
+        &format!("people/list/{LIST_ID}"),
+        "people/lists",
+        false,
+    );
     snapshot::assert_room("people_list_detail", detail.room.as_ref().unwrap());
+    assert!(snapshot::render(detail.room.as_ref().unwrap()).contains("Priya Nair"));
+    let lists = open(
+        &handle,
+        "people/lists",
+        &format!("people/list/{LIST_ID}"),
+        false,
+    );
+    assert!(
+        snapshot::render(lists.room.as_ref().unwrap())
+            .contains(&format!("#row/{LIST_ID} \"Studio\" meta=\"1 person\"")),
+        "the count changes after the real member is added"
+    );
+
+    let add = open(
+        &handle,
+        &format!("people/list/{LIST_ID}/add"),
+        "people/lists",
+        false,
+    );
+    send(&handle, add.instance, tap(&format!("pick/{ROHAN_ID}")));
+    let detail = open(
+        &handle,
+        &format!("people/list/{LIST_ID}"),
+        "people/lists",
+        false,
+    );
+    assert!(snapshot::render(detail.room.as_ref().unwrap()).contains("Rohan Patel"));
+    let removed = send(
+        &handle,
+        detail.instance,
+        tap(&format!("row/{ROHAN_ID}/remove")),
+    )
+    .remove(0);
+    assert!(!snapshot::render(removed.room.as_ref().unwrap()).contains("Rohan Patel"));
+    assert!(snapshot::render(removed.room.as_ref().unwrap()).contains("Priya Nair"));
+    assert_eq!(
+        removed
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .map(|line| line.action_label.as_str()),
+        Some("Undo"),
+        "removing a member exposes its real Undo"
+    );
+    let restored_member = send(&handle, removed.instance, tap("status/undo"))
+        .pop()
+        .expect("Undo restores membership");
+    assert!(snapshot::render(restored_member.room.as_ref().unwrap()).contains("Rohan Patel"));
+    let removed = send(
+        &handle,
+        restored_member.instance,
+        tap(&format!("row/{ROHAN_ID}/remove")),
+    )
+    .remove(0);
 
     // Delete list: Priya stays live (N12)!
-    send(&handle, detail.instance, tap("menu/trash_list"));
+    send(&handle, removed.instance, tap("menu/trash_list"));
+    let lists = open(&handle, "people/lists", "home", true);
+    assert!(!snapshot::render(lists.room.as_ref().unwrap()).contains("Studio"));
     let people = open(&handle, "people", "home", true);
-    assert!(snapshot::render(people.room.as_ref().unwrap()).contains("Priya Nair"));
+    let people_text = snapshot::render(people.room.as_ref().unwrap());
+    assert!(people_text.contains("Priya Nair"));
+    assert!(people_text.contains("Rohan Patel"));
 }
 
 #[test]
-fn trash_lists_trashed_people_restores_purges_and_empties() {
+fn add_to_list_picker_reads_people_beyond_the_first_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+    cmd(
+        &handle,
+        "container.create",
+        json!({ "id": LIST_ID, "kind": "list", "title": "Studio" }),
+        "seed-list-for-paging",
+    );
+    open(&handle, "people/lists", "people/lists", true);
+    let mut last_id = String::new();
+    for index in 0..55 {
+        last_id = format!("01900000-0000-7000-8000-{:012x}", 0x5000 + index);
+        cmd(
+            &handle,
+            "person.add",
+            json!({"id":last_id,"title":format!("Paged person {index:03}")}),
+            &format!("paged-person-{index}"),
+        );
+    }
+    let picker = open(
+        &handle,
+        &format!("people/list/{LIST_ID}/add"),
+        "people/lists",
+        false,
+    );
+    let picker_text = snapshot::render(picker.room.as_ref().unwrap());
+    assert!(picker_text.contains("Paged person 054"), "{picker_text}");
+    let returned = send(&handle, picker.instance, tap(&format!("pick/{last_id}")))
+        .pop()
+        .expect("selecting a later-page person returns a room");
+    let member_rows = Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &people_reads::LIST_MEMBERS,
+            &Args::new().text("list", LIST_ID),
+        )
+        .unwrap()
+        .rows;
+    assert!(member_rows.iter().any(|member| member.id == last_id));
+    let detail = open(
+        &handle,
+        &format!("people/list/{LIST_ID}"),
+        "people/lists",
+        true,
+    );
+    assert!(
+        snapshot::render(detail.room.as_ref().unwrap()).contains("Paged person 054"),
+        "the later-page member was added: {}",
+        snapshot::render(detail.room.as_ref().unwrap())
+    );
+    let _ = returned;
+}
+
+#[test]
+fn people_trash_restore_and_purge_have_observable_results() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     seed_people(&handle);
@@ -691,6 +1081,24 @@ fn trash_lists_trashed_people_restores_purges_and_empties() {
 
     let trash = open(&handle, "people/trash", "home", true);
     snapshot::assert_room("people_trash", trash.room.as_ref().unwrap());
+
+    let restored = send(
+        &handle,
+        trash.instance,
+        tap(&format!("trash/{ROHAN_ID}/restore")),
+    )
+    .remove(0);
+    assert!(!snapshot::render(restored.room.as_ref().unwrap()).contains("Rohan Patel"));
+    let people = open(&handle, "people", "home", true);
+    assert!(snapshot::render(people.room.as_ref().unwrap()).contains("Rohan Patel"));
+
+    cmd(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [ROHAN_ID] }),
+        "trash-rohan-again",
+    );
+    let trash = open(&handle, "people/trash", "home", true);
 
     // Open Delete forever confirm, then confirm purge.
     let confirm = send(

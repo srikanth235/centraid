@@ -1,0 +1,29 @@
+{
+  "base_commit": "bf85015926bce8ef9c21c94bf004abdcf3c856aa",
+  "comparison_main": "fc30ac0f6c36e3ed35d9bee8d538d28717513a4b",
+  "state": "Uncommitted remediation checkpoint, not M1 owner approval.",
+  "baseline_sha256": "5dfd265a4c148f99e8a096ed6b7f48b9bf6548cf2f46392c90b996f816627050",
+  "ddl_sha256": "0fe6d5af95a09a64e1db107f6e86e0e0fb4b85274cec79fcb1a103754221b8cd",
+  "schema_digest": "793ddf44dbbd68cfe02d95ea1e86fb959dd79d683806f16dc49f3a6bb7ed9355",
+  "baseline_diff_bytes": 137056,
+  "baseline_diff_sha256": "94cb08b92d32b73b876fbed016f4a23ec70857d05899ad55082dbbd519189f6f",
+  "results": {
+    "ladder_ddl": {
+      "passed": 3,
+      "failed": 0
+    },
+    "commitments": {
+      "passed": 13,
+      "failed": 0
+    },
+    "schema_rules": {
+      "passed": 50,
+      "failed": 0
+    },
+    "schema_digest": {
+      "passed": 1,
+      "failed": 0
+    }
+  },
+  "full_vault": "Previous mutable batch failed; current full-suite rerun remains required."
+}

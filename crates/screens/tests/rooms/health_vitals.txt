@@ -19,6 +19,7 @@ room app_place key="health/vitals"
       option "Body temperature" id="body_temp_c"
     chart #chart/vitals summary="Weight readings" empty="No Weight readings yet."
       series point "Weight" points=1
-        point "reading:88cb866c-6a73-7971-8eb6-f75bd66be358" x="11-26" y="159.6 lb"
+        point "reading:88cb866c-6a73-7971-8eb6-f75bd66be358" yv=72.4 x="11-26" y="159.6 lb" a11y="2026-11-26: 159.6 lb"
+      x_tick "11-26"
     section #section/readings "Weight"
       row #reading/88cb866c-6a73-7971-8eb6-f75bd66be358 "159.6 lb" meta="2026-11-26 · morning" swipe="Move to trash" #reading/88cb866c-6a73-7971-8eb6-f75bd66be358/swipe

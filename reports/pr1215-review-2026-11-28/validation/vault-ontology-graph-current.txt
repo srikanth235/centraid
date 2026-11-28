@@ -1,0 +1,31 @@
+   Compiling centraid-ontology v1.0.0-alpha.0 (/workspace/centraid/crates/ontology)
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+    Finished `test` profile [unoptimized] target(s) in 20.76s
+     Running tests/ontology_graph.rs (target/debug/deps/ontology_graph-4e64595c3ef99f30)
+
+running 2 tests
+test the_catalogue_names_the_relations_and_the_columns_the_file_has ... FAILED
+test one_reading_presents_edges_and_columns_and_marks_the_locker_wall ... FAILED
+
+failures:
+
+---- the_catalogue_names_the_relations_and_the_columns_the_file_has stdout ----
+
+thread 'the_catalogue_names_the_relations_and_the_columns_the_file_has' (598187) panicked at crates/vault/tests/ontology_graph.rs:51:10:
+reads: Sqlite(QueryReturnedNoRows)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- one_reading_presents_edges_and_columns_and_marks_the_locker_wall stdout ----
+
+thread 'one_reading_presents_edges_and_columns_and_marks_the_locker_wall' (598186) panicked at crates/vault/tests/ontology_graph.rs:126:10:
+reads: Ontology(Sqlite(SqliteFailure(Error { code: Unknown, extended_code: 1 }, Some("no such table: activity"))))
+
+
+failures:
+    one_reading_presents_edges_and_columns_and_marks_the_locker_wall
+    the_catalogue_names_the_relations_and_the_columns_the_file_has
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+error: test failed, to rerun pass `-p centraid-vault --test ontology_graph`

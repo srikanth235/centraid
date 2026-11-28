@@ -192,10 +192,15 @@ fn front_tags(front: &str) -> Vec<String> {
         {
             in_list = false;
             if name.trim().eq_ignore_ascii_case("tags") || name.trim().eq_ignore_ascii_case("tag") {
-                let value = value.trim().trim_start_matches('[').trim_end_matches(']');
+                let value = value.trim();
                 if value.is_empty() {
                     in_list = true;
+                } else if value.starts_with('[')
+                    && let Ok(tags) = serde_json::from_str::<Vec<String>>(value)
+                {
+                    out.extend(tags.into_iter().map(|tag| clean_tag(&tag)));
                 } else {
+                    let value = value.trim_start_matches('[').trim_end_matches(']');
                     out.extend(value.split(',').map(|tag| clean_tag(unquote(tag))));
                 }
             }
@@ -443,7 +448,11 @@ pub fn markdown_of(title: &str, body: &str, tags: &[String], journal_on: Option<
     // The title is the file's name, and a name loses what a file system refuses and is cut short:
     // when it would not read back as the title, the file says the title itself.
     let named = file_stem(title) != title.trim();
-    if named || !tags.is_empty() || journal_on.is_some() {
+    // A body beginning with a BOM is normalized by the importer before it checks
+    // for front matter. An empty header keeps the body from being reinterpreted.
+    let body_needs_front_matter =
+        body.starts_with('\u{feff}') || body.starts_with("---\n") || body.starts_with("---\r\n");
+    if named || !tags.is_empty() || journal_on.is_some() || body_needs_front_matter {
         out.push_str("---\n");
         if named {
             out.push_str("title: ");
@@ -456,9 +465,9 @@ pub fn markdown_of(title: &str, body: &str, tags: &[String], journal_on: Option<
             out.push('\n');
         }
         if !tags.is_empty() {
-            out.push_str("tags: [");
-            out.push_str(&tags.join(", "));
-            out.push_str("]\n");
+            out.push_str("tags: ");
+            out.push_str(&serde_json::to_string(tags).unwrap_or_else(|_| "[]".to_owned()));
+            out.push('\n');
         }
         out.push_str("---\n\n");
     }
@@ -615,5 +624,22 @@ mod tests {
             "Body\n",
             "a plain title adds nothing"
         );
+    }
+
+    #[test]
+    fn markdown_round_trip_preserves_front_matter_lookalikes_and_comma_tags() {
+        for body in ["---\nMeeting notes\n---\nAgenda", "---\n\n# Heading\n\n---"] {
+            let tags = vec!["work, urgent".to_owned()];
+            let text = markdown_of("plain", body, &tags, None);
+            let parsed = parse(&SourceFile {
+                path: "plain.md".to_owned(),
+                text,
+                blob: None,
+                media_type: None,
+            })
+            .expect("a note");
+            assert_eq!(parsed.body, body);
+            assert_eq!(parsed.tags, tags);
+        }
     }
 }

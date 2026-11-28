@@ -5,11 +5,14 @@
 // converts it into the request. A stale file fails `cargo xtask screens-catalog --check`.
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
-#![allow(clippy::all, clippy::pedantic, missing_docs, unused_imports)]
+#![allow(clippy::all, clippy::pedantic, missing_docs)]
 
 use centraid_api_proto::core_v1 as wire;
 
-use crate::field::{Field, blob, flag, null, put_field, real, text, whole};
+
+fn text(value: impl Into<String>) -> wire::Value {
+    wire::Value { kind: Some(wire::value::Kind::Text(value.into())) }
+}
 
 pub mod act {
     use super::*;

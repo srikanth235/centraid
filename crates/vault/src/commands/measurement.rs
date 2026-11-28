@@ -420,25 +420,46 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => subject(ctx)?,
     };
     let connection = ctx.connection();
-    let replaced: Option<f64> = connection
+    let before: Option<(f64, Option<f64>, Option<String>)> = connection
         .query_row(
-            "SELECT value FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
+            "SELECT value, stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
             rusqlite::params![person, day, metric],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    connection.execute(
-        "INSERT INTO measurement (person_id, day, metric, value, origin_id)
-         VALUES (?1, ?2, ?3, ?4, NULL)
-         ON CONFLICT (person_id, day, metric) DO UPDATE SET value = excluded.value",
-        rusqlite::params![person, day, metric, input.value],
-    )?;
-    ctx.touch(&person)?;
+    let replaced = before.as_ref().map(|(value, _, _)| *value);
+    let changed = before
+        .as_ref()
+        .is_none_or(|(held, _, _)| held.to_bits() != input.value.to_bits());
+    if changed {
+        connection.execute(
+            "INSERT INTO measurement (person_id, day, metric, value, origin_id)
+             VALUES (?1, ?2, ?3, ?4, NULL)
+             ON CONFLICT (person_id, day, metric) DO UPDATE SET value = excluded.value",
+            rusqlite::params![person, day, metric, input.value],
+        )?;
+        ctx.touch(&person)?;
+    }
+    let current: Option<(f64, Option<f64>, Option<String>)> = connection
+        .query_row(
+            "SELECT value, stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
+            rusqlite::params![person, day, metric],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
     // `replaced` is the figure this one took the place of, `null` when the day held none: a
     // measurement is outside the history, so the answer is how an Undo puts it back.
     Ok(json!({
         "id": format!("{day}:{metric}"), "day": day, "metric": metric, "value": input.value,
-        "replaced": replaced
+        "changed": changed,
+        "replaced": replaced,
+        "measurement_undo": changed.then(|| json!({
+            "person_id": person,
+            "day": day,
+            "metric": metric,
+            "expected_current": current.map(|(value, stated, origin_id)| json!({"value": value, "stated": stated, "origin_id": origin_id})),
+            "restore": before.map(|(value, stated, origin_id)| json!({"value": value, "stated": stated, "origin_id": origin_id}))
+        }))
     }))
 }
 
@@ -477,29 +498,50 @@ fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         Some(person) => person,
         None => subject(ctx)?,
     };
-    let replaced: Option<f64> = ctx
+    let before: Option<(f64, Option<f64>, Option<String>)> = ctx
         .connection()
         .query_row(
-            "SELECT value FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
+            "SELECT value, stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
             rusqlite::params![person, day, metric],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let key = rusqlite::params![person, day, metric];
-    ctx.connection().execute(
-        "UPDATE measurement SET value = stated
-          WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NOT NULL",
-        key,
-    )?;
-    ctx.connection().execute(
-        "DELETE FROM measurement
-          WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NULL",
-        key,
-    )?;
-    ctx.touch(&person)?;
+    let replaced = before.as_ref().map(|(value, _, _)| *value);
+    let changed = before.as_ref().is_some_and(|(value, stated, origin)| {
+        origin.is_none() || stated.is_some_and(|stated| stated.to_bits() != value.to_bits())
+    });
+    if changed {
+        let key = rusqlite::params![person, day, metric];
+        ctx.connection().execute(
+            "UPDATE measurement SET value = stated
+              WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NOT NULL",
+            key,
+        )?;
+        ctx.connection().execute(
+            "DELETE FROM measurement
+              WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NULL",
+            key,
+        )?;
+        ctx.touch(&person)?;
+    }
+    let expected_current: Option<(f64, Option<f64>, Option<String>)> = ctx
+        .connection()
+        .query_row(
+            "SELECT value, stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
+            rusqlite::params![person, day, metric],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
     // The figure that went, so taking the clearing back logs it again.
     Ok(json!({
-        "id": format!("{day}:{metric}"), "day": day, "metric": metric, "replaced": replaced
+        "id": format!("{day}:{metric}"), "day": day, "metric": metric, "changed": changed, "replaced": replaced,
+        "measurement_undo": changed.then(|| json!({
+            "person_id": person,
+            "day": day,
+            "metric": metric,
+            "expected_current": expected_current.map(|(value, stated, origin_id)| json!({"value": value, "stated": stated, "origin_id": origin_id})),
+            "restore": before.map(|(value, stated, origin_id)| json!({"value": value, "stated": stated, "origin_id": origin_id}))
+        }))
     }))
 }
 

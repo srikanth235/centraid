@@ -6,10 +6,10 @@
 
 | Job | Library | Notes |
 | --- | --- | --- |
-| Vault storage | `rusqlite` (bundled SQLCipher) | SQL stays in `ontology`, `vault`, `search`, `domain` |
-| Hashing & KDF | `blake3`, `argon2` | One hash across the vault (`BLAKE3`); `sha2` lives only in `xtask` for external protocols |
-| Wire & FFI contracts | `prost`, `prost-types` | Protobuf over the 5-symbol C ABI; additive only |
-| Async & HTTP (gateway) | `tokio`, `axum`, `reqwest`, `quinn` | No listening socket on the phone |
+| Vault storage | `rusqlite` with bundled SQLite | SQLCipher is not used; SQL stays in `ontology`, `vault`, `search`, `domain` |
+| Hashing & identity | `blake3`, `sha2`, `hmac` | BLAKE3 is used by vault and content paths; SHA-2/HMAC support identity derivation and external protocol fixtures. Check crate manifests before assuming a KDF dependency. |
+| Wire & FFI contracts | `prost` | Protobuf over the five-symbol C ABI; generated bindings come from the schema workspace. |
+| Async & HTTP (gateway) | `tokio`, `axum`, `hyper`, `hyper-util`, `tokio-rustls` | No listening socket on the phone; there is no `reqwest` or `quinn` client in this workspace. |
 | CLI & tooling | `clap`, `anyhow`, `thiserror`, `serde`, `serde_json`, `toml` | `thiserror` in libraries, `anyhow` at binary/tooling edges |
 | Property-based testing | `proptest` | Deterministic shrinking for parsers, codecs, canonicalizers, state invariants |
 | Temp fixtures | `tempfile` | Dev-dependency for isolated test trees |

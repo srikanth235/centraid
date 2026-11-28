@@ -1,0 +1,89 @@
+   Compiling displaydoc v0.2.7
+   Compiling time-macros v0.2.32
+    Checking tokio v1.54.1
+    Checking rusqlite v0.41.1
+    Checking num-bigint v0.4.8
+    Checking bit-vec v0.8.0
+    Checking bit-set v0.8.0
+    Checking num-rational v0.4.2
+    Checking centraid-ontology v1.0.0-alpha.0 (/workspace/centraid/crates/ontology)
+    Checking num v0.4.3
+    Checking fraction v0.15.4
+    Checking fancy-regex v0.14.0
+    Checking time v0.3.55
+    Checking tokio-util v0.7.20
+    Checking h2 v0.4.20
+    Checking tower v0.5.3
+    Checking tokio-rustls v0.26.5
+    Checking yasna v0.6.0
+    Checking tinystr v0.8.4
+    Checking icu_locale_core v2.3.0
+    Checking rcgen v0.14.10
+    Checking zerotrie v0.2.5
+    Checking hyper v1.11.1
+    Checking icu_collections v2.3.0
+    Checking icu_provider v2.3.1
+    Checking icu_properties v2.3.0
+    Checking icu_normalizer v2.3.0
+    Checking idna_adapter v1.2.2
+    Checking idna v1.1.0
+    Checking hyper-util v0.1.20
+    Checking url v2.5.9
+    Checking tower-http v0.6.11
+    Checking axum v0.8.9
+    Checking reqwest v0.12.28
+    Checking jsonschema v0.30.0
+    Checking centraid-gateway v1.0.0-alpha.0 (/workspace/centraid/crates/gateway)
+   Compiling matchers v0.2.0
+   Compiling tracing-subscriber v0.3.23
+    Checking centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Checking centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+    Checking centraid-domain v1.0.0-alpha.0 (/workspace/centraid/crates/domain)
+    Checking centraid-search v1.0.0-alpha.0 (/workspace/centraid/crates/search)
+    Checking wait-timeout v0.2.1
+    Checking quick-error v1.2.3
+    Checking rusty-fork v0.3.1
+    Checking rand_xorshift v0.4.0
+    Checking unarray v0.1.4
+    Checking proptest v1.11.0
+   Compiling petgraph v0.8.3
+    Checking toml_writer v1.1.2+spec-1.1.0
+    Checking toml v0.9.12+spec-1.1.0
+   Compiling prost-build v0.14.4
+    Checking centraid-design v1.0.0-alpha.0 (/workspace/centraid/crates/design)
+    Checking minimal-lexical v0.2.1
+    Checking nom v7.1.3
+    Checking rusticata-macros v4.1.0
+   Compiling asn1-rs-derive v0.6.0
+   Compiling centraid-api-proto v1.0.0-alpha.0 (/workspace/centraid/crates/api-proto)
+   Compiling asn1-rs-impl v0.2.0
+    Checking asn1-rs v0.7.2
+   Compiling oid-registry v0.8.1
+    Checking der-parser v10.0.0
+    Checking data-encoding v2.11.1
+   Compiling cbindgen v0.29.4
+    Checking x509-parser v0.18.1
+    Checking unicode-ident v1.0.24
+    Checking proc-macro2 v1.0.107
+    Checking quote v1.0.47
+    Checking syn v2.0.119
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+    Checking centraid-protocol v1.0.0-alpha.0 (/workspace/centraid/crates/protocol)
+    Checking heck v0.5.0
+    Checking libloading v0.8.9
+    Checking centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+    Checking centraid-nativetools v1.0.0-alpha.0 (/workspace/centraid/crates/nativetools)
+    Checking centraid-assist-eval v1.0.0-alpha.0 (/workspace/centraid/crates/assist-eval)
+    Checking centraid-datagen v1.0.0-alpha.0 (/workspace/centraid/crates/datagen)
+    Checking centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+error[E0609]: no field `undo` on type `&RoomStatusLine`
+   --> crates/screens/tests/room_calendar_reminders_home.rs:319:20
+    |
+319 |     assert!(status.undo, "one atomic ICS import offers one guarded Undo");
+    |                    ^^^^ unknown field
+    |
+    = note: available fields are: `sentence`, `action_label`, `action_selector_id`, `refused`
+
+For more information about this error, try `rustc --explain E0609`.
+error: could not compile `centraid-screens` (test "room_calendar_reminders_home") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

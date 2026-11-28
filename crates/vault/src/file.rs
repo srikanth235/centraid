@@ -90,9 +90,21 @@ enum IndexFile {
     Foreign(i64),
 }
 
+/// Refuse a current-rung file whose schema differs from this build's.
+fn check_schema_connection(connection: &Connection, path: &Path) -> Result<()> {
+    let found = crate::format::schema_digest(connection)?;
+    if found == SCHEMA_DIGEST {
+        return Ok(());
+    }
+    Err(VaultError::SchemaMismatch {
+        path: path.to_path_buf(),
+        found,
+        expected: SCHEMA_DIGEST.to_owned(),
+    })
+}
+
 /// Look at the file at the index path WITHOUT changing it (it is opened read-only): a database that
 /// is not this build's index file is left exactly as it was found.
-///
 /// `self_id` is the vault's own person (`None` before the vault is founded). A file whose
 /// `index_state` names another vault, or another tokenizer version, is derived data of the wrong
 /// kind and is founded again.
@@ -409,9 +421,10 @@ impl Vault {
             }
             return Err(error);
         }
-        // The derived index file is founded after the vault has its name: a founding killed between
-        // the two leaves a vault with no index, which the next open founds again and owes everything.
-        found_index_file(&path)?;
+        // The derived index is founded by `attach_index` after the vault has its name. A founding
+        // killed between the two leaves a vault with no index, which the next open founds and owes
+        // every entity; creating it here as well would immediately make `attach_index` replace it
+        // because its initial `index_state` does not yet name this vault.
         let connection = Connection::open(&path)?;
         Self::apply_pragmas(&connection)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -446,7 +459,6 @@ impl Vault {
         if !path.exists() {
             return Err(VaultError::Missing { path });
         }
-        remove_pre_migration_copies(&path);
         let connection = Connection::open(&path)?;
 
         // The tag first: `user_version` on a file that is not ours means
@@ -474,6 +486,20 @@ impl Vault {
                 expected: head_version(),
             });
         }
+
+        // A file claiming to be at this rung must have this build's schema
+        // before any pragma or quick check asks SQLite to resolve current
+        // foreign-key table names. In particular, a released older layout can
+        // otherwise fail as an opaque `no such table` instead of the explicit
+        // schema-mismatch refusal. This read is schema-only and never changes
+        // the candidate file.
+        if found == head_version() {
+            check_schema_connection(&connection, &path)?;
+        }
+        // Do not collect snapshot siblings until this generation's schema
+        // identity has been accepted. An unsupported released layout is a
+        // refusal and must leave its surrounding evidence untouched too.
+        remove_pre_migration_copies(&path);
 
         Self::apply_pragmas(&connection)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -556,15 +582,7 @@ impl Vault {
     /// ladder whose schema digest is not [`SCHEMA_DIGEST`] was changed by something other than
     /// this build, and is refused rather than read.
     fn check_schema(&self) -> Result<()> {
-        let found = crate::format::schema_digest(&self.connection())?;
-        if found == SCHEMA_DIGEST {
-            return Ok(());
-        }
-        Err(VaultError::SchemaMismatch {
-            path: self.path.clone(),
-            found,
-            expected: SCHEMA_DIGEST.to_owned(),
-        })
+        check_schema_connection(&self.connection(), &self.path)
     }
 
     /// THE PRAGMA SET, IN ONE PLACE, ON EVERY CONNECTION THIS CRATE OPENS

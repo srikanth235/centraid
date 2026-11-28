@@ -1,0 +1,5 @@
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+   Compiling centraid-nativetools v1.0.0-alpha.0 (/workspace/centraid/crates/nativetools)
+    Finished `dev` profile [unoptimized] target(s) in 10.09s
+     Running `target/debug/nativetools export contracts/assist/export`
+{"dir":"contracts/assist/export","exported":["tools.json","tools.full.json","kind_card.txt","date_expr.schema.json","phrases.json","metadata.json","errors.json","identity.json","prompt.sig.txt","prompt.compact.txt","prompt.full.txt","prompt.s2.txt"]}

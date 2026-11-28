@@ -1,0 +1,9 @@
+   Compiling centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 20.34s
+     Running unittests src/lib.rs (target/debug/deps/centraid_screens-53464c2766132ef8)
+
+running 1 test
+test room::photos::free_space_tests::viewer_neighbor_read_failure_is_not_treated_as_an_empty_library ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 358 filtered out; finished in 0.00s

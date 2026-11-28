@@ -1,0 +1,19 @@
+{
+  "command": "cargo test -p centraid-vault --no-fail-fast",
+  "exit_code": 101,
+  "base_commit": "bf85015926bce8ef9c21c94bf004abdcf3c856aa",
+  "source_state": "Mutable remediation checkpoint; compiled before some later Vault and test-audit edits. No final whole-PR pass claimed.",
+  "passed": 1132,
+  "failed": 6,
+  "ignored": 2,
+  "target_summaries": 104,
+  "failing_targets": [
+    "commitments",
+    "docs_photos_follow",
+    "note_portable",
+    "ontology_graph",
+    "shared_verbs_people_follow"
+  ],
+  "original_log_sha256": "b77311ea78d8b96ad37bfc629b99d3d0d9395f7dc792a36a940aa93ca52efc44",
+  "readable_log_sha256": "b77311ea78d8b96ad37bfc629b99d3d0d9395f7dc792a36a940aa93ca52efc44"
+}

@@ -34,7 +34,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -529,7 +528,7 @@ internal fun RoomFilterSlot(
                 .clickable { open = true }
                 .testTag(filter.menu?.selector_id?.ifEmpty { "room-filter" } ?: "room-filter")
                 .clearAndSetSemantics {
-                    contentDescription = "Filter"
+                    contentDescription = KitWords.FILTER
                     role = Role.Button
                 },
             contentAlignment = Alignment.Center,
@@ -556,7 +555,7 @@ internal fun RoomFilterSlot(
         ) {
             if (filter.filtering && filter.clear_selector_id.isNotEmpty()) {
                 DropdownMenuItem(
-                    text = { Text("Clear filters", color = Surface.ink) },
+                    text = { Text(KitWords.CLEAR_FILTERS, color = Surface.ink) },
                     onClick = {
                         open = false
                         onTap(filter.clear_selector_id)
@@ -704,8 +703,11 @@ internal fun RoomSearchSlot(
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var seq by remember(search.selector_id) { mutableLongStateOf(0L) }
-    var term by remember(search.selector_id, search.term) { mutableStateOf(search.term) }
+    val textState = remember(search.selector_id) { RoomTextState(search.term, search.accepted_seq) }
+    var term by remember(search.selector_id) { mutableStateOf(search.term) }
+    LaunchedEffect(search.selector_id, search.term, search.accepted_seq) {
+        if (textState.onRustUpdate(search.term, search.accepted_seq)) term = textState.value
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(search.open_) {
         if (search.open_) runCatching { focus.requestFocus() }
@@ -750,8 +752,9 @@ internal fun RoomSearchSlot(
                         value = term,
                         onValueChange = { next ->
                             term = next
-                            seq += 1L
-                            onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = next))
+                            textState.onEdit(next)?.let { (text, seq) ->
+                                onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text))
+                            }
                         },
                         singleLine = true,
                         textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),

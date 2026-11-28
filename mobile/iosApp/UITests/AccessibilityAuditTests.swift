@@ -246,6 +246,23 @@ final class AccessibilityAuditTests: XCTestCase {
         )
     }
 
+    /// An opened note: back, the two editable values, then the editor's formatting controls.
+    @MainActor func testFocusOrderOpenNote() throws {
+        let app = launch(textSize: nil)
+        try open(app, tile: "tile/notes")
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'notes/note/' AND NOT identifier CONTAINS '/menu/'"))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the seeded Notes room has an openable note")
+        row.tap()
+        XCTAssertTrue(app.el("editor-body").waitForExistence(timeout: 10))
+        expectOrder(
+            try readingOrder(app),
+            ["^Back to Notes$", "^Title$", "^Note$", "^Heading$", "^Bold$"],
+            flow: "open a note"
+        )
+    }
+
     /// THE ADD ROOM SURVIVES A TEXT-SIZE SWEEP (#1202): `performAccessibilityAudit(for: .dynamicType)`
     /// walks every text size, and a room's lazy blocks must not bring the app down while they resize.
     @MainActor func testAddRoomSurvivesTextSizeSweep() throws {
@@ -515,34 +532,21 @@ final class AccessibilityAuditTests: XCTestCase {
         var frame: (@Sendable (CGRect, CGRect) -> Bool)? = nil
         /// Match the screen's name exactly, not its sheets (`Money`, not `Money More`).
         var exactScreen = false
-        /// Only an element that reaches down into the quick-add bar (its keys' top, when it is open).
-        var underBar = false
         /// Only an element under the floating band (its frame reaches into the strip the band's glass covers).
         var underBand = false
-        /// Only an element that starts above the foot of the Calendar's all-day lane (its fade included, 32pt): the hour grid scrolls
-        /// under that lane's wash, so what sits there is covered, not shown.
-        var underLane = false
-        /// Only an element the Day grid's now line passes through (its minute lies within the element's frame, 2pt either side).
-        var underNow = false
-        /// The element's identifier starts with this (a family of ids that end in a key).
-        var idPrefix: String? = nil
         /// The element's identifier matches this expression (a few ids of one kind).
         var idRegex: String? = nil
         /// The audit's own description of the element (its class, for a system view).
         var detail: String? = nil
-        func matches(screen: String, type: XCUIAccessibilityAuditType, id: String, label: String, frame: CGRect, in screenFrame: CGRect, barTop: CGFloat?, underBand under: Bool, laneBottom: CGFloat?, nowY: CGFloat?, detail text: String) -> Bool {
+        func matches(screen: String, type: XCUIAccessibilityAuditType, id: String, label: String, frame: CGRect, in screenFrame: CGRect, underBand under: Bool, detail text: String) -> Bool {
             (!underBand || under)
                 && (self.detail.map { text.range(of: $0, options: .regularExpression) != nil } ?? true)
                 && (self.screen.map { exactScreen ? $0 == screen : ($0 == screen || screen.hasPrefix($0 + " ")) } ?? true)
                 && self.type == type
                 && (self.id.map { $0 == id } ?? true)
-                && (idPrefix.map { id.hasPrefix($0) } ?? true)
                 && (idRegex.map { id.range(of: $0, options: .regularExpression) != nil } ?? true)
-                && (!underLane || (laneBottom.map { frame.minY < $0 + 32 } ?? false))
-                && (!underNow || (nowY.map { frame.minY - 2 <= $0 && $0 <= frame.maxY + 2 } ?? false))
                 && (self.label.map { label.range(of: $0, options: .regularExpression) != nil } ?? true)
                 && (self.frame.map { $0(frame, screenFrame) } ?? true)
-                && (!underBar || (barTop.map { frame.maxY > $0 } ?? false))
         }
     }
 
@@ -574,9 +578,6 @@ final class AccessibilityAuditTests: XCTestCase {
         // fails the thinnest glyphs (T, F, S) of the same face, colour and size, whose 8-pixel stems it
         // reads at a blended grey. They are one-letter labels of a button that says the whole day.
         Exemption(screen: "Calendar", type: .contrast, id: "", label: "^[MTWFS]$"),
-        // CALENDAR ADD, JOINING LINK: the field's frame is 201 x 54 pt, over the 44 floor both ways, so the hit read
-        // is not about its size (the one-line field it replaced was 22 pt tall and was not flagged).
-        Exemption(screen: "Calendar Add", type: .hitRegion, id: "agenda-editor-link", label: nil),
         // CALENDAR ADD, THE "Title" KEY: `text` ink, 14:1 on the page, in the semibold face; it sits just under the
         // bar's blurred scroll edge, which the audit samples with it.
         Exemption(screen: "Calendar Add", type: .contrast, id: "", label: "^Title$"),
@@ -589,36 +590,9 @@ final class AccessibilityAuditTests: XCTestCase {
         // labels) show blurred through it; the audit reads each smear as text with no element. Nothing is
         // there to label: the screenshot shows only blur.
         Exemption(screen: "Calendar More", type: .elementDetection, id: nil, label: nil),
-        // CALENDAR ADD, SAVE: the key is off until the event has a title, and an inactive control is outside
-        // the contrast rule (WCAG 1.4.3); the bar draws it dimmed. Its Dynamic Type read is the bar item's:
-        // the system bar sizes its own items.
-        Exemption(screen: "Calendar Add", type: .contrast, id: "agenda-editor-save", label: nil),
-        Exemption(screen: "Calendar Add", type: .dynamicType, id: "agenda-editor-save", label: nil),
         // CALENDAR, THE MONTH CHIP: a bar item too (the Day and Week bar's leading key, "November"; its frame grew
         // 96 -> 111 pt across the whole range).
         Exemption(screen: "Calendar", type: .dynamicType, id: "", label: "^(January|February|March|April|May|June|July|August|September|October|November|December)$"),
-        // CALENDAR, A BLOCK'S TITLE AND TIME: the hour grid holds at `xxxLarge` by design (behaviour.md,
-        // Accessibility: "like the calendar's seven-day grids"; AgendaCalendarViews: "THE HOUR GRID HOLDS"),
-        // and a block's words are inside it, so the audit reads them as partly scaling. They do grow to
-        // `xxxLarge`: s4-proof/calendar-block-default.png and calendar-block-xxxl.png.
-        Exemption(screen: "Calendar", type: .dynamicType, id: "agenda-grid-block-title", label: nil),
-        Exemption(screen: "Calendar", type: .dynamicType, id: "agenda-grid-block-detail", label: nil),
-        // CALENDAR, THE HOUR GRID UNDER THE ALL-DAY LANE: the grid scrolls beneath the lane's chips, which are
-        // drawn over it, so a block's title or time that sits there is covered (its ink is read against the
-        // chips' wash). The same words pass once scrolled into the grid: s4-proof/calendar-lane-covers-grid.png.
-        Exemption(screen: "Calendar", type: .contrast, id: "agenda-grid-block-title", label: nil, underLane: true),
-        Exemption(screen: "Calendar", type: .contrast, id: "agenda-grid-block-detail", label: nil, underLane: true),
-        // CALENDAR, THE NOW LINE THROUGH A BLOCK'S WORDS: for the first minutes of an event the accent's 2pt now rule
-        // is drawn across the head of its block, over the title and time, and the audit reads the rule's pixels as
-        // the words' ground. It is the clock's doing (the demo's events sit at fixed hours, the run at whatever
-        // time it starts), and it is the design (the line is over the blocks, as in every calendar); only the block
-        // the line is inside is excused, by its minute. The words are whole: s4-proof/dark-Calendar.png ("Design
-        // review" with the line through its head, read in full).
-        Exemption(screen: "Calendar", type: .contrast, id: nil, label: nil, exactScreen: true, underNow: true, idRegex: "^agenda-grid-block-(title|detail)$"),
-        // CALENDAR, THE FOOT GRIP OF A MOVABLE BLOCK: a drag on the foot moves the block's end, over a 16pt
-        // strip of the block's own foot. It is not a control to aim at: the block is the target, and VoiceOver
-        // adjusts the end through the grip's adjustable action (`agenda-grid-block-resize-*`, "Change end time").
-        Exemption(screen: "Calendar", type: .hitRegion, id: nil, label: "^Change end time$", idPrefix: "agenda-grid-block-resize-"),
         // CALENDAR, TEXT PEEKING FROM UNDER THE BAND: the hour grid runs under the band's glass, and a label cut
         // by it (the "18:00" mark half-drawn at the foot) is text the audit finds with no element.
         // Proof: s4-proof/calendar-lane-covers-grid.png, foot of the page.
@@ -666,10 +640,6 @@ final class AccessibilityAuditTests: XCTestCase {
         // band over the page), and the audit reads the glass and the blur as the text's ground. These
         // are the elements that reach into the band's zone (the bottom 120 pt) or lie below the screen. Every
         // other element of the page is audited, and the same rows pass when scrolled clear of the band.
-        // REMINDERS ADD: the quick-add bar and its keys sit over the foot of the page (the page is
-        // clipped at the bar), so whatever the page has down there ("My Lists", the lower tiles at the
-        // largest sizes) is in the hierarchy and under the bar's plate, not on screen as drawn.
-        Exemption(screen: "Reminders Add", type: .contrast, id: nil, label: nil, exactScreen: true, underBar: true),
         // PEOPLE AND REMINDERS: ROWS OF A LAZY LIST. The roster (a `LazyVStack`) and the Reminders page
         // (a `List`) recycle their rows, and the audit's text-size sweep loses a recycled row as the
         // text grows and reports its text as "partially unsupported". The same roster drawn eagerly
@@ -830,15 +800,9 @@ final class AccessibilityAuditTests: XCTestCase {
             flagged = []
             // BOUNDED BY CONSTRUCTION (#1202): every read of the app or of an issue's element is a query over
             // XCUITest's channel to the app (`app.frame` was read once per exemption, ~70 times an issue, so
-            // a screen with 60 issues cost minutes). The frame and the two anchors are read ONCE per audit,
-            // and an issue's element is read ONCE, as a snapshot.
+            // a screen with 60 issues cost minutes). The screen frame is read once per audit, and each issue's
+            // element is read once as a snapshot.
             let appFrame = app.frame
-            var barTop: CGFloat?
-            if screen.hasPrefix("Reminders Add") { let bar = app.el("agenda-quick-tool-date"); barTop = bar.exists ? bar.frame.minY - 8 : nil }
-            var laneBottom: CGFloat?
-            if screen == "Calendar" { let lane = app.el("agenda-all-day-lane"); laneBottom = lane.exists ? lane.frame.maxY : nil }
-            var nowY: CGFloat?
-            if screen == "Calendar" { let now = app.el("agenda-now-line"); nowY = now.exists ? now.frame.midY : nil }
             do {
                 try app.performAccessibilityAudit { issue in
                     let snap = try? issue.element?.snapshot()
@@ -847,7 +811,7 @@ final class AccessibilityAuditTests: XCTestCase {
                     let frame = snap?.frame ?? .zero
                     print("A11Y-ISSUE|\(mode)|\(screen)|\(issue.auditType.rawValue)|\(issue.compactDescription)|id=\(id)|label=\(label)|type=\(snap?.elementType.rawValue ?? 0)|frame=\(frame)|\(issue.detailedDescription)")
                     let under = snap.map { $0.frame.height > 0 && $0.frame.maxY > appFrame.height - 96 } ?? true // no element: the audit could not place it, and the only unplaced contrast reads are of the blurred page under the band
-                    if Self.exemptions.contains(where: { $0.matches(screen: screen, type: issue.auditType, id: id, label: label, frame: frame, in: appFrame, barTop: barTop, underBand: under, laneBottom: laneBottom, nowY: nowY, detail: issue.detailedDescription) }) {
+                    if Self.exemptions.contains(where: { $0.matches(screen: screen, type: issue.auditType, id: id, label: label, frame: frame, in: appFrame, underBand: under, detail: issue.detailedDescription) }) {
                         return true
                     }
                     print("A11Y-OPEN|\(mode)|\(screen)|\(issue.auditType.rawValue)|id=\(id)|label=\(label)|frame=\(frame)|\(issue.detailedDescription)")
@@ -896,7 +860,7 @@ final class AccessibilityAuditTests: XCTestCase {
                 let label = snap?.label ?? ""
                 let frame = snap?.frame ?? .zero
                 let under = snap.map { $0.frame.height > 0 && $0.frame.maxY > appFrame.height - 96 } ?? true
-                if !Self.exemptions.contains(where: { $0.matches(screen: screen, type: issue.auditType, id: id, label: label, frame: frame, in: appFrame, barTop: nil, underBand: under, laneBottom: nil, nowY: nil, detail: issue.detailedDescription) }) {
+                if !Self.exemptions.contains(where: { $0.matches(screen: screen, type: issue.auditType, id: id, label: label, frame: frame, in: appFrame, underBand: under, detail: issue.detailedDescription) }) {
                     seen.append("\(id)|\(label)")
                 }
                 return true

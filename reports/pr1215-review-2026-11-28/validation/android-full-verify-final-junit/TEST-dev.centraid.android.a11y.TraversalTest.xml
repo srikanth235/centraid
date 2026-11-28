@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.a11y.TraversalTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:34:12.494Z" hostname="4418e1e57012" time="1.456">
+  <properties/>
+  <testcase name="realCoreLockerWallReadsReasonBeforeUnlockAction" classname="dev.centraid.android.a11y.TraversalTest" time="0.352"/>
+  <testcase name="homeReadsTitleThenTilesThenBand" classname="dev.centraid.android.a11y.TraversalTest" time="0.355"/>
+  <testcase name="thePairPageReadsTheTitleThenTheStepsThenTheDecision" classname="dev.centraid.android.a11y.TraversalTest" time="0.285"/>
+  <testcase name="settingsReadsTitleThenAppearanceOptions" classname="dev.centraid.android.a11y.TraversalTest" time="0.22"/>
+  <testcase name="backupReadsTitleThenStatusLine" classname="dev.centraid.android.a11y.TraversalTest" time="0.233"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

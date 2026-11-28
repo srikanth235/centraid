@@ -1,6 +1,6 @@
 # `cargo xtask` — the cross-cutting gate
 
-`cargo xtask gate --profile <local|pr|nightly|release|mobile-jvm>` is the **only** gate entrypoint CI runs ([#1020](https://github.com/srikanth235/centraid/issues/1020)). Rule two of this repository is "never compromise on tooling", and the product is three languages: anything that must hold across Rust, Kotlin and TypeScript cannot live inside any one of them, so it lives here.
+`cargo xtask gate --profile <local|pr|nightly|release|mobile-jvm>` is the **only** gate entrypoint CI runs ([#1020](https://github.com/srikanth235/centraid/issues/1020)). Rule two of this repository is "never compromise on tooling". Cross-cutting rules for the Rust core and the Kotlin and Swift shells live here; the Astro sites use Bun only for their build and smoke scripts.
 
 ```bash
 cargo xtask gate --profile local     # the edit-run loop
@@ -20,7 +20,7 @@ cargo xtask artifact-key --triple <t>  # the prebuilt core's cache key
 
 ## The tree a run scans is **the current directory's**
 
-Every path-based rule — `sql-confinement`, `no-listening-socket`, `abi-five-symbols`, `sites`, `commonmain-no-platform-import` — reads files under one root, and that root is resolved when the binary RUNS: `git rev-parse --show-toplevel` from the current directory, then a walk up for the `rust-toolchain.toml` + `Cargo.toml` pair only the root carries, then the compile-time manifest path with a warning on stderr.
+Every path-based rule — `sql-confinement`, `no-listening-socket`, `abi-five-symbols`, `commonmain-no-platform-import` — reads files under one root, and that root is resolved when the binary RUNS: `git rev-parse --show-toplevel` from the current directory, then a walk up for the `rust-toolchain.toml` + `Cargo.toml` pair only the root carries, then the compile-time manifest path with a warning on stderr. The `sites` step selects changes by its declared build inputs; it is not one of these root-scanning rules.
 
 A root baked in at compile time (`env!("CARGO_MANIFEST_DIR")`) would be wrong under a shared `CARGO_TARGET_DIR`: the cached binary belongs to whichever worktree built it last, the gate scans **that** worktree, and the failure direction is _reports clean_ ([#1020](https://github.com/srikanth235/centraid/issues/1020)). `cargo xtask repo-root` prints the answer in one line, and `crates/xtask/tests/repo_root.rs` runs the compiled binary from a second checkout and asserts it reports that checkout.
 
@@ -149,17 +149,20 @@ Four of them, one per invariant in the issue's _Execution plan → Invariants_, 
 | `abi-five-symbols` | `crates/core-ffi` exports exactly five `extern "C"` symbols |
 | `no-listening-socket` | no listener (`TcpListener::bind`, an offered ALPN, an `accept`) outside the one allowlisted gateway file |
 | `commonmain-no-platform-import` | no `android.`/`java.`/`platform.`/`kotlinx.cinterop` import under `mobile/core/src/commonMain` |
-| `no-kmp-shared` | no the removed shared module, no `:shared` Gradle module or task, no `import CentraidShared`, no `dev.centraid.shared`, no `CentraidShared` framework in a build, workflow or script |
+| `no-kmp-shared` | no KMP shared module, `:shared` Gradle module or task, `import CentraidShared`, `dev.centraid.shared`, or `CentraidShared` framework in a build, workflow or script |
 | `no-command-request` | no `command.proto`, no import of it and no `Command` arm in `Request.kind`: a write is a screen's `act` |
 | `native-accessibility` | every Compose `Icon`/`Image` carries a `contentDescription`, a `null` one says `// decorative`, and every SwiftUI `Image(systemName:)` has an `accessibilityLabel` or `accessibilityHidden(true)` |
-| `no-tasks-namespace` | no `tasks` directory, app id or `tasks.` prefix in a shell's production sources, and no the retired tasks copy |
+| `no-tasks-namespace` | no `tasks` directory, app id or `tasks.` prefix in a shell's production sources, and no retired tasks copy |
 | `native-spells-no-screen-id` | no shell source spells a screen id a Rust `Registry::with` registers |
 | `native-names-no-command` | no shell or JVM-binding production source names a command of `contracts/schema/vault-commands.txt` |
 | `walker-platform-law` | the camera-roll performer never copies a library original (only a hand-off the member asked for — Share, Download, Edit — does, through `exportOriginal` / `copyLibraryOriginal`), forces iCloud on, reads a deletion as news, reads `OffsetTime` or sizes from `available()`; once a shell performs `RollPage`, it makes the platform calls the walk needs |
+| `copy-budget` | the Rust and copy catalogues stay within each app's measured word budget and do not revive retired product copy |
+| `journey-ledger` | declared performance journeys, volumes, hardware, spans and consumers are structurally complete and point to existing tests |
+| `skills` | each skill has valid frontmatter, links and a router table |
 | `native-shell-parity` ([`src/native_parity.rs`](src/native_parity.rs), [#1152](https://github.com/srikanth235/centraid/issues/1152)) | every field of the `*_screens.proto` and `screens.proto` messages (oneof arms in, enum values out) is read by both the Compose and the SwiftUI shell, or is a row of the register ([`src/native_parity_register.rs`](src/native_parity_register.rs)) as `Platform` (the other platform has no such thing, with why), `Gap` (a lane owes the read; lane `F` is read by neither and waits for the owner to expose or delete it), `RustOnly` (Rust writes it and reads it back, or hands it from one screen or service to another) or `Runtime` (the runtime originates or consumes it); an unregistered one-sided or unread field, a row whose gap has closed, a `RustOnly` or `Runtime` row whose field a shell now spells, a row whose observed side disagrees and a row naming no field all fail. The match is by field name, not by message, comments cut |
 | `data-pin` ([`src/data_pin.rs`](src/data_pin.rs)) | the training data is for the tool contract the app serves. `crates/assist/data.json` pins the data version (its repos, the version) with the tools mode and the hashes of the tool catalogue, the static prompt and the data catalogue it was rendered for. The rule asks the runtime for its hashes in the pinned mode (the `runtime_hashes` example, offline) and for the data catalogue's (`datagen catalog`, offline) and fails when any differs from the pin, saying in words which hash moved, that data `<version>` was built for a different tool contract, and the two ways out: publish a new data version and update the pin, or mark it stale (`"stale": {"since": "<what changed, one line>", "level": "wording\|shape\|behaviour\|coverage", "at": {"tools_hash": "…", "prompt_hash": "…", "catalog_hash": "…"}}`) after running `datagen drift`. A stale pin passes and prints a `notice:` line under the rule, but only for the contract it was marked at: when the runtime's hashes differ from the pin, `at` must equal the runtime's value of each hash that moved, or the rule fails and prints the current hashes to copy into `at` (the pin's own hashes are not edited to get past it) |
 
-A rule whose subject directory is absent prints `PENDING` with the reason rather than passing silently.
+Rules whose source tree is an expected future-wave subject can print `PENDING` with the absent path; required ledgers such as `tests/journeys.json` and `.claude/skills/` fail when missing.
 
 
 **`crates/xtask` is exempt from the two source-scanning rules** because it holds their patterns: the SQL keyword table and the listener patterns are string literals in this crate, so scanning the runner with its own rules would report the rules themselves. It is one named directory, it ships in no artifact, and it opens no socket. Every rule has a unit test with a fixture that **must** be caught — a rule with no demonstrated red is a claim, not a gate.

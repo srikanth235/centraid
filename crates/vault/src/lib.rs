@@ -12,8 +12,7 @@
 //!
 //! | Consumer | What it uses |
 //! |---|---|
-//! | `crates/apps/kit` | [`Vault::page_raw`], [`page::and_row_filters`], [`page::apply_field_mask`], [`commands::Registry`] |
-//! | `crates/search` | the `search` index [`index`] keeps, read through [`Vault::read`] |
+//! //! | `crates/search` | the `search` index [`index`] keeps, read through [`Vault::read`] |
 //! | `crates/core` | [`Vault`], its commands and doors, [`backup`], [`blob`] |
 //!
 //! `crates/api-proto` is deliberately **not** a dependency: everything here is
@@ -81,6 +80,6 @@ pub use commands::{
 pub use error::{IntentRefusal, RebootstrapReason, Result, VaultError};
 pub use file::{Vault, durability_pragmas};
 pub use format::{APPLICATION_ID, SCHEMA_DIGEST};
-pub use log::{ChangeCensus, CommitResult, CommitTx};
+pub use log::{ChangeCensus, CommitResult, CommitTx, SettledEntity};
 pub use migrations::head_version;
 pub use value::{RowImage, Value};

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="PhraseRoundTripSpec[jvm]" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T16:01:30.359Z" hostname="4418e1e57012" time="0.081">
+  <properties/>
+  <testcase name="minted words check valid and seed to the 64 bytes the synchronised store keeps[jvm]" classname="dev.centraid.core.PhraseRoundTripSpec" time="0.047"/>
+  <testcase name="a phrase that is not one is a REFUSAL with its code, decoded off BAD_ARGUMENT, naming no word[jvm]" classname="dev.centraid.core.PhraseRoundTripSpec" time="0.03"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

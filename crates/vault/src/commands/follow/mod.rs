@@ -63,7 +63,7 @@ mod totals;
 use std::collections::BTreeMap;
 
 use rusqlite::Connection;
-use serde_json::{Map, Value as Json};
+use serde_json::{Map, Value as Json, json};
 
 use crate::commands::CommandCtx;
 use crate::error::Result;
@@ -74,10 +74,32 @@ pub use commands::{
     Difference, ItemDifference, definitions, definitions_for, differences, differences_in,
     pass_schema,
 };
-pub use merge::apply;
+pub use merge::{apply, apply_input_with_home};
 pub use sources::move_sources;
 pub use systems::{SYSTEMS, Systems, canonical_instants};
 pub use totals::write_day_totals;
+
+/// Apply one already parsed statement through the same source-keyed merge used by a follow pass.
+/// The caller must have validated the account and every row before invoking this in its command
+/// transaction.
+pub fn import_statement(
+    ctx: &CommandCtx<'_, '_>,
+    account_id: &str,
+    records: &[Json],
+) -> Result<Json> {
+    let label: String = ctx.connection().query_row(
+        "SELECT title FROM entity WHERE id = ?1 AND kind = 'account' AND deleted_at IS NULL",
+        [account_id],
+        |row| row.get(0),
+    )?;
+    let input = json!({
+        "origin": {"ref": account_id, "label": label, "fills": account_id},
+        "records": records,
+        "complete": false,
+        "return_ids": true
+    });
+    merge::apply_input(ctx, &systems::STATEMENT, &input)
+}
 
 /// The origin a batch of records came from, as a map's defaults see it.
 pub struct OriginRow {

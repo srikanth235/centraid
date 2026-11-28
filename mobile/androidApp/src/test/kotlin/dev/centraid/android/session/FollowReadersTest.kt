@@ -2,7 +2,15 @@ package dev.centraid.android.session
 
 import android.database.MatrixCursor
 import android.provider.ContactsContract
+import android.provider.CalendarContract
+import centraid.core.v1.DeviceResponse
+import centraid.core.v1.Envelope
+import centraid.core.v1.Response
+import centraid.core.v1.ShellStoreRead
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -31,6 +39,93 @@ class FollowReadersTest {
     @Test
     fun aSuccessfulEmptyReadRemainsAnEmptyRead() {
         assertEquals(emptyList<String>(), emptyList<String>().requireStoreRead())
+    }
+
+    @Test
+    fun emptyDevicePutResponseAcknowledgesTheWriteWithoutAGetFoundFlag() {
+        val putAck = dev.centraid.core.CoreOutcome.Answered(
+            Envelope(response = Response(device = DeviceResponse())),
+        )
+        assertTrue(devicePutAcknowledged(putAck))
+        assertFalse(
+            devicePutAcknowledged(
+                dev.centraid.core.CoreOutcome.Answered(Envelope(response = Response())),
+            ),
+        )
+        assertFalse(devicePutAcknowledged(dev.centraid.core.CoreOutcome.Failed(dev.centraid.core.CoreFailure.Closed)))
+    }
+
+    @Test
+    fun recurringCalendarRowsWithNullEndUseProviderDuration() {
+        val start = 1_793_520_000_000L
+        assertEquals(start + 3_600_000L, FollowReaders.calendarEventEnd(start, null, "PT1H"))
+        assertEquals(start + 7L * 24 * 60 * 60 * 1000, FollowReaders.calendarEventEnd(start, null, "P1W"))
+        assertEquals(start, FollowReaders.calendarEventEnd(start, null, null))
+        assertEquals(start, FollowReaders.calendarEventEnd(start, start - 1, "broken"))
+    }
+
+    @Test
+    fun recurringProviderRowUsesDurationWhenDtendIsNull() {
+        val start = System.currentTimeMillis()
+        val query: PhoneStoreQuery = { uri, projection, _, _, _ ->
+            when (uri) {
+                CalendarContract.Calendars.CONTENT_URI -> MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any?>(3L, "Work", "local", "member", "work-calendar"))
+                }
+                CalendarContract.Events.CONTENT_URI -> MatrixCursor(projection).apply {
+                    addRow(
+                        arrayOf<Any?>(
+                            19L, "Standup", start, null, "PT1H", "UTC", 0,
+                            "", "", "FREQ=WEEKLY", CalendarContract.Events.AVAILABILITY_BUSY, "event-19",
+                        ),
+                    )
+                }
+                else -> error("Unexpected Calendar provider URI: $uri")
+            }
+        }
+        val snapshot = JSONObject(
+            FollowReaders.calendar(
+                RuntimeEnvironment.getApplication(),
+                ShellStoreRead(days_back = 30, days_on = 60),
+                ZoneId.of("UTC"),
+                query,
+            ),
+        ).getJSONArray("snapshots").getJSONObject(0)
+        val fields = snapshot.getJSONArray("records").getJSONObject(0).getJSONObject("fields")
+        val expectedEnd = Instant.ofEpochMilli(start + 3_600_000L)
+            .atZone(ZoneId.of("UTC")).toLocalDateTime().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+
+        assertEquals(expectedEnd, fields.getString("ends"))
+    }
+
+    @Test
+    fun onlyTheExactGoogleContactsBirthdaysCalendarIsExcluded() {
+        val query: PhoneStoreQuery = { uri, projection, _, _, _ ->
+            when (uri) {
+                CalendarContract.Calendars.CONTENT_URI -> MatrixCursor(projection).apply {
+                    addRow(arrayOf<Any?>(1L, "Birthdays", "com.google", "member@gmail.com", "addressbook#contacts@group.v.calendar.google.com"))
+                    addRow(arrayOf<Any?>(2L, "Holidays", "com.google", "member@gmail.com", "en.uk#holiday@group.v.calendar.google.com"))
+                    addRow(arrayOf<Any?>(3L, "Team", "com.google", "team@example.com", "team-calendar"))
+                    addRow(arrayOf<Any?>(4L, "Local", "LOCAL", "member", "addressbook#contacts@group.v.calendar.google.com"))
+                }
+                CalendarContract.Events.CONTENT_URI -> MatrixCursor(projection)
+                else -> error("Unexpected Calendar provider URI: $uri")
+            }
+        }
+
+        val snapshots = JSONObject(
+            FollowReaders.calendar(
+                RuntimeEnvironment.getApplication(),
+                ShellStoreRead(days_back = 30, days_on = 60),
+                ZoneId.of("UTC"),
+                query,
+            ),
+        ).getJSONArray("snapshots")
+
+        assertEquals(3, snapshots.length())
+        assertEquals("Holidays", snapshots.getJSONObject(0).getJSONObject("origin").getString("label"))
+        assertEquals("Team", snapshots.getJSONObject(1).getJSONObject("origin").getString("label"))
+        assertEquals("Local", snapshots.getJSONObject(2).getJSONObject("origin").getString("label"))
     }
 
     @Test
@@ -78,13 +173,17 @@ class FollowReadersTest {
         assertFalse(last.owners.containsKey(uri))
     }
 
-    private fun contactsQuery(includeGraceDetails: Boolean): PhoneStoreQuery = { uri, projection, _, _, _ ->
+    private fun contactsQuery(includeGraceDetails: Boolean): PhoneStoreQuery = { uri, projection, selection, args, _ ->
         when (uri) {
             ContactsContract.Contacts.CONTENT_URI -> MatrixCursor(projection).apply {
                 addRow(arrayOf<Any?>(9L, "grace", "Grace Hopper", if (includeGraceDetails) "Hopper, Grace" else null, null))
                 addRow(arrayOf<Any?>(10L, "navy", "", "", null))
             }
-            ContactsContract.Data.CONTENT_URI -> MatrixCursor(projection).apply {
+            ContactsContract.Data.CONTENT_URI -> {
+                assertEquals(8, args?.size)
+                assertEquals(8, selection?.count { it == '?' })
+                assertTrue(args.orEmpty().contains(ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE))
+                MatrixCursor(projection).apply {
                 if (includeGraceDetails) {
                     addRow(arrayOf<Any?>(
                         9L, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
@@ -103,6 +202,7 @@ class FollowReadersTest {
                     10L, ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
                     "US Navy", null, null, null, null, null, null, null, null,
                 ))
+                }
             }
             else -> error("Unexpected Contacts provider URI: $uri")
         }

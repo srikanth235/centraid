@@ -219,13 +219,18 @@ pub(crate) fn install(connection: &Connection) -> Result<()> {
 /// Close the history of a commit: for each entity the commit recorded, keep its earlier state
 /// if it is not the state it has now. Called with the body's writes made, before `COMMIT`.
 ///
-/// Returns how many versions were written.
-pub(crate) fn settle(connection: &Connection, now: &str, settling: &Settling) -> Result<usize> {
-    let seen: Vec<(String, String, Option<String>)> = {
+/// Returns actual changed entities and their settled revision heads. Born rows have head zero;
+/// no-op writes and entities deleted by this commit are omitted.
+pub(crate) fn settle(
+    connection: &Connection,
+    now: &str,
+    settling: &Settling,
+) -> Result<Vec<crate::log::SettledEntity>> {
+    let seen: Vec<(String, Option<String>, Option<String>)> = {
         let mut statement = connection.prepare_cached(&format!(
             "SELECT s.entity_id, s.state,
                     (SELECT v.state FROM temp.{STATE_VIEW} v WHERE v.entity_id = s.entity_id)
-               FROM temp.{SEEN} s WHERE s.state IS NOT NULL"
+               FROM temp.{SEEN} s"
         ))?;
         statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -233,20 +238,26 @@ pub(crate) fn settle(connection: &Connection, now: &str, settling: &Settling) ->
     };
     // Cleared whether or not anything is kept: the next commit starts with an empty list.
     connection.execute_batch(&format!("DELETE FROM temp.{SEEN}"))?;
-    let mut written = 0;
+    let mut settled_entities = Vec::new();
     for (id, before, after) in seen {
         // An entity that is gone (a purge) has no history to add: its rows go with it.
         let Some(after) = after else { continue };
-        if before == after {
+        if before.as_ref() == Some(&after) {
             continue;
         }
-        if settling.quiet && folds(connection, &id, &before, &after, now, settling)? {
-            continue;
+        let created = before.is_none();
+        if let Some(before) = before
+            && !(settling.quiet && folds(connection, &id, &before, &after, now, settling)?)
+        {
+            keep(connection, &id, &before, &after, now, settling)?;
         }
-        keep(connection, &id, &before, &after, now, settling)?;
-        written += 1;
+        settled_entities.push(crate::log::SettledEntity {
+            id: id.clone(),
+            created,
+            revision_head: head(connection, &id)?,
+        });
     }
-    Ok(written)
+    Ok(settled_entities)
 }
 
 /// How long a quiet-save session may sit idle before the next quiet save starts a new version.

@@ -2,6 +2,9 @@ use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
+use centraid_domain::apps::notes as note_reads;
+use centraid_domain::apps::photos as photo_reads;
+use centraid_domain::read::{Args, Reader};
 use centraid_screens::room::snapshot;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::json;
@@ -15,7 +18,13 @@ const NOTE: &str = "01900000-0000-7000-8000-000000009020";
 const BOOK: &str = "01900000-0000-7000-8000-000000009030";
 const PHOTO_SOURCE: &str = "01900000-0000-7000-8000-000000009040";
 const PHOTO_PLACE: &str = "01900000-0000-7000-8000-000000009050";
-const SOURCE_BLOB: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0xf8,
+    0x0f, 0x00, 0x01, 0x04, 0x01, 0x00, 0x5f, 0xe5, 0xc3, 0x4b, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
 
 fn phone(dir: &std::path::Path) -> Handle {
     let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
@@ -277,6 +286,7 @@ fn staged_file_picker_adds_a_real_homed_attachment_with_undo() {
         .expect("the attachment menu opens the native file picker");
     let bytes = b"%PDF-1.7\nreceipt bytes";
     let staged = stage(&handle, "application/pdf", bytes);
+    let staged_hash = staged.content_hash.clone();
     let attached = send_response(
         &handle,
         note.instance,
@@ -309,6 +319,46 @@ fn staged_file_picker_adds_a_real_homed_attachment_with_undo() {
             .action_label,
         "Undo"
     );
+
+    let vault_path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    let reader = Reader::open(vault_path).expect("note assets are readable");
+    let asset = reader
+        .run(&note_reads::ASSETS, &Args::new().text("id", NOTE))
+        .expect("asset read")
+        .rows
+        .into_iter()
+        .find(|asset| asset.name == "Receipt.pdf")
+        .expect("the attachment belongs to this note");
+    assert_eq!(asset.blob, staged_hash);
+    assert_eq!(asset.media_type, "application/pdf");
+
+    let urls = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+                refs: vec![wire::ContentRef {
+                    content_id: staged_hash.clone(),
+                    ..Default::default()
+                }],
+            })),
+        })
+        .expect("ContentUrls resolves the staged blob")
+        .kind
+        .expect("ContentUrls response");
+    let wire::response::Kind::ContentUrls(urls) = urls else {
+        panic!("ContentUrls response");
+    };
+    let location = urls.urls.first().expect("one local attachment");
+    assert_eq!(location.content_id, staged_hash);
+    assert_eq!(location.media_type, "application/pdf");
+    assert_eq!(
+        location.byte_size,
+        i64::try_from(bytes.len()).expect("fixture size fits i64")
+    );
+    assert_eq!(location.source, wire::ContentSource::Store as i32);
+    let path = location.path.as_ref().expect("attachment path");
+    assert_eq!(std::fs::read(path).expect("attachment bytes"), bytes);
 }
 
 #[test]
@@ -375,15 +425,17 @@ fn photo_picker_saves_an_edited_copy_with_source_moment_place_and_cancel_safety(
         )
         .expect("place command");
     assert_eq!(place.status, centraid_vault::CommandStatus::Executed);
+    let source_bytes = stage(&handle, "image/png", TINY_PNG);
+    let source_hash = source_bytes.content_hash.clone();
     let source = handle
         .command(
             "photo.add",
             &serde_json::json!({
                 "id": PHOTO_SOURCE,
                 "title": "Original beach photo",
-                "blob": SOURCE_BLOB,
-                "size": 1200,
-                "media_type": "image/jpeg",
+                "blob": source_hash,
+                "size": source_bytes.byte_size,
+                "media_type": "image/png",
                 "form": "photo",
                 "taken_at": "2026-11-20T10:15:00.000Z",
                 "place_id": PHOTO_PLACE
@@ -609,11 +661,36 @@ fn photo_picker_saves_an_edited_copy_with_source_moment_place_and_cancel_safety(
         .expect("the independent photo has the picked bytes");
     let edited_id = location.content_id.clone();
     assert_ne!(edited_id, PHOTO_SOURCE);
-    assert_ne!(expected_blob, SOURCE_BLOB);
-    assert_eq!(location.content_id, edited_id);
     assert_eq!(location.source, wire::ContentSource::Store as i32);
     assert_eq!(location.media_type, "image/png");
     assert!(location.embeddable);
+    let vault_path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("the vault path is available");
+    let reader = Reader::open(vault_path).expect("photo rows are readable");
+    let photo = |id: &str| {
+        reader
+            .run(&photo_reads::BY_ID, &Args::new().text("id", id))
+            .expect("photo read succeeds")
+            .rows
+            .into_iter()
+            .next()
+            .expect("photo row exists")
+    };
+    let source = photo(PHOTO_SOURCE);
+    let edited_row = photo(&edited_id);
+    assert_eq!(
+        source.blob, source_bytes.content_hash,
+        "source blob is read from the vault"
+    );
+    assert_eq!(
+        edited_row.blob, expected_blob,
+        "edited blob matches staged bytes"
+    );
+    assert_ne!(
+        edited_row.blob, source.blob,
+        "editing creates independent bytes"
+    );
     let bytes = std::fs::read(location.path.as_ref().expect("edited photo path"))
         .expect("the edited photo bytes are present");
     assert_eq!(bytes, b"member finished image bytes");

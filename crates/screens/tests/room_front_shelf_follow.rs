@@ -2,7 +2,7 @@
 
 mod vault_support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Handle, vaults::Vaults as _};
@@ -23,22 +23,37 @@ fn follow(handle: &Handle, request: wire::FollowRequest) -> wire::FollowResponse
 }
 
 fn next_contacts_read(handle: &Handle) -> wire::ShellEffect {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
+    for _ in 0..16 {
         let event = handle
-            .next_event(left.min(Duration::from_millis(100)))
-            .expect("the front event queue stays open");
-        let Some(wire::event::Kind::Effect(effect)) = event.and_then(|event| event.kind) else {
-            assert!(Instant::now() < deadline, "the contacts read arrives");
-            continue;
-        };
-        if matches!(effect.kind.as_ref(), Some(wire::shell_effect::Kind::StoreRead(read)) if read.system == "contacts")
-        {
-            return effect;
+            .next_event(Duration::ZERO)
+            .expect("the front event queue stays open")
+            .expect("the synchronous Follow request enqueues its store read");
+        match event.kind {
+            Some(wire::event::Kind::Effect(effect)) if matches!(effect.kind.as_ref(), Some(wire::shell_effect::Kind::StoreRead(read)) if read.system == "contacts") =>
+            {
+                return effect;
+            }
+            Some(wire::event::Kind::Effect(effect)) if matches!(effect.kind.as_ref(), Some(wire::shell_effect::Kind::PhoneWatch(watch)) if watch.system == "contacts") =>
+                {}
+            Some(wire::event::Kind::Screen(update)) => {
+                for request in update.effects {
+                    match request.effect.and_then(|effect| effect.kind) {
+                        Some(wire::effect::Kind::ClipboardClearOwned(clear)) => {
+                            assert!(!clear.vault_id.is_empty());
+                        }
+                        other => panic!("unexpected vault-boundary screen effect: {other:?}"),
+                    }
+                }
+            }
+            Some(wire::event::Kind::Change(_)) => {}
+            other => {
+                panic!(
+                    "expected shelf/Follow changes followed by contacts StoreRead, got {other:?}"
+                )
+            }
         }
-        assert!(Instant::now() < deadline, "the contacts read arrives");
     }
+    panic!("the contacts StoreRead was not emitted after shelf/Follow changes")
 }
 
 fn snapshot(title: &str) -> String {

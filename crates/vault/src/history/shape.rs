@@ -853,8 +853,8 @@ impl Shape {
             mark_reindex("old.series_id"),
         );
         // What a phone store states decides whether the phone or the vault alerts for a record
-        // (`alerts::phone_holds`): a source written, changed or gone, and an origin retired (or taken
-        // up again), queue the records they name for the index file. Nothing is stamped.
+        // (`alerts::phone_holds`): a source written, changed or gone queues the records it names for
+        // the index file. Nothing is stamped.
         touch_trigger(
             "source_insert",
             "AFTER INSERT",

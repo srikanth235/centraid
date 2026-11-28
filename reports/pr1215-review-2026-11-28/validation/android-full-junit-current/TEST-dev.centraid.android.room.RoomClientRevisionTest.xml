@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.room.RoomClientRevisionTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:05:25.232Z" hostname="4418e1e57012" time="0.002">
+  <properties/>
+  <testcase name="staleSnapshotCannotReplaceRoomButItsIndependentCleanupEffectStillRuns" classname="dev.centraid.android.room.RoomClientRevisionTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

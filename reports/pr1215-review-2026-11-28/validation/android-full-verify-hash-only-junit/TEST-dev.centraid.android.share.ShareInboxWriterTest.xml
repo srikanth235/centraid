@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.share.ShareInboxWriterTest" tests="9" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:17:36.520Z" hostname="4418e1e57012" time="0.324">
+  <properties/>
+  <testcase name="oversizedTextItemIsReportedWithoutDroppingOtherItems" classname="dev.centraid.android.share.ShareInboxWriterTest" time="0.139"/>
+  <testcase name="receiverIngestHandlesActionSendAndActionSendMultiple" classname="dev.centraid.android.share.ShareInboxWriterTest" time="0.032"/>
+  <testcase name="writesTextItemWithManifestV1Schema" classname="dev.centraid.android.share.ShareInboxWriterTest" time="0.018"/>
+  <testcase name="fileCopyStopsAtConfiguredByteLimitAndRemovesPartialItem" classname="dev.centraid.android.share.ShareInboxWriterTest" time="0.018"/>
+  <testcase name="classifiesAndWritesUrlItem" classname="dev.centraid.android.share.ShareInboxWriterTest" time="0.017"/>
+  <testcase name="multipleShareKeepsGrantedContentAndRejectsPrivateFileUri" classname="dev.centraid.android.share.ShareInboxWriterTest" time="0.047"/>
+  <testcase name="idempotentDirectoryLayoutByUuidAndFailedWriteCleanup" classname="dev.centraid.android.share.ShareInboxWriterTest" time="0.019"/>
+  <testcase name="writesMultipleFilesIntoDistinctDirectories" classname="dev.centraid.android.share.ShareInboxWriterTest" time="0.015"/>
+  <testcase name="writesSingleFileAtomicallyWithUuidV7" classname="dev.centraid.android.share.ShareInboxWriterTest" time="0.015"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -59,6 +59,7 @@
 use std::sync::OnceLock;
 
 use base64::Engine as _;
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
 use crate::chat::title_of;
@@ -207,7 +208,7 @@ fn last_answer(ctx: &CommandCtx<'_, '_>, thread_id: &str) -> Result<Option<(i64,
             [thread_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .ok())
+        .optional()?)
 }
 
 // ---------------------------------------------------------------------------
@@ -429,8 +430,11 @@ fn insert_message(
         ],
     )?;
     for (position, card) in answer.cards.iter().enumerate() {
-        let entity_id = Some(card.entity_id.as_str())
-            .filter(|id| matches!(find(ctx.connection(), id), Ok(Some(_))));
+        let entity_id = if find(ctx.connection(), &card.entity_id)?.is_some() {
+            Some(card.entity_id.as_str())
+        } else {
+            None
+        };
         ctx.connection().execute(
             "INSERT INTO message_card (thread_id, ordinal, position, entity_id, qualifier)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -509,10 +513,11 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 
     // THE ATTACHMENTS: an entity the engine keeps honest, or a thumbnail rented from the blob plane.
     for (position, attachment) in question.attachments.iter().enumerate() {
-        let entity_id = attachment
-            .entity_id
-            .as_deref()
-            .filter(|id| matches!(find(connection, id), Ok(Some(_))));
+        let entity_id = if let Some(id) = attachment.entity_id.as_deref() {
+            find(connection, id)?.map(|_| id)
+        } else {
+            None
+        };
         let thumb = attachment
             .thumbnail_data_uri
             .as_deref()

@@ -154,19 +154,14 @@ pub fn decorate(sel: &mut Sel, search: &mut wire::RoomSearch, ui: &Ui) {
     }
 }
 
-/// Resolve title matches for kinds intentionally left out of the FTS index, such as person lists
-/// and money accounts. These are registered, bounded reads, not a scan of the first item page.
+/// Resolve matching titles for kinds intentionally left out of FTS. The registered query applies
+/// the Unicode-folded substring predicate before its page limit, so a miss reads one page.
 pub fn unindexed_title_rows(
     build: &mut Build<'_>,
     kinds: &[&str],
     term: &str,
 ) -> Result<Vec<wire::RoomRow>, String> {
-    let words: Vec<String> = centraid_domain::spelling::words(term)
-        .into_iter()
-        .map(|word| centraid_domain::spelling::fold_like_index(&word))
-        .filter(|word| !word.is_empty())
-        .collect();
-    if words.is_empty() {
+    if centraid_domain::spelling::words(term).is_empty() {
         return Ok(Vec::new());
     }
     let mut rows = Vec::new();
@@ -182,19 +177,20 @@ pub fn unindexed_title_rows(
                     args = args.after(cursor);
                 }
                 let answer = build
-                    .run(&entity::CONTAINERS_BY_KIND_PAGE, &args)
+                    .run(
+                        &entity::CONTAINER_MATCHES_BY_KIND_PAGE,
+                        &args.text("query", term),
+                    )
                     .map_err(|error| error.0)?;
-                rows.extend(answer.rows.into_iter().filter_map(|row| {
-                    title_matches(&row.title, &words).then(|| {
-                        blocks::row(
-                            &mut build.sel,
-                            &format!("search/container/{}", row.id),
-                            &row.title,
-                            Handler::Open(home::route_for_entity(&row.kind, &row.id)),
-                        )
-                        .meta(&home::kind_label(&row.kind))
-                        .build()
-                    })
+                rows.extend(answer.rows.into_iter().map(|row| {
+                    blocks::row(
+                        &mut build.sel,
+                        &format!("search/container/{}", row.id),
+                        &row.title,
+                        Handler::Open(home::route_for_entity(&row.kind, &row.id)),
+                    )
+                    .meta(&home::kind_label(&row.kind))
+                    .build()
                 }));
                 if rows.len() >= 50 || answer.next.is_none() {
                     break;
@@ -209,19 +205,20 @@ pub fn unindexed_title_rows(
                     args = args.after(cursor);
                 }
                 let answer = build
-                    .run(&entity::TITLES_BY_KIND_PAGE, &args)
+                    .run(
+                        &entity::TITLE_MATCHES_BY_KIND_PAGE,
+                        &args.text("query", term),
+                    )
                     .map_err(|error| error.0)?;
-                rows.extend(answer.rows.into_iter().filter_map(|row| {
-                    title_matches(&row.title, &words).then(|| {
-                        blocks::row(
-                            &mut build.sel,
-                            &format!("search/container/{}", row.id),
-                            &row.title,
-                            Handler::Open(home::route_for_entity(&row.kind, &row.id)),
-                        )
-                        .meta(&home::kind_label(&row.kind))
-                        .build()
-                    })
+                rows.extend(answer.rows.into_iter().map(|row| {
+                    blocks::row(
+                        &mut build.sel,
+                        &format!("search/container/{}", row.id),
+                        &row.title,
+                        Handler::Open(home::route_for_entity(&row.kind, &row.id)),
+                    )
+                    .meta(&home::kind_label(&row.kind))
+                    .build()
                 }));
                 if rows.len() >= 50 || answer.next.is_none() {
                     break;
@@ -231,11 +228,6 @@ pub fn unindexed_title_rows(
         }
     }
     Ok(rows)
-}
-
-fn title_matches(title: &str, words: &[String]) -> bool {
-    let title = centraid_domain::spelling::fold_like_index(title);
-    words.iter().all(|word| title.contains(word))
 }
 
 fn is_container(kind: &str) -> bool {

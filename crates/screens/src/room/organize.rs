@@ -82,7 +82,7 @@ pub fn registry() -> Registry {
         }
         Some(Box::new(Organizer {
             ids: parse_ids(route)?,
-            after: BTreeMap::new(),
+            loaded: BTreeMap::new(),
             next: BTreeMap::new(),
         }))
     }))
@@ -90,7 +90,7 @@ pub fn registry() -> Registry {
 
 struct Organizer {
     ids: Vec<String>,
-    after: BTreeMap<String, String>,
+    loaded: BTreeMap<String, usize>,
     next: BTreeMap<String, String>,
 }
 
@@ -148,42 +148,49 @@ impl RoomScreen for Organizer {
                 {
                     let mut args = Args::new().text("kind", home);
                     let key = format!("move:{home}");
-                    if let Some(cursor) = self.after.get(&key) {
-                        args = args.after(cursor.clone());
-                    }
-                    let answer = match b.run(&entity::CONTAINERS_BY_KIND_PAGE, &args) {
-                        Ok(answer) => answer,
-                        Err(error) => {
-                            return room(wire::RoomKind::PushedPage, &self.key())
-                                .title(&shared::organize(EN))
-                                .back(&mut b.sel, &shared::back(EN))
-                                .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                                .build();
+                    let mut cursor = None;
+                    let page_count = self.loaded.get(&key).copied().unwrap_or(1);
+                    for _ in 0..page_count {
+                        if let Some(after) = cursor.clone() {
+                            args = Args::new().text("kind", home).after(after);
                         }
-                    };
-                    if let Some(cursor) = answer.next.clone() {
+                        let answer = match b.run(&entity::CONTAINERS_BY_KIND_PAGE, &args) {
+                            Ok(answer) => answer,
+                            Err(error) => {
+                                return room(wire::RoomKind::PushedPage, &self.key())
+                                    .title(&shared::organize(EN))
+                                    .back(&mut b.sel, &shared::back(EN))
+                                    .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
+                                    .build();
+                            }
+                        };
+                        cursor = answer.next;
+                        for container in answer.rows {
+                            if self.ids.contains(&container.id)
+                                || !seen_targets.insert(container.id.clone())
+                            {
+                                continue;
+                            }
+                            move_rows.push(
+                                blocks::row(
+                                    &mut b.sel,
+                                    &format!("organize/move/{}", container.id),
+                                    &container.title,
+                                    Handler::Act(Act::new(
+                                        "entity.move",
+                                        json!({ "ids": &self.ids, "parent": container.id }),
+                                    )),
+                                )
+                                .into_block(),
+                            );
+                        }
+                        if cursor.is_none() {
+                            break;
+                        }
+                        args = Args::new().text("kind", home);
+                    }
+                    if let Some(cursor) = cursor {
                         self.next.insert(key.clone(), cursor);
-                    }
-                    for container in answer.rows {
-                        if self.ids.contains(&container.id)
-                            || !seen_targets.insert(container.id.clone())
-                        {
-                            continue;
-                        }
-                        move_rows.push(
-                            blocks::row(
-                                &mut b.sel,
-                                &format!("organize/move/{}", container.id),
-                                &container.title,
-                                Handler::Act(Act::new(
-                                    "entity.move",
-                                    json!({ "ids": &self.ids, "parent": container.id }),
-                                )),
-                            )
-                            .into_block(),
-                        );
-                    }
-                    if self.next.contains_key(&key) {
                         move_rows.push(
                             blocks::row(
                                 &mut b.sel,
@@ -197,40 +204,48 @@ impl RoomScreen for Organizer {
                 } else {
                     let mut args = Args::new().text("kind", home);
                     let key = format!("move:{home}");
-                    if let Some(cursor) = self.after.get(&key) {
-                        args = args.after(cursor.clone());
-                    }
-                    let answer = match b.run(&entity::BY_KIND_RECENT, &args) {
-                        Ok(answer) => answer,
-                        Err(error) => {
-                            return room(wire::RoomKind::PushedPage, &self.key())
-                                .title(&shared::organize(EN))
-                                .back(&mut b.sel, &shared::back(EN))
-                                .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                                .build();
+                    let mut cursor = None;
+                    let page_count = self.loaded.get(&key).copied().unwrap_or(1);
+                    for _ in 0..page_count {
+                        if let Some(after) = cursor.clone() {
+                            args = Args::new().text("kind", home).after(after);
                         }
-                    };
-                    if let Some(cursor) = answer.next.clone() {
+                        let answer = match b.run(&entity::BY_KIND_RECENT, &args) {
+                            Ok(answer) => answer,
+                            Err(error) => {
+                                return room(wire::RoomKind::PushedPage, &self.key())
+                                    .title(&shared::organize(EN))
+                                    .back(&mut b.sel, &shared::back(EN))
+                                    .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
+                                    .build();
+                            }
+                        };
+                        cursor = answer.next;
+                        for item in answer.rows {
+                            if self.ids.contains(&item.id) || !seen_targets.insert(item.id.clone())
+                            {
+                                continue;
+                            }
+                            move_rows.push(
+                                blocks::row(
+                                    &mut b.sel,
+                                    &format!("organize/move/{}", item.id),
+                                    &item.title,
+                                    Handler::Act(Act::new(
+                                        "entity.move",
+                                        json!({ "ids": &self.ids, "parent": item.id }),
+                                    )),
+                                )
+                                .into_block(),
+                            );
+                        }
+                        if cursor.is_none() {
+                            break;
+                        }
+                        args = Args::new().text("kind", home);
+                    }
+                    if let Some(cursor) = cursor {
                         self.next.insert(key.clone(), cursor);
-                    }
-                    for item in answer.rows {
-                        if self.ids.contains(&item.id) || !seen_targets.insert(item.id.clone()) {
-                            continue;
-                        }
-                        move_rows.push(
-                            blocks::row(
-                                &mut b.sel,
-                                &format!("organize/move/{}", item.id),
-                                &item.title,
-                                Handler::Act(Act::new(
-                                    "entity.move",
-                                    json!({ "ids": &self.ids, "parent": item.id }),
-                                )),
-                            )
-                            .into_block(),
-                        );
-                    }
-                    if self.next.contains_key(&key) {
                         move_rows.push(
                             blocks::row(
                                 &mut b.sel,
@@ -268,20 +283,30 @@ impl RoomScreen for Organizer {
 
         if kinds.iter().all(|kind| can_tag(kind)) {
             let mut args = Args::new();
-            if let Some(cursor) = self.after.get("tags") {
-                args = args.after(cursor.clone());
-            }
-            let (tags, tag_next) = match b.run(&notes::TAGS_PAGE, &args) {
-                Ok(answer) => (answer.rows, answer.next),
-                Err(error) => {
-                    return room(wire::RoomKind::PushedPage, &self.key())
-                        .title(&shared::organize(EN))
-                        .back(&mut b.sel, &shared::back(EN))
-                        .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                        .build();
+            let page_count = self.loaded.get("tags").copied().unwrap_or(1);
+            let mut cursor = None;
+            let mut tags = Vec::new();
+            for _ in 0..page_count {
+                if let Some(after) = cursor.clone() {
+                    args = Args::new().after(after);
                 }
-            };
-            if let Some(cursor) = tag_next {
+                let answer = match b.run(&notes::TAGS_PAGE, &args) {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        return room(wire::RoomKind::PushedPage, &self.key())
+                            .title(&shared::organize(EN))
+                            .back(&mut b.sel, &shared::back(EN))
+                            .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                };
+                cursor = answer.next;
+                tags.extend(answer.rows);
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            if let Some(cursor) = cursor {
                 self.next.insert("tags".to_owned(), cursor);
             }
             let mut tag_rows: Vec<wire::RoomBlock> = tags
@@ -339,9 +364,10 @@ impl RoomScreen for Organizer {
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if let Some(section) = tag.strip_prefix("more:")
-            && let Some(cursor) = self.next.get(section)
+            && self.next.contains_key(section)
         {
-            self.after.insert(section.to_owned(), cursor.clone());
+            let page_count = self.loaded.entry(section.to_owned()).or_insert(1);
+            *page_count = page_count.saturating_add(1);
         }
         Outcome::default()
     }

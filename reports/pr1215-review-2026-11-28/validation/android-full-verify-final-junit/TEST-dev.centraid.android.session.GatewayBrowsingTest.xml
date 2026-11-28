@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.session.GatewayBrowsingTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:34:40.598Z" hostname="4418e1e57012" time="0.023">
+  <properties/>
+  <testcase name="aWindowThatFindsNothingIsAnEmptyAnswer" classname="dev.centraid.android.session.GatewayBrowsingTest" time="0.01"/>
+  <testcase name="offEndsTheBrowseAndAnswersDone" classname="dev.centraid.android.session.GatewayBrowsingTest" time="0.004"/>
+  <testcase name="aRepeatingBrowseAnswersEveryWindowUnderTheOneEffect" classname="dev.centraid.android.session.GatewayBrowsingTest" time="0.001"/>
+  <testcase name="aBrowseWithNoRepeatAnswersOneWindowAndEnds" classname="dev.centraid.android.session.GatewayBrowsingTest" time="0.002"/>
+  <testcase name="aClosedScreenEndsItsBrowseAndOnlyItsBrowse" classname="dev.centraid.android.session.GatewayBrowsingTest" time="0.002"/>
+  <testcase name="aSecondBrowseFromTheSameScreenReplacesTheFirst" classname="dev.centraid.android.session.GatewayBrowsingTest" time="0.002"/>
+  <testcase name="aBrowseStoppedDuringItsWindowAnswersNothing" classname="dev.centraid.android.session.GatewayBrowsingTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

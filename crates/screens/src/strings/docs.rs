@@ -16,6 +16,7 @@ catalog! {
     plain search_placeholder = ("Search docs", "Search docs");
     plain add_menu = ("Add", "Add");
     plain add_scan = ("Scan", "Scan");
+    plain scan_default_filename = ("Scanned page.pdf", "Scanned page.pdf");
     plain add_choose_file = ("Choose file", "Choose file");
     plain add_text_doc = ("New text document", "New text document");
     plain add_folder = ("New folder", "New folder");

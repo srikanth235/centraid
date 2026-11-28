@@ -1,0 +1,6 @@
+    Checking centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+    Checking xtask v1.0.0-alpha.0 (/workspace/centraid/crates/xtask)
+    Checking centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Checking centraid v1.0.0-alpha.0 (/workspace/centraid/crates/centraid)
+    Checking centraid-core-ffi v1.0.0-alpha.0 (/workspace/centraid/crates/core-ffi)
+    Finished `dev` profile [unoptimized] target(s) in 12.66s

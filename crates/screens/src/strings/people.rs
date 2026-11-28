@@ -95,16 +95,21 @@ catalog! {
     plain field_nickname = ("Nickname", "Nickname");
     plain field_met = ("How you met", "How you met");
     plain field_cadence = ("Catch-up days", "Catch-up days");
+    plain field_cadence_invalid = ("Enter a positive number of days", "Enter a positive number of days");
     plain field_list_name = ("List name", "List name");
     plain repeat_contact = ("Contact points", "Contact points");
     plain add_contact = ("Add contact", "Add contact");
     plain field_contact_kind = ("Type", "Type");
     plain field_contact_value = ("Value", "Value");
+    plain field_contact_value_required = ("Enter a value", "Enter a value");
     plain field_contact_label = ("Label", "Label");
     plain repeat_dates = ("Dates", "Dates");
     plain add_date = ("Add date", "Add date");
     plain field_date_kind = ("Type", "Type");
     plain field_date_value = ("Date", "Date");
+    plain field_yearless = ("Year not known", "Year not known");
+    plain field_month_day = ("Month and day", "Month and day");
+    plain yearless_date_hint = ("Use --MM-DD when the year is unknown.", "Use --MM-DD when the year is unknown.");
     plain field_date_label = ("Label", "Label");
 
     plain kind_phone = ("Phone", "Phone");
@@ -149,5 +154,6 @@ catalog! {
     plain import_failed = ("This contacts file could not be imported.", "This contacts file could not be imported.");
     plain import_review_title = ("Review contacts import", "Review contacts import");
     plain import_review_body = ("{added} new, {merged} updates, {unchanged} unchanged, {declined} skipped.", "{added} new, {merged} updates, {unchanged} unchanged, {declined} skipped.");
+    counted import_truncated = ("1 contact was omitted by the import limit.", "{n} contacts were omitted by the import limit.");
     plain import_review_confirm = ("Import contacts", "Import contacts");
 }

@@ -1,0 +1,35 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 15.77s
+     Running tests/room_people.rs (target/debug/deps/room_people-e3acf2863505af91)
+
+running 12 tests
+test merge_confirms_and_runs_person_merge ... ok
+test home_tile_opens_people_and_list_flows_work ... ok
+test list_members_can_be_added_removed_and_survive_list_deletion ... ok
+test new_list_form_draft_survives_reopen ... ok
+test new_and_edit_person_forms_keep_and_clear_d1_drafts ... ok
+test people_trash_restore_and_purge_have_observable_results ... ok
+test add_to_list_picker_reads_people_beyond_the_first_page ... ok
+test person_child_removals_wait_for_atomic_save_and_one_undo_restores_them ... ok
+test person_form_preserves_yearless_leap_day_date ... ok
+test person_detail_shows_timeline_footers_catch_up_and_date_reminder_toggle ... ok
+test person_full_form_save_refuses_when_parent_revision_changed_after_open ... ok
+test person_new_note_uses_the_menu_label_as_title_not_body ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.50s
+
+     Running tests/room_photo_selection.rs (target/debug/deps/room_photo_selection-45c3fbad67da9f67)
+
+running 10 tests
+test a_noop_bulk_flag_does_not_offer_a_false_undo ... ok
+test a_noop_bulk_flag_keeps_the_previous_real_undo_eligible ... ok
+test duplicate_album_add_keeps_the_prior_photo_undo ... ok
+test bulk_tag_undo_preserves_existing_membership_and_removes_only_new_membership ... ok
+test new_album_form_persists_and_restores_its_draft ... ok
+test empty_photo_filter_is_not_the_first_open_import_state_and_can_clear ... ok
+test new_place_form_draft_survives_reopen ... ok
+test photos_select_bulk_star_undo_preserves_preexisting_star_and_removes_new_star ... ok
+test photo_trash_purge_prompt_uses_the_trashed_entity_kind ... ok
+test organizer_paginates_notebooks_and_tags_and_undoes_the_last_page_action ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.21s

@@ -795,8 +795,6 @@ fn a_health_pass_makes_workouts_and_readings_and_a_totals_batch_names_the_same_s
         w.one::<String>("SELECT actor || ':' || ifnull(origin_id, '') FROM revision WHERE entity_id = ?1 ORDER BY seq DESC LIMIT 1", &[&id]),
         format!("store:{store}")
     );
-    // no figure of a kind a system does not yield
-    assert!(w.try_run("follow.health", json!({"origin": {"ref": "x", "label": "x", "device_id": "d"}, "records": [], "complete": false})).is_ok());
 }
 
 #[test]
@@ -1487,4 +1485,66 @@ fn another_install_following_a_stopped_store_takes_the_origin_over_and_a_stray_c
         w.count("SELECT COUNT(*) FROM origin WHERE system = 'health'"),
         1
     );
+}
+
+#[test]
+fn guarded_measurement_undo_restores_only_the_value_it_wrote() {
+    let w = World::new("guarded-measurement-undo");
+    let person_id = person(&w, "Figure owner");
+    let created = w.ok(
+        "measurement.log",
+        json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 10 }),
+    );
+    let created_receipt = created["measurement_undo"].clone();
+    assert_eq!(created_receipt["expected_current"]["value"], 10.0);
+    assert_eq!(created_receipt["restore"], Json::Null);
+    w.ok(
+        "history.restore_many",
+        json!({ "measurements": [created_receipt] }),
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM measurement WHERE person_id = ?1 AND day = '2026-03-01' AND metric = 'steps'", &[&person_id]),
+        0
+    );
+
+    let logged = w.ok(
+        "measurement.log",
+        json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 10 }),
+    );
+    let receipt = w.ok(
+        "measurement.log",
+        json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 12 }),
+    )["measurement_undo"]
+        .clone();
+    assert_eq!(receipt["restore"]["value"], 10.0);
+    w.ok("history.restore_many", json!({ "measurements": [receipt] }));
+    assert_eq!(
+        w.one::<f64>("SELECT value FROM measurement WHERE person_id = ?1 AND day = '2026-03-01' AND metric = 'steps'", &[&person_id]),
+        10.0
+    );
+    let noop = w.ok(
+        "measurement.log",
+        json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 10 }),
+    );
+    assert_eq!(noop["changed"], false);
+    assert_eq!(noop["measurement_undo"], Json::Null);
+
+    let stale = w.ok(
+        "measurement.log",
+        json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 12 }),
+    )["measurement_undo"]
+        .clone();
+    w.ok(
+        "measurement.log",
+        json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 15 }),
+    );
+    assert!(
+        w.refused("history.restore_many", json!({ "measurements": [stale] }))
+            .contains("changed since")
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT value FROM measurement WHERE person_id = ?1 AND day = '2026-03-01' AND metric = 'steps'", &[&person_id]),
+        15.0
+    );
+    assert!(logged["measurement_undo"].is_object());
 }

@@ -7,6 +7,7 @@ import centraid.core.v1.NotificationVerb
 import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,6 +33,33 @@ class NotifyOutboxTest {
         assertEquals(listOf("press-b"), store.pending().map { it.pressId })
         store.acknowledge(answer)
         assertEquals(listOf("press-b"), store.pending().map { it.pressId })
+    }
+
+    @Test
+    fun pressRetainsVaultOwnerAcrossOutboxRecreationAndLegacyRowsStayUnbound() {
+        val preferences = prefs("notify-vault-owner")
+        preferences.edit().clear().putString("press.legacy", "legacy\n1\nalert|legacy\nentity\n\n\n123").commit()
+        val first = NotifyOutbox(preferences)
+        assertNull(first.pending().single { it.pressId == "legacy" }.ownerVaultId.takeIf(String::isNotEmpty))
+
+        first.add("alert|owned", 1, "owned", ownerVaultId = "vault-a")
+        val restored = NotifyOutbox(preferences).pending().single { it.pressId == "owned" }
+        assertEquals("vault-a", restored.ownerVaultId)
+    }
+
+    @Test
+    fun pressOwnerEchoMustMatchTheSavedOwnerBeforeAcknowledgement() {
+        val store = NotifyOutbox(prefs("notify-vault-ack"))
+        store.add("alert|a", 1, "press-a", ownerVaultId = "vault-a")
+        val answer = NotificationAnswered(notification_id = "alert|a", verb = NotificationVerb.NOTIFICATION_VERB_OPEN, press_id = "press-a")
+        store.acknowledge(answer)
+        // The older NotificationAnswered shape is not used to retire owner-bound NotifyPress rows;
+        // its notification/verb tuple alone cannot prove which vault accepted the press.
+        assertEquals("vault-a", store.pending().single().ownerVaultId)
+        store.acknowledge(answer.copy(owner_vault_id = "vault-b"))
+        assertEquals("vault-a", store.pending().single().ownerVaultId)
+        store.acknowledge(answer.copy(owner_vault_id = "vault-a"))
+        assertTrue(store.pending().isEmpty())
     }
 
     @Test

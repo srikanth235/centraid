@@ -1,6 +1,6 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, notes as reads};
-use centraid_domain::read::Args;
+use centraid_domain::read::{Answer, Args, Read};
 use rand::RngCore as _;
 use serde_json::json;
 
@@ -29,10 +29,56 @@ const FILTER_JOURNAL: &str = "filter/journal";
 const SORT_UPDATED: &str = "sort/updated";
 const SORT_TITLE: &str = "sort/title";
 
+fn load_pages<R: 'static>(
+    b: &mut Build<'_>,
+    read: &Read<R>,
+    args: &Args,
+    loaded: usize,
+) -> Result<Answer<R>, super::door::Refused> {
+    let mut rows = Vec::new();
+    let mut next: Option<String> = None;
+    while rows.len() < loaded {
+        let page_args = next
+            .as_ref()
+            .map_or_else(|| args.clone(), |cursor| args.clone().after(cursor.clone()));
+        let page = b.run(read, &page_args)?;
+        rows.extend(page.rows);
+        next = page.next;
+        if next.is_none() {
+            break;
+        }
+    }
+    rows.truncate(loaded);
+    Ok(Answer { rows, next })
+}
+
+fn load_title_pages(
+    b: &mut Build<'_>,
+    titled: &Read<reads::NoteRow>,
+    body_titled: &Read<reads::NoteRow>,
+    args: &Args,
+    loaded: usize,
+) -> Result<Answer<reads::NoteRow>, super::door::Refused> {
+    let mut named = load_pages(b, titled, args, loaded)?;
+    let body = load_pages(b, body_titled, args, loaded)?;
+    let more =
+        named.next.is_some() || body.next.is_some() || named.rows.len() + body.rows.len() > loaded;
+    named.rows.extend(body.rows);
+    named.rows.sort_by(|left, right| {
+        left.title
+            .to_ascii_lowercase()
+            .cmp(&right.title.to_ascii_lowercase())
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    named.rows.truncate(loaded);
+    named.next = more.then(|| "more".to_owned());
+    Ok(named)
+}
+
 fn picked_name(name: &str) -> String {
     let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
     if leaf.is_empty() || leaf.chars().any(char::is_control) {
-        "Imported note.md".to_owned()
+        format!("{}.md", shared::trash_untitled(EN))
     } else {
         leaf.chars().take(200).collect()
     }
@@ -331,11 +377,7 @@ fn build_note_row(
     } else {
         Handler::Open(format!("notes/note/{id}"))
     };
-    let title = if note.title.is_empty() {
-        shared::trash_untitled(EN)
-    } else {
-        note.title.clone()
-    };
+    let title = note.title.clone();
     let meta = note
         .journal_on
         .as_deref()
@@ -366,6 +408,25 @@ fn build_note_row(
         );
     }
     row.into_block()
+}
+
+fn note_display_title(title: &str, body: &str) -> String {
+    let title = title.trim();
+    if !title.is_empty() {
+        return title.chars().take(MAX_NAME_CHARS).collect();
+    }
+    let fallback: String = body
+        .split('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_NAME_CHARS)
+        .collect();
+    if fallback.is_empty() {
+        shared::trash_untitled(EN).to_owned()
+    } else {
+        fallback
+    }
 }
 
 fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
@@ -437,11 +498,39 @@ impl RoomScreen for NotesList {
         let term = b.ui.search_term().trim().to_owned();
 
         let answer = if only_pinned {
-            b.reload(&reads::PINNED, &Args::new(), self.loaded)
+            if self.sort == SORT_TITLE {
+                load_title_pages(
+                    b,
+                    &reads::PINNED_BY_TITLE,
+                    &reads::PINNED_BY_BODY_TITLE,
+                    &Args::new(),
+                    self.loaded,
+                )
+            } else {
+                load_pages(b, &reads::PINNED, &Args::new(), self.loaded)
+            }
         } else if only_journal {
-            b.reload(&reads::JOURNAL, &Args::new(), self.loaded)
+            if self.sort == SORT_TITLE {
+                load_title_pages(
+                    b,
+                    &reads::JOURNAL_BY_TITLE,
+                    &reads::JOURNAL_BY_BODY_TITLE,
+                    &Args::new(),
+                    self.loaded,
+                )
+            } else {
+                load_pages(b, &reads::JOURNAL, &Args::new(), self.loaded)
+            }
+        } else if self.sort == SORT_TITLE {
+            load_title_pages(
+                b,
+                &reads::LIST_BY_TITLE,
+                &reads::LIST_BY_BODY_TITLE,
+                &Args::new(),
+                self.loaded,
+            )
         } else {
-            b.reload(&reads::LIST, &Args::new(), self.loaded)
+            load_pages(b, &reads::LIST, &Args::new(), self.loaded)
         };
         let answer = match answer {
             Ok(answer) => answer,
@@ -453,10 +542,7 @@ impl RoomScreen for NotesList {
             }
         };
 
-        let mut rows = answer.rows;
-        if self.sort == SORT_TITLE {
-            rows.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
-        }
+        let rows = answer.rows;
 
         if !term.is_empty()
             && let Err(sentence) = search_view::load(b.ui, b.door, &["note", "notebook"], &term)
@@ -670,7 +756,26 @@ impl RoomScreen for NotesList {
                             }),
                         ));
                         match done {
-                            Ok(done) => Outcome::done(&done.sentence, done.undo),
+                            Ok(done) => {
+                                let Some(output) = done.output.as_ref() else {
+                                    return Outcome::refuse(&words::import_failed(EN));
+                                };
+                                let notes =
+                                    output["notes"].as_u64().unwrap_or_default().to_string();
+                                let skipped =
+                                    output["skipped"].as_u64().unwrap_or_default().to_string();
+                                let ignored =
+                                    output["ignored"].as_u64().unwrap_or_default().to_string();
+                                let sentence = fill(
+                                    &words::import_summary(EN),
+                                    &[
+                                        ("notes", &notes),
+                                        ("skipped", &skipped),
+                                        ("ignored", &ignored),
+                                    ],
+                                );
+                                Outcome::done(&sentence, done.undo)
+                            }
                             Err(_) => Outcome::refuse(&words::import_failed(EN)),
                         }
                     }
@@ -693,12 +798,8 @@ impl RoomScreen for NotesList {
             self.sort = SORT_TITLE;
             return Outcome::default();
         }
-        if tag == "next:search/more" {
-            e.ui.advance_search_page();
-            return Outcome::default();
-        }
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
         }
         if tag.starts_with("share:") {
@@ -860,7 +961,8 @@ impl RoomScreen for NotebookDetail {
                 .build();
         };
 
-        let answer = match b.reload(
+        let answer = match load_pages(
+            b,
             &reads::IN_NOTEBOOK,
             &Args::new().text("notebook", &self.id),
             self.loaded,
@@ -941,7 +1043,7 @@ impl RoomScreen for NotebookDetail {
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
     }
@@ -950,6 +1052,8 @@ impl RoomScreen for NotebookDetail {
 #[derive(Default)]
 struct NewNotebookForm {
     loaded_draft: bool,
+    drafted: bool,
+    dirty: bool,
     error: Option<String>,
 }
 
@@ -969,6 +1073,7 @@ impl RoomScreen for NewNotebookForm {
                     .and_then(|f| f.get("name"))
                     .and_then(|v| v.as_str())
             {
+                self.drafted = true;
                 b.ui.fields.get_or("name", name);
             }
         }
@@ -995,8 +1100,8 @@ impl RoomScreen for NewNotebookForm {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
                 save_enabled: !name_val.trim().is_empty(),
-                dirty: !name_val.is_empty(),
-                drafted: false,
+                dirty: self.dirty,
+                drafted: self.drafted,
                 save: Handler::Tag("save".to_owned()),
                 cancel: Handler::Tag("cancel".to_owned()),
             },
@@ -1008,12 +1113,25 @@ impl RoomScreen for NewNotebookForm {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if tag == "cancel" {
             if let Some(key) = draft_key(e.door, "notebook") {
                 let _ = e.door.device_delete(&key);
             }
             return Outcome::pop();
+        }
+        if tag == "name" && matches!(input, Input::Text(_)) {
+            self.dirty = true;
+            self.drafted = draft_key(e.door, "notebook").is_some_and(|key| {
+                let payload = json!({
+                    "v": 1,
+                    "kind": "notebook",
+                    "fields": { "name": e.ui.fields.value("name").unwrap_or("") },
+                    "saved_at": e.door.now_ms(),
+                });
+                e.door.device_put(&key, &payload.to_string()).is_ok()
+            });
+            return Outcome::default();
         }
         if tag == "save" {
             let name = e.ui.fields.value("name").unwrap_or("").trim().to_owned();
@@ -1027,11 +1145,11 @@ impl RoomScreen for NewNotebookForm {
                 json!({ "id": id, "kind": "notebook", "title": name }),
             );
             match e.door.act(&act) {
-                Ok(_) => {
+                Ok(done) => {
                     if let Some(key) = draft_key(e.door, "notebook") {
                         let _ = e.door.device_delete(&key);
                     }
-                    let mut out = Outcome::done(&words::notebook_created(EN), true);
+                    let mut out = Outcome::done(&words::notebook_created(EN), done.undo);
                     out.nav = super::screen::Nav::Pop;
                     return out;
                 }
@@ -1124,7 +1242,7 @@ impl RoomScreen for JournalList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.reload(&reads::JOURNAL, &Args::new(), self.loaded) {
+        let answer = match load_pages(b, &reads::JOURNAL, &Args::new(), self.loaded) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, JOURNAL)
@@ -1189,7 +1307,7 @@ impl RoomScreen for JournalList {
             return out;
         }
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
     }
@@ -1202,6 +1320,7 @@ struct NoteEditor {
     title: String,
     body: String,
     rev: u64,
+    expected_rev: Option<i64>,
     loaded: bool,
     autosave_phase: wire::RoomAutosavePhase,
     autosave_label: String,
@@ -1218,6 +1337,7 @@ impl NoteEditor {
             title: default_title,
             body: String::new(),
             rev: 0,
+            expected_rev: None,
             loaded: true,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
@@ -1233,6 +1353,7 @@ impl NoteEditor {
             title: String::new(),
             body: String::new(),
             rev: 0,
+            expected_rev: None,
             loaded: false,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
@@ -1254,6 +1375,7 @@ impl RoomScreen for NoteEditor {
         let mut assets_blocks = Vec::new();
         let mut footer_blocks = Vec::new();
         let mut base_rev = String::new();
+        let initial_load = !self.loaded;
 
         if let Some(id) = self.id.clone() {
             let detail = match b.run(&reads::BY_ID, &Args::new().text("id", &id)) {
@@ -1292,6 +1414,9 @@ impl RoomScreen for NoteEditor {
                 && let Some(row) = head.rows.first()
             {
                 base_rev = row.seq.to_string();
+                if initial_load {
+                    self.expected_rev = Some(row.seq);
+                }
                 if row.count > 0 {
                     let count = u32::try_from(row.count).unwrap_or(u32::MAX);
                     let summary = words::versions_summary(EN, row.count as u64);
@@ -1354,7 +1479,7 @@ impl RoomScreen for NoteEditor {
                             &mut b.sel,
                             &format!("attach/{item_id}"),
                             &title,
-                            Handler::Tag(format!("open:{kind}:{item_id}")),
+                            Handler::Open(super::home::route_for_entity(&kind, &item_id)),
                         )
                         .meta(&kind_noun(&kind))
                         .build()
@@ -1407,7 +1532,10 @@ impl RoomScreen for NoteEditor {
                                 &mut b.sel,
                                 &format!("linked/{}", target.id),
                                 &target.title,
-                                Handler::Tag(format!("open:{}:{}", target.kind, target.id)),
+                                Handler::Open(super::home::route_for_entity(
+                                    &target.kind,
+                                    &target.id,
+                                )),
                             )
                             .meta(&kind_noun(&target.kind))
                             .menu(super::link_picker::unlink_menu(&mut b.sel, &target.id))
@@ -1509,11 +1637,7 @@ impl RoomScreen for NoteEditor {
         let mut blocks_out = vec![editor_block];
         blocks_out.extend(footer_blocks);
 
-        let page_title = if self.title.is_empty() {
-            words::new_note_title(EN)
-        } else {
-            self.title.clone()
-        };
+        let page_title = note_display_title(&self.title, &self.body);
 
         let mut frame = room(wire::RoomKind::Editor, &self.key())
             .title(&page_title)
@@ -1630,9 +1754,18 @@ impl RoomScreen for NoteEditor {
             }
         }
         if let Some(title) = tag.strip_prefix("suggest:") {
-            self.body.push_str(&format!("[[{title}]]"));
+            if let Some((trigger, query)) = self.trigger.take() {
+                let needle = format!("{trigger}{query}");
+                if let Some(start) = self.body.rfind(&needle) {
+                    self.body
+                        .replace_range(start..start + needle.len(), &format!("[[{title}]]"));
+                } else {
+                    return Outcome::refuse(&shared::read_failed(EN));
+                }
+            } else {
+                return Outcome::refuse(&shared::read_failed(EN));
+            }
             self.rev += 1;
-            self.trigger = None;
             return self.autosave(e);
         }
         if tag == "trash"
@@ -1657,26 +1790,33 @@ impl RoomScreen for NoteEditor {
 
 impl NoteEditor {
     fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
-        let trimmed = self.title.trim();
-        if trimmed.is_empty() {
-            self.autosave_phase = wire::RoomAutosavePhase::Dirty;
-            self.autosave_label = shared::autosave_edited(EN);
-            return Outcome::default();
-        }
+        // Empty titles are intentional: the visible title is derived from the current body at
+        // render time, so editing its first line never freezes stale derived text in storage.
+        let title = self.title.trim();
         if let Some(id) = &self.id {
+            let Some(expected_rev) = self.expected_rev else {
+                self.autosave_phase = wire::RoomAutosavePhase::Refused;
+                self.autosave_label = shared::autosave_not_saved(EN);
+                return Outcome::refuse(&shared::read_failed(EN));
+            };
             let mut input = json!({
                 "id": id,
-                "title": trimmed,
+                "title": title,
                 "body": self.body,
+                "expected_rev": expected_rev,
             });
             if let Some(day) = &self.journal_on {
                 input["journal_on"] = json!(day);
             }
             match e.door.act(&Act::new("note.edit", input)) {
-                Ok(_) => {
+                Ok(done) => {
+                    if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64())
+                    {
+                        self.expected_rev = Some(rev);
+                    }
                     self.autosave_phase = wire::RoomAutosavePhase::Saved;
                     self.autosave_label = shared::autosave_saved(EN);
-                    Outcome::done(&words::note_saved(EN), true)
+                    Outcome::done(&words::note_saved(EN), done.undo)
                 }
                 Err(refused) => {
                     self.autosave_phase = wire::RoomAutosavePhase::Refused;
@@ -1688,7 +1828,7 @@ impl NoteEditor {
             let id = mint_uuid_v7(e.door.now_ms());
             let mut input = json!({
                 "id": id,
-                "title": trimmed,
+                "title": title,
                 "body": self.body,
             });
             if let Some(book) = &self.notebook_id {
@@ -1698,11 +1838,12 @@ impl NoteEditor {
                 input["journal_on"] = json!(day);
             }
             match e.door.act(&Act::new("note.create", input)) {
-                Ok(_) => {
+                Ok(done) => {
                     self.id = Some(id);
+                    self.expected_rev = Some(0);
                     self.autosave_phase = wire::RoomAutosavePhase::Saved;
                     self.autosave_label = shared::autosave_saved(EN);
-                    Outcome::done(&words::note_created(EN), true)
+                    Outcome::done(&words::note_created(EN), done.undo)
                 }
                 Err(refused) => {
                     self.autosave_phase = wire::RoomAutosavePhase::Refused;
@@ -1893,7 +2034,8 @@ impl RoomScreen for TagDetail {
                 )])
                 .build();
         };
-        let notes = match b.reload(
+        let notes = match load_pages(
+            b,
             &reads::BY_TAG,
             &Args::new().text("tag", &self.id),
             self.loaded,
@@ -1961,7 +2103,7 @@ impl RoomScreen for TagDetail {
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
     }
@@ -2042,8 +2184,8 @@ impl RoomScreen for RenameTagForm {
             }
             let act = Act::new("entity.retitle", json!({ "id": self.id, "title": name }));
             return match e.door.act(&act) {
-                Ok(_) => {
-                    let mut out = Outcome::done(&words::tag_renamed(EN), true);
+                Ok(done) => {
+                    let mut out = Outcome::done(&words::tag_renamed(EN), done.undo);
                     out.nav = super::screen::Nav::Pop;
                     out
                 }
@@ -2193,7 +2335,7 @@ impl RoomScreen for NotesTrash {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.reload(&reads::TRASH, &Args::new(), self.loaded) {
+        let answer = match load_pages(b, &reads::TRASH, &Args::new(), self.loaded) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TRASH)
@@ -2273,7 +2415,7 @@ impl RoomScreen for NotesTrash {
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
-            self.loaded = (self.loaded + 50).min(500);
+            self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
     }

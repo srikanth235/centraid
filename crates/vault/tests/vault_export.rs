@@ -182,12 +182,24 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
     );
     // A photograph whose bytes never arrived is counted, not written.
     let far = centraid_vault::blob::content_digest(b"far away");
+    w.scratch
+        .vault
+        .blobs()
+        .expect("a store")
+        .put(b"far away")
+        .expect("staged for the add command");
     w.ok("blob.stage", json!({ "hash": far, "size": 8 }));
     w.ok(
         "photo.add",
         json!({ "blob": far, "media_type": "image/jpeg",
                 "taken_at": "2025-07-02T10:00:00.000Z", "offset_min": 0 }),
     );
+    w.scratch
+        .vault
+        .blobs()
+        .expect("a store")
+        .remove(&far)
+        .expect("the unavailable original is removed after the photo is filed");
 
     let item = locker::item_id(w.world());
     locker::add(

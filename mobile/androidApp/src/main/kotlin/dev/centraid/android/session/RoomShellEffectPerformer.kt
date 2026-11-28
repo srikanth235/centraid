@@ -13,6 +13,7 @@ internal class RoomShellEffectPerformer(
         effect.phone_watch != null -> run(effect)
         effect.open_settings != null -> run(effect)
         effect.release_grant != null -> run(effect)
+        effect.open_screen != null -> run(effect)
         effect.owner_check != null -> run(effect)
         effect.share != null -> run(effect)
         effect.save_file != null -> run(effect)

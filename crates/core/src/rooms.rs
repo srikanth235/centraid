@@ -65,6 +65,11 @@ pub trait RoomCtx {
     /// The store cannot be opened.
     fn device(&self) -> Result<std::sync::Arc<crate::device::Checked<crate::device::DirStore>>>;
 
+    /// A trusted in-process Core-owned device-store write or delete. This is
+    /// separate from the shell DeviceRequest path so it can preserve Core
+    /// side effects while keeping native callers limited to Shell-owned keys.
+    fn device_core_write(&self, key: &str, value: Option<&str>) -> Result<()>;
+
     /// Whether this phone has a Reminders store to import from (iOS does, Android has none).
     fn reminders_source(&self) -> bool {
         true

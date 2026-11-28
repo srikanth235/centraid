@@ -12,6 +12,12 @@ import centraid.core.v1.PendingNotification
 import centraid.core.v1.ScheduleNotifications
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -111,6 +117,7 @@ class NotifyActionsTest {
             dateId = "",
             fieldId = "",
             atMs = 1_732_680_000_000L,
+            ownerVaultId = "vault-a",
         )
 
         assertTrue(handled)
@@ -121,6 +128,7 @@ class NotifyActionsTest {
         assertEquals("0193-task", replayedPress?.entityId)
         assertEquals(NotificationVerb.NOTIFICATION_VERB_DONE.value, replayedPress?.verb)
         assertEquals(1_732_680_000_000L, replayedPress?.atMs)
+        assertEquals("vault-a", replayedPress?.ownerVaultId)
     }
 
     @Test
@@ -158,6 +166,35 @@ class NotifyActionsTest {
         assertFalse(handled)
         assertFalse(cancelled)
         assertFalse(replayed)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun aReceiverReplayIsBoundedAndLeavesDurablePressPending() = runTest {
+        val outbox = NotifyOutbox(
+            RuntimeEnvironment.getApplication().getSharedPreferences("notify-bounded-replay", Context.MODE_PRIVATE).apply {
+                edit().clear().commit()
+            },
+        )
+        var cancelled = false
+        val answer = launch {
+            Notify.answerWith(
+                outbox = outbox,
+                cancelBanner = { cancelled = true },
+                replay = { awaitCancellation() },
+                notificationId = "alert|vault-a|row",
+                verb = NotificationVerb.NOTIFICATION_VERB_DONE.value,
+                ownerVaultId = "vault-a",
+                replayTimeoutMs = 1L,
+            )
+        }
+        runCurrent()
+        assertTrue(cancelled)
+        assertEquals(1, outbox.pending().size)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertTrue(answer.isCompleted)
+        assertEquals(1, outbox.pending().size)
     }
 
     @Test
@@ -201,18 +238,21 @@ class NotifyActionsTest {
         val item = PendingNotification(
             notification_id = "alert|r3|2026-11-27T11:00",
             title = "Dentist",
-            open_url = "centraid://open/event/0193-event-1",
+            open_url = "centraid://open/event/0193-event-1?owner_vault_id=vault-a",
             entity_id = "0193-event-1",
+            owner_vault_id = "vault-a",
         )
         val intent = Notify.contentIntentFor(app, item)
         assertEquals(Intent.ACTION_VIEW, intent.action)
-        assertEquals("centraid://open/event/0193-event-1", intent.dataString)
+        assertEquals("centraid://open/event/0193-event-1?owner_vault_id=vault-a", intent.dataString)
 
         NotifyTaps.note(intent)
         val noted = NotifyTaps.takeDeepLink()
-        assertEquals("centraid://open/event/0193-event-1", noted)
+        assertEquals("centraid://open/event/0193-event-1?owner_vault_id=vault-a", noted?.url)
+        assertEquals("vault-a", noted?.ownerVaultId)
+        assertEquals("alert|r3|2026-11-27T11:00", noted?.notificationId)
         assertNull("deep link must be consumed once", NotifyTaps.takeDeepLink())
-        assertEquals("centraid://open/event/0193-event-1", noted)
+        assertEquals("centraid://open/event/0193-event-1?owner_vault_id=vault-a", noted?.url)
     }
 
     private fun <T : Any> proxy(

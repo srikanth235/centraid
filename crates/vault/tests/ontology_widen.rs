@@ -220,11 +220,21 @@ fn a_person_is_not_found_by_a_memo_about_a_line_or_a_login_that_is_with_them() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn no_sealed_value_goes_into_an_edge_anchor() {
+fn no_sealed_value_goes_into_an_edge_label_or_anchor() {
     let w = World::new("widen_sealed");
     let ada = w.person("Ada");
+    let bob = w.person("Bob");
     let words = note(&w, "N", "the bank");
     let sealed = ciphertext("item_bank");
+    let label_refusal = w.refused(
+        "edge.add",
+        json!({ "from": &ada, "rel": "related", "to": &bob,
+                "label": format!("Bank {sealed}") }),
+    );
+    assert!(
+        label_refusal.contains("no sealed value"),
+        "a relation label cannot carry Locker ciphertext: {label_refusal}"
+    );
     assert!(
         w.refused(
             "edge.add",

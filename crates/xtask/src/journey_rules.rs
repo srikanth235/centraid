@@ -237,12 +237,26 @@ pub fn lint_journey_ledger(root: &Path) -> Result<(usize, Vec<String>)> {
 
 pub fn rule_report(root: &Path) -> RuleReport {
     const NAME: &str = "journey-ledger";
-    if !root.join("tests/journeys.json").is_file() {
-        return RuleReport::pending(NAME, "no tests/journeys.json");
-    }
     match lint_journey_ledger(root) {
         Ok((scanned, errors)) => RuleReport::applied(NAME, scanned, errors),
         Err(err) => RuleReport::applied(NAME, 0, vec![format!("journey-ledger: {err:#}")]),
+    }
+}
+
+#[cfg(test)]
+mod missing_subject_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_journey_ledger_is_a_finding() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let report = rule_report(root.path());
+        assert_eq!(report.name, "journey-ledger");
+        assert!(
+            !report.findings.is_empty(),
+            "a missing ledger must fail the gate instead of becoming pending"
+        );
+        assert!(report.findings.join("\n").contains("tests/journeys.json"));
     }
 }
 

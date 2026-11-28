@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.notify.NotifyActionsTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:20:06.890Z" hostname="4418e1e57012" time="0.449">
+  <properties/>
+  <testcase name="scheduleNotificationsCancelsEveryDeliveredBannerInCancelDeliveredIds" classname="dev.centraid.android.notify.NotifyActionsTest" time="0.226"/>
+  <testcase name="tappingNotificationRoutesCentraidOpenDeepLink" classname="dev.centraid.android.notify.NotifyActionsTest" time="0.025"/>
+  <testcase name="failedOutboxWriteSkipsBannerCancelAndReplay" classname="dev.centraid.android.notify.NotifyActionsTest" time="0.024"/>
+  <testcase name="durableOutboxWriteHappensBeforeBannerCancelAndTriggersReplay" classname="dev.centraid.android.notify.NotifyActionsTest" time="0.03"/>
+  <testcase name="taskAlertCarriesDoneAndSnoozeActions" classname="dev.centraid.android.notify.NotifyActionsTest" time="0.038"/>
+  <testcase name="eventPersonAndLockerAlertsCarrySnoozeOnlyNeverDone" classname="dev.centraid.android.notify.NotifyActionsTest" time="0.042"/>
+  <testcase name="aReceiverReplayIsBoundedAndLeavesDurablePressPending" classname="dev.centraid.android.notify.NotifyActionsTest" time="0.06"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

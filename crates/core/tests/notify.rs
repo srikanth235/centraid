@@ -4,11 +4,13 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::Mutex;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::device::{Checked, MemoryStore};
 use centraid_core::notify::desired::{Extra, Inputs, desired};
 use centraid_core::notify::{
-    Ledger, MemoryLedger, Ran, Runner, Scheduler, Words, categories, replay,
+    DeviceLedger, Ledger, MemoryLedger, Ran, Runner, Scheduler, Words, categories, replay,
 };
 use centraid_core::{Core, CoreConfig, Handle};
 use centraid_vault::alerts::Notice;
@@ -29,6 +31,10 @@ impl centraid_core::device::widget::Words for English {
 
     fn empty(&self) -> String {
         "Nothing today".to_owned()
+    }
+
+    fn stale_sentence(&self) -> String {
+        "Open Centraid to update.".to_owned()
     }
 
     fn counts(&self, events: u64, tasks: u64) -> String {
@@ -72,23 +78,37 @@ fn id(n: u64) -> String {
 
 struct World {
     handle: Handle,
+    clock: Arc<FixedClock>,
     _dir: tempfile::TempDir,
 }
 
 impl World {
     fn new() -> Self {
+        Self::with_seed("notify")
+    }
+
+    fn with_seed(seed: &str) -> Self {
+        Self::with_key_index(seed, 0)
+    }
+
+    fn with_key_index(seed: &str, key_index: u32) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let clock = Arc::new(FixedClock::at(NOW));
+        let clock_for_core: Arc<dyn centraid_vault::Clock> = clock.clone();
         let handle = Core::open(
             CoreConfig::new(dir.path().join("vault.db"))
-                .with_seed(common::seed(), 0)
-                .with_clock(clock, Arc::new(SeededIds::new("notify"))),
+                .with_seed(common::seed(), key_index)
+                .with_clock(clock_for_core, Arc::new(SeededIds::new(seed))),
         )
         .unwrap();
         handle
             .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
             .unwrap();
-        Self { handle, _dir: dir }
+        Self {
+            handle,
+            clock,
+            _dir: dir,
+        }
     }
 
     fn run(&self, name: &str, input: serde_json::Value) -> serde_json::Value {
@@ -126,12 +146,17 @@ impl World {
     fn again(&self, scheduler: &Scheduler, now: i64) -> Option<wire::ScheduleNotifications> {
         self.handle
             .with_vault(|vault| {
+                let owner_vault_id = self.handle.device_vault_id();
                 vault
-                    .read(|c| Ok(scheduler.refresh(c, now, &English)))
+                    .read(|c| Ok(scheduler.refresh(c, &owner_vault_id, now, &English)))
                     .map_err(Into::into)
             })
             .unwrap()
             .unwrap()
+    }
+
+    fn vault_id(&self) -> String {
+        self.handle.device_vault_id()
     }
 
     fn set(&self, scheduler: &Scheduler, now: i64) -> wire::ScheduleNotifications {
@@ -150,7 +175,10 @@ fn an_event_alert_is_held_with_its_buttons_and_its_link() {
     assert_eq!(held.fire_at_ms, NOW + DAY + 4 * HOUR);
     assert_eq!(held.title, "Dentist");
     assert_eq!(held.category_id, "alert.event");
-    assert_eq!(held.open_url, format!("centraid://open/event/{event}"));
+    assert_eq!(
+        held.open_url,
+        centraid_core::device::open_url::link_owned("event", &event, &world.vault_id())
+    );
     assert_eq!(held.entity_id, event);
     assert!(set.retain_delivered);
 }
@@ -243,14 +271,18 @@ fn a_trashed_event_has_its_pending_and_delivered_entries_cancelled() {
 
     let fired = world.set(&scheduler, NOW + 1);
     assert!(fired.live_ids.contains(&early), "the 10:00 lead has fired");
-    scheduler.scheduled(&wire::NotificationsScheduled {
-        permission: wire::NotificationPermission::Granted as i32,
-        delivered: vec![wire::DeliveredNotification {
-            notification_id: early.clone(),
-            source_fingerprint: String::new(),
-        }],
-        ..wire::NotificationsScheduled::default()
-    });
+    scheduler.scheduled(
+        &wire::NotificationsScheduled {
+            permission: wire::NotificationPermission::Granted as i32,
+            delivered: vec![wire::DeliveredNotification {
+                notification_id: early.clone(),
+                owner_vault_id: world.vault_id(),
+                source_fingerprint: String::new(),
+            }],
+            ..wire::NotificationsScheduled::default()
+        },
+        &world.vault_id(),
+    );
 
     common::command(
         &world.handle,
@@ -279,14 +311,18 @@ fn a_purged_event_cannot_keep_a_pending_or_delivered_alert() {
     let scheduler = Scheduler::new();
     let before = world.set(&scheduler, NOW - 1);
     let id = before.all[0].notification_id.clone();
-    scheduler.scheduled(&wire::NotificationsScheduled {
-        permission: wire::NotificationPermission::Granted as i32,
-        delivered: vec![wire::DeliveredNotification {
-            notification_id: id.clone(),
-            source_fingerprint: String::new(),
-        }],
-        ..wire::NotificationsScheduled::default()
-    });
+    scheduler.scheduled(
+        &wire::NotificationsScheduled {
+            permission: wire::NotificationPermission::Granted as i32,
+            delivered: vec![wire::DeliveredNotification {
+                notification_id: id.clone(),
+                owner_vault_id: world.vault_id(),
+                source_fingerprint: String::new(),
+            }],
+            ..wire::NotificationsScheduled::default()
+        },
+        &world.vault_id(),
+    );
 
     common::command(
         &world.handle,
@@ -350,6 +386,264 @@ fn details_off_says_only_that_one_is_due() {
 }
 
 #[test]
+fn production_notify_launch_advances_a_repeating_alert_before_reading_it() {
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    let event = id(300);
+    world.run(
+        "event.propose",
+        json!({
+            "id": event,
+            "title": "Weekly",
+            "starts": "2026-11-20T10:00:00.000Z",
+            "timing": "zoned",
+            "zone": "UTC",
+            "rule": "FREQ=WEEKLY"
+        }),
+    );
+    world.remind(&event, 0);
+
+    let launched = common::ask(
+        &world.handle,
+        wire::request::Kind::Notify(wire::NotifyRequest {
+            kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
+                pending_cap: 64,
+                zone: "UTC".to_owned(),
+                locale: "en".to_owned(),
+            })),
+        }),
+    );
+    let wire::response::Kind::Notify(launched) = launched else {
+        panic!("Notify Launched answered with NotifyResponse");
+    };
+    let first = launched.schedule.expect("launch returns the whole set");
+    assert_eq!(first.all.len(), 1);
+    assert!(!first.owner_vault_id.is_empty());
+    assert_eq!(first.all[0].owner_vault_id, first.owner_vault_id);
+    let first_id = first.all[0].notification_id.clone();
+
+    // Cross the first firing without calling Vault::advance_alerts from the test.
+    world.clock.advance_days(8);
+    let refreshed = common::ask(
+        &world.handle,
+        wire::request::Kind::Notify(wire::NotifyRequest { kind: None }),
+    );
+    let wire::response::Kind::Notify(refreshed) = refreshed else {
+        panic!("Notify refresh answered with NotifyResponse");
+    };
+    let next = refreshed
+        .schedule
+        .expect("the next weekly firing changes the desired set");
+    assert_eq!(next.all.len(), 1);
+    assert_ne!(next.all[0].notification_id, first_id);
+    assert!(next.all[0].fire_at_ms > first.all[0].fire_at_ms);
+}
+
+#[test]
+fn device_details_setting_masks_on_launch_and_unmasks_after_a_put() {
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    let event = world.event(301, "2026-11-27T15:00:00.000Z");
+    world.remind(&event, 0);
+
+    let put_details = |value: &str| {
+        centraid_core::rooms::RoomCtx::device_core_write(
+            &*world.handle,
+            "settings.details",
+            Some(&json!({"v": 1, "value": value}).to_string()),
+        )
+        .expect("trusted Room setting write applies registered side effects");
+    };
+    put_details("off");
+
+    let launched = common::ask(
+        &world.handle,
+        wire::request::Kind::Notify(wire::NotifyRequest {
+            kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
+                pending_cap: 64,
+                zone: "UTC".to_owned(),
+                locale: "en".to_owned(),
+            })),
+        }),
+    );
+    let wire::response::Kind::Notify(launched) = launched else {
+        panic!("Notify Launched answered with NotifyResponse");
+    };
+    let masked = launched.schedule.expect("launch returns the whole set");
+    assert_eq!(masked.all[0].title, "A event is due");
+
+    put_details("on");
+    let mut visible = None;
+    for _ in 0..100 {
+        let event = world
+            .handle
+            .next_event(std::time::Duration::from_millis(20))
+            .expect("event queue remains open");
+        if let Some(wire::event::Kind::Notify(set)) = event.and_then(|event| event.kind)
+            && set.all.first().is_some_and(|item| item.title == "Dentist")
+        {
+            visible = Some(set);
+            break;
+        }
+    }
+    let visible = visible.expect("settings change pushes the visible set");
+    assert_eq!(visible.all[0].title, "Dentist");
+
+    let device_dir = world.handle.path().with_file_name("vault.db.device");
+    std::fs::write(device_dir.join("settings.details"), "not json")
+        .expect("the test corrupts the stored preference");
+    let corrupt = common::ask(
+        &world.handle,
+        wire::request::Kind::Notify(wire::NotifyRequest { kind: None }),
+    );
+    let wire::response::Kind::Notify(corrupt) = corrupt else {
+        panic!("Notify refresh answered with NotifyResponse");
+    };
+    let masked = corrupt
+        .schedule
+        .expect("corrupt preference masks the next set");
+    assert_eq!(masked.all[0].title, "A event is due");
+}
+
+#[test]
+fn screen_notify_bridge_offers_asks_and_reads_os_facts_from_core_scheduler() {
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    let owner = world.handle.device_vault_id();
+    let offer = centraid_core::notify::Offer {
+        notices: vec![Extra {
+            id: "backup-stale:bridge-test".to_owned(),
+            backup: true,
+            fire_at_ms: NOW + HOUR,
+            title: "Backup is behind".to_owned(),
+            body: "Open Backup".to_owned(),
+            open_url: centraid_core::device::open_url::backup_home_owned(&owner),
+        }],
+        wanted: vec!["backup-stale:bridge-test".to_owned()],
+    };
+    centraid_core::screens::ScreenCtx::notify_offer(&*world.handle, "backup", offer)
+        .expect("screen producer reaches the Core scheduler");
+
+    let scheduled = (0..100)
+        .find_map(|_| {
+            world
+                .handle
+                .next_event(std::time::Duration::from_millis(10))
+                .expect("event queue remains open")
+                .and_then(|event| match event.kind {
+                    Some(wire::event::Kind::Notify(schedule)) => Some(*schedule),
+                    _ => None,
+                })
+        })
+        .expect("offer immediately reconciles through Notify event");
+    assert_eq!(scheduled.all.len(), 1);
+    assert_eq!(scheduled.all[0].owner_vault_id, owner);
+    assert_eq!(
+        scheduled.all[0].open_url,
+        format!("centraid://open/backup?owner_vault_id={owner}")
+    );
+
+    centraid_core::screens::ScreenCtx::notify_ask_permission(&*world.handle)
+        .expect("screen permission ask reaches the Core scheduler");
+    let asked = (0..100)
+        .find_map(|_| {
+            world
+                .handle
+                .next_event(std::time::Duration::from_millis(10))
+                .expect("event queue remains open")
+                .and_then(|event| match event.kind {
+                    Some(wire::event::Kind::Notify(schedule)) => Some(*schedule),
+                    _ => None,
+                })
+        })
+        .expect("permission ask reconciles through Notify event");
+    assert!(asked.ask_permission);
+
+    let facts = wire::NotificationsScheduled {
+        permission: wire::NotificationPermission::Denied as i32,
+        backup_channel_off: true,
+        backup_channel_shown: "Backup alerts".to_owned(),
+        held: 1,
+        delivered: vec![wire::DeliveredNotification {
+            notification_id: "private-item-id".to_owned(),
+            source_fingerprint: "launch-fingerprint".to_owned(),
+            owner_vault_id: owner,
+        }],
+        ..Default::default()
+    };
+    let _ = common::ask(
+        &world.handle,
+        wire::request::Kind::Notify(wire::NotifyRequest {
+            kind: Some(wire::notify_request::Kind::Scheduled(facts.clone())),
+        }),
+    );
+    assert_eq!(
+        centraid_core::screens::ScreenCtx::notify_facts(&*world.handle),
+        Some(wire::NotificationsScheduled {
+            held: 0,
+            delivered: Vec::new(),
+            ..facts
+        })
+    );
+}
+
+#[test]
+fn owner_bound_backup_link_opens_the_registered_room_and_rejects_a_foreign_owner() {
+    #[derive(Clone)]
+    struct Rooms(Arc<Mutex<Vec<wire::RoomOpen>>>);
+
+    impl centraid_core::rooms::RoomHost for Rooms {
+        fn call(
+            &self,
+            _ctx: &dyn centraid_core::rooms::RoomCtx,
+            request: &wire::RoomRequest,
+        ) -> centraid_core::Result<wire::RoomResponse> {
+            let Some(wire::room_request::Kind::Open(open)) = request.kind.as_ref() else {
+                panic!("test expects RoomOpen")
+            };
+            self.0.lock().unwrap().push(open.clone());
+            Ok(wire::RoomResponse::default())
+        }
+
+        fn changed(&self, _ctx: &dyn centraid_core::rooms::RoomCtx, _tables: &[String]) {}
+    }
+
+    let world = World::new();
+    let opens = Arc::new(Mutex::new(Vec::new()));
+    world.handle.attach_rooms(Arc::new(Rooms(opens.clone())));
+    let owner = world.handle.device_vault_id();
+    let request = |url: String| wire::Request {
+        kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+            kind: Some(wire::room_request::Kind::Open(wire::RoomOpen {
+                deep_link: url,
+                ..Default::default()
+            })),
+        })),
+    };
+    world
+        .handle
+        .call(&request(
+            centraid_core::device::open_url::backup_home_owned(&owner),
+        ))
+        .expect("matching owner-bound backup link opens");
+    let opened = opens.lock().unwrap();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].key, "backup");
+    assert_eq!(opened[0].owner_vault_id, owner);
+    assert!(opened[0].deep_link.is_empty());
+    drop(opened);
+
+    let error = world
+        .handle
+        .call(&request(
+            centraid_core::device::open_url::backup_home_owned("another-vault"),
+        ))
+        .expect_err("foreign owner is refused before RoomHost routing");
+    assert!(error.to_string().contains("different vault"));
+    assert_eq!(opens.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn the_platform_cap_is_filled_with_the_soonest_and_refilled_as_they_pass() {
     let world = World::new();
     for n in 0..5_i64 {
@@ -382,6 +676,41 @@ fn the_platform_cap_is_filled_with_the_soonest_and_refilled_as_they_pass() {
 }
 
 #[test]
+fn past_floating_alerts_do_not_consume_the_future_pending_cap() {
+    let world = World::new();
+    for (n, time, ends) in [
+        (70, "2026-11-26T09:00", "2026-11-26T10:00"),
+        (71, "2026-11-26T09:30", "2026-11-26T10:30"),
+        (72, "2026-11-26T11:00", "2026-11-26T12:00"),
+        (73, "2026-11-26T12:00", "2026-11-26T13:00"),
+        (74, "2026-11-26T13:00", "2026-11-26T14:00"),
+    ] {
+        let event = id(n);
+        world.run(
+            "event.propose",
+            json!({
+                "id": event,
+                "title": format!("Floating {n}"),
+                "starts": time,
+                "ends": ends,
+                "timing": "floating"
+            }),
+        );
+        world.remind(&event, 0);
+    }
+    let scheduler = Scheduler::new();
+    scheduler.launched(&wire::NotifyLaunched {
+        pending_cap: 3,
+        zone: "UTC".into(),
+        locale: "en".into(),
+    });
+
+    let set = world.set(&scheduler, NOW);
+    let fires: Vec<i64> = set.all.iter().map(|notice| notice.fire_at_ms).collect();
+    assert_eq!(fires, [NOW + HOUR, NOW + 2 * HOUR, NOW + 3 * HOUR]);
+}
+
+#[test]
 fn the_backups_stale_notice_rides_its_own_channel_and_the_permission_is_asked_once() {
     let world = World::new();
     let event = world.event(40, "2026-11-27T15:00:00.000Z");
@@ -406,15 +735,18 @@ fn the_backups_stale_notice_rides_its_own_channel_and_the_permission_is_asked_on
     let stale = set
         .all
         .iter()
-        .find(|each| each.notification_id == "backup|stale|g1")
+        .find(|each| each.notification_id.ends_with("|backup|stale|g1"))
         .unwrap();
     assert_eq!(stale.channel_id, "backup");
     assert_eq!(stale.thread_id, "backup");
     assert!(set.ask_permission, "a set that holds something asks the OS");
-    scheduler.scheduled(&wire::NotificationsScheduled {
-        permission: wire::NotificationPermission::Granted as i32,
-        ..wire::NotificationsScheduled::default()
-    });
+    scheduler.scheduled(
+        &wire::NotificationsScheduled {
+            permission: wire::NotificationPermission::Granted as i32,
+            ..wire::NotificationsScheduled::default()
+        },
+        &world.vault_id(),
+    );
     world.remind(&event, 5);
     let later = world.set(&scheduler, NOW + 1);
     assert!(!later.ask_permission, "granted: it does not ask again");
@@ -434,7 +766,13 @@ impl Runner for Real<'_> {
     }
 }
 
-fn press(id: &str, verb: wire::NotificationVerb, entity: &str, at_ms: i64) -> wire::NotifyPress {
+fn press(
+    id: &str,
+    owner_vault_id: &str,
+    verb: wire::NotificationVerb,
+    entity: &str,
+    at_ms: i64,
+) -> wire::NotifyPress {
     wire::NotifyPress {
         id: id.to_owned(),
         verb: verb as i32,
@@ -443,6 +781,7 @@ fn press(id: &str, verb: wire::NotificationVerb, entity: &str, at_ms: i64) -> wi
         field_id: String::new(),
         at_ms,
         key: format!("key-{id}"),
+        owner_vault_id: owner_vault_id.to_owned(),
     }
 }
 
@@ -457,18 +796,37 @@ fn replaying_the_outbox_is_idempotent() {
     let task = world.task(50, "2026-11-27T09:00:00.000Z");
     let event = world.event(51, "2026-11-28T09:00:00.000Z");
     world.remind(&event, 0);
+    let owner_vault_id = world.vault_id();
     let presses = vec![
-        press("p1", wire::NotificationVerb::Done, &task, NOW),
-        press("p2", wire::NotificationVerb::SnoozeHour, &event, NOW),
+        press(
+            "p1",
+            &owner_vault_id,
+            wire::NotificationVerb::Done,
+            &task,
+            NOW,
+        ),
+        press(
+            "p2",
+            &owner_vault_id,
+            wire::NotificationVerb::SnoozeHour,
+            &event,
+            NOW,
+        ),
     ];
-    let ledger = MemoryLedger::default();
+    let device = Checked::new(MemoryStore::default());
     let runner = Real(&world.handle);
 
     let scheduler = Scheduler::new();
     let before = world.set(&scheduler, NOW);
     assert_eq!(before.all.len(), 2, "the task's alert and the event's");
 
-    let first = replay(&presses, NOW + 1000, &runner, &ledger);
+    let first = replay(
+        &presses,
+        &owner_vault_id,
+        NOW + 1000,
+        &runner,
+        &DeviceLedger(&device),
+    );
     assert_eq!(outcomes(&first), [O::Applied as i32, O::Applied as i32]);
     let held = world.set(&scheduler, NOW + 1000);
     assert_eq!(held.all.len(), 1, "a done task has no alert left");
@@ -479,21 +837,87 @@ fn replaying_the_outbox_is_idempotent() {
         "the event's alert moved an hour on"
     );
 
-    let second = replay(&presses, NOW + 2000, &runner, &ledger);
+    // A new ledger adapter models a restarted Service; the registered Device value survives.
+    let second = replay(
+        &presses,
+        &owner_vault_id,
+        NOW + 2000,
+        &runner,
+        &DeviceLedger(&device),
+    );
     assert_eq!(outcomes(&second), [O::Already as i32, O::Already as i32]);
 
-    let lost = replay(&presses, NOW + 3000, &runner, &MemoryLedger::default());
+    let lost = replay(
+        &presses,
+        &owner_vault_id,
+        NOW + 3000,
+        &runner,
+        &MemoryLedger::default(),
+    );
     assert_eq!(
         outcomes(&lost),
         [O::Applied as i32, O::Applied as i32],
-        "a lost ledger runs the commands again under their keys"
+        "a lost local ledger retries the durable command keys without changing the vault"
     );
     let after = world.again(&scheduler, NOW + 3000);
     assert!(
         after.is_none(),
         "running the presses again under their keys changed nothing: {after:?}"
     );
-    assert!(ledger.has("p1"));
+    assert!(DeviceLedger(&device).has("p1"));
+}
+
+#[test]
+fn a_late_press_from_another_vault_is_settled_without_running_after_restart() {
+    use wire::NotifyPressOutcome as O;
+    let vault_a = World::with_key_index("notify-vault-a", 0);
+    let vault_b = World::with_key_index("notify-vault-b", 1);
+    let same_task_id = id(880);
+    vault_a.task(880, "2026-11-27T09:00:00.000Z");
+    vault_b.task(880, "2026-11-27T09:00:00.000Z");
+    let owner_a = vault_a.vault_id();
+    let owner_b = vault_b.vault_id();
+    assert_ne!(owner_a, owner_b);
+
+    let path_b = vault_b.handle.path().to_path_buf();
+    vault_b.handle.close();
+    vault_b
+        .handle
+        .close_file()
+        .expect("the old handle releases its file");
+    let reopened_b = Core::open(CoreConfig::new(&path_b).with_seed(common::seed(), 1))
+        .expect("vault B reopens after the shell restart");
+    reopened_b.attach_notify(Arc::new(English));
+    let stale = press(
+        "press-from-a",
+        &owner_a,
+        wire::NotificationVerb::Done,
+        &same_task_id,
+        NOW,
+    );
+    let response = common::ask(
+        &reopened_b,
+        wire::request::Kind::Notify(wire::NotifyRequest {
+            kind: Some(wire::notify_request::Kind::Presses(wire::NotifyPresses {
+                items: vec![stale],
+            })),
+        }),
+    );
+    let wire::response::Kind::Notify(response) = response else {
+        panic!("notification press returns NotifyResponse");
+    };
+    assert_eq!(response.results.len(), 1);
+    assert_eq!(response.results[0].owner_vault_id, owner_a);
+    assert_eq!(response.results[0].outcome, O::WrongVault as i32);
+
+    let still_open = reopened_b
+        .command(
+            "task.complete",
+            &json!({"id": same_task_id}),
+            "prove-not-completed",
+        )
+        .expect("the task was not completed by the stale press");
+    assert_eq!(still_open.status, centraid_vault::CommandStatus::Executed);
 }
 
 #[test]
@@ -502,14 +926,22 @@ fn a_snooze_pressed_long_ago_has_expired_and_a_press_on_a_missing_item_is_declin
     let world = World::new();
     let runner = Real(&world.handle);
     let ledger = MemoryLedger::default();
+    let owner_vault_id = world.vault_id();
     let old = press(
         "p1",
+        &owner_vault_id,
         wire::NotificationVerb::SnoozeHour,
         &id(99),
         NOW - 3 * HOUR,
     );
-    let gone = press("p2", wire::NotificationVerb::Done, &id(98), NOW);
-    let out = replay(&[old, gone], NOW, &runner, &ledger);
+    let gone = press(
+        "p2",
+        &owner_vault_id,
+        wire::NotificationVerb::Done,
+        &id(98),
+        NOW,
+    );
+    let out = replay(&[old, gone], &owner_vault_id, NOW, &runner, &ledger);
     assert_eq!(out[0].outcome, O::Expired as i32);
     assert_eq!(out[1].outcome, O::Expired as i32);
     assert!(
@@ -523,6 +955,7 @@ fn the_desired_function_reads_the_same_set_as_the_scheduler() {
     let world = World::new();
     let event = world.event(60, "2026-11-27T15:00:00.000Z");
     world.remind(&event, 0);
+    let owner_vault_id = world.vault_id();
     let direct = world
         .handle
         .with_vault(|vault| {
@@ -532,6 +965,7 @@ fn the_desired_function_reads_the_same_set_as_the_scheduler() {
                         c,
                         &Inputs {
                             now_ms: NOW,
+                            owner_vault_id: &owner_vault_id,
                             zone: "UTC",
                             cap: 64,
                             details: true,
@@ -558,10 +992,16 @@ fn refresh_widget(world: &World) -> bool {
     world
         .handle
         .with_vault(|vault| {
+            let owner_vault_id = world.handle.device_vault_id();
             vault
                 .read(|c| {
                     Ok(centraid_core::device::widget::refresh(
-                        c, &store, NOW, "UTC", &English,
+                        c,
+                        &store,
+                        NOW,
+                        "UTC",
+                        &owner_vault_id,
+                        &English,
                     ))
                 })
                 .map_err(Into::into)
@@ -590,8 +1030,8 @@ fn the_widget_snapshot_names_todays_items_with_their_links_and_a_trash_clears_it
     assert_eq!(
         urls,
         [
-            format!("centraid://open/event/{event}"),
-            format!("centraid://open/task/{task}")
+            centraid_core::device::open_url::link_owned("event", &event, &world.vault_id()),
+            centraid_core::device::open_url::link_owned("task", &task, &world.vault_id())
         ]
     );
     assert!(
@@ -613,4 +1053,68 @@ fn the_widget_snapshot_names_todays_items_with_their_links_and_a_trash_clears_it
         1,
         "the trashed event is gone"
     );
+}
+
+#[test]
+fn notify_launch_refreshes_widget_for_a_new_day_without_a_vault_commit() {
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    world.event(75, "2026-11-26T15:00:00.000Z");
+    let launched = || {
+        common::ask(
+            &world.handle,
+            wire::request::Kind::Notify(wire::NotifyRequest {
+                kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
+                    pending_cap: 64,
+                    zone: "UTC".to_owned(),
+                    locale: "en".to_owned(),
+                })),
+            }),
+        )
+    };
+
+    let first = launched();
+    assert!(matches!(first, wire::response::Kind::Notify(_)));
+    assert_eq!(widget(&world)["day"], "2026-11-26");
+    world.clock.advance_days(1);
+
+    // No event/task commit occurs between these launches. The wall clock alone changes Today.
+    let next_day = launched();
+    assert!(matches!(next_day, wire::response::Kind::Notify(_)));
+    assert_eq!(widget(&world)["day"], "2026-11-27");
+    assert_eq!(widget(&world)["summary"], "Nothing today");
+}
+
+#[test]
+fn notify_launch_on_a_core_without_a_vault_returns_rebootstrap_required() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = Core::open(CoreConfig::new(dir.path().join("unpaired.db"))).unwrap();
+    handle.attach_notify(Arc::new(English));
+    let device = handle.device().unwrap();
+    device
+        .put_core_owned("widget.today", r#"{"v":1,"owner_vault_id":"old"}"#)
+        .unwrap();
+    device
+        .put_core_owned("widget.health", r#"{"v":1,"owner_vault_id":"old"}"#)
+        .unwrap();
+
+    let error = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Notify(wire::NotifyRequest {
+                kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
+                    pending_cap: 64,
+                    zone: "UTC".to_owned(),
+                    locale: "en".to_owned(),
+                })),
+            })),
+        })
+        .expect_err("a launched schedule cannot be read without a vault");
+    assert!(matches!(error, centraid_core::CoreError::Unpaired));
+    assert_eq!(
+        error.code(),
+        wire::ErrorCode::RebootstrapRequired,
+        "the shell can distinguish this authoritative no-vault refusal from an empty schedule"
+    );
+    assert_eq!(device.get("widget.today").unwrap(), None);
+    assert_eq!(device.get("widget.health").unwrap(), None);
 }

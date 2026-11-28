@@ -36,6 +36,7 @@ event.cancel
 event.edit
 event.edit_occurrence
 event.export_ics
+event.import_ics
 event.propose
 event.respond
 event.split
@@ -99,6 +100,7 @@ person.prefer_contact_point
 person.remove_contact_point
 person.remove_date
 person.reorder_contact_points
+person.save
 person.save_contact_point
 person.set_avatar
 photo.add
@@ -138,6 +140,7 @@ txn.confirm_match
 txn.dismiss_match
 txn.edit
 txn.export_csv
+txn.import
 txn.link_transfer
 txn.split
 txn.unlink_transfer

@@ -101,14 +101,8 @@ fn an_idle_batch_changes_a_bounded_number_of_rows_however_much_is_owed() {
             Ok(())
         })
         .expect("people");
-    // A pass of the commit's own wrote the first thousand; make the whole of it owed again, as a
-    // restore does.
-    vault
-        .read(|c| {
-            let _ = c;
-            Ok(())
-        })
-        .expect("reads");
+    // Imitate a restore that owes every current entity, including any already queued by this
+    // commit.
     vault
         .commit(|tx| {
             tx.connection().execute(

@@ -150,17 +150,18 @@ fn a_person_is_trashed_and_restored_and_the_owner_never_is() {
     w.ok("person.edit", json!({ "id": id, "nickname": "B" }));
     // The owner is a person nothing trashes, purges or merges away.
     let owner = common::self_person(w.vault()).expect("the owner");
-    assert!(
-        w.refused("entity.trash", json!({ "id": owner }))
-            .contains("you")
+    let owner_refusal = "this is you; a vault cannot do without its owner";
+    assert_eq!(
+        w.refused("entity.trash", json!({ "id": owner })),
+        owner_refusal
     );
-    assert!(
-        w.refused("entity.purge", json!({ "id": owner }))
-            .contains("you")
+    assert_eq!(
+        w.refused("entity.purge", json!({ "id": owner })),
+        owner_refusal
     );
-    assert!(
-        w.refused("person.merge", json!({ "from": owner, "into": id }))
-            .contains("you")
+    assert_eq!(
+        w.refused("person.merge", json!({ "from": owner, "into": id })),
+        "this is you; merge the other person into you instead"
     );
 }
 

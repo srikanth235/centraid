@@ -27,6 +27,7 @@ name: first-launch
     id: "welcome/point/2"
 - assertVisible:
     id: "welcome/restore"
+- assertVisible: "Restore backup"
 - assertVisible:
     id: "welcome/start"
 # GET STARTED. Where the keychain synchronises the key is kept without being shown and Home comes up
@@ -39,6 +40,7 @@ name: first-launch
       visible:
         id: "words-shown"
     commands:
+      - assertVisible: "Your recovery key"
       - assertVisible:
           id: "words-save-copy"
       - tapOn:

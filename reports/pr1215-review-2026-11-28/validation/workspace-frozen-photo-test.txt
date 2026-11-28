@@ -1,0 +1,22 @@
+    Checking centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Checking centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+    Checking centraid-domain v1.0.0-alpha.0 (/workspace/centraid/crates/domain)
+    Checking centraid-search v1.0.0-alpha.0 (/workspace/centraid/crates/search)
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+    Checking centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+    Checking centraid-nativetools v1.0.0-alpha.0 (/workspace/centraid/crates/nativetools)
+    Checking centraid-assist-eval v1.0.0-alpha.0 (/workspace/centraid/crates/assist-eval)
+    Checking centraid-datagen v1.0.0-alpha.0 (/workspace/centraid/crates/datagen)
+    Checking centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Checking centraid-core-ffi v1.0.0-alpha.0 (/workspace/centraid/crates/core-ffi)
+error[E0609]: no field `sections` on type `&centraid_api_proto::core_v1::Room`
+   --> crates/screens/tests/room_photo_selection.rs:312:10
+    |
+312 |         .sections
+    |          ^^^^^^^^ unknown field
+    |
+    = note: available fields are: `kind`, `key`, `header`, `band`, `status_line` ... and 6 others
+
+For more information about this error, try `rustc --explain E0609`.
+error: could not compile `centraid-screens` (test "room_photo_selection") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

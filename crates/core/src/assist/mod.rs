@@ -300,8 +300,9 @@ fn pending_to_wire(card: &PendingCard) -> wire::AssistPending {
 /// What takes each applied write back, on the wire: one entry per write, in order; a write the
 /// core cannot take back is an entry with no action.
 fn undo_of(outcome: &Confirmed) -> Vec<wire::AssistUndo> {
-    let Confirmed::Done { undo, .. } = outcome else {
-        return Vec::new();
+    let undo = match outcome {
+        Confirmed::Done { undo, .. } | Confirmed::Refused { undo, .. } => undo,
+        _ => return Vec::new(),
     };
     undo.iter()
         .map(|step| {
@@ -1092,9 +1093,12 @@ impl Handle {
         if slot.running.load(Ordering::SeqCst) {
             return Err(invalid("a turn is still running in that chat"));
         }
-        let dismissed = locked(&slot.native)
-            .as_mut()
-            .is_some_and(|chat| chat.dismiss(pending_id));
+        let dismissed = match locked(&slot.native).as_mut() {
+            Some(chat) => chat
+                .dismiss(pending_id)
+                .map_err(|_| invalid("the vault could not be read; try again"))?,
+            None => false,
+        };
         if dismissed {
             // The sentence the dismissal answered with is the line the thread keeps.
             store::settle_slot(self, &slot, pending_id, "dismissed", &dismissed_line(true));
@@ -1175,6 +1179,7 @@ mod tests {
             predicate: String::new(),
             reason: String::new(),
             landed: 0,
+            undo: Vec::new(),
         };
         let done = Confirmed::Done {
             text: String::new(),
@@ -1228,6 +1233,20 @@ mod tests {
         let actions: Vec<&str> = entries.iter().map(|e| e.action.as_str()).collect();
         assert_eq!(actions, ["reopen-task", "", "reopen-task"]);
         assert!(entries[1].app.is_empty() && entries[1].input.is_empty());
+        let partial = Confirmed::Refused {
+            step: 1,
+            command: "task.complete".to_owned(),
+            predicate: "task_exists".to_owned(),
+            reason: "the task is gone".to_owned(),
+            landed: 1,
+            undo: vec![Inverse {
+                app: "reminders".to_owned(),
+                wire: prost::Message::encode_to_vec(&back),
+            }],
+        };
+        let partial_undo = undo_of(&partial);
+        assert_eq!(partial_undo.len(), 1);
+        assert_eq!(partial_undo[0].action, "reopen-task");
     }
 
     #[test]

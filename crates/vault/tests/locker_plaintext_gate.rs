@@ -45,23 +45,27 @@ impl Planted {
             .collect()
     }
 
-    fn silent(&self, what: &str, bytes: &[u8]) {
+    fn leaked(&self, bytes: &[u8]) -> Option<String> {
         for needle in self.needles() {
-            assert!(
-                !contains(bytes, needle.as_bytes()),
-                "{what} produced the plaintext `{needle}`"
-            );
+            if contains(bytes, needle.as_bytes()) {
+                return Some(needle.to_owned());
+            }
         }
-        assert!(
-            !contains(bytes, &self.file_plain[..64]),
-            "{what} produced the plaintext of a sealed file"
-        );
+        if contains(bytes, &self.file_plain[..64]) {
+            return Some("sealed file bytes".to_owned());
+        }
         let lower = bytes.to_ascii_lowercase();
         for token in &self.tokens {
-            assert!(
-                !contains(&lower, token.as_bytes()),
-                "{what} holds the word `{token}` of a secret"
-            );
+            if contains(&lower, token.as_bytes()) {
+                return Some(token.clone());
+            }
+        }
+        None
+    }
+
+    fn silent(&self, what: &str, bytes: &[u8]) {
+        if let Some(needle) = self.leaked(bytes) {
+            panic!("{what} produced planted plaintext `{needle}`");
         }
     }
 }
@@ -216,6 +220,56 @@ fn nothing_the_vault_serves_indexes_notifies_or_backs_up_carries_locker_plaintex
             columns[0]
         );
     }
+
+    // The assistant's native reader may see a Locker item's plain fields, but selecting a sealed
+    // column through that same `assist.native.*` page namespace is refused.
+    let assistant_plain = vault
+        .keyset_page(&centraid_vault::page::KeysetPage {
+            name: "assist.native.locker_item_field".to_owned(),
+            select: vec![
+                "id".to_owned(),
+                "field_key".to_owned(),
+                "value_text".to_owned(),
+            ],
+            from: "locker_item_field".to_owned(),
+            predicate: None,
+            binds: Vec::new(),
+            sort_column: "id".to_owned(),
+            pk_column: "id".to_owned(),
+            descending: false,
+            limit: 200,
+            after: None,
+            held_thumbnail: false,
+            document_size: false,
+        })
+        .expect("assistant's native page reads plain Locker fields");
+    let assistant_rows = format!("{:?}", assistant_plain.rows);
+    planted.silent(
+        "the assistant native Locker page",
+        assistant_rows.as_bytes(),
+    );
+    assert!(
+        assistant_rows.contains("plainmemo-"),
+        "the positive control must include an actual plain field"
+    );
+    let assistant_sealed = vault.keyset_page(&centraid_vault::page::KeysetPage {
+        name: "assist.native.locker_item_field".to_owned(),
+        select: vec!["id".to_owned(), "value_sealed".to_owned()],
+        from: "locker_item_field".to_owned(),
+        predicate: None,
+        binds: Vec::new(),
+        sort_column: "id".to_owned(),
+        pk_column: "id".to_owned(),
+        descending: false,
+        limit: 10,
+        after: None,
+        held_thumbnail: false,
+        document_size: false,
+    });
+    assert!(
+        assistant_sealed.is_err(),
+        "the assistant cannot select a sealed Locker value"
+    );
 
     // 2. Every Locker command that returns bytes, and the reads.
     let item = planted.items[0].clone();
@@ -377,7 +431,6 @@ fn nothing_the_vault_serves_indexes_notifies_or_backs_up_carries_locker_plaintex
             &decrypt_under_locker_key(&K, &key, row_id, &cipher).unwrap(),
             plaintext
         );
-        assert!(contains(plaintext.as_bytes(), plaintext.as_bytes()));
     }
     let opened_file = {
         let hash: String = w.one(
@@ -389,7 +442,10 @@ fn nothing_the_vault_serves_indexes_notifies_or_backs_up_carries_locker_plaintex
             .unwrap()
     };
     assert_eq!(opened_file, planted.file_plain);
-    assert!(contains(&opened_file, &planted.file_plain[..64]));
+    // Positive controls: the same guard must fail when handed the planted plaintext itself.
+    let first_cell = planted.cells.first().expect("a planted secret").2.clone();
+    assert!(planted.leaked(first_cell.as_bytes()).is_some());
+    assert!(planted.leaked(&opened_file).is_some());
 }
 
 fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {

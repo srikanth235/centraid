@@ -17,7 +17,12 @@ fn world(seed: &str) -> World {
 }
 
 fn bytes(w: &World, seed: &str) -> String {
-    let hash = centraid_vault::blob::content_digest(seed.as_bytes());
+    let hash = w
+        .vault()
+        .blobs()
+        .expect("a content store")
+        .put(seed.as_bytes())
+        .expect("stored bytes");
     w.ok("blob.stage", json!({ "hash": hash, "size": seed.len() }));
     hash
 }
@@ -84,10 +89,10 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
     );
     assert_eq!(trashed_kinds(&w, "document", "document"), 0);
     assert_eq!(trashed_kinds(&w, "txn", "entity"), 1);
+    let refusal = w.refused("entity.restore", json!({ "id": &photo }));
     assert!(
-        w.refused("entity.restore", json!({ "id": &photo }))
-            .contains("restore"),
-        "a capture does not come back alone"
+        refusal.contains("is in “Lunch”, which is in the trash; restore “Lunch” first"),
+        "a capture is refused because its holder must be restored first: {refusal}"
     );
     w.ok("entity.restore", json!({ "id": &payment }));
     for id in [&photo, &scan] {

@@ -184,7 +184,12 @@ fn clipboard_copy(door: &dyn super::door::Door, text: &str) -> wire::shell_effec
     })
 }
 
-fn locker_band(sel: &mut Sel, active_tab: &str, allow_search: bool) -> wire::RoomBand {
+fn locker_band(
+    sel: &mut Sel,
+    active_tab: &str,
+    allow_search: bool,
+    allow_lock: bool,
+) -> wire::RoomBand {
     let tabs = vec![
         frame::tab(
             sel,
@@ -217,7 +222,7 @@ fn locker_band(sel: &mut Sel, active_tab: &str, allow_search: bool) -> wire::Roo
         ),
         more_trash,
     ];
-    if allow_search {
+    if allow_lock {
         more_items.insert(
             0,
             blocks::menu_item(
@@ -252,6 +257,13 @@ fn handle_band_nav(tag: &str) -> Option<Outcome> {
         "tab:tab/starred" => Some(Outcome::replace(STARRED)),
         _ => None,
     }
+}
+
+fn lock_outcome(e: &Event<'_>) -> Outcome {
+    if e.door.locker_lock().is_err() {
+        return Outcome::refuse(&words::wall_unlock_failed(EN));
+    }
+    Outcome::replace(LOCKER).and_effect("locker:clipboard_clear", clipboard_clear(e.door))
 }
 
 fn item_row(
@@ -399,6 +411,7 @@ struct LockerItemsRoom {
     filter_type: Option<String>,
     loaded: usize,
     unlock_failure: String,
+    forced_wall: bool,
 }
 
 impl LockerItemsRoom {
@@ -407,6 +420,7 @@ impl LockerItemsRoom {
             filter_type: None,
             loaded: 50,
             unlock_failure: String::new(),
+            forced_wall: false,
         }
     }
 
@@ -420,8 +434,12 @@ impl RoomScreen for LockerItemsRoom {
         LOCKER.to_owned()
     }
 
+    fn force_locked_wall(&mut self) {
+        self.forced_wall = true;
+    }
+
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if !b.door.locker_unlocked() {
+        if self.forced_wall || !b.door.locker_unlocked() {
             let persisted_failure = b
                 .door
                 .locker_failed_unlocks()
@@ -474,7 +492,7 @@ impl RoomScreen for LockerItemsRoom {
                     words::locked_subtitle(EN)
                 })
                 .secure()
-                .band(locker_band(&mut b.sel, LOCKER, false))
+                .band(locker_band(&mut b.sel, LOCKER, false, false))
                 .ready(vec![wall])
                 .build();
         }
@@ -493,33 +511,39 @@ impl RoomScreen for LockerItemsRoom {
                 return room(wire::RoomKind::AppPlace, LOCKER)
                     .title(&words::title(EN))
                     .secure()
-                    .band(locker_band(&mut b.sel, LOCKER, true))
+                    .band(locker_band(&mut b.sel, LOCKER, true, true))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
         };
 
-        // Locker search reads only plaintext metadata and fields.
-        let term = b.ui.search_term().trim().to_lowercase();
-        let filtered: Vec<&reads::LockerItemSummary> = page
-            .rows
-            .iter()
-            .filter(|item| {
-                if term.is_empty() {
-                    true
-                } else {
-                    item.title.to_lowercase().contains(&term)
-                        || type_label(&item.item_type).to_lowercase().contains(&term)
-                }
-            })
-            .collect();
+        // Search only unlocked, indexed plaintext metadata. Never query the index from the wall.
+        let term = b.ui.search_term().trim().to_owned();
+        if !term.is_empty()
+            && let Err(sentence) = super::search_view::load(b.ui, b.door, &["locker_item"], &term)
+        {
+            return room(wire::RoomKind::AppPlace, LOCKER)
+                .title(&words::title(EN))
+                .secure()
+                .band(locker_band(&mut b.sel, LOCKER, true, true))
+                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                .build();
+        }
+        let searching = !term.is_empty();
+        let filtered: Vec<&reads::LockerItemSummary> = if searching {
+            Vec::new()
+        } else {
+            page.rows.iter().collect()
+        };
 
         let filtered_empty_first =
             filtered.is_empty() && term.is_empty() && self.filter_type.is_none();
         b.ui.list(filtered.iter().map(|item| item.id.clone()));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let blocks_out = if filtered.is_empty() {
+        let blocks_out = if searching {
+            super::search_view::rows(&mut b.sel, b.ui, selecting)
+        } else if filtered.is_empty() {
             vec![blocks::empty(
                 glyph("Lock", "app.locker"),
                 &home_words::locker_step_two_title(EN),
@@ -539,7 +563,7 @@ impl RoomScreen for LockerItemsRoom {
                 .collect();
             let mut section =
                 blocks::section(&mut b.sel, "section/items", &words::tab_items(EN)).blocks(rows);
-            if page.next.is_some() && term.is_empty() {
+            if page.next.is_some() {
                 section = section.next_page(&mut b.sel, "section/items/next");
             }
             vec![section.into_block()]
@@ -576,7 +600,7 @@ impl RoomScreen for LockerItemsRoom {
         let selected_count = words::selected_count(EN, picked.len() as u64);
         let selection = selection_actions(&mut b.sel, &picked, false);
 
-        room(wire::RoomKind::AppPlace, LOCKER)
+        let mut built = room(wire::RoomKind::AppPlace, LOCKER)
             .title(&words::title(EN))
             .subtitle(&if filtered_empty_first {
                 home_words::locker_step_two(EN)
@@ -595,9 +619,13 @@ impl RoomScreen for LockerItemsRoom {
             )
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &selected_count, selection)
-            .band(locker_band(&mut b.sel, LOCKER, true))
+            .band(locker_band(&mut b.sel, LOCKER, true, true))
             .ready(blocks_out)
-            .build()
+            .build();
+        if let Some(search) = built.search.as_mut() {
+            super::search_view::decorate(&mut b.sel, search, b.ui);
+        }
+        built
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
@@ -605,15 +633,7 @@ impl RoomScreen for LockerItemsRoom {
             return outcome;
         }
         if tag == "locker:lock" {
-            match e.door.locker_lock() {
-                Ok(()) => {
-                    let mut outcome = Outcome::replace(LOCKER);
-                    outcome.effect =
-                        Some(("locker:clipboard_clear".to_owned(), clipboard_clear(e.door)));
-                    return outcome;
-                }
-                Err(_) => return Outcome::refuse(&words::wall_unlock_failed(EN)),
-            }
+            return lock_outcome(e);
         }
         if tag == "locker:unlock" {
             if let Input::Effect(result) = input {
@@ -628,6 +648,7 @@ impl RoomScreen for LockerItemsRoom {
                     Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.passed => {
                         match e.door.locker_unlock() {
                             Ok((cleared, _)) => {
+                                self.forced_wall = false;
                                 self.unlock_failure.clear();
                                 if cleared > 0 {
                                     Outcome::say(&fill(
@@ -679,7 +700,7 @@ impl RoomScreen for LockerItemsRoom {
             self.loaded = 50;
             return Outcome::default();
         }
-        if tag == "next_page" {
+        if tag.starts_with("next:") {
             self.loaded = self.page_size().saturating_add(50);
         }
         Outcome::default()
@@ -709,7 +730,7 @@ impl RoomScreen for LockerStarredRoom {
                 return room(wire::RoomKind::AppPlace, STARRED)
                     .title(&words::tab_starred(EN))
                     .secure()
-                    .band(locker_band(&mut b.sel, STARRED, false))
+                    .band(locker_band(&mut b.sel, STARRED, false, true))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -745,16 +766,19 @@ impl RoomScreen for LockerStarredRoom {
             .title(&words::tab_starred(EN))
             .secure()
             .selection(&mut b.sel, b.ui, &selected_count, selection)
-            .band(locker_band(&mut b.sel, STARRED, false))
+            .band(locker_band(&mut b.sel, STARRED, false, true))
             .ready(blocks_out)
             .build()
     }
 
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if let Some(outcome) = handle_band_nav(tag) {
             return outcome;
         }
-        if tag == "next_page" {
+        if tag == "locker:lock" {
+            return lock_outcome(e);
+        }
+        if tag.starts_with("next:") {
             self.loaded = self.page_size().saturating_add(50);
         }
         Outcome::default()
@@ -1198,19 +1222,14 @@ impl RoomScreen for LockerDetailRoom {
                 "document" => format!("docs/doc/{id}"),
                 "photo" => format!("photos/photo/{id}"),
                 "account" => format!("money/account/{id}"),
-                "transaction" => format!("money/txn/{id}"),
+                "txn" => format!("money/txn/{id}"),
                 "locker_item" => format!("locker/item/{id}"),
                 _ => return Outcome::default(),
             };
             return Outcome::push(&route);
         }
         if tag == "locker:lock" {
-            if e.door.locker_lock().is_err() {
-                return Outcome::refuse(&words::wall_unlock_failed(EN));
-            }
-            let mut outcome = Outcome::replace(LOCKER);
-            outcome.effect = Some(("locker:clipboard_clear".to_owned(), clipboard_clear(e.door)));
-            return outcome;
+            return lock_outcome(e);
         }
         if tag == "locker:copy" {
             return match input {
@@ -2167,7 +2186,7 @@ impl RoomScreen for LockerTrash {
     }
 
     fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "next_page" {
+        if tag.starts_with("next:") {
             self.loaded = self.page_size().saturating_add(50);
         }
         Outcome::default()
@@ -2256,7 +2275,7 @@ impl RoomScreen for EmptyTrashConfirm {
         }
         match e.door.act(&Act::new(
             "entity.empty_trash",
-            json!({ "kinds": ["locker_item"] }),
+            json!({ "kind": "locker_item" }),
         )) {
             Ok(_) => Outcome::pop(),
             Err(refused) => Outcome::refuse(&refused.0),

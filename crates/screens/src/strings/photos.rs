@@ -23,6 +23,12 @@ catalog! {
     plain zoom_years = ("Years", "Years");
     plain zoom_months = ("Months", "Months");
     plain zoom_all = ("All", "All");
+    plain viewer_previous = ("Previous photo", "Previous photo");
+    plain viewer_next = ("Next photo", "Next photo");
+    plain photo_counter = ("{index} of {count}", "{index} of {count}");
+    plain kind_photo = ("Photo", "Photo");
+    plain kind_video = ("Video", "Video");
+    plain kind_scan = ("Scan", "Scan");
 
     plain filter_section_show = ("Show", "Show");
     plain filter_all = ("All", "All");
@@ -50,6 +56,7 @@ catalog! {
     plain empty_place_body = ("Photos, events, and workouts at this place appear here.", "Photos, events, and workouts at this place appear here.");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No photo matches “{term}”.", "No photo matches “{term}”.");
+    plain empty_filtered_photos = ("No photos match these filters.", "No photos match these filters.");
 
     plain not_found = ("This photo isn't here.", "This photo isn't here.");
     plain album_not_found = ("This album isn't here.", "This album isn't here.");
@@ -106,6 +113,16 @@ catalog! {
     plain edited_copy_choose = ("Choose edited photo", "Choose edited photo");
     plain edited_copy_source_invalid = ("Choose a photo to add an edited copy.", "Choose a photo to add an edited copy.");
     plain camera_roll_note = ("Camera roll following runs on this phone.", "Camera roll following runs on this phone.");
+
+    plain free_up_space_title = ("Free up space", "Free up space");
+    plain free_up_space_eligibility = ("Only backed-up photos not kept in an album are eligible.", "Only backed-up photos not kept in an album are eligible.");
+    plain free_up_space_batch = ("{count}, {size} in this review batch", "{count}, {size} in this review batch");
+    plain free_up_space_empty = ("No photos are ready to free up.", "No photos are ready to free up.");
+    plain free_up_space_review = ("Review the next eligible photos", "Review the next eligible photos");
+    plain free_up_space_done = ("Freed {size} from this phone.", "Freed {size} from this phone.");
+    plain free_up_space_failed = ("Couldn't free up space. Try again.", "Couldn't free up space. Try again.");
+    plain keep_photos_on_phone = ("Keep photos on this phone", "Keep photos on this phone");
+    plain kept_out_of_free_up_space = ("Kept out of Free up space", "Kept out of Free up space");
 
     plain unbacked_up_warning_one = ("This photo isn't backed up yet. No backup device can bring it back.", "This photo isn't backed up yet. No backup device can bring it back.");
     counted unbacked_up_warning_many = ("1 of these photos isn't backed up yet. No backup device can bring it back.", "{n} of these photos aren't backed up yet. No backup device can bring them back.");

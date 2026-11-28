@@ -7,9 +7,9 @@
 //! [`ACTION_VERBS`] and [`SYSTEM_VERBS`] together are the vault's verbs
 //! (`crates/vault/tests/command_list.rs`): a new vault verb must be classified.
 
-/// The verbs a member or the assistant intends. The vault's other 21 are called by core
+/// The verbs a member or the assistant intends. The vault's other 22 are called by core
 /// services and followers, never by a screen or chat.
-pub const ACTION_VERBS: [&str; 76] = [
+pub const ACTION_VERBS: [&str; 78] = [
     "add",
     "add_date",
     "add_guest",
@@ -44,6 +44,7 @@ pub const ACTION_VERBS: [&str; 76] = [
     "export_zip",
     "import",
     "import_csv",
+    "import_ics",
     "import_vcf",
     "keep_version",
     "link_transfer",
@@ -69,6 +70,7 @@ pub const ACTION_VERBS: [&str; 76] = [
     "restore",
     "restore_version",
     "retitle",
+    "save",
     "save_contact_point",
     "set",
     "set_avatar",
@@ -243,7 +245,7 @@ pub enum Handoff {
     PickFile,
     /// A Locker secret is revealed behind its wall.
     Reveal,
-    /// A confirm sheet, filled, because the action cannot be taken back.
+    /// A confirmation sheet for a high-impact action; it may still be undoable.
     Destructive,
     /// The OS owner check comes first: an export.
     OwnerCheck,
@@ -300,6 +302,12 @@ pub struct ActionDecl {
     pub inverse: Inverse,
     pub confirm: Confirm,
     pub chat: Chat,
+    /// Staged chat names, retained so builder calls work in either order.
+    pub chat_names: &'static [(&'static str, &'static [&'static str])],
+    /// Staged fixed chat fields, retained so builder calls work in either order.
+    pub chat_fixed: &'static [(&'static str, &'static str)],
+    /// Staged filled chat fields, retained so builder calls work in either order.
+    pub chat_filled: &'static [(&'static str, &'static str)],
 }
 
 impl ActionDecl {
@@ -353,6 +361,9 @@ pub const fn act(
         inverse: Inverse::Restore,
         confirm: Confirm::None,
         chat: Chat::Handoff(Handoff::PickFile),
+        chat_names: &[],
+        chat_fixed: &[],
+        chat_filled: &[],
     }
 }
 
@@ -416,9 +427,9 @@ impl ActionDecl {
             verb,
             kinds,
             qualifier: None,
-            names: &[],
-            fixed: &[],
-            filled: &[],
+            names: self.chat_names,
+            fixed: self.chat_fixed,
+            filled: self.chat_filled,
         });
         self
     }
@@ -435,9 +446,9 @@ impl ActionDecl {
             verb,
             kinds,
             qualifier: Some(qualifier),
-            names: &[],
-            fixed: &[],
-            filled: &[],
+            names: self.chat_names,
+            fixed: self.chat_fixed,
+            filled: self.chat_filled,
         });
         self
     }
@@ -448,7 +459,10 @@ impl ActionDecl {
         mut self,
         names: &'static [(&'static str, &'static [&'static str])],
     ) -> Self {
+        self.chat_names = names;
         if let Chat::Direct(say) = &mut self.chat {
+            say.names = names;
+        } else if let Chat::Card(_, say) = &mut self.chat {
             say.names = names;
         }
         self
@@ -457,7 +471,10 @@ impl ActionDecl {
     /// Input fields this action can only take one value of.
     #[must_use]
     pub const fn fixed(mut self, fixed: &'static [(&'static str, &'static str)]) -> Self {
+        self.chat_fixed = fixed;
         if let Chat::Direct(say) = &mut self.chat {
+            say.fixed = fixed;
+        } else if let Chat::Card(_, say) = &mut self.chat {
             say.fixed = fixed;
         }
         self
@@ -466,7 +483,10 @@ impl ActionDecl {
     /// Input fields the model leaves out and the action fills.
     #[must_use]
     pub const fn filled(mut self, filled: &'static [(&'static str, &'static str)]) -> Self {
+        self.chat_filled = filled;
         if let Chat::Direct(say) = &mut self.chat {
+            say.filled = filled;
+        } else if let Chat::Card(_, say) = &mut self.chat {
             say.filled = filled;
         }
         self
@@ -486,9 +506,9 @@ impl ActionDecl {
                 verb,
                 kinds,
                 qualifier: None,
-                names: &[],
-                fixed: &[],
-                filled: &[],
+                names: self.chat_names,
+                fixed: self.chat_fixed,
+                filled: self.chat_filled,
             },
         );
         self

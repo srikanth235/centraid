@@ -131,6 +131,22 @@ impl Sel {
         id
     }
 
+    /// Keep only handlers that cannot write data while a build is showing its read-failure state.
+    pub fn fail_closed(&mut self) {
+        self.handlers.retain(|_, handler| {
+            matches!(
+                handler,
+                Handler::Back
+                    | Handler::SearchOpen
+                    | Handler::SearchClose
+                    | Handler::SearchTerm
+                    | Handler::Filter(_)
+                    | Handler::FilterClear
+                    | Handler::Lens(_)
+            ) || matches!(handler, Handler::Tag(tag) if tag.starts_with("tab:") || tag.starts_with("nav:"))
+        });
+    }
+
     /// Claim `id` for something that is addressed but does nothing on its own (a scroll anchor, a
     /// row whose tap is its mark's).
     pub fn anchor(&mut self, id: impl Into<String>) -> String {

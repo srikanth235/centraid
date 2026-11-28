@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.backup.BackupNowTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:45:39.958Z" hostname="4418e1e57012" time="0.067">
+  <properties/>
+  <testcase name="theRunOutlastsAnyBudgetItOnceHad" classname="dev.centraid.android.backup.BackupNowTest" time="0.065"/>
+  <testcase name="theSystemStoppingTheJobEndsTheRun" classname="dev.centraid.android.backup.BackupNowTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

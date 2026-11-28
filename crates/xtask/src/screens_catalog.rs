@@ -85,7 +85,56 @@ pub fn generate(root: &Path) -> Result<String> {
         emit_app(&mut out, app, Side::Load)?;
     }
     out.push_str("}\n");
+    let helpers = generated_helpers(&out);
+    let insert_at = out
+        .find("pub mod act {")
+        .context("generated action module is missing")?;
+    out.insert_str(insert_at, &helpers);
     Ok(out)
+}
+
+fn generated_helpers(source: &str) -> String {
+    let mut helpers = String::new();
+    if source.contains("Field<") {
+        helpers.push_str(
+            "\n#[derive(Clone, Debug, Default, PartialEq)]\npub enum Field<T> {\n    #[default]\n    Keep,\n    Clear,\n    Is(T),\n}\n",
+        );
+    }
+    if source.contains("text(") {
+        helpers.push_str(
+            "\nfn text(value: impl Into<String>) -> wire::Value {\n    wire::Value { kind: Some(wire::value::Kind::Text(value.into())) }\n}\n",
+        );
+    }
+    if source.contains("blob(") {
+        helpers.push_str(
+            "\nfn blob(value: impl Into<Vec<u8>>) -> wire::Value {\n    wire::Value { kind: Some(wire::value::Kind::Blob(value.into())) }\n}\n",
+        );
+    }
+    if source.contains("whole(") || source.contains("flag(") {
+        helpers.push_str(
+            "\nfn whole(value: i64) -> wire::Value {\n    wire::Value { kind: Some(wire::value::Kind::Integer(value)) }\n}\n",
+        );
+    }
+    if source.contains("real(") {
+        helpers.push_str(
+            "\nfn real(value: f64) -> wire::Value {\n    wire::Value { kind: Some(wire::value::Kind::Real(value)) }\n}\n",
+        );
+    }
+    if source.contains("flag(") {
+        helpers.push_str("\nfn flag(value: bool) -> wire::Value { whole(i64::from(value)) }\n");
+    }
+    if source.contains("null()") || source.contains("put_field(") {
+        helpers.push_str(
+            "\nfn null() -> wire::Value {\n    wire::Value { kind: Some(wire::value::Kind::Null(wire::NullValue {})) }\n}\n",
+        );
+    }
+    if source.contains("put_field(") {
+        helpers.push_str(
+            "\nfn put_field<T>(map: &mut std::collections::HashMap<String, wire::Value>, name: &str, field: Field<T>, encode: impl FnOnce(T) -> wire::Value) {\n    match field {\n        Field::Keep => {},\n        Field::Clear => { map.insert(name.to_owned(), null()); },\n        Field::Is(value) => { map.insert(name.to_owned(), encode(value)); },\n    }\n}\n",
+        );
+    }
+    helpers.push('\n');
+    helpers
 }
 
 const HEADER: &str = "\
@@ -96,11 +145,9 @@ const HEADER: &str = "\
 // converts it into the request. A stale file fails `cargo xtask screens-catalog --check`.
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
-#![allow(clippy::all, clippy::pedantic, missing_docs, unused_imports)]
+#![allow(clippy::all, clippy::pedantic, missing_docs)]
 
 use centraid_api_proto::core_v1 as wire;
-
-use crate::field::{Field, blob, flag, null, put_field, real, text, whole};
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]

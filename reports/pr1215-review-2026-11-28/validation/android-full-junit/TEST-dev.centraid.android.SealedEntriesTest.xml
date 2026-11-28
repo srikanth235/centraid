@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.SealedEntriesTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-11-28T09:19:43.387Z" hostname="4418e1e57012" time="0.063">
+  <properties/>
+  <testcase name="theSameValueNeverSealsToTheSameText" classname="dev.centraid.android.SealedEntriesTest" time="0.051"/>
+  <testcase name="aValueMovedOntoAnotherNameDoesNotOpen" classname="dev.centraid.android.SealedEntriesTest" time="0.002"/>
+  <testcase name="aSealedValueOpensUnderItsOwnName" classname="dev.centraid.android.SealedEntriesTest" time="0.001"/>
+  <testcase name="aValueUnderAnotherKeyDoesNotOpen" classname="dev.centraid.android.SealedEntriesTest" time="0.002"/>
+  <testcase name="aStoredNameIsStableAndDoesNotCarryTheVaultId" classname="dev.centraid.android.SealedEntriesTest" time="0.001"/>
+  <testcase name="aTamperedValueDoesNotOpen" classname="dev.centraid.android.SealedEntriesTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

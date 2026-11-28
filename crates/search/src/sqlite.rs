@@ -6,7 +6,7 @@
 //! WITH hits(n, tier, rank) AS (
 //!   -- tier 0: the words are in the TITLE. Uncapped: a title match is what a
 //!   -- member typed a name for, and there are few of them.
-//!   SELECT search.rowid, 0, search.rank FROM search JOIN entity e ON e.n = search.rowid
+//!   SELECT search.rowid, 0, search.rank FROM ix.search JOIN entity e ON e.n = search.rowid
 //!    WHERE search MATCH '{title} : (expr)' AND search.rank MATCH 'bm25(2.0, 1.0)' AND <filters>
 //!   UNION ALL
 //!   -- tier 1: everything else that matches, the NEWEST 500 by rowid. The filters
@@ -15,7 +15,7 @@
 //!   -- stage k the k-th slab of 500, `LIMIT 500 OFFSET 500*(k-1)`, read only when
 //!   -- the stage before it did not fill the window; `query_each` reads slab 1.)
 //!   SELECT * FROM (
-//!     SELECT search.rowid, 1, search.rank FROM search JOIN entity e ON e.n = search.rowid
+//!     SELECT search.rowid, 1, search.rank FROM ix.search JOIN entity e ON e.n = search.rowid
 //!      WHERE search MATCH '(expr) NOT ({title} : (expr))' AND search.rank MATCH ... AND <filters>
 //!      ORDER BY search.rowid DESC LIMIT 500)
 //! )
@@ -31,7 +31,7 @@
 //! kept only when it is the item's newest matching version and the live index does not match the
 //! item. The row is the live item once, with a tier of [`EARLIER_STAGE`] or more.
 //!
-//! `<filters>` is `e.deleted_at IS NULL AND (e.title <> '' OR e.kind = 'photo') AND e.kind IN (...)`
+//! `<filters>` is `e.deleted_at IS NULL AND e.kind IN (...)`
 //! and `e.id NOT IN (...)` when the caller excludes ids.
 //!
 //! Five things in it are load-bearing and none is decoration:
@@ -132,6 +132,32 @@ impl<'connection> SqliteDoor<'connection> {
         connection: &'connection Connection,
         words: &'connection Words,
     ) -> Result<Self, SearchError> {
+        let attached = connection
+            .prepare("PRAGMA database_list")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|error| SearchError::Sqlite(error.to_string()))?;
+        if !attached.iter().any(|schema| schema == "ix") {
+            let is_vault = connection
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM main.sqlite_master
+                                    WHERE type = 'table' AND name = 'entity')",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(|error| SearchError::Sqlite(error.to_string()))?;
+            if is_vault {
+                return Err(SearchError::Sqlite(
+                    "the vault's index file is not attached as `ix`".to_owned(),
+                ));
+            }
+            return Err(SearchError::IndexUnusable {
+                detail: "the index file is not attached".to_owned(),
+            });
+        }
         for table in ["search", "search_vocab"] {
             let held: i64 = connection
                 .query_row(
@@ -139,7 +165,7 @@ impl<'connection> SqliteDoor<'connection> {
                     [table],
                     |row| row.get(0),
                 )
-                .unwrap_or(0);
+                .map_err(|error| SearchError::Sqlite(error.to_string()))?;
             if held == 0 {
                 return Err(SearchError::IndexUnusable {
                     detail: format!("`{table}` is not in the index file"),
@@ -198,7 +224,7 @@ impl Binds {
 fn filters_of(kinds: &[Kind], excluded_ids: &[String], binds: &mut Binds) -> String {
     let kind_marks: Vec<String> = kinds.iter().map(|kind| binds.text(kind.as_str())).collect();
     let mut filters = format!(
-        "e.deleted_at IS NULL AND (e.title <> '' OR e.kind = 'photo') AND e.kind IN ({})",
+        "e.deleted_at IS NULL AND e.kind IN ({})",
         kind_marks.join(", ")
     );
     if !excluded_ids.is_empty() {
@@ -239,7 +265,7 @@ fn stage_cte(
         return Ok(format!(
             "hits(n, tier, rank) AS (
                SELECT search.rowid, 0, search.rank
-                 FROM search JOIN entity e ON e.n = search.rowid
+                 FROM ix.search JOIN entity e ON e.n = search.rowid
                 WHERE search MATCH {expression} AND search.rank MATCH {rank} AND {filters})"
         ));
     }
@@ -253,7 +279,7 @@ fn stage_cte(
         "hits(n, tier, rank) AS (
            SELECT * FROM (
              SELECT search.rowid, {stage}, search.rank
-               FROM search JOIN entity e ON e.n = search.rowid
+               FROM ix.search JOIN entity e ON e.n = search.rowid
               WHERE search MATCH {expression} AND search.rank MATCH {rank} AND {filters}
               ORDER BY search.rowid DESC
               LIMIT {cap} OFFSET {skip}))"
@@ -287,12 +313,12 @@ fn hits_cte(
     Ok(format!(
         "hits(n, tier, rank) AS (
            SELECT search.rowid, 0, search.rank
-             FROM search JOIN entity e ON e.n = search.rowid
+             FROM ix.search JOIN entity e ON e.n = search.rowid
             WHERE search MATCH {title} AND search.rank MATCH {rank} AND {filters}
            UNION ALL
            SELECT * FROM (
              SELECT search.rowid, 1, search.rank
-               FROM search JOIN entity e ON e.n = search.rowid
+               FROM ix.search JOIN entity e ON e.n = search.rowid
               WHERE search MATCH {tail} AND search.rank MATCH {rank} AND {filters}
               ORDER BY search.rowid DESC
               LIMIT {cap})
@@ -328,14 +354,14 @@ fn past_leg(
     Ok(format!(
         "SELECT p.pn, {tier}, p.rank FROM (
            SELECT (search_past.rowid >> 24) AS pn, search_past.rowid AS rid, search_past.rank AS rank
-             FROM search_past
+             FROM ix.search_past
             WHERE search_past MATCH {expression} AND search_past.rank MATCH {rank}
             ORDER BY search_past.rowid DESC
             LIMIT {cap} OFFSET {skip}) p
            JOIN entity e ON e.n = p.pn
           WHERE {filters}
-            AND NOT EXISTS (SELECT 1 FROM search WHERE search.rowid = p.pn AND search MATCH {expression})
-            AND NOT EXISTS (SELECT 1 FROM search_past q
+            AND NOT EXISTS (SELECT 1 FROM ix.search WHERE search.rowid = p.pn AND search MATCH {expression})
+            AND NOT EXISTS (SELECT 1 FROM ix.search_past q
                              WHERE q.rowid > p.rid AND q.rowid <= ((p.pn << 24) | 16777215)
                                AND search_past MATCH {expression})"
     ))
@@ -374,13 +400,17 @@ fn cursor_key(tier: i64, rank: f64) -> String {
 }
 
 fn parse_cursor_key(key: &str) -> Result<(i64, f64), SearchError> {
-    key.split_once(':')
-        .and_then(|(tier, rank)| Some((tier.parse::<i64>().ok()?, rank.parse::<f64>().ok()?)))
-        .ok_or_else(|| {
-            SearchError::Sqlite(format!(
-                "a search cursor's sort key is a tier and a rank (`1:-2.5`), and `{key}` is not"
-            ))
-        })
+    let parsed = key
+        .split_once(':')
+        .and_then(|(tier, rank)| Some((tier.parse::<i64>().ok()?, rank.parse::<f64>().ok()?)));
+    let Some((tier, rank)) = parsed.filter(|(tier, rank)| {
+        (*tier == 0 || *tier == 1 || *tier > EARLIER_STAGE) && rank.is_finite()
+    }) else {
+        return Err(SearchError::Sqlite(format!(
+            "a search cursor's sort key is a valid tier and finite rank (`1:-2.5`), and `{key}` is not"
+        )));
+    };
+    Ok((tier, rank))
 }
 
 type Hit = (String, String, String, i64, f64);
@@ -575,7 +605,7 @@ impl SqliteDoor<'_> {
     fn docs_of(&self, term: &str) -> Result<u64, SearchError> {
         let docs: Option<i64> = self
             .connection
-            .prepare_cached("SELECT doc FROM search_vocab WHERE term = ?1")
+            .prepare_cached("SELECT doc FROM ix.search_vocab WHERE term = ?1")
             .map_err(|error| unusable(&error))?
             .query_row([term], |row| row.get(0))
             .optional()
@@ -593,7 +623,7 @@ impl SqliteDoor<'_> {
         }
         let mut statement = self
             .connection
-            .prepare_cached("SELECT doc FROM search_vocab WHERE term = ?1")
+            .prepare_cached("SELECT doc FROM ix.search_vocab WHERE term = ?1")
             .map_err(|error| unusable(&error))?;
         let mut best: Option<(&str, u64)> = None;
         for candidate in candidates {
@@ -830,7 +860,7 @@ mod tests {
             .expect("explains");
         let detail = |needle: &str| plan.iter().find(|(_, _, text)| text.contains(needle));
         assert!(
-            detail("SCAN search VIRTUAL TABLE INDEX 192:").is_some(),
+            detail("SCAN ix.search VIRTUAL TABLE INDEX 192:").is_some(),
             "the tail leg is not ordered by the index: {plan:?}"
         );
         let (tail, _, _) = detail("CO-ROUTINE (subquery-").expect("the tail leg is a subquery");
@@ -866,16 +896,28 @@ mod tests {
             })
             .expect("explains");
         let scans = |needle: &str| plan.iter().filter(|text| text.contains(needle)).count();
-        assert_eq!(scans("SCAN search VIRTUAL TABLE INDEX 192:"), 1, "{plan:?}");
-        assert_eq!(scans("SCAN search VIRTUAL TABLE INDEX 0:rM"), 1, "{plan:?}");
         assert_eq!(
-            scans("SCAN search_past VIRTUAL TABLE INDEX 192:"),
+            scans("SCAN ix.search VIRTUAL TABLE INDEX 192:"),
+            1,
+            "{plan:?}"
+        );
+        assert_eq!(
+            scans("SCAN ix.search VIRTUAL TABLE INDEX 0:rM"),
+            1,
+            "{plan:?}"
+        );
+        assert_eq!(
+            scans("SCAN ix.search_past VIRTUAL TABLE INDEX 192:"),
             1,
             "{plan:?}"
         );
         // The two probes of the earlier leg: the live index by the item's rowid, and the
         // earlier index above the version by the item's own rowid range.
-        assert_eq!(scans("SCAN search VIRTUAL TABLE INDEX 0:=M"), 1, "{plan:?}");
+        assert_eq!(
+            scans("SCAN ix.search VIRTUAL TABLE INDEX 0:=M"),
+            1,
+            "{plan:?}"
+        );
         assert_eq!(scans("SCAN q VIRTUAL TABLE INDEX 0:M"), 1, "{plan:?}");
         assert_eq!(scans("SCAN e"), 0, "{plan:?}");
     }

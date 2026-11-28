@@ -55,7 +55,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
 
 use crate::commands::document::{claim, pre_claimable};
-use crate::commands::entity::{home_refusal, lookup_live};
+use crate::commands::entity::{STALE_GUARD, home_refusal, lookup_live, with_rev};
 use crate::commands::follow::{Gone, OriginRow, SystemMap};
 use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival, deserialize_patch,
@@ -482,7 +482,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         )?;
     }
     ctx.touch(&input.id)?;
-    Ok(serde_json::json!({ "id": input.id }))
+    with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
 }
 
 fn pre_set_place(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -507,7 +507,7 @@ fn set_place(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         rusqlite::params![input.id, input.place_id],
     )?;
     ctx.touch(&input.id)?;
-    Ok(serde_json::json!({ "id": input.id }))
+    with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
 }
 
 fn pre_cover(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -657,14 +657,22 @@ pub fn definitions() -> Vec<CommandDefinition> {
         predicate: "photograph_has_arrived_bytes_a_picture_form_and_a_place_the_member_has",
         check: pre_add,
     }];
-    const EDIT: &[CommandCondition] = &[CommandCondition {
-        predicate: "photograph_is_live_and_lineage_is_not_a_loop",
-        check: pre_edit,
-    }];
-    const SET_PLACE: &[CommandCondition] = &[CommandCondition {
-        predicate: "photograph_is_live_and_place_exists",
-        check: pre_set_place,
-    }];
+    const EDIT: &[CommandCondition] = &[
+        STALE_GUARD[0],
+        STALE_GUARD[1],
+        CommandCondition {
+            predicate: "photograph_is_live_and_lineage_is_not_a_loop",
+            check: pre_edit,
+        },
+    ];
+    const SET_PLACE: &[CommandCondition] = &[
+        STALE_GUARD[0],
+        STALE_GUARD[1],
+        CommandCondition {
+            predicate: "photograph_is_live_and_place_exists",
+            check: pre_set_place,
+        },
+    ];
     const COVER: &[CommandCondition] = &[CommandCondition {
         predicate: "album_is_live_and_cover_is_a_member",
         check: pre_cover,
@@ -723,6 +731,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
+                "expected_rev": { "type": "integer", "minimum": 0 },
                 "taken_at": { "type": ["string", "null"] },
                 "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
                 "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
@@ -743,6 +752,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
+                "expected_rev": { "type": "integer", "minimum": 0 },
                 "place_id": { "type": ["string", "null"], "minLength": 1 }
               }
             }"#,

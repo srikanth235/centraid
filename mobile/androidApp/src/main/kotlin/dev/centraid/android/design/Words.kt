@@ -9,30 +9,80 @@
 package dev.centraid.design
 
 public object KitWords {
+    public const val ALL_DAY: String = "All day"
     public const val BACK: String = "Back"
     public const val BAND_CURRENT: String = "current place"
     public const val BAND_HOME: String = "Home"
     public const val BAND_MORE: String = "More"
     public const val CANCEL: String = "Cancel"
+    public const val CALENDAR_STATE_NEEDS_REPLY: String = "Needs reply"
+    public const val CALENDAR_STATE_OVERDUE: String = "Overdue"
+    public const val CAMERA_ROLL_LABEL: String = "Camera roll"
+    public const val CLEAR_FILTERS: String = "Clear filters"
+    public const val CLEAR_SEARCH: String = "Clear search"
     public const val CLOSE_SEARCH: String = "Close search"
+    public const val CONTACTS_LABEL: String = "Contacts"
     public const val CORE_REQUEST_FAILED: String = "Couldn't reach your vault. Try again."
     public const val DELETE: String = "Delete"
     public const val DETAILS: String = "Details"
     public const val DISMISS: String = "Dismiss"
+    public const val DOC_SCAN_DEFAULT_FILENAME: String = "Scanned page.pdf"
     public const val DONE: String = "Done"
     public const val FLAG: String = "Flag"
+    public const val FILTER: String = "Filter"
+    public const val FOLDER_FALLBACK: String = "Folder"
+    public const val FIRST_OPEN_HEALTH_CONNECT: String = "Steps, sleep and workouts, read from Health Connect."
+    public const val HEALTH_CONNECT_RATIONALE_TITLE: String = "Health Connect"
+    public const val HEALTH_CONNECT_RATIONALE_CONTINUE: String = "Continue"
+    public const val HEALTH_LABEL: String = "Health"
+    public const val FOLLOW_HEALTH_NOTE: String = "Follow your phone's health store from this phone."
     public const val LOADING_MORE: String = "Loading more"
+    public const val NEXT: String = "Next"
+    public const val NOTE_FORMAT_BOLD: String = "Bold"
+    public const val NOTE_FORMAT_HEADING: String = "Heading"
+    public const val NOTE_FORMAT_BULLET_LIST: String = "Bulleted list"
+    public const val NOTE_FORMAT_CHECKLIST: String = "Checklist"
+    public const val NOTE_FORMAT_CODE: String = "Code"
+    public const val NOTE_FORMAT_ITALIC: String = "Italic"
+    public const val NOTE_FORMAT_LINK: String = "Link"
+    public const val NOTE_FORMAT_MENTION: String = "Mention"
     public const val NOTE_EDITOR_TITLE: String = "Title"
     public const val NOTE_EDITOR_BODY: String = "Note"
+    public const val NOTE_EDITOR_BODY_HINT: String = "Start writing…"
     public const val OPEN: String = "Open"
+    public const val OPEN_CENTRAID: String = "Open Centraid"
+    public const val OPEN_DAY_PROMPT: String = "Open Centraid to see your day."
     public const val OPENING: String = "Opening"
     public const val PENDING: String = "Saving"
+    public const val PHOTO_ALL: String = "All"
+    public const val PHOTO_MONTHS: String = "Months"
+    public const val PHOTO_YEARS: String = "Years"
+    public const val PHOTO_NEXT: String = "Next photo"
+    public const val PHOTO_PREVIOUS: String = "Previous photo"
+    public const val PHOTO_KIND_PHOTO: String = "Photo"
+    public const val PHOTO_KIND_SCAN: String = "Scan"
+    public const val PHOTO_KIND_VIDEO: String = "Video"
+    public const val PREVIOUS: String = "Previous"
     public const val RETRY: String = "Try again"
+    public const val REMINDERS_LABEL: String = "Reminders"
+    public const val REMINDERS_QUICK_ADD: String = "New reminder"
     public const val SAVE: String = "Save"
     public const val SEARCH: String = "Search"
     public const val SELECT: String = "Select"
+    public const val SELECTION_LIMIT: String = "Select no more than 500 items at once."
+    public const val SHARE_IN_FAILED_ONE: String = "1 shared item could not be added."
     public const val SHOW_MORE: String = "Show more"
+    public const val SNOOZE: String = "Snooze"
+    public const val TODAY: String = "Today"
+    public const val TRASH_RESTORE: String = "Restore"
     public const val UNFLAG: String = "Unflag"
+    public const val WHATS_NEXT_INTENT_TITLE: String = "What's next"
+    public const val WIDGET_HEALTH: String = "Health"
+    public const val WIDGET_HEALTH_DESCRIPTION: String = "Today's steps, sleep and activity."
+    public const val WIDGET_REMINDERS: String = "Reminders"
+    public const val WIDGET_REMINDERS_DESCRIPTION: String = "Today's reminders."
+    public const val WIDGET_TODAY: String = "Today"
+    public const val WIDGET_UP_NEXT_DESCRIPTION: String = "Today's events and reminders."
     public const val VAULT_DAMAGED_TITLE: String = "Vault damaged"
     public const val VAULT_DAMAGED_LINE: String = "This phone's vault is damaged. No new backup is made."
     public const val VAULT_DAMAGED_SAFE: String = "The backups already on your backup devices are untouched."
@@ -45,4 +95,37 @@ public object KitWords {
     /** The line under a search field when the core corrected a typo; [corrected] is `SearchField.corrected`. */
     public fun searchCorrected(corrected: String): String =
         "Including results for “{corrected}”".replace("{corrected}", corrected)
+
+    public fun removeChip(label: String): String =
+        "Remove {label}".replace("{label}", label)
+
+    public fun deleteItem(label: String): String =
+        "Delete {label}".replace("{label}", label)
+
+    public fun reveal(label: String): String =
+        "Reveal {label}".replace("{label}", label)
+
+    public fun hide(label: String): String =
+        "Hide {label}".replace("{label}", label)
+
+    public fun copy(label: String): String =
+        "Copy {label}".replace("{label}", label)
+
+    public fun setMoment(label: String): String =
+        "Set {label}".replace("{label}", label)
+
+    public fun toggleMark(label: String): String =
+        "Toggle {label}".replace("{label}", label)
+
+    public fun createCalendarEvent(day: String): String =
+        "Create event on {day}".replace("{day}", day)
+
+    public fun createCalendarEventAt(day: String, time: String): String =
+        "Create event on {day} at {time}".replace("{day}", day).replace("{time}", time)
+
+    public fun photoCounter(index: String, count: String): String =
+        "{index} of {count}".replace("{index}", index).replace("{count}", count)
+
+    public fun shareInFailed(count: Int): String =
+        if (count == 1) SHARE_IN_FAILED_ONE else "{n} shared items could not be added.".replace("{n}", count.toString())
 }

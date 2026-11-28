@@ -801,7 +801,23 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             "DELETE FROM budget WHERE month = ?1 AND category_id = ?2",
             [month, category],
         )? > 0;
-        return Ok(json!({ "changed": removed, "replaced": replaced(removed) }));
+        let current = if removed {
+            None
+        } else {
+            before.as_ref().map(
+                |(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry }),
+            )
+        };
+        return Ok(json!({
+            "changed": removed,
+            "replaced": replaced(removed),
+            "budget_undo": removed.then(|| json!({
+                "category_id": category,
+                "month": month,
+                "expected_current": current,
+                "restore": before.as_ref().map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry }))
+            }))
+        }));
     };
     let carry = input.carry.map(i64::from);
     let changed = ctx.connection().execute(
@@ -814,7 +830,24 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             OR (?4 IS NOT NULL AND budget.carry IS NOT ?4)",
         rusqlite::params![category, month, amount, carry],
     )? > 0;
-    Ok(json!({ "changed": changed, "replaced": replaced(changed) }))
+    let current: Option<(i64, bool)> = ctx
+        .connection()
+        .query_row(
+            "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2",
+            [month, category],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    Ok(json!({
+        "changed": changed,
+        "replaced": replaced(changed),
+        "budget_undo": changed.then(|| json!({
+            "category_id": category,
+            "month": month,
+            "expected_current": current.map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry })),
+            "restore": before.map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry }))
+        }))
+    }))
 }
 
 fn pre_carry(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -855,9 +888,27 @@ fn set_carry(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             input.category_id
         ],
     )? > 0;
+    let after: Option<(i64, bool)> = ctx
+        .connection()
+        .query_row(
+            "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2",
+            [input.month.as_str(), input.category_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
     Ok(json!({
         "changed": changed,
-        "replaced": before.filter(|_| changed).map(|carry| json!({ "carry": carry }))
+        "replaced": before.filter(|_| changed).map(|carry| json!({ "carry": carry })),
+        "budget_undo": changed.then(|| {
+            json!({
+                "category_id": input.category_id,
+                "month": input.month,
+                "expected_current": after.map(|(amount_minor, carry)| json!({ "amount_minor": amount_minor, "carry": carry })),
+                "restore": before.map(|carry| {
+                    after.map(|(amount_minor, _)| json!({ "amount_minor": amount_minor, "carry": carry }))
+                })
+            })
+        })
     }))
 }
 
@@ -883,17 +934,40 @@ struct RecordCheckpointInput {
 /// same row: the latest word for the day stands.
 fn record_checkpoint(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: RecordCheckpointInput = ctx.parse_input()?;
-    let written = ctx.connection().execute(
-        "INSERT INTO checkpoint (account_id, day, balance_minor) VALUES (?1, ?2, ?3)
-         ON CONFLICT (account_id, day) DO UPDATE SET balance_minor = excluded.balance_minor
-          WHERE checkpoint.balance_minor IS NOT excluded.balance_minor",
-        rusqlite::params![
-            input.account_id,
-            input.day,
-            input.balance_minor.unwrap_or(0)
-        ],
-    )? > 0;
-    Ok(json!({ "written": written }))
+    let before: Option<i64> = ctx
+        .connection()
+        .query_row(
+            "SELECT balance_minor FROM checkpoint WHERE account_id = ?1 AND day = ?2",
+            rusqlite::params![input.account_id, input.day],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let written = match input.balance_minor {
+        Some(balance) => {
+            ctx.connection().execute(
+                "INSERT INTO checkpoint (account_id, day, balance_minor) VALUES (?1, ?2, ?3)
+             ON CONFLICT (account_id, day) DO UPDATE SET balance_minor = excluded.balance_minor
+              WHERE checkpoint.balance_minor IS NOT excluded.balance_minor",
+                rusqlite::params![input.account_id, input.day, balance],
+            )? > 0
+        }
+        None => {
+            ctx.connection().execute(
+                "DELETE FROM checkpoint WHERE account_id = ?1 AND day = ?2",
+                rusqlite::params![input.account_id, input.day],
+            )? > 0
+        }
+    };
+    Ok(json!({
+        "written": written,
+        "replaced": written.then(|| before.map(|balance_minor| json!({ "balance_minor": balance_minor }))),
+        "checkpoint_undo": written.then(|| json!({
+            "account_id": input.account_id,
+            "day": input.day,
+            "expected_balance_minor": input.balance_minor,
+            "restore_balance_minor": before
+        }))
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1170,7 +1244,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "account_id": { "type": "string", "minLength": 1 },
                 "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-                "balance_minor": { "type": "integer" }
+                "balance_minor": { "type": ["integer", "null"] }
               }
             }"#,
             Idempotency::Idempotent,

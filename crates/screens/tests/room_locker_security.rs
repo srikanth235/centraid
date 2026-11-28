@@ -82,6 +82,16 @@ fn change_text(
     selector_id: &str,
     value: &str,
 ) -> wire::RoomResponse {
+    change_text_seq(handle, instance, selector_id, 1, value)
+}
+
+fn change_text_seq(
+    handle: &Handle,
+    instance: u64,
+    selector_id: &str,
+    seq: u64,
+    value: &str,
+) -> wire::RoomResponse {
     room_call(
         handle,
         wire::room_request::Kind::Send(wire::RoomSend {
@@ -89,7 +99,7 @@ fn change_text(
             event: Some(wire::RoomEvent {
                 kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
                     selector_id: selector_id.to_owned(),
-                    seq: 1,
+                    seq,
                     value: Some(wire::room_change::Value::Text(value.to_owned())),
                 })),
             }),
@@ -268,6 +278,22 @@ fn seed_item(handle: &Handle) {
         )
         .expect("plaintext submission is checked");
     assert_eq!(plaintext.status, centraid_vault::CommandStatus::Failed);
+    assert_eq!(
+        plaintext.predicate.as_deref(),
+        Some("field_is_well_formed_and_sealed_when_secret")
+    );
+    assert_eq!(
+        plaintext.reason.as_deref(),
+        Some(
+            "`value` is a Locker secret and must arrive sealed under the member key: the vault's commands hold no key and cannot seal one. It is sealed by the Locker session that unlocked."
+        )
+    );
+    assert!(
+        locker_fields(handle)
+            .iter()
+            .all(|field| field.label != "Unsafe"),
+        "refused plaintext never becomes a Locker field"
+    );
 }
 
 #[test]
@@ -334,7 +360,7 @@ fn owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_backgr
             }),
         }),
     );
-    assert!(late.secure_epoch >= away.secure_epoch);
+    assert_eq!(late.secure_epoch, away.secure_epoch);
     assert!(
         late.shown.is_empty(),
         "a covered wall ignores the late answer"
@@ -459,9 +485,48 @@ fn owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_backgr
         panic!("sealed field uses a secure input");
     };
     assert!(secret.masked);
+    assert_eq!(
+        secret.accepted_seq, 0,
+        "a new selector starts its own sequence"
+    );
     assert!(secret.value.is_empty());
     assert!(secret.reveal_selector_id.is_empty());
     assert!(!format!("{secret_kind:?}").contains("member-42"));
+    let typed_new_secret = change_text_seq(
+        &handle,
+        new_field.instance,
+        "field/value/sealed",
+        2,
+        "member-42",
+    );
+    let secret_room = typed_new_secret
+        .shown
+        .iter()
+        .find(|shown| shown.instance == new_field.instance)
+        .and_then(|shown| shown.room.as_ref())
+        .expect("new secret change rebuilds the editor");
+    let secret = match secret_room.state.as_ref() {
+        Some(wire::room::State::Ready(ready)) => ready.blocks.iter().find_map(|block| {
+            let Some(wire::room_block::Kind::Form(form)) = block.kind.as_ref() else {
+                return None;
+            };
+            form.fields
+                .iter()
+                .find(|field| field.selector_id == "field/value/sealed")
+        }),
+        other => panic!("secret editor is ready: {other:?}"),
+    }
+    .and_then(|field| field.input.as_ref())
+    .and_then(|input| match input {
+        wire::room_field::Input::Secret(secret) => Some(secret),
+        _ => None,
+    })
+    .expect("new secure input");
+    assert_eq!(secret.accepted_seq, 2);
+    assert!(secret.masked);
+    assert!(secret.value.is_empty());
+    assert!(!format!("{typed_new_secret:?}").contains("member-42"));
+    change_text_seq(&handle, new_field.instance, "field/value/sealed", 3, "");
     let empty_secret = tap(&handle, new_field.instance, "form/save");
     assert!(
         empty_secret.shown.iter().any(|shown| shown
@@ -577,12 +642,15 @@ fn owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_backgr
         "field/value/sealed",
         &long_secret,
     );
-    let typed_room = typed_secret
+    let typed_snapshot = typed_secret
         .shown
         .iter()
         .find(|shown| shown.instance == editing_secret.instance)
-        .and_then(|shown| shown.room.as_ref())
         .expect("secret edit room is rebuilt");
+    let typed_room = typed_snapshot
+        .room
+        .as_ref()
+        .expect("secret edit includes a room");
     let secret_field = match typed_room.state.as_ref() {
         Some(wire::room::State::Ready(ready)) => ready.blocks.iter().find_map(|block| {
             let Some(wire::room_block::Kind::Form(form)) = block.kind.as_ref() else {
@@ -608,6 +676,7 @@ fn owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_backgr
         "write-only input has no reveal action"
     );
     assert!(!format!("{typed_secret:?}").contains(&long_secret));
+    assert!(typed_snapshot.revision > editing_secret.revision);
     tap(&handle, editing_secret.instance, "form/save");
 
     let manager = open(&handle, &format!("locker/item/{ITEM}/fields"), false);
@@ -679,6 +748,76 @@ fn owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_backgr
     let detail_after_reveal = revealed.shown.into_iter().next().expect("revealed detail");
     assert!(
         snapshot::render(detail_after_reveal.room.as_ref().expect("room")).contains(&long_secret)
+    );
+
+    let background_after_reveal = room_call(
+        &handle,
+        wire::room_request::Kind::Lifecycle(wire::RoomLifecycle {
+            phase: wire::room_lifecycle::Phase::Background as i32,
+        }),
+    );
+    let background_wall = background_after_reveal
+        .shown
+        .iter()
+        .find(|shown| shown.room.as_ref().is_some_and(|room| room.key == "locker"))
+        .expect("background shows the locked wall");
+    assert!(
+        background_wall.room.as_ref().expect("wall").secure,
+        "background wall remains secure"
+    );
+    assert!(
+        !snapshot::render(background_wall.room.as_ref().expect("wall")).contains(&long_secret),
+        "background wall omits the revealed value"
+    );
+    assert!(
+        !format!("{background_after_reveal:?}").contains(&long_secret),
+        "background response omits the revealed value"
+    );
+    let foreground_after_reveal = room_call(
+        &handle,
+        wire::room_request::Kind::Lifecycle(wire::RoomLifecycle {
+            phase: wire::room_lifecycle::Phase::Foreground as i32,
+        }),
+    );
+    let foreground_wall = foreground_after_reveal
+        .shown
+        .iter()
+        .find(|shown| shown.room.as_ref().is_some_and(|room| room.key == "locker"))
+        .expect("foreground keeps the Locker wall closed");
+    assert!(!snapshot::render(foreground_wall.room.as_ref().expect("wall")).contains(&long_secret));
+    let deep_link_after_background = open(&handle, &format!("locker/item/{ITEM}"), true);
+    assert_eq!(
+        deep_link_after_background.room.as_ref().expect("wall").key,
+        "locker",
+        "a deep link stays gated until a fresh owner check"
+    );
+    assert!(
+        deep_link_after_background
+            .room
+            .as_ref()
+            .expect("wall")
+            .secure
+    );
+    assert!(!format!("{deep_link_after_background:?}").contains(&long_secret));
+    answer_owner(&handle, deep_link_after_background.instance, true);
+    let detail_after_background = open(&handle, &format!("locker/item/{ITEM}"), false);
+    let reopened_detail = snapshot::render(detail_after_background.room.as_ref().expect("detail"));
+    assert!(
+        !reopened_detail.contains(&long_secret),
+        "unlocking after background does not restore the prior reveal"
+    );
+    let detail_after_reveal = tap(
+        &handle,
+        detail_after_background.instance,
+        &format!("field/{FIELD}/reveal"),
+    )
+    .shown
+    .into_iter()
+    .next()
+    .expect("the owner can reveal the field again");
+    assert!(
+        snapshot::render(detail_after_reveal.room.as_ref().expect("detail")).contains(&long_secret),
+        "a fresh owner check permits an explicit reveal"
     );
 
     let manager = open(&handle, &format!("locker/item/{ITEM}/fields"), false);
@@ -883,5 +1022,112 @@ fn owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_backgr
     assert!(
         !snapshot::render(locked_again.room.as_ref().expect("room"))
             .contains("correct horse battery staple")
+    );
+}
+
+#[test]
+fn starred_locker_items_keep_the_lock_action_available() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_item(&handle);
+    handle
+        .command(
+            "flag.set",
+            &json!({"flag":"starred", "ids":[ITEM]}),
+            "star-locker-item",
+        )
+        .expect("star item");
+
+    let wall = open(&handle, "locker", true);
+    let unlocked = answer_owner(&handle, wall.instance, true);
+    assert_eq!(unlocked.room.as_ref().expect("unlocked").key, "locker");
+    let starred = open(&handle, "locker/starred", false);
+    assert!(snapshot::render(starred.room.as_ref().expect("starred")).contains("Lock"));
+    let locked = tap(&handle, starred.instance, "more/lock");
+    assert!(
+        locked.shown.iter().any(|shown| {
+            shown.room.as_ref().is_some_and(|room| {
+                room.key == "locker" && snapshot::render(room).contains("Unlock")
+            })
+        }),
+        "locking a starred item keeps the lock action available: {locked:?}"
+    );
+}
+
+#[test]
+fn emptying_locker_trash_through_the_room_keeps_notes_trash_untouched() {
+    const NOTE: &str = "01900000-0000-7000-8000-000000000109";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_item(&handle);
+    let note = handle
+        .command(
+            "note.create",
+            &json!({"id": NOTE, "title": "Keep this note", "body": "still here"}),
+            "seed-note-for-trash-scope",
+        )
+        .expect("seed note");
+    assert_eq!(note.status, centraid_vault::CommandStatus::Executed);
+    let trashed = handle
+        .command(
+            "entity.trash",
+            &json!({"ids": [ITEM, NOTE]}),
+            "seed-two-app-trash-kinds",
+        )
+        .expect("trash both fixtures");
+    assert_eq!(trashed.status, centraid_vault::CommandStatus::Executed);
+
+    let wall = open(&handle, "locker", true);
+    let unlocked = answer_owner(&handle, wall.instance, true);
+    assert_eq!(unlocked.room.as_ref().expect("unlocked room").key, "locker");
+    let trash = open(&handle, "locker/trash", false);
+    let page = trash.room.as_ref().expect("Locker trash");
+    assert!(page.secure);
+    assert!(snapshot::render(page).contains("Bank login"));
+    let confirm = tap(&handle, trash.instance, "trash/empty");
+    let confirm_room = confirm
+        .shown
+        .iter()
+        .find(|shown| {
+            shown
+                .room
+                .as_ref()
+                .is_some_and(|room| room.key == "locker/trash/empty")
+        })
+        .expect("empty trash confirmation");
+    assert!(confirm_room.room.as_ref().expect("confirm room").secure);
+    let emptied = tap(&handle, confirm_room.instance, "confirm/yes");
+    assert!(
+        emptied.shown.iter().any(|shown| shown
+            .room
+            .as_ref()
+            .is_some_and(|room| room.key == "locker/trash")),
+        "the Locker trash is rebuilt after one confirmed command"
+    );
+
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    let reader = centraid_domain::read::Reader::open(path).expect("reader");
+    assert!(
+        reader
+            .run(
+                &centraid_domain::apps::locker::TRASH,
+                &centraid_domain::read::Args::new()
+            )
+            .expect("Locker trash read")
+            .rows
+            .is_empty()
+    );
+    assert!(
+        reader
+            .run(
+                &centraid_domain::apps::notes::TRASH,
+                &centraid_domain::read::Args::new()
+            )
+            .expect("Notes trash read")
+            .rows
+            .iter()
+            .any(|row| row.id == NOTE)
     );
 }

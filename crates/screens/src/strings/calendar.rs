@@ -1,5 +1,15 @@
 catalog! {
+    plain create_event_on_day = ("Create event on {day}", "Create event on {day}");
+    plain create_event_at_time = ("Create event on {day} at {time}", "Create event on {day} at {time}");
+    plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");
+    counted calendar_more_items = (" and 1 more", " and {n} more");
+    plain year_month_heading = ("{month} {year}", "{month} {year}");
+    plain calendar_item_a11y_template = ("{title}{timing}{state}", "{title}{timing}{state}");
+    plain calendar_state_needs_reply = ("Needs reply", "Needs reply");
+    plain calendar_state_done = ("Completed", "Completed");
+    plain calendar_state_overdue = ("Overdue", "Overdue");
     plain app_title = ("Calendar", "Calendar");
+    plain event_noun = ("Event", "Event");
     plain tab_calendar = ("Calendar", "Calendar");
     plain tab_calendars = ("Calendars", "Calendars");
     plain view_day = ("Day", "Day");
@@ -26,6 +36,25 @@ catalog! {
     plain overdue_heading = ("Overdue", "Overdue");
     plain needs_reply_chip = ("Needs reply", "Needs reply");
     plain all_day_label = ("All day", "All day");
+    plain weekday_mon = ("Mon", "Mon");
+    plain weekday_tue = ("Tue", "Tue");
+    plain weekday_wed = ("Wed", "Wed");
+    plain weekday_thu = ("Thu", "Thu");
+    plain weekday_fri = ("Fri", "Fri");
+    plain weekday_sat = ("Sat", "Sat");
+    plain weekday_sun = ("Sun", "Sun");
+    plain month_jan_short = ("Jan", "Jan");
+    plain month_feb_short = ("Feb", "Feb");
+    plain month_mar_short = ("Mar", "Mar");
+    plain month_apr_short = ("Apr", "Apr");
+    plain month_may_short = ("May", "May");
+    plain month_jun_short = ("Jun", "Jun");
+    plain month_jul_short = ("Jul", "Jul");
+    plain month_aug_short = ("Aug", "Aug");
+    plain month_sep_short = ("Sep", "Sep");
+    plain month_oct_short = ("Oct", "Oct");
+    plain month_nov_short = ("Nov", "Nov");
+    plain month_dec_short = ("Dec", "Dec");
     plain field_title = ("Title", "Title");
     plain field_title_hint = ("Event title", "Event title");
     plain field_starts = ("Starts", "Starts");
@@ -42,21 +71,49 @@ catalog! {
     plain field_repeat = ("Repeat", "Repeat");
     plain field_alert = ("Alert", "Alert");
     plain field_guest = ("Guest", "Guest");
-    plain field_guest_hint = ("Email address or person id", "Email address or person id");
+    plain field_guest_hint = ("Invite by email address", "Invite by email address");
+    plain field_guest_person_search = ("Find a person", "Find a person");
+    plain section_guest_people = ("People", "People");
+    plain guest_no_people_found = ("No people found", "No people found");
+    plain guest_selected_person = ("Person", "Person");
+    plain guest_add_by_address = ("Or enter an email address", "Or enter an email address");
     plain field_ics = ("Calendar file (.ics)", "Calendar file (.ics)");
     plain field_ics_hint = ("Paste .ics text", "Paste .ics text");
     plain repeat_none = ("Never", "Never");
+    plain repeat_custom = ("Custom repeat", "Custom repeat");
     plain repeat_daily = ("Daily", "Daily");
     plain repeat_weekly = ("Weekly", "Weekly");
     plain repeat_monthly = ("Monthly", "Monthly");
     plain repeat_yearly = ("Yearly", "Yearly");
+    plain repeat_every = ("Every {interval} {unit}", "Every {interval} {unit}");
+    plain repeat_on_weekdays = ("on {weekdays}", "on {weekdays}");
+    plain repeat_on_month_days = ("on day {days}", "on day {days}");
+    plain repeat_on_year_days = ("on day {days} of the year", "on day {days} of the year");
+    plain repeat_in_months = ("in {months}", "in {months}");
+    plain repeat_in_weeks = ("in week {weeks}", "in week {weeks}");
+    plain repeat_positions = ("at position {positions}", "at position {positions}");
+    plain repeat_through = ("through {date}", "through {date}");
+    plain repeat_week_begins = ("week begins {day}", "week begins {day}");
+    plain repeat_month_last_day = ("on the last day of the month", "on the last day of the month");
+    plain repeat_last_weekday = ("the last {weekday}", "the last {weekday}");
+    plain repeat_ordinal_weekday = ("the {ordinal} {weekday}", "the {ordinal} {weekday}");
+    plain repeat_weekday_from_end = ("the {ordinal} {weekday} from the end", "the {ordinal} {weekday} from the end");
+    plain repeat_last_day_short = ("last day", "last day");
+    counted repeat_occurrences = ("for 1 occurrence", "for {n} occurrences");
     plain alert_none = ("None", "None");
     plain alert_at_time = ("At time", "At time");
     plain alert_15_min = ("15 min before", "15 min before");
     plain alert_1_hour = ("1 hour before", "1 hour before");
     plain alert_1_day = ("1 day before", "1 day before");
+    plain alert_custom = ("Custom alerts", "Custom alerts");
+    plain alert_before_minutes = ("{minutes} min before", "{minutes} min before");
     plain section_details = ("Details", "Details");
     plain section_guests = ("Guests", "Guests");
+    plain guest_fallback = ("Guest", "Guest");
+    plain guest_accepted = ("Accepted", "Accepted");
+    plain guest_declined = ("Declined", "Declined");
+    plain guest_tentative = ("Maybe", "Maybe");
+    plain guest_status_unknown = ("Invitation status unavailable", "Invitation status unavailable");
     plain section_alerts = ("Alerts", "Alerts");
     plain section_notes = ("Notes", "Notes");
     plain section_attachments = ("Attachments", "Attachments");
@@ -74,7 +131,7 @@ catalog! {
     plain action_star = ("Star", "Star");
     plain action_unstar = ("Unstar", "Unstar");
     plain action_snooze = ("Snooze", "Snooze");
-    plain action_split = ("Split series", "Split series");
+    plain action_split = ("This and following", "This and following");
     plain action_cancel_event = ("Cancel event", "Cancel event");
     plain action_accept = ("Accept", "Accept");
     plain action_decline = ("Decline", "Decline");
@@ -83,9 +140,9 @@ catalog! {
     plain status_event_saved = ("Event saved", "Event saved");
     plain status_event_created = ("Event added", "Event added");
     plain status_calendar_created = ("Calendar added", "Calendar added");
-    plain status_series_split = ("Series split", "Series split");
     plain status_snoozed = ("Snoozed 1 hour", "Snoozed 1 hour");
     counted status_ics_imported = ("Imported 1 event", "Imported {n} events");
+    plain status_ics_import_summary = ("Imported {imported}; skipped {skipped}", "Imported {imported}; skipped {skipped}");
     plain error_title_required = ("Enter a title.", "Enter a title.");
     plain error_starts_required = ("Enter a start time.", "Enter a start time.");
     plain discard_title = ("Discard changes?", "Discard changes?");
@@ -93,6 +150,7 @@ catalog! {
     plain discard_confirm = ("Discard", "Discard");
     plain discard_keep = ("Keep editing", "Keep editing");
     plain error_ics_empty = ("No events found in that file.", "No events found in that file.");
+    plain error_ics_invalid = ("That calendar file contains events this app cannot import safely.", "That calendar file contains events this app cannot import safely.");
     plain error_not_found = ("Event not found.", "Event not found.");
     plain trash_title = ("Calendar trash", "Calendar trash");
     plain purge_title = ("Erase forever?", "Erase forever?");
@@ -112,4 +170,307 @@ catalog! {
     plain color_petrol = ("Petrol", "Petrol");
     plain color_mustard = ("Mustard", "Mustard");
     plain color_raspberry = ("Raspberry", "Raspberry");
+}
+
+/// A complete VoiceOver/TalkBack summary for a calendar day cell.
+/// `more_count` is the count the screen already computed for additional
+/// person-date entries; no items or count yields only the localized day label.
+#[must_use]
+pub fn calendar_day_a11y(
+    locale: super::Locale,
+    day: &str,
+    item_labels: &[String],
+    more_count: u32,
+) -> String {
+    if item_labels.is_empty() && more_count == 0 {
+        return day.to_owned();
+    }
+    let items = item_labels.join(", ");
+    let more = if more_count == 0 {
+        String::new()
+    } else {
+        calendar_more_items(locale, u64::from(more_count))
+    };
+    super::fill(
+        &calendar_day_summary(locale),
+        &[("day", day), ("items", &items), ("more", &more)],
+    )
+}
+
+/// Display a month card heading with a Rust-owned month/year order.
+#[must_use]
+pub fn calendar_year_month(locale: super::Locale, month: &str, year: &str) -> String {
+    super::fill(
+        &year_month_heading(locale),
+        &[("month", month), ("year", year)],
+    )
+}
+
+/// A member-facing recurrence summary. The full supported rule shape is kept: interval, selected
+/// weekdays/month days/months/year days/week numbers/set positions, and its end bound.
+#[must_use]
+pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
+    let Some(shape) = centraid_vault::time::rrule::shape(raw) else {
+        return repeat_custom(locale);
+    };
+    let (unit, every) = match shape.freq {
+        centraid_vault::time::rrule::Freq::Daily => ("days", repeat_daily(locale)),
+        centraid_vault::time::rrule::Freq::Weekly => ("weeks", repeat_weekly(locale)),
+        centraid_vault::time::rrule::Freq::Monthly => ("months", repeat_monthly(locale)),
+        centraid_vault::time::rrule::Freq::Yearly => ("years", repeat_yearly(locale)),
+    };
+    let mut parts = vec![if shape.interval == 1 {
+        every
+    } else {
+        super::fill(
+            &repeat_every(locale),
+            &[("interval", &shape.interval.to_string()), ("unit", unit)],
+        )
+    }];
+    if let Some(week_start) = centraid_vault::time::rrule::parse(raw).and_then(|rule| rule.wkst) {
+        let day = match week_start {
+            1 => super::shared::weekday_full_mon(locale),
+            2 => super::shared::weekday_full_tue(locale),
+            3 => super::shared::weekday_full_wed(locale),
+            4 => super::shared::weekday_full_thu(locale),
+            5 => super::shared::weekday_full_fri(locale),
+            6 => super::shared::weekday_full_sat(locale),
+            _ => super::shared::weekday_full_sun(locale),
+        };
+        parts.push(super::fill(&repeat_week_begins(locale), &[("day", &day)]));
+    }
+    if !shape.weekdays.is_empty() {
+        let labels = shape
+            .weekdays
+            .iter()
+            .map(|day| {
+                let weekday = match day.day {
+                    1 => super::shared::weekday_full_mon(locale),
+                    2 => super::shared::weekday_full_tue(locale),
+                    3 => super::shared::weekday_full_wed(locale),
+                    4 => super::shared::weekday_full_thu(locale),
+                    5 => super::shared::weekday_full_fri(locale),
+                    6 => super::shared::weekday_full_sat(locale),
+                    _ => super::shared::weekday_full_sun(locale),
+                };
+                match day.ordinal {
+                    None => weekday,
+                    Some(-1) => super::fill(&repeat_last_weekday(locale), &[("weekday", &weekday)]),
+                    Some(ordinal) if ordinal < -1 => super::fill(
+                        &repeat_weekday_from_end(locale),
+                        &[
+                            ("ordinal", &ordinal_label(ordinal.abs())),
+                            ("weekday", &weekday),
+                        ],
+                    ),
+                    Some(ordinal) => super::fill(
+                        &repeat_ordinal_weekday(locale),
+                        &[("ordinal", &ordinal_label(ordinal)), ("weekday", &weekday)],
+                    ),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        parts.push(super::fill(
+            &repeat_on_weekdays(locale),
+            &[("weekdays", &labels)],
+        ));
+    }
+    if !shape.month_days.is_empty() {
+        if shape.month_days == [-1] {
+            parts.push(repeat_month_last_day(locale));
+        } else {
+            let days = shape
+                .month_days
+                .iter()
+                .map(|day| {
+                    if *day == -1 {
+                        repeat_last_day_short(locale)
+                    } else {
+                        day.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            parts.push(super::fill(
+                &repeat_on_month_days(locale),
+                &[("days", &days)],
+            ));
+        }
+    }
+    if !shape.year_days.is_empty() {
+        let days = shape
+            .year_days
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        parts.push(super::fill(
+            &repeat_on_year_days(locale),
+            &[("days", &days)],
+        ));
+    }
+    if !shape.months.is_empty() {
+        let months = shape
+            .months
+            .iter()
+            .map(|month| match month {
+                1 => super::shared::month_01(locale),
+                2 => super::shared::month_02(locale),
+                3 => super::shared::month_03(locale),
+                4 => super::shared::month_04(locale),
+                5 => super::shared::month_05(locale),
+                6 => super::shared::month_06(locale),
+                7 => super::shared::month_07(locale),
+                8 => super::shared::month_08(locale),
+                9 => super::shared::month_09(locale),
+                10 => super::shared::month_10(locale),
+                11 => super::shared::month_11(locale),
+                _ => super::shared::month_12(locale),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        parts.push(super::fill(
+            &repeat_in_months(locale),
+            &[("months", &months)],
+        ));
+    }
+    if !shape.week_numbers.is_empty() {
+        let weeks = shape
+            .week_numbers
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        parts.push(super::fill(&repeat_in_weeks(locale), &[("weeks", &weeks)]));
+    }
+    if !shape.set_positions.is_empty() {
+        let positions = shape
+            .set_positions
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        parts.push(super::fill(
+            &repeat_positions(locale),
+            &[("positions", &positions)],
+        ));
+    }
+    match shape.end {
+        centraid_vault::time::rrule::ShapeEnd::Never => {}
+        centraid_vault::time::rrule::ShapeEnd::Count(count) => {
+            parts.push(repeat_occurrences(
+                locale,
+                u64::try_from(count).unwrap_or(0),
+            ));
+        }
+        centraid_vault::time::rrule::ShapeEnd::Until { year, month, day } => {
+            let iso_day = format!("{year:04}-{month:02}-{day:02}");
+            let date = format!("{} {year}", crate::kit::civil::long_day(locale, &iso_day));
+            parts.push(super::fill(&repeat_through(locale), &[("date", &date)]));
+        }
+    }
+    parts.join(", ")
+}
+
+fn ordinal_label(value: i64) -> String {
+    let suffix = if (11..=13).contains(&(value % 100)) {
+        "th"
+    } else {
+        match value % 10 {
+            1 => "st",
+            2 => "nd",
+            3 => "rd",
+            _ => "th",
+        }
+    };
+    format!("{value}{suffix}")
+}
+
+/// Full spoken content for a calendar event, reminder or person-date item.
+/// The day summary composes these labels; this includes timing and every
+/// relevant state so the cell's accessibility label carries what its visual
+/// dot or compact time alone cannot say.
+#[must_use]
+pub fn calendar_item_a11y(
+    locale: super::Locale,
+    title: &str,
+    time_label: &str,
+    all_day: bool,
+    needs_reply: bool,
+    done: bool,
+    overdue: bool,
+) -> String {
+    let timing = if all_day {
+        format!(", {}", all_day_label(locale))
+    } else if time_label.is_empty() {
+        String::new()
+    } else {
+        format!(", {time_label}")
+    };
+    let mut states = Vec::new();
+    if needs_reply {
+        states.push(calendar_state_needs_reply(locale));
+    }
+    if done {
+        states.push(calendar_state_done(locale));
+    }
+    if overdue {
+        states.push(calendar_state_overdue(locale));
+    }
+    let state = if states.is_empty() {
+        String::new()
+    } else {
+        format!(". {}", states.join(", "))
+    };
+    super::fill(
+        &calendar_item_a11y_template(locale),
+        &[("title", title), ("timing", &timing), ("state", &state)],
+    )
+}
+
+#[cfg(test)]
+mod a11y_tests {
+    use super::*;
+
+    const EN: super::super::Locale = super::super::Locale::En;
+
+    #[test]
+    fn day_accessibility_summary_keeps_events_and_additional_count() {
+        let labels = vec!["Dentist at 9:00".to_owned(), "Lunch".to_owned()];
+        assert_eq!(
+            calendar_day_a11y(EN, "Wed, Nov 4", &labels, 2),
+            "Wed, Nov 4. Dentist at 9:00, Lunch and 2 more"
+        );
+        assert_eq!(calendar_day_a11y(EN, "Wed, Nov 4", &[], 0), "Wed, Nov 4");
+    }
+
+    #[test]
+    fn month_and_item_accessibility_copy_is_rust_owned_and_complete() {
+        assert_eq!(calendar_year_month(EN, "November", "2026"), "November 2026");
+        assert_eq!(
+            calendar_item_a11y(EN, "Dentist", "9:00 AM", false, true, false, false),
+            "Dentist, 9:00 AM. Needs reply"
+        );
+        assert_eq!(
+            calendar_item_a11y(EN, "Overdue task", "", true, false, true, true),
+            "Overdue task, All day. Completed, Overdue"
+        );
+    }
+
+    #[test]
+    fn repeat_summary_preserves_custom_rule_details_without_exposing_rrule() {
+        let summary =
+            calendar_repeat_rule(EN, "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH;WKST=SU;COUNT=6");
+        assert_eq!(
+            summary,
+            "Every 2 weeks, week begins Sunday, on Monday, Thursday, for 6 occurrences"
+        );
+        let month_end = calendar_repeat_rule(EN, "FREQ=MONTHLY;BYMONTHDAY=-1;UNTIL=20261231");
+        assert_eq!(
+            month_end,
+            "Monthly, on the last day of the month, through Thursday 31 December 2026"
+        );
+        assert!(!summary.contains("FREQ="));
+    }
 }

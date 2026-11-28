@@ -2,6 +2,7 @@
 //! out, every selector shown as `#label`. The selectors a room claims are stable labels (an
 //! entity's id, a verb's name), so a snapshot changes only when what a member sees changes.
 
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 
 use centraid_api_proto::core_v1 as wire;
@@ -353,6 +354,12 @@ fn mark_of(mark: Option<&wire::RoomMark>) -> String {
     }
 }
 
+fn photo_tile_kind(kind: i32) -> String {
+    wire::RoomPhotoTileKind::try_from(kind)
+        .map(|kind| lower(kind.as_str_name(), "ROOM_PHOTO_TILE_KIND_"))
+        .unwrap_or_default()
+}
+
 fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
     let trailing = if row.trailing.is_empty() {
         String::new()
@@ -585,6 +592,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("", sel(&row.selector_id)),
                         ("", q(&row.title)),
                         ("meta", q(&row.meta)),
+                        ("mark", mark_of(row.mark.as_ref())),
                         ("restore", sel(&row.restore_selector_id)),
                         ("purge", sel(&row.purge_selector_id)),
                     ],
@@ -626,7 +634,14 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::Menu(menu) => menu_of(out, depth, menu),
         B::Attachments(attachments) => {
-            out.line(depth, "attachments", &[("", q(&attachments.heading))]);
+            out.line(
+                depth,
+                "attachments",
+                &[
+                    ("", q(&attachments.heading)),
+                    ("next", sel(&attachments.next_page_selector_id)),
+                ],
+            );
             for row in &attachments.items {
                 row_of(out, depth + 1, row, "row");
             }
@@ -635,7 +650,14 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Linked(linked) => {
-            out.line(depth, "linked", &[("", q(&linked.heading))]);
+            out.line(
+                depth,
+                "linked",
+                &[
+                    ("", q(&linked.heading)),
+                    ("next", sel(&linked.next_page_selector_id)),
+                ],
+            );
             for row in &linked.items {
                 row_of(out, depth + 1, row, "row");
             }
@@ -644,7 +666,14 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::MentionedIn(mentioned) => {
-            out.line(depth, "mentioned_in", &[("", q(&mentioned.heading))]);
+            out.line(
+                depth,
+                "mentioned_in",
+                &[
+                    ("", q(&mentioned.heading)),
+                    ("next", sel(&mentioned.next_page_selector_id)),
+                ],
+            );
             for row in &mentioned.items {
                 row_of(out, depth + 1, row, "row");
             }
@@ -708,16 +737,21 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     &[
                         ("", q(&day.day)),
                         ("label", q(&day.label)),
+                        ("month", q(&day.month_label)),
                         ("today", flag(day.today)),
                         ("selected", flag(day.selected)),
                         ("out_of_scope", flag(!day.in_scope)),
                         ("more", num(day.more_count)),
+                        ("a11y", q(&day.a11y_label)),
                     ],
                 );
                 for item in &day.items {
+                    let kind = wire::RoomCalendarItemKind::try_from(item.kind)
+                        .map(|kind| lower(kind.as_str_name(), "ROOM_CALENDAR_ITEM_KIND_"))
+                        .unwrap_or_default();
                     out.line(
                         depth + 2,
-                        "item",
+                        &format!("item {kind}"),
                         &[
                             ("", sel(&item.selector_id)),
                             ("", q(&item.title)),
@@ -726,6 +760,10 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ("done", flag(item.done)),
                             ("overdue", flag(item.overdue)),
                             ("needs_reply", flag(item.needs_reply)),
+                            ("start", num(item.start_minute)),
+                            ("end", num(item.end_minute)),
+                            ("hue", q(&item.hue_key)),
+                            ("a11y", q(&item.a11y_label)),
                         ],
                     );
                 }
@@ -747,8 +785,19 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         depth + 2,
                         "tile",
                         &[
+                            ("kind", photo_tile_kind(tile.kind)),
                             ("", sel(&tile.selector_id)),
+                            (
+                                "thumb",
+                                q(tile
+                                    .thumb
+                                    .as_ref()
+                                    .map(|thumb| thumb.r#ref.as_str())
+                                    .unwrap_or_default()),
+                            ),
+                            ("aspect", num(tile.aspect_milli)),
                             ("a11y", q(&tile.a11y_label)),
+                            ("duration", q(&tile.duration_label)),
                             ("starred", flag(tile.starred)),
                             ("selected", flag(tile.selected)),
                         ],
@@ -762,12 +811,18 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     &[
                         ("index", num(viewer.index)),
                         ("count", num(viewer.count)),
+                        ("tile", sel(&viewer.tile_selector_id)),
+                        ("previous", q(&viewer.previous_ref)),
+                        ("next", q(&viewer.next_ref)),
                         ("details_open", flag(viewer.details_open)),
                         ("slideshow", flag(viewer.slideshow)),
                     ],
                 );
                 if let Some(current) = &viewer.current {
                     media_of(out, depth + 2, current);
+                }
+                if let Some(menu) = &viewer.menu {
+                    menu_of(out, depth + 2, menu);
                 }
                 for detail in &viewer.details {
                     block_of(out, depth + 2, detail);
@@ -842,8 +897,13 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         "point",
                         &[
                             ("", q(&point.id)),
+                            ("xv", num(point.x)),
+                            ("yv", num(point.y)),
+                            ("y_low", num(point.y_low)),
+                            ("y_high", num(point.y_high)),
                             ("x", q(&point.x_label)),
                             ("y", q(&point.y_label)),
+                            ("a11y", q(&point.a11y_label)),
                         ],
                     );
                 }
@@ -853,6 +913,20 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     depth + 1,
                     "rule",
                     &[("", q(&rule.label)), ("tone", tone(rule.tone))],
+                );
+            }
+            for tick in &chart.x_ticks {
+                out.line(
+                    depth + 1,
+                    "x_tick",
+                    &[("at", num(tick.at)), ("", q(&tick.label))],
+                );
+            }
+            for tick in &chart.y_ticks {
+                out.line(
+                    depth + 1,
+                    "y_tick",
+                    &[("at", num(tick.at)), ("", q(&tick.label))],
                 );
             }
         }
@@ -945,8 +1019,19 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
     };
     let value = match &field.input {
         Some(I::Text(text)) => format!("{} rev={}", q(&text.value), text.rev),
-        Some(I::Money(money)) => q(&money.display),
-        Some(I::Moment(moment)) => q(&moment.display),
+        Some(I::Money(money)) => format!(
+            "{} minor={} currency={} exponent={}",
+            q(&money.display),
+            money.minor,
+            q(&money.currency),
+            money.exponent
+        ),
+        Some(I::Moment(moment)) => format!(
+            "{} value={} zone={}",
+            q(&moment.display),
+            q(&moment.value),
+            q(&moment.zone)
+        ),
         Some(I::Toggle(toggle)) => if toggle.on { "on" } else { "off" }.to_owned(),
         Some(I::Item(pick)) => q(&pick.display),
         Some(I::File(pick)) => q(&pick.display),
@@ -1048,8 +1133,9 @@ fn form_of(out: &mut Out, depth: usize, form: &wire::RoomForm) {
     }
 }
 
-/// Compare `room` with the golden file `name` under `tests/rooms/`. With `CENTRAID_BLESS=1` the
-/// file is written; otherwise a missing or different file fails with both texts.
+/// Compare `room` with the golden file `name` under `tests/rooms/`. With
+/// `CENTRAID_BLESS=1` outside CI the file is written; otherwise a missing or
+/// different file fails with both texts.
 ///
 /// # Panics
 /// When the snapshot differs from the golden file, or there is none.
@@ -1066,21 +1152,93 @@ pub fn assert_text(name: &str, text: &str) {
         .join("tests")
         .join("rooms")
         .join(format!("{name}.txt"));
-    if std::env::var_os("CENTRAID_BLESS").is_some() {
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("create the rooms dir");
-        std::fs::write(&path, text).expect("write the golden file");
-        return;
-    }
-    let want = std::fs::read_to_string(&path).unwrap_or_else(|_| {
-        panic!(
-            "no golden file {}: run with CENTRAID_BLESS=1, then read it before committing",
-            path.display()
-        )
-    });
-    assert_eq!(
-        want,
+    compare_or_bless(
+        &path,
         text,
-        "room `{name}` differs from {}; run with CENTRAID_BLESS=1 only if the change is meant",
-        path.display()
-    );
+        std::env::var_os("CENTRAID_BLESS").as_deref(),
+        std::env::var_os("CI").as_deref(),
+    )
+    .unwrap_or_else(|reason| panic!("room `{name}` differs from {}: {reason}", path.display()));
+}
+
+fn bless_enabled(bless: Option<&OsStr>, ci: Option<&OsStr>) -> bool {
+    bless == Some(OsStr::new("1")) && ci.is_none()
+}
+
+fn compare_or_bless(
+    path: &std::path::Path,
+    text: &str,
+    bless: Option<&OsStr>,
+    ci: Option<&OsStr>,
+) -> Result<(), String> {
+    if bless_enabled(bless, ci) {
+        std::fs::create_dir_all(path.parent().expect("a parent"))
+            .map_err(|error| format!("could not create rooms directory: {error}"))?;
+        std::fs::write(path, text)
+            .map_err(|error| format!("could not write golden file: {error}"))?;
+        return Ok(());
+    }
+    let want = std::fs::read_to_string(path).map_err(|_| {
+        "no golden file; run with CENTRAID_BLESS=1 outside CI, then read it before committing"
+            .to_owned()
+    })?;
+    if want == text {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected:\n{want}\nactual:\n{text}\nrun with CENTRAID_BLESS=1 outside CI only if the change is meant"
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blessing_requires_the_exact_opt_in_and_is_disabled_in_ci() {
+        assert!(bless_enabled(Some(OsStr::new("1")), None));
+        assert!(!bless_enabled(Some(OsStr::new("0")), None));
+        assert!(!bless_enabled(Some(OsStr::new("")), None));
+        assert!(!bless_enabled(None, None));
+        assert!(!bless_enabled(Some(OsStr::new("1")), Some(OsStr::new("1"))));
+    }
+
+    #[test]
+    fn bless_zero_still_compares_and_fails_on_a_difference() {
+        let root = std::env::temp_dir().join(format!("centraid-snapshot-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("test directory");
+        let path = root.join("room.txt");
+        std::fs::write(&path, "expected").expect("golden");
+        let error = compare_or_bless(&path, "actual", Some(OsStr::new("0")), None)
+            .expect_err("zero must compare and fail");
+        assert!(error.contains("expected"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("golden remains"),
+            "expected"
+        );
+        std::fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn ci_refuses_blessing_and_preserves_the_existing_golden() {
+        let root = tempfile::tempdir().expect("temporary snapshot root");
+        let path = root.path().join("rooms/room.txt");
+        std::fs::create_dir_all(path.parent().expect("golden parent")).expect("directory");
+        std::fs::write(&path, "expected").expect("golden");
+
+        let error = compare_or_bless(
+            &path,
+            "actual",
+            Some(OsStr::new("1")),
+            Some(OsStr::new("true")),
+        )
+        .expect_err("CI must compare instead of blessing");
+
+        assert!(error.contains("expected"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(path).expect("golden remains readable"),
+            "expected"
+        );
+    }
 }

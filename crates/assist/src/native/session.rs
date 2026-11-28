@@ -624,6 +624,50 @@ fn strict_refusal(tool: &str, args: &Map<String, Value>) -> Option<String> {
     })
 }
 
+fn member_name(world: &World, supplied: &str) -> String {
+    if !supplied.trim().is_empty() {
+        return supplied.to_owned();
+    }
+    world
+        .rows
+        .get(&(Kind::Person, world.me.clone()))
+        .map_or_else(String::new, |row| row.name.clone())
+}
+
+#[cfg(test)]
+mod member_name_tests {
+    use std::collections::BTreeMap;
+
+    use super::member_name;
+    use crate::native::meta::Kind;
+    use crate::native::world::{Row, World};
+
+    #[test]
+    fn an_empty_native_label_uses_the_vault_self_person_name() {
+        let id = "person-self".to_owned();
+        let mut world = World {
+            me: id.clone(),
+            ..World::default()
+        };
+        world.rows.insert(
+            (Kind::Person, id.clone()),
+            Row {
+                kind: Kind::Person,
+                id,
+                name: "Ada Lovelace".to_owned(),
+                date: None,
+                fields: BTreeMap::new(),
+                trashed: false,
+                created: String::new(),
+                updated: String::new(),
+                extra: BTreeMap::new(),
+            },
+        );
+        assert_eq!(member_name(&world, ""), "Ada Lovelace");
+        assert_eq!(member_name(&world, "Member override"), "Member override");
+    }
+}
+
 impl Session {
     /// Open a session over a vault, reached only through `door` (the runtime holds no path and
     /// no connection). `now` is the person's today. The harness opens a vault FILE through
@@ -654,7 +698,7 @@ impl Session {
             tz: tz.to_owned(),
         };
         let world = World::load_in(&*door, Some(&standing))?;
-        let me_name = me.to_owned();
+        let me_name = member_name(&world, me);
         let park = crate::native::park::ParkState {
             world: (flags.writes != crate::native::park::Writes::Run).then(|| world.clone()),
             ..Default::default()
@@ -888,6 +932,9 @@ impl Session {
         }
         let mut total = 0_u64;
         for kind in &selector.kinds {
+            if !store_count_supported(*kind) {
+                return None;
+            }
             let vault_kind = crate::native::world::vault_kind_of(*kind)?;
             // THE CONDITIONS THE STORE CAN COUNT: a fixed list on a real column of the kind's own
             // row (`status = open`), each one clause of one statement. Any other condition is not
@@ -948,7 +995,7 @@ impl Session {
         self.now = now;
         self.tz = tz.to_owned();
         if self.flags.writes == crate::native::park::Writes::Park {
-            self.discard();
+            self.discard()?;
             return Ok(());
         }
         self.world = self.load_world()?;
@@ -2073,7 +2120,13 @@ impl Session {
     /// (`crate::native::block::picks_line`), joined as `block`, which is what precedes the message in the user turn. A message that takes the request back
     /// (`phrases::is_retraction`) also carries `ended`, the turn's own end.
     pub fn user(&mut self, message: &str) -> Value {
-        self.park_begin_turn();
+        if self.park_begin_turn().is_err() {
+            return json!({
+                "text": "error: the vault could not be read; try again.",
+                "error": "vault_read_failed",
+                "ends_turn": true,
+            });
+        }
         self.turn += 1;
         self.turn_starts.push(self.results.len());
         self.steps = 0;
@@ -3675,6 +3728,12 @@ impl Session {
     }
 }
 
+/// Store counts must use the same population filters as the loaded world. People and photos
+/// have application-level reach predicates, so a broader vault count would overstate results.
+fn store_count_supported(kind: Kind) -> bool {
+    !matches!(kind, Kind::Person | Kind::Photo)
+}
+
 fn numeric_fields(kind: Kind) -> String {
     let names: Vec<&str> = kind
         .spec()
@@ -3827,6 +3886,9 @@ fn reach_plan(kind: Kind, selector: &Selector) -> Option<ReachPlan> {
     let own = kind.spec();
     let (table, sort, kind_scoped, dated): (&'static str, &'static str, bool, bool) = match own.date
     {
+        Some(date) if date.source.table == "entity" && date.source.column == "created_at" => {
+            ("entity", "created_at", true, true)
+        }
         Some(date) if date.source.table == own.table && own.table != "entity" => {
             (own.table, date.source.column, false, true)
         }
@@ -3959,5 +4021,47 @@ mod echo_tests {
         assert!(repeat_hint(&echoed).contains("For that use description."));
         // a reply that is no error is still cut at the plain length
         assert!(first_line(&error[6..], REPEAT_ECHO).ends_with('…'));
+    }
+}
+
+#[cfg(test)]
+mod store_reach_contract_tests {
+    use super::*;
+
+    #[test]
+    fn created_at_backed_notes_and_documents_can_reach_older_date_ranges() {
+        let when = Resolved::Days {
+            from: "2020-01-01".parse().unwrap(),
+            to: "2020-01-31".parse().unwrap(),
+        };
+        for kind in [Kind::Note, Kind::Document] {
+            let plan = reach_plan(
+                kind,
+                &Selector {
+                    kinds: vec![kind],
+                    when: Some(when),
+                    ..Selector::default()
+                },
+            )
+            .unwrap_or_else(|| panic!("{kind:?} should have an indexed created_at reach plan"));
+            assert_eq!(plan.table, "entity");
+            assert_eq!(plan.sort, "created_at");
+            assert!(plan.predicate.contains("kind = ?"));
+            assert!(plan.predicate.contains("created_at >= ?"));
+            assert!(plan.predicate.contains("created_at < ?"));
+            assert_eq!(
+                plan.binds.first().map(String::as_str),
+                Some(kind.spec().entity)
+            );
+            assert_eq!(plan.limit, crate::native::world::HYDRATE_ROWS);
+        }
+    }
+
+    #[test]
+    fn people_and_photo_counts_are_refused_until_their_world_predicates_are_counted() {
+        assert!(!store_count_supported(Kind::Person));
+        assert!(!store_count_supported(Kind::Photo));
+        assert!(store_count_supported(Kind::Task));
+        assert!(store_count_supported(Kind::Event));
     }
 }

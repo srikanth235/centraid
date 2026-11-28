@@ -161,7 +161,10 @@ impl RoomScreen for RecurringRoom {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         b.read(&reads::ACCOUNTS.decl);
         b.read(&reads::RECURRING_OBSERVATIONS.decl);
-        let reader = match b.door.reader() {
+        let today = b.door.today();
+        let from_day =
+            centraid_domain::civil::shift_day(&today, -89).unwrap_or_else(|| today.clone());
+        let reader = match b.reader() {
             Ok(reader) => reader,
             Err(_) => {
                 return failed(
@@ -173,16 +176,13 @@ impl RoomScreen for RecurringRoom {
                 );
             }
         };
-        let today = b.door.today();
-        let from_day =
-            centraid_domain::civil::shift_day(&today, -89).unwrap_or_else(|| today.clone());
         let mut candidates: Vec<(String, centraid_domain::apps::money::RecurringCandidate)> =
             Vec::new();
-        let accounts = walk_pages(&reader, &reads::ACCOUNTS, Args::new(), |accounts| {
+        let accounts = walk_pages(reader, &reads::ACCOUNTS, Args::new(), |accounts| {
             for account in accounts {
                 let mut accumulator = reads::RecurringAccumulator::default();
                 walk_pages(
-                    &reader,
+                    reader,
                     &reads::RECURRING_OBSERVATIONS,
                     Args::new()
                         .text("account", &account.id)
@@ -601,11 +601,11 @@ impl MatchConfirmRoom {
         {
             return Err(());
         }
-        let reader = b.door.reader().map_err(|_| ())?;
         b.read(&reads::MATCH_CANDIDATES.decl);
+        let reader = b.reader().map_err(|_| ())?;
         let mut found = false;
         walk_pages(
-            &reader,
+            reader,
             &reads::MATCH_CANDIDATES,
             Args::new()
                 .text("hand", &self.hand_id)

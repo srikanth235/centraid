@@ -1,0 +1,10 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+    Finished `test` profile [unoptimized] target(s) in 18.49s
+     Running tests/event_import_ics.rs (target/debug/deps/event_import_ics-f97ce0618b092483)
+
+running 2 tests
+test import_defaults_to_vault_calendar_and_never_resurrects_member_trash ... ok
+test import_preflights_once_deduplicates_uids_and_undoes_as_one_guarded_change ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s

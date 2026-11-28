@@ -320,15 +320,13 @@ impl<'a> Restore<'a> {
         // build's rung does not make (or lacks ones it does), and its pages would only be
         // written to be refused. The file's own schema digest is checked again once it is laid down.
         self.refuse_another_model(ladder, found)?;
+        // Clear derived data before replacing rows. If the old file cannot be removed, refuse
+        // before the restore mutates the vault; if writing later fails, a missing index is safe
+        // because the next open rebuilds it from the rows that remain.
+        discard_index_file(path)?;
         let outcome = self.write_records(ladder, path);
-        match &outcome {
-            // The vault's index file is derived data and is never in a backup: whatever stands
-            // beside the path (the replaced vault's own, built from rows this backup does not
-            // have) is removed, so the first open founds a fresh one and owes it every entity.
-            Ok(_) => discard_index_file(path)?,
-            Err(_) => {
-                let _ = std::fs::remove_file(path);
-            }
+        if outcome.is_err() {
+            let _ = std::fs::remove_file(path);
         }
         outcome
     }

@@ -1,0 +1,9 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Finished `test` profile [unoptimized] target(s) in 0.73s
+     Running tests/locker_clock.rs (target/debug/deps/locker_clock-1c7d00d4087c2ecb)
+
+running 2 tests
+test every_locker_table_stamps_the_injected_clock ... ok
+test the_file_refuses_what_the_commands_say_in_a_sentence ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s

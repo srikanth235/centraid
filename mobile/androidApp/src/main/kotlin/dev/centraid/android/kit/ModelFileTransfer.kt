@@ -9,12 +9,15 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 
@@ -48,25 +51,41 @@ internal object ModelFileTransfer {
         unmetered: Boolean,
         open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
     ): Boolean = withContext(Dispatchers.IO) {
+        val key = "${transfer.models_dir}/${transfer.file_name}"
+        val mutex = transferLocks.computeIfAbsent(key) { Mutex() }
+        mutex.withLock { downloadLocked(transfer, unmetered, open) }
+    }
+
+    private suspend fun downloadLocked(
+        transfer: ModelDownload,
+        unmetered: Boolean,
+        open: (URL) -> HttpURLConnection,
+    ): Boolean {
         val name = transfer.file_name
         val expectedBytes = transfer.bytes
         val expectedHash = transfer.sha256
-        val url = runCatching { URL(transfer.url) }.getOrNull() ?: return@withContext false
+        val url = runCatching { URL(transfer.url) }.getOrNull() ?: return false
         if (
             url.protocol != "https" || url.userInfo != null || name.isBlank() ||
             name == "." || name == ".." || name.contains('/') || name.contains('\\') ||
             expectedBytes <= 0 || expectedHash.length != 64 || !expectedHash.all { it in '0'..'9' || it in 'a'..'f' }
-        ) return@withContext false
+        ) return false
 
         val directory = File(transfer.models_dir).canonicalFile
         val target = File(directory, name).canonicalFile
-        if (target.parentFile != directory) return@withContext false
-        if (!transfer.allow_cellular && !unmetered) return@withContext false
-        if (!directory.exists() && !directory.mkdirs()) return@withContext false
+        if (target.parentFile != directory) return false
+        if (!transfer.allow_cellular && !unmetered) return false
+        if (!directory.exists() && !directory.mkdirs()) return false
         val modelKind = if (transfer.vision) "vision" else "text"
+        // A process death can leave a previous transfer's private partial behind. Transfers for
+        // the same target are serialized above, so these target-specific partials are stale.
+        directory.listFiles()
+            ?.filter { it.name.startsWith(".$modelKind-$name.") && it.name.endsWith(".part") }
+            ?.forEach(File::delete)
+        if (directory.usableSpace < expectedBytes) return false
         val partial = File(directory, ".$modelKind-$name.${java.util.UUID.randomUUID()}.part")
         var connection: HttpURLConnection? = null
-        try {
+        return try {
             var currentUrl = url
             var redirects = 0
             var responseConnection: HttpURLConnection? = null
@@ -81,21 +100,21 @@ internal object ModelFileTransfer {
                 connection = nextConnection
                 val response = nextConnection.responseCode
                 if (response in REDIRECT_CODES) {
-                    val location = nextConnection.getHeaderField("Location") ?: return@withContext false
+                    val location = nextConnection.getHeaderField("Location") ?: return false
                     nextConnection.disconnect()
-                    if (redirects == MAX_REDIRECTS) return@withContext false
+                    if (redirects == MAX_REDIRECTS) return false
                     redirects += 1
                     currentUrl = URL(currentUrl, location)
-                    if (currentUrl.protocol != "https" || currentUrl.userInfo != null) return@withContext false
+                    if (currentUrl.protocol != "https" || currentUrl.userInfo != null) return false
                     continue
                 }
-                if (response !in 200..299) return@withContext false
+                if (response !in 200..299) return false
                 responseConnection = nextConnection
                 break
             }
             val finalConnection = responseConnection
-            if (finalConnection.responseCode !in 200..299) return@withContext false
-            if (finalConnection.contentLengthLong >= 0 && finalConnection.contentLengthLong != expectedBytes) return@withContext false
+            if (finalConnection.responseCode !in 200..299) return false
+            if (finalConnection.contentLengthLong >= 0 && finalConnection.contentLengthLong != expectedBytes) return false
             val digest = MessageDigest.getInstance("SHA-256")
             var copied = 0L
             finalConnection.inputStream.use { input ->
@@ -106,7 +125,7 @@ internal object ModelFileTransfer {
                         val size = input.read(buffer)
                         if (size < 0) break
                         copied += size
-                        if (copied > expectedBytes) return@withContext false
+                        if (copied > expectedBytes) return false
                         digest.update(buffer, 0, size)
                         output.write(buffer, 0, size)
                     }
@@ -115,9 +134,7 @@ internal object ModelFileTransfer {
             if (
                 copied != expectedBytes ||
                 digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) } != expectedHash
-            ) {
-                return@withContext false
-            }
+            ) return false
             replaceVerified(target, partial)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -191,4 +208,5 @@ internal object ModelFileTransfer {
 
     private const val MAX_REDIRECTS = 5
     private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+    private val transferLocks = ConcurrentHashMap<String, Mutex>()
 }

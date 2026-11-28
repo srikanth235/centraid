@@ -4,6 +4,9 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 use std::sync::Mutex;
 
 use super::registry::{self, KeyError};
@@ -129,9 +132,33 @@ impl DeviceStore for DirStore {
 
     fn put(&self, key: &str, value: &str) -> Result<(), String> {
         let file = self.file(key);
-        let temp = file.with_extension("tmp");
-        std::fs::write(&temp, value).map_err(|e| e.to_string())?;
-        std::fs::rename(&temp, &file).map_err(|e| e.to_string())
+        let (temp, mut output) = loop {
+            let serial = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
+            let temp = self.root.join(format!(
+                ".centraid-device-{}-{serial}.tmp",
+                std::process::id()
+            ));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)
+            {
+                Ok(output) => break (temp, output),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error.to_string()),
+            }
+        };
+        let write = std::io::Write::write_all(&mut output, value.as_bytes());
+        drop(output);
+        if let Err(error) = write {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error.to_string());
+        }
+        if let Err(error) = std::fs::rename(&temp, file) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error.to_string());
+        }
+        Ok(())
     }
 
     fn delete(&self, key: &str) -> Result<(), String> {
@@ -180,10 +207,49 @@ impl<S: DeviceStore> Checked<S> {
         self.inner.put(key, value)
     }
 
+    /// Write a Core-owned value from trusted in-process Rust code. Native
+    /// DeviceRequest owner authorization remains in `HandleState::device_call`.
+    pub fn put_core_owned(&self, key: &str, value: &str) -> Result<(), String> {
+        if locker_draft_key(key) {
+            return Err("Locker values are never kept in room drafts".to_owned());
+        }
+        let declaration =
+            registry::find(key).ok_or_else(|| KeyError::Unlisted(key.to_owned()).to_string())?;
+        if declaration.owner != registry::Owner::Core
+            || !matches!(
+                declaration.place,
+                registry::Place::Device | registry::Place::Settings
+            )
+        {
+            return Err(format!("{key} is not a Core-owned device/settings value"));
+        }
+        registry::check(key, value).map_err(|error: KeyError| error.to_string())?;
+        self.inner.put(key, value)
+    }
+
     /// # Errors
     /// An unlisted key, or the store's failure.
     pub fn delete(&self, key: &str) -> Result<(), String> {
         registry::find(key).ok_or_else(|| KeyError::Unlisted(key.to_owned()).to_string())?;
+        self.inner.delete(key)
+    }
+
+    /// Delete a Core-owned value from trusted in-process Rust code. Native
+    /// DeviceRequest owner authorization remains in `HandleState::device_call`.
+    pub fn delete_core_owned(&self, key: &str) -> Result<(), String> {
+        if locker_draft_key(key) {
+            return Err("Locker values are never kept in room drafts".to_owned());
+        }
+        let declaration =
+            registry::find(key).ok_or_else(|| KeyError::Unlisted(key.to_owned()).to_string())?;
+        if declaration.owner != registry::Owner::Core
+            || !matches!(
+                declaration.place,
+                registry::Place::Device | registry::Place::Settings
+            )
+        {
+            return Err(format!("{key} is not a Core-owned device/settings value"));
+        }
         self.inner.delete(key)
     }
 
@@ -194,9 +260,16 @@ impl<S: DeviceStore> Checked<S> {
     }
 }
 
+fn locker_draft_key(key: &str) -> bool {
+    key.strip_prefix("draft.")
+        .and_then(|tail| tail.split_once('.'))
+        .is_some_and(|(_, kind)| kind == "locker" || kind.starts_with("locker_"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn a_dir_store_round_trips_keys_with_dots_and_odd_bytes() {
@@ -213,5 +286,50 @@ mod tests {
         store.delete("draft.v1.note").unwrap();
         store.delete("draft.v1.note").unwrap();
         assert!(store.list("").unwrap().len() == 1);
+    }
+
+    #[test]
+    fn concurrent_puts_to_one_key_use_distinct_atomic_temporary_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DirStore::open(dir.path().join("device")).unwrap());
+        let writers: Vec<_> = (0..32)
+            .map(|index| {
+                let store = Arc::clone(&store);
+                std::thread::spawn(move || store.put("settings.details", &format!("value-{index}")))
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap().unwrap();
+        }
+        let value = store.get("settings.details").unwrap().unwrap();
+        assert!(value.starts_with("value-"));
+        assert_eq!(store.list("").unwrap(), ["settings.details"]);
+    }
+
+    #[test]
+    fn trusted_core_room_writes_are_owner_and_place_scoped() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Checked::new(DirStore::open(dir.path().join("device")).unwrap());
+        store.put_core_owned("draft.v1.note", r#"{"v":1}"#).unwrap();
+        assert_eq!(
+            store.get("draft.v1.note").unwrap().as_deref(),
+            Some(r#"{"v":1}"#)
+        );
+        store.delete_core_owned("draft.v1.note").unwrap();
+        assert!(store.get("draft.v1.note").unwrap().is_none());
+        assert!(
+            store
+                .put_core_owned("draft.v1.locker_item", r#"{"v":1,"title":"Private"}"#)
+                .is_err()
+        );
+        assert!(store.delete_core_owned("draft.v1.locker_item").is_err());
+        assert!(store.get("draft.v1.locker_item").unwrap().is_none());
+        assert!(store.put_core_owned("grant.sample", "bookmark").is_err());
+        store
+            .put_core_owned("follow.contacts", r#"{"v":1}"#)
+            .expect("Core owns the registered follow snapshot");
+        store.delete_core_owned("follow.contacts").unwrap();
+        assert!(store.put_core_owned("locker.key", "secret").is_err());
+        assert!(store.put_core_owned("recovery-seed", "secret").is_err());
     }
 }

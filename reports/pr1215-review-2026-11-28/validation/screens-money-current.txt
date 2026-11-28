@@ -1,0 +1,29 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 2.10s
+     Running tests/room_money.rs (target/debug/deps/room_money-88897832552d2825)
+
+running 22 tests
+test activity_account_and_category_filters_compose ... ok
+test accounts_currency_confirm_budgets_rules_categories_and_trash_work ... ok
+test category_create_draft_survives_reopen_without_writing_a_category ... ok
+test ambiguous_slash_dates_are_not_importable_until_member_chooses_order ... ok
+test activity_filters_are_applied_before_paging ... ok
+test category_merge_requires_every_budget_choice_and_preserves_resolved_amounts ... ok
+test checkpoint_form_draft_survives_reopen_for_its_account ... ok
+test account_and_category_screens_render_rows_from_later_read_pages ... ok
+test csv_import_maps_columns_previews_three_rows_and_imports ... ok
+test csv_import_preserves_quoted_commas_quotes_and_embedded_newlines ... ok
+test exhausted_activity_filters_show_a_filtered_empty_state ... ok
+test new_account_form_draft_survives_reopen ... ok
+test reimporting_the_same_statement_updates_no_duplicate_transaction ... ok
+test new_txn_form_uses_d3_last_account_and_d1_draft ... ok
+test home_tile_opens_money_activity_and_list_flows_work ... ok
+test rule_create_draft_survives_reopen_without_writing_a_rule ... ok
+test money_trash_continues_past_the_first_registered_page ... ok
+test staged_csv_picker_content_is_previewed_and_imported ... ok
+test spending_and_cashflow_emit_charts_and_handle_scrub ... ok
+test spending_and_cashflow_keep_foreign_currencies_and_uncategorized_rows_separate ... ok
+test transaction_form_refuses_stale_save_and_commits_title_with_one_undo ... ok
+test txn_detail_shows_splits_statement_says_and_footers ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.91s

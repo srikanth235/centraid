@@ -349,20 +349,39 @@ enum FilePerformer {
         return types.isEmpty ? [.item] : types
     }
 
+    static func temporaryExportURL(name: String, fileManager: FileManager = .default) throws -> URL {
+        let directory = fileManager.temporaryDirectory
+            .appendingPathComponent("centraid-export-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fileManager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: directory.path)
+        let lastComponent = URL(fileURLWithPath: name).lastPathComponent
+        return directory.appendingPathComponent(lastComponent.isEmpty ? "locker" : lastComponent)
+    }
+
+    static func removeTemporaryExport(at file: URL, fileManager: FileManager = .default) {
+        try? fileManager.removeItem(at: file.deletingLastPathComponent())
+    }
+
     static func save(
         _ save: Centraid_Core_V1_SaveFile,
         _ done: @escaping (Centraid_Core_V1_EffectResult.OneOf_Outcome) -> Void
     ) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(save.name.isEmpty ? "locker" : save.name)
+        let url: URL
+        do { url = try temporaryExportURL(name: save.name) }
+        catch {
+            done(.failed(ScreenStore.failure(EffectReason.ofWrite(error, otherwise: EffectReason.failed))))
+            return
+        }
         do {
             try save.content.write(to: url, options: [.completeFileProtection])
         } catch {
+            removeTemporaryExport(at: url)
             done(.failed(ScreenStore.failure(EffectReason.ofWrite(error, otherwise: EffectReason.failed))))
             return
         }
         let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
         let holder = PickerHolder { urls in
-            try? FileManager.default.removeItem(at: url)
+            removeTemporaryExport(at: url)
             done(urls.isEmpty ? .failed(ScreenStore.failure(EffectReason.cancelled, cancelled: true)) : .done(Centraid_Core_V1_EffectDone()))
         }
         present(picker, holder)
@@ -378,21 +397,25 @@ enum FilePerformer {
     ) {
         let manager = FileManager.default
         let staged = URL(fileURLWithPath: save.path)
-        let named = URL(fileURLWithPath: save.name).lastPathComponent
-        let url = manager.temporaryDirectory.appendingPathComponent(named.isEmpty ? staged.lastPathComponent : named)
+        let url: URL
+        do { url = try temporaryExportURL(name: save.name.isEmpty ? staged.lastPathComponent : save.name, fileManager: manager) }
+        catch {
+            try? manager.removeItem(at: staged)
+            done(.failed(ScreenStore.failure(EffectReason.ofWrite(error, otherwise: EffectReason.failed))))
+            return
+        }
         do {
-            try? manager.removeItem(at: url)
             try manager.moveItem(at: staged, to: url)
             try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
         } catch {
             try? manager.removeItem(at: staged)
-            try? manager.removeItem(at: url)
+            removeTemporaryExport(at: url, fileManager: manager)
             done(.failed(ScreenStore.failure(EffectReason.ofWrite(error, otherwise: EffectReason.failed))))
             return
         }
         let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
         let holder = PickerHolder { urls in
-            try? FileManager.default.removeItem(at: url)
+            removeTemporaryExport(at: url)
             done(urls.isEmpty ? .failed(ScreenStore.failure(EffectReason.cancelled, cancelled: true)) : .done(Centraid_Core_V1_EffectDone()))
         }
         present(picker, holder)
@@ -479,7 +502,7 @@ enum FilePerformer {
                     try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
                     var item = Centraid_Core_V1_ShellPickedItem()
                     item.path = destination.path
-                    item.name = "Scan \(index + 1).jpg"
+                    item.name = "\(KitWords.PHOTO_KIND_SCAN) \(index + 1).jpg"
                     item.mediaType = "image/jpeg"
                     item.size = UInt64(data.count)
                     items.append(item)
@@ -515,6 +538,28 @@ enum FileGrantStore {
               persisted.v == 1,
               let bookmark = Data(base64Encoded: persisted.bookmark) else { return nil }
         return Grant(ref: ref, label: persisted.label, bookmark: bookmark)
+    }
+
+    static func resolve(_ grant: Grant) throws -> (url: URL, refreshed: Grant) {
+        var stale = false
+        let url = try URL(
+            resolvingBookmarkData: grant.bookmark,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &stale
+        )
+        let refreshed = try refreshedGrant(grant, url: url, stale: stale)
+        return (url, refreshed)
+    }
+
+    static func refreshedGrant(
+        _ grant: Grant,
+        url: URL,
+        stale: Bool,
+        makeBookmark: (URL) throws -> Data = { try $0.bookmarkData() }
+    ) throws -> Grant {
+        guard stale else { return grant }
+        return Grant(ref: grant.ref, label: grant.label, bookmark: try makeBookmark(url))
     }
 }
 #endif

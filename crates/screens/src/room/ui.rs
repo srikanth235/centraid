@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_domain::action::MAX_TARGETS;
 use centraid_domain::page::PageCursor;
 use centraid_search::Target;
 
@@ -47,6 +48,7 @@ impl Place {
 #[derive(Debug, Clone, Default)]
 pub struct Ui {
     search_open: bool,
+    search_generation: u64,
     term: String,
     search_query: String,
     search_applied: String,
@@ -76,7 +78,16 @@ impl Ui {
     }
 
     pub fn open_search(&mut self) {
+        if !self.search_open {
+            self.search_generation = self.search_generation.wrapping_add(1);
+            self.fields.reset("search", self.term.clone());
+        }
         self.search_open = true;
+    }
+
+    #[must_use]
+    pub fn search_selector_id(&self) -> String {
+        format!("search/input/{}", self.search_generation)
     }
 
     pub fn set_term(&mut self, term: &str) {
@@ -188,10 +199,15 @@ impl Ui {
         }
     }
 
-    pub fn pick(&mut self, id: &str) {
-        if !self.picked.remove(id) {
-            self.picked.insert(id.to_owned());
+    pub fn pick(&mut self, id: &str) -> bool {
+        if self.picked.remove(id) {
+            return false;
         }
+        if self.picked.len() == MAX_TARGETS {
+            return true;
+        }
+        self.picked.insert(id.to_owned());
+        false
     }
 
     #[must_use]
@@ -215,8 +231,9 @@ impl Ui {
         self.picked.retain(|id| self.listed.contains(id));
     }
 
-    pub fn pick_all(&mut self) {
-        self.picked = self.listed.iter().cloned().collect();
+    pub fn pick_all(&mut self) -> bool {
+        self.picked = self.listed.iter().take(MAX_TARGETS).cloned().collect();
+        self.listed.len() > MAX_TARGETS
     }
 
     #[must_use]
@@ -267,6 +284,8 @@ impl Ui {
         self.scroll.clone_from(&place.scroll);
         self.term.clone_from(&place.search_term);
         self.search_open = place.search_open;
+        self.search_generation = self.search_generation.wrapping_add(1);
+        self.fields.reset("search", self.term.clone());
         self.filters = place.filters.iter().cloned().collect();
         self.lens = (!place.lens.is_empty()).then(|| place.lens.clone());
     }

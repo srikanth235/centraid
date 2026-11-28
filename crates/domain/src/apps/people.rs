@@ -6,7 +6,7 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, desc, param, read};
+use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_int, desc, param, read};
 
 use super::{Held, Titled, Trashed, trash};
 
@@ -114,6 +114,23 @@ impl PersonDate {
             kind: row.get("kind")?,
             label: row.get("label")?,
             date: row.get("date")?,
+            reminder_id: None,
+            offset_min: None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonDateReminder {
+    pub date_id: String,
+    pub reminder_id: String,
+    pub offset_min: i64,
+}
+
+impl PersonDateReminder {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            date_id: row.get("date_id")?,
             reminder_id: row.get("reminder_id")?,
             offset_min: row.get("offset_min")?,
         })
@@ -294,16 +311,16 @@ pub const BY_ID: Read<PersonDetail> = read(
 pub const CONTACT_POINTS: Read<ContactPoint> = read(
     ReadDecl {
         name: "people.contact_points",
-        shape: Shape::BoundedChild,
-        sql: "SELECT id, kind, value, label, preferred, position \
+        shape: Shape::PagedList,
+        sql: "SELECT id, kind, value, label, preferred, position, normalized \
               FROM contact_point \
-              WHERE person_id = :person \
-              ORDER BY kind, normalized LIMIT 50",
+              WHERE person_id = :person AND (kind, normalized) > (:a, :b) \
+              ORDER BY kind ASC, normalized ASC LIMIT :n",
         params: PERSON,
         reads: &["contact_point"],
         across: &[],
-        bound: 50,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("kind", "a"), asc("normalized", "b")],
     },
     ContactPoint::of,
 );
@@ -311,19 +328,44 @@ pub const CONTACT_POINTS: Read<ContactPoint> = read(
 pub const DATES: Read<PersonDate> = read(
     ReadDecl {
         name: "people.dates",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT d.id AS id, d.kind AS kind, d.label AS label, d.date AS date, \
-                     r.id AS reminder_id, r.offset_min AS offset_min \
-              FROM person_date d LEFT JOIN reminder r ON r.date_id = d.id \
+                     printf('%!.17g', d.position) AS position_key \
+              FROM person_date d INDEXED BY person_date_by_person \
               WHERE d.person_id = :person \
-              ORDER BY d.position, d.id LIMIT 50",
+                AND (d.position, d.id) > \
+                    (coalesce(CAST(NULLIF(:a, '') AS REAL), -1e999), :b) \
+              ORDER BY d.position ASC, d.id ASC LIMIT :n",
         params: PERSON,
         reads: &["person_date"],
-        across: &["reminder"],
-        bound: 50,
-        cursor: &[],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("position_key", "a"), asc("id", "b")],
     },
     PersonDate::of,
+);
+
+pub const DATE_REMINDERS: Read<PersonDateReminder> = read(
+    ReadDecl {
+        name: "people.date_reminders",
+        shape: Shape::PagedList,
+        sql: "SELECT r.date_id AS date_id, r.id AS reminder_id, r.offset_min AS offset_min, \
+                     ifnull(r.date_id, '') AS cursor_date \
+              FROM reminder r INDEXED BY reminder_key \
+              WHERE r.entity_id = :person AND r.date_id IS NOT NULL AND ifnull(r.field_id, '') = '' \
+                AND (ifnull(r.date_id, ''), r.offset_min) > (:after_date, :after_offset) \
+              ORDER BY r.entity_id ASC, ifnull(r.date_id, '') ASC, \
+                       ifnull(r.field_id, '') ASC, r.offset_min ASC LIMIT :n",
+        params: PERSON,
+        reads: &["reminder"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc("cursor_date", "after_date"),
+            asc_int("offset_min", "after_offset"),
+        ],
+    },
+    PersonDateReminder::of,
 );
 
 pub const RELATIONS: Read<Relation> = read(
@@ -335,7 +377,7 @@ pub const RELATIONS: Read<Relation> = read(
               JOIN entity t ON t.id = x.to_id \
               LEFT JOIN entity l ON l.id = x.label_id \
               WHERE x.from_id = :person AND x.rel = 'related' AND t.deleted_at IS NULL \
-              ORDER BY x.to_id LIMIT 50",
+              ORDER BY x.to_id LIMIT 51",
         params: PERSON,
         reads: &["edge"],
         across: &["entity"],
@@ -429,7 +471,7 @@ pub const LINKED: Read<Id> = read(
               SELECT l.a AS id FROM link l \
               WHERE l.b = :person \
                 AND EXISTS (SELECT 1 FROM entity e WHERE e.id = l.a AND e.deleted_at IS NULL) \
-              ORDER BY id LIMIT 50",
+              ORDER BY id LIMIT 51",
         params: PERSON,
         reads: &["link"],
         across: &["entity"],
@@ -446,7 +488,7 @@ pub const MENTIONED_IN: Read<Titled> = read(
         sql: "SELECT m.note_id AS id, e.title AS title \
               FROM mention m JOIN entity e ON e.id = m.note_id \
               WHERE m.to_id = :person AND e.deleted_at IS NULL \
-              ORDER BY m.note_id DESC LIMIT 20",
+              ORDER BY m.note_id DESC LIMIT 21",
         params: PERSON,
         reads: &["mention"],
         across: &["entity"],
@@ -463,7 +505,7 @@ pub const ATTACHMENTS: Read<EntityRef> = read(
         sql: "SELECT e.id AS id, e.kind AS kind, e.title AS title \
               FROM edge x JOIN entity e ON e.id = x.from_id \
               WHERE x.to_id = :person AND x.rel = 'attached' AND e.deleted_at IS NULL \
-              ORDER BY x.from_id DESC LIMIT 20",
+              ORDER BY x.from_id DESC LIMIT 21",
         params: PERSON,
         reads: &["edge"],
         across: &["entity"],
@@ -627,6 +669,7 @@ pub const READS: &[ReadDecl] = &[
     BY_ID.decl,
     CONTACT_POINTS.decl,
     DATES.decl,
+    DATE_REMINDERS.decl,
     RELATIONS.decl,
     LISTS.decl,
     LIST_BY_ID.decl,

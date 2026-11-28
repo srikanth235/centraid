@@ -138,7 +138,7 @@ fn a_pass_of_a_system_the_file_does_not_know_or_of_a_kind_it_does_not_yield_is_r
         FILES_AS_PEOPLE,
         f.pass_input(folder_origin(), &[("p1", json!({ "title": "Ada" }))], true),
     );
-    assert!(sentence.contains("does not bring in person"), "{sentence}");
+    assert_eq!(sentence, "`files` does not bring in person");
     assert_eq!(
         f.count("SELECT COUNT(*) FROM origin", &[])
             + f.count(
@@ -147,6 +147,19 @@ fn a_pass_of_a_system_the_file_does_not_know_or_of_a_kind_it_does_not_yield_is_r
             ),
         0,
         "a refused pass writes nothing anywhere"
+    );
+
+    // The founded contacts/person tuple is accepted by the same writer path.
+    let accepted = f.pass(
+        CONTACTS,
+        contacts_origin("icloud", "phone-1"),
+        &[("c1", json!({ "title": "Ada" }))],
+        true,
+    );
+    assert_eq!(accepted["added"], 1, "{accepted}");
+    assert_eq!(
+        f.count("SELECT COUNT(*) FROM source WHERE external_id = 'c1'", &[]),
+        1
     );
 }
 

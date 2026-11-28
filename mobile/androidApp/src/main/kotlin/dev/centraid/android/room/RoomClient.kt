@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import android.os.Build
 import centraid.core.v1.DeviceGet
 import centraid.core.v1.DeviceRequest
 import centraid.core.v1.ContentRef
@@ -30,7 +31,9 @@ import dev.centraid.android.session.RoomShellEffectPerformer
 import dev.centraid.core.CentraidCore
 import dev.centraid.core.CoreOutcome
 import dev.centraid.core.ShellEffectAnswers
+import dev.centraid.design.KitWords
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.ZoneId
@@ -56,6 +60,7 @@ internal class RoomClient internal constructor(
     internal constructor(callCore: suspend (Envelope) -> CoreOutcome<Envelope>, scope: CoroutineScope) :
         this(null, callCore, scope)
     private val sendLock = Mutex()
+    private val secureCacheLock = Any()
     private val effectClaimLock = Any()
     private val photoResolutionLock = Any()
     private val activePhotoResolutionScopes = mutableMapOf<String, PhotoResolutionState>()
@@ -100,7 +105,10 @@ internal class RoomClient internal constructor(
                 ),
             ),
         )
-        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.device ?: return
+        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.device ?: run {
+            showCoreFailure(outcome)
+            return
+        }
         appearanceState.value = appearanceValue(response.found, response.value_)
     }
 
@@ -117,6 +125,7 @@ internal class RoomClient internal constructor(
                                 root = root,
                                 platform = PLATFORM,
                                 time_zone = ZoneId.systemDefault().id,
+                                photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                             ),
                         ),
                     ),
@@ -198,8 +207,10 @@ internal class RoomClient internal constructor(
                 }
                 val path = url.path.orEmpty()
                 if (path.isNotEmpty()) {
-                    val file = File(path)
-                    if (file.isAbsolute && file.isFile) paths[url.content_id] = file.absolutePath
+                    val validPath = withContext(Dispatchers.IO) {
+                        File(path).takeIf { it.isAbsolute && it.isFile }?.absolutePath
+                    }
+                    if (validPath != null) paths[url.content_id] = validPath
                 }
             }
         }
@@ -236,24 +247,26 @@ internal class RoomClient internal constructor(
     }
 
     suspend fun background() {
-        sendLock.withLock {
-            // Clear cached secure room protobufs before awaiting native/core work: the system may
-            // capture the app switcher image as soon as this callback starts.
+        // Mask synchronously before waiting behind an in-flight room request. ON_STOP can be
+        // followed by an app-switcher capture before the queued Core lifecycle request runs.
+        synchronized(secureCacheLock) {
             backgrounded = true
             val cachedEpoch = byTab.value.values
                 .filter { it.room?.secure == true }
                 .maxOfOrNull { it.secure_epoch } ?: 0L
             minimumSecureEpoch = maxOf(minimumSecureEpoch, cachedEpoch) + 1L
             byTab.value = byTab.value.filterValues { it.room?.secure != true }
+        }
+        sendLock.withLock {
             val outcome = callCore(
                 Envelope(
                     request_id = 0,
                     request = Request(
-                        room = RoomRequest(lifecycle = RoomLifecycle(phase = RoomLifecycle.Phase.BACKGROUND)),
+                        room = RoomRequest(lifecycle = RoomLifecycle(phase = RoomLifecycle.Phase.PHASE_BACKGROUND)),
                     ),
                 ),
             )
-            applyResponse(outcome, asker = null)
+            showCoreFailure(applyResponse(outcome, asker = null))
         }
     }
 
@@ -265,16 +278,20 @@ internal class RoomClient internal constructor(
                 Envelope(
                     request_id = 0,
                     request = Request(
-                        room = RoomRequest(lifecycle = RoomLifecycle(phase = RoomLifecycle.Phase.FOREGROUND)),
+                        room = RoomRequest(lifecycle = RoomLifecycle(phase = RoomLifecycle.Phase.PHASE_FOREGROUND)),
                     ),
                 ),
             )
-            if (outcome is CoreOutcome.Answered) backgrounded = false
-            applyResponse(outcome, asker = null)
+            if (outcome is CoreOutcome.Answered) synchronized(secureCacheLock) { backgrounded = false }
+            showCoreFailure(applyResponse(outcome, asker = null))
         }
     }
 
-    suspend fun openDeepLink(url: String, tab: String = activeTab.value): CoreOutcome<Unit> {
+    suspend fun openDeepLink(
+        url: String,
+        tab: String = activeTab.value,
+        ownerVaultId: String = "",
+    ): CoreOutcome<Unit> {
         return sendOpen(
             RoomOpen(
                 deep_link = url,
@@ -282,6 +299,8 @@ internal class RoomClient internal constructor(
                 root = false,
                 platform = PLATFORM,
                 time_zone = ZoneId.systemDefault().id,
+                photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
+                owner_vault_id = ownerVaultId,
             ),
         )
     }
@@ -309,7 +328,7 @@ internal class RoomClient internal constructor(
                     .filter { it.fate == centraid.core.v1.ShareInFate.SHARE_IN_FATE_KEPT }
                     .map { it.detail }
                     .filter(String::isNotBlank)
-                if (kept.isNotEmpty()) noticeState.value = kept
+                if (kept.isNotEmpty()) appendNotice(kept)
                 CoreOutcome.Answered(response)
             }
         }
@@ -318,12 +337,21 @@ internal class RoomClient internal constructor(
         noticeState.value = emptyList()
     }
 
+    fun appendNotice(message: String) = appendNotice(listOf(message))
+
+    private fun appendNotice(messages: List<String>) {
+        noticeState.value = (noticeState.value + messages).filter(String::isNotBlank).distinct()
+    }
+
     fun selectTab(tab: String) {
         selectedTab.value = tab
     }
 
     private fun applyResponse(outcome: CoreOutcome<Envelope>, asker: Long?): CoreOutcome<Unit> = when (outcome) {
-        is CoreOutcome.Failed -> outcome
+        is CoreOutcome.Failed -> {
+            showCoreFailure(outcome)
+            outcome
+        }
         is CoreOutcome.Answered -> {
             val room = outcome.value.response?.room
             val priorFloor = minimumSecureEpoch
@@ -491,15 +519,23 @@ internal class RoomClient internal constructor(
     }
 
     private fun applyShown(shown: RoomShown) {
-        if (shown.room?.secure == true) {
-            if (backgrounded || shown.secure_epoch < minimumSecureEpoch) return
-            minimumSecureEpoch = maxOf(minimumSecureEpoch, shown.secure_epoch)
+        synchronized(secureCacheLock) {
+            if (shown.room?.secure == true) {
+                if (backgrounded || shown.secure_epoch < minimumSecureEpoch) return
+                minimumSecureEpoch = maxOf(minimumSecureEpoch, shown.secure_epoch)
+            }
+            val tab = shown.tab.ifEmpty { DEFAULT_TAB }
+            val current = byTab.value[tab]
+            if (current?.instance == shown.instance && shown.revision <= current.revision) return
+            byTab.value = byTab.value + (tab to shown)
+            if (shown.transition != RoomTransition.ROOM_TRANSITION_RELOAD) {
+                selectedTab.value = tab
+            }
         }
-        val tab = shown.tab.ifEmpty { DEFAULT_TAB }
-        byTab.value = byTab.value + (tab to shown)
-        if (shown.transition != RoomTransition.ROOM_TRANSITION_RELOAD) {
-            selectedTab.value = tab
-        }
+    }
+
+    private fun showCoreFailure(outcome: CoreOutcome<*>) {
+        if (outcome is CoreOutcome.Failed) noticeState.value = listOf(KitWords.CORE_REQUEST_FAILED)
     }
 
     companion object {

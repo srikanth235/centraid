@@ -270,6 +270,14 @@ struct ChartLayout: Sendable {
         )
     }
 
+    static func adjacentPointID(in entries: [ChartPointEntry], currentID: String, step: Int) -> String? {
+        guard !entries.isEmpty, step != 0 else { return nil }
+        let current = entries.firstIndex(where: { $0.id == currentID }) ?? (step > 0 ? -1 : entries.count)
+        let next = current + (step > 0 ? 1 : -1)
+        guard entries.indices.contains(next) else { return nil }
+        return entries[next].id
+    }
+
     func activeEntry(for pointID: String) -> ChartPointEntry? {
         guard !pointID.isEmpty else { return nil }
         return entries.first { $0.id == pointID }
@@ -380,6 +388,15 @@ struct ChartCanvasView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(spoken)
+        .accessibilityAdjustableAction { direction in
+            let step = direction == .increment ? 1 : -1
+            guard let pointID = ChartLayout.adjacentPointID(
+                in: layout.entries,
+                currentID: activePointID,
+                step: step
+            ) else { return }
+            activatePoint(pointID)
+        }
         .accessibilityIdentifier(chart.selectorID.isEmpty ? "block-chart" : chart.selectorID)
         .onChange(of: chart.readoutPointID) { _, next in
             if next != activePointID {
@@ -585,8 +602,8 @@ struct ChartCanvasView: View {
                 }
             }
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8)
                     .onChanged { value in
                         scrub(at: value.location, in: proxy.size, verticalPadding: verticalPadding)
                     }
@@ -744,6 +761,11 @@ struct ChartCanvasView: View {
         guard let pointID = layout.nearestPointID(at: location, in: size, verticalPadding: verticalPadding),
               pointID != activePointID
         else { return }
+        activatePoint(pointID)
+    }
+
+    private func activatePoint(_ pointID: String) {
+        guard pointID != activePointID else { return }
         activePointID = pointID
         guard !chart.selectorID.isEmpty else { return }
         var scrub = Centraid_Core_V1_RoomChartScrubbed()

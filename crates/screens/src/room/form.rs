@@ -70,6 +70,7 @@ pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'
             kind: entry.kind as i32,
             value: state.value().to_owned(),
             rev: state.rev(),
+            accepted_seq: state.seq(),
             max_chars: u32::try_from(entry.max_chars).unwrap_or(u32::MAX),
             chips: Vec::new(),
         }),
@@ -174,6 +175,7 @@ pub fn secret(sel: &mut Sel, name: &str, label: &str, masked: bool, value: &str)
                 value.to_owned()
             },
             reveal_selector_id: reveal,
+            accepted_seq: 0,
         }),
     )
 }
@@ -190,7 +192,7 @@ pub fn secret_entry(
     // RoomSecret has no length/revision fields for the shell to adopt a corrected value from.
     // Keep committed keystrokes intact and let the owning form validate its save limit.
     fields.limit(name, 0);
-    fields.get_or(name, "");
+    let accepted_seq = fields.get_or(name, "").seq();
     field_with_selector(
         sel,
         name,
@@ -200,6 +202,7 @@ pub fn secret_entry(
             masked: true,
             value: String::new(),
             reveal_selector_id: String::new(),
+            accepted_seq,
         }),
     )
 }

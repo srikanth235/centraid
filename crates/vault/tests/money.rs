@@ -528,7 +528,7 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
     // A hand line is edited: day, amount, memo, name; one part follows the amount it was the whole of.
     let edited = w.ok(
         "txn.edit",
-        json!({ "id": id, "posted_on": "2026-03-06", "amount_minor": -1_500, "memo": null }),
+        json!({ "id": id, "title": "Team lunch", "posted_on": "2026-03-06", "amount_minor": -1_500, "memo": null, "expected_rev": 0 }),
     );
     assert_eq!(edited["changed"], true);
     assert_eq!(
@@ -550,7 +550,11 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
         w.ok("txn.edit", json!({ "id": id, "amount_minor": -1_500 }))["changed"],
         false
     );
-    w.ok("entity.retitle", json!({ "id": id, "title": "Team lunch" }));
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
+        "Team lunch",
+        "the title was saved by txn.edit in the same guarded revision"
+    );
     assert!(
         w.refused("txn.edit", json!({ "id": id, "posted_on": "2026-02-30" }))
             .contains("real date")
@@ -1624,6 +1628,107 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
 }
 
 #[test]
+fn guarded_metadata_undo_restores_budget_and_checkpoint_only_when_the_written_state_is_current() {
+    let w = world("guarded-metadata-undo");
+    let first = w.ok(
+        "budget.set",
+        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 100 }),
+    );
+    let receipt = w.ok(
+        "budget.set",
+        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 200 }),
+    )["budget_undo"]
+        .clone();
+    assert_eq!(receipt["restore"]["amount_minor"], 100);
+    assert_eq!(receipt["expected_current"]["amount_minor"], 200);
+    w.ok("history.restore_many", json!({ "budgets": [receipt] }));
+    assert_eq!(
+        w.one::<i64>("SELECT amount_minor FROM budget WHERE category_id = 'category:food' AND month = '2026-03'", &[]),
+        100
+    );
+
+    let receipt = w.ok(
+        "budget.set",
+        json!({ "month": "2026-03", "category_id": "category:food", "amount_minor": 300 }),
+    )["budget_undo"]
+        .clone();
+    w.ok(
+        "budget.set_carry",
+        json!({ "month": "2026-03", "category_id": "category:food", "carry": true }),
+    );
+    let candidate = w.ok("person.add", json!({ "title": "Undo candidate" }))["id"]
+        .as_str()
+        .expect("person id")
+        .to_owned();
+    assert!(
+        w.refused(
+            "history.restore_many",
+            json!({
+                "budgets": [receipt],
+                "trash_items": [{ "id": &candidate, "expected_rev": 0 }]
+            })
+        )
+        .contains("changed since")
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE id = ?1 AND deleted_at IS NULL",
+            &[&candidate]
+        ),
+        1
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT amount_minor FROM budget WHERE category_id = 'category:food' AND month = '2026-03'", &[]),
+        300
+    );
+
+    let account = account(&w, "Receipt checking");
+    let checkpoint = w.ok(
+        "checkpoint.record",
+        json!({ "account_id": &account, "day": "2026-03-01", "balance_minor": 1000 }),
+    )["checkpoint_undo"]
+        .clone();
+    assert_eq!(checkpoint["expected_balance_minor"], 1000);
+    assert_eq!(checkpoint["restore_balance_minor"], Value::Null);
+    w.ok(
+        "history.restore_many",
+        json!({ "checkpoints": [checkpoint] }),
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM checkpoint WHERE account_id = ?1 AND day = '2026-03-01'",
+            &[account.as_str()]
+        ),
+        0
+    );
+
+    let checkpoint = w.ok(
+        "checkpoint.record",
+        json!({ "account_id": &account, "day": "2026-03-01", "balance_minor": 1000 }),
+    )["checkpoint_undo"]
+        .clone();
+    w.ok(
+        "checkpoint.record",
+        json!({ "account_id": &account, "day": "2026-03-01", "balance_minor": 2000 }),
+    );
+    assert!(
+        w.refused(
+            "history.restore_many",
+            json!({ "checkpoints": [checkpoint] })
+        )
+        .contains("changed since")
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT balance_minor FROM checkpoint WHERE account_id = ?1 AND day = '2026-03-01'",
+            &[account.as_str()]
+        ),
+        2000
+    );
+    assert_eq!(first["changed"], true);
+}
+
+#[test]
 fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split_line_is_left_alone()
  {
     let w = world("rules");
@@ -2071,5 +2176,51 @@ fn a_hand_line_keeps_earlier_versions_and_a_confirmed_one_cannot_go_back_to_the_
         w.one::<Option<String>>("SELECT memo FROM txn WHERE id = ?1", &[&line])
             .as_deref(),
         Some("later words")
+    );
+}
+
+#[test]
+fn currency_schema_accepts_only_three_ascii_letters() {
+    let w = World::new("currency-schema-ascii");
+    let account = w.ok(
+        "account.add",
+        json!({ "title": "Currency test", "type": "checking", "currency": "USD" }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    w.vault()
+        .commit(|tx| {
+            tx.connection().execute(
+                "UPDATE account SET currency = 'GBP' WHERE id = ?1",
+                [&account],
+            )?;
+            tx.connection()
+                .execute("UPDATE vault SET currency = 'GBP' WHERE id = 1", [])?;
+            Ok(())
+        })
+        .expect("a valid three-letter code is accepted by the schema");
+    for invalid in ["ÉUR", "U$D"] {
+        let result = w.vault().commit(|tx| {
+            tx.connection().execute(
+                "UPDATE account SET currency = ?1 WHERE id = ?2",
+                [invalid, account.as_str()],
+            )?;
+            Ok(())
+        });
+        assert!(result.is_err(), "the schema accepted {invalid:?}");
+        let vault_result = w.vault().commit(|tx| {
+            tx.connection()
+                .execute("UPDATE vault SET currency = ?1 WHERE id = 1", [invalid])?;
+            Ok(())
+        });
+        assert!(
+            vault_result.is_err(),
+            "the vault schema accepted {invalid:?}"
+        );
+    }
+    assert_eq!(
+        w.one::<String>("SELECT currency FROM account WHERE id = ?1", &[&account]),
+        "GBP"
     );
 }

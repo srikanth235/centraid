@@ -28,6 +28,7 @@
 //! lines), which also seeds worlds and writes the export; the phone links it from here.
 
 pub mod act;
+pub(crate) mod act_health_create;
 mod block;
 pub mod compile;
 mod compose;
@@ -45,6 +46,7 @@ pub mod meta;
 mod normalize;
 pub mod nums;
 pub mod park;
+pub mod park_health;
 pub mod parse;
 pub mod phrases;
 pub mod prompt;

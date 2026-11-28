@@ -131,7 +131,11 @@ impl Frame {
     #[must_use]
     pub fn search(mut self, sel: &mut Sel, ui: &Ui, placeholder: &str) -> Self {
         let selector_id = sel.on(
-            "search",
+            if ui.search_open() {
+                ui.search_selector_id()
+            } else {
+                "search".to_owned()
+            },
             if ui.search_open() {
                 Handler::SearchTerm
             } else {
@@ -142,6 +146,7 @@ impl Frame {
             open: ui.search_open(),
             selector_id,
             term: ui.search_term().to_owned(),
+            accepted_seq: ui.fields.get("search").map_or(0, |field| field.seq()),
             placeholder: placeholder.to_owned(),
             ..wire::RoomSearch::default()
         };

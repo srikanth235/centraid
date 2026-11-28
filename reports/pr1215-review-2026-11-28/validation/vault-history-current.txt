@@ -1,0 +1,42 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Finished `test` profile [unoptimized] target(s) in 1.53s
+     Running tests/history.rs (target/debug/deps/history-110ab1b11d25aa4f)
+
+running 35 tests
+test a_containers_cover_is_a_view_and_no_version_keeps_it ... ok
+test a_documents_bytes_and_media_type_are_a_slot ... ok
+test a_body_edit_after_a_title_save_starts_a_version_that_keeps_the_words_the_first_elided ... ok
+test a_different_actor_command_or_an_act_between_ends_the_session ... ok
+test a_hosts_snapshot_holds_its_title_home_kind_row_and_owned_children_only ... ok
+test a_move_writes_a_revision_whose_state_holds_the_old_home ... ok
+test a_locker_sealed_file_is_a_slot_per_field_and_stays_sealed ... ok
+test a_note_asset_is_a_slot_per_row_and_a_removed_asset_comes_back ... ok
+test a_photos_motion_clip_is_a_slot ... ok
+test a_persons_avatar_is_a_slot ... ok
+test a_page_of_versions_is_keyset_paged_and_a_trashed_item_offers_none ... ok
+test a_purge_takes_the_history_with_it ... ok
+test a_restore_never_puts_a_holder_inside_what_it_holds ... ok
+test a_restore_never_folds_even_marked_quiet ... ok
+test a_restore_refuses_a_version_that_is_not_there_and_a_trashed_record ... ok
+test a_restore_leaves_the_home_where_it_is_when_the_old_home_can_no_longer_hold_it ... ok
+test a_version_written_in_a_newer_grammar_is_refused_not_misread ... ok
+test an_empty_slot_is_kept_as_null_and_a_restore_clears_it ... ok
+test a_restore_writes_the_state_back_through_the_same_tables_and_is_itself_undone_by_restoring ... ok
+test every_blob_column_is_a_slot_or_omitted ... ok
+test every_table_every_kind_and_every_blob_column_is_classified ... ok
+test every_revision_names_who_made_it_and_the_door_says_so ... ok
+test an_unchanged_commit_writes_zero_versions_and_creating_many_writes_none ... ok
+test quiet_saves_within_the_session_are_one_version_holding_the_state_before_it ... ok
+test no_hash_is_stored_inside_a_state_or_a_cause ... ok
+test restore_many_checks_every_expected_revision_inside_its_single_preflight ... ok
+test restore_many_mixes_restored_and_created_items_in_one_undo ... ok
+test restore_many_refuses_the_whole_batch_before_writing_any_record ... ok
+test restore_many_takes_back_one_bulk_move_atomically ... ok
+test setting_a_budget_writes_no_copy_of_the_categorys_other_budgets_or_rules ... ok
+test starring_pinning_archiving_and_a_locker_use_write_no_revision_and_leave_updated_at_alone ... ok
+test the_words_of_a_refused_stale_save_are_kept_beside_the_record_as_it_is ... ok
+test the_idle_gap_is_ten_minutes_to_the_millisecond_and_a_sitting_ends_after_an_hour ... ok
+test undoing_the_last_change_and_a_named_one_that_nothing_has_changed_again ... ok
+test restore_many_preflights_more_than_one_chunk_before_any_write ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.39s

@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized] target(s) in 0.20s
+     Running tests/stale_save.rs (target/debug/deps/stale_save-ee08571eeb42a065)
+
+running 5 tests
+test locker_edit_refuses_a_head_advanced_by_the_shared_retitle_surface ... ok
+test a_retitle_checks_the_revision_it_replaces ... ok
+test occurrence_edit_refuses_a_stale_series_head_without_counting_the_occurrence_as_a_revision ... ok
+test app_editor_saves_refuse_stale_revisions_for_locker_and_event ... ok
+test app_editor_saves_refuse_stale_revisions_for_documents_accounts_and_filed_lines ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s

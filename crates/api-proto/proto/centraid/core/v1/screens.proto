@@ -445,8 +445,6 @@ message Effect {
     ModelDownload model_download = 1600;
     DeleteModelFile delete_model_file = 1602;
     // ---- the shell: phone imports (1700-1899) ----
-    RollPage roll_page = 1701;
-    LibraryStage library_stage = 1703;
     LibraryDerivatives library_derivatives = 1704;
     // ---- the shell (1000-1999) ----
     // Home asks the shell to act on the vaults the phone holds.

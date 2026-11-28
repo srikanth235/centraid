@@ -9,6 +9,7 @@ package centraid.core.v1;
 
 import "centraid/core/v1/chat_screens.proto";
 import "centraid/core/v1/content.proto";
+import "centraid/core/v1/route.proto";
 
 enum RoomKind {
   ROOM_KIND_UNSPECIFIED = 0;
@@ -123,6 +124,8 @@ message RoomSearch {
   string close_selector_id = 6;
   repeated RoomRow containers = 7;
   RoomRow ask = 8;
+  // Highest shell text-change seq Rust has accepted for this search input.
+  uint64 accepted_seq = 9;
 }
 
 message RoomSelection {
@@ -351,6 +354,8 @@ message RoomText {
   uint64 rev = 3;
   uint32 max_chars = 4;
   repeated RoomChip chips = 5;
+  // Highest shell text-change seq Rust has accepted for this field.
+  uint64 accepted_seq = 6;
 }
 
 message RoomMoney {
@@ -394,6 +399,8 @@ message RoomSecret {
   bool masked = 1;
   string value = 2;
   string reveal_selector_id = 3;
+  // Highest write-only text-change seq Rust has accepted; never contains secret text.
+  uint64 accepted_seq = 4;
 }
 
 message RoomField {
@@ -665,6 +672,9 @@ message RoomCalendarDay {
   bool in_scope = 5;
   uint32 more_count = 6;
   repeated RoomCalendarItem items = 7;
+  string a11y_label = 8;
+  // Full localized heading on the first day of each month in a Year grid.
+  string month_label = 9;
 }
 
 message RoomCalendarGrid {
@@ -900,6 +910,8 @@ message RoomShown {
   Room room = 5;
   // Monotonic Locker session epoch. Shells reject secure payloads older than their local floor.
   uint64 secure_epoch = 6;
+  // Monotonic per-instance revision. Shells ignore responses older than the last applied one.
+  uint64 revision = 7;
 }
 
 // Open the room registered under `key` on `tab`: pushed over the tab's top room, or, with
@@ -913,6 +925,12 @@ message RoomOpen {
   // A raw Centraid URL. The core parses it with the canonical deep-link grammar.
   string deep_link = 5;
   string time_zone = 6;
+  // Vault that owns a Rust-generated deep link, such as a notification target.
+  // Core refuses a non-empty owner that does not match the active vault.
+  string owner_vault_id = 7;
+  // True only when this shell version can perform and confirm photo-library
+  // deletion. Empty/default is false so unknown platforms fail closed.
+  bool photo_delete_supported = 8;
 }
 
 message RoomSend {
@@ -931,8 +949,8 @@ message RoomRequest {
 message RoomLifecycle {
   enum Phase {
     PHASE_UNSPECIFIED = 0;
-    FOREGROUND = 1;
-    BACKGROUND = 2;
+    PHASE_FOREGROUND = 1;
+    PHASE_BACKGROUND = 2;
   }
   Phase phase = 1;
 }
@@ -997,6 +1015,7 @@ message ShellEffect {
     ShellPhotoDelete photo_delete = 13;
     ShellModelDownload model_download = 14;
     ShellPermissionStatus permission_status = 15;
+    ShellOpenScreen open_screen = 16;
   }
 }
 
@@ -1017,6 +1036,25 @@ message ShellStoreRead {
   bool ask_background = 8;
   // Files: active origin refs in this vault only; shells must never enumerate grants from other vaults.
   repeated string folder_refs = 9;
+  // Files: per-origin continuation and bounded prior source-ID page for this vault only.
+  repeated ShellFolderCursor folder_cursors = 10;
+}
+
+message ShellFolderCursor {
+  string ref = 1;
+  string cursor = 2;
+  repeated string known_external_ids = 3;
+  string known_external_ids_after = 4;
+  bool known_external_ids_more = 5;
+  ShellFolderReadPhase phase = 6;
+  string walk_id = 7;
+  string walk_fingerprint = 8;
+}
+
+enum ShellFolderReadPhase {
+  SHELL_FOLDER_READ_PHASE_UNSPECIFIED = 0;
+  SHELL_FOLDER_READ_PHASE_PROVE_GONE = 1;
+  SHELL_FOLDER_READ_PHASE_IMPORT = 2;
 }
 
 // Start or stop watching a store; on each change the shell sends `FollowRequest{TRIGGER, system}`.
@@ -1031,6 +1069,11 @@ message ShellPhoneWatch {
 // or `camera`); empty is the app's own page. Answered with `ShellDone`.
 message ShellOpenSettings {
   string system = 1;
+}
+
+// Open the Rust-supplied registered route in the existing screen host.
+message ShellOpenScreen {
+  Route route = 1;
 }
 
 // Release the grant held for one followed folder (`ref`).
@@ -1090,10 +1133,26 @@ message ShellClipboardCopy {
   bool clear_owned = 5;
 }
 
-// Delete originals from the phone's photo library (only what a gateway acknowledged). Answered with
-// `ShellDone` or `ShellFailed{cancelled}`.
+// Delete originals from the phone's photo library. A successful reply is the exact
+// `ShellPhotoDeleted` receipt; cancellation or failure is `ShellFailed{cancelled}`.
 message ShellPhotoDelete {
+  // Legacy path-free identifiers. New callers send `items` with the expected
+  // hash and byte size so the shell can prove the library copy is unchanged.
   repeated string ids = 1;
+  repeated ShellPhotoDeleteItem items = 2;
+}
+
+message ShellPhotoDeleteItem {
+  string os_ref = 1;
+  bytes content_hash = 2;
+  uint64 byte_size = 3;
+}
+
+// Returned only after the OS confirms deletion and the shell verifies these
+// exact refs are absent. Core releases only the corresponding acknowledged
+// hashes; the UI never treats a generic ShellDone as proof.
+message ShellPhotoDeleted {
+  repeated string os_refs = 1;
 }
 
 // Fetch the on-device model's file. Answered with `ShellDone` when it is on disk.
@@ -1146,6 +1205,7 @@ message ShellEffectResult {
     ShellPicked picked = 4;
     ShellGrant grant = 5;
     ShellOwner owner = 6;
+    ShellPhotoDeleted photo_deleted = 7;
   }
 }
 

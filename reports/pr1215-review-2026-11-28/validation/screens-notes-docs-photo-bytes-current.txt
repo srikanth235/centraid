@@ -1,0 +1,25 @@
+    Finished `test` profile [unoptimized] target(s) in 0.29s
+     Running tests/room_notes_docs_data_loss.rs (target/debug/deps/room_notes_docs_data_loss-2f9b74d5c8448ece)
+
+running 8 tests
+test new_note_and_document_forms_persist_their_drafts ... ok
+test document_title_only_save_does_not_replace_missing_text_derivative_with_empty_content ... ok
+test mention_suggestion_replaces_the_typed_trigger_in_place ... ok
+test body_only_note_title_is_derived_each_time_and_never_persisted ... ok
+test no_op_note_autosave_does_not_borrow_an_unrelated_undo_status ... ok
+test note_autosave_refuses_a_stale_editor_without_overwriting_newer_words ... ok
+test title_sort_merges_named_and_body_titles_across_the_page_boundary ... ok
+test notes_show_more_reaches_past_five_hundred_rows ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.07s
+
+     Running tests/room_notes_docs_photos.rs (target/debug/deps/room_notes_docs_photos-cae4b3a33bb04f3e)
+
+running 5 tests
+test notes_import_uses_catalogue_title_when_picker_has_no_display_name ... ok
+test photo_grid_and_viewer_refs_resolve_through_content_urls ... ok
+test docs_s12_isolation_folders_add_sheet_and_versions ... ok
+test notes_list_editor_notebooks_journal_and_tag_merge ... ok
+test photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s

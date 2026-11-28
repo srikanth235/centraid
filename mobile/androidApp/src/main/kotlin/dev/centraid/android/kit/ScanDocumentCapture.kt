@@ -14,6 +14,7 @@ import centraid.core.v1.ShellPicked
 import centraid.core.v1.ShellPickedItem
 import dev.centraid.android.session.Stage
 import dev.centraid.core.CentraidCore
+import dev.centraid.design.KitWords
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -56,7 +57,7 @@ internal suspend fun captureDocument(
                         picked = ShellPicked(items = listOf(
                             ShellPickedItem(
                                 stage_handle = staged.handle,
-                                name = "Scanned page.pdf",
+                                name = KitWords.DOC_SCAN_DEFAULT_FILENAME,
                                 media_type = "application/pdf",
                                 size = staged.handle.byte_size,
                             ),
@@ -68,10 +69,14 @@ internal suspend fun captureDocument(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: OutOfMemoryError) {
+                ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
             } catch (_: Exception) {
                 ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
             }
         }
+    } catch (_: OutOfMemoryError) {
+        return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -97,9 +102,10 @@ internal fun createSinglePagePdf(photo: File, pdf: File) {
             ExifInterface.TAG_ORIENTATION,
             ExifInterface.ORIENTATION_NORMAL,
         )
-        val degrees = rotationForExifOrientation(orientation)
-        if (degrees == 0) decoded else {
-            val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
+        val matrix = matrixForExifOrientation(orientation)
+        if (orientation == ExifInterface.ORIENTATION_NORMAL || orientation == ExifInterface.ORIENTATION_UNDEFINED) {
+            decoded
+        } else {
             Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
                 if (it !== decoded) decoded.recycle()
             }
@@ -146,7 +152,21 @@ internal fun rotationForExifOrientation(orientation: Int): Int = when (orientati
     else -> 0
 }
 
-private const val MAX_DECODE_PIXELS = 16_000_000L
+internal fun matrixForExifOrientation(orientation: Int): Matrix = Matrix().apply {
+    val values = when (orientation) {
+        2 -> floatArrayOf(-1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f) // mirror horizontal
+        3 -> floatArrayOf(-1f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 1f)
+        4 -> floatArrayOf(1f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 1f) // mirror vertical
+        5 -> floatArrayOf(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f) // transpose
+        6 -> floatArrayOf(0f, -1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+        7 -> floatArrayOf(0f, -1f, 0f, -1f, 0f, 0f, 0f, 0f, 1f) // transverse
+        8 -> floatArrayOf(0f, 1f, 0f, -1f, 0f, 0f, 0f, 0f, 1f)
+        else -> floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+    }
+    setValues(values)
+}
+
+private const val MAX_DECODE_PIXELS = 8_000_000L
 private const val A4_SHORT = 595
 private const val A4_LONG = 842
 private const val PAGE_MARGIN = 24

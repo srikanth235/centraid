@@ -236,7 +236,7 @@ pub const DAY_TOTALS: Read<DayTotalRow> = read(
         sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated, hm.unit \
               FROM measurement m JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.person_id = :person AND m.day = :day \
-              ORDER BY m.metric ASC LIMIT 20",
+              ORDER BY m.metric ASC LIMIT 21",
         params: &[param("person", ParamTy::Id), param("day", ParamTy::Day)],
         reads: &["measurement", "health_metric"],
         across: &[],
@@ -255,7 +255,7 @@ pub const METRIC_TREND: Read<DayTotalRow> = read(
               JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.metric = :metric AND m.person_id = :person \
                 AND m.day >= :from_day AND m.day <= :to_day \
-              ORDER BY m.day ASC LIMIT 90",
+              ORDER BY m.day ASC LIMIT 91",
         params: &[
             param("metric", ParamTy::Text),
             param("person", ParamTy::Id),
@@ -356,7 +356,7 @@ pub const WORKOUT_KINDS: Read<WorkoutKindRow> = read(
         sql: "SELECT c.id, c.key, e.title \
               FROM concept c JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'workout_kind' AND e.deleted_at IS NULL \
-              ORDER BY c.key ASC LIMIT 100",
+              ORDER BY c.key ASC LIMIT 101",
         params: &[],
         reads: &["concept"],
         across: &["entity"],

@@ -1,0 +1,17 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 1.26s
+     Running tests/room_core.rs (target/debug/deps/room_core-35790dea20ba2948)
+
+running 1 test
+test the_device_store_refuses_unlisted_keys_and_checks_shell_owned_json_versions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.15s
+
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 1.24s
+     Running tests/room_runtime_vault_boundary.rs (target/debug/deps/room_runtime_vault_boundary-76c53088d2c15721)
+
+running 1 test
+test vault_changes_drop_old_drafts_and_never_reuse_room_instances ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.42s

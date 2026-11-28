@@ -46,6 +46,7 @@ use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use rusqlite::OptionalExtension;
 
 /// `K` is 32 bytes. Anything else is not a Locker key.
 pub const LOCKER_KEY_BYTES: usize = 32;
@@ -505,7 +506,7 @@ impl crate::file::Vault {
                     rusqlite::params![item_id, seq, slot],
                     |row| row.get(0),
                 )
-                .ok();
+                .optional()?;
             Ok(blob.map(|blob| SealedFile {
                 blob,
                 name: cell_of(text_of(row, "value_sealed"), text_of(row, "key_id")),

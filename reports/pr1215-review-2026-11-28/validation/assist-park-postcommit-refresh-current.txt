@@ -1,0 +1,10 @@
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+    Finished `test` profile [unoptimized] target(s) in 9.23s
+     Running unittests src/lib.rs (target/debug/deps/centraid_assist-0211bab028e61f74)
+
+running 3 tests
+test native::park::failed_world_reload_tests::dismiss_keeps_the_pre_turn_world_when_the_fresh_read_fails ... ok
+test native::park::failed_world_reload_tests::committed_confirmation_stays_done_when_refresh_fails_and_replay_does_not_write_again ... ok
+test native::park::failed_world_reload_tests::a_door_without_atomic_support_refuses_the_whole_confirmation ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 224 filtered out; finished in 0.00s

@@ -94,6 +94,25 @@ pub fn attach_with(handle: &centraid_core::Handle, prepare: vault::Prepare) {
     handle.attach_rooms(std::sync::Arc::new(room::RoomRuntime::new(
         room::shell::registry(),
     )));
-    handle.attach_notify(std::sync::Arc::new(room::notify_words::Catalogue::default()));
-    shelf.bind(handle, prepare);
+    let words = std::sync::Arc::new(room::notify_words::Catalogue::default());
+    // A shelf forwards Notify requests and child commit events to the vault core
+    // in front. Give each opened child its own scheduler and device-backed widget
+    // snapshots; the front core has no vault to read or write.
+    handle.attach_notify(words.clone());
+    let child_prepare = prepare_with_notify(prepare, words);
+    shelf.bind(handle, child_prepare);
+}
+
+/// Add the per-vault notification scheduler to the preparation path used by
+/// the production shelf. Kept as one shared wrapper so shelf harnesses exercise
+/// the same child setup as `attach_with`.
+#[doc(hidden)]
+pub fn prepare_with_notify(
+    prepare: vault::Prepare,
+    words: std::sync::Arc<room::notify_words::Catalogue>,
+) -> vault::Prepare {
+    std::sync::Arc::new(move |child| {
+        prepare(child);
+        child.attach_notify(words.clone());
+    })
 }

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
+use centraid_domain::read::{Args, Reader};
 use centraid_screens::room::snapshot;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::json;
@@ -32,10 +33,6 @@ const PLACE_A_ID: &str = "01900000-0000-7000-8000-000000003050";
 const PLACE_B_ID: &str = "01900000-0000-7000-8000-000000003060";
 const EVENT_AT_PLACE_ID: &str = "01900000-0000-7000-8000-000000003070";
 
-const BLOB_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const BLOB_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const BLOB_C: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
-const BLOB_D: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 const SMALL_PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
@@ -60,11 +57,18 @@ fn phone(dir: &std::path::Path) -> Handle {
     handle
         .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
         .expect("it founds");
+    handle
+        .open_own_bytes(dir.join("vault.bytes"))
+        .expect("the byte store opens");
     centraid_screens::attach(&handle);
     handle
 }
 
 fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomShown> {
+    room_response(handle, kind).shown
+}
+
+fn room_response(handle: &Handle, kind: wire::room_request::Kind) -> wire::RoomResponse {
     let answer = handle
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Room(wire::RoomRequest {
@@ -75,7 +79,7 @@ fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomS
         .kind
         .expect("an answer");
     match answer {
-        wire::response::Kind::Room(resp) => resp.shown,
+        wire::response::Kind::Room(resp) => resp,
         other => panic!("not a room response: {other:?}"),
     }
 }
@@ -185,7 +189,13 @@ fn stage_bytes(handle: &Handle, media_type: &str, bytes: &[u8]) -> wire::StageHa
     staged
 }
 
-fn seed_all(handle: &Handle) {
+fn seed_all(handle: &Handle) -> String {
+    // The Vault now refuses document rows that point at bytes the local store does not hold.
+    // Keep these valid fixture claims backed by real content-store entries.
+    let blob_a = stage_bytes(handle, "text/plain", &vec![b'A'; 1_024]);
+    let blob_b = stage_bytes(handle, "text/plain", &vec![b'B'; 1_280]);
+    let photo_c = stage_bytes(handle, "image/jpeg", &vec![0x43; 120_000]);
+    let photo_d = stage_bytes(handle, "video/mp4", &vec![0x44; 520_000]);
     cmd(
         handle,
         "person.add",
@@ -282,8 +292,8 @@ fn seed_all(handle: &Handle) {
         json!({
             "id": DOC_TOP_ID,
             "title": "Lease Summary",
-            "blob": BLOB_A,
-            "size": 1024,
+            "blob": blob_a.content_hash.as_str(),
+            "size": blob_a.byte_size,
             "media_type": "text/plain",
             "text": "Monthly rent due on the first."
         }),
@@ -294,8 +304,8 @@ fn seed_all(handle: &Handle) {
         "document.replace",
         json!({
             "id": DOC_TOP_ID,
-            "blob": BLOB_B,
-            "size": 1280,
+            "blob": blob_b.content_hash.as_str(),
+            "size": blob_b.byte_size,
             "media_type": "text/plain",
             "text": "Monthly rent due on the first. Renewal in May."
         }),
@@ -307,8 +317,8 @@ fn seed_all(handle: &Handle) {
         json!({
             "id": DOC_FOLDER_ID,
             "title": "W-2 Form.pdf",
-            "blob": BLOB_A,
-            "size": 1024,
+            "blob": blob_a.content_hash.as_str(),
+            "size": blob_a.byte_size,
             "media_type": "application/pdf",
             "folder_id": FOLDER_ID
         }),
@@ -321,8 +331,8 @@ fn seed_all(handle: &Handle) {
         json!({
             "id": DOC_HOMED_CAPTURE_ID,
             "title": "Homed Receipt Capture.pdf",
-            "blob": BLOB_B,
-            "size": 1280,
+            "blob": blob_b.content_hash.as_str(),
+            "size": blob_b.byte_size,
             "media_type": "application/pdf",
             "home": NOTE_PINNED_ID
         }),
@@ -354,8 +364,8 @@ fn seed_all(handle: &Handle) {
         json!({
             "id": PHOTO_LIB_ID,
             "title": "Golden Gate Fog",
-            "blob": BLOB_C,
-            "size": 120_000,
+            "blob": photo_c.content_hash.as_str(),
+            "size": photo_c.byte_size,
             "media_type": "image/jpeg",
             "form": "photo",
             "taken_at": "2026-11-26T10:15:00.000Z",
@@ -377,8 +387,8 @@ fn seed_all(handle: &Handle) {
         json!({
             "id": PHOTO_VIDEO_ID,
             "title": "Harbour Waves",
-            "blob": BLOB_D,
-            "size": 520_000,
+            "blob": photo_d.content_hash.as_str(),
+            "size": photo_d.byte_size,
             "media_type": "video/mp4",
             "form": "video",
             "taken_at": "2026-10-12T16:00:00.000Z",
@@ -395,8 +405,8 @@ fn seed_all(handle: &Handle) {
         json!({
             "id": PHOTO_HOMED_CAPTURE_ID,
             "title": "Homed Whiteboard Snap",
-            "blob": BLOB_A,
-            "size": 1024,
+            "blob": photo_c.content_hash.as_str(),
+            "size": photo_c.byte_size,
             "media_type": "image/jpeg",
             "form": "photo",
             "home": NOTE_PINNED_ID
@@ -428,13 +438,14 @@ fn seed_all(handle: &Handle) {
         }),
         "seed-event-place",
     );
+    photo_d.content_hash
 }
 
 #[test]
 fn notes_list_editor_notebooks_journal_and_tag_merge() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
-    seed_all(&handle);
+    let _video_hash = seed_all(&handle);
 
     let shown = open(&handle, "notes", "home", true);
     let room = shown.room.expect("notes room");
@@ -547,10 +558,84 @@ fn notes_list_editor_notebooks_journal_and_tag_merge() {
 }
 
 #[test]
+fn notes_import_uses_catalogue_title_when_picker_has_no_display_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("content store opens for the staged import");
+    let opened = room_response(
+        &handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "notes".to_owned(),
+            tab: "home".to_owned(),
+            root: true,
+            ..Default::default()
+        }),
+    );
+    let instance = opened.shown.first().expect("notes room").instance;
+    let picker = room_response(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("more/import")),
+            }),
+        }),
+    );
+    let effect = picker.effects.first().expect("picker effect");
+    let staged = stage_bytes(
+        &handle,
+        "text/markdown",
+        b"A note from a provider with no name.",
+    );
+    let imported = room_response(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::EffectResult(
+                    wire::ShellEffectResult {
+                        effect_id: effect.effect_id,
+                        outcome: Some(wire::shell_effect_result::Outcome::Picked(
+                            wire::ShellPicked {
+                                items: vec![wire::ShellPickedItem {
+                                    name: String::new(),
+                                    media_type: "text/markdown".to_owned(),
+                                    stage_handle: Some(staged),
+                                    ..Default::default()
+                                }],
+                            },
+                        )),
+                    },
+                )),
+            }),
+        }),
+    );
+    assert!(
+        imported.effects.is_empty(),
+        "import does not ask the shell again"
+    );
+    let notes = Reader::open(dir.path().join("vault.db"))
+        .expect("reader opens")
+        .run(&centraid_domain::apps::notes::LIST, &Args::new())
+        .expect("notes list reads");
+    assert!(
+        notes.rows.iter().any(|note| note.title == "Untitled"),
+        "missing picker display name imports through the Rust catalogue fallback: {:?}",
+        notes
+            .rows
+            .iter()
+            .map(|note| &note.title)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn docs_s12_isolation_folders_add_sheet_and_versions() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
-    seed_all(&handle);
+    let _video_hash = seed_all(&handle);
 
     let shown = open(&handle, "docs", "home", true);
     let room = shown.room.expect("docs room");
@@ -600,13 +685,17 @@ fn docs_s12_isolation_folders_add_sheet_and_versions() {
 fn photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
-    seed_all(&handle);
+    let video_hash = seed_all(&handle);
 
     let shown = open(&handle, "photos", "home", true);
     let room = shown.room.expect("photos library");
     let text = snapshot::render(&room);
     assert!(text.contains("Golden Gate Fog"));
     assert!(text.contains("Harbour Waves"));
+    assert!(
+        text.contains(&format!("thumb={PHOTO_LIB_ID:?}")),
+        "the snapshot exposes the photo owner ID used by ContentUrls, not its blob hash:\n{text}"
+    );
     assert!(
         !text.contains("Homed Whiteboard Snap"),
         "S12: homed capture never appears in Photos library:\n{text}"
@@ -632,6 +721,15 @@ fn photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning() {
         false,
     );
     let viewer_room = viewer.room.expect("photo viewer");
+    let viewer_text = snapshot::render(&viewer_room);
+    assert!(
+        viewer_text.contains(&format!("previous={PHOTO_VIDEO_ID:?}")),
+        "viewer neighbours are owner photo IDs, not blob hashes:\n{viewer_text}"
+    );
+    assert!(
+        !viewer_text.contains(&video_hash),
+        "the raw video blob hash is not a viewer neighbour reference"
+    );
     snapshot::assert_room("photos_viewer", &viewer_room);
 
     cmd(
@@ -757,10 +855,7 @@ fn photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning() {
 fn photo_grid_and_viewer_refs_resolve_through_content_urls() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
-    handle
-        .open_own_bytes(dir.path().join("vault.bytes"))
-        .expect("the byte store opens");
-    seed_all(&handle);
+    let _video_hash = seed_all(&handle);
 
     let staged = stage_bytes(&handle, "image/png", SMALL_PNG);
     cmd(

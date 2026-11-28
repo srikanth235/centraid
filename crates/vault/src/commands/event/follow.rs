@@ -454,17 +454,15 @@ fn alerts_of(alerts: &Json) -> std::result::Result<Vec<i64>, String> {
         Json::Null => Vec::new(),
         // A statement read back from text.
         Json::String(text) => match serde_json::from_str::<Json>(text) {
-            Ok(Json::Array(list)) => list.iter().filter_map(Json::as_i64).collect(),
+            Ok(Json::Array(list)) => list
+                .iter()
+                .map(valid_alert_minutes)
+                .collect::<std::result::Result<_, _>>()?,
             _ => return Err("reminders are minutes before the start".to_owned()),
         },
         Json::Array(list) => list
             .iter()
-            .map(|minutes| {
-                minutes
-                    .as_i64()
-                    .filter(|minutes| *minutes >= 0)
-                    .ok_or_else(|| "reminders are minutes before the start".to_owned())
-            })
+            .map(valid_alert_minutes)
             .collect::<std::result::Result<_, _>>()?,
         _ => return Err("reminders are minutes before the start".to_owned()),
     };
@@ -473,6 +471,13 @@ fn alerts_of(alerts: &Json) -> std::result::Result<Vec<i64>, String> {
         .collect::<BTreeSet<i64>>()
         .into_iter()
         .collect())
+}
+
+fn valid_alert_minutes(minutes: &Json) -> std::result::Result<i64, String> {
+    minutes
+        .as_i64()
+        .filter(|minutes| (0..=reminder::MAX_OFFSET_MIN).contains(minutes))
+        .ok_or_else(|| "reminders are minutes before the start".to_owned())
 }
 
 /// The alerts the vault holds, in the form a source states them (`null` for none).

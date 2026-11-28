@@ -1297,7 +1297,23 @@ fn run_release_build(ctx: &Ctx) -> Result<Outcome> {
 }
 
 fn is_site_path(path: &str) -> bool {
-    if path.starts_with("docs/") || path.starts_with("contracts/schema/") {
+    if path.starts_with("docs/")
+        || path.starts_with("contracts/schema/")
+        || path.starts_with(".github/actions/")
+        || path.starts_with(".githooks/")
+    {
+        return true;
+    }
+    if matches!(
+        path,
+        "package.json"
+            | "bun.lock"
+            | "bun.lockb"
+            | "bunfig.toml"
+            | "astro.config.mjs"
+            | "wrangler.json"
+            | "wrangler.jsonc"
+    ) {
         return true;
     }
     if let Some(rest) = path.strip_prefix("scripts/") {
@@ -1307,6 +1323,47 @@ fn is_site_path(path: &str) -> bool {
         }
     }
     false
+}
+
+fn changed_paths_from_name_status_z(output: &[u8]) -> Vec<String> {
+    let mut records = output.split(|byte| *byte == 0);
+    let mut paths = Vec::new();
+    while let Some(status) = records.next() {
+        if status.is_empty() {
+            continue;
+        }
+        let status = String::from_utf8_lossy(status);
+        let count = if status.starts_with('R') || status.starts_with('C') {
+            2
+        } else {
+            1
+        };
+        for _ in 0..count {
+            if let Some(path) = records.next() {
+                paths.push(String::from_utf8_lossy(path).into_owned());
+            }
+        }
+    }
+    paths
+}
+
+fn changed_paths_from_status_z(output: &[u8]) -> Vec<String> {
+    let mut records = output.split(|byte| *byte == 0);
+    let mut paths = Vec::new();
+    while let Some(record) = records.next() {
+        let record = String::from_utf8_lossy(record);
+        if record.len() < 4 {
+            continue;
+        }
+        let status = &record[..2];
+        paths.push(record[3..].to_owned());
+        if (status.contains('R') || status.contains('C'))
+            && let Some(previous) = records.next()
+        {
+            paths.push(String::from_utf8_lossy(previous).into_owned());
+        }
+    }
+    paths
 }
 
 fn sites_changed(root: &Path) -> Option<bool> {
@@ -1325,31 +1382,36 @@ fn sites_changed(root: &Path) -> Option<bool> {
             (!sha.is_empty()).then_some(sha)
         })?;
     let diff = Command::new("git")
-        .args(["diff", "--name-only", &format!("{base}...HEAD")])
+        .args([
+            "diff",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            &format!("{base}...HEAD"),
+        ])
         .current_dir(root)
         .output()
         .ok()?;
     if !diff.status.success() {
         return None;
     }
-    let committed = String::from_utf8_lossy(&diff.stdout);
-    if committed.lines().any(is_site_path) {
+    if changed_paths_from_name_status_z(&diff.stdout)
+        .iter()
+        .any(|path| is_site_path(path))
+    {
         return Some(true);
     }
     let status = Command::new("git")
-        .args(["status", "--porcelain"])
+        .args(["status", "--porcelain=v1", "-z"])
         .current_dir(root)
         .output()
         .ok()?;
-    if status.status.success() {
-        let dirty = String::from_utf8_lossy(&status.stdout);
-        for line in dirty.lines() {
-            if let Some(path) = line.get(3..)
-                && is_site_path(path.trim())
-            {
-                return Some(true);
-            }
-        }
+    if status.status.success()
+        && changed_paths_from_status_z(&status.stdout)
+            .iter()
+            .any(|path| is_site_path(path))
+    {
+        return Some(true);
     }
     Some(false)
 }
@@ -1360,7 +1422,7 @@ fn run_sites(ctx: &Ctx) -> Result<Outcome> {
         && sites_changed(&ctx.root) == Some(false)
     {
         return Ok(Outcome::Skipped(
-            "no docs/**, contracts/schema/**, or scripts/*-site/** changes; run `cargo xtask gate --profile pr --lane sites` to force".to_owned(),
+            "no site source, schema, package, lockfile or build-action changes; run `cargo xtask gate --profile pr --lane sites` to force".to_owned(),
         ));
     }
     process(
@@ -1839,9 +1901,241 @@ fn indent(block: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn names(profile: Profile) -> Vec<&'static str> {
         steps(profile).into_iter().map(|entry| entry.name).collect()
+    }
+
+    #[test]
+    fn pre_commit_reports_a_scanner_failure_instead_of_treating_it_as_no_match() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let root = fixture.path().join("repo");
+        let bin = fixture.path().join("bin");
+        std::fs::create_dir_all(root.join(".githooks")).expect("hook dir");
+        std::fs::create_dir_all(&bin).expect("fake bin");
+        std::fs::write(root.join("content.txt"), "ordinary text\n").expect("staged file");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.githooks/pre-commit"),
+            root.join(".githooks/pre-commit"),
+        )
+        .expect("copy hook");
+        std::fs::write(
+            bin.join("git"),
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'rev-parse --show-toplevel') printf '%s\\n' \"$HOOK_ROOT\" ;;\n  'diff --cached') printf 'content.txt\\n' ;;\n  *) exit 2 ;;\nesac\n",
+        )
+        .expect("fake git");
+        std::fs::write(bin.join("grep"), "#!/bin/sh\nexit 2\n").expect("failing grep");
+        for command in [bin.join("git"), bin.join("grep")] {
+            let mut permissions = std::fs::metadata(&command).expect("metadata").permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(command, permissions).expect("executable");
+        }
+
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let output = Command::new("sh")
+            .arg(root.join(".githooks/pre-commit"))
+            .env("HOOK_ROOT", &root)
+            .env("PATH", path)
+            .output()
+            .expect("run the hook with a failing scanner");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "scanner failure was swallowed");
+        assert!(stderr.contains("grep could not compile"), "{stderr}");
+        assert!(
+            stderr.contains("grep could not scan content.txt"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn site_gate_tracks_every_build_input_and_both_rename_paths() {
+        for path in [
+            "docs/start/index.mdx",
+            "contracts/schema/vault-ddl.sql",
+            "scripts/docs-site/build.mjs",
+            "package.json",
+            "bun.lock",
+            "bunfig.toml",
+            "astro.config.mjs",
+            "wrangler.jsonc",
+            ".github/actions/setup/action.yml",
+            ".githooks/pre-commit",
+        ] {
+            assert!(is_site_path(path), "missed site build input {path}");
+        }
+        for path in ["crates/domain/src/lib.rs", "scripts/install-gateway.sh"] {
+            assert!(!is_site_path(path), "unexpected site input {path}");
+        }
+
+        let paths = changed_paths_from_name_status_z(
+            b"R100\0old name.txt\0scripts/docs-site/na\xc3\xafve page.mjs\0M\0bun.lock\0",
+        );
+        assert_eq!(
+            paths,
+            [
+                "old name.txt",
+                "scripts/docs-site/naïve page.mjs",
+                "bun.lock"
+            ]
+        );
+        assert!(paths.iter().any(|path| is_site_path(path)));
+    }
+
+    #[test]
+    fn porcelain_rename_detection_keeps_both_paths_with_unicode_and_spaces() {
+        let paths = changed_paths_from_status_z(
+            b"R  scripts/docs-site/new page.mjs\0old source.mjs\0 M bun.lock\0",
+        );
+        assert_eq!(
+            paths,
+            [
+                "scripts/docs-site/new page.mjs",
+                "old source.mjs",
+                "bun.lock"
+            ]
+        );
+        assert!(paths.iter().any(|path| is_site_path(path)));
+    }
+
+    #[test]
+    fn remote_gateway_bootstrap_requires_a_commit_and_fetches_only_that_commit() {
+        let root = tempfile::tempdir().expect("fixture");
+        let script = root.path().join("install-gateway.sh");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install-gateway.sh"),
+            &script,
+        )
+        .expect("copy installer");
+        let bin = root.path().join("bin");
+        fs::create_dir_all(&bin).expect("bin");
+        let curl = bin.join("curl");
+        fs::write(
+            &curl,
+            r##"#!/bin/sh
+out=
+url=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    *) url="$1"; shift ;;
+  esac
+done
+printf '%s\n' "$url" > "$CURL_URL_LOG"
+cat > "$out" <<'INSTALL'
+#!/bin/sh
+printf 'pinned-installer:%s\n' "$*"
+INSTALL
+"##,
+        )
+        .expect("write curl fixture");
+        fs::set_permissions(&curl, fs::Permissions::from_mode(0o755))
+            .expect("make curl executable");
+        let log = root.path().join("url.txt");
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+
+        for reference in ["", "main", "v1.2.3", "0123456789abcdef"] {
+            let mut command = Command::new("bash");
+            command
+                .arg(&script)
+                .env("PATH", &path)
+                .env("CURL_URL_LOG", &log);
+            if !reference.is_empty() {
+                command.env("CENTRAID_REF", reference);
+            }
+            let output = command.output().expect("run remote bootstrap");
+            assert!(
+                !output.status.success(),
+                "reference {reference:?} must be refused"
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("immutable 40-character commit SHA"),
+                "reference {reference:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        assert!(!log.exists(), "invalid refs must not invoke curl");
+
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let output = Command::new("bash")
+            .arg(&script)
+            .arg("--version")
+            .arg("v1.2.3")
+            .env("PATH", &path)
+            .env("CURL_URL_LOG", &log)
+            .env("CENTRAID_REF", sha)
+            .output()
+            .expect("run pinned bootstrap");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(&log).expect("curl URL"),
+            format!(
+                "https://raw.githubusercontent.com/srikanth235/centraid/{sha}/deploy/vps/install.sh\n"
+            )
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("pinned-installer:--version v1.2.3"),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    #[test]
+    fn demo_vault_refuses_unmarked_data_and_symlink_targets_without_deleting_them() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let staging = fixture.path().join("stage");
+        let demo = staging.join("demo-vault");
+        fs::create_dir_all(&demo).expect("demo directory");
+        let sentinel = demo.join("member-data.txt");
+        fs::write(&sentinel, "keep me").expect("sentinel");
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mobile/scripts/demo-vault.sh");
+
+        let output = Command::new("bash")
+            .arg(&script)
+            .arg("both")
+            .env("CENTRAID_DEMO_DIR", &staging)
+            .output()
+            .expect("run against unmarked data");
+        assert!(!output.status.success(), "unmarked data must be refused");
+        assert_eq!(
+            fs::read_to_string(&sentinel).expect("data remains"),
+            "keep me"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unmarked data"));
+
+        let outside = fixture.path().join("outside");
+        fs::create_dir_all(&outside).expect("outside");
+        let outside_file = outside.join("member-data.txt");
+        fs::write(&outside_file, "also keep me").expect("outside sentinel");
+        fs::remove_dir_all(&demo).expect("remove test dir");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &demo).expect("symlink demo target");
+        let output = Command::new("bash")
+            .arg(&script)
+            .arg("ios")
+            .env("CENTRAID_DEMO_DIR", &staging)
+            .output()
+            .expect("run against symlink data");
+        assert!(!output.status.success(), "symlink data must be refused");
+        assert_eq!(
+            fs::read_to_string(&outside_file).expect("outside data remains"),
+            "also keep me"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("symlink"));
     }
 
     /// Run `git` in a throwaway tree; the untracked-file rule is asserted over

@@ -80,7 +80,7 @@ impl World {
             .expect("the person lands");
     }
 
-    fn run(&self, name: &str, input: serde_json::Value) {
+    fn run(&self, name: &str, input: serde_json::Value) -> serde_json::Value {
         let outcome = self
             .vault
             .execute(
@@ -95,6 +95,7 @@ impl World {
             "{name}: {:?}",
             outcome.reason
         );
+        outcome.output
     }
 
     fn ask(&self, kinds: &[&str], query: &str) -> Vec<(String, String)> {
@@ -515,25 +516,27 @@ fn a_window_continues_across_the_tiers_without_repeating_or_dropping_a_row() {
 }
 
 #[test]
-fn a_cursor_that_is_not_a_tier_and_a_rank_is_refused() {
+fn a_cursor_that_is_not_a_valid_tier_and_finite_rank_is_refused() {
     let world = World::new();
     world.note("n1", "Garden", "");
-    let mut asked = request(&["note"], "garden", 2);
-    asked.page.after = Some(centraid_domain::page::PageCursor {
-        sort_key: "-1.5".to_owned(),
-        pk: "n1".to_owned(),
-    });
-    let refused = world
-        .vault
-        .read(|connection| {
-            Ok(SqliteDoor::open(connection, world.vault.words())
-                .and_then(|door| door.query(&Principal::Owner, &asked)))
-        })
-        .expect("reads");
-    assert!(
-        matches!(refused, Err(SearchError::Sqlite(_))),
-        "{refused:?}"
-    );
+    for sort_key in ["-1:-2.5", "2:-2.5", "1000000:-2.5", "1:NaN", "1:inf"] {
+        let mut asked = request(&["note"], "garden", 2);
+        asked.page.after = Some(centraid_domain::page::PageCursor {
+            sort_key: sort_key.to_owned(),
+            pk: "n1".to_owned(),
+        });
+        let refused = world
+            .vault
+            .read(|connection| {
+                Ok(SqliteDoor::open(connection, world.vault.words())
+                    .and_then(|door| door.query(&Principal::Owner, &asked)))
+            })
+            .expect("reads");
+        assert!(
+            matches!(refused, Err(SearchError::Sqlite(_))),
+            "{sort_key}: {refused:?}"
+        );
+    }
 }
 
 #[test]
@@ -1026,4 +1029,39 @@ fn a_phone_number_is_found_without_its_punctuation() {
         assert_eq!(ids(&world.ask(&["person"], query)), ["p1"], "{query}");
     }
     assert!(world.ask(&["person"], "5559999").is_empty());
+}
+
+#[test]
+fn an_unnamed_transaction_is_searchable_by_its_memo() {
+    let world = World::new();
+    let account = world.run(
+        "account.add",
+        serde_json::json!({"title": "Everyday", "type": "checking", "currency": "USD"}),
+    )["id"]
+        .as_str()
+        .expect("account id")
+        .to_owned();
+    let txn = world.run(
+        "txn.add",
+        serde_json::json!({
+            "account_id": account, "posted_on": "2026-03-10", "amount_minor": -125,
+            "memo": "rare receipt phrase"
+        }),
+    )["id"]
+        .as_str()
+        .expect("transaction id")
+        .to_owned();
+    let response = world.answer(&request(&["txn"], "rare receipt phrase", 10));
+    let found = response.targets().expect("search result");
+    assert!(found.iter().any(|target| target.id == txn), "{found:?}");
+}
+
+#[test]
+fn missing_attached_index_is_a_sqlite_error_not_an_empty_or_unusable_index() {
+    let world = World::new();
+    let connection = rusqlite::Connection::open(world.vault.path()).expect("main vault connection");
+    assert!(matches!(
+        SqliteDoor::open(&connection, world.vault.words()),
+        Err(SearchError::Sqlite(_))
+    ));
 }

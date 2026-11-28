@@ -97,12 +97,14 @@ fn result(
         id: press.id.clone(),
         outcome: outcome as i32,
         sentence: sentence.to_owned(),
+        owner_vault_id: press.owner_vault_id.clone(),
     }
 }
 
 /// Run each press once.
 pub fn replay(
     presses: &[wire::NotifyPress],
+    active_vault_id: &str,
     now_ms: i64,
     runner: &dyn Runner,
     ledger: &dyn Ledger,
@@ -111,6 +113,9 @@ pub fn replay(
     presses
         .iter()
         .map(|press| {
+            if press.owner_vault_id.is_empty() || press.owner_vault_id != active_vault_id {
+                return result(press, O::WrongVault, "");
+            }
             if ledger.has(&press.id) {
                 return result(press, O::Already, "");
             }

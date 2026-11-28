@@ -395,6 +395,40 @@ pub fn collect_hashes(connection: &Connection, hashes: &[String]) -> Result<Vec<
     Ok(collected)
 }
 
+/// Among previously collected hashes, which have no keeping reference in the current database
+/// state? Used after a successful commit immediately before deleting device files: another
+/// operation in an outer transaction (or a later commit) may have claimed the same bytes again.
+pub(crate) fn unclaimed_hashes(connection: &Connection, hashes: &[String]) -> Result<Vec<String>> {
+    if hashes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let unclaimed = references(connection)?
+        .into_iter()
+        .filter(|reference| reference.keeps_alive)
+        .map(|reference| {
+            format!(
+                "NOT EXISTS (SELECT 1 FROM {} WHERE {} = ?1)",
+                crate::log::quoted(&reference.table),
+                crate::log::quoted(&reference.column)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let sql = if unclaimed.is_empty() {
+        "SELECT 1".to_owned()
+    } else {
+        format!("SELECT {unclaimed}")
+    };
+    let mut found = Vec::new();
+    for hash in hashes {
+        let no_reference: bool = connection.query_row(&sql, [hash], |row| row.get(0))?;
+        if no_reference {
+            found.push(hash.clone());
+        }
+    }
+    Ok(found)
+}
+
 /// [`collect`], stopping once `limit` blobs are collected (a chunk may take it a little over):
 /// the launch pass collects what it released a bounded piece at a time, holding the vault for a
 /// piece and not for a library's worth. Fewer than `limit` collected means nothing is left.
@@ -544,8 +578,8 @@ impl Vault {
             .value)
     }
 
-    /// Locate the bytes a grid cell or a row stands for, by what the grid has:
-    /// the id of a photograph or a document, or a blob's own hash.
+    /// Locate the bytes a grid cell or a row stands for, by what the surface has:
+    /// the id of a photograph, document, or note attachment, or a blob's own hash.
     ///
     /// The media type is the row's, or (for a bare hash) the one of whatever
     /// rents the bytes, so a reader that only holds an id still learns whether it
@@ -557,17 +591,20 @@ impl Vault {
                 .query_row(
                     "SELECT blob, media_type FROM photo WHERE id = ?1
                      UNION ALL SELECT blob, media_type FROM document WHERE id = ?1
+                     UNION ALL SELECT blob, media_type FROM note_asset WHERE id = ?1
                      UNION ALL SELECT b.hash,
                           COALESCE((SELECT media_type FROM derivative WHERE out = b.hash LIMIT 1),
-                                   (SELECT media_type FROM photo WHERE blob = b.hash),
+                                   (SELECT media_type FROM photo WHERE blob = b.hash LIMIT 1),
                                    (SELECT media_type FROM document WHERE blob = b.hash LIMIT 1),
+                                   (SELECT media_type FROM note_asset WHERE blob = b.hash
+                                      ORDER BY id LIMIT 1),
                                    '')
                        FROM blob b WHERE b.hash = ?1
                      LIMIT 1",
                     [id],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
-                .ok())
+                .optional()?)
         })?;
         match found {
             Some((hash, media_type)) => {

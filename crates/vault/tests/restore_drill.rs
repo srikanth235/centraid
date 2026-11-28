@@ -307,8 +307,8 @@ fn copy_index_file(from: &std::path::Path, to: &std::path::Path) {
     }
 }
 
-/// An event, a task and a person's date, each with a reminder (raw rows for the kinds whose
-/// modules are not plugged in yet; `reminder.add` for the reminders), so the alert table has rows
+/// An event, a task and a person's date, each with a reminder (raw rows isolate alert restore from
+/// command validation; `reminder.add` creates the reminders), so the alert table has rows
 /// of every shape to rebuild.
 fn add_reminders(rig: &Rig) {
     const AT: &str = "2030-01-01T09:00:00.000Z";

@@ -141,6 +141,22 @@ pub const INBOX_COUNT: Read<i64> = read(
     |row| row.get("count"),
 );
 
+pub const TRASH_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "reminders.trash_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM entity \
+              WHERE deleted_at IS NOT NULL AND trashed_by IS NULL \
+                AND kind IN ('task', 'task_list')",
+        params: &[],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
 impl TaskListRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -305,7 +321,7 @@ pub const SUBTASKS: Read<TaskSummary> = read(
                 t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, e.starred_at, e.updated_at AS at \
               FROM entity e INDEXED BY entity_by_home JOIN task t ON t.id = e.id \
               WHERE e.parent_id = :task_id AND e.kind = 'task' AND e.deleted_at IS NULL \
-              ORDER BY e.updated_at DESC, e.id DESC LIMIT 100",
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT 101",
         params: &[param("task_id", ParamTy::Id)],
         reads: &["task"],
         across: &["entity"],
@@ -323,7 +339,7 @@ pub const SERIES: Read<TaskSummary> = read(
                 t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, e.starred_at, ifnull(t.due, '') AS at \
               FROM task t INDEXED BY task_by_series JOIN entity e ON e.id = t.id \
               WHERE t.series_id = :series_id AND e.deleted_at IS NULL \
-              ORDER BY t.due ASC, t.id ASC LIMIT 50",
+              ORDER BY t.due ASC, t.id ASC LIMIT 51",
         params: &[param("series_id", ParamTy::Id)],
         reads: &["task"],
         across: &["entity"],
@@ -359,16 +375,16 @@ pub const BY_ID: Read<TaskDetail> = read(
 pub const LISTS: Read<TaskListRow> = read(
     ReadDecl {
         name: "reminders.lists",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, c.color, c.icon \
               FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'task_list' AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 100",
+              WHERE c.kind = 'task_list' AND e.deleted_at IS NULL AND c.id > :a \
+              ORDER BY c.id ASC LIMIT :n",
         params: &[],
         reads: &[],
         across: &["container", "entity"],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("id", "a")],
     },
     TaskListRow::of,
 );
@@ -397,7 +413,7 @@ pub const REMINDERS: Read<AlertRow> = read(
         shape: Shape::BoundedChild,
         sql: "SELECT id, offset_min FROM reminder \
               WHERE entity_id = :task_id AND ifnull(date_id, '') = '' AND ifnull(field_id, '') = '' \
-              ORDER BY offset_min ASC LIMIT 20",
+              ORDER BY offset_min ASC LIMIT 21",
         params: &[param("task_id", ParamTy::Id)],
         reads: &["reminder"],
         across: &[],
@@ -430,6 +446,7 @@ pub const READS: &[ReadDecl] = &[
     OPEN_UNDATED.decl,
     INBOX.decl,
     INBOX_COUNT.decl,
+    TRASH_COUNT.decl,
     COMPLETED.decl,
     STARRED.decl,
     IN_LIST.decl,

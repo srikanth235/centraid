@@ -1,0 +1,62 @@
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+   Compiling centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 28.61s
+     Running tests/room_front_shelf.rs (target/debug/deps/room_front_shelf-1569855ff2553907)
+
+running 1 test
+test front_shelf_keeps_room_navigation_local_and_reads_the_foreground_vault ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests/room_front_shelf_follow.rs (target/debug/deps/room_front_shelf_follow-4b137b050f45680f)
+
+running 1 test
+test a_late_contacts_pass_cannot_cross_vaults_and_returning_reasks ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+     Running tests/room_front_shelf_notify.rs (target/debug/deps/room_front_shelf_notify-2652b734f1d3c16b)
+
+running 1 test
+test shelf_launch_commit_and_widget_reads_use_the_foreground_child ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+warning: function `required_text` is never used
+ --> crates/assist/src/native/act_health_create.rs:8:4
+  |
+8 | fn required_text<'a>(value: Option<&'a Value>, field: &str) -> Result<&'a str, String> {
+  |    ^^^^^^^^^^^^^
+  |
+  = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `finite_number` is never used
+  --> crates/assist/src/native/act_health_create.rs:16:4
+   |
+16 | fn finite_number(value: &Value, field: &str) -> Result<(), String> {
+   |    ^^^^^^^^^^^^^
+
+warning: function `daily_figure` is never used
+  --> crates/assist/src/native/act_health_create.rs:27:15
+   |
+27 | pub(crate) fn daily_figure(
+   |               ^^^^^^^^^^^^
+
+warning: function `workout` is never used
+  --> crates/assist/src/native/act_health_create.rs:59:15
+   |
+59 | pub(crate) fn workout(
+   |               ^^^^^^^
+
+   Compiling centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+warning: `centraid-assist` (lib) generated 4 warnings
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 27.22s
+     Running tests/vault_shelf.rs (target/debug/deps/vault_shelf-d8386de36c417b01)
+
+running 1 test
+test only_the_first_founded_vault_receives_the_two_starter_notes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.21s

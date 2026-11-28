@@ -370,9 +370,8 @@ impl Kind {
     /// Every kind, in the CHECK's order.
     pub const ALL: [Self; 25] = collect_kinds(KindFilter::All);
 
-    /// The kinds a general link (`links`) may END at: the items of the nine apps and the three
-    /// things items are about (#1185). A Locker item is never here: it may start a link and can
-    /// never be the target of one (owner ruling D11).
+    /// The kinds a general link (`links`) may end at: the linkable items defined by the model,
+    /// including Locker items and the things items are about (#1185).
     pub const LINK_ENDS: [Self; 12] = collect_kinds(KindFilter::LinkEnd);
 
     /// THE KINDS A MEMBER CAN ADD OR IMPORT, one definition for "the member holds something": every

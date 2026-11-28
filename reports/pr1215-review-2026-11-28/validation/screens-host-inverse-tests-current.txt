@@ -1,0 +1,15 @@
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 19.48s
+     Running unittests src/lib.rs (target/debug/deps/centraid_screens-53464c2766132ef8)
+
+running 8 tests
+test room::host::inverse_tests::a_measurement_overwrite_logs_the_previous_value_on_undo ... ok
+test room::host::inverse_tests::a_created_row_uses_the_deletion_inverse_schema_and_the_created_id ... ok
+test room::host::inverse_tests::a_new_measurement_undo_clears_only_its_new_value ... ok
+test room::host::inverse_tests::a_reimport_with_no_created_ids_does_not_fall_back_to_forward_targets ... ok
+test room::host::inverse_tests::inverse_self_pair_uses_the_vaults_reported_previous_value ... ok
+test room::host::inverse_tests::partial_flag_inverse_uses_only_the_ids_the_forward_write_changed ... ok
+test room::host::inverse_tests::self_pair_receipts_keep_null_absence_and_expected_current_guards ... ok
+test room::host::inverse_tests::recurring_task_inverse_carries_the_exact_successor_receipt ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 352 filtered out; finished in 0.00s

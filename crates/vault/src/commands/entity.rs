@@ -14,6 +14,7 @@
 //! `entity_kind.may_be_top`, and a home is never a loop (the `entity_home_is_acyclic` trigger).
 //! [`move_home`] is the one path that changes it; [`home_refusal`] says in a sentence what the
 //! database would refuse.
+
 //!
 //! ## What a trash takes, and what a purge does with what points at an entity
 //!
@@ -42,6 +43,7 @@
 //!   is not given to a new one, so a search index never shows a purged item's words under it.
 
 use rusqlite::{Connection, OptionalExtension};
+use std::collections::HashSet;
 
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk};
 use crate::error::{Result, VaultError};
@@ -234,6 +236,7 @@ fn held(connection: &Connection, holder: &Found) -> Result<Vec<String>> {
         "SELECT id FROM entity WHERE parent_id = ?1 AND deleted_at IS NULL ORDER BY n",
         &holder.id,
     )?;
+    let mut included: HashSet<String> = held.iter().cloned().collect();
     let more = match holder.kind {
         // An account's lines.
         Kind::Account => Some(
@@ -255,12 +258,39 @@ fn held(connection: &Connection, holder: &Found) -> Result<Vec<String>> {
     };
     if let Some(sql) = more {
         for id in ids(connection, sql, &holder.id)? {
-            if !held.contains(&id) {
+            if included.insert(id.clone()) {
                 held.push(id);
             }
         }
     }
     Ok(held)
+}
+
+/// The live entity closure `trash_one` would take with `id`, including the root.
+/// Undo uses this to preflight every descendant of an imported holder before
+/// it is allowed to cascade a trash operation.
+pub(crate) fn trash_closure(
+    connection: &Connection,
+    id: &str,
+    limit: usize,
+) -> Result<Vec<String>> {
+    let root = require(connection, id)?;
+    let mut seen = std::collections::BTreeSet::from([id.to_owned()]);
+    let mut stack = vec![root];
+    while let Some(holder) = stack.pop() {
+        for member in held(connection, &holder)? {
+            if is_self(connection, &member)? || !seen.insert(member.clone()) {
+                continue;
+            }
+            if seen.len() > limit {
+                return Ok(seen.into_iter().collect());
+            }
+            if let Some(found) = find(connection, &member)? {
+                stack.push(found);
+            }
+        }
+    }
+    Ok(seen.into_iter().collect())
 }
 
 /// How many live rows a holder takes to the trash with it: the count a notebook's, folder's,
@@ -548,7 +578,7 @@ pub const PURGE_RULES: &[(&str, &str, PurgeRule)] = &[
 
 /// A sentence when this is one of the two rows a vault cannot do without: its owner, and the
 /// calendar it is founded with. Neither is trashed, purged or merged away.
-fn protected(connection: &Connection, found: &Found) -> Result<Option<String>> {
+pub(crate) fn protected(connection: &Connection, found: &Found) -> Result<Option<String>> {
     if is_self(connection, &found.id)? {
         return Ok(Some(
             "this is you; a vault cannot do without its owner".to_owned(),
@@ -1041,10 +1071,46 @@ fn purge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 }
 
 fn pre_empty(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    for name in ["kind", "with_kind"] {
-        let Some(word) = ctx.optional_str(name) else {
-            continue;
-        };
+    let kinds = match (
+        ctx.input.get("kinds"),
+        ctx.optional_str("kind"),
+        ctx.optional_str("with_kind"),
+    ) {
+        (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+            return Ok(Some(
+                "Name kinds together, or use `kind` and `with_kind`, not both.".to_owned(),
+            ));
+        }
+        (Some(value), None, None) => {
+            let Some(kinds) = value.as_array() else {
+                return Ok(Some("`kinds` must be a list of kinds.".to_owned()));
+            };
+            if kinds.is_empty() {
+                return Ok(Some("Name at least one kind of trash to empty.".to_owned()));
+            }
+            if kinds.len() > Kind::ALL.len() {
+                return Ok(Some("That list names too many kinds of trash.".to_owned()));
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            let mut result = Vec::with_capacity(kinds.len());
+            for value in kinds {
+                let Some(word) = value.as_str() else {
+                    return Ok(Some("Each kind in `kinds` must be a string.".to_owned()));
+                };
+                if !seen.insert(word) {
+                    return Ok(Some(format!("`{word}` is named more than once.")));
+                }
+                result.push(word.to_owned());
+            }
+            result
+        }
+        (None, kind, with_kind) => kind
+            .into_iter()
+            .chain(with_kind)
+            .map(str::to_owned)
+            .collect(),
+    };
+    for word in &kinds {
         match Kind::parse(word) {
             None => {
                 return Ok(Some(format!(
@@ -1057,7 +1123,10 @@ fn pre_empty(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             Some(_) => {}
         }
     }
-    if ctx.optional_str("with_kind").is_some() && ctx.optional_str("kind").is_none() {
+    if ctx.input.get("kinds").is_none()
+        && ctx.optional_str("with_kind").is_some()
+        && ctx.optional_str("kind").is_none()
+    {
         return Ok(Some(
             "`with_kind` names a second kind beside `kind`, which is absent".to_owned(),
         ));
@@ -1070,6 +1139,7 @@ const DOOMED_CHUNK: i64 = 64;
 
 #[derive(serde::Deserialize)]
 struct EmptyTrashInput {
+    kinds: Option<Vec<String>>,
     kind: Option<String>,
     with_kind: Option<String>,
     due_only: Option<bool>,
@@ -1080,8 +1150,9 @@ struct EmptyTrashInput {
 /// Purge what is in the trash: one kind's (with `with_kind`, a second beside it: a People trash holds people and lists), or every kind's; all of it, or only
 /// what has waited out its window; and, with a `limit`, at most that many
 /// roots (what went with them is not counted against it), saying `more` when
-/// something else is due. What cannot be purged as it stands (a calendar with events of its own,
-/// the self person) stays in the trash, and does not stop the rest. With
+/// something else is due. A target refused by its kind's purge rule (such as the owner's person,
+/// the default calendar, or an activity kind that still has live uses) stays in the trash and does
+/// not stop the rest. With
 /// `defer_collect` the bytes nothing names any more are not collected here: the caller of a
 /// pass in batches collects once at its end.
 fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
@@ -1098,8 +1169,20 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     {
         return Ok(serde_json::json!({ "purged": 0, "released": [], "more": false }));
     }
-    let kind = input.kind.as_deref();
-    let with_kind = input.with_kind.as_deref();
+    let kinds = input
+        .kinds
+        .unwrap_or_else(|| input.kind.into_iter().chain(input.with_kind).collect());
+    let kind_filter = if kinds.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "AND kind IN ({})",
+            (1..=kinds.len())
+                .map(|index| format!("?{}", index + 5))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    };
     let mut purged = Vec::new();
     let mut roots = 0usize;
     let mut more = false;
@@ -1108,26 +1191,29 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     // what it purges, not for what is left).
     let mut after: Option<(String, i64)> = None;
     'pass: loop {
+        let sql = format!(
+            "SELECT id, deleted_at, n FROM entity
+              WHERE deleted_at IS NOT NULL {kind_filter}
+                AND (?1 = 0 OR purge_at <= ?2)
+                AND (?3 IS NULL OR (deleted_at, n) > (?3, ?4))
+              ORDER BY deleted_at, n LIMIT ?5"
+        );
         let chunk: Vec<(String, String, i64)> = ctx
             .connection()
-            .prepare(
-                "SELECT id, deleted_at, n FROM entity
-                  WHERE deleted_at IS NOT NULL
-                    AND (?1 IS NULL OR kind = ?1 OR kind = ?7)
-                    AND (?2 = 0 OR purge_at <= ?3)
-                    AND (?4 IS NULL OR (deleted_at, n) > (?4, ?5))
-                  ORDER BY deleted_at, n LIMIT ?6",
-            )?
+            .prepare(&sql)?
             .query_map(
-                rusqlite::params![
-                    kind,
-                    i64::from(due_only),
-                    ctx.now,
-                    after.as_ref().map(|(at, _)| at),
-                    after.as_ref().map_or(0, |(_, n)| *n),
-                    DOOMED_CHUNK,
-                    with_kind
-                ],
+                rusqlite::params_from_iter(
+                    std::iter::once(rusqlite::types::Value::Integer(i64::from(due_only)))
+                        .chain([
+                            rusqlite::types::Value::Text(ctx.now.clone()),
+                            after
+                                .as_ref()
+                                .map_or(rusqlite::types::Value::Null, |(at, _)| at.clone().into()),
+                            rusqlite::types::Value::Integer(after.as_ref().map_or(0, |(_, n)| *n)),
+                            rusqlite::types::Value::Integer(DOOMED_CHUNK),
+                        ])
+                        .chain(kinds.iter().cloned().map(rusqlite::types::Value::Text)),
+                ),
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?
             .collect::<rusqlite::Result<_>>()?;
@@ -1258,6 +1344,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "with_kind": { "type": "string", "minLength": 1 },
                 "due_only": { "type": "boolean" },
                 "limit": { "type": "integer", "minimum": 1 },
+                "kinds": { "type": "array", "minItems": 1, "maxItems": 25, "uniqueItems": true,
+                  "items": { "type": "string", "minLength": 1 } },
                 "defer_collect": { "type": "boolean" }
               }
             }"#,

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, health as reads};
@@ -14,7 +14,10 @@ use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler};
 use super::shell::UNITS_KEY;
-use crate::strings::{Locale, fill, health as words, home as home_words, shared};
+use crate::strings::{
+    Locale, fill, health as words, home as home_words, quantity as quantity_words,
+    reminders as reminder_words, shared,
+};
 
 pub const HEALTH: &str = "health";
 pub const WORKOUTS: &str = "health/workouts";
@@ -52,8 +55,14 @@ pub fn registry() -> Registry {
         .exact(TRASH, || Box::new(HealthTrash::default()))
         .exact("health/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
-            if let Some(id) = key.strip_prefix("health/trash/purge/") {
-                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
+            if let Some(rest) = key.strip_prefix("health/trash/purge/")
+                && let Some((id, kind)) = rest.rsplit_once('/')
+                && matches!(kind, "workout" | "reading")
+            {
+                return Some(Box::new(PurgeConfirm {
+                    id: id.to_owned(),
+                    kind: kind.to_owned(),
+                }));
             }
             if let Some(rest) = key.strip_prefix("health/day/")
                 && let Some(day) = rest.strip_suffix("/edit")
@@ -134,59 +143,59 @@ fn fmt_metric_value(
     value: f64,
     value2: Option<f64>,
 ) -> String {
-    if metric == "sleep_min" {
-        let total = value.round().max(0.0) as i64;
-        let h = total / 60;
-        let m = total % 60;
-        return if h > 0 && m > 0 {
-            format!("{h} h {m} min")
-        } else if h > 0 {
-            format!("{h} h")
+    let pref = quantity_pref(units);
+    let quantity = match (metric, unit) {
+        ("sleep_min", _) => Some(crate::kit::quantity::Quantity::duration_s(value * 60.0)),
+        (_, "kg") => Some(crate::kit::quantity::Quantity::mass_kg(value)),
+        (_, "degC") => Some(crate::kit::quantity::Quantity::celsius(value)),
+        (_, "kcal") => Some(crate::kit::quantity::Quantity::energy_kcal(value)),
+        (_, "bpm") => Some(crate::kit::quantity::Quantity::beats(value)),
+        (_, "count") => Some(crate::kit::quantity::Quantity::steps(value)),
+        (_, "min") => Some(crate::kit::quantity::Quantity::minutes(value)),
+        (_, "m") => Some(crate::kit::quantity::Quantity::climb_m(value)),
+        _ => None,
+    };
+    if let Some(quantity) = quantity {
+        let (number, label) = quantity.figure(EN, pref);
+        let label = if label.is_empty() && unit == "count" {
+            quantity_words::unit_steps(EN)
         } else {
-            format!("{m} min")
+            label
+        };
+        let figure = value2.map_or(number.clone(), |second| {
+            format!("{number}/{}", fmt_num(second))
+        });
+        return if label.is_empty() {
+            figure
+        } else {
+            format!("{figure} {label}")
         };
     }
-    let (v, v2, label_unit) = match (units, unit) {
-        (Units::Imperial, "kg") => (value * 2.204_622_621_8, None, "lb"),
-        (Units::Imperial, "degC") => (value * 9.0 / 5.0 + 32.0, None, "°F"),
-        (Units::Metric, "degC") => (value, None, "°C"),
-        (_, other) => (value, value2, other),
-    };
+    let (v, v2, label_unit) = (value, value2, unit);
     let figure = v2.map_or_else(
         || fmt_num(v),
         |second| format!("{}/{}", fmt_num(v), fmt_num(second)),
     );
-    match label_unit {
-        "count" => format!("{figure} steps"),
-        other => format!("{figure} {other}"),
-    }
+    format!("{figure} {label_unit}")
 }
 
 fn fmt_distance(units: Units, metres: f64) -> String {
-    match units {
-        Units::Metric if metres < 1_000.0 => format!("{} m", fmt_num(metres)),
-        Units::Metric => format!("{} km", fmt_num(metres / 1_000.0)),
-        Units::Imperial => format!("{} mi", fmt_num(metres / 1_609.344)),
-    }
+    crate::kit::quantity::Quantity::distance_m(metres).words(EN, quantity_pref(units))
 }
 
 fn fmt_climb(units: Units, metres: f64) -> String {
-    match units {
-        Units::Metric => format!("{} m", fmt_num(metres)),
-        Units::Imperial => format!("{} ft", fmt_num(metres * 3.280_839_9)),
-    }
+    crate::kit::quantity::Quantity::climb_m(metres).words(EN, quantity_pref(units))
 }
 
 fn fmt_duration(seconds: i64) -> String {
-    let mins = (seconds / 60).max(1);
-    let h = mins / 60;
-    let m = mins % 60;
-    if h > 0 && m > 0 {
-        format!("{h} h {m} min")
-    } else if h > 0 {
-        format!("{h} h")
-    } else {
-        format!("{m} min")
+    crate::kit::quantity::Quantity::span_s(seconds)
+        .words(EN, crate::kit::quantity::UnitsPref::Metric)
+}
+
+fn quantity_pref(units: Units) -> crate::kit::quantity::UnitsPref {
+    match units {
+        Units::Metric => crate::kit::quantity::UnitsPref::Metric,
+        Units::Imperial => crate::kit::quantity::UnitsPref::Imperial,
     }
 }
 
@@ -218,6 +227,11 @@ fn draft_key(door: &dyn Door) -> Option<String> {
     } else {
         Some(format!("draft.{vault}.workout"))
     }
+}
+
+fn reading_draft_key(door: &dyn Door) -> Option<String> {
+    let vault = door.vault_id();
+    (!vault.is_empty()).then(|| format!("draft.{vault}.reading"))
 }
 
 fn owner_id(b: &mut Build<'_>) -> Result<String, super::door::Refused> {
@@ -451,18 +465,12 @@ impl RoomScreen for SummaryRoom {
             "metric:pick",
         )));
 
-        let mut min_val = f64::INFINITY;
-        let mut max_val = f64::NEG_INFINITY;
-        for row in &trend {
-            min_val = min_val.min(row.value);
-            max_val = max_val.max(row.value);
-        }
-        // The chart is the recent two weeks; the typical range below uses the
-        // full prior 28 completed days. Keep the chart's axis and copy aligned.
-        let chart_from = shift_day(&day, -13);
+        // Plot the prior 14 completed days. Today's partial reading remains in
+        // the Today section below, where it cannot compress the history chart.
+        let chart_from = shift_day(&day, -14);
         let chart_rows = trend
             .iter()
-            .filter(|row| row.day >= chart_from)
+            .filter(|row| row.day >= chart_from && row.day < day)
             .collect::<Vec<_>>();
         let chart_min = chart_rows
             .iter()
@@ -477,21 +485,19 @@ impl RoomScreen for SummaryRoom {
             .enumerate()
             .map(|(idx, row)| {
                 let formatted = fmt_metric_value(units, &row.metric, &row.unit, row.value, None);
+                let x = crate::kit::civil::epoch_day_of(&row.day)
+                    .zip(crate::kit::civil::epoch_day_of(&chart_from))
+                    .map_or(idx as f64, |(epoch, start)| (epoch - start) as f64);
                 wire::RoomChartPoint {
                     id: format!("day:{}", row.day),
-                    x: idx as f64,
+                    x,
                     y: row.value,
-                    y_low: if chart_rows.len() >= 3 {
-                        chart_min
-                    } else {
-                        0.0
-                    },
-                    y_high: if chart_rows.len() >= 3 {
-                        chart_max
-                    } else {
-                        0.0
-                    },
-                    x_label: row.day[5..].to_owned(),
+                    // The band is the member's typical range over prior completed local days.
+                    // Do not derive it from the plotted window: that includes today's partial
+                    // reading and would make an outlier redefine the comparison.
+                    y_low: typical.map_or(0.0, |range| range.lower),
+                    y_high: typical.map_or(0.0, |range| range.upper),
+                    x_label: row.day.get(5..).unwrap_or(&row.day).to_owned(),
                     y_label: formatted.clone(),
                     a11y_label: format!("{}: {formatted}", row.day),
                 }
@@ -634,45 +640,41 @@ impl RoomScreen for SummaryRoom {
             &words::summary_typical_period(EN),
             &[("metric", &metric_label(&metric))],
         );
-        let range_row = if day == b.door.today() {
-            if let Some(range) = typical {
-                let lower = fmt_metric_value(
-                    units,
-                    &metric,
-                    trend.first().map_or("", |row| row.unit.as_str()),
-                    range.lower,
-                    None,
-                );
-                let upper = fmt_metric_value(
-                    units,
-                    &metric,
-                    trend.first().map_or("", |row| row.unit.as_str()),
-                    range.upper,
-                    None,
-                );
-                let value = fill(
-                    &words::summary_typical_value(EN),
-                    &[("lower", &lower), ("upper", &upper)],
-                );
-                let detail = fill(
-                    &words::summary_typical_days(EN),
-                    &[
-                        ("count", &range.observed_days.to_string()),
-                        ("metric", &metric_label(&metric).to_lowercase()),
-                    ],
-                );
-                blocks::still_row(&mut b.sel, "typical/range", &range_period)
-                    .meta(&detail)
-                    .trailing(&value, wire::RoomTone::Neutral)
-                    .into_block()
-            } else {
-                blocks::still_row(&mut b.sel, "typical/range", &range_period)
-                    .meta(&words::summary_typical_wait(EN))
-                    .into_block()
-            }
+        let range_row = if let Some(range) = typical {
+            let lower = fmt_metric_value(
+                units,
+                &metric,
+                trend.first().map_or("", |row| row.unit.as_str()),
+                range.lower,
+                None,
+            );
+            let upper = fmt_metric_value(
+                units,
+                &metric,
+                trend.first().map_or("", |row| row.unit.as_str()),
+                range.upper,
+                None,
+            );
+            let value = fill(
+                &words::summary_typical_value(EN),
+                &[("lower", &lower), ("upper", &upper)],
+            );
+            let detail = fill(
+                &words::summary_typical_days(EN),
+                &[
+                    ("count", &range.observed_days.to_string()),
+                    ("metric", &metric_label(&metric).to_lowercase()),
+                ],
+            );
+            blocks::still_row(&mut b.sel, "typical/range", &range_period)
+                .meta(&detail)
+                .trailing(&value, wire::RoomTone::Neutral)
+                .into_block()
+        } else if day == b.door.today() {
+            blocks::still_row(&mut b.sel, "typical/range", &range_period)
+                .meta(&words::summary_typical_wait(EN))
+                .into_block()
         } else {
-            // This comparison is historical navigation; the helper is defined
-            // against the member's current local day, so don't relabel history.
             wire::RoomBlock::default()
         };
         if range_row.kind.is_some() {
@@ -683,7 +685,7 @@ impl RoomScreen for SummaryRoom {
             );
         }
 
-        room(wire::RoomKind::AppPlace, HEALTH)
+        let mut builder = room(wire::RoomKind::AppPlace, HEALTH)
             .title(&words::title(EN))
             .subtitle(&day)
             .key(
@@ -701,7 +703,18 @@ impl RoomScreen for SummaryRoom {
                 "Edit",
                 &words::summary_edit_action(EN),
                 Handler::Open(format!("health/day/{day}/edit")),
-            )
+            );
+        if day < b.door.today() {
+            builder = builder.key(
+                &mut b.sel,
+                "key/next",
+                wire::RoomKeyRole::Tool,
+                "ChevronRight",
+                &words::next_day(EN),
+                Handler::Tag("day:next".to_owned()),
+            );
+        }
+        builder
             .band(health_band(b, HEALTH))
             .ready(blocks_out)
             .build()
@@ -1043,7 +1056,7 @@ impl RoomScreen for WorkoutsRoom {
                     };
                     let mut parts = vec![
                         w.type_title.clone(),
-                        w.starts[..10.min(w.starts.len())].to_owned(),
+                        w.starts.get(..10).unwrap_or(&w.starts).to_owned(),
                     ];
                     if let Some(secs) = w.moving_s {
                         parts.push(fmt_duration(secs));
@@ -1171,11 +1184,7 @@ impl RoomScreen for WorkoutsRoom {
         if let Some(outcome) = handle_band_nav(e, tag) {
             return outcome;
         }
-        if tag == "next:search/more" {
-            e.ui.advance_search_page();
-            return Outcome::default();
-        }
-        if tag == "next_page" {
+        if tag.starts_with("next:") {
             self.loaded = self.page_size().saturating_add(50);
         }
         Outcome::default()
@@ -1256,14 +1265,14 @@ impl RoomScreen for WorkoutDetailRoom {
         if let Some(kcal) = detail.energy_kcal {
             facts.push(blocks::fact(
                 &words::workout_energy_label(EN),
-                &format!("{} kcal", fmt_num(kcal)),
+                &crate::kit::quantity::Quantity::energy_kcal(kcal).words(EN, quantity_pref(units)),
                 wire::RoomFactKind::Text,
             ));
         }
         if let Some(bpm) = detail.heart_bpm {
             facts.push(blocks::fact(
                 &words::workout_heart_label(EN),
-                &format!("{bpm} bpm"),
+                &format!("{bpm} {}", quantity_words::unit_bpm(EN)),
                 wire::RoomFactKind::Text,
             ));
         }
@@ -1494,6 +1503,7 @@ struct WorkoutForm {
     confirm_discard: bool,
     expected_rev: Option<i64>,
     selected_type: String,
+    original_fields: BTreeMap<String, String>,
 }
 
 impl WorkoutForm {
@@ -1506,6 +1516,7 @@ impl WorkoutForm {
             confirm_discard: false,
             expected_rev: None,
             selected_type: "run".to_owned(),
+            original_fields: BTreeMap::new(),
         }
     }
 
@@ -1518,6 +1529,7 @@ impl WorkoutForm {
             confirm_discard: false,
             expected_rev: None,
             selected_type: "run".to_owned(),
+            original_fields: BTreeMap::new(),
         }
     }
 
@@ -1584,43 +1596,78 @@ impl RoomScreen for WorkoutForm {
                 .build();
         }
         let units = member_units(b.door);
-        let kinds = b
-            .run(&reads::WORKOUT_KINDS, &Args::new())
-            .map(|a| a.rows)
-            .unwrap_or_default();
+        let kinds = match b.run(&reads::WORKOUT_KINDS, &Args::new()) {
+            Ok(answer) => answer.rows,
+            Err(err) => {
+                return room(wire::RoomKind::Editor, &self.key())
+                    .title(&words::workout_edit(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
 
         if !self.loaded {
             if let Some(id) = &self.id {
-                if let Ok(ans) = b.run(&reads::WORKOUT_BY_ID, &Args::new().text("id", id))
-                    && let Some(w) = ans.rows.into_iter().next()
-                {
-                    if let Some(k) = kinds.iter().find(|k| k.id == w.type_id) {
-                        self.selected_type.clone_from(&k.key);
+                let head = match b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id)) {
+                    Ok(answer) => answer.rows.into_iter().next(),
+                    Err(err) => {
+                        return room(wire::RoomKind::Editor, &self.key())
+                            .title(&words::workout_edit(EN))
+                            .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                            .build();
                     }
-                    b.ui.fields.get_or("title", &w.title);
-                    b.ui.fields.get_or("starts", &w.starts);
-                    let dur = w.moving_s.map(|s| (s / 60).to_string()).unwrap_or_default();
-                    b.ui.fields.get_or("duration", &dur);
-                    let dist = w
-                        .distance_m
-                        .map(|m| match units {
-                            Units::Metric => fmt_num(m / 1_000.0),
-                            Units::Imperial => fmt_num(m / 1_609.344),
-                        })
-                        .unwrap_or_default();
-                    b.ui.fields.get_or("distance", &dist);
-                    let kcal = w.energy_kcal.map(fmt_num).unwrap_or_default();
-                    b.ui.fields.get_or("energy", &kcal);
-                    let hr = w.heart_bpm.map(|v| v.to_string()).unwrap_or_default();
-                    b.ui.fields.get_or("heart", &hr);
-                    b.ui.fields
-                        .get_or("notes", w.notes.as_deref().unwrap_or_default());
+                };
+                let Some(head) = head else {
+                    return room(wire::RoomKind::Editor, &self.key())
+                        .title(&words::workout_edit(EN))
+                        .failed(
+                            &mut b.sel,
+                            &words::workout_not_found(EN),
+                            &shared::kit_retry(EN),
+                        )
+                        .build();
+                };
+                self.expected_rev = Some(head.seq);
+                let workout = match b.run(&reads::WORKOUT_BY_ID, &Args::new().text("id", id)) {
+                    Ok(answer) => answer.rows.into_iter().next(),
+                    Err(err) => {
+                        return room(wire::RoomKind::Editor, &self.key())
+                            .title(&words::workout_edit(EN))
+                            .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                };
+                let Some(w) = workout else {
+                    return room(wire::RoomKind::Editor, &self.key())
+                        .title(&words::workout_edit(EN))
+                        .failed(
+                            &mut b.sel,
+                            &words::workout_not_found(EN),
+                            &shared::kit_retry(EN),
+                        )
+                        .build();
+                };
+                if let Some(k) = kinds.iter().find(|k| k.id == w.type_id) {
+                    self.selected_type.clone_from(&k.key);
                 }
-                if let Ok(rev) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
-                    && let Some(head) = rev.rows.first()
-                {
-                    self.expected_rev = Some(head.seq);
-                }
+                b.ui.fields.get_or("title", &w.title);
+                b.ui.fields.get_or("starts", &w.starts);
+                let dur = w.moving_s.map(|s| (s / 60).to_string()).unwrap_or_default();
+                b.ui.fields.get_or("duration", &dur);
+                let dist = w
+                    .distance_m
+                    .map(|m| match units {
+                        Units::Metric => fmt_num(m / 1_000.0),
+                        Units::Imperial => fmt_num(m / 1_609.344),
+                    })
+                    .unwrap_or_default();
+                b.ui.fields.get_or("distance", &dist);
+                let kcal = w.energy_kcal.map(fmt_num).unwrap_or_default();
+                b.ui.fields.get_or("energy", &kcal);
+                let hr = w.heart_bpm.map(|v| v.to_string()).unwrap_or_default();
+                b.ui.fields.get_or("heart", &hr);
+                b.ui.fields
+                    .get_or("notes", w.notes.as_deref().unwrap_or_default());
             } else if let Some(key) = draft_key(b.door)
                 && let Some(raw) = b.door.device_get(&key)
                 && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
@@ -1641,6 +1688,16 @@ impl RoomScreen for WorkoutForm {
                 let default_start = b.door.at_time(&b.door.today(), 7, 0);
                 b.ui.fields.get_or("starts", &default_start);
             }
+            if self.id.is_some() {
+                for name in [
+                    "title", "starts", "duration", "distance", "energy", "heart", "notes",
+                ] {
+                    self.original_fields.insert(
+                        name.to_owned(),
+                        b.ui.fields.value(name).unwrap_or_default().to_owned(),
+                    );
+                }
+            }
             self.loaded = true;
         }
 
@@ -1658,10 +1715,11 @@ impl RoomScreen for WorkoutForm {
             "workout:type",
         ));
 
-        let dist_label = match units {
-            Units::Metric => format!("{} (km)", words::workout_distance_label(EN)),
-            Units::Imperial => format!("{} (mi)", words::workout_distance_label(EN)),
+        let distance_unit = match units {
+            Units::Metric => quantity_words::unit_km(EN),
+            Units::Imperial => quantity_words::unit_mi(EN),
         };
+        let dist_label = format!("{} ({distance_unit})", words::workout_distance_label(EN));
 
         let form_fields = vec![
             form::text(
@@ -1796,6 +1854,13 @@ impl RoomScreen for WorkoutForm {
             return Outcome::default();
         }
         let units = member_units(e.door);
+        let changed = |name: &str, value: &str| {
+            self.id.is_none()
+                || self
+                    .original_fields
+                    .get(name)
+                    .is_some_and(|old| old != value)
+        };
         let starts =
             e.ui.fields
                 .value("starts")
@@ -1815,7 +1880,7 @@ impl RoomScreen for WorkoutForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-        if !title.is_empty() {
+        if !title.is_empty() && changed("title", &title) {
             obj.insert("title".to_owned(), Value::String(title));
         }
         let dur_str =
@@ -1824,12 +1889,21 @@ impl RoomScreen for WorkoutForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-        if !dur_str.is_empty() {
-            let Ok(mins) = dur_str.parse::<i64>() else {
-                return Outcome::refuse(&words::invalid_number(EN));
-            };
-            if mins > 0 {
-                obj.insert("moving_s".to_owned(), json!(mins * 60));
+        if changed("duration", &dur_str) {
+            if !dur_str.is_empty() {
+                let Ok(mins) = dur_str.parse::<i64>() else {
+                    return Outcome::refuse(&words::invalid_number(EN));
+                };
+                if mins > 0 {
+                    let Some(seconds) = mins.checked_mul(60) else {
+                        return Outcome::refuse(&words::invalid_number(EN));
+                    };
+                    obj.insert("moving_s".to_owned(), json!(seconds));
+                } else if self.id.is_some() {
+                    obj.insert("moving_s".to_owned(), Value::Null);
+                }
+            } else if self.id.is_some() {
+                obj.insert("moving_s".to_owned(), Value::Null);
             }
         }
         let dist_str =
@@ -1838,15 +1912,25 @@ impl RoomScreen for WorkoutForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-        if !dist_str.is_empty() {
-            let Ok(v) = dist_str.parse::<f64>() else {
-                return Outcome::refuse(&words::invalid_number(EN));
-            };
-            let metres = match units {
-                Units::Metric => v * 1_000.0,
-                Units::Imperial => v * 1_609.344,
-            };
-            obj.insert("distance_m".to_owned(), json!(metres));
+        if changed("distance", &dist_str) {
+            if !dist_str.is_empty() {
+                let Ok(v) = dist_str.parse::<f64>() else {
+                    return Outcome::refuse(&words::invalid_number(EN));
+                };
+                if !v.is_finite() {
+                    return Outcome::refuse(&words::invalid_number(EN));
+                }
+                let metres = match units {
+                    Units::Metric => v * 1_000.0,
+                    Units::Imperial => v * 1_609.344,
+                };
+                if !metres.is_finite() {
+                    return Outcome::refuse(&words::invalid_number(EN));
+                }
+                obj.insert("distance_m".to_owned(), json!(metres));
+            } else if self.id.is_some() {
+                obj.insert("distance_m".to_owned(), Value::Null);
+            }
         }
         let energy_str =
             e.ui.fields
@@ -1854,11 +1938,18 @@ impl RoomScreen for WorkoutForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-        if !energy_str.is_empty() {
-            let Ok(v) = energy_str.parse::<f64>() else {
-                return Outcome::refuse(&words::invalid_number(EN));
-            };
-            obj.insert("energy_kcal".to_owned(), json!(v));
+        if changed("energy", &energy_str) {
+            if !energy_str.is_empty() {
+                let Ok(v) = energy_str.parse::<f64>() else {
+                    return Outcome::refuse(&words::invalid_number(EN));
+                };
+                if !v.is_finite() {
+                    return Outcome::refuse(&words::invalid_number(EN));
+                }
+                obj.insert("energy_kcal".to_owned(), json!(v));
+            } else if self.id.is_some() {
+                obj.insert("energy_kcal".to_owned(), Value::Null);
+            }
         }
         let hr_str =
             e.ui.fields
@@ -1866,11 +1957,15 @@ impl RoomScreen for WorkoutForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-        if !hr_str.is_empty() {
-            let Ok(v) = hr_str.parse::<i64>() else {
-                return Outcome::refuse(&words::invalid_number(EN));
-            };
-            obj.insert("heart_bpm".to_owned(), json!(v));
+        if changed("heart", &hr_str) {
+            if !hr_str.is_empty() {
+                let Ok(v) = hr_str.parse::<i64>() else {
+                    return Outcome::refuse(&words::invalid_number(EN));
+                };
+                obj.insert("heart_bpm".to_owned(), json!(v));
+            } else if self.id.is_some() {
+                obj.insert("heart_bpm".to_owned(), Value::Null);
+            }
         }
         let notes =
             e.ui.fields
@@ -1878,23 +1973,36 @@ impl RoomScreen for WorkoutForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-        if !notes.is_empty() {
-            obj.insert("notes".to_owned(), Value::String(notes));
+        if changed("notes", &notes) {
+            if notes.is_empty() && self.id.is_some() {
+                obj.insert("notes".to_owned(), Value::Null);
+            } else if !notes.is_empty() {
+                obj.insert("notes".to_owned(), Value::String(notes));
+            }
         }
 
         let act = if let Some(id) = &self.id {
             obj.insert("id".to_owned(), Value::String(id.clone()));
-            if let Some(rev) = self.expected_rev {
-                obj.insert("expected_rev".to_owned(), json!(rev));
-            }
+            let Some(rev) = self.expected_rev else {
+                return Outcome::refuse(&words::workout_not_found(EN));
+            };
+            obj.insert("expected_rev".to_owned(), json!(rev));
             Act::new("workout.edit", Value::Object(obj))
         } else {
             Act::new("workout.log", Value::Object(obj))
         };
         match e.door.act(&act) {
-            Ok(_) => {
+            Ok(done) => {
                 self.clear_draft(e.door);
-                Outcome::pop()
+                Outcome {
+                    nav: super::screen::Nav::Pop,
+                    status: Some(super::screen::Status {
+                        sentence: done.sentence,
+                        undo: done.undo,
+                        refused: false,
+                    }),
+                    ..Outcome::default()
+                }
             }
             Err(refused) => Outcome::refuse(&refused.0),
         }
@@ -1973,15 +2081,22 @@ impl RoomScreen for VitalsRoom {
             .enumerate()
             .map(|(idx, r)| {
                 let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
+                let x = centraid_vault::time::recurrence::parse_instant_ms(&r.at)
+                    .zip(page.rows.last().and_then(|row| {
+                        centraid_vault::time::recurrence::parse_instant_ms(&row.at)
+                    }))
+                    .map_or(idx as f64, |(instant, first)| {
+                        (instant - first) as f64 / 86_400_000.0
+                    });
                 wire::RoomChartPoint {
                     id: format!("reading:{}", r.id),
-                    x: idx as f64,
+                    x,
                     y: r.value,
                     y_low: r.value2.unwrap_or(0.0),
                     y_high: if r.value2.is_some() { r.value } else { 0.0 },
-                    x_label: r.at[5..10.min(r.at.len())].to_owned(),
+                    x_label: r.at.get(5..10).unwrap_or(&r.at).to_owned(),
                     y_label: formatted.clone(),
-                    a11y_label: format!("{}: {formatted}", &r.at[..10.min(r.at.len())]),
+                    a11y_label: format!("{}: {formatted}", r.at.get(..10).unwrap_or(&r.at)),
                 }
             })
             .collect();
@@ -2036,8 +2151,8 @@ impl RoomScreen for VitalsRoom {
                 .map(|r| {
                     let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
                     let meta = match r.context.as_deref() {
-                        Some(ctx) => format!("{} · {ctx}", &r.at[..10.min(r.at.len())]),
-                        None => r.at[..10.min(r.at.len())].to_owned(),
+                        Some(ctx) => format!("{} · {ctx}", r.at.get(..10).unwrap_or(&r.at)),
+                        None => r.at.get(..10).unwrap_or(&r.at).to_owned(),
                     };
                     blocks::row(
                         &mut b.sel,
@@ -2094,7 +2209,7 @@ impl RoomScreen for VitalsRoom {
                     self.readout_point_id.clone_from(&scrub.point_id);
                 }
             }
-            "next_page" => {
+            tag if tag.starts_with("next:") => {
                 self.loaded = self.page_size().saturating_add(50);
             }
             _ => {}
@@ -2110,6 +2225,8 @@ struct ReadingForm {
     dirty: bool,
     expected_rev: Option<i64>,
     confirm_discard: bool,
+    original_value: Option<String>,
+    drafted: bool,
 }
 
 impl ReadingForm {
@@ -2121,6 +2238,8 @@ impl ReadingForm {
             dirty: false,
             expected_rev: None,
             confirm_discard: false,
+            original_value: None,
+            drafted: false,
         }
     }
 
@@ -2132,6 +2251,38 @@ impl ReadingForm {
             dirty: false,
             expected_rev: None,
             confirm_discard: false,
+            original_value: None,
+            drafted: false,
+        }
+    }
+
+    fn save_draft(&self, e: &Event<'_>) {
+        if self.id.is_some() {
+            return;
+        }
+        let Some(key) = reading_draft_key(e.door) else {
+            return;
+        };
+        let payload = json!({
+            "v": 1,
+            "kind": "reading",
+            "fields": {
+                "metric": self.metric,
+                "value": e.ui.fields.value("value").unwrap_or_default(),
+                "value2": e.ui.fields.value("value2").unwrap_or_default(),
+                "at": e.ui.fields.value("at").unwrap_or_default(),
+                "context": e.ui.fields.value("context").unwrap_or_default(),
+            },
+            "saved_at": e.door.now_ms(),
+        });
+        let _ = e.door.device_put(&key, &payload.to_string());
+    }
+
+    fn clear_draft(&self, door: &dyn Door) {
+        if self.id.is_none()
+            && let Some(key) = reading_draft_key(door)
+        {
+            let _ = door.device_delete(&key);
         }
     }
 }
@@ -2167,31 +2318,86 @@ impl RoomScreen for ReadingForm {
         let units = member_units(b.door);
         if !self.loaded {
             if let Some(id) = &self.id {
-                if let Ok(ans) = b.run(&reads::READING_BY_ID, &Args::new().text("id", id))
-                    && let Some(r) = ans.rows.into_iter().next()
-                {
-                    self.metric = r.metric.clone();
-                    let display_val = match (units, r.unit.as_str()) {
-                        (Units::Imperial, "kg") => r.value * 2.204_622_621_8,
-                        (Units::Imperial, "degC") => r.value * 9.0 / 5.0 + 32.0,
-                        _ => r.value,
-                    };
-                    b.ui.fields.get_or("value", &fmt_num(display_val));
-                    if let Some(v2) = r.value2 {
-                        b.ui.fields.get_or("value2", &fmt_num(v2));
+                let head = match b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id)) {
+                    Ok(answer) => answer.rows.into_iter().next(),
+                    Err(err) => {
+                        return room(wire::RoomKind::Editor, &self.key())
+                            .title(&words::reading_edit(EN))
+                            .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                            .build();
                     }
-                    b.ui.fields.get_or("at", &r.at);
-                    b.ui.fields
-                        .get_or("context", r.context.as_deref().unwrap_or_default());
+                };
+                let Some(head) = head else {
+                    return room(wire::RoomKind::Editor, &self.key())
+                        .title(&words::reading_edit(EN))
+                        .failed(
+                            &mut b.sel,
+                            &reminder_words::error_not_found(EN),
+                            &shared::kit_retry(EN),
+                        )
+                        .build();
+                };
+                self.expected_rev = Some(head.seq);
+                let reading = match b.run(&reads::READING_BY_ID, &Args::new().text("id", id)) {
+                    Ok(answer) => answer.rows.into_iter().next(),
+                    Err(err) => {
+                        return room(wire::RoomKind::Editor, &self.key())
+                            .title(&words::reading_edit(EN))
+                            .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                };
+                let Some(r) = reading else {
+                    return room(wire::RoomKind::Editor, &self.key())
+                        .title(&words::reading_edit(EN))
+                        .failed(
+                            &mut b.sel,
+                            &reminder_words::error_not_found(EN),
+                            &shared::kit_retry(EN),
+                        )
+                        .build();
+                };
+                self.metric = r.metric.clone();
+                let display_val = match (units, r.unit.as_str()) {
+                    (Units::Imperial, "kg") => r.value * 2.204_622_621_8,
+                    (Units::Imperial, "degC") => r.value * 9.0 / 5.0 + 32.0,
+                    _ => r.value,
+                };
+                let display_value = fmt_num(display_val);
+                self.original_value = Some(display_value.clone());
+                b.ui.fields.get_or("value", &display_value);
+                if let Some(v2) = r.value2 {
+                    b.ui.fields.get_or("value2", &fmt_num(v2));
                 }
-                if let Ok(rev) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
-                    && let Some(head) = rev.rows.first()
-                {
-                    self.expected_rev = Some(head.seq);
-                }
+                b.ui.fields.get_or("at", &r.at);
+                b.ui.fields
+                    .get_or("context", r.context.as_deref().unwrap_or_default());
             } else {
-                let now_iso = centraid_vault::clock::format_iso_ms(b.door.now_ms());
-                b.ui.fields.get_or("at", &now_iso);
+                let mut restored = false;
+                if let Some(key) = reading_draft_key(b.door)
+                    && let Some(raw) = b.door.device_get(&key)
+                    && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
+                    && parsed.get("v").and_then(Value::as_u64) == Some(1)
+                    && parsed.get("kind").and_then(Value::as_str) == Some("reading")
+                    && let Some(fields) = parsed.get("fields").and_then(Value::as_object)
+                {
+                    if let Some(metric) = fields.get("metric").and_then(Value::as_str)
+                        && VITAL_METRICS.contains(&metric)
+                    {
+                        self.metric = metric.to_owned();
+                    }
+                    for name in ["value", "value2", "at", "context"] {
+                        if let Some(value) = fields.get(name).and_then(Value::as_str) {
+                            b.ui.fields.get_or(name, value);
+                        }
+                    }
+                    self.drafted = true;
+                    restored = true;
+                }
+                if !restored {
+                    let now_iso = centraid_vault::clock::format_iso_ms(b.door.now_ms());
+                    b.ui.fields.get_or("at", &now_iso);
+                }
             }
             self.loaded = true;
         }
@@ -2274,7 +2480,7 @@ impl RoomScreen for ReadingForm {
                 cancel: Handler::Tag("reading:cancel".to_owned()),
                 save_enabled: true,
                 dirty: self.dirty,
-                drafted: false,
+                drafted: self.drafted,
             },
         );
         blocks_out.push(form::form(form_fields, Vec::new(), Save::Explicit(save)));
@@ -2292,13 +2498,15 @@ impl RoomScreen for ReadingForm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if tag == "reading:cancel" {
-            if self.dirty {
+            if self.dirty || self.drafted {
                 self.confirm_discard = true;
                 return Outcome::default();
             }
+            self.clear_draft(e.door);
             return Outcome::pop();
         }
         if tag == "discard:yes" {
+            self.clear_draft(e.door);
             return Outcome::pop();
         }
         if tag == "discard:no" {
@@ -2309,11 +2517,13 @@ impl RoomScreen for ReadingForm {
             if let Input::Option(code) = input {
                 self.metric = code.clone();
                 self.dirty = true;
+                self.save_draft(e);
             }
             return Outcome::default();
         }
         if matches!(input, Input::Text(_)) {
             self.dirty = true;
+            self.save_draft(e);
             return Outcome::default();
         }
         if tag != "reading:save" {
@@ -2326,14 +2536,26 @@ impl RoomScreen for ReadingForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-        let Ok(parsed_val) = raw_val.parse::<f64>() else {
-            return Outcome::refuse(&words::invalid_number(EN));
-        };
-        let stored_val = match (units, self.metric.as_str()) {
-            (Units::Imperial, "weight_kg") => parsed_val / 2.204_622_621_8,
-            (Units::Imperial, "body_temp_c") => (parsed_val - 32.0) * 5.0 / 9.0,
-            _ => parsed_val,
-        };
+        let value_changed =
+            self.id.is_none() || self.original_value.as_deref() != Some(raw_val.as_str());
+        let mut stored_val = None;
+        if value_changed {
+            let Ok(parsed_val) = raw_val.parse::<f64>() else {
+                return Outcome::refuse(&words::invalid_number(EN));
+            };
+            if !parsed_val.is_finite() {
+                return Outcome::refuse(&words::invalid_number(EN));
+            }
+            let converted = match (units, self.metric.as_str()) {
+                (Units::Imperial, "weight_kg") => parsed_val / 2.204_622_621_8,
+                (Units::Imperial, "body_temp_c") => (parsed_val - 32.0) * 5.0 / 9.0,
+                _ => parsed_val,
+            };
+            if !converted.is_finite() {
+                return Outcome::refuse(&words::invalid_number(EN));
+            }
+            stored_val = Some(converted);
+        }
         let at =
             e.ui.fields
                 .value("at")
@@ -2342,7 +2564,9 @@ impl RoomScreen for ReadingForm {
                 .to_owned();
         let mut obj = Map::new();
         obj.insert("at".to_owned(), Value::String(at));
-        obj.insert("value".to_owned(), json!(stored_val));
+        if let Some(value) = stored_val {
+            obj.insert("value".to_owned(), json!(value));
+        }
         if self.metric == "blood_pressure" {
             let raw_v2 =
                 e.ui.fields
@@ -2353,6 +2577,9 @@ impl RoomScreen for ReadingForm {
             let Ok(v2) = raw_v2.parse::<f64>() else {
                 return Outcome::refuse(&words::reading_bp_needs_both(EN));
             };
+            if !v2.is_finite() {
+                return Outcome::refuse(&words::invalid_number(EN));
+            }
             obj.insert("value2".to_owned(), json!(v2));
         }
         let ctx =
@@ -2363,19 +2590,25 @@ impl RoomScreen for ReadingForm {
                 .to_owned();
         if !ctx.is_empty() {
             obj.insert("context".to_owned(), Value::String(ctx));
+        } else if self.id.is_some() {
+            obj.insert("context".to_owned(), Value::Null);
         }
         let act = if let Some(id) = &self.id {
             obj.insert("id".to_owned(), Value::String(id.clone()));
-            if let Some(rev) = self.expected_rev {
-                obj.insert("expected_rev".to_owned(), json!(rev));
-            }
+            let Some(rev) = self.expected_rev else {
+                return Outcome::refuse(&reminder_words::error_not_found(EN));
+            };
+            obj.insert("expected_rev".to_owned(), json!(rev));
             Act::new("reading.edit", Value::Object(obj))
         } else {
             obj.insert("metric".to_owned(), Value::String(self.metric.clone()));
             Act::new("reading.add", Value::Object(obj))
         };
         match e.door.act(&act) {
-            Ok(_) => Outcome::pop(),
+            Ok(_) => {
+                self.clear_draft(e.door);
+                Outcome::pop()
+            }
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }
@@ -2706,9 +2939,9 @@ impl RoomScreen for HealthTrash {
                     let meta = format!(
                         "{} {} · {} {}",
                         shared::trash_deleted(EN),
-                        &item.deleted_at[..10.min(item.deleted_at.len())],
+                        item.deleted_at.get(..10).unwrap_or(&item.deleted_at),
                         shared::trash_erased(EN),
-                        &item.purge_at[..10.min(item.purge_at.len())],
+                        item.purge_at.get(..10).unwrap_or(&item.purge_at),
                     );
                     blocks::trash_row(
                         &mut b.sel,
@@ -2716,7 +2949,7 @@ impl RoomScreen for HealthTrash {
                         &title,
                         &meta,
                         Handler::Act(Act::new("entity.restore", json!({ "ids": [item.id] }))),
-                        Handler::Open(format!("health/trash/purge/{}", item.id)),
+                        Handler::Open(format!("health/trash/purge/{}/{}", item.id, item.kind)),
                     )
                 })
                 .collect();
@@ -2744,7 +2977,7 @@ impl RoomScreen for HealthTrash {
     }
 
     fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "next_page" {
+        if tag.starts_with("next:") {
             self.loaded = self.page_size().saturating_add(50);
         }
         Outcome::default()
@@ -2753,6 +2986,7 @@ impl RoomScreen for HealthTrash {
 
 struct PurgeConfirm {
     id: String,
+    kind: String,
 }
 
 impl RoomScreen for PurgeConfirm {
@@ -2761,10 +2995,12 @@ impl RoomScreen for PurgeConfirm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = fill(
-            &shared::trash_purge_title(EN),
-            &[("noun", &shared::trash_noun_workout(EN))],
-        );
+        let noun = match self.kind.as_str() {
+            "reading" => shared::trash_noun_reading(EN),
+            "workout" => shared::trash_noun_workout(EN),
+            _ => shared::trash_noun_item(EN),
+        };
+        let title = fill(&shared::trash_purge_title(EN), &[("noun", &noun)]);
         let confirm = blocks::confirm(
             &mut b.sel,
             Confirm {
@@ -2831,7 +3067,7 @@ impl RoomScreen for EmptyTrashConfirm {
         }
         match e.door.act(&Act::new(
             "entity.empty_trash",
-            json!({ "kinds": ["workout", "reading"] }),
+            json!({ "kind": "workout", "with_kind": "reading" }),
         )) {
             Ok(_) => Outcome::pop(),
             Err(refused) => Outcome::refuse(&refused.0),

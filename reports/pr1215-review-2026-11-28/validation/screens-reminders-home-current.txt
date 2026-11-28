@@ -1,0 +1,18 @@
+   Compiling centraid-api-proto v1.0.0-alpha.0 (/workspace/centraid/crates/api-proto)
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+   Compiling centraid-protocol v1.0.0-alpha.0 (/workspace/centraid/crates/protocol)
+   Compiling centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 31.18s
+     Running tests/room_calendar_reminders_home.rs (target/debug/deps/room_calendar_reminders_home-307d30eed9174f65)
+
+running 7 tests
+test editing_task_notes_preserves_zoned_due_and_clears_empty_optional_fields ... ok
+test home_springboard_and_vault_wide_search_with_correction_and_containers ... ok
+test calendar_day_grid_needs_reply_detail_ics_and_trash ... ok
+test reminders_use_zoned_due_day_and_display_local_time ... ok
+test reminders_smart_lists_subtasks_typed_date_chips_and_holder_confirm ... ok
+test restore_inverse_undo_restores_edited_event_and_refuses_when_changed_since ... ok
+test calendar_year_uses_one_day_count_projection_with_full_day_labels ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s

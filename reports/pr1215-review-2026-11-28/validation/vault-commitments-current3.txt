@@ -1,0 +1,35 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+    Finished `test` profile [unoptimized] target(s) in 19.13s
+     Running tests/commitments.rs (target/debug/deps/commitments-4bb403418514c939)
+
+running 13 tests
+test a_sealed_column_is_named_by_neither_text_writer_as_text ... ok
+test every_blob_column_is_a_slot_or_omitted_and_has_a_renter ... ok
+test every_column_the_past_index_reads_is_findable ... ok
+test a_noop_write_touches_nothing_and_a_mixed_commit_shares_one_instant ... ok
+test every_foreign_key_column_leads_an_index ... ok
+test every_kind_has_exactly_one_host_and_the_hosts_are_exactly_the_composite_cascade_keys ... ok
+test every_hash_in_the_file_sits_in_a_foreign_key_into_blob ... ok
+test no_check_or_trigger_names_a_value_a_lookup_table_holds ... ok
+test every_text_column_is_findable_sealed_or_argued_out ... FAILED
+test the_lookup_seeds_equal_the_rust_lists_that_mirror_them ... ok
+test the_trash_pair_lives_on_entity_only ... ok
+test a_dropped_vault_learns_statistics_for_its_plannable_reads ... ok
+test a_closed_vault_learns_statistics_for_its_plannable_reads ... ok
+
+failures:
+
+---- every_text_column_is_findable_sealed_or_argued_out stdout ----
+
+thread 'every_text_column_is_findable_sealed_or_argued_out' (606867) panicked at crates/vault/tests/commitments.rs:1160:17:
+occurrence.location is called findable but no writer selects it from that table
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_text_column_is_findable_sealed_or_argued_out
+
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.60s
+
+error: test failed, to rerun pass `-p centraid-vault --test commitments`

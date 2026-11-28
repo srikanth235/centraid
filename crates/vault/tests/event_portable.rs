@@ -88,6 +88,30 @@ fn an_event_is_written_with_escaping_folding_and_its_own_zone() {
 }
 
 #[test]
+fn event_url_line_breaks_are_percent_encoded_not_emitted_as_new_properties() {
+    let w = World::new("ics_url_lines");
+    w.ok(
+        "event.propose",
+        json!({ "title": "Review", "starts": "2026-03-02T09:00",
+                "url": "https://example.test/item\r\nSUMMARY:Injected" }),
+    );
+    let (_, text) = file(&w, json!({}));
+    let output = lines(&text);
+    assert!(has(
+        &output,
+        "URL:https://example.test/item%0D%0ASUMMARY:Injected"
+    ));
+    assert!(!has(&output, "SUMMARY:Injected"));
+    assert_eq!(
+        output
+            .iter()
+            .filter(|line| line.starts_with("URL:"))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn all_day_and_floating_events_keep_their_reading() {
     let w = World::new("ics_forms");
     w.ok(
@@ -124,8 +148,12 @@ fn a_series_carries_its_rule_its_skipped_day_and_its_moved_day() {
     w.ok(
         "event.edit_occurrence",
         json!({ "id": id, "original_start": "2026-03-16T08:00:00.000Z",
-                "action": "override", "starts": "2026-03-16T11:00", "ends": "2026-03-16T11:30",
-                "title": "Late standup" }),
+                "action": "override", "starts": "2026-03-16T11:00", "title": "Late standup" }),
+    );
+    w.ok(
+        "event.edit_occurrence",
+        json!({ "id": id, "original_start": "2026-03-23T08:00:00.000Z",
+                "action": "override", "title": "Renamed standup" }),
     );
     let (_, text) = file(&w, json!({ "event_id": id }));
     let l = lines(&text);
@@ -134,10 +162,17 @@ fn a_series_carries_its_rule_its_skipped_day_and_its_moved_day() {
     assert!(has(&l, "RECURRENCE-ID;TZID=Europe/Paris:20260316T090000"));
     assert!(has(&l, "SUMMARY:Late standup"));
     assert!(has(&l, "DTSTART;TZID=Europe/Paris:20260316T110000"));
-    assert_eq!(text.matches("BEGIN:VEVENT").count(), 2);
+    assert!(has(&l, "DTEND;TZID=Europe/Paris:20260316T113000"));
+    assert!(has(&l, "RECURRENCE-ID;TZID=Europe/Paris:20260323T090000"));
+    assert!(has(&l, "SUMMARY:Renamed standup"));
+    assert!(has(&l, "DTEND;TZID=Europe/Paris:20260323T093000"));
+    assert_eq!(text.matches("BEGIN:VEVENT").count(), 3);
     let uids: Vec<_> = l.iter().filter(|x| x.starts_with("UID:")).collect();
-    assert_eq!(uids.len(), 2);
-    assert_eq!(uids[0], uids[1], "the moved day is the same event");
+    assert_eq!(uids.len(), 3);
+    assert!(
+        uids.iter().all(|uid| *uid == uids[0]),
+        "overrides are the same event"
+    );
 }
 
 #[test]

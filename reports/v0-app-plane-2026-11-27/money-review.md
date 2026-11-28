@@ -2,6 +2,8 @@
 
 This packet records observable Money behavior for owner review. It does not request or record M4 approval, and it does not mark a progress checkbox.
 
+Historical evidence: captures and results below predate the 2026-11-28 full review. That review identified cross-currency totals (C7), non-unique category paging (C14), partial statement imports and incomplete Undo payloads. The [current Screens](../pr1215-review-2026-11-28/screens.md), [Vault/Domain](../pr1215-review-2026-11-28/vault-domain.md), and [Core ledgers](../pr1215-review-2026-11-28/core-services.md) track each repair and its limits. The older P2/P4/P7/P10 evidence does not prove those paths safe, and M4 remains unapproved.
+
 ## Evidence scope
 
 Room captures are protobuf `Room` responses from the real Rust Core runtime after registered vault commands. Android previews are Compose/Robolectric renderings of those Room protobufs, not device screenshots, native UI approval, or evidence that an OS action completed. The Android renderer produced light and dark variants for all current fixtures.

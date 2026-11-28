@@ -16,6 +16,7 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
         val dateId: String = "",
         val fieldId: String = "",
         val atMs: Long = 0L,
+        val ownerVaultId: String = "",
     )
 
     @Synchronized
@@ -27,8 +28,9 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
         dateId: String = "",
         fieldId: String = "",
         atMs: Long = System.currentTimeMillis(),
+        ownerVaultId: String = "",
     ): Press? {
-        val press = Press(pressId, notificationId, verb, entityId, dateId, fieldId, atMs)
+        val press = Press(pressId, notificationId, verb, entityId, dateId, fieldId, atMs, ownerVaultId)
         return if (prefs.edit().putString(KEY + pressId, encode(press)).commit()) press else null
     }
 
@@ -40,7 +42,12 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
     @Synchronized
     fun acknowledge(answer: NotificationAnswered) {
         val press = prefs.getString(KEY + answer.press_id, null)?.let(::decode) ?: return
-        if (press.notificationId == answer.notification_id && press.verb == answer.verb.value) remove(press.pressId)
+        if (press.notificationId == answer.notification_id &&
+            press.verb == answer.verb.value &&
+            press.ownerVaultId == answer.owner_vault_id
+        ) {
+            remove(press.pressId)
+        }
     }
 
     @Synchronized
@@ -55,6 +62,7 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
         press.dateId,
         press.fieldId,
         press.atMs.toString(),
+        press.ownerVaultId,
     ).joinToString("\n")
 
     private fun decode(text: String): Press? {
@@ -69,6 +77,9 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
             dateId = parts.getOrNull(4).orEmpty(),
             fieldId = parts.getOrNull(5).orEmpty(),
             atMs = parts.getOrNull(6)?.toLongOrNull() ?: 0L,
+            // Older outbox rows had no owner. Keep them unbound so Core safely settles them as
+            // WRONG_VAULT instead of rebinding a stale tap to whichever vault is open now.
+            ownerVaultId = parts.getOrNull(7).orEmpty(),
         )
     }
 

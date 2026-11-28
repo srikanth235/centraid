@@ -185,7 +185,7 @@ pub const MESSAGES: Read<MessageRow> = read(
         sql: "SELECT thread_id, ordinal, role, text, outcome, refusal, notice, created_at \
               FROM message \
               WHERE thread_id = :thread_id \
-              ORDER BY ordinal ASC LIMIT 200",
+              ORDER BY ordinal ASC LIMIT 201",
         params: &[param("thread_id", ParamTy::Id)],
         reads: &["message"],
         across: &[],
@@ -203,7 +203,7 @@ pub const MESSAGE_CARDS: Read<MessageCardRow> = read(
                      e.kind AS entity_kind, e.title AS entity_title, e.deleted_at AS entity_deleted_at \
               FROM message_card c LEFT JOIN entity e ON e.id = c.entity_id \
               WHERE c.thread_id = :thread_id \
-              ORDER BY c.ordinal ASC, c.position ASC LIMIT 200",
+              ORDER BY c.ordinal ASC, c.position ASC LIMIT 201",
         params: &[param("thread_id", ParamTy::Id)],
         reads: &["message_card"],
         across: &["entity"],
@@ -221,7 +221,7 @@ pub const MESSAGE_ATTACHMENTS: Read<MessageAttachmentRow> = read(
                      e.kind AS entity_kind, e.title AS entity_title, e.deleted_at AS entity_deleted_at \
               FROM message_attachment a LEFT JOIN entity e ON e.id = a.entity_id \
               WHERE a.thread_id = :thread_id \
-              ORDER BY a.ordinal ASC, a.position ASC LIMIT 200",
+              ORDER BY a.ordinal ASC, a.position ASC LIMIT 201",
         params: &[param("thread_id", ParamTy::Id)],
         reads: &["message_attachment"],
         across: &["entity"],
@@ -238,7 +238,7 @@ pub const CONCEPTS_BY_KIND: Read<ConceptRow> = read(
         sql: "SELECT c.id, c.kind, c.key, e.title \
               FROM concept c JOIN entity e ON e.id = c.id \
               WHERE c.kind = :kind AND e.deleted_at IS NULL \
-              ORDER BY c.key ASC LIMIT 100",
+              ORDER BY c.key ASC LIMIT 101",
         params: &[param("kind", ParamTy::Text)],
         reads: &["concept"],
         across: &["entity"],

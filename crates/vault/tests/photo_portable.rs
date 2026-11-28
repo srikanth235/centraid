@@ -137,12 +137,27 @@ fn the_trash_the_missing_the_undated_and_the_duplicates() {
     let gone = w.photo(b"gone", "image/jpeg", taken("2025-03-04T08:00:00.000Z", 0));
     w.ok("entity.trash", json!({ "id": gone }));
     let undated = w.photo(b"undated", "image/heic", json!({}));
-    // A photograph whose bytes never arrived on this phone is counted, not written.
-    let hash = centraid_vault::blob::content_digest(b"far away");
-    w.ok("blob.stage", json!({ "hash": hash, "size": 8 }));
-    w.ok(
-        "photo.add",
-        json!({ "blob": hash, "media_type": "image/jpeg" }),
+    // The photo was validly claimed when its bytes were present; a later local file loss is
+    // counted, not written, by the archive.
+    let missing = w.photo(b"far away", "image/jpeg", json!({}));
+    let hash =
+        w.scratch
+            .vault
+            .read(|connection| {
+                Ok(connection.query_row(
+                    "SELECT blob FROM photo WHERE id = ?1",
+                    [&missing],
+                    |row| row.get::<_, String>(0),
+                )?)
+            })
+            .expect("a blob reference");
+    assert!(
+        w.scratch
+            .vault
+            .blobs()
+            .expect("a store")
+            .remove(&hash)
+            .expect("removed bytes")
     );
 
     let (out, entries) = w.zip(json!({}));

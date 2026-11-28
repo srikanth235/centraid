@@ -138,12 +138,29 @@ pub fn qualifier_of_code(code: &str) -> Option<String> {
 /// log, the stored question, the card) holds [`SEALED_PLACEHOLDER`] in their place.
 #[must_use]
 pub fn typed_secrets(input: &Value) -> Vec<String> {
-    secret_keys()
-        .into_iter()
+    let keys = secret_keys();
+    let mut secrets: Vec<String> = keys
+        .iter()
         .filter_map(|column| input.get(column)?.as_str())
         .filter(|text| !text.is_empty() && *text != SEALED_PLACEHOLDER)
         .map(str::to_owned)
-        .collect()
+        .collect();
+    if let Some(fields) = input.get("fields").and_then(Value::as_array) {
+        secrets.extend(fields.iter().filter_map(|field| {
+            let key = field.get("field_key").and_then(Value::as_str);
+            let kind = field.get("kind").and_then(Value::as_str);
+            if !key.is_some_and(|key| keys.contains(&key))
+                && !matches!(kind, Some("sealed" | "otp" | "file"))
+            {
+                return None;
+            }
+            let value = field.get("value")?.as_str()?;
+            (!value.is_empty() && value != SEALED_PLACEHOLDER).then(|| value.to_owned())
+        }));
+    }
+    secrets.sort();
+    secrets.dedup();
+    secrets
 }
 
 /// The input with each typed secret replaced by the placeholder.
@@ -155,6 +172,26 @@ pub fn masked(input: &Value) -> Value {
             && cell.as_str().is_some_and(|text| !text.is_empty())
         {
             *cell = json!(SEALED_PLACEHOLDER);
+        }
+    }
+    if let Some(fields) = out.get_mut("fields").and_then(Value::as_array_mut) {
+        for field in fields {
+            let sealed = field
+                .get("field_key")
+                .and_then(Value::as_str)
+                .is_some_and(|key| secret_keys().contains(&key))
+                || matches!(
+                    field.get("kind").and_then(Value::as_str),
+                    Some("sealed" | "otp" | "file")
+                );
+            if sealed
+                && field
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.is_empty())
+            {
+                field["value"] = json!(SEALED_PLACEHOLDER);
+            }
         }
     }
     out
@@ -244,10 +281,21 @@ mod tests {
 
     #[test]
     fn a_typed_secret_is_masked_and_redacted_by_whole_token() {
-        let input = json!({"item_id": "i", "password": "4471", "cvv": "«sealed»", "notes": "x"});
-        assert_eq!(typed_secrets(&input), vec!["4471".to_owned()]);
-        assert_eq!(masked(&input)["password"], json!("«sealed»"));
-        assert_eq!(masked(&input)["notes"], json!("x"));
+        let input = json!({"item_id":"i", "fields":[
+            {"field_key":"password","value":"4471"},
+            {"field_key":"cvv","value":"«sealed»"},
+            {"field_key":"content","value":"private note"},
+            {"field_key":"notes","value":"ordinary"}
+        ]});
+        assert_eq!(
+            typed_secrets(&input),
+            vec!["4471".to_owned(), "private note".to_owned()]
+        );
+        let masked = masked(&input);
+        assert_eq!(masked["fields"][0]["value"], json!("«sealed»"));
+        assert_eq!(masked["fields"][1]["value"], json!("«sealed»"));
+        assert_eq!(masked["fields"][2]["value"], json!("«sealed»"));
+        assert_eq!(masked["fields"][3]["value"], json!("ordinary"));
         assert_eq!(
             redact(
                 "save my gym code 4471, not 44712 or a4471.",
@@ -255,5 +303,49 @@ mod tests {
             ),
             "save my gym code «sealed», not 44712 or a4471."
         );
+    }
+
+    #[test]
+    fn custom_sealed_otp_and_file_values_are_masked_but_plain_custom_fields_are_not() {
+        let input = json!({"fields":[
+            {"field_key":"door_code","kind":"sealed","value":"1234"},
+            {"field_key":"totp_custom","kind":"otp","value":"JBSWY3DPEHPK3PXP"},
+            {"field_key":"identity_file","kind":"file","value":"passport.pdf"},
+            {"field_key":"private_key","value":"old-known-key"},
+            {"field_key":"website","kind":"url","value":"https://example.test"},
+            {"field_key":"comment","kind":"text","value":"ordinary"}
+        ]});
+        assert_eq!(
+            typed_secrets(&input),
+            vec![
+                "1234".to_owned(),
+                "JBSWY3DPEHPK3PXP".to_owned(),
+                "old-known-key".to_owned(),
+                "passport.pdf".to_owned(),
+            ]
+        );
+        let masked = masked(&input);
+        for index in [0, 1, 2, 3] {
+            assert_eq!(masked["fields"][index]["value"], json!(SEALED_PLACEHOLDER));
+        }
+        assert_eq!(masked["fields"][4]["value"], json!("https://example.test"));
+        assert_eq!(masked["fields"][5]["value"], json!("ordinary"));
+    }
+
+    #[test]
+    fn malformed_sealed_fields_without_keys_are_still_masked_before_logging() {
+        let input = json!({"fields":[
+            {"kind":"sealed","value":"door secret"},
+            {"kind":"otp","value":"123456"},
+            {"kind":"text","value":"plain text"}
+        ]});
+        assert_eq!(
+            typed_secrets(&input),
+            vec!["123456".to_owned(), "door secret".to_owned()]
+        );
+        let masked = masked(&input);
+        assert_eq!(masked["fields"][0]["value"], json!(SEALED_PLACEHOLDER));
+        assert_eq!(masked["fields"][1]["value"], json!(SEALED_PLACEHOLDER));
+        assert_eq!(masked["fields"][2]["value"], json!("plain text"));
     }
 }

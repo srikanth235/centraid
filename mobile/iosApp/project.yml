@@ -207,7 +207,7 @@ targets:
         # chooses on Connect are ordinary read types and need nothing more.
         # There is no share type anywhere in this bundle: the usage string
         # below is `NSHealthShareUsageDescription` alone, and
-        # `healthkit-read-only` (`cargo xtask rules`) fails on an `NSHealthUpdateUsageDescription`,
+        # `health-read-only` (`cargo xtask rules`) fails on an `NSHealthUpdateUsageDescription`,
         # a non-empty access list, or a `toShare` that is not `[]`.
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []

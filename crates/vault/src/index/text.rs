@@ -27,7 +27,8 @@
 //! separate `search_past` index (`crate::index::past`), keyed to the live item, so
 //! a search that reads what an item says now never reads them, and the door
 //! answers the item once, flagged when only an earlier version matched. A Locker
-//! item's history is sealed and is not indexed.
+//! item's sealed values are masked in history and are not indexed; its plain fields are searchable
+//! in the live row and in earlier versions.
 //!
 //! A renamed or removed labelling entity re-indexes what it labelled:
 //! [`crate::index::reindex`] asks the question in the other direction.
@@ -89,6 +90,10 @@ pub fn text_of(connection: &Connection, id: &str, kind: Kind) -> Result<Option<S
                JOIN entity pe ON pe.id = pl.id AND pe.deleted_at IS NULL WHERE v.id = ?1
              UNION ALL SELECT c.title FROM event v JOIN entity ev ON ev.id = v.id JOIN entity c ON c.id = ev.parent_id AND c.deleted_at IS NULL WHERE v.id = ?1
              UNION ALL SELECT location FROM event WHERE id = ?1
+             UNION ALL SELECT name FROM event_guest
+               WHERE event_id = ?1 AND name IS NOT NULL AND name NOT LIKE 'lk1:%'
+             UNION ALL SELECT address FROM event_guest
+               WHERE event_id = ?1 AND address IS NOT NULL AND address NOT LIKE 'lk1:%'
              UNION ALL SELECT title FROM (
                  SELECT title FROM occurrence WHERE series_id = ?1 AND title IS NOT NULL
                   ORDER BY original_start)
@@ -97,6 +102,9 @@ pub fn text_of(connection: &Connection, id: &str, kind: Kind) -> Result<Option<S
                   ORDER BY original_start)
              UNION ALL SELECT url FROM (
                  SELECT url FROM occurrence WHERE series_id = ?1 AND url IS NOT NULL
+                  ORDER BY original_start)
+             UNION ALL SELECT location FROM (
+                 SELECT location FROM occurrence WHERE series_id = ?1 AND location IS NOT NULL
                   ORDER BY original_start)",
             id,
         )?,

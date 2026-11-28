@@ -263,8 +263,7 @@ const DEPENDENTS: &str = "\
 /// (the alerts included: `alerts::sync` writes them from the reminder rows) is emptied, every searchable entity
 /// is owed, and the queue is drained to the end.
 ///
-/// What a restored vault runs (through the idle pass, a bounded batch at a time, not through this
-/// call: this one holds the vault for the length of the index), and what the tests compare the
+/// What a restored vault runs, in bounded write batches, and what the tests compare the
 /// incremental index with. May be called inside a commit (then it is that commit's writes).
 ///
 /// # Errors
@@ -282,7 +281,7 @@ pub fn rebuild(connection: &Connection, now: i64) -> Result<()> {
     connection.execute("DELETE FROM search_owed", [])?;
     owe_everything(connection)?;
     while owed_count(connection)? > 0 {
-        drain_batch(connection, usize::MAX >> 16, now)?;
+        drain_batch(connection, OWED_BATCH, now)?;
     }
     // A rebuilt index is a new one, and the planner has statistics of the old.
     optimize(connection);
@@ -779,7 +778,15 @@ pub fn is_index_file(vault_path: &std::path::Path, candidate: &std::path::Path) 
     let Some(base) = index.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
-    candidate.parent() == index.parent()
+    let candidate_parent = candidate
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let index_parent = index
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    candidate_parent == index_parent
         && name.strip_prefix(base).is_some_and(|rest| {
             matches!(rest, "" | "-wal" | "-shm" | "-journal" | ".founding")
                 || rest.starts_with(".founding-")
@@ -789,6 +796,23 @@ pub fn is_index_file(vault_path: &std::path::Path, candidate: &std::path::Path) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_relative_vault_matches_its_index_and_sidecars() {
+        let vault = std::path::Path::new("vault.db");
+        assert!(is_index_file(
+            vault,
+            std::path::Path::new("./vault.index.db")
+        ));
+        assert!(is_index_file(
+            vault,
+            std::path::Path::new("./vault.index.db-wal")
+        ));
+        assert!(!is_index_file(
+            vault,
+            std::path::Path::new("./other.index.db")
+        ));
+    }
 
     /// The list a reader filters by and the function the index is written from
     /// are one fact: a kind is in `SEARCHABLE` exactly when `text_of` has an

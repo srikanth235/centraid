@@ -39,6 +39,7 @@ import dev.centraid.core.CentraidCore
 import dev.centraid.core.CoreOutcome
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal object Notify {
     const val CHANNEL: String = "reminders"
@@ -49,7 +50,9 @@ internal object Notify {
     const val EXTRA_DATE_ID: String = "dev.centraid.notify.DATE_ID"
     const val EXTRA_FIELD_ID: String = "dev.centraid.notify.FIELD_ID"
     const val EXTRA_OPEN_URL: String = "dev.centraid.notify.OPEN_URL"
+    const val EXTRA_OWNER_VAULT_ID: String = "dev.centraid.notify.OWNER_VAULT_ID"
     const val PENDING_CAP: Int = 50
+    internal const val ANSWER_GRACE_MS: Long = 8_000L
     private const val EXTRA_FINGERPRINT: String = "dev.centraid.notify.SOURCE_FINGERPRINT"
     private val NON_TASK_TARGET_CATEGORIES: Set<String> = setOf(
         "alert.event",
@@ -73,6 +76,9 @@ internal object Notify {
         val app = context.applicationContext
         val store = NotifyStore(app)
         val manager = NotificationManagerCompat.from(app)
+        if (request.owner_vault_id != store.activeOwner()) {
+            return NotificationsScheduled(delivered = delivered(app, store.activeOwner()))
+        }
         val held = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val permission = when (
@@ -95,12 +101,15 @@ internal object Notify {
             }
         }
         val count = when (permission) {
-            NotificationPermission.NOTIFICATION_PERMISSION_GRANTED -> hold(app, store, manager, request)
+            NotificationPermission.NOTIFICATION_PERMISSION_GRANTED ->
+                if (request.owner_vault_id == store.activeOwner()) hold(app, store, manager, request) else 0
             // REFUSED IS QUIET: everything held goes, nothing is scheduled and nothing is said.
             NotificationPermission.NOTIFICATION_PERMISSION_DENIED -> {
-                store.load().all.forEach { cancel(app, manager, it.notification_id) }
-                delivered(app).forEach { manager.cancel(it.notification_id, SLOT) }
-                store.save(ScheduleNotifications())
+                if (request.owner_vault_id == store.activeOwner()) {
+                    store.load(request.owner_vault_id).all.forEach { cancel(app, manager, it.notification_id) }
+                    delivered(app, request.owner_vault_id).forEach { manager.cancel(it.notification_id, SLOT) }
+                    store.save(ScheduleNotifications(owner_vault_id = request.owner_vault_id))
+                }
                 0
             }
             else -> 0
@@ -125,17 +134,18 @@ internal object Notify {
             channel_shown = channel?.name?.toString().orEmpty(),
             backup_channel_off = backup != null && backup.importance == NotificationManagerCompat.IMPORTANCE_NONE,
             backup_channel_shown = backup?.name?.toString().orEmpty(),
-            delivered = delivered(app),
+            delivered = delivered(app, request.owner_vault_id),
         )
     }
 
     /** Make the OS hold [request]'s set; how many alarms are pending now. */
     private fun hold(app: Context, store: NotifyStore, manager: NotificationManagerCompat, request: ScheduleNotifications): Int {
         val now = System.currentTimeMillis()
-        val recorded = store.load().all
-        val showing = showingIds(manager)
+        val owner = request.owner_vault_id
+        val recorded = store.load(owner).all
+        val showing = showingIds(manager, owner)
         val immediates = request.all.filter { it.immediate }.map { it.notification_id }.toSet()
-        val seen = NotifyPlan.rememberedImmediates(immediates, store.seenImmediates(), showing.toSet())
+        val seen = NotifyPlan.rememberedImmediates(immediates, store.seenImmediates(owner), showing.toSet())
         val plan = NotifyPlan.reconcile(
             wanted = request.all,
             live = request.live_ids,
@@ -175,19 +185,23 @@ internal object Notify {
         store.save(next)
         plan.schedule.forEach { arm(app, it.notification_id, it.fire_at_ms) }
         val posted = plan.post.filter { post(app, it, next) }.map { it.notification_id }
-        store.rememberImmediates(seen + posted)
+        store.rememberImmediates(seen + posted, owner)
         return plan.schedule.size
     }
 
     /** The ids of the notifications this app has on the screen now, asked of the OS and not remembered. */
-    private fun showingIds(manager: NotificationManagerCompat): List<String> =
-        manager.activeNotifications.filter { it.id == SLOT }.mapNotNull { it.tag }
+    private fun showingIds(manager: NotificationManagerCompat, ownerVaultId: String): List<String> =
+        manager.activeNotifications.filter { shown ->
+            shown.id == SLOT && shown.notification.extras.getString(EXTRA_OWNER_VAULT_ID).orEmpty() == ownerVaultId
+        }.mapNotNull { it.tag }
 
     /** An alarm fired: the notification it was set for, worded from the record. */
     fun deliver(context: Context, notificationId: String) {
         val app = context.applicationContext
         val store = NotifyStore(app)
-        val record = store.load()
+        val owner = store.activeOwner()
+        if (owner.isEmpty()) return
+        val record = store.load(owner)
         val item = record.all.firstOrNull { it.notification_id == notificationId } ?: return
         if (post(app, item, record) && !item.immediate && !store.deliveredTimed(item)) {
             // This is only a rearm cache. A failed disk commit cannot promise no replay after a crash.
@@ -199,11 +213,14 @@ internal object Notify {
     fun rearm(context: Context) {
         val app = context.applicationContext
         val store = NotifyStore(app)
-        val record = store.load()
-        if (record.all.isEmpty() || !NotificationManagerCompat.from(app).areNotificationsEnabled()) return
+        val owner = store.activeOwner()
+        if (owner.isEmpty() || !NotificationManagerCompat.from(app).areNotificationsEnabled()) return
+        val record = store.load(owner)
+        if (record.all.isEmpty()) return
         val now = System.currentTimeMillis()
+        val manager = NotificationManagerCompat.from(app)
         // ONE THAT ALREADY SOUNDED (its alarm fired before this broadcast) IS NOT SAID AGAIN.
-        val showing = showingIds(NotificationManagerCompat.from(app)).toSet()
+        val showing = showingIds(manager, owner).toSet()
         val kept = mutableListOf<PendingNotification>()
         for (item in record.all) {
             if (item.immediate) {
@@ -233,6 +250,7 @@ internal object Notify {
         entityId: String = "",
         dateId: String = "",
         fieldId: String = "",
+        ownerVaultId: String = "",
     ): Boolean {
         val app = context.applicationContext
         return answerWith(
@@ -244,6 +262,7 @@ internal object Notify {
             entityId = entityId,
             dateId = dateId,
             fieldId = fieldId,
+            ownerVaultId = ownerVaultId,
         )
     }
 
@@ -257,6 +276,8 @@ internal object Notify {
         dateId: String = "",
         fieldId: String = "",
         atMs: Long = System.currentTimeMillis(),
+        ownerVaultId: String = "",
+        replayTimeoutMs: Long = ANSWER_GRACE_MS,
     ): Boolean {
         val press = outbox.add(
             notificationId = notificationId,
@@ -265,13 +286,14 @@ internal object Notify {
             dateId = dateId,
             fieldId = fieldId,
             atMs = atMs,
+            ownerVaultId = ownerVaultId,
         ) ?: return false
         cancelBanner(notificationId)
-        replay(press)
+        withTimeoutOrNull(replayTimeoutMs) { replay(press) }
         return true
     }
 
-    suspend fun launched(context: Context, core: CentraidCore, ask: suspend () -> Boolean?) {
+    suspend fun launched(context: Context, core: CentraidCore, ask: suspend () -> Boolean?): String? {
         val outcome = core.call(
             Envelope(
                 request_id = 0,
@@ -286,8 +308,10 @@ internal object Notify {
                 ),
             ),
         )
-        val schedule = (outcome as? CoreOutcome.Answered)?.value?.response?.notify?.schedule ?: return
+        val schedule = (outcome as? CoreOutcome.Answered)?.value?.response?.notify?.schedule ?: return null
+        if (!switchActiveOwner(context.applicationContext, schedule.owner_vault_id)) return null
         applyAndReport(context, core, schedule, ask)
+        return schedule.owner_vault_id.ifEmpty { null }
     }
 
     suspend fun applyAndReport(
@@ -318,6 +342,7 @@ internal object Notify {
                 field_id = press.fieldId,
                 at_ms = press.atMs,
                 key = press.pressId,
+                owner_vault_id = press.ownerVaultId,
             )
         }
         val outcome = core.call(
@@ -327,11 +352,15 @@ internal object Notify {
             ),
         )
         val response = (outcome as? CoreOutcome.Answered)?.value?.response?.notify ?: return
+        val submitted = pending.associateBy(NotifyOutbox.Press::pressId)
         response.results.forEach { result ->
+            val original = submitted[result.id] ?: return@forEach
+            if (result.owner_vault_id != original.ownerVaultId) return@forEach
             when (result.outcome) {
                 NotifyPressOutcome.NOTIFY_PRESS_OUTCOME_APPLIED,
                 NotifyPressOutcome.NOTIFY_PRESS_OUTCOME_ALREADY,
                 NotifyPressOutcome.NOTIFY_PRESS_OUTCOME_EXPIRED,
+                NotifyPressOutcome.NOTIFY_PRESS_OUTCOME_WRONG_VAULT,
                 -> outbox.remove(result.id)
                 else -> Unit
             }
@@ -350,6 +379,17 @@ internal object Notify {
     private fun cancel(app: Context, manager: NotificationManagerCompat, notificationId: String) {
         cancelAlarm(app, notificationId)
         manager.cancel(notificationId, SLOT)
+    }
+
+    private fun switchActiveOwner(context: Context, nextOwner: String): Boolean {
+        val store = NotifyStore(context)
+        val previous = store.activeOwner()
+        if (previous == nextOwner) return true
+        val manager = NotificationManagerCompat.from(context)
+        // Empty `previous` can be a legacy unbound record from before owner-scoped partitions.
+        store.load(previous).all.forEach { cancel(context, manager, it.notification_id) }
+        delivered(context, previous).forEach { manager.cancel(it.notification_id, SLOT) }
+        return store.setActiveOwner(nextOwner)
     }
 
     private fun arm(app: Context, notificationId: String, atMs: Long) {
@@ -404,12 +444,14 @@ internal object Notify {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra(EXTRA_OPEN_URL, item.open_url)
                 .putExtra(EXTRA_ID, item.notification_id)
+                .putExtra(EXTRA_OWNER_VAULT_ID, item.owner_vault_id)
                 .putExtra(EXTRA_VERB, NotificationVerb.NOTIFICATION_VERB_OPEN.value)
         } else {
             Intent(app, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .setData(uriOf("open", item.notification_id, ""))
                 .putExtra(EXTRA_ID, item.notification_id)
+                .putExtra(EXTRA_OWNER_VAULT_ID, item.owner_vault_id)
                 .putExtra(EXTRA_VERB, NotificationVerb.NOTIFICATION_VERB_OPEN.value)
         }
 
@@ -430,7 +472,10 @@ internal object Notify {
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
-            .addExtras(Bundle().apply { putString(EXTRA_FINGERPRINT, item.source_fingerprint) })
+            .addExtras(Bundle().apply {
+                putString(EXTRA_FINGERPRINT, item.source_fingerprint)
+                putString(EXTRA_OWNER_VAULT_ID, item.owner_vault_id)
+            })
         if (item.thread_id.isNotEmpty()) builder.setGroup(item.thread_id)
         actionsFor(item, record.categories).forEach { action ->
             val answered = PendingIntent.getBroadcast(
@@ -442,7 +487,8 @@ internal object Notify {
                     .putExtra(EXTRA_VERB, action.verb.value)
                     .putExtra(EXTRA_ENTITY_ID, item.entity_id)
                     .putExtra(EXTRA_DATE_ID, item.date_id)
-                    .putExtra(EXTRA_FIELD_ID, item.field_id),
+                    .putExtra(EXTRA_FIELD_ID, item.field_id)
+                    .putExtra(EXTRA_OWNER_VAULT_ID, item.owner_vault_id),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             builder.addAction(
@@ -460,11 +506,13 @@ internal object Notify {
         return true
     }
 
-    private fun delivered(app: Context): List<DeliveredNotification> =
+    private fun delivered(app: Context, ownerVaultId: String): List<DeliveredNotification> =
         app.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
             .filter { it.id == SLOT && it.tag != null }
             .mapNotNull { shown ->
                 val id = shown.tag ?: return@mapNotNull null
+                val owner = shown.notification.extras.getString(EXTRA_OWNER_VAULT_ID).orEmpty()
+                if (owner != ownerVaultId) return@mapNotNull null
                 if (
                     !id.startsWith("alert|") &&
                     !id.startsWith("task|") &&
@@ -477,6 +525,7 @@ internal object Notify {
                 DeliveredNotification(
                     notification_id = id,
                     source_fingerprint = shown.notification.extras.getString(EXTRA_FINGERPRINT).orEmpty(),
+                    owner_vault_id = owner,
                 )
             }
 }

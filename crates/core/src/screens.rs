@@ -198,6 +198,32 @@ pub trait ScreenCtx {
         None
     }
 
+    /// Offer notices to Core's one notification scheduler.
+    ///
+    /// # Errors
+    /// Refuses when this Core has no notification service.
+    fn notify_offer(&self, producer: &str, offer: crate::notify::Offer) -> Result<()> {
+        let _ = (producer, offer);
+        Err(crate::error::CoreError::Unsupported {
+            type_url: "centraid.core.v1.NotifyRequest".to_owned(),
+        })
+    }
+
+    /// Ask for notification permission through Core's one scheduler.
+    ///
+    /// # Errors
+    /// Refuses when this Core has no notification service.
+    fn notify_ask_permission(&self) -> Result<()> {
+        Err(crate::error::CoreError::Unsupported {
+            type_url: "centraid.core.v1.NotifyRequest".to_owned(),
+        })
+    }
+
+    /// The latest OS facts accepted by Core's scheduler, if the shell has answered yet.
+    fn notify_facts(&self) -> Option<wire::NotificationsScheduled> {
+        None
+    }
+
     /// Cancel a Rust-owned whole-vault export when its screen is destroyed,
     /// including forced foreground replacement where no `Left` event is sent.
     fn cancel_vault_export(&self, _job_id: &str) {}
@@ -373,6 +399,27 @@ impl ScreenCtx for HandleState {
             return front.now_ms();
         }
         self.with_vault(|vault| Ok(vault.clock().now_ms())).ok()
+    }
+
+    fn notify_offer(&self, producer: &str, offer: crate::notify::Offer) -> Result<()> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return front.notify_offer(producer, offer);
+        }
+        self.screen_notify_offer(producer, offer)
+    }
+
+    fn notify_ask_permission(&self) -> Result<()> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return front.notify_ask_permission();
+        }
+        self.screen_notify_ask()
+    }
+
+    fn notify_facts(&self) -> Option<wire::NotificationsScheduled> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return front.notify_facts();
+        }
+        self.screen_notify_facts()
     }
 
     fn cancel_vault_export(&self, job_id: &str) {
@@ -756,6 +803,13 @@ impl crate::rooms::RoomCtx for HandleState {
             return HandleState::device(&front);
         }
         HandleState::device(self)
+    }
+
+    fn device_core_write(&self, key: &str, value: Option<&str>) -> Result<()> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return front.device_core_write(key, value);
+        }
+        HandleState::device_core_write(self, key, value)
     }
 
     fn vault_id(&self) -> String {

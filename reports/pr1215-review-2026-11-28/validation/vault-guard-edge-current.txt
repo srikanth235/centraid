@@ -1,0 +1,62 @@
+    Finished `test` profile [unoptimized] target(s) in 0.15s
+     Running tests/blob_release.rs (target/debug/deps/blob_release-2f3a9d5c429c3c95)
+
+running 17 tests
+test a_derivatives_file_is_a_rented_blob_that_follows_its_original ... ok
+test a_command_that_replaces_a_blob_and_collects_in_the_same_commit_keeps_the_earlier_bytes ... ok
+test a_clock_far_ahead_leaves_every_trashed_blob_in_the_backup ... ok
+test a_derivative_written_twice_is_one_row_and_both_tables_have_rowids ... ok
+test a_file_with_no_row_is_swept_and_a_file_with_one_is_not ... ok
+test a_new_column_that_references_blob_is_refused_until_the_backup_says_whose_it_is ... ok
+test collecting_inside_a_commit_still_frees_what_a_purge_in_that_commit_released ... ok
+test blob_collect_releases_the_files_it_collects ... ok
+test collecting_with_a_limit_takes_a_piece_and_says_when_more_is_left ... ok
+test derivative_drop_and_write_release_the_bytes_they_stop_naming ... ok
+test a_variants_shape_is_the_lookup_rows_has_out ... ok
+test re_adding_a_rotted_blob_replaces_the_bad_file ... ok
+test the_collector_and_the_backup_agree_on_every_column_that_rents_a_blob ... ok
+test the_file_sweep_looks_at_a_bounded_batch_and_resumes ... ok
+test the_backup_lists_no_blob_only_a_lapsed_entity_names ... ok
+test the_pass_collects_what_it_released_after_its_last_batch_in_pieces ... ok
+test earlier_bytes_are_kept_while_the_entity_lives_and_a_purge_frees_them ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.52s
+
+    Finished `test` profile [unoptimized] target(s) in 0.19s
+     Running tests/shared_verbs_edges.rs (target/debug/deps/shared_verbs_edges-2f4ea939e58f0eb1)
+
+running 4 tests
+test a_relation_label_is_a_concept_the_member_names_found_by_its_key_and_never_built ... ok
+test a_notes_about_takes_an_anchor_with_its_version_and_touches_the_note_and_no_other_edge_does ... ok
+test an_edge_joins_what_edge_shape_allows_and_says_so_in_a_sentence_when_it_does_not ... ok
+test an_ordered_relation_keeps_a_place_and_an_item_is_moved_by_one_update ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+    Finished `test` profile [unoptimized] target(s) in 0.16s
+     Running tests/deferred_blob_release.rs (target/debug/deps/deferred_blob_release-84c0194db94d041d)
+
+running 4 tests
+test rollback_does_not_remove_a_deferred_blob ... ok
+test nested_commands_share_the_outer_commit_instant ... ok
+test regular_blob_collection_still_removes_the_files_after_commit ... ok
+test release_waits_for_outer_commit_and_final_reference_check ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+    Finished `test` profile [unoptimized] target(s) in 0.35s
+     Running tests/edge_noop.rs (target/debug/deps/edge_noop-706597fc2883d49f)
+
+running 2 tests
+test duplicate_ordered_edge_add_preserves_position_and_reports_no_change ... ok
+test duplicate_edge_add_does_not_touch_anchored_owner_but_real_anchor_change_does ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+    Finished `test` profile [unoptimized] target(s) in 0.16s
+     Running unittests src/lib.rs (target/debug/deps/centraid_vault-5b0fca630c9d3f6c)
+
+running 1 test
+test index::tests::a_bare_relative_vault_matches_its_index_and_sidecars ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 263 filtered out; finished in 0.00s

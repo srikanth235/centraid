@@ -4,6 +4,8 @@ import android.content.Context
 import centraid.core.v1.LibraryStage
 import centraid.core.v1.RollPage
 import dev.centraid.core.CentraidCore
+import dev.centraid.design.KitWords
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,48 +16,83 @@ internal object CameraRollFollowReader {
         core: CentraidCore,
         cursor: String,
     ): String {
-        val page = LibraryRoll.page(context, cursor, PAGE_SIZE)
-        val stages = ArrayList<LibraryStageOutcome>(page.assets.size)
+        val state = decodeCursor(cursor)
+        val records = ArrayList<Pair<RollAssetRecord, LibraryStageOutcome>>()
+        val deferred = LinkedHashSet(state.deferredRefs)
         var pageBytes = 0L
-        var stagedCount = 0
-        for (asset in page.assets) {
-            if (stages.isNotEmpty() && asset.byteSize > MAX_PAGE_BYTES - pageBytes) break
-            if (stages.isEmpty() && asset.byteSize > MAX_SINGLE_ASSET_BYTES) {
-                throw IllegalStateException("Camera roll item exceeds the bounded staging size")
-            }
-            val stage = try {
-                LibraryRoll.stage(
-                    context,
-                    core,
-                    LibraryStage(ref = asset.ref, byte_size = asset.byteSize, changed_in_place = asset.changedInPlace),
-                )
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                if (stages.isNotEmpty()) break
-                throw failure
-            }
-            if (!stage.ready || stage.contentHash.length != 64 || stage.byteSize < 0L) {
-                // A missing, revoked or unreadable asset means this page did not complete. Do not
-                // advance its cursor or tell Core that the library was empty.
-                if (stages.isNotEmpty()) break
-                throw IllegalStateException("Camera roll item could not be staged")
-            }
-            if (!stage.mediaType.startsWith("image/") && !stage.mediaType.startsWith("video/")) {
-                if (stages.isNotEmpty()) break
-                throw IllegalStateException("Camera roll item is not an image or video")
-            }
-            if (stage.byteSize > MAX_SINGLE_ASSET_BYTES) {
-                if (stages.isNotEmpty()) break
-                throw IllegalStateException("Camera roll item exceeds the bounded staging size")
-            }
-            if (stages.isNotEmpty() && stage.byteSize > MAX_PAGE_BYTES - pageBytes) break
-            stages += stage
+        // Retry the bounded debt from an earlier partial pass first. Missing/deleted assets stay
+        // deferred: a partial MediaStore grant cannot prove that an absent row was removed.
+        val retryAssets = LibraryRoll.assetsForRefs(context, state.deferredRefs)
+        for (asset in retryAssets) {
+            val stage = stageIfUsable(context, core, asset) ?: continue
+            if (records.isNotEmpty() && stage.byteSize > MAX_PAGE_BYTES - pageBytes) continue
+            records += asset to stage
             pageBytes += stage.byteSize
-            stagedCount += 1
+            deferred.remove(asset.ref)
         }
-        val boundedPage = boundedPage(page, stagedCount)
-        return snapshotJson(boundedPage, stages)
+
+        val page = LibraryRoll.page(context, state.scanCursor, PAGE_SIZE)
+        var scanCursor = state.scanCursor
+        var processed = 0
+        var stoppedWithoutContinuation = false
+        for (asset in page.assets) {
+            if (records.isNotEmpty() && asset.byteSize > MAX_PAGE_BYTES - pageBytes) {
+                stoppedWithoutContinuation = true
+                break
+            }
+            val stage = stageIfUsable(context, core, asset)
+            if (stage != null && records.isNotEmpty() && stage.byteSize > MAX_PAGE_BYTES - pageBytes) {
+                stoppedWithoutContinuation = true
+                break
+            }
+            if (stage != null) {
+                records += asset to stage
+                pageBytes += stage.byteSize
+                scanCursor = asset.after
+                processed += 1
+                continue
+            }
+            val nextDeferred = LinkedHashSet(deferred).apply { add(asset.ref) }
+            if (nextDeferred.size > MAX_DEFERRED_ASSETS || encodeCursor(scanCursor, nextDeferred) == null) {
+                // Do not move the scan cursor past an asset that could not be retained for retry.
+                stoppedWithoutContinuation = true
+                break
+            }
+            deferred += asset.ref
+            scanCursor = asset.after
+            processed += 1
+        }
+        val pageFinished = processed == page.assets.size
+        val scanFinished = page.exhausted && pageFinished && !stoppedWithoutContinuation
+        val complete = scanFinished && deferred.isEmpty()
+        val hasMore = !complete && !stoppedWithoutContinuation && !page.exhausted
+        val nextScanCursor = if (pageFinished) page.nextCursor else scanCursor
+        val nextCursor = encodeCursor(nextScanCursor, deferred)
+            ?: error("camera roll deferred cursor exceeded its bound")
+        val output = page.copy(nextCursor = nextCursor, exhausted = complete)
+        return snapshotJson(output, records.map { it.second }, records.map { it.first }, hasMore)
+    }
+
+    private suspend fun stageIfUsable(
+        context: Context,
+        core: CentraidCore,
+        asset: RollAssetRecord,
+    ): LibraryStageOutcome? {
+        if (asset.byteSize > MAX_SINGLE_ASSET_BYTES) return null
+        val stage = try {
+            LibraryRoll.stage(
+                context,
+                core,
+                LibraryStage(ref = asset.ref, byte_size = asset.byteSize, changed_in_place = asset.changedInPlace),
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        if (!stage.ready || stage.contentHash.length != 64 || stage.byteSize !in 0..MAX_SINGLE_ASSET_BYTES) return null
+        if (!stage.mediaType.startsWith("image/") && !stage.mediaType.startsWith("video/")) return null
+        return stage
     }
 
     internal fun boundedPage(page: RollPageResult, stagedCount: Int): RollPageResult =
@@ -70,10 +107,12 @@ internal object CameraRollFollowReader {
     internal fun snapshotJson(
         page: RollPageResult,
         stages: List<LibraryStageOutcome>,
+        assets: List<RollAssetRecord> = page.assets,
+        hasMore: Boolean = !page.exhausted,
     ): String {
-        require(stages.size == page.assets.size) { "Each camera roll row needs a staged original" }
+        require(stages.size == assets.size) { "Each camera roll row needs a staged original" }
         val records = JSONArray()
-        page.assets.zip(stages).forEach { (asset, stage) ->
+        assets.zip(stages).forEach { (asset, stage) ->
             val fields = JSONObject()
                 .put("title", asset.title)
                 .put("blob", stage.contentHash)
@@ -101,12 +140,49 @@ internal object CameraRollFollowReader {
             .put("origin", origin)
             .put("records", records)
             .put("complete", page.exhausted)
+            .put("has_more", hasMore)
             .toString()
+    }
+
+    internal data class CursorState(val scanCursor: String, val deferredRefs: List<String>)
+
+    internal fun decodeCursor(cursor: String): CursorState {
+        if (!cursor.startsWith(CURSOR_PREFIX)) return CursorState(cursor, emptyList())
+        val encoded = cursor.removePrefix(CURSOR_PREFIX)
+        val json = runCatching {
+            String(Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), Charsets.UTF_8)
+        }.getOrElse { error("invalid camera roll cursor") }
+        val value = runCatching { JSONObject(json) }.getOrElse { error("invalid camera roll cursor") }
+        val refs = value.optJSONArray("deferred") ?: JSONArray()
+        val deferred = (0 until refs.length()).map { refs.getString(it) }.distinct()
+        require(deferred.size <= MAX_DEFERRED_ASSETS) { "camera roll deferred cursor exceeds its item bound" }
+        require(deferred.all { dev.centraid.android.backup.LibraryRefs.row(it) != null }) {
+            "camera roll deferred cursor contains an invalid asset reference"
+        }
+        return CursorState(value.optString("scan"), deferred)
+    }
+
+    internal fun encodeCursor(scanCursor: String, deferredRefs: Collection<String>): String? {
+        if (deferredRefs.isEmpty()) return scanCursor
+        if (deferredRefs.size > MAX_DEFERRED_ASSETS) return null
+        if (deferredRefs.any { dev.centraid.android.backup.LibraryRefs.row(it) == null }) return null
+        val json = JSONObject()
+            .put("scan", scanCursor)
+            .put("deferred", JSONArray().also { array -> deferredRefs.forEach(array::put) })
+            .toString()
+        val cursor = CURSOR_PREFIX + Base64.encodeToString(
+            json.toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
+        )
+        return cursor.takeIf { it.length <= MAX_CURSOR_CHARS }
     }
 
     private const val PAGE_SIZE = 64
     private const val MAX_PAGE_BYTES = 128L * 1024L * 1024L
     private const val MAX_SINGLE_ASSET_BYTES = 448L * 1024L * 1024L
+    private const val MAX_DEFERRED_ASSETS = 32
+    private const val MAX_CURSOR_CHARS = 4_096
+    private const val CURSOR_PREFIX = "android-roll-v1:"
     private const val CAMERA_ROLL_REF = "camera-roll"
-    private const val CAMERA_ROLL_LABEL = "Camera roll"
+    private val CAMERA_ROLL_LABEL = KitWords.CAMERA_ROLL_LABEL
 }

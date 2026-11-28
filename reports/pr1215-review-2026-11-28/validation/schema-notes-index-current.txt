@@ -1,0 +1,30 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+    Finished `test` profile [unoptimized] target(s) in 23.37s
+     Running tests/commitments.rs (target/debug/deps/commitments-d4b0ebb6984ee616)
+
+running 13 tests
+test a_sealed_column_is_named_by_neither_text_writer_as_text ... ok
+test every_blob_column_is_a_slot_or_omitted_and_has_a_renter ... ok
+test every_column_the_past_index_reads_is_findable ... ok
+test a_noop_write_touches_nothing_and_a_mixed_commit_shares_one_instant ... ok
+test every_hash_in_the_file_sits_in_a_foreign_key_into_blob ... ok
+test every_foreign_key_column_leads_an_index ... ok
+test every_kind_has_exactly_one_host_and_the_hosts_are_exactly_the_composite_cascade_keys ... ok
+test every_text_column_is_findable_sealed_or_argued_out ... ok
+test no_check_or_trigger_names_a_value_a_lookup_table_holds ... ok
+test the_lookup_seeds_equal_the_rust_lists_that_mirror_them ... ok
+test the_trash_pair_lives_on_entity_only ... ok
+test a_closed_vault_learns_statistics_for_its_plannable_reads ... ok
+test a_dropped_vault_learns_statistics_for_its_plannable_reads ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s
+
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+    Finished `test` profile [unoptimized] target(s) in 19.12s
+     Running unittests src/lib.rs (target/debug/deps/centraid_vault-a1f8aa0781544281)
+
+running 1 test
+test format::tests::the_schema_digest_is_the_founded_files ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 261 filtered out; finished in 0.03s

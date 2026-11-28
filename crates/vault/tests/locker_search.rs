@@ -147,5 +147,10 @@ fn what_an_item_said_before_is_found_as_plain_text_and_a_changed_secret_leaves_n
     w.ok("entity.trash", json!({ "id": item }));
     drain(w.vault());
     assert_eq!(hits(&w, "search", "secondname"), 0);
+    assert_eq!(
+        hits(&w, "search_past", "secondname"),
+        0,
+        "a trashed item is not returned from earlier versions either"
+    );
     assert_equals_a_rebuild(w.scratch.dir(), "with a trashed item");
 }

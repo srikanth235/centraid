@@ -50,6 +50,40 @@ pub const HEALTH_DAYS_BACK: u32 = 365;
 const DAY_MS: i64 = 86_400_000;
 static NEXT_FOLLOW_ASK_ID: AtomicU64 = AtomicU64::new(1);
 const WORKOUT_DAYS: i64 = 90;
+const FILES_GONE_PLAN_MAX_BYTES: usize = 1_048_576;
+const FILE_SOURCE_ID_MAX_BYTES: usize = 4096;
+const FILES_READ_MAX_BYTES: usize = 512 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FilesPlanPhase {
+    ProveGone,
+    Import,
+}
+
+#[derive(Clone, Debug)]
+struct FilesPlan {
+    walk_id: String,
+    phase: FilesPlanPhase,
+    source_cursor: Option<String>,
+    fingerprint: Option<String>,
+    native_cursor: String,
+    gone: Vec<String>,
+    gone_bytes: usize,
+    cleanup_allowed: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct PendingFilesRead {
+    cursors: Vec<wire::ShellFolderCursor>,
+    ask_permission: bool,
+}
+
+struct FilesAnswer {
+    input: Value,
+    should_merge: bool,
+    continue_read: bool,
+    incomplete: bool,
+}
 
 impl Store {
     pub const ALL: [Store; 6] = [
@@ -140,6 +174,9 @@ struct Inner {
     queued: BTreeSet<Store>,
     watching: BTreeSet<Store>,
     reports: BTreeMap<Store, Report>,
+    files_plans: BTreeMap<String, FilesPlan>,
+    files_pending: BTreeMap<u64, PendingFilesRead>,
+    files_last_ref: Option<String>,
 }
 
 /// The board the follower keeps in memory: asks in flight, watches, what the last pass said.
@@ -153,6 +190,9 @@ impl Default for Follower {
             queued: BTreeSet::new(),
             watching: BTreeSet::new(),
             reports: BTreeMap::new(),
+            files_plans: BTreeMap::new(),
+            files_pending: BTreeMap::new(),
+            files_last_ref: None,
         }))
     }
 }
@@ -249,12 +289,8 @@ impl crate::handle::HandleState {
         centraid_domain::read::Reader::open(self.path()).map_err(|error| refused(error.to_string()))
     }
 
-    fn follow_ask(&self, store: Store, ask_permission: bool) -> wire::ShellEffect {
+    fn follow_ask(&self, store: Store, ask_permission: bool) -> Result<wire::ShellEffect> {
         let id = NEXT_FOLLOW_ASK_ID.fetch_add(1, Ordering::SeqCst);
-        {
-            let mut inner = self.follower.lock();
-            inner.current.insert(store, id);
-        }
         let mut read = wire::ShellStoreRead {
             system: store.key().to_owned(),
             ask_permission,
@@ -274,13 +310,531 @@ impl crate::handle::HandleState {
                 read.ask_background = ask_permission;
             }
             Store::CameraRoll => read.cursor = self.follow_cursor(store),
-            Store::Files => read.folder_refs = self.follow_folder_refs(),
+            Store::Files => {
+                let (refs, cursors) = match self.follow_files_read(id, ask_permission) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        let mut inner = self.follower.lock();
+                        inner.files_pending.remove(&id);
+                        inner.files_plans.clear();
+                        return Err(error);
+                    }
+                };
+                read.folder_refs = refs;
+                read.folder_cursors = cursors;
+            }
             _ => {}
         }
-        wire::ShellEffect {
+        self.follower.lock().current.insert(store, id);
+        Ok(wire::ShellEffect {
             effect_id: id,
             kind: Some(wire::shell_effect::Kind::StoreRead(read)),
+        })
+    }
+
+    fn follow_files_read(
+        &self,
+        effect_id: u64,
+        ask_permission: bool,
+    ) -> Result<(Vec<String>, Vec<wire::ShellFolderCursor>)> {
+        let reader = self.reader_for_follow()?;
+        let install = self.follow_install();
+        let origins = reader
+            .run(
+                &centraid_domain::apps::entity::FOLLOWED_STORES,
+                &centraid_domain::read::Args::new().text("system", Store::Files.origin_system()),
+            )
+            .map_err(|error| refused(error.to_string()))?;
+        let mut refs = Vec::new();
+        let mut cursors = Vec::new();
+        let mut inner = self.follower.lock();
+        let launch_nonce = inner.launch_nonce;
+        let origins: Vec<_> = origins
+            .rows
+            .into_iter()
+            .filter(|row| row.retired_at.is_none())
+            .collect();
+        let active_refs: BTreeSet<String> =
+            origins.iter().map(|origin| origin.r#ref.clone()).collect();
+        inner
+            .files_plans
+            .retain(|reference, _| active_refs.contains(reference));
+        refs.extend(origins.iter().map(|origin| origin.r#ref.clone()));
+        if refs.iter().any(|reference| reference.len() > 1024)
+            || refs.iter().map(String::len).sum::<usize>() > FILES_READ_MAX_BYTES / 4
+        {
+            return Err(refused("followed folder refs exceed the safe read size"));
         }
+        let planned_ref = inner
+            .files_plans
+            .keys()
+            .find(|reference| origins.iter().any(|origin| &origin.r#ref == *reference))
+            .cloned();
+        let selected_ref = planned_ref.or_else(|| {
+            let last = inner.files_last_ref.as_deref();
+            origins
+                .iter()
+                .find(|origin| last.is_none_or(|last| origin.r#ref.as_str() > last))
+                .or_else(|| origins.first())
+                .map(|origin| origin.r#ref.clone())
+        });
+        if let Some(origin) = origins
+            .into_iter()
+            .find(|origin| Some(origin.r#ref.as_str()) == selected_ref.as_deref())
+        {
+            if origin.r#ref.len() > 1024 {
+                return Err(refused("a followed folder ref exceeds the safe read size"));
+            }
+            inner.files_last_ref = Some(origin.r#ref.clone());
+            let plan = inner
+                .files_plans
+                .entry(origin.r#ref.clone())
+                .or_insert_with(|| FilesPlan {
+                    walk_id: format!("{launch_nonce}:{effect_id}"),
+                    phase: FilesPlanPhase::ProveGone,
+                    source_cursor: None,
+                    fingerprint: None,
+                    // An origin cursor is install-scoped evidence. A different installation's
+                    // provider cursor cannot safely skip this installation's first walk.
+                    native_cursor: if origin.device_id.as_deref() == Some(install.as_str()) {
+                        origin.cursor.clone().unwrap_or_default()
+                    } else {
+                        String::new()
+                    },
+                    gone: Vec::new(),
+                    gone_bytes: 0,
+                    cleanup_allowed: true,
+                });
+            let mut cursor = wire::ShellFolderCursor {
+                r#ref: origin.r#ref.clone(),
+                cursor: plan.native_cursor.clone(),
+                phase: match plan.phase {
+                    FilesPlanPhase::ProveGone => wire::ShellFolderReadPhase::ProveGone as i32,
+                    FilesPlanPhase::Import => wire::ShellFolderReadPhase::Import as i32,
+                },
+                walk_id: plan.walk_id.clone(),
+                walk_fingerprint: plan.fingerprint.clone().unwrap_or_default(),
+                ..Default::default()
+            };
+            if plan.phase == FilesPlanPhase::ProveGone {
+                let args = centraid_domain::read::Args::new().text("ref", &origin.r#ref);
+                let args = plan
+                    .source_cursor
+                    .as_ref()
+                    .map_or(args.clone(), |after| args.after(after.clone()));
+                let page = reader
+                    .run(&centraid_domain::apps::entity::FILE_SOURCE_IDS, &args)
+                    .map_err(|error| refused(error.to_string()))?;
+                if page.rows.iter().any(|row| {
+                    row.external_id.is_empty() || row.external_id.len() > FILE_SOURCE_ID_MAX_BYTES
+                }) {
+                    return Err(refused(
+                        "a followed file source ID exceeds the safe read size",
+                    ));
+                }
+                cursor.known_external_ids = page
+                    .rows
+                    .iter()
+                    .map(|row| row.external_id.clone())
+                    .collect();
+                cursor.known_external_ids_more = page.next.is_some();
+                if cursor.known_external_ids_more {
+                    cursor.known_external_ids_after = page
+                        .rows
+                        .last()
+                        .map_or_else(String::new, |row| row.external_id.clone());
+                }
+                // The registered read cursor is opaque to the shell. Keep it in Core and send the
+                // bounded last ID only as diagnostic continuation metadata.
+                plan.source_cursor = page.next;
+            }
+            cursors.push(cursor);
+        }
+        let cursor_bytes = cursors
+            .iter()
+            .map(|cursor| {
+                cursor.r#ref.len()
+                    + cursor.cursor.len()
+                    + cursor.walk_id.len()
+                    + cursor.walk_fingerprint.len()
+                    + cursor.known_external_ids_after.len()
+                    + cursor
+                        .known_external_ids
+                        .iter()
+                        .map(String::len)
+                        .sum::<usize>()
+            })
+            .sum::<usize>();
+        if refs.iter().map(String::len).sum::<usize>() + cursor_bytes > FILES_READ_MAX_BYTES {
+            return Err(refused(
+                "the Files source-ID page exceeds the safe read size",
+            ));
+        }
+        inner.files_pending.insert(
+            effect_id,
+            PendingFilesRead {
+                cursors: cursors.clone(),
+                ask_permission,
+            },
+        );
+        Ok((refs, cursors))
+    }
+
+    fn follow_files_answer(&self, request: &wire::FollowRequest) -> Result<FilesAnswer> {
+        let mut input: Value = if request.input_json.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&request.input_json)
+                .map_err(|error| refused(format!("the Files snapshot is not JSON: {error}")))?
+        };
+        let active_origins = self
+            .reader_for_follow()?
+            .run(
+                &centraid_domain::apps::entity::FOLLOWED_STORES,
+                &centraid_domain::read::Args::new().text("system", Store::Files.origin_system()),
+            )
+            .map_err(|error| refused(error.to_string()))?;
+        let active_refs: BTreeSet<String> = active_origins
+            .rows
+            .into_iter()
+            .filter(|row| row.retired_at.is_none())
+            .map(|row| row.r#ref)
+            .collect();
+        let mut inner = self.follower.lock();
+        inner
+            .files_plans
+            .retain(|reference, _| active_refs.contains(reference));
+        let pending = inner
+            .files_pending
+            .remove(&request.ask_id)
+            .unwrap_or_default();
+        if pending
+            .cursors
+            .iter()
+            .any(|cursor| !active_refs.contains(&cursor.r#ref))
+        {
+            return Err(refused(
+                "the Files answer belongs to a folder no longer enrolled in this vault",
+            ));
+        }
+        if pending.cursors.is_empty() {
+            if input.get("snapshots").and_then(Value::as_array).is_none()
+                && input.get("origin").and_then(Value::as_object).is_none()
+            {
+                return Err(refused("the Files answer must name its folder snapshot"));
+            }
+            if input
+                .get("gone")
+                .and_then(Value::as_array)
+                .is_some_and(|gone| !gone.is_empty())
+            {
+                return Err(refused("a Files delta needs a current-vault cleanup proof"));
+            }
+            let incomplete = input
+                .get("snapshots")
+                .and_then(Value::as_array)
+                .map(|snapshots| {
+                    snapshots.iter().any(|snapshot| {
+                        snapshot.get("complete").and_then(Value::as_bool) != Some(true)
+                    })
+                })
+                .unwrap_or_else(|| input.get("complete").and_then(Value::as_bool) != Some(true));
+            if let Some(object) = input.as_object_mut() {
+                object.remove("gone");
+                object.remove("has_more");
+                object.remove("walk_id");
+                object.remove("walk_complete");
+                object.remove("walk_fingerprint");
+            }
+            if let Some(snapshots) = input.get_mut("snapshots").and_then(Value::as_array_mut) {
+                for snapshot in snapshots {
+                    let Some(object) = snapshot.as_object_mut() else {
+                        return Err(refused("a Files folder answer must be an object"));
+                    };
+                    if object
+                        .get("gone")
+                        .and_then(Value::as_array)
+                        .is_some_and(|gone| !gone.is_empty())
+                    {
+                        return Err(refused("a Files delta needs a current-vault cleanup proof"));
+                    }
+                    object.remove("gone");
+                    object.remove("has_more");
+                    object.remove("walk_id");
+                    object.remove("walk_complete");
+                    object.remove("walk_fingerprint");
+                }
+            }
+            return Ok(FilesAnswer {
+                input,
+                should_merge: true,
+                continue_read: false,
+                incomplete,
+            });
+        }
+
+        let snapshots = input
+            .get_mut("snapshots")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| refused("the Files answer must name each requested folder"))?;
+        let mut by_ref = BTreeMap::<String, usize>::new();
+        for (index, snapshot) in snapshots.iter().enumerate() {
+            let reference = snapshot
+                .get("origin")
+                .and_then(|origin| origin.get("ref"))
+                .and_then(Value::as_str)
+                .filter(|reference| !reference.trim().is_empty())
+                .ok_or_else(|| refused("each Files answer needs its folder ref"))?;
+            if by_ref.insert(reference.to_owned(), index).is_some() {
+                return Err(refused("a Files answer repeats a folder ref"));
+            }
+        }
+
+        let requested_refs: BTreeSet<&str> = pending
+            .cursors
+            .iter()
+            .map(|cursor| cursor.r#ref.as_str())
+            .collect();
+        if !pending.ask_permission
+            && by_ref
+                .keys()
+                .any(|reference| !requested_refs.contains(reference.as_str()))
+        {
+            return Err(refused(
+                "the Files answer names a folder outside this vault",
+            ));
+        }
+
+        let mut used = BTreeSet::new();
+        let mut merge = Vec::new();
+        let mut continue_read = false;
+        let mut incomplete = false;
+        for cursor in &pending.cursors {
+            let Some(index) = by_ref.get(&cursor.r#ref).copied() else {
+                return Err(refused("the Files answer omitted a requested folder"));
+            };
+            used.insert(cursor.r#ref.as_str());
+            let mut snapshot = snapshots[index].clone();
+            let object = snapshot
+                .as_object()
+                .ok_or_else(|| refused("a Files folder answer must be an object"))?;
+            if object.get("walk_id").and_then(Value::as_str) != Some(cursor.walk_id.as_str()) {
+                inner.files_plans.remove(&cursor.r#ref);
+                return Err(refused("the Files walk answer is stale"));
+            }
+            let walk_complete = object
+                .get("walk_complete")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| refused("the Files answer must state whether its walk completed"))?;
+            let fingerprint = object
+                .get("walk_fingerprint")
+                .and_then(Value::as_str)
+                .filter(|fingerprint| !fingerprint.is_empty() && fingerprint.len() <= 128)
+                .ok_or_else(|| refused("the Files walk fingerprint is invalid"))?
+                .to_owned();
+            let origin_cursor = object
+                .get("origin")
+                .and_then(|origin| origin.get("cursor"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+
+            match wire::ShellFolderReadPhase::try_from(cursor.phase).unwrap_or_default() {
+                wire::ShellFolderReadPhase::ProveGone => {
+                    if object
+                        .get("records")
+                        .and_then(Value::as_array)
+                        .is_none_or(|records| !records.is_empty())
+                        || object.get("complete").and_then(Value::as_bool) != Some(false)
+                        || object
+                            .get("has_more")
+                            .is_some_and(|has_more| !has_more.is_boolean())
+                    {
+                        inner.files_plans.remove(&cursor.r#ref);
+                        return Err(refused("the Files proof pass must contain no file records"));
+                    }
+                    let gone = object
+                        .get("gone")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| refused("the Files proof must name absent source IDs"))?;
+                    let allowed: BTreeSet<&str> = cursor
+                        .known_external_ids
+                        .iter()
+                        .map(String::as_str)
+                        .collect();
+                    let mut page_gone = BTreeSet::new();
+                    for value in gone {
+                        let id = value
+                            .as_str()
+                            .filter(|id| !id.is_empty() && id.len() <= FILE_SOURCE_ID_MAX_BYTES)
+                            .ok_or_else(|| {
+                                refused("the Files proof contains an invalid source ID")
+                            })?;
+                        if !allowed.contains(id) || !page_gone.insert(id.to_owned()) {
+                            inner.files_plans.remove(&cursor.r#ref);
+                            return Err(refused("the Files proof names an unrequested source ID"));
+                        }
+                    }
+                    if !walk_complete && !page_gone.is_empty() {
+                        inner.files_plans.remove(&cursor.r#ref);
+                        return Err(refused(
+                            "an incomplete Files metadata walk cannot prove absent source IDs",
+                        ));
+                    }
+                    let valid_plan = inner.files_plans.get(&cursor.r#ref).is_some_and(|plan| {
+                        plan.phase == FilesPlanPhase::ProveGone
+                            && plan.walk_id == cursor.walk_id
+                            && plan
+                                .fingerprint
+                                .as_ref()
+                                .is_none_or(|known| known == &fingerprint)
+                    });
+                    if !valid_plan {
+                        inner.files_plans.remove(&cursor.r#ref);
+                        return Err(refused("the Files metadata changed during its proof"));
+                    }
+                    let plan = inner
+                        .files_plans
+                        .get_mut(&cursor.r#ref)
+                        .ok_or_else(|| refused("the Files proof expired"))?;
+                    plan.fingerprint = Some(fingerprint);
+                    if !walk_complete {
+                        plan.cleanup_allowed = false;
+                        plan.gone.clear();
+                        plan.gone_bytes = 0;
+                        incomplete = true;
+                    }
+                    for id in page_gone {
+                        let bytes = id.len();
+                        if walk_complete
+                            && plan.cleanup_allowed
+                            && plan.gone_bytes.saturating_add(bytes) <= FILES_GONE_PLAN_MAX_BYTES
+                        {
+                            plan.gone_bytes += bytes;
+                            plan.gone.push(id);
+                        } else {
+                            plan.cleanup_allowed = false;
+                            plan.gone.clear();
+                            plan.gone_bytes = 0;
+                            incomplete = true;
+                        }
+                    }
+                    if cursor.known_external_ids_more {
+                        continue_read = true;
+                    } else {
+                        plan.phase = FilesPlanPhase::Import;
+                        plan.source_cursor = None;
+                        plan.native_cursor = origin_cursor;
+                        continue_read = true;
+                    }
+                }
+                wire::ShellFolderReadPhase::Import => {
+                    if object
+                        .get("gone")
+                        .and_then(Value::as_array)
+                        .is_some_and(|gone| !gone.is_empty())
+                    {
+                        inner.files_plans.remove(&cursor.r#ref);
+                        return Err(refused("only Core may apply a proved Files cleanup list"));
+                    }
+                    let has_more =
+                        object
+                            .get("has_more")
+                            .and_then(Value::as_bool)
+                            .ok_or_else(|| {
+                                refused("the Files answer must state whether more files remain")
+                            })?;
+                    let content_complete =
+                        object.get("complete").and_then(Value::as_bool) == Some(true);
+                    let valid_plan = inner.files_plans.get(&cursor.r#ref).is_some_and(|plan| {
+                        plan.phase == FilesPlanPhase::Import
+                            && plan.walk_id == cursor.walk_id
+                            && plan.fingerprint.as_deref() == Some(fingerprint.as_str())
+                    });
+                    if !valid_plan {
+                        inner.files_plans.remove(&cursor.r#ref);
+                        return Err(refused("the Files metadata changed before cleanup"));
+                    }
+                    let plan = inner
+                        .files_plans
+                        .get_mut(&cursor.r#ref)
+                        .ok_or_else(|| refused("the Files import plan expired"))?;
+                    if !walk_complete {
+                        plan.cleanup_allowed = false;
+                        plan.gone.clear();
+                        plan.gone_bytes = 0;
+                        incomplete = true;
+                    }
+                    if has_more && origin_cursor == plan.native_cursor {
+                        inner.files_plans.remove(&cursor.r#ref);
+                        return Err(refused("the Files continuation did not advance"));
+                    }
+                    let cleanup_authorized = !has_more && plan.cleanup_allowed && walk_complete;
+                    let proved_gone = cleanup_authorized
+                        .then(|| {
+                            (!plan.gone.is_empty()).then(|| {
+                                Value::Array(plan.gone.iter().cloned().map(Value::String).collect())
+                            })
+                        })
+                        .flatten();
+                    if has_more {
+                        plan.native_cursor = origin_cursor;
+                        continue_read = true;
+                    } else {
+                        if !cleanup_authorized {
+                            incomplete = true;
+                        }
+                        inner.files_plans.remove(&cursor.r#ref);
+                    }
+                    if let Some(gone) = proved_gone
+                        && let Some(object) = snapshot.as_object_mut()
+                    {
+                        object.insert("gone".to_owned(), gone);
+                    }
+                    if let Some(object) = snapshot.as_object_mut() {
+                        object.insert("complete".to_owned(), Value::Bool(false));
+                        object.remove("has_more");
+                        object.remove("walk_id");
+                        object.remove("walk_complete");
+                        object.remove("walk_fingerprint");
+                    }
+                    merge.push(snapshot.clone());
+                    incomplete |= !walk_complete || !content_complete;
+                }
+                wire::ShellFolderReadPhase::Unspecified => {
+                    inner.files_plans.remove(&cursor.r#ref);
+                    return Err(refused("the Files read phase is missing"));
+                }
+            }
+        }
+
+        if pending.ask_permission {
+            for (reference, index) in &by_ref {
+                if used.contains(reference.as_str()) {
+                    continue;
+                }
+                let snapshot = &mut snapshots[*index];
+                if snapshot
+                    .get("gone")
+                    .and_then(Value::as_array)
+                    .is_some_and(|gone| !gone.is_empty())
+                {
+                    return Err(refused(
+                        "a new Files folder cannot report prior source deletions",
+                    ));
+                }
+                merge.push(snapshot.clone());
+            }
+        }
+        let should_merge = !merge.is_empty();
+        input["snapshots"] = Value::Array(merge);
+        incomplete |= !inner.files_plans.is_empty();
+        Ok(FilesAnswer {
+            input,
+            should_merge,
+            continue_read,
+            incomplete,
+        })
     }
 
     fn follow_watch(&self, store: Store, on: bool) {
@@ -375,7 +929,7 @@ impl crate::handle::HandleState {
                 } else {
                     vec![store(&request.system)?]
                 };
-                Ok(self.follow_trigger(&stores))
+                self.follow_trigger(&stores)
             }
             wire::FollowVerb::Pass => self.follow_answer(store(&request.system)?, request),
             wire::FollowVerb::Stop => self.follow_stop(store(&request.system)?, request),
@@ -396,6 +950,8 @@ impl crate::handle::HandleState {
             let mut inner = self.follower.lock();
             inner.current.clear();
             inner.queued.clear();
+            inner.files_pending.clear();
+            inner.files_plans.clear();
             std::mem::take(&mut inner.watching)
         };
         watched
@@ -429,7 +985,7 @@ impl crate::handle::HandleState {
             inner.queued.remove(&store);
             inner.reports.entry(store).or_default().blocked = None;
         }
-        let ask = self.follow_ask(store, true);
+        let ask = self.follow_ask(store, true)?;
         self.follow_push(ask);
         self.follow_changed();
         Ok(wire::FollowResponse {
@@ -438,7 +994,7 @@ impl crate::handle::HandleState {
         })
     }
 
-    fn follow_trigger(&self, stores: &[Store]) -> wire::FollowResponse {
+    fn follow_trigger(&self, stores: &[Store]) -> Result<wire::FollowResponse> {
         let mut asked = 0;
         for &store in stores {
             if !self.follow_enrolled(store) {
@@ -459,16 +1015,16 @@ impl crate::handle::HandleState {
                 }
                 inner.queued.remove(&store);
                 drop(inner);
-                self.follow_ask(store, false)
+                self.follow_ask(store, false)?
             };
             self.follow_watch(store, true);
             self.follow_push(ask);
             asked += 1;
         }
-        wire::FollowResponse {
+        Ok(wire::FollowResponse {
             asked,
             ..Default::default()
-        }
+        })
     }
 
     fn follow_answer(
@@ -490,18 +1046,31 @@ impl crate::handle::HandleState {
             output_json: "{}".to_owned(),
             ..Default::default()
         };
+        let previous_camera_cursor =
+            (store == Store::CameraRoll).then(|| self.follow_cursor(Store::CameraRoll));
         let mut camera_roll_has_more = false;
+        let mut files_has_more = false;
         match grant {
             wire::FollowGrant::Unspecified => {
                 return Err(refused(
                     "a follow answer names what the phone said".to_owned(),
                 ));
             }
-            wire::FollowGrant::Cancelled => {}
+            wire::FollowGrant::Cancelled => {
+                if store == Store::Files {
+                    let mut inner = self.follower.lock();
+                    inner.files_pending.remove(&request.ask_id);
+                    inner.files_plans.clear();
+                }
+            }
             blocked if is_blocking(blocked) => {
                 let mut inner = self.follower.lock();
                 inner.queued.remove(&store);
                 inner.reports.entry(store).or_default().blocked = Some(blocked);
+                if store == Store::Files {
+                    inner.files_pending.remove(&request.ask_id);
+                    inner.files_plans.clear();
+                }
             }
             granted => {
                 self.follow_set_habit(store, true);
@@ -514,25 +1083,68 @@ impl crate::handle::HandleState {
                     .entry(store)
                     .or_default()
                     .blocked = None;
-                if self
-                    .follow_merge(store, request, granted, &mut response)
-                    .is_err()
+                let mut merge_request = request.clone();
+                let mut files_incomplete = false;
+                let mut should_merge = true;
+                if store == Store::Files {
+                    match self.follow_files_answer(request) {
+                        Ok(answer) => {
+                            files_has_more = answer.continue_read;
+                            files_incomplete = answer.incomplete;
+                            should_merge = answer.should_merge;
+                            merge_request.input_json = answer.input.to_string();
+                            if !should_merge {
+                                response.output_json = json!({"pending": true}).to_string();
+                            }
+                        }
+                        Err(error) => {
+                            response.declined = true;
+                            response.sentence =
+                                "Files could not be checked safely. Try again.".to_owned();
+                            let mut inner = self.follower.lock();
+                            inner.files_pending.remove(&request.ask_id);
+                            inner.files_plans.clear();
+                            let report = inner.reports.entry(store).or_default();
+                            report.read = None;
+                            report.incomplete = true;
+                            let _ = error;
+                        }
+                    }
+                }
+                if !response.declined
+                    && should_merge
+                    && self
+                        .follow_merge(store, &merge_request, granted, &mut response)
+                        .is_err()
                 {
                     response.declined = true;
                     response.sentence = "The phone store could not be read. Try again.".to_owned();
                     let mut inner = self.follower.lock();
+                    if store == Store::Files {
+                        inner.files_pending.remove(&request.ask_id);
+                        inner.files_plans.clear();
+                    }
                     let report = inner.reports.entry(store).or_default();
                     report.read = None;
+                    if store == Store::Files {
+                        report.incomplete = true;
+                    }
                     if store == Store::CameraRoll {
                         report.camera_roll_pages = None;
                     }
                 } else if store == Store::CameraRoll {
-                    camera_roll_has_more = request
-                        .input_json
-                        .parse::<Value>()
-                        .ok()
-                        .and_then(|value| value.get("complete").and_then(Value::as_bool))
-                        == Some(false);
+                    camera_roll_has_more = camera_roll_page_has_more(&request.input_json)
+                        && camera_roll_cursor_owned(&request.input_json)
+                            .as_deref()
+                            .is_some_and(|cursor| {
+                                Some(cursor) != previous_camera_cursor.as_deref()
+                            });
+                }
+                if store == Store::Files && !response.declined {
+                    let mut inner = self.follower.lock();
+                    let has_plans = !inner.files_plans.is_empty();
+                    let report = inner.reports.entry(store).or_default();
+                    report.incomplete = files_incomplete || has_plans || report.doubted > 0;
                 }
             }
         }
@@ -544,9 +1156,12 @@ impl crate::handle::HandleState {
         if camera_roll_has_more && !response.declined {
             self.follower.lock().queued.insert(store);
         }
+        if files_has_more && !response.declined {
+            self.follower.lock().queued.insert(store);
+        }
         let queued = self.follower.lock().queued.remove(&store);
         if queued && self.follow_enrolled(store) {
-            let ask = self.follow_ask(store, false);
+            let ask = self.follow_ask(store, false)?;
             self.follow_push(ask);
             response.asked = 1;
         }
@@ -573,6 +1188,13 @@ impl crate::handle::HandleState {
                 || snapshot.get("complete").and_then(Value::as_bool).is_none())
         {
             return Err(refused("the camera roll page is incomplete"));
+        }
+        if store == Store::CameraRoll
+            && snapshot
+                .get("has_more")
+                .is_some_and(|value| !value.is_boolean())
+        {
+            return Err(refused("the camera roll continuation flag is invalid"));
         }
         let mut passes: Vec<(&str, Value)> = Vec::new();
         if store == Store::Health {
@@ -607,6 +1229,11 @@ impl crate::handle::HandleState {
         for (index, (command, mut input)) in passes.into_iter().enumerate() {
             if store == Store::CameraRoll {
                 incomplete |= input.get("complete").and_then(Value::as_bool) == Some(false);
+                // `has_more` is native page-envelope metadata, not part of the vault command's
+                // strict input schema.
+                if let Some(object) = input.as_object_mut() {
+                    object.remove("has_more");
+                }
                 // A page cannot prove that assets beyond its cursor disappeared. Deletions are
                 // supplied explicitly through `gone`; never settle an entire origin per page.
                 input["complete"] = Value::Bool(false);
@@ -652,6 +1279,15 @@ impl crate::handle::HandleState {
                     .unwrap_or(0),
             )
             .unwrap_or(u32::MAX);
+            if store == Store::Files
+                && outcome
+                    .output
+                    .get("doubted")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|count| count > 0)
+            {
+                incomplete = true;
+            }
             outputs.push(outcome.output);
         }
         response.output_json = match outputs.len() {
@@ -663,12 +1299,7 @@ impl crate::handle::HandleState {
         if !response.declined {
             if store == Store::CameraRoll {
                 let total = report.camera_roll_pages.unwrap_or(0).saturating_add(count);
-                let has_more = request
-                    .input_json
-                    .parse::<Value>()
-                    .ok()
-                    .and_then(|value| value.get("complete").and_then(Value::as_bool))
-                    == Some(false);
+                let has_more = !camera_roll_complete(&request.input_json);
                 report.camera_roll_pages = has_more.then_some(total);
                 report.read = Some(total);
             } else {
@@ -745,6 +1376,10 @@ impl crate::handle::HandleState {
             inner.current.remove(&store);
             inner.queued.remove(&store);
             inner.reports.remove(&store);
+            if store == Store::Files {
+                inner.files_plans.clear();
+                inner.files_pending.clear();
+            }
         } else if store == Store::Files {
             self.follow_watch(store, true);
         }
@@ -754,4 +1389,35 @@ impl crate::handle::HandleState {
             ..Default::default()
         })
     }
+}
+
+fn camera_roll_snapshot(input_json: &str) -> Option<Value> {
+    serde_json::from_str(input_json).ok()
+}
+
+fn camera_roll_cursor_owned(input_json: &str) -> Option<String> {
+    camera_roll_snapshot(input_json)?
+        .get("origin")?
+        .get("cursor")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn camera_roll_complete(input_json: &str) -> bool {
+    camera_roll_snapshot(input_json)
+        .and_then(|value| value.get("complete").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+fn camera_roll_page_has_more(input_json: &str) -> bool {
+    let Some(snapshot) = camera_roll_snapshot(input_json) else {
+        return false;
+    };
+    if snapshot.get("complete").and_then(Value::as_bool) != Some(false) {
+        return false;
+    }
+    snapshot
+        .get("has_more")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }

@@ -15,8 +15,19 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
           item "Move to trash" destructive #viewer/menu/trash
   ready
     photo_grid all
-      viewer index=1 count=2
+      viewer index=1 count=2 tile=#tile/01900000-0000-7000-8000-000000003010 previous="01900000-0000-7000-8000-000000003020"
         media image #viewer/media thumb="01900000-0000-7000-8000-000000003010" caption="Golden Gate Fog"
+        menu #viewer/menu
+          section
+            item "Unstar" #viewer/menu/star
+            item "Details" #viewer/menu/details
+            item "Move or tag" #viewer/menu/organize
+            item "Slideshow" #viewer/menu/slideshow
+            item "Add to album" #viewer/menu/album
+            item "Adjust location" #viewer/menu/place
+            item "Add edited copy" #viewer/menu/edited-copy
+            item "Download original" #viewer/menu/download
+            item "Move to trash" destructive #viewer/menu/trash
         facts
           fact "Taken" "2026-11-26" kind=date
           fact "Type" "image/jpeg" kind=text

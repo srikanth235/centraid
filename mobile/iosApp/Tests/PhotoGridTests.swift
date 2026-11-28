@@ -73,6 +73,38 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertEqual(layouts[0].rows[0].items[0].id, "photo-nov-1")
     }
 
+    func testAppendingPhotoPageReusesCompletedRowsAndMatchesFullLayout() {
+        let initialTiles = (0..<5).map { index in
+            Centraid_Core_V1_RoomPhotoTile.with {
+                $0.selectorID = "photo-\(index)"
+                $0.aspectMilli = 1000
+            }
+        }
+        let appendedTiles = (5..<8).map { index in
+            Centraid_Core_V1_RoomPhotoTile.with {
+                $0.selectorID = "photo-\(index)"
+                $0.aspectMilli = 1000
+            }
+        }
+        let initial = Centraid_Core_V1_RoomPhotoSection.with {
+            $0.heading = "November"
+            $0.tiles = initialTiles
+        }
+        let updated = Centraid_Core_V1_RoomPhotoSection.with {
+            $0.heading = "November"
+            $0.tiles = initialTiles + appendedTiles
+        }
+        let before = PhotoGridMath.buildSections([initial], containerWidth: 390, zoom: .all)
+        let incremental = PhotoGridMath.buildSections(
+            [updated], containerWidth: 390, zoom: .all, previous: before
+        )
+        let rebuilt = PhotoGridMath.buildSections([updated], containerWidth: 390, zoom: .all)
+
+        XCTAssertEqual(incremental, rebuilt)
+        XCTAssertEqual(incremental[0].rows.first?.id, before[0].rows.first?.id)
+        XCTAssertTrue(before[0].rows.first?.isComplete == true)
+    }
+
     func testViewerZoomPanAndPagingMath() {
         XCTAssertEqual(PhotoGridMath.clampZoomScale(0.5), 1.0, accuracy: 0.001)
         XCTAssertEqual(PhotoGridMath.clampZoomScale(2.5), 2.5, accuracy: 0.001)
@@ -91,6 +123,21 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertNil(PhotoGridMath.slideshowNextIndex(current: 0, count: 1))
         XCTAssertEqual(PhotoGridMath.slideshowNextIndex(current: 0, count: 3), 1)
         XCTAssertEqual(PhotoGridMath.slideshowNextIndex(current: 2, count: 3), 0)
+        XCTAssertNotEqual(
+            PhotoGridMath.slideshowTaskID(enabled: true, index: 0),
+            PhotoGridMath.slideshowTaskID(enabled: true, index: 1)
+        )
+    }
+
+    func testPhotoPagesResolveOnlyUncachedReferences() {
+        XCTAssertEqual(
+            PhotoGridMath.unresolvedPhotoReferences(["photo:a", "photo:b"], resolved: ["photo:a"]),
+            ["photo:b"]
+        )
+        XCTAssertEqual(
+            PhotoGridMath.unresolvedPhotoReferences(["photo:b", "photo:a"], resolved: ["photo:a", "photo:b"]),
+            []
+        )
     }
 
     @MainActor

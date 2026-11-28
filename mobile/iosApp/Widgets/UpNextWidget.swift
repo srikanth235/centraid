@@ -9,8 +9,8 @@ struct UpNextWidget: Widget {
             UpNextView(entry: entry)
                 .containerBackground(for: .widget) { WidgetPalette.page }
         }
-        .configurationDisplayName("Today")
-        .description("Today's events and reminders.")
+        .configurationDisplayName(KitWords.WIDGET_TODAY)
+        .description(KitWords.WIDGET_UP_NEXT_DESCRIPTION)
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
@@ -21,39 +21,48 @@ struct UpNextView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(entry.snapshot?.title ?? "Today")
+            Text(entry.snapshot?.title ?? KitWords.WIDGET_TODAY)
                 .font(WidgetType.heading)
                 .foregroundStyle(WidgetPalette.meta)
                 .lineLimit(1)
             if let snapshot = entry.snapshot {
-                if !snapshot.summary.isEmpty {
-                    Text(snapshot.summary)
-                        .font(WidgetType.meta)
-                        .foregroundStyle(WidgetPalette.meta)
-                        .lineLimit(1)
-                }
-                if snapshot.lines.isEmpty {
-                    Spacer(minLength: 0)
-                    Text(snapshot.summary)
-                        .font(WidgetType.body)
-                        .foregroundStyle(WidgetPalette.ink)
-                        .minimumScaleFactor(0.8)
+                if snapshot.isStale(now: entry.date) {
+                    if let sentence = snapshot.staleSentence, !sentence.isEmpty {
+                        Text(sentence)
+                            .font(WidgetType.body)
+                            .foregroundStyle(WidgetPalette.ink)
+                            .minimumScaleFactor(0.8)
+                    }
                 } else {
-                    let shown = family == .systemSmall ? Array(snapshot.lines.prefix(1)) : Array(snapshot.lines.prefix(3))
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(shown) { line in
-                            if let url = URL(string: line.url) {
-                                Link(destination: url) { row(line) }
-                            } else {
-                                row(line)
+                    if !snapshot.summary.isEmpty {
+                        Text(snapshot.summary)
+                            .font(WidgetType.meta)
+                            .foregroundStyle(WidgetPalette.meta)
+                            .lineLimit(1)
+                    }
+                    if snapshot.lines.isEmpty {
+                        Spacer(minLength: 0)
+                        Text(snapshot.summary)
+                            .font(WidgetType.body)
+                            .foregroundStyle(WidgetPalette.ink)
+                            .minimumScaleFactor(0.8)
+                    } else {
+                        let shown = family == .systemSmall ? Array(snapshot.lines.prefix(1)) : Array(snapshot.lines.prefix(3))
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(shown) { line in
+                                if let url = URL(string: line.url) {
+                                    Link(destination: url) { row(line) }
+                                } else {
+                                    row(line)
+                                }
                             }
                         }
+                        .padding(.top, 4)
                     }
-                    .padding(.top, 4)
                 }
             } else {
                 Spacer(minLength: 0)
-                Text("Open Centraid to see your day")
+                Text(KitWords.OPEN_DAY_PROMPT)
                     .font(WidgetType.body)
                     .foregroundStyle(WidgetPalette.ink)
                     .minimumScaleFactor(0.8)

@@ -6,6 +6,7 @@ room home key="home"
     tab "Chat" sym="NewChat" #tab/chat
     tab "Backup" sym="Backup" #tab/backup
   ready
+    prose "Nothing in here yet. Start with what this phone already holds."
     glance "Calendar" #tile/calendar
       line "Import your calendar"
     glance "Reminders" #tile/reminders

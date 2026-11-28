@@ -17,6 +17,7 @@ struct RoomHostView: View {
             Group {
                 if let shown = store.topRoom {
                     RoomView(shown: shown, store: store)
+                        .id(shown.instance)
                 } else {
                     BarePaper()
                 }
@@ -30,6 +31,7 @@ struct RoomHostView: View {
         ) {
             if let shown = store.sheet {
                 RoomView(shown: shown, store: store)
+                    .id(shown.instance)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
                     .sheetPageGround()
@@ -44,27 +46,16 @@ struct RoomHostView: View {
         ) {
             if let shown = store.stage {
                 RoomView(shown: shown, store: store)
+                    .id(shown.instance)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                if let notice = store.shareInNotice, !notice.isEmpty {
-                    Text(notice)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                }
-                if let sentence = store.followSentence, !sentence.isEmpty {
-                    Text(sentence)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                }
-                if let sentence = store.errorSentence {
-                    Text(sentence)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                }
+            if let sentence = store.hostStatusSentence, !sentence.isEmpty {
+                StatusLineView(
+                    status: .with { $0.sentence = sentence },
+                    identifier: "shell-status"
+                )
             }
-            .background(Surface.card)
         }
         .task {
             await store.start()
@@ -185,26 +176,28 @@ struct RoomView: View {
 
     private var sheetRoom: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if room.hasHeader, !room.header.title.isEmpty {
-                    Text(room.header.title)
-                        .kitType(.section)
-                        .foregroundStyle(Surface.ink)
-                        .accessibilityAddTraits(.isHeader)
+            if !hasStandaloneConfirm {
+                HStack(spacing: 8) {
+                    if room.hasHeader, !room.header.title.isEmpty {
+                        Text(room.header.title)
+                            .kitType(.section)
+                            .foregroundStyle(Surface.ink)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    Spacer(minLength: 0)
+                    if room.hasHeader, room.header.hasBack {
+                        KitIconKey(
+                            iconKey: "X",
+                            label: room.header.back.label.isEmpty ? KitWords.DISMISS : room.header.back.label,
+                            identifier: room.header.back.selectorID,
+                            action: { callbacks.tap(room.header.back.selectorID) }
+                        )
+                    }
                 }
-                Spacer(minLength: 0)
-                if room.hasHeader, room.header.hasBack {
-                    KitIconKey(
-                        iconKey: "X",
-                        label: room.header.back.label.isEmpty ? KitWords.DISMISS : room.header.back.label,
-                        identifier: room.header.back.selectorID,
-                        action: { callbacks.tap(room.header.back.selectorID) }
-                    )
-                }
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.top, 18)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.top, 18)
-            .padding(.bottom, 8)
 
             roomBodyContent(readable: false)
 
@@ -214,6 +207,14 @@ struct RoomView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var hasStandaloneConfirm: Bool {
+        guard case .ready(let ready)? = room.state, ready.blocks.count == 1,
+              case .confirm? = ready.blocks[0].kind else {
+            return false
+        }
+        return true
     }
 
     private var stageRoom: some View {
@@ -327,6 +328,7 @@ struct RoomView: View {
                 RoomSelectionBar(selection: room.selection, onTap: callbacks.tap)
             } else if room.hasSearch, room.search.open {
                 RoomSearchBar(search: room.search, callbacks: callbacks)
+                    .id(room.search.selectorID)
             } else if room.hasBand {
                 RoomBandBar(
                     band: room.band,
@@ -626,7 +628,7 @@ private struct RoomSearchBar: View {
     let callbacks: RoomCallbacks
 
     @State private var typed = ""
-    @State private var seq: UInt64 = 0
+    @State private var sync = RoomTextSync()
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -662,11 +664,18 @@ private struct RoomSearchBar: View {
             focused = true
         }
         .onChange(of: typed) { _, next in
-            seq &+= 1
+            let seq = sync.nextSeq()
             callbacks.change(search.selectorID, seq, .text(next))
         }
         .onChange(of: search.term) { _, remote in
-            if remote != typed { typed = remote }
+            if sync.shouldAdopt(remoteValue: remote, acceptedSeq: search.acceptedSeq, localText: typed) {
+                typed = remote
+            }
+        }
+        .onChange(of: search.acceptedSeq) { _, _ in
+            if sync.shouldAdopt(remoteValue: search.term, acceptedSeq: search.acceptedSeq, localText: typed) {
+                typed = search.term
+            }
         }
     }
 }

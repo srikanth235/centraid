@@ -43,6 +43,8 @@ use crate::error::{Result, VaultError};
 use crate::links;
 use crate::model::{Kind, Rel};
 
+const MAX_CADENCE_DAYS: i64 = 36_500;
+
 // ---------------------------------------------------------------------------
 // The phone's contacts, followed
 // ---------------------------------------------------------------------------
@@ -231,6 +233,16 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "a person already holds the id this write minted".to_owned(),
         ));
     }
+    if ctx
+        .input
+        .get("cadence_days")
+        .and_then(Json::as_i64)
+        .is_some_and(|days| days > MAX_CADENCE_DAYS)
+    {
+        return Ok(Some(
+            "a contact cadence cannot exceed 36,500 days".to_owned(),
+        ));
+    }
     if let Some(form) = ctx.optional_str("form")
         && let Some(sentence) = form_refusal(ctx.connection(), form)?
     {
@@ -305,6 +317,16 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some("a person needs a name".to_owned()));
     }
+    if ctx
+        .input
+        .get("cadence_days")
+        .and_then(Json::as_i64)
+        .is_some_and(|days| days > MAX_CADENCE_DAYS)
+    {
+        return Ok(Some(
+            "a contact cadence cannot exceed 36,500 days".to_owned(),
+        ));
+    }
     match ctx.optional_str("form") {
         Some(form) => form_refusal(ctx.connection(), form),
         None => Ok(None),
@@ -374,6 +396,383 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     }
     ctx.touch(id)?;
     entity::with_rev(ctx, id, json!({ "id": id }))
+}
+
+#[derive(serde::Deserialize)]
+struct SavePoint {
+    point_id: Option<String>,
+    kind: String,
+    value: String,
+    label: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct SaveDate {
+    date_id: Option<String>,
+    kind: String,
+    date: String,
+    label: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct SavePersonInput {
+    create: bool,
+    id: Option<String>,
+    expected_rev: Option<i64>,
+    title: String,
+    form: Option<String>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    given: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    family: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    phonetic: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    nickname: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    role: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    org: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    met: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    cadence_days: Option<Option<i64>>,
+    contacts: Vec<SavePoint>,
+    dates: Vec<SaveDate>,
+}
+
+fn save_person_input(ctx: &CommandCtx<'_, '_>) -> Result<SavePersonInput> {
+    ctx.parse_input()
+}
+
+fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let input = save_person_input(ctx)?;
+    if input.title.trim().is_empty() {
+        return Ok(Some("a person needs a name".to_owned()));
+    }
+    if let Some(form) = input.form.as_deref()
+        && let Some(sentence) = form_refusal(ctx.connection(), form)?
+    {
+        return Ok(Some(sentence));
+    }
+    let id = input.id.as_deref();
+    if input.create {
+        if ctx.input.get("expected_rev").is_some() {
+            return Ok(Some(
+                "a new person does not have an earlier revision".to_owned(),
+            ));
+        }
+        if let Some(id) = id
+            && find(ctx.connection(), id)?.is_some()
+        {
+            return Ok(Some(
+                "a person already holds the id this write minted".to_owned(),
+            ));
+        }
+    } else {
+        let Some(id) = id else {
+            return Ok(Some("there is no person to edit".to_owned()));
+        };
+        if input.expected_rev.is_none() {
+            return Ok(Some(
+                "reload this person before saving the complete form".to_owned(),
+            ));
+        }
+        if let Some(sentence) = refusal_unless_live_person(ctx.connection(), id)? {
+            return Ok(Some(sentence));
+        }
+    }
+    if input.cadence_days.flatten().is_some_and(|days| days <= 0) {
+        return Ok(Some(
+            "a cadence has to be a positive number of days".to_owned(),
+        ));
+    }
+    if input
+        .cadence_days
+        .flatten()
+        .is_some_and(|days| days > MAX_CADENCE_DAYS)
+    {
+        return Ok(Some(
+            "a contact cadence cannot exceed 36,500 days".to_owned(),
+        ));
+    }
+
+    let mut point_ids = BTreeSet::new();
+    let mut point_keys = BTreeSet::new();
+    for point in &input.contacts {
+        if point.value.trim().is_empty() {
+            return Ok(Some("a contact point needs a value".to_owned()));
+        }
+        let known: bool = ctx.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM vocab WHERE domain = 'contact_point_kind' AND code = ?1)",
+            [&point.kind],
+            |row| row.get(0),
+        )?;
+        if !known {
+            return Ok(Some(format!(
+                "“{}” is not a way to reach someone",
+                point.kind
+            )));
+        }
+        let normalized = reach_key(&point.kind, &point.value);
+        if let Some(sentence) = contact_point::invalid_value(&point.kind, &normalized) {
+            return Ok(Some(sentence.to_owned()));
+        }
+        if !point_keys.insert((point.kind.clone(), normalized)) {
+            return Ok(Some("this contact point is already saved".to_owned()));
+        }
+        if let Some(point_id) = point.point_id.as_deref() {
+            if !point_ids.insert(point_id) {
+                return Ok(Some(
+                    "a contact point was included more than once".to_owned(),
+                ));
+            }
+            let owner: Option<String> = ctx
+                .connection()
+                .query_row(
+                    "SELECT person_id FROM contact_point WHERE id = ?1",
+                    [point_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if owner.as_deref() != id {
+                return Ok(Some(
+                    "that contact point does not belong to this person".to_owned(),
+                ));
+            }
+        }
+    }
+    let mut date_ids = BTreeSet::new();
+    let mut single_kinds = BTreeSet::new();
+    for date in &input.dates {
+        if person_date::normalize(&date.date).is_none() {
+            return Ok(Some(format!(
+                "{} is not a day; write YYYY-MM-DD, or --MM-DD without a year",
+                date.date
+            )));
+        }
+        let single: Option<i64> = ctx
+            .connection()
+            .query_row(
+                "SELECT single FROM person_date_kind WHERE code = ?1",
+                [&date.kind],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(single) = single else {
+            return Ok(Some(format!("“{}” is not a kind of date", date.kind)));
+        };
+        if single != 0 && !single_kinds.insert(date.kind.as_str()) {
+            return Ok(Some(format!(
+                "a person has one date of this kind: edit the {} they have",
+                date.kind
+            )));
+        }
+        if let Some(date_id) = date.date_id.as_deref() {
+            if !date_ids.insert(date_id) {
+                return Ok(Some("a date was included more than once".to_owned()));
+            }
+            let owner: Option<String> = ctx
+                .connection()
+                .query_row(
+                    "SELECT person_id FROM person_date WHERE id = ?1",
+                    [date_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if owner.as_deref() != id {
+                return Ok(Some("that date does not belong to this person".to_owned()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Save one person form and its complete contact/date state in one command. No child row changes
+/// are issued until the entire desired state has passed validation.
+fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let input = save_person_input(ctx)?;
+    let id = input.id.unwrap_or_else(|| ctx.next_id());
+    let connection = ctx.connection();
+    let before = if input.create {
+        None
+    } else {
+        crate::history::current_state(connection, &id)?
+    };
+    if input.create {
+        found(
+            ctx,
+            &NewPerson {
+                id: Some(&id),
+                title: &input.title,
+                form: input.form.as_deref(),
+                given: input.given.as_ref().and_then(Option::as_deref),
+                family: input.family.as_ref().and_then(Option::as_deref),
+                phonetic: input.phonetic.as_ref().and_then(Option::as_deref),
+                nickname: input.nickname.as_ref().and_then(Option::as_deref),
+                org: input.org.as_ref().and_then(Option::as_deref),
+                role: input.role.as_ref().and_then(Option::as_deref),
+                met: input.met.as_ref().and_then(Option::as_deref),
+                cadence_days: input.cadence_days.flatten(),
+            },
+        )?;
+    } else {
+        entity::rename(ctx, &id, input.title.trim())?;
+        if let Some(form) = input.form.as_deref() {
+            connection.execute("UPDATE person SET form = ?2 WHERE id = ?1", [&id, form])?;
+        }
+        for (column, value) in [
+            ("given", input.given),
+            ("family", input.family),
+            ("phonetic", input.phonetic),
+            ("nickname", input.nickname),
+            ("role", input.role),
+            ("org", input.org),
+            ("met", input.met),
+        ] {
+            if let Some(value) = value {
+                let normalized = value
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty());
+                connection.execute(
+                    &format!("UPDATE person SET {column} = ?2 WHERE id = ?1"),
+                    rusqlite::params![id, normalized],
+                )?;
+            }
+        }
+        if let Some(days) = input.cadence_days {
+            connection.execute(
+                "UPDATE person SET cadence_days = ?2 WHERE id = ?1",
+                rusqlite::params![id, days.filter(|days| *days > 0)],
+            )?;
+        }
+    }
+
+    let existing_contacts: Vec<(String, String, bool)> = {
+        let mut statement = connection
+            .prepare("SELECT id, kind, preferred FROM contact_point WHERE person_id = ?1")?;
+        statement
+            .query_map([&id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? != 0))
+            })?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let point_preferred: BTreeMap<String, (String, bool)> = existing_contacts
+        .iter()
+        .map(|(point_id, kind, preferred)| (point_id.clone(), (kind.clone(), *preferred)))
+        .collect();
+    // Clearing first permits a valid full-state swap of normalized values or kinds without
+    // tripping the intermediate UNIQUE keys. Retained IDs and preferred state are restored below.
+    connection.execute("DELETE FROM contact_point WHERE person_id = ?1", [&id])?;
+    let mut contact_ids = Vec::with_capacity(input.contacts.len());
+    for (position, point) in input.contacts.iter().enumerate() {
+        let point_id = point
+            .point_id
+            .as_deref()
+            .map_or_else(|| ctx.next_id(), str::to_owned);
+        let value = point.value.trim();
+        let normalized = reach_key(&point.kind, value);
+        let label = point
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|label| !label.is_empty());
+        let preferred = point_preferred
+            .get(&point_id)
+            .is_some_and(|(old_kind, preferred)| old_kind == &point.kind && *preferred);
+        connection.execute(
+            "INSERT INTO contact_point (id, person_id, kind, value, normalized, label, preferred, position)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![point_id, id, point.kind, value, normalized, label, i64::from(preferred), position as f64],
+        )?;
+        contact_ids.push(point_id);
+    }
+
+    let existing_date_ids: Vec<String> = {
+        let mut statement =
+            connection.prepare("SELECT id FROM person_date WHERE person_id = ?1")?;
+        statement
+            .query_map([&id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for old in existing_date_ids {
+        if !input
+            .dates
+            .iter()
+            .any(|date| date.date_id.as_deref() == Some(old.as_str()))
+        {
+            connection.execute("DELETE FROM person_date WHERE id = ?1", [old])?;
+        }
+    }
+    // Free every retained single-kind key before applying the complete desired state. The stable
+    // date IDs keep their reminders; `other` is the shared non-single lookup used during staging.
+    connection.execute(
+        "UPDATE person_date SET kind = 'other', single = 0 WHERE person_id = ?1",
+        [&id],
+    )?;
+    let mut date_ids_out = Vec::with_capacity(input.dates.len());
+    for (position, date) in input.dates.iter().enumerate() {
+        let date_id = date
+            .date_id
+            .as_deref()
+            .map_or_else(|| ctx.next_id(), str::to_owned);
+        let date_value = person_date::normalize(&date.date).expect("preflight validated date");
+        let label = date
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|label| !label.is_empty());
+        if let Some(existing) = date.date_id.as_deref() {
+            connection.execute(
+                "UPDATE person_date SET kind = ?2, single = (SELECT single FROM person_date_kind WHERE code = ?2),
+                    date = ?3, label = ?4, position = ?5 WHERE id = ?1",
+                rusqlite::params![existing, date.kind, date_value, label, position as f64],
+            )?;
+            date_ids_out.push(existing.to_owned());
+        } else {
+            let single: i64 = connection.query_row(
+                "SELECT single FROM person_date_kind WHERE code = ?1",
+                [&date.kind],
+                |row| row.get(0),
+            )?;
+            connection.execute(
+                "INSERT INTO person_date (id, person_id, kind, single, label, date, position)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![
+                    date_id,
+                    id,
+                    date.kind,
+                    single,
+                    label,
+                    date_value,
+                    position as f64
+                ],
+            )?;
+            date_ids_out.push(date_id);
+        }
+    }
+
+    ctx.touch(&id)?;
+    let after = crate::history::current_state(connection, &id)?;
+    let changed = before.as_ref() != after.as_ref();
+    let mut output = json!({
+        "id": id,
+        "changed": input.create || changed,
+        "contact_ids": contact_ids,
+        "date_ids": date_ids_out,
+        "created_ids": [],
+        "created_items": [],
+        "updated_items": []
+    });
+    if input.create {
+        output["created_ids"] = json!([id]);
+        output["created_items"] = json!([{ "id": id, "expected_rev": 0 }]);
+    } else if changed {
+        let seq = revision_head(connection, &id)?.saturating_add(1);
+        output["updated_items"] = json!([{ "id": id, "seq": seq, "expected_rev": seq }]);
+    }
+    entity::with_rev(ctx, &id, output)
 }
 
 // ---------------------------------------------------------------------------
@@ -480,7 +879,16 @@ fn headline(text: &str) -> String {
 }
 
 fn pre_text_about_a_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if ctx.required_str("text")?.trim().is_empty() {
+    let legacy_text = ctx.optional_str("text");
+    let explicit = ctx.optional_str("title").zip(ctx.optional_str("body"));
+    if legacy_text.is_some_and(|text| !text.trim().is_empty()) && explicit.is_some() {
+        return Ok(Some(
+            "choose either legacy note text or a title and body".to_owned(),
+        ));
+    }
+    if legacy_text.is_none_or(|text| text.trim().is_empty())
+        && explicit.is_none_or(|(title, _)| title.trim().is_empty())
+    {
         return Ok(Some("there is nothing written".to_owned()));
     }
     pre_live_person(ctx)
@@ -489,17 +897,33 @@ fn pre_text_about_a_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 #[derive(serde::Deserialize)]
 struct PersonTextInput {
     id: String,
-    text: String,
+    text: Option<String>,
+    title: Option<String>,
+    body: Option<String>,
 }
 
 /// A note about a person: a `note` with an `about` edge, so it is found with them.
 fn add_note(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: PersonTextInput = ctx.parse_input()?;
+    let (title, body) = match (
+        input.text.as_deref(),
+        input.title.as_deref(),
+        input.body.as_deref(),
+    ) {
+        (Some(text), None, None) => (headline(text), text),
+        (None, Some(title), Some(body)) => (title.trim().to_owned(), body),
+        _ => {
+            return Err(VaultError::InvalidInput {
+                name: "person.add_note".to_owned(),
+                detail: "choose either legacy note text or a title and body".to_owned(),
+            });
+        }
+    };
     let words = note::found(
         ctx,
         &Founding {
-            title: &headline(&input.text),
-            body: &input.text,
+            title: &title,
+            body,
             format: Some("plain"),
             ..Founding::default()
         },
@@ -1175,12 +1599,16 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
     let input: ImportInput = ctx.parse_input()?;
     let dry_run = input.dry_run.unwrap_or(false);
     let merge = input.merge.unwrap_or(true);
+    let truncated = parsed.len().saturating_sub(CARD_MAX);
     let (cards, repeated) = merge_repeats(parsed.into_iter().take(CARD_MAX).collect());
     // MATCHED AGAINST THE VAULT AS IT WAS, never against what this file has written, so the
     // preview and the write agree card for card.
-    let known = known_people(ctx)?;
+    let mut known = known_people(ctx)?;
     let (mut added, mut merged, mut unchanged, mut declined) = (0, 0, 0, 0);
     let mut proposals: Vec<String> = Vec::new();
+    let mut created_ids = Vec::new();
+    let mut created_items = Vec::new();
+    let mut updated_before = std::collections::BTreeMap::<String, i64>::new();
     for card in &cards {
         let name_key = crate::model::fold_label(&card.name);
         match match_of(&known, card) {
@@ -1192,6 +1620,14 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
                     declined += 1;
                 } else {
                     merged += 1;
+                    for index in &adds.dates {
+                        let date = &card.dates[*index];
+                        known.dates.insert((
+                            person.clone(),
+                            date.kind.to_owned(),
+                            date.date.clone(),
+                        ));
+                    }
                     if proposals.len() < 5 {
                         // Whom it merges into, when that is not the name the card carries: a
                         // number or an address can name a different person.
@@ -1205,6 +1641,9 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
                         );
                     }
                     if !dry_run {
+                        updated_before
+                            .entry(person.clone())
+                            .or_insert(revision_head(ctx.connection(), &person)?);
                         let f = &adds.fields;
                         ctx.connection().execute(
                             "UPDATE person SET given = COALESCE(given, ?2), family = COALESCE(family, ?3),
@@ -1244,8 +1683,28 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
                     )?;
                     write_points(ctx, &id, card, &(0..card.points.len()).collect::<Vec<_>>())?;
                     arrival::record(ctx, &id, Kind::Person)?;
+                    if !dry_run {
+                        created_ids.push(id.clone());
+                        created_items.push(json!({
+                            "id": id,
+                            "expected_rev": revision_head(ctx.connection(), &id)?
+                        }));
+                    }
                 }
             }
+        }
+    }
+    let mut updated_items = Vec::new();
+    if !dry_run {
+        for (id, seq) in updated_before {
+            // `ctx.touch` queues the revision for the outer commit; it is not
+            // inserted until this handler returns. A real merge always touches
+            // once, and the commit writes one revision for this entity.
+            updated_items.push(json!({
+                "id": id,
+                "seq": seq.saturating_add(1),
+                "expected_rev": seq.saturating_add(1)
+            }));
         }
     }
     Ok(json!({
@@ -1255,9 +1714,21 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
         "unchanged": unchanged,
         "declined": declined,
         "repeated": repeated,
+        "truncated": truncated,
         "proposals": proposals,
         "dry_run": dry_run,
+        "created_ids": created_ids,
+        "created_items": created_items,
+        "updated_items": updated_items,
     }))
+}
+
+fn revision_head(connection: &rusqlite::Connection, id: &str) -> Result<i64> {
+    Ok(connection.query_row(
+        "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
+        [id],
+        |row| row.get(0),
+    )?)
 }
 
 fn import_vcf(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
@@ -1472,7 +1943,7 @@ const ADD: &str = r#"{
     "org": { "type": "string" },
     "role": { "type": "string" },
     "met": { "type": "string" },
-    "cadence_days": { "type": "integer", "minimum": 0 },
+    "cadence_days": { "type": "integer", "minimum": 0, "maximum": 36500 },
     "list_id": { "type": "string", "minLength": 1 }
   }
 }"#;
@@ -1493,7 +1964,7 @@ const EDIT: &str = r#"{
     "role": { "type": ["string", "null"] },
     "org": { "type": ["string", "null"] },
     "met": { "type": ["string", "null"] },
-    "cadence_days": { "type": ["integer", "null"], "minimum": 0 },
+    "cadence_days": { "type": ["integer", "null"], "minimum": 0, "maximum": 36500 },
     "expected_rev": { "type": "integer", "minimum": 0 }
   }
 }"#;
@@ -1508,13 +1979,15 @@ const MOVE: &str = r#"{
   }
 }"#;
 
-const TEXT: &str = r#"{
+const ADD_NOTE: &str = r#"{
   "type": "object",
-  "required": ["id", "text"],
+  "required": ["id"],
   "additionalProperties": false,
   "properties": {
     "id": { "type": "string", "minLength": 1 },
-    "text": { "type": "string", "minLength": 1 }
+    "text": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "body": { "type": "string" }
   }
 }"#;
 
@@ -1650,6 +2123,66 @@ pub fn definitions() -> Vec<CommandDefinition> {
             edit,
         ),
         CommandDefinition::plain(
+            "person.save",
+            "person",
+            r#"{
+              "type": "object",
+              "required": ["create", "title", "contacts", "dates"],
+              "additionalProperties": false,
+              "properties": {
+                "create": { "type": "boolean" },
+                "id": { "type": "string", "minLength": 1 },
+                "expected_rev": { "type": "integer", "minimum": 0 },
+                "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "form": { "type": ["string", "null"] },
+                "given": { "type": ["string", "null"] },
+                "family": { "type": ["string", "null"] },
+                "phonetic": { "type": ["string", "null"] },
+                "nickname": { "type": ["string", "null"] },
+                "role": { "type": ["string", "null"] },
+                "org": { "type": ["string", "null"] },
+                "met": { "type": ["string", "null"] },
+                "cadence_days": { "type": ["integer", "null"], "minimum": 1, "maximum": 36500 },
+                "contacts": {
+                  "type": "array", "maxItems": 500,
+                  "items": {
+                    "type": "object", "required": ["kind", "value"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "point_id": { "type": "string", "minLength": 1 },
+                      "kind": { "type": "string", "minLength": 1 },
+                      "value": { "type": "string", "minLength": 1, "maxLength": 500 },
+                      "label": { "type": ["string", "null"], "maxLength": 200 }
+                    }
+                  }
+                },
+                "dates": {
+                  "type": "array", "maxItems": 500,
+                  "items": {
+                    "type": "object", "required": ["kind", "date"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "date_id": { "type": "string", "minLength": 1 },
+                      "kind": { "type": "string", "minLength": 1 },
+                      "date": { "type": "string", "maxLength": 10 },
+                      "label": { "type": ["string", "null"], "maxLength": 200 }
+                    }
+                  }
+                }
+              }
+            }"#,
+            Idempotency::Idempotent,
+            &[
+                entity::STALE_GUARD[0],
+                entity::STALE_GUARD[1],
+                CommandCondition {
+                    predicate: "person_form_can_be_saved_as_one_complete_state",
+                    check: pre_save_person,
+                },
+            ],
+            save_person,
+        ),
+        CommandDefinition::plain(
             "person.set_avatar",
             "person",
             AVATAR,
@@ -1674,7 +2207,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "person.add_note",
             "person",
-            TEXT,
+            ADD_NOTE,
             Idempotency::Once,
             &[CommandCondition {
                 predicate: "note_is_about_a_person",

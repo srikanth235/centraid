@@ -18,10 +18,17 @@ struct RenameInput {
 fn rename(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: RenameInput = ctx.parse_input()?;
     let name = input.name.trim();
+    let before: String = ctx
+        .connection()
+        .query_row("SELECT name FROM vault", [], |row| row.get(0))?;
     let changed = ctx
         .connection()
         .execute("UPDATE vault SET name = ?1 WHERE name <> ?1", [name])?;
-    Ok(serde_json::json!({ "name": name, "changed": changed > 0 }))
+    Ok(serde_json::json!({
+        "name": name,
+        "changed": changed > 0,
+        "replaced": (changed > 0).then(|| serde_json::json!({ "name": before }))
+    }))
 }
 
 fn pre_name(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {

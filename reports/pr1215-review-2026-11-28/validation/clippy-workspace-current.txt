@@ -1,0 +1,287 @@
+    Checking centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+   Compiling centraid-api-proto v1.0.0-alpha.0 (/workspace/centraid/crates/api-proto)
+    Checking centraid-protocol v1.0.0-alpha.0 (/workspace/centraid/crates/protocol)
+    Checking centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+    Checking centraid-domain v1.0.0-alpha.0 (/workspace/centraid/crates/domain)
+    Checking centraid-search v1.0.0-alpha.0 (/workspace/centraid/crates/search)
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+    Checking centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+    Checking centraid-nativetools v1.0.0-alpha.0 (/workspace/centraid/crates/nativetools)
+    Checking centraid-assist-eval v1.0.0-alpha.0 (/workspace/centraid/crates/assist-eval)
+    Checking centraid-datagen v1.0.0-alpha.0 (/workspace/centraid/crates/datagen)
+    Checking centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Checking centraid v1.0.0-alpha.0 (/workspace/centraid/crates/centraid)
+error: use of `default` to create a unit struct
+  --> crates/screens/src/room/calendar.rs:41:35
+   |
+41 |         .exact(TRASH, || Box::new(CalendarTrash::default()))
+   |                                   ^^^^^^^^^^^^^-----------
+   |                                                |
+   |                                                help: remove this call to `default`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#default_constructed_unit_structs
+   = note: `-D clippy::default-constructed-unit-structs` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::default_constructed_unit_structs)]`
+
+error: called `map(..).flatten()` on `Option`
+   --> crates/screens/src/room/calendar.rs:454:10
+    |
+454 |           .map(|value| local_wall(door, value, &ev.timing))
+    |  __________^
+455 | |         .flatten();
+    | |__________________^ help: try replacing `map` with `and_then` and remove the `.flatten()`: `and_then(|value| local_wall(door, value, &ev.timing))`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#map_flatten
+    = note: `-D clippy::map-flatten` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::map_flatten)]`
+
+error: redundant closure
+   --> crates/screens/src/room/calendar.rs:585:19
+    |
+585 |         .and_then(|end| centraid_vault::time::recurrence::parse_instant_ms(end))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: replace the closure with the function itself: `centraid_vault::time::recurrence::parse_instant_ms`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#redundant_closure
+    = note: `-D clippy::redundant-closure` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::redundant_closure)]`
+
+error: redundant closure
+   --> crates/screens/src/room/calendar.rs:674:19
+    |
+674 |         .and_then(|end| centraid_vault::time::recurrence::parse_instant_ms(end))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: replace the closure with the function itself: `centraid_vault::time::recurrence::parse_instant_ms`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#redundant_closure
+
+error: this `if` statement can be collapsed
+    --> crates/screens/src/room/calendar.rs:1047:13
+     |
+1047 | /             if due_day < today.as_str() {
+1048 | |                 if !needs_reply_only {
+1049 | |                     overdue_rows.push(
+1050 | |                         blocks::row(
+...    |
+1064 | |             }
+     | |_____________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#collapsible_if
+     = note: `-D clippy::collapsible-if` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::collapsible_if)]`
+help: collapse nested if block
+     |
+1047 ~             if due_day < today.as_str()
+1048 ~                 && !needs_reply_only {
+1049 |                     overdue_rows.push(
+ ...
+1062 |                     );
+1063 ~                 }
+     |
+
+error: the borrowed expression implements the required traits
+    --> crates/screens/src/room/calendar.rs:3266:43
+     |
+3266 |   ...                   field.set(&centraid_vault::time::recurrence::shift_temporal(
+     |  _________________________________^
+3267 | | ...                       &value, end_delta,
+3268 | | ...                   ));
+     | |_______________________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#needless_borrows_for_generic_args
+     = note: `-D clippy::needless-borrows-for-generic-args` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::needless_borrows_for_generic_args)]`
+help: change this to
+     |
+3266 ~                                 field.set(centraid_vault::time::recurrence::shift_temporal(
+3267 +                                     &value, end_delta,
+3268 ~                                 ));
+     |
+
+error: this `if` statement can be collapsed
+   --> crates/screens/src/room/host.rs:176:16
+    |
+176 |           } else if inverse.input.iter().any(|field| field.name == "id") {
+    |  ________________^
+177 | |             if let Some(id) = ids.first() {
+178 | |                 result.insert("id".to_owned(), id.clone());
+179 | |             }
+180 | |         }
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#collapsible_if
+help: collapse nested if block
+    |
+176 ~         } else if inverse.input.iter().any(|field| field.name == "id")
+177 ~             && let Some(id) = ids.first() {
+178 |                 result.insert("id".to_owned(), id.clone());
+179 ~             }
+    |
+
+error: this `if` statement can be collapsed
+    --> crates/screens/src/room/money.rs:3220:28
+     |
+3220 |                       } else if let Some(index) = self.ofx_statement {
+     |  ____________________________^
+3221 | |                         if let Some((_, account, parsed)) = ofx_choices
+3222 | |                             .iter()
+3223 | |                             .find(|(candidate, _, _)| *candidate == index)
+...    |
+3229 | |                     }
+     | |_____________________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#collapsible_if
+help: collapse nested if block
+     |
+3220 ~                     } else if let Some(index) = self.ofx_statement
+3221 ~                         && let Some((_, account, parsed)) = ofx_choices
+3222 |                             .iter()
+ ...
+3227 |                             statement = Some(parsed.clone());
+3228 ~                         }
+     |
+
+error: this `impl` can be derived
+    --> crates/screens/src/room/money.rs:5304:1
+     |
+5304 | / impl Default for CategoriesRoom {
+5305 | |     fn default() -> Self {
+5306 | |         Self {
+5307 | |             fields: Fields::default(),
+...    |
+5313 | | }
+     | |_^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#derivable_impls
+     = note: `-D clippy::derivable-impls` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::derivable_impls)]`
+help: replace the manual implementation with a derive attribute
+     |
+5297 + #[derive(Default)]
+5298 | struct CategoriesRoom {
+     |
+
+error: this expression creates a reference which is immediately dereferenced by the compiler
+   --> crates/screens/src/room/money_metrics.rs:181:35
+    |
+181 |         let accounts = walk_pages(&reader, &reads::ACCOUNTS, Args::new(), |accounts| {
+    |                                   ^^^^^^^ help: change this to: `reader`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#needless_borrow
+    = note: `-D clippy::needless-borrow` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::needless_borrow)]`
+
+error: this expression creates a reference which is immediately dereferenced by the compiler
+   --> crates/screens/src/room/money_metrics.rs:185:21
+    |
+185 |                     &reader,
+    |                     ^^^^^^^ help: change this to: `reader`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#needless_borrow
+
+error: this expression creates a reference which is immediately dereferenced by the compiler
+   --> crates/screens/src/room/money_metrics.rs:608:13
+    |
+608 |             &reader,
+    |             ^^^^^^^ help: change this to: `reader`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#needless_borrow
+
+error: this `impl` can be derived
+    --> crates/screens/src/room/reminders.rs:1052:1
+     |
+1052 | / impl Default for NewListForm {
+1053 | |     fn default() -> Self {
+1054 | |         Self {
+1055 | |             error: None,
+...    |
+1062 | | }
+     | |_^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#derivable_impls
+help: replace the manual implementation with a derive attribute
+     |
+1044 + #[derive(Default)]
+1045 | struct NewListForm {
+     |
+
+error: usage of `bool::then` in `filter_map`
+   --> crates/screens/src/room/rooms.rs:921:14
+    |
+921 |               .filter_map(|tab| {
+    |  ______________^
+922 | |                 self.stacks
+923 | |                     .get(tab)
+924 | |                     .is_some_and(|stack| {
+...   |
+929 | |                     .then(|| self.shown(tab, Move::Reload))
+930 | |             })
+    | |______________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#filter_map_bool_then
+    = note: `-D clippy::filter-map-bool-then` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::filter_map_bool_then)]`
+help: use `filter` then `map` instead
+    |
+921 ~             .filter(|&tab| self.stacks
+922 +                     .get(tab)
+923 +                     .is_some_and(|stack| {
+924 +                         stack
+925 +                             .last()
+926 +                             .is_some_and(|entry| entry.screen.key().starts_with("locker"))
+927 +                     })).map(|tab| self.shown(tab, Move::Reload))
+    |
+
+error: this expression creates a reference which is immediately dereferenced by the compiler
+   --> crates/screens/src/room/snapshot.rs:792:35
+    |
+792 |   ...                   q(&tile
+    |  _________________________^
+793 | | ...                       .thumb
+794 | | ...                       .as_ref()
+795 | | ...                       .map(|thumb| thumb.r#ref.as_str())
+796 | | ...                       .unwrap_or_default()),
+    | |______________________________________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#needless_borrow
+help: change this to
+    |
+792 ~                                 q(tile
+793 +                                     .thumb
+794 +                                     .as_ref()
+795 +                                     .map(|thumb| thumb.r#ref.as_str())
+796 ~                                     .unwrap_or_default()),
+    |
+
+error: useless use of `format!`
+    --> crates/screens/src/room/snapshot.rs:1182:9
+     |
+1182 | /         format!(
+1183 | |             "no golden file; run with CENTRAID_BLESS=1 outside CI, then read it before committing"
+1184 | |         )
+     | |_________^ help: consider using `.to_string()`: `"no golden file; run with CENTRAID_BLESS=1 outside CI, then read it before committing".to_string()`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#useless_format
+     = note: `-D clippy::useless-format` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::useless_format)]`
+
+error: could not compile `centraid-screens` (lib) due to 16 previous errors
+warning: build failed, waiting for other jobs to finish...
+    Checking centraid-assist-llama v1.0.0-alpha.0 (/workspace/centraid/crates/assist-llama)
+error: items after a test module
+    --> crates/screens/src/room/host.rs:1025:1
+     |
+1025 |   mod inverse_tests {
+     |   ^^^^^^^^^^^^^^^^^
+...
+1140 | / fn response(
+1141 | |     ctx: &dyn RoomCtx,
+1142 | |     shown: Vec<super::rooms::Shown>,
+1143 | |     effects: Vec<wire::ShellEffect>,
+1144 | | ) -> wire::RoomResponse {
+     | |_______________________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.94.0/index.html#items_after_test_module
+     = note: `-D clippy::items-after-test-module` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::items_after_test_module)]`
+     = help: move the items to before the test module was defined
+
+error: could not compile `centraid-screens` (lib test) due to 17 previous errors

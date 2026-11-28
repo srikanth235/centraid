@@ -1,0 +1,85 @@
+{
+  "source_review_sha256": "956be09094a05fdae451bce529d4b6e56e3974ebaeea726e112154068717f1f2",
+  "findings": [
+    {
+      "id": "Appendix-16-reports#1",
+      "heading": "The Android CI failure is described as \"pre-existing\", but the test and its commit exist only on this branch. Android CI is left red",
+      "status": "implemented_unverified",
+      "evidence": "The PR-created missing-reference failure is corrected. The fresh full Android cropped-golden verification has 76 suites / 285 tests with zero failures/errors and three explicit opt-in capture skips; Root independently parsed all 76 XML files and checked BUILD SUCCESSFUL. Hosted clean-checkout and device evidence remain pending.",
+      "command": ":androidApp:testDebugUnitTest -Droborazzi.test.verify=true",
+      "result": "PASS for the current Android Kotlin/Robolectric batch; validation/android-full-current.txt and android-full-junit-current/. This is not JNI packaging, an Android device run, or final hosted proof."
+    },
+    {
+      "id": "Appendix-16-reports#2",
+      "heading": "The PR gate is red for causes the PR created, labelled \"excluded\"",
+      "status": "pending_verification",
+      "evidence": "See README.md historical report corrections; relevant runtime/platform verification remains pending.",
+      "command": null,
+      "result": "Documentation/source review; no whole-PR pass or owner approval claimed."
+    },
+    {
+      "id": "Appendix-16-reports#3",
+      "heading": "People and Money \"P2 Truthful\" and README availability claims are contradicted by known bugs",
+      "status": "fixed_docs",
+      "evidence": "Historical People and Money packets explicitly list the reviewed defects and superseded evidence limits; current behavior proof remains in lane ledgers.",
+      "command": null,
+      "result": "Documentation/source review; no whole-PR pass or owner approval claimed."
+    },
+    {
+      "id": "Appendix-16-reports#4",
+      "heading": "validation.md says no test asserts on wall-clock time, but a cited test does",
+      "status": "fixed_tested",
+      "evidence": "room_front_shelf_follow.rs consumes the already-enqueued StoreRead with next_event(Duration::ZERO), exact event/system assertions and no wall-clock assertion. Its production integration target passes in the fresh full Screens checkpoint.",
+      "command": "cargo test -p centraid-screens --no-fail-fast",
+      "result": "PASS: 761 passed,0 failed,3 ignored in validation/screens-full-current-pass.txt; includes room_front_shelf_follow 1/1. No platform or whole-PR pass claimed."
+    },
+    {
+      "id": "Appendix-16-reports#5",
+      "heading": "schema-review.md's main table does not render",
+      "status": "fixed_docs",
+      "evidence": "Five-column schema delimiter corrected; duplicate L6 test citation removed.",
+      "command": null,
+      "result": "Documentation/source review; no whole-PR pass or owner approval claimed."
+    },
+    {
+      "id": "Appendix-16-reports#6",
+      "heading": "Several \"receipts\" point at files that are not in the repo",
+      "status": "fixed_docs",
+      "evidence": "Historical README identifies local debug APK and lack of independent/device verification; new intermediate logs retained in review report.",
+      "command": null,
+      "result": "Documentation/source review; no whole-PR pass or owner approval claimed."
+    },
+    {
+      "id": "Appendix-16-reports#7",
+      "heading": "Stale counts presented as \"latest tree\"",
+      "status": "fixed_docs",
+      "evidence": "Historical Android and Locker receipts labelled superseded; exact source pin absence stated without inventing one.",
+      "command": null,
+      "result": "Documentation/source review; no whole-PR pass or owner approval claimed."
+    },
+    {
+      "id": "Appendix-16-reports#8",
+      "heading": "baseline-vs-main.diff is a 143 KB duplicate and incomplete",
+      "status": "fixed_docs",
+      "evidence": "Baseline-only label retained and separate index-baseline diff plus reproduction command added.",
+      "command": null,
+      "result": "Documentation/source review; no whole-PR pass or owner approval claimed."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F4",
+      "heading": "HIGH (coverage). ~2,000 screen and app-read tests deleted; the behaviours they pinned exist in head and are not re-tested, and several would have caught known bugs",
+      "status": "partial",
+      "evidence": "The representative 27,600-row corpus remains, and the new all-PagedList audit visits all 96 registered declarations with nonempty fixture results. Every declaration compares the complete ordered traversal against an independent raw SQLite query. Exactly 22 declarations cross a page boundary; the other 74 currently have scoped one-page fixture results, so per-reader boundary coverage and the deleted live-contract mapping remain incomplete.",
+      "command": "cargo test -p centraid-domain --test read_registry_populated_pages every_registered_paged_read_matches_an_independent_full_sql_walk -- --nocapture",
+      "result": "PASS for the all-96 declaration audit; validation/domain-all-paged-reads-current.txt. F4 remains partial: visiting all declarations does not establish every pagination boundary or deleted behavioral contract."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F12",
+      "heading": "LOW. Binary files: added 114 PNGs (9.1 MB) and deleted 83 (13.8 MB); report evidence committed as binaries",
+      "status": "source_verified",
+      "evidence": "The review identifies an optional repository-size concern, explicitly not a correctness defect. Historical screenshots are retained with historical labels; current full-room review captures are build artifacts uploaded by gate.yml, while cropped component goldens remain test inputs. No new full-room PNG is staged in this remediation.",
+      "command": null,
+      "result": "Documentation/source review; no whole-PR pass or owner approval claimed."
+    }
+  ]
+}

@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 
 class RoomTextStateTest {
     @Test
@@ -25,7 +27,7 @@ class RoomTextStateTest {
         assertEquals("ab" to 1L, state.onEdit("ab"))
         assertEquals("abc" to 2L, state.onEdit("abc"))
 
-        assertFalse(state.onRustUpdate("ab", rev = 1L))
+        assertFalse(state.onRustUpdate("ab", acceptedSeq = 1L))
         assertEquals("abc", state.value)
     }
 
@@ -34,8 +36,8 @@ class RoomTextStateTest {
         val state = RoomTextState("a", initialRev = 0L)
         assertEquals("ab" to 1L, state.onEdit("ab"))
 
-        assertFalse(state.onRustUpdate("ab", rev = 1L))
-        assertTrue(state.onRustUpdate("cleared", rev = 2L))
+        assertFalse(state.onRustUpdate("ab", acceptedSeq = 1L))
+        assertTrue(state.onRustUpdate("cleared", acceptedSeq = 2L))
         assertEquals("cleared", state.value)
         assertEquals(2L, state.seq)
     }
@@ -46,5 +48,16 @@ class RoomTextStateTest {
         val edit = state.onEdit("abcdef", maxChars = 4)
         assertEquals("abcd" to 1L, edit)
         assertEquals("abcd", state.value)
+    }
+
+    @Test
+    fun composingImeTextIsEmittedBeforeItIsCommitted() {
+        val state = RoomTextState("", initialRev = 0L)
+
+        val edit = state.onIncoming(
+            TextFieldValue(text = "Milk", selection = TextRange(4), composition = TextRange(0, 4)),
+        )
+
+        assertEquals("Milk" to 1L, edit)
     }
 }

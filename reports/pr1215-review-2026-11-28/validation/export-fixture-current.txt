@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized] target(s) in 0.18s
+     Running tests/export_fixture.rs (target/debug/deps/export_fixture-fcdbab2e109e88e4)
+
+running 1 test
+test the_committed_export_is_what_the_binary_writes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s

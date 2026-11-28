@@ -142,6 +142,7 @@ pub struct Build<'a> {
     reader: Option<centraid_domain::read::Reader>,
     reads: ReadContext,
     watched: std::collections::BTreeSet<&'static str>,
+    read_failed: bool,
 }
 
 impl<'a> Build<'a> {
@@ -154,6 +155,7 @@ impl<'a> Build<'a> {
             reader: None,
             reads: ReadContext::new(),
             watched: std::collections::BTreeSet::new(),
+            read_failed: false,
         }
     }
 
@@ -162,9 +164,15 @@ impl<'a> Build<'a> {
         self.reads.record(read);
     }
 
-    fn reader(&mut self) -> Result<&centraid_domain::read::Reader, super::door::Refused> {
+    pub fn reader(&mut self) -> Result<&centraid_domain::read::Reader, super::door::Refused> {
         if self.reader.is_none() {
-            self.reader = Some(self.door.reader()?);
+            match self.door.reader() {
+                Ok(reader) => self.reader = Some(reader),
+                Err(error) => {
+                    self.read_failed = true;
+                    return Err(error);
+                }
+            }
         }
         Ok(self.reader.as_ref().expect("reader just initialized"))
     }
@@ -179,9 +187,14 @@ impl<'a> Build<'a> {
         args: &centraid_domain::read::Args,
     ) -> Result<centraid_domain::read::Answer<R>, super::door::Refused> {
         self.reads.record(&read.decl);
-        self.reader()?
-            .run(read, args)
-            .map_err(|error| super::door::Refused(error.to_string()))
+        let result = match self.reader() {
+            Ok(reader) => reader.run(read, args),
+            Err(error) => return Err(error),
+        };
+        if result.is_err() {
+            self.read_failed = true;
+        }
+        result.map_err(|error| super::door::Refused(error.to_string()))
     }
 
     /// Reload a paged read up to `loaded` rows and record its tables for auto-reload.
@@ -195,9 +208,14 @@ impl<'a> Build<'a> {
         loaded: usize,
     ) -> Result<centraid_domain::read::Answer<R>, super::door::Refused> {
         self.reads.record(&read.decl);
-        self.reader()?
-            .reload(read, args, loaded)
-            .map_err(|error| super::door::Refused(error.to_string()))
+        let result = match self.reader() {
+            Ok(reader) => reader.reload(read, args, loaded),
+            Err(error) => return Err(error),
+        };
+        if result.is_err() {
+            self.read_failed = true;
+        }
+        result.map_err(|error| super::door::Refused(error.to_string()))
     }
 
     /// Reload when a commit writes any of `tables`, for what the room read through the core's own
@@ -207,8 +225,15 @@ impl<'a> Build<'a> {
         self.watched.extend(tables.iter().copied());
     }
 
-    pub(super) fn into_parts(self) -> (Sel, ReadContext, std::collections::BTreeSet<&'static str>) {
-        (self.sel, self.reads, self.watched)
+    pub(super) fn into_parts(
+        self,
+    ) -> (
+        Sel,
+        ReadContext,
+        std::collections::BTreeSet<&'static str>,
+        bool,
+    ) {
+        (self.sel, self.reads, self.watched, self.read_failed)
     }
 }
 
@@ -223,6 +248,9 @@ pub trait RoomScreen: Send {
     fn key(&self) -> String;
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room;
+
+    /// Force sensitive screens to their closed state after a lifecycle relock failure.
+    fn force_locked_wall(&mut self) {}
 
     /// An event that is the screen's own: a `Handler::Tag`, a field's change, a canvas event.
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

@@ -54,6 +54,9 @@ import dev.centraid.android.kit.LocalAppAccentId
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.theme.CentraidTheme
 import java.io.File
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -414,7 +417,7 @@ class CanvasesGoldensTest {
     }
 
     private fun sampleCalendarMonth(): RoomCalendarGrid {
-        val days = (1..28).map { d ->
+        val days = (1..30).map { d ->
             val iso = "2026-11-${d.toString().padStart(2, '0')}"
             val items = when (d) {
                 9 -> listOf(
@@ -431,7 +434,7 @@ class CanvasesGoldensTest {
             }
             RoomCalendarDay(
                 day = iso,
-                label = "November $d",
+                label = LocalDate.of(2026, 11, d).format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.US)),
                 today = d == 9,
                 selected = d == 12,
                 in_scope = true,
@@ -439,6 +442,10 @@ class CanvasesGoldensTest {
                 items = items,
             )
         }
+        assertEquals("2026-11-01", days[0].day)
+        assertEquals("Sun 1 Nov", days[0].label)
+        assertEquals("2026-11-30", days.last().day)
+        assertEquals("Mon 30 Nov", days.last().label)
         return RoomCalendarGrid(
             view = RoomCalendarView.ROOM_CALENDAR_VIEW_MONTH,
             anchor_day = "2026-11-09",

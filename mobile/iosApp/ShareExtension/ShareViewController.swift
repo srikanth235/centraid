@@ -27,61 +27,64 @@ final class ShareViewController: UIViewController {
             return
         }
 
+        var savedCount = 0
         for provider in providers {
             if Task.isCancelled { break }
-            await saveProvider(provider, writer: writer, fromApp: fromApp)
+            if await saveProvider(provider, writer: writer, fromApp: fromApp) { savedCount += 1 }
         }
 
-        context.completeRequest(returningItems: nil)
+        if savedCount > 0 {
+            context.completeRequest(returningItems: nil)
+        } else {
+            context.cancelRequest(withError: ShareInboxWriter.Failure.emptyPayload)
+        }
     }
 
     private func saveProvider(
         _ provider: NSItemProvider,
         writer: ShareInboxWriter,
         fromApp: String
-    ) async {
+    ) async -> Bool {
         let suggestedName = provider.suggestedName ?? ""
 
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             if let fileURL = await loadFileURL(from: provider) {
                 let uti = preferredUTI(for: fileURL, provider: provider)
-                _ = try? writer.writeFile(
+                if (try? writer.writeFile(
                     at: fileURL,
                     utiOrMime: uti,
                     name: fileURL.lastPathComponent,
                     fromApp: fromApp
-                )
-                return
+                )) != nil { return true }
             }
         }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             let uti = specificTypeIdentifier(for: provider, conformingTo: .image) ?? UTType.image.identifier
             if await copyFileRepresentation(provider, typeIdentifier: uti, suggestedName: suggestedName, writer: writer, fromApp: fromApp) {
-                return
+                return true
             }
             if let data = await loadDataRepresentation(provider, typeIdentifier: uti) {
-                _ = try? writer.writeData(
+                if (try? writer.writeData(
                     data,
                     kind: .file,
                     utiOrMime: uti,
                     name: filename(suggested: suggestedName, uti: uti, fallback: "image"),
                     fromApp: fromApp
-                )
-                return
+                )) != nil { return true }
             }
         }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
             let uti = specificTypeIdentifier(for: provider, conformingTo: .movie) ?? UTType.movie.identifier
             if await copyFileRepresentation(provider, typeIdentifier: uti, suggestedName: suggestedName, writer: writer, fromApp: fromApp) {
-                return
+                return true
             }
         }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
             if await copyFileRepresentation(provider, typeIdentifier: UTType.pdf.identifier, suggestedName: suggestedName, writer: writer, fromApp: fromApp) {
-                return
+                return true
             }
         }
 
@@ -89,29 +92,28 @@ final class ShareViewController: UIViewController {
             if let url = await loadURL(from: provider) {
                 if url.isFileURL {
                     let uti = preferredUTI(for: url, provider: provider)
-                    _ = try? writer.writeFile(
+                    if (try? writer.writeFile(
                         at: url,
                         utiOrMime: uti,
                         name: url.lastPathComponent,
                         fromApp: fromApp
-                    )
+                    )) != nil { return true }
                 } else {
-                    _ = try? writer.writeURL(url, name: suggestedName, fromApp: fromApp)
+                    if (try? writer.writeURL(url, name: suggestedName, fromApp: fromApp)) != nil { return true }
                 }
-                return
             }
         }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
             if let text = await loadText(from: provider), !text.isEmpty {
-                _ = try? writer.writeText(text, name: suggestedName, fromApp: fromApp)
-                return
+                if (try? writer.writeText(text, name: suggestedName, fromApp: fromApp)) != nil { return true }
             }
         }
 
         if let fallbackType = provider.registeredTypeIdentifiers.first {
-            _ = await copyFileRepresentation(provider, typeIdentifier: fallbackType, suggestedName: suggestedName, writer: writer, fromApp: fromApp)
+            return await copyFileRepresentation(provider, typeIdentifier: fallbackType, suggestedName: suggestedName, writer: writer, fromApp: fromApp)
         }
+        return false
     }
 
     private func copyFileRepresentation(

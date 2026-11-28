@@ -5,6 +5,7 @@
 - The iOS shell lives in `mobile/iosApp`, uses Swift 6 language mode, and targets iOS 17.5. Check API availability before using newer APIs.
 - Rust owns screens, navigation, copy, and business state. Swift renders `ViewState` and performs requested platform effects; do not add product rules or user-facing strings in the shell.
 - Do not edit generated design or protobuf files. Read `crates/core-ffi/CONTRACT.md` before changing the ABI bridge. `Core.swift` owns the existing serial queues; do not add GCD queues.
+- **A committed generated artifact is guarded through its source.** `mobile/iosApp/Resources/Info.plist` is emitted from the `info:` declarations in `mobile/iosApp/project.yml`. Change the project source, regenerate with XcodeGen, and review both files; a check should compare the generated plist to that source, not merely bless the checked-in output.
 - After adding a Swift source file, run `xcodegen generate` from `mobile/iosApp`.
 - The simulator check requires macOS, Xcode, XcodeGen, and the generated project. The canonical [iOS verification commands](../../land/mobile-commands.md#ios) cover the prerequisites: if linked Rust code changed, rebuild the simulator core from the repository root first; from `mobile/iosApp`, export `CENTRAID_IOS_DEPLOYMENT_TARGET=$(cat ../ios-deployment-target)` and run `xcodegen generate` when adding a Swift source or proto. Ensure the XcodeGen project exists before building. See the [full iOS hand-off](../../../../mobile/README.md#the-ios-hand-off) for tool setup. Then, from `mobile/iosApp`, run:
 

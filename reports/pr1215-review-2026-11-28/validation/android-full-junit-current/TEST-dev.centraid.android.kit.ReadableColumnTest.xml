@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.kit.ReadableColumnTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:05:11.406Z" hostname="4418e1e57012" time="0.468">
+  <properties/>
+  <testcase name="photosKeepsTheFullWidthOnATablet" classname="dev.centraid.android.kit.ReadableColumnTest" time="0.083"/>
+  <testcase name="aPhonePushedPageIsUnchanged" classname="dev.centraid.android.kit.ReadableColumnTest" time="0.065"/>
+  <testcase name="aPushedShelfOptsOutToo" classname="dev.centraid.android.kit.ReadableColumnTest" time="0.062"/>
+  <testcase name="aPhoneAppRootIsUnchanged" classname="dev.centraid.android.kit.ReadableColumnTest" time="0.066"/>
+  <testcase name="anAppRootIsCappedAndCentredOnATablet" classname="dev.centraid.android.kit.ReadableColumnTest" time="0.08"/>
+  <testcase name="theShellBandOutsideARoomIsCappedAndCentredOnATablet" classname="dev.centraid.android.kit.ReadableColumnTest" time="0.055"/>
+  <testcase name="aPushedPageIsCappedAndCentredOnATablet" classname="dev.centraid.android.kit.ReadableColumnTest" time="0.05"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

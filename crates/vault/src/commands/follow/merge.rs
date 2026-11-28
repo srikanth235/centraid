@@ -102,6 +102,7 @@ pub(super) struct KnownOrigin {
     pub id: String,
     pub fills: Option<String>,
     pub label: String,
+    pub retired: bool,
 }
 
 /// The origin a pass names, if the vault has one: by the system's `ref`, else by the home the
@@ -118,11 +119,12 @@ pub(super) fn known_origin(
             id: row.get(0)?,
             fills: row.get(1)?,
             label: row.get(2)?,
+            retired: row.get::<_, Option<String>>(3)?.is_some(),
         })
     };
     let by_ref = connection
         .query_row(
-            "SELECT id, fills, label FROM origin
+            "SELECT id, fills, label, retired_at FROM origin
               WHERE system = ?1 AND ref = ?2",
             [system, reference],
             read,
@@ -136,7 +138,7 @@ pub(super) fn known_origin(
     };
     Ok(connection
         .query_row(
-            "SELECT id, fills, label FROM origin
+            "SELECT id, fills, label, retired_at FROM origin
               WHERE system = ?1 AND fills = ?2",
             [system, fills],
             read,
@@ -182,7 +184,7 @@ fn found_container(
     Ok(Some(id))
 }
 
-fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap) -> Result<OriginRow> {
+fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Result<OriginRow> {
     let connection = ctx.connection();
     let system = system_row(connection, map.system)?.ok_or_else(|| VaultError::Invariant {
         context: format!(
@@ -190,7 +192,7 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap) -> Result<OriginRow>
             map.system
         ),
     })?;
-    let origin = ctx.input.get("origin").cloned().unwrap_or(Json::Null);
+    let origin = input.get("origin").cloned().unwrap_or(Json::Null);
     let text = |key: &str| origin.get(key).and_then(Json::as_str).map(str::to_owned);
     let (reference, label) = (
         text("ref").unwrap_or_default(),
@@ -208,13 +210,23 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap) -> Result<OriginRow>
         None
     };
     let known = known_origin(connection, map.system, &reference, fills.as_deref())?;
-    // A RETIRED ORIGIN IS REVIVED, never made again: Stop kept its row, its home and its sources,
-    // so the same `ref` followed again finds all three.
-    if let Some(KnownOrigin {
-        fills: Some(old_home),
-        ..
-    }) = &known
-        && fills.as_ref().is_some_and(|named| named != old_home)
+    // A retired origin is reused by the same `ref`. It keeps its source links when the home stays
+    // the same; choosing a new home below starts the mapping there and leaves old entities alone.
+    let restart_at_new_home = known.as_ref().is_some_and(|known| {
+        known.retired
+            && known
+                .fills
+                .as_ref()
+                .zip(fills.as_ref())
+                .is_some_and(|(old, new)| old != new)
+    });
+    if let Some(known) = &known
+        && !known.retired
+        && known
+            .fills
+            .as_ref()
+            .zip(fills.as_ref())
+            .is_some_and(|(old, new)| old != new)
     {
         return Err(VaultError::InvalidInput {
             name: "origin.fills".to_owned(),
@@ -223,6 +235,12 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap) -> Result<OriginRow>
     }
     let label_was = known.as_ref().map(|known| known.label.clone());
     let id = if let Some(KnownOrigin { id, .. }) = known {
+        if restart_at_new_home {
+            // A stopped store starting over elsewhere has no source links in its former home.
+            // Keep the entities and their member state there; only the retired source mapping is
+            // discarded before this origin begins filling the new home.
+            connection.execute("DELETE FROM source WHERE origin_id = ?1", [&id])?;
+        }
         connection.execute(
             // A cursor is the word of the install that wrote it: an origin another install takes
             // over (`device_id` changes) keeps none of the last one's (#1183).
@@ -316,6 +334,8 @@ struct Tally {
     doubted: usize,
     /// Records the system's shape could not read (a time the zone skips).
     refused: usize,
+    added_ids: std::collections::BTreeSet<String>,
+    updated_ids: std::collections::BTreeSet<String>,
 }
 
 struct Record {
@@ -334,10 +354,10 @@ fn records_of(
     ctx: &CommandCtx<'_, '_>,
     map: &SystemMap,
     on_device: bool,
+    input: &Json,
 ) -> Result<(Vec<Record>, Vec<RecordKey>)> {
     let (mut records, mut refused) = (Vec::new(), Vec::new());
-    for raw in ctx
-        .input
+    for raw in input
         .get("records")
         .and_then(Json::as_array)
         .into_iter()
@@ -461,6 +481,7 @@ fn add(
     map: &SystemMap,
     origin: &OriginRow,
     record: &Record,
+    new_home: Option<&str>,
 ) -> Result<String> {
     // A kind that may not be named (a reading) states no title: the row's is empty, and the
     // table says whether that is allowed.
@@ -472,7 +493,7 @@ fn add(
     // The row sits in the home the origin fills when the kind may sit in a home of that kind
     // (`home_shape`: an event in a calendar, a document in a folder, a task in a project); a kind
     // the origin's home is not the home of (a line of an account) reads it in its defaults.
-    let home = match origin.fills.as_deref() {
+    let home = match new_home.or(origin.fills.as_deref()) {
         Some(home) => ctx
             .connection()
             .query_row(
@@ -778,6 +799,7 @@ fn merge_record(
     origin: &OriginRow,
     record: &Record,
     tally: &mut Tally,
+    new_home: Option<&str>,
 ) -> Result<()> {
     let connection = ctx.connection();
     let Some((source_id, entity_id, stated, gone_at)) = source_of(connection, &origin.id, record)?
@@ -799,7 +821,10 @@ fn merge_record(
                 .map(|(name, value)| (name.as_str(), value))
                 .collect();
             write_fields(ctx, map, &id, &blanks)?;
-            merge_children(ctx, map, &id, None, &record.fields)?;
+            let children_changed = merge_children(ctx, map, &id, None, &record.fields)?;
+            if !blanks.is_empty() || children_changed {
+                tally.updated_ids.insert(id.clone());
+            }
             // Another phone's source for the row is replaced by this one's.
             connection.execute("DELETE FROM source WHERE entity_id = ?1", [&id])?;
             link(ctx, map, origin, record, &id)?;
@@ -822,9 +847,10 @@ fn merge_record(
             )?;
             tally.unchanged += 1;
         } else {
-            let id = add(ctx, map, origin, record)?;
+            let id = add(ctx, map, origin, record, new_home)?;
             link(ctx, map, origin, record, &id)?;
             tally.added += 1;
+            tally.added_ids.insert(id);
         }
         return Ok(());
     };
@@ -835,6 +861,7 @@ fn merge_record(
         return Ok(());
     };
     let held = entity::require(connection, &entity_id)?;
+    let mut restored = false;
     if held.deleted_at.is_some() {
         // The trash this follower made for the record's absence is undone by the
         // record's return, if the member has not touched the row since. The trash
@@ -846,6 +873,7 @@ fn merge_record(
             return Ok(());
         }
         entity::restore_one(ctx, &entity_id)?;
+        restored = true;
         tally.restored += 1;
     }
     let now = current(connection, map, &entity_id)?;
@@ -898,6 +926,10 @@ fn merge_record(
         tally.unchanged += 1;
     } else {
         tally.updated += 1;
+        tally.updated_ids.insert(entity_id.clone());
+    }
+    if restored {
+        tally.updated_ids.insert(entity_id);
     }
     Ok(())
 }
@@ -965,11 +997,15 @@ fn settle_absent(
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    let seen_keys: std::collections::HashSet<(&str, &str)> = seen
+        .iter()
+        .map(|(id, device)| (id.as_str(), device.as_deref().unwrap_or("")))
+        .collect();
     let absent = |row: &Followed| {
-        !seen.iter().any(|(seen_id, seen_device)| {
-            *seen_id == row.external_id
-                && seen_device.as_deref().unwrap_or("") == row.device_id.as_deref().unwrap_or("")
-        })
+        !seen_keys.contains(&(
+            row.external_id.as_str(),
+            row.device_id.as_deref().unwrap_or(""),
+        ))
     };
     // Another phone's record is not judged lost by this phone's read.
     let other_phone = |row: &Followed| row.device_id.is_some() && row.device_id != origin.device;
@@ -1055,8 +1091,45 @@ fn settle_absent(
 /// The records the store says were deleted (`gone`, a delta's word for what a complete read finds
 /// absent): each row is kept and its source forgotten, the same end a complete read gives a record
 /// of a system that keeps what the phone loses. Only this phone's: another phone's source is its own.
-fn forget_gone(ctx: &CommandCtx<'_, '_>, origin: &OriginRow, tally: &mut Tally) -> Result<()> {
-    let ids = ctx.input.get("gone").and_then(Json::as_array);
+fn forget_gone(
+    ctx: &CommandCtx<'_, '_>,
+    map: &SystemMap,
+    origin: &OriginRow,
+    tally: &mut Tally,
+    input: &Json,
+) -> Result<()> {
+    let ids = input.get("gone").and_then(Json::as_array);
+    if map.gone == Gone::Trash {
+        let targets: std::collections::BTreeSet<&str> =
+            ids.into_iter().flatten().filter_map(Json::as_str).collect();
+        if targets.is_empty() {
+            return Ok(());
+        }
+        // `gone` is an explicit subset from a completed metadata walk, not evidence that all
+        // records omitted from this content page disappeared. Feed every other source key to the
+        // ordinary absence path so its doubt, edits, shared sources, tombstones, and device guards
+        // remain identical to a complete enumeration.
+        let rows: Vec<(String, Option<String>)> = ctx
+            .connection()
+            .prepare("SELECT external_id, device_id FROM source WHERE origin_id = ?1")?
+            .query_map([&origin.id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let seen: Vec<(String, Option<String>)> = rows
+            .into_iter()
+            .filter(|(external_id, device_id)| {
+                !targets.contains(external_id.as_str())
+                    || device_id.as_deref().unwrap_or("") != origin.device.as_deref().unwrap_or("")
+            })
+            .collect();
+        return settle_absent(
+            ctx,
+            map,
+            origin,
+            &seen,
+            input.get("since").and_then(Json::as_str),
+            tally,
+        );
+    }
     for id in ids.into_iter().flatten().filter_map(Json::as_str) {
         tally.forgotten += ctx.connection().execute(
             "DELETE FROM source WHERE origin_id = ?1 AND external_id = ?2
@@ -1097,15 +1170,35 @@ fn keep_in_a_trashed_home(ctx: &CommandCtx<'_, '_>, origin: &OriginRow) -> Resul
 
 /// Apply one batch of records from a system.
 pub fn apply(ctx: &CommandCtx<'_, '_>, map: &SystemMap) -> Result<serde_json::Value> {
-    let origin = upsert_origin(ctx, map)?;
+    apply_input(ctx, map, &ctx.input)
+}
+
+pub fn apply_input(
+    ctx: &CommandCtx<'_, '_>,
+    map: &SystemMap,
+    input: &Json,
+) -> Result<serde_json::Value> {
+    apply_input_with_home(ctx, map, input, None)
+}
+
+/// Apply one batch while placing newly added records in `new_home`.
+///
+/// The home is used only for rows this source has never linked before. Existing records keep
+/// their member-owned home when the source is read again.
+pub fn apply_input_with_home(
+    ctx: &CommandCtx<'_, '_>,
+    map: &SystemMap,
+    input: &Json,
+    new_home: Option<&str>,
+) -> Result<serde_json::Value> {
+    let origin = upsert_origin(ctx, map, input)?;
     // EVERY PASS IS THE STORE'S (B4): the revisions this commit writes say `store` and name the
     // origin, said here, where the origin is known, and never read off the command's name.
     ctx.tx.set_actor(Actor::Store {
         origin_id: origin.id.clone(),
     });
     // THE STORE'S CURSOR RIDES WITH THE RECORDS IT COVERS (#1183): one commit.
-    if let Some(cursor) = ctx
-        .input
+    if let Some(cursor) = input
         .get("origin")
         .and_then(|origin| origin.get("cursor"))
         .and_then(Json::as_str)
@@ -1113,7 +1206,7 @@ pub fn apply(ctx: &CommandCtx<'_, '_>, map: &SystemMap) -> Result<serde_json::Va
         origin_cursor::move_to(ctx.connection(), &origin.id, cursor)?;
     }
     let on_device = system_row(ctx.connection(), map.system)?.is_some_and(|row| row.on_device);
-    let (records, refused) = records_of(ctx, map, on_device)?;
+    let (records, refused) = records_of(ctx, map, on_device, input)?;
     let mut tally = Tally {
         refused: refused.len(),
         ..Tally::default()
@@ -1123,13 +1216,12 @@ pub fn apply(ctx: &CommandCtx<'_, '_>, map: &SystemMap) -> Result<serde_json::Va
     seen.reserve(records.len());
     for record in &records {
         claim(ctx, map, record)?;
-        merge_record(ctx, map, &origin, record, &mut tally)?;
+        merge_record(ctx, map, &origin, record, &mut tally, new_home)?;
         seen.push((record.external_id.clone(), record.device_id.clone()));
     }
     keep_in_a_trashed_home(ctx, &origin)?;
-    forget_gone(ctx, &origin, &mut tally)?;
-    let complete = ctx
-        .input
+    forget_gone(ctx, map, &origin, &mut tally, input)?;
+    let complete = input
         .get("complete")
         .and_then(Json::as_bool)
         .unwrap_or(false);
@@ -1139,11 +1231,11 @@ pub fn apply(ctx: &CommandCtx<'_, '_>, map: &SystemMap) -> Result<serde_json::Va
             map,
             &origin,
             &seen,
-            ctx.optional_str("since"),
+            input.get("since").and_then(Json::as_str),
             &mut tally,
         )?;
     }
-    Ok(serde_json::json!({
+    let mut output = serde_json::json!({
         "origin": origin.id,
         "added": tally.added,
         "matched": tally.matched,
@@ -1154,5 +1246,10 @@ pub fn apply(ctx: &CommandCtx<'_, '_>, map: &SystemMap) -> Result<serde_json::Va
         "restored": tally.restored,
         "doubted": tally.doubted,
         "refused": tally.refused,
-    }))
+    });
+    if input.get("return_ids").and_then(Json::as_bool) == Some(true) {
+        output["added_ids"] = serde_json::json!(tally.added_ids);
+        output["updated_ids"] = serde_json::json!(tally.updated_ids);
+    }
+    Ok(output)
 }

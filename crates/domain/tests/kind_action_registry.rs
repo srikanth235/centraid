@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::action::{
     ACTION_VERBS, ActionDecl, Chat, Confirm, Handoff, Inverse, MAX_TARGETS, SYSTEM_COMMANDS,
-    SYSTEM_VERBS, Target, Ty,
+    SYSTEM_VERBS, Target, Ty, act,
 };
 use centraid_domain::chat;
 use centraid_domain::kind::{Export, Footer, KindDecl, Share, Shown, Trash, Versions};
@@ -425,7 +425,7 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let vault: BTreeSet<&str> = world.registry.names().into_iter().map(verb_of).collect();
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
-    assert_eq!(actions.len(), 76);
+    assert_eq!(actions.len(), 78);
     assert_eq!(system.len(), 22);
     assert!(
         actions.is_disjoint(&system),
@@ -449,7 +449,7 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
         .filter(|command| verbs.contains(verb_of(command)) && !SYSTEM_COMMANDS.contains(command))
         .collect();
     let wrapped: BTreeSet<&str> = ACTIONS.iter().map(|action| action.command).collect();
-    assert_eq!(wanted.len(), 124);
+    assert_eq!(wanted.len(), 127);
     assert_eq!(wrapped, wanted);
     for action in ACTIONS {
         assert_eq!(
@@ -469,6 +469,10 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
 }
 
 fn ty_of(schema: &Value) -> Ty {
+    if let Some(word) = schema.get("const").and_then(Value::as_str) {
+        let word: &'static str = &*Box::leak(word.to_owned().into_boxed_str());
+        return Ty::OneOf(Box::leak(vec![word].into_boxed_slice()));
+    }
     if let Some(words) = schema.get("enum").and_then(Value::as_array) {
         let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
         return Ty::OneOf(Box::leak(
@@ -702,6 +706,30 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
 }
 
 #[test]
+fn chat_input_metadata_is_preserved_when_builder_methods_precede_say() {
+    const NAMES: &[(&str, &[&str])] = &[("title", &["name"])];
+    const FIXED: &[(&str, &str)] = &[("rel", "\"contains\"")];
+    const FILLED: &[(&str, &str)] = &[("parent", "current folder")];
+    let before_say = act("note", "create", "note.create", &[])
+        .names(NAMES)
+        .fixed(FIXED)
+        .filled(FILLED)
+        .say("create", &["note"]);
+    let after_say = act("note", "create", "note.create", &[])
+        .say("create", &["note"])
+        .names(NAMES)
+        .fixed(FIXED)
+        .filled(FILLED);
+
+    for action in [&before_say, &after_say] {
+        let say = action.says().expect("direct chat action");
+        assert_eq!(say.names, NAMES);
+        assert_eq!(say.fixed, FIXED);
+        assert_eq!(say.filled, FILLED);
+    }
+}
+
+#[test]
 fn what_chat_says_names_one_action_and_each_action_one_verb() {
     let mut said: BTreeMap<(&str, &str, Option<&str>), String> = BTreeMap::new();
     for action in ACTIONS {
@@ -741,8 +769,9 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
             "note.import",
             "person.import_vcf",
             "person.import_csv",
-            "txn.add/csv",
+            "txn.import",
             "event.propose/ics",
+            "event.import_ics",
         ])
     );
     assert_eq!(handoff(Handoff::Reveal), named(&["locker.totp_code"]));

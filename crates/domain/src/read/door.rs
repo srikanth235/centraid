@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 
@@ -112,6 +113,21 @@ impl Reader {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         connection.pragma_update(None, "query_only", "ON")?;
+        connection.create_scalar_function(
+            "centraid_title_matches",
+            2,
+            FunctionFlags::SQLITE_DETERMINISTIC,
+            |context| {
+                let title = context.get::<String>(0)?;
+                let query = context.get::<String>(1)?;
+                let words = crate::spelling::words(&query);
+                let title = crate::spelling::fold_like_index(&title);
+                Ok(!words.is_empty()
+                    && words
+                        .iter()
+                        .all(|word| title.contains(&crate::spelling::fold_like_index(word))))
+            },
+        )?;
         let active: Arc<Mutex<Option<Mode>>> = Arc::default();
         let hook = Arc::clone(&active);
         connection.authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
@@ -150,6 +166,12 @@ impl Reader {
     }
 
     fn prepare<'c>(&'c self, read: &ReadDecl, policy: &Policy) -> Result<rusqlite::Statement<'c>> {
+        if let Some(why) = super::authorizer::clock_source(read) {
+            return Err(ReadError::Refused {
+                read: read.name,
+                why,
+            });
+        }
         let prepared = self.connection.prepare(read.sql);
         let seen = policy.seen();
         if let Some(why) = seen.refusal {
@@ -252,6 +274,12 @@ impl Reader {
 }
 
 pub fn run_on<R>(connection: &Connection, read: &Read<R>, args: &Args) -> Result<Answer<R>> {
+    if let Some(why) = super::authorizer::clock_source(&read.decl) {
+        return Err(ReadError::Refused {
+            read: read.decl.name,
+            why,
+        });
+    }
     let decl = &read.decl;
     let keys = cursor_keys(decl, args.after.as_deref())?;
     let mut statement = connection.prepare(decl.sql)?;

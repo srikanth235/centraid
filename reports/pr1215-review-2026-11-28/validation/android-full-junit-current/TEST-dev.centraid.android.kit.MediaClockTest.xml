@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.kit.MediaClockTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-28T15:05:11.143Z" hostname="4418e1e57012" time="0.002">
+  <properties/>
+  <testcase name="aPlayersFractionOfASecondIsTruncatedAndAStreamThatHasNotLoadedIsNought" classname="dev.centraid.android.kit.MediaClockTest" time="0.002"/>
+  <testcase name="aLengthReadsMinutesAndSecondsAndHoursPastTheHour" classname="dev.centraid.android.kit.MediaClockTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

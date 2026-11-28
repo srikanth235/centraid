@@ -1,5 +1,5 @@
 room app_place key="money"
-  header title="Money" subtitle="3 transactions"
+  header title="Money"
     key add sym="Plus" "Add transaction" #key/add
     filter clear=#filter/clear
       menu #money/filter

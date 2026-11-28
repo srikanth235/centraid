@@ -1,0 +1,971 @@
+{
+  "source_review_sha256": "956be09094a05fdae451bce529d4b6e56e3974ebaeea726e112154068717f1f2",
+  "scope": "Tooling/docs/design lane plus assigned Appendix 05 screens-test and Appendix 19 snapshot/coverage rows. Exact finding IDs are retained; other lane owners remain pending where evidence is not this lane's.",
+  "status_definitions": {
+    "fixed_tested": "Change has a focused regression or gate result recorded in the lane report.",
+    "fixed_docs": "Documentation correction cross-checked against current source or owner ruling; no independent runtime behavior implied.",
+    "owner_approved": "The cited owner decision explicitly authorizes this policy/removal; this is not a milestone sign-off.",
+    "source_verified": "Current-source inspection supports the stated disposition; no change was necessary.",
+    "refuted": "The cited concern is not a defect under the documented/product contract; evidence is stated in the lane report.",
+    "implemented_unverified": "Source/design was changed but end-to-end or platform verification remains outstanding.",
+    "pending_verification": "No final disposition is claimed yet.",
+    "pending_core_pin": "The tooling check exposed a local assistant pin/fixture mismatch after contract edits; Core owns the authorized local repair. Dataset, world and model changes remain excluded.",
+    "pending_vault_schema_freeze": "Vault source is frozen for additive index suffix and ASCII currency CHECK corrections; generated schema digest and M1 deviation evidence are pending the source/test batch release.",
+    "pending_schema_artifacts": "Vault source and focused regressions are frozen/passed for index and currency CHECK changes; current digest extraction, consolidated DDL verification, full current Vault verification and M1 deviation refresh are pending."
+  },
+  "findings": [
+    {
+      "id": "Appendix-05-screens-tests-a#1",
+      "heading": "medium `crates/screens/tests/icon_keys.rs:123`",
+      "status": "fixed_tested",
+      "evidence": "The production scan still has a minimum census floor of 13. Added a negative fixture with an unknown `CheckBox` mark and verified the same scanner reports it; existing fixture confirms it skips comments/test code and resolves icons.",
+      "command": "cargo test -p centraid-screens --test icon_keys -- --nocapture",
+      "result": "PASS: 3 tests, 0 failed. Receipt: validation/icon-keys-current.txt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#2",
+      "heading": "medium `crates/screens/tests/one_byte_formatter.rs:46`",
+      "status": "fixed_tested",
+      "evidence": "The bounded file-tree walk uses the current source floor and its real skipped-directory coverage; focused suite passed.",
+      "command": "cargo test -p centraid-screens --test one_byte_formatter -- --nocapture",
+      "result": "PASS: 3 tests, 0 failed. Receipt: validation/screens-one-byte.txt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#3",
+      "heading": "low `crates/screens/tests/room_health_locker_chat.rs:420-421` (the `locker_secure_wall_masked_facts...` test)",
+      "status": "source_verified",
+      "evidence": "Current test rejects the actual seeded sealed secret and file values.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#4",
+      "heading": "low `crates/screens/tests/room_health_locker_chat.rs:777`",
+      "status": "fixed_tested",
+      "evidence": "Removed the discarded synthetic units-choice event from the unrelated Health test. The actual shell settings test now opens Settings, sends the metric choice, and asserts the device store contains the exact serialized UNITS_KEY value; Home\u2192Settings navigation is independently exercised by room_core.",
+      "command": "cargo test -p centraid-screens --test room_shell settings_shows_the_choices_the_device_keeps_and_saves_a_pick -- --exact --nocapture",
+      "result": "PASS: 1 test, 0 failed. Receipt: validation/screens-settings-units-current.txt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#5",
+      "heading": "low `crates/screens/tests/room_health_locker_chat.rs:15`",
+      "status": "fixed_docs",
+      "evidence": "NOW comment matches 2026-11-26T10:00Z.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#6",
+      "heading": "low `crates/screens/tests/room_locker_security.rs:~327`",
+      "status": "source_verified",
+      "evidence": "Current assertion is exact secure-epoch equality.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#7",
+      "heading": "low `crates/screens/tests/room_front_shelf_follow.rs:26-40`",
+      "status": "source_verified",
+      "evidence": "Follow test drains synchronous queued events with Duration::ZERO; no wall-clock deadline.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-05-screens-tests-a#8",
+      "heading": "low `crates/screens/tests/room_notes_docs_photos.rs` is outside this bucket. In this bucket, `crates/screens/tests/room_health_locker_chat.rs:~340` (`workout version/1` restore)",
+      "status": "source_verified",
+      "evidence": "The ignored restore result is followed by a separate reopen; no new behavior claim.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#1",
+      "heading": "Event-detail golden encodes a raw person UUID as the guest's name. MEDIUM",
+      "status": "fixed_tested",
+      "evidence": "calendar.guests projects the current person title; registered-read regression exists.",
+      "command": "flock /tmp/centraid-cargo.lock bash -c 'source /tmp/centraid-env.sh && export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4 && cargo test -p centraid-domain --test read_registry'",
+      "result": "PASS: 33 tests, 0 failed. Receipt: validation/domain-read-registry-current.txt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#2",
+      "heading": "`no_saved_paths` in the export test looks in the wrong directory, so it can never fail. MEDIUM",
+      "status": "fixed_tested",
+      "evidence": "no_saved_paths checks the actual Core output directory (dir/room-exports), not the staging parent.",
+      "command": "cargo test -p centraid-screens --test room_exports -- --nocapture",
+      "result": "PASS: 1 test, 0 failed. Receipt: validation/screens-room-exports.txt."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#3",
+      "heading": "The \"first vault gets starter notes, later ones do not\" tests were deleted, but the behaviour still exists and nothing covers it. MEDIUM",
+      "status": "source_verified",
+      "evidence": "vault_shelf now asserts only first founded vault has both starter notes and second is empty.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#4",
+      "heading": "Tests promise more than they check (name or comment vs assertions). LOW",
+      "status": "pending_verification",
+      "evidence": "Focused source/test audit still required.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#5",
+      "heading": "The review-artifact \"test\" passes vacuously by default. LOW",
+      "status": "source_verified",
+      "evidence": "Exporter is #[ignore], so default runs no longer pass vacuously.",
+      "command": null,
+      "result": "Source inspection: exporter is marked #[ignore] and therefore is not an always-green default test. No runtime result claimed."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#6",
+      "heading": "`screens/Cargo.toml` keeps a dependency and comments whose reason was deleted. LOW",
+      "status": "source_verified",
+      "evidence": "Current Screens Cargo.toml has no centraid-assist dependency; the questioned nl_date/folder_path/totp references are absent. gateway and tokio remain used by backup_survives_restart.rs.",
+      "command": "rg -n 'centraid-assist|nl_date|folder_path|totp' crates/screens/Cargo.toml crates/screens/src crates/screens/tests/backup_survives_restart.rs; rg -n 'gateway|tokio' crates/screens/Cargo.toml crates/screens/tests/backup_survives_restart.rs",
+      "result": "Source audit: no orphan dependency/reference hits; gateway and tokio hits correspond to backup_survives_restart.rs. No runtime behavior claimed."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#7",
+      "heading": "`unlocks()` in the shelf tests now swallows an error as \"not keyed\". LOW",
+      "status": "source_verified",
+      "evidence": "unlocks() now propagates keyed() errors with expect, not false.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#8",
+      "heading": "Goldens bless unpolished strings a member would read. LOW",
+      "status": "implemented_unverified",
+      "evidence": "Settings golden now shows the Cargo package version, and the BackupStatus refusal is sanitized to the existing Rust-owned \u201cBackup isn\u2019t ready yet.\u201d copy (golden updated). Calendar event-detail still needs the in-flight structured recurrence/time copy and golden update; this finding is not closed.",
+      "command": null,
+      "result": "Two of three cited strings corrected in source/golden; Calendar case remains pending. Focused shell/calendar golden validation not yet run."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#9",
+      "heading": "The follow tests poll with a 20 ms timeout, and negative assertions depend on it. LOW",
+      "status": "source_verified",
+      "evidence": "room_front_shelf_follow drains an already-enqueued synchronous event using Duration::ZERO.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-05-screens-tests-b#10",
+      "heading": "Coverage gaps against the PR claims (no failing test would exist for these). MEDIUM overall",
+      "status": "pending_verification",
+      "evidence": "The statement reimport scenario now has a non-vacuous integration test: `reimporting_the_same_statement_updates_no_duplicate_transaction` passed. Broader PR-claim coverage audit still has outstanding rows; this is not marked closed.",
+      "command": "cargo test -p centraid-screens --test room_money reimporting_the_same_statement_updates_no_duplicate_transaction -- --exact",
+      "result": "PASS: 1 test, 0 failed. Receipt: validation/screens-money-reimport.txt. Overall finding remains pending for the other identified gaps."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#1",
+      "heading": "medium `.claude/skills/change/app-plane.md:403,126,122` (and `:419`, `:427`, `:129`). The verb census is stale and the doc contradicts itself on `history.restore_many`.",
+      "status": "fixed_docs",
+      "evidence": "Current source-derived counts: 137 action intents, 78 ACTION_VERBS, 22 SYSTEM_VERBS, 100 total verbs. app-plane.md and tooling-docs.md updated; generated assistant census/model pins intentionally untouched.",
+      "command": "cargo run -p centraid-domain --bin export-census",
+      "result": "PASS: exported census matches contracts/assist/catalog-census.csv byte-for-byte; 137 intents, 78 action verbs, 22 system verbs, 100 vault verbs. See tooling-docs.md 15a #1."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#2",
+      "heading": "medium `.claude/skills/change/app-plane.md:512`. The \"door's three calls\" do not exist.",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #2.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#3",
+      "heading": "medium `.claude/skills/product/rulings/connect-find.md:477` against `.claude/skills/design/behaviour.md:114` and `.claude/skills/assistant/product.md:10` (not in my bucket).",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #3.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#4",
+      "heading": "medium `.claude/skills/land/tests.md:36-37,425,437` and the same claim at `.claude/skills/stack/rust/centraid.md` (year-three bullet), `.claude/skills/stack/sqlite/general/diagnostics.md:32,40`. Wrong or dangling test claims.",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #4.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#5",
+      "heading": "medium `.claude/skills/stack/libraries.md` (Rust table). Wrong dependency claims in the new \"chosen libraries\" page.",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #5.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#6",
+      "heading": "medium `.claude/skills/stack/security/general/trailofbits/supply-chain-risk-auditor/SKILL.md:8-10,30-34` and `scripts/collect.py:613,1002,1301`. The routed skill cannot audit this repo's dependencies.",
+      "status": "fixed_docs",
+      "evidence": "The repo-specific security routing now states that the vendored collector covers npm/PyPI/Go, does not parse Cargo manifests or Cargo.lock, and scripts/collect.py is absent from this checkout. Rust changes use cargo-deny and source review; vendored guidance and synchronization policy remain intact.",
+      "command": "test ! -e scripts/collect.py; rg -n \"does not parse Cargo|cargo-deny|npm, PyPI and Go\" .claude/skills/stack/security/centraid.md",
+      "result": "PASS: collector absent and current routing explicitly limits its supported ecosystems. Receipt: validation/security-collector-scope.txt."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#7",
+      "heading": "low-medium `.claude/skills/stack/sqlite/centraid.md:30`. Stale instruction to run `bun run check`.",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #7.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#8",
+      "heading": "low-medium `.claude/skills/stack/sqlite/general/diagnostics.md` (the Android jniLibs paragraph, line 7) and `.claude/skills/stack/rust/centraid.md` (the `canonical_json` pitfall).",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #8.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#9",
+      "heading": "low-medium `.claude/skills/product/rulings/connect-find.md:476` (Health search \"target\"). Inaccurate.",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #9.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#10",
+      "heading": "low `.claude/skills/change/following.md:89` against `app-plane.md:479`. The two docs name different reads for Health's cursor: `entity.followed_stores` against `entity.origin_cursor`. Both reads exist in `crates/domain/src/apps/entity.rs:525,571`, but one doc is wrong about which the ask uses. Check `crates/core/src/follow/mod.rs`, which names neither, and make the two docs agree.",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #10.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#11",
+      "heading": "low `.claude/skills/change/app-plane.md:118,296-301` against `crates/domain/src/action.rs:273-280`. The `chat` column documents `Direct(Say)` or `Handoff(reason)`. The code has a third variant, `Card(Handoff, Say)`, and `census.rs` accepts it.",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #11.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#12",
+      "heading": "low `.claude/skills/change/app-plane.md:5` against `:462,491`. The \"Built\" paragraph says \"several shell effects, store readers, imports and take-out actions remain targets\". Sections 16 and 17 say the follow adapters and effect performers are implemented, with only physical-device proof outstanding. The list of what is still a target is never named, so the \"(target)\" marking is unusable.",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #12.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#13",
+      "heading": "low `.claude/skills/design/mockups.md` (the check list) against `crates/xtask/src/gate.rs:300`. The base sentence \"[the gate] also fails on a generated file that git does not track\" was deleted from mockups.md, but the check still exists (`untracked_files` at gate.rs:300-306). Re-add it. This is a rule dropped from the doc, not loosened in the code.",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #13.",
+      "command": "cargo xtask design --check",
+      "result": "PASS after regenerating 443 design files; MorePhotos dark twin and generated native word outputs match the Rust source. Receipt: validation/design-current.txt."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#14",
+      "heading": "low `.claude/skills/stack/typescript/centraid.md`. The rewrite for \"static sites\" dropped two repo-wide lessons that were not about TypeScript:",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #14.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#15",
+      "heading": "low Product rulings changed without an owner date.",
+      "status": "fixed_docs",
+      "evidence": "Current source and the named repository skill/doc were cross-checked; see tooling-docs.md row 15a #15.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-a#16",
+      "heading": "low `.claude/skills/stack/security/general/*` (vendored, outside any gate).",
+      "status": "refuted",
+      "evidence": "Vendored security guidance remains intact; no repo dependency claim is made for the vendored auditor.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#1",
+      "heading": "medium | `.claude/skills/assistant/contract.md:24` (item 9), also `.claude/skills/assistant/SKILL.md:9`",
+      "status": "owner_approved",
+      "evidence": "Owner limits assistant changes to local pin/fixture repair; no dataset/world/model work.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#2",
+      "heading": "medium | `.claude/skills/orchestrate/brief.md` (\"How to ask the owner\") against `AGENTS.md` (\"Product calls go to the owner... ask rather than guess\") and `orchestrate/owner.md` (\"Do not decide a product call by implementing it\")",
+      "status": "fixed_docs",
+      "evidence": "See tooling-docs.md row 15b #2.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#3",
+      "heading": "medium | `.claude/skills/product/promises.md` P8, `product/rulings/home.md:9-10`, and the unchanged `connect-find.md:3,17` and `keep-protect.md:20`",
+      "status": "fixed_docs",
+      "evidence": "See tooling-docs.md row 15b #3.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#4",
+      "heading": "medium | `.claude/skills/backup/screens.md:34` (R3 Restore) and `:82`",
+      "status": "fixed_docs",
+      "evidence": "Only two previously authorized dead-reference edits in contracts/backup/tests.md are included.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#5",
+      "heading": "low | `.claude/skills/stack/security/centraid.md:12` against `.claude/skills/stack/rust/centraid.md:17`",
+      "status": "source_verified",
+      "evidence": "See tooling-docs.md row 15b #5.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#6",
+      "heading": "low | `.claude/skills/land/git.md:5` (\"Never change git config\") against `.claude/settings.json` (SessionStart hook) and AGENTS.md (\"a Claude session does it at start\")",
+      "status": "fixed_docs",
+      "evidence": "See tooling-docs.md row 15b #6.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#7",
+      "heading": "low | `.claude/skills/product/rulings/change-safely.md:9` (\"a vault switch clear it\"), and `keep-protect.md:27` (\"a vault switch clear the latest owned copy\")",
+      "status": "fixed_docs",
+      "evidence": "Internal transition cleanup is preserved; no visible vault picker is implied.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#8",
+      "heading": "low | `.claude/skills/product/rulings/arrive-take-out.md:27` against `product/rulings/keep-protect.md:27`",
+      "status": "fixed_docs",
+      "evidence": "See tooling-docs.md row 15b #8.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#9",
+      "heading": "low | `.claude/skills/stack/sqlite/centraid.md:30` and `CONTRIBUTING.md:19` (outside my bucket)",
+      "status": "fixed_docs",
+      "evidence": "See tooling-docs.md row 15b #9.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#10",
+      "heading": "low | `.claude/skills/change/vault-model.md` \u00a72 step 5 text and \u00a76 (`Timings are reported as provenance, never as ceilings`)",
+      "status": "fixed_docs",
+      "evidence": "See tooling-docs.md row 15b #10.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-15-skills-docs-b#11",
+      "heading": "low | `.githooks/pre-commit` (context for the vendored `.claude/skills/stack/security/general/*`, outside my bucket)",
+      "status": "refuted",
+      "evidence": "Vendored security files are retained.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-16-design#1",
+      "heading": "medium `design/mockups/CalendarMonth.dc.html` (grid region) and `design/mockups/PartCanvasCalendarGrid.dc.html` (variant `month`): the month board draws a Monday-first 5x7 grid padded with faint previous-month days (26..31, then 1..29), so day 1 lands on its true weekday column. Rust sends only days 1..N (`crates/screens/src/room/calendar.rs:296-299`, `visible_days`) and both shells lay them out with no leading blanks (Android `CalendarGridCanvas.kt:576-585` uses `grid.days.chunked(7)`; iOS `CalendarGridCanvasView.swift:523-531` is a plain `LazyVGrid` over the days). Scenario: November 2026 starts on a Sunday; the app puts the 1st under \"M\" and every date is under the wrong weekday header. The board shows the correct grid, so the board and the code disagree and the board hides the bug. The board is also wrong on its own terms: 26..31 + 1..29 is 35 cells, so the 30th is missing and a six-row month cannot be drawn. Fix: Rust emits leading blank cells (or a `weekday_offset`) and the shells leave them empty; correct the board to six rows or a month that fits. Done when: a rooms test for a month starting on Sunday asserts the first cell index is 6 and Android/iOS goldens place the 1st under \"S\"; the board shows 30 cells of November. Confidence: high (code read in both shells and Rust).",
+      "status": "implemented_unverified",
+      "evidence": "See tooling-docs.md row 16-design #1; board-only assertions are not treated as native runtime proof.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "Source/generator unit proof is green in `cargo test -p xtask --no-fail-fast` (302 unit tests, 2 repo_root tests). Receipt: validation/xtask-final-current.txt. This does not constitute native platform rendering evidence."
+    },
+    {
+      "id": "Appendix-16-design#2",
+      "heading": "medium `design/mockups/Android{Reminders,Notes,Home,Money,Photos,Docs,Health,People,Undo,MoreMoney,Locker}.dc.html` (band Home and Search keys, e.g. `AndroidReminders.dc.html` aria-label=\"Home\"/\"Search\"): Android band keys are drawn as opaque `--surface-fill` pills with a flat shadow and no glass role, while `behaviour.md` (Controls, \"Chrome and floating controls\" and the accessibility line on bands) and `Band.kt:223-290` specify source-backed Haze blur on API 31+ and a translucent tint below. Only `AndroidEmptyReminders` and `AndroidFirstHome` use `--glass-*`. Scenario: the PR says it fixes Android glass controls, but the board a reviewer compares the device against shows a solid control, so the glass fix has no design source (and the solid look is what the rules call wrong). Fix: redraw the Android band on the `Band` part with the glass roles and regenerate. Done when: no Android light board draws a band key with `--surface-fill`, and the part board shows API 31 and the tint fallback. Confidence: medium-high.",
+      "status": "fixed_tested",
+      "evidence": "Ten Android light app boards use the glass-band treatment; their dark twins were regenerated. PartBand states API 31+ blur, API 24\u201330 tint fallback, and opaque high-contrast/secure surfaces. A focused source check passed, and design freshness passed. This proves the boards, not device rendering.",
+      "command": "cargo xtask design --check; focused band-board structural check",
+      "result": "PASS: design freshness exit 0; 10/10 light app band containers use glass-band and no surface-fill, PartBand policy text present. Receipt: validation/design-band-current.txt."
+    },
+    {
+      "id": "Appendix-16-design#3",
+      "heading": "medium boards versus code strings for boards new in this PR. Nothing checks a board's words against `crates/screens/src/strings`, and these new boards invent sentences the code does not have:",
+      "status": "implemented_unverified",
+      "evidence": "Corrected the specifically enumerated board/catalogue mismatches: Reminders quick-add now uses the Rust preview/confirm words; Money CSV uses the existing date-order labels, ambiguity sentence and Import; Health export and Organize use catalogue wording; Money match boards omit the unsupported intro; Android scan uses the Rust Scan action and omits unsupported capture prose. No general board-string/catalogue parity gate was added, so this finding remains partial.",
+      "command": "cargo xtask design --check",
+      "result": "PASS for generated design freshness, not a catalogue-equivalence assertion. Focused copy cross-check receipt: validation/design-copy-current.txt; general board-string parity remains unverified."
+    },
+    {
+      "id": "Appendix-16-design#4",
+      "heading": "low `design/mockups/canvas.json` `order` array (lines ~5614-5806): still lists 19 boards this PR deleted (AgendaEvent, AgendaEventCancel, AgendaEventMenu, AgendaEventAttachments, AgendaProject, AgendaCatchUp, AgendaQuickAddChip, AgendaTaskDetail, ReadsPage, CalendarInvitesEmpty, with their Dark twins). Generator and gate pass because `order` is never validated. Scenario: the canvas tool lists ghost boards. Fix: drop them and add a gate check that every `order` and `notes` entry names a file. Done when: a script finds no `order` entry without a file. Confidence: high.",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 16-design #4; board-only assertions are not treated as native runtime proof.",
+      "command": "cargo test -p xtask -- --nocapture",
+      "result": "PASS: 299 unit tests and 2 repo_root tests, 0 failed. Receipt: validation/xtask-current.txt."
+    },
+    {
+      "id": "Appendix-16-design#5",
+      "heading": "low stale Agenda leftovers: `design/mockups/AgendaWidgets.dc.html` (+Dark) keeps the retired app name in its file name while the title is \"Widgets\"; the word is banned in boards (`mockups.md`, Words). `AndroidReminders.dc.html` has `id=\"agenda-quick-add\"` (no code uses it, the shells use no such id). Code comments `mobile/iosApp/Sources/Kit/ReadStates.swift:479` and `mobile/androidApp/.../kit/ReadState.kt:374` cite the deleted board \"AgendaEvent\". Fix: rename to Widgets, rename the id to a Reminders id the shells share, repoint the comments. Done when: grep -i agenda finds only `Decisions.dc.html`. Confidence: high.",
+      "status": "source_verified",
+      "evidence": "Renamed the stale mockup board to HomeWidgets and regenerated its dark twin; corrected the CodeMap selector from agenda-quick-add to reminders-quick-add. Current source scan finds no AgendaWidgets, AgendaEvent or agenda-quick-add in code/boards; retained unrelated historical Agenda prose only where it records past design decisions.",
+      "command": "rg -ni \"AgendaWidgets|AgendaEvent|agenda-quick-add\" design/mockups mobile/iosApp mobile/androidApp --glob \"*.dc.html\" --glob \"*.swift\" --glob \"*.kt\"",
+      "result": "PASS: no matches in current board or native source trees; only intentional historical references in Decisions/CodeMap remain. Design freshness check is included in the next xtask batch."
+    },
+    {
+      "id": "Appendix-16-design#6",
+      "heading": "low sample data: `CalendarSelection.dc.html` shows \"TUESDAY, NOV 4\"; 4 Nov 2026 is a Wednesday (other boards say \"Wed 4 Nov\"). `Today.dc.html` and `AgendaWidgets.dc.html` draw \"New Reminder\" while the catalog and sentence-case rule say \"New reminder\" (`strings/reminders.rs:27`, `wording.md:44`). Fix both words. Confidence: high.",
+      "status": "fixed_docs",
+      "evidence": "See tooling-docs.md row 16-design #6; board-only assertions are not treated as native runtime proof.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-16-design#7",
+      "heading": "low `design/mockups/Main.dc.html` and `RemindersFilterMenu.dc.html` (Inbox tile, `data-keep ... background: #3A3936`), `Locker.dc.html` and `AndroidLocker.dc.html` (`#3A6FD8` item tile), `Docs.dc.html`, `DocsFolder.dc.html`, `StatusLine.dc.html` (`#E9F5F6`, `#9EC3D9`): `data-keep` is documented for photographs and third-party marks, but these paint app UI (the Reminders Inbox tile, a Locker item tile) with hex values that are in no token (the old `keep` list carried them over). `data-keep` bypasses the raw-colour check, so it also skips the dark designing the rules promise. Fix: add roles for them in `tokens.toml` (or draw a list colour from `[list]`) and drop `data-keep`. Done when: no non-photo element uses `data-keep` with a hex. Confidence: medium (Locker tile may be a favicon stand-in).",
+      "status": "refuted",
+      "evidence": "See tooling-docs.md row 16-design #7; board-only assertions are not treated as native runtime proof.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-16-design#8",
+      "heading": "low size and radius literals: boards only tokenise colour (`radius.card = 16` is the lone radius role and `tokens.css` emits no radius or spacing vars); 514 `border-radius: 16px`, 607 `22px` and all `font-size` values are literals. Brief item 2 asked for this; the rules (`mockups.md`) only require colour roles, so this is a note, not a rule break. Fix if wanted: emit `--radius-*` and `--space-*`. Confidence: high that it is literal, low that it matters.",
+      "status": "refuted",
+      "evidence": "See tooling-docs.md row 16-design #8; board-only assertions are not treated as native runtime proof.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-16-design#9",
+      "heading": "low `design/mockups/README.md` says authored boards for Money patterns/matching, Health Today and PhotoEditedCopy exist; all do. No stale statement found. (clean note, no action)",
+      "status": "source_verified",
+      "evidence": "See tooling-docs.md row 16-design #9; board-only assertions are not treated as native runtime proof.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-16-reports#1",
+      "heading": "The Android CI failure is described as \"pre-existing\", but the test and its commit exist only on this branch. Android CI is left red",
+      "status": "pending_verification",
+      "evidence": "No final disposition recorded yet; see owning lane report.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-16-reports#2",
+      "heading": "The PR gate is red for causes the PR created, labelled \"excluded\"",
+      "status": "pending_verification",
+      "evidence": "No final disposition recorded yet; see owning lane report.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-16-reports#3",
+      "heading": "People and Money \"P2 Truthful\" and README availability claims are contradicted by known bugs",
+      "status": "pending_verification",
+      "evidence": "No final disposition recorded yet; see owning lane report.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-16-reports#4",
+      "heading": "validation.md says no test asserts on wall-clock time, but a cited test does",
+      "status": "pending_verification",
+      "evidence": "No final disposition recorded yet; see owning lane report.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-16-reports#5",
+      "heading": "schema-review.md's main table does not render",
+      "status": "pending_verification",
+      "evidence": "No final disposition recorded yet; see owning lane report.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-16-reports#6",
+      "heading": "Several \"receipts\" point at files that are not in the repo",
+      "status": "pending_verification",
+      "evidence": "No final disposition recorded yet; see owning lane report.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-16-reports#7",
+      "heading": "Stale counts presented as \"latest tree\"",
+      "status": "pending_verification",
+      "evidence": "No final disposition recorded yet; see owning lane report.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-16-reports#8",
+      "heading": "baseline-vs-main.diff is a 143 KB duplicate and incomplete",
+      "status": "pending_verification",
+      "evidence": "No final disposition recorded yet; see owning lane report.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F1",
+      "heading": "HIGH. Money statement import was rewritten as a naive paste box and lost most of what the deleted `crates/apps/money/src/import/*` guaranteed",
+      "status": "implemented_unverified",
+      "evidence": "See tooling-docs.md row 17 F1 and the owning lane report; this status does not assert milestone approval.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F2",
+      "heading": "HIGH. The assistant's runtime is still live but ~820 nativetools tests, the core assist-plane tests and the sealed-value channel test were deleted",
+      "status": "pending_verification",
+      "evidence": "See tooling-docs.md row 17 F2 and the owning lane report; this status does not assert milestone approval.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F3",
+      "heading": "MEDIUM. Locker: idle expiry, 30 s reveal window, key zeroing test and Locker import/export were removed; the settings copy still promises \"Locker exports on its own\"",
+      "status": "pending_verification",
+      "evidence": "See tooling-docs.md row 17 F3 and the owning lane report; this status does not assert milestone approval.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F4",
+      "heading": "HIGH (coverage). ~2,000 screen and app-read tests deleted; the behaviours they pinned exist in head and are not re-tested, and several would have caught known bugs",
+      "status": "pending_verification",
+      "evidence": "See tooling-docs.md row 17 F4 and the owning lane report; this status does not assert milestone approval.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F5",
+      "heading": "MEDIUM. Year-3 scale and ceiling tests deleted with no replacement",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 17 F5 and the owning lane report; this status does not assert milestone approval.",
+      "command": "flock /tmp/centraid-cargo.lock bash -c 'source /tmp/centraid-env.sh && export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4 && cargo test -p centraid-domain --test read_registry'",
+      "result": "PASS: 33 tests, 0 failed. Receipt: validation/domain-read-registry-current.txt."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F6",
+      "heading": "MEDIUM. \"Reconnect phone data\" (restore onto a new phone re-offers followed stores) and the follow coalescing gate were removed without a ruling; also the camera-roll/files/reminders import screens",
+      "status": "pending_verification",
+      "evidence": "See tooling-docs.md row 17 F6 and the owning lane report; this status does not assert milestone approval.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F7",
+      "heading": "MEDIUM. \"Free up space\" and \"Keep originals on device\" were removed; Android deletion path is dead code and docs still describe it",
+      "status": "pending_verification",
+      "evidence": "See tooling-docs.md row 17 F7 and the owning lane report; this status does not assert milestone approval.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F8",
+      "heading": "MEDIUM. The `promises` register (`crates/xtask/src/promises.rs`, 21 checker tests) was replaced by a kind-level registry test; UI-level promise checks have no replacement, and docs still cite the old rule",
+      "status": "fixed_tested",
+      "evidence": "The room-promises rule now treats metric identifiers and canonical quantity catalogue labels as source-owned copy, while retaining negative detection for hand-written formatted units. Live run is clean; the only rule failure in that run is the separately owned authorized local data-pin repair.",
+      "command": "cargo xtask rules",
+      "result": "PASS: room-promises clean (68 files scanned); copy-budget clean (26 files). Overall rules run has only the separate data-pin finding. Receipt: validation/rules-latest-pin-only-fail.txt."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F9",
+      "heading": "MEDIUM. Deleted example photographs break a test, and deleted `seed-demo-vault` leaves four live comments",
+      "status": "pending_verification",
+      "evidence": "See tooling-docs.md row 17 F9 and the owning lane report; this status does not assert milestone approval.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F10",
+      "heading": "HIGH. Android Health Connect rationale activity and alias deleted while permissions are still declared and requested",
+      "status": "implemented_unverified",
+      "evidence": "See tooling-docs.md row 17 F10 and the owning lane report; this status does not assert milestone approval.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F11",
+      "heading": "LOW-MEDIUM. TypeScript toolchain and release scripts removed: tests thinned during the Rust port, and leftovers dangle",
+      "status": "owner_approved",
+      "evidence": "See tooling-docs.md row 17 F11 and the owning lane report; this status does not assert milestone approval.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F12",
+      "heading": "LOW. Binary files: added 114 PNGs (9.1 MB) and deleted 83 (13.8 MB); report evidence committed as binaries",
+      "status": "pending_verification",
+      "evidence": "See tooling-docs.md row 17 F12 and the owning lane report; this status does not assert milestone approval.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F13",
+      "heading": "LOW. Stale references to deleted files (extends D2)",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 17 F13 and the owning lane report; this status does not assert milestone approval.",
+      "command": "flock /tmp/centraid-cargo.lock bash -c 'source /tmp/centraid-env.sh && export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4 && cargo test -p xtask -- --nocapture'",
+      "result": "PASS: 299 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-current.txt."
+    },
+    {
+      "id": "Appendix-17-deleted-and-binary#F14",
+      "heading": "LOW. `design/mockups/canvas.json` `order` still lists 19 deleted boards",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 17 F14 and the owning lane report; this status does not assert milestone approval.",
+      "command": "flock /tmp/centraid-cargo.lock bash -c 'source /tmp/centraid-env.sh && export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4 && cargo test -p xtask -- --nocapture'",
+      "result": "PASS: 299 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-current.txt."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#1",
+      "heading": "HIGH: `cargo xtask rules` (and so the `rules` step of every gate profile) is red at the PR head",
+      "status": "fixed_tested",
+      "evidence": "The checkpoint rules command exits 0; all rules are clean. Its intentional stale-data coverage notice remains visible, and no data regeneration or model execution was performed. No gates or floors were waived.",
+      "command": "cargo xtask rules",
+      "result": "PASS, exit 0. Receipt: validation/rules-checkpoint-final.txt; checkpoint command/result recorded in ../checkpoint-fast-checks.json."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#2",
+      "heading": "MEDIUM: `scripts/install-gateway.sh` reports success when it installs nothing, and runs an unpinned installer from `main` as root",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 18 #2. No gates or floors were waived.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: 302 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-final-current.txt. Includes `remote_gateway_bootstrap_requires_a_commit_and_fetches_only_that_commit`."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#3",
+      "heading": "MEDIUM: release tooling stamps a version nothing ships",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 18 #3. No gates or floors were waived.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: 5 tests, 0 failed. Receipt: validation/release-metadata.txt."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#4",
+      "heading": "MEDIUM: the HealthKit and Health Connect read-only gates were deleted while the code they guard still ships",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 18 #4. No gates or floors were waived.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: 302 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-final-current.txt. Includes positive/negative Health read-only source fixtures."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#5",
+      "heading": "LOW-MEDIUM: the `doc-links` backticked-path check cannot see a path whose top-level directory no longer exists",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 18 #5. No gates or floors were waived.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: 302 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-final-current.txt."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#6",
+      "heading": "LOW-MEDIUM: board generator panics on non-ASCII text instead of reporting",
+      "status": "fixed_tested",
+      "evidence": "Design board word-window and Never-word matching use UTF-8-safe byte boundaries. The fixture tests a `Caf\u00e9` phrase, a multi-byte word match and a boundary split that ends mid-character.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: 302 unit tests, 0 failed; 2 repo-root tests, 0 failed. Receipt: validation/xtask-final-current.txt."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#7",
+      "heading": "LOW: ratchet floors set to exactly the measured count",
+      "status": "refuted",
+      "evidence": "Kept the native parity floors at 813 proto items, 50 Kotlin files and 50 Swift files. Lowering the minimum to 500/25 as proposed would allow substantial deletions to pass silently and conflicts with the authorized no-floor-weakening constraint. The existing rule fails when the census falls below its explicit floor; review did not provide an owner-approved lower bound.",
+      "command": "rg -n \"const FLOORS|items:|kotlin:|swift:\" crates/xtask/src/native_parity.rs",
+      "result": "Source verified: explicit nonzero lower-bound census remains 813/50/50; no floor was lowered. See tooling-docs.md row 18 #7."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#8",
+      "heading": "LOW: dead release code and an unsatisfiable `verify-secrets --strict`",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 18 #8. No gates or floors were waived.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: 302 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-final-current.txt. Includes release secret-surface tests; no production credentials used."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#9",
+      "heading": "LOW: `journey-ledger` and `skills` rules pass silently when their subject is deleted",
+      "status": "fixed_tested",
+      "evidence": "Deleting `tests/journeys.json` is a finding; deleting `.claude/skills` is a finding, and a present skill directory without SKILL.md is separately covered. Both missing-subject fixtures passed.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: each missing-subject test 1/1. Receipt: validation/missing-subject-rules.txt."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#10",
+      "heading": "LOW: Maestro flows assert a Chat composer the room does not draw",
+      "status": "source_verified",
+      "evidence": "Updated chat.yaml and search-chat.yaml to exercise the demo vault\u2019s already-saved conversation while asserting the unavailable composer/save controls remain absent. Removed fake send, reply wait, and model requirement. Android\u2019s corresponding flow already uses this current unavailable state.",
+      "command": "rg -n \"field/composer|form/save|inputText|assistant|msg/0\" mobile/maestro/flows/chat.yaml mobile/maestro/flows/search-chat.yaml mobile/maestro/flows/chat-android.yaml",
+      "result": "Source verified: both flows now only assert composer/save are absent and open/search the seeded thread; no message send action remains. Maestro/device execution not run in this tooling lane.",
+      "report": "tooling-docs.md"
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#11",
+      "heading": "LOW: docs that are now wrong (beyond D1/D2)",
+      "status": "fixed_docs",
+      "evidence": "Audited every live path listed in the finding and removed stale references; historical mentions in ledger provenance and explicit negative fixtures are retained. The Backup-specific deleted-rule citations were corrected to current backup_page/room_shell/parity coverage.",
+      "command": "python3 cited stale path scan over mobile/README.md, README.md, crates/xtask/README.md, mobile/iosApp/project.yml, tests/journeys.json, crates/xtask/src/main.rs, flake.nix, .vscode/settings.json, bunfig.toml, contracts/backup/tests.md, .claude/skills/backup/screens.md",
+      "result": "PASS: all cited stale live strings absent. Receipt: validation/docs-stale-scan.txt."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#12",
+      "heading": "LOW: pre-commit scanners swallow their own errors",
+      "status": "fixed_tested",
+      "evidence": "The pre-commit hook distinguishes grep exit 1 (no match) from scanner exit 2; an integration fixture substitutes a failing grep and asserts both pattern-compile and file-scan failures are reported and the hook exits nonzero.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: 1 test, 0 failed. Receipt: validation/precommit-scan-failure.txt."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#13",
+      "heading": "LOW: install.sh edges (not changed by the PR beyond one comment)",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 18 #13. No gates or floors were waived.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: 302 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-final-current.txt. Includes `remote_gateway_bootstrap_requires_a_commit_and_fetches_only_that_commit`."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#14",
+      "heading": "LOW: `demo-vault.sh` deletes whatever `CENTRAID_DEMO_DIR` names",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 18 #14. No gates or floors were waived.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: 302 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-final-current.txt. Includes demo-vault refusal tests for unmarked directories and symlinks."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#15",
+      "heading": "LOW: new gate logic has no unit tests",
+      "status": "implemented_unverified",
+      "evidence": "The workflow now preserves normal cropped-golden JUnit results, runs opt-in Rust Room exporters and RustRoomReviewCaptureTest in Roborazzi record mode, and always uploads fixtures, previews, provenance, and both result sets. Local GitHub execution is unverified.",
+      "command": "actionlint .github/workflows/gate.yml",
+      "result": "PASS locally. Receipt: validation/android-review-workflow.txt. GitHub workflow execution remains unverified."
+    },
+    {
+      "id": "Appendix-18-gates-tooling-misc#16",
+      "heading": "LOW: `design_boards_tests.rs::a_comment_is_a_problem_but_a_part_marker_is_not`",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 18 #16. No gates or floors were waived.",
+      "command": "cargo test -p xtask --no-fail-fast",
+      "result": "PASS: 302 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-final-current.txt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#1",
+      "heading": "medium `crates/screens/src/room/snapshot.rs:717-731, 746-775, 628-640`",
+      "status": "fixed_tested",
+      "evidence": "The reviewed fields are serialized and exercised by focused photo and Health room snapshots; Health includes numeric chart values/ticks and completed-day band while excluding partial today from the reference plot.",
+      "command": "cargo test -p centraid-screens --test room_health_locker_chat health_summary_phone_says_workouts_vitals_and_kinds_merge -- --exact --nocapture; cargo test -p centraid-screens --test room_notes_docs_photos photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning -- --exact --nocapture",
+      "result": "PASS: each focused test passed 1/1. Health receipt: validation/screens-health-summary-after-pop.txt; photo receipt: validation/screens-photo-owner-refs.txt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#2",
+      "heading": "medium `crates/screens/src/room/snapshot.rs:1069`",
+      "status": "fixed_tested",
+      "evidence": "Snapshot blessing requires exactly CENTRAID_BLESS=1 and is disabled whenever CI is present. A filesystem test now proves CI returns a mismatch and leaves the existing golden byte-for-byte unchanged; predicate and non-1 tests also remain.",
+      "command": "cargo test -p centraid-screens --lib room::snapshot::tests -- --nocapture",
+      "result": "PASS: 3 tests, 0 failed. Receipt: validation/snapshot-guard-current.txt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#3",
+      "heading": "medium `crates/screens/tests/room_money.rs:726-747` (`ambiguous_slash_dates_are_not_importable_until_member_chooses_order`)",
+      "status": "pending_verification",
+      "evidence": "Targeted behavior or golden review remains outstanding.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#4",
+      "heading": "medium `crates/screens/tests/room_locker_security.rs:274-` (`owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_background`)",
+      "status": "fixed_tested",
+      "evidence": "The regression opens/reveals a real sealed field, backgrounds, checks the secure wall has no revealed bytes, verifies deep-link gating before a fresh owner check, and confirms explicit reveal after reauthorization.",
+      "command": "cargo test -p centraid-screens --test room_locker_security owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_background -- --exact --nocapture",
+      "result": "PASS: 1 test, 0 failed. Receipt: validation/screens-locker-background.txt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#5",
+      "heading": "low `crates/screens/tests/room_day_one.rs:414` (`home_widgets_run_the_import_directly_and_health_shows_its_card_only_before_it_holds_anything`)",
+      "status": "pending_verification",
+      "evidence": "Targeted behavior or golden review remains outstanding.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#6",
+      "heading": "low `crates/screens/tests/room_money.rs:751-` (`accounts_currency_confirm_budgets_rules_categories_and_trash_work`)",
+      "status": "pending_verification",
+      "evidence": "Targeted behavior or golden review remains outstanding.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#7",
+      "heading": "low `crates/screens/tests/rooms.rs:511` (`a_covered_room_is_not_reloaded_but_is_built_again_when_uncovered`)",
+      "status": "pending_verification",
+      "evidence": "Targeted behavior or golden review remains outstanding.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#8",
+      "heading": "low `crates/screens/tests/room_search_fts.rs:387-397` (`a_commit_refreshes_an_open_fts_query_so_purged_rows_disappear`)",
+      "status": "pending_verification",
+      "evidence": "No edits yet; the timeout loop still needs a count-bounded drain.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#9",
+      "heading": "low `crates/screens/tests/room_link_picker.rs:611-613`",
+      "status": "pending_verification",
+      "evidence": "Targeted behavior or golden review remains outstanding.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#10",
+      "heading": "low `crates/screens/tests/room_link_picker.rs:248` (`staged_file_picker_adds_a_real_homed_attachment_with_undo`)",
+      "status": "pending_verification",
+      "evidence": "Targeted behavior or golden review remains outstanding.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#11",
+      "heading": "low `crates/screens/tests/room_locker_security.rs:333-` (`seed_item`, plaintext refusal, lines 257-270)",
+      "status": "fixed_tested",
+      "evidence": "The plaintext refusal test now checks the exact field_is_well_formed_and_sealed_when_secret predicate, exact member-facing refusal sentence, and that the Unsafe field was not stored.",
+      "command": "cargo test -p centraid-screens --test room_locker_security owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_background -- --exact --nocapture",
+      "result": "PASS: 1 test, 0 failed. Receipt: validation/screens-locker-background.txt."
+    },
+    {
+      "id": "Appendix-19-screens-tests-a-followup#12",
+      "heading": "low `crates/screens/tests/room_day_one.rs:322` (`first_launch_asks_the_phone_for_nothing`)",
+      "status": "pending_verification",
+      "evidence": "Targeted behavior or golden review remains outstanding.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-22-removal-hunks#1",
+      "heading": "MEDIUM. The Health read-only guarantees lost their checks while HealthKit and Health Connect are still in the app",
+      "status": "fixed_tested",
+      "evidence": "See tooling-docs.md row 22 #1; platform-only validation remains owned by its lane.",
+      "command": "flock /tmp/centraid-cargo.lock bash -c 'source /tmp/centraid-env.sh && export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4 && cargo test -p xtask -- --nocapture'",
+      "result": "PASS: 299 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-current.txt."
+    },
+    {
+      "id": "Appendix-22-removal-hunks#2",
+      "heading": "MEDIUM. The one test of \"restored enrollment, cold start recovers the keyed vault\" was removed and the file's header still describes it",
+      "status": "pending_verification",
+      "evidence": "See tooling-docs.md row 22 #2; platform-only validation remains owned by its lane.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-22-removal-hunks#3",
+      "heading": "LOW. Proto and doc comments now describe screens and messages that no longer exist",
+      "status": "fixed_docs",
+      "evidence": "See tooling-docs.md row 22 #3; platform-only validation remains owned by its lane.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-22-removal-hunks#4",
+      "heading": "LOW. `NoteKind::NotChecked` is now never constructed, only tested",
+      "status": "source_verified",
+      "evidence": "See tooling-docs.md row 22 #4; platform-only validation remains owned by its lane.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "Appendix-22-removal-hunks#5",
+      "heading": "LOW. Widget descriptions were dropped and the provider comment still promises them",
+      "status": "implemented_unverified",
+      "evidence": "See tooling-docs.md row 22 #5; platform-only validation remains owned by its lane.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "Appendix-22-removal-hunks#6",
+      "heading": "LOW (coverage). Calendar Bold Text layout checks removed with no replacement for the rebuilt Calendar",
+      "status": "pending_verification",
+      "evidence": "See tooling-docs.md row 22 #6; platform-only validation remains owned by its lane.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "T6",
+      "heading": "xtask rules:",
+      "status": "owner_approved",
+      "evidence": "Owner comments 7184432648 and 7184432988 explicitly approve deleting the TypeScript check/lint/typecheck toolchain. Site-specific Bun build/smoke tasks remain; the deleted repository-wide toolchain was not restored.",
+      "command": null,
+      "result": "Owner-approved policy; no implementation test needed for the deletion decision. See tooling-docs.md row T6 and the cited owner-comment cache."
+    },
+    {
+      "id": "O1",
+      "heading": "Native-controls lint:",
+      "status": "fixed_tested",
+      "evidence": "Destructive RoomConfirm lint is scoped to actual confirmation blocks; informational Android AlertDialog remains valid.",
+      "command": "flock /tmp/centraid-cargo.lock bash -c 'source /tmp/centraid-env.sh && export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4 && cargo test -p xtask -- --nocapture'",
+      "result": "PASS: 299 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-current.txt."
+    },
+    {
+      "id": "O2",
+      "heading": "TypeScript toolchain:",
+      "status": "owner_approved",
+      "evidence": "Owner comments 7184432648/7184432988 authorize removal of the TypeScript toolchain.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "O4",
+      "heading": "Sites CI step:",
+      "status": "fixed_tested",
+      "evidence": "NUL-delimited committed-name handling and deleted-root checks have tests.",
+      "command": "flock /tmp/centraid-cargo.lock bash -c 'source /tmp/centraid-env.sh && export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4 && cargo test -p xtask -- --nocapture'",
+      "result": "PASS: 299 unit tests, 0 failed; 2 repo_root integration tests, 0 failed. Receipt: validation/xtask-current.txt."
+    },
+    {
+      "id": "O5",
+      "heading": "Year-3 journey ledger:",
+      "status": "fixed_tested",
+      "evidence": "The named 27,600-row year-three fixture supports count and representative hot-read coverage. A separate populated audit visits all 96 registered PagedList declarations, compares each ordered bounded walk to an independent full SQL result, and asserts the exact 22 declarations whose fixture results exceed their page bounds. The other 74 declarations are positive but produce no more than one declared page for their selected scope; this is not proof they all remain single-page for every valid input. No elapsed-time ceiling is claimed.",
+      "command": "flock /tmp/centraid-cargo.lock cargo test -p centraid-domain --test read_registry_populated_pages every_registered_paged_read_matches_an_independent_full_sql_walk -- --exact --nocapture",
+      "result": "PASS: 1 test, 0 failed; all 96 declarations visited, 0 empty results, 22 cross-bound walks, ordered rows equal independent full SQL, bounded termination and unique cursors/rows asserted. Receipt: validation/domain-all-paged-reads-current.txt. Existing read_registry 34/34 receipt remains separately recorded in validation/domain-read-registry-post-seed-removal.txt."
+    },
+    {
+      "id": "O6",
+      "heading": "Index-rule exemption:",
+      "status": "fixed_tested",
+      "evidence": "Current baseline SHA-256 01d60f9f7a2c939190dfb0f75746c8efc58567b0f200b1e8ae011142a2d08192; consolidated DDL SHA-256 520c5875caf719118346ec94263adf8f3876669bbbcb1ab92761eb275cb0fb08; SCHEMA_DIGEST 5b52049606e5b635f5c8c233a8de0f59c9f0600ab356cdcc975731a00ed2855f. Current baseline includes approved indexed reads, exact ASCII currency checks, and note body-only title seed; synthetic ICS origin/source rows are absent. No query-plan exemption was widened. M1 remains unapproved.",
+      "command": "cargo test -p centraid-vault --test ladder_ddl --test commitments; cargo test -p centraid-vault --lib format::tests::the_schema_digest_is_the_founded_files -- --exact",
+      "result": "PASS: ladder_ddl 3/3, commitments 13/13, founded-schema digest 1/1. Receipts: validation/schema-current-note-seed.txt and validation/schema-notes-index-current.txt. The broader read_registry 34/34 is recorded in the schema lane receipt; M1 remains unapproved."
+    },
+    {
+      "id": "D1",
+      "heading": "Removed TypeScript commands:",
+      "status": "fixed_docs",
+      "evidence": "Owner-approved TypeScript command/toolchain removal is documented; Bun remains site-only.",
+      "command": null,
+      "result": "See named validation receipt in tooling-docs.md or owning lane report."
+    },
+    {
+      "id": "D2",
+      "heading": "Stale paths:",
+      "status": "implemented_unverified",
+      "evidence": "Deleted-root doc link checks include docs and .githooks; current live markdown coverage is tracked separately.",
+      "command": null,
+      "result": "Source review only; focused validation not recorded for this row."
+    },
+    {
+      "id": "D3",
+      "heading": "Query-plan provenance:",
+      "status": "fixed_docs",
+      "evidence": "contracts/ledgers/query-plans.json now names `--test read_registry` as the measuredBy target. The current test suite runs that registered plan gate.",
+      "command": "cargo test -p centraid-domain --test read_registry --no-fail-fast",
+      "result": "PASS: 34 tests, 0 failed. Receipt: validation/domain-read-registry-post-seed-removal.txt."
+    }
+  ]
+}

@@ -31,11 +31,10 @@ enum TodayGlanceWriter {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    @MainActor
-    static func sync(rooms: RoomStore) async {
-        guard let raw = await rooms.deviceGet(TodayGlanceSnapshot.deviceKey),
-              let data = raw.data(using: .utf8)
-        else { return }
-        try? keep(data)
+    static func clear() {
+        guard let url = TodayGlanceSnapshot.containerURL()?.appendingPathComponent(TodayGlanceSnapshot.fileName) else { return }
+        try? FileManager.default.removeItem(at: url)
+        WidgetCenter.shared.reloadAllTimelines()
     }
+
 }

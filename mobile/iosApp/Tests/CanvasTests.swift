@@ -5,6 +5,19 @@ import XCTest
 final class CanvasTests: XCTestCase {
     // MARK: - ChartCanvasView
 
+    func testUnsetRoomMomentDoesNotParseAsToday() {
+        XCTAssertNil(RoomMomentCodec.parse(
+            "",
+            kind: .day,
+            zone: "America/Los_Angeles"
+        ))
+        XCTAssertNotNil(RoomMomentCodec.parse(
+            "2026-11-28",
+            kind: .day,
+            zone: "America/Los_Angeles"
+        ))
+    }
+
     func testChartLayoutEmptyState() {
         var chart = Centraid_Core_V1_RoomChart()
         chart.selectorID = "chart-empty"
@@ -18,6 +31,18 @@ final class CanvasTests: XCTestCase {
             ChartLayout.spokenSummary(summary: chart.summary, emptySentence: chart.emptySentence, activeEntry: nil),
             "No readings yet."
         )
+    }
+
+    func testCalendarHourLabelsFollowLocaleHourCycle() {
+        let zone = TimeZone(secondsFromGMT: 0)!
+        let twelveHour = CalendarGridMath.hourLabels(locale: Locale(identifier: "en_US"), timeZone: zone)
+        let twentyFourHour = CalendarGridMath.hourLabels(locale: Locale(identifier: "en_GB"), timeZone: zone)
+
+        XCTAssertEqual(twelveHour.count, 24)
+        XCTAssertTrue(twelveHour[0].localizedCaseInsensitiveContains("AM"))
+        XCTAssertTrue(twelveHour[13].localizedCaseInsensitiveContains("PM"))
+        XCTAssertEqual(twentyFourHour.count, 24)
+        XCTAssertTrue(twentyFourHour[13].contains("13"))
     }
 
     func testChartLayoutStackedAndGroupedBars() {
@@ -75,6 +100,11 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(layout.legendItems.count, 3)
 
         XCTAssertEqual(layout.barRects.count, 3)
+        XCTAssertEqual(
+            ChartLayout.adjacentPointID(in: layout.entries, currentID: layout.entries[0].id, step: 1),
+            layout.entries[1].id
+        )
+        XCTAssertNil(ChartLayout.adjacentPointID(in: layout.entries, currentID: layout.entries[0].id, step: -1))
         XCTAssertEqual(layout.barRects[0].slotCount, 2)
         XCTAssertEqual(layout.barRects[0].slotIndex, 0)
         XCTAssertEqual(layout.barRects[1].slotIndex, 0)
@@ -182,25 +212,41 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(byID["ev-d"]?.laneCount, 1)
     }
 
-    func testCalendarGridSnapMinuteAndMonthGrouping() {
+    func testCalendarGridYearPayloadGroupsRealDaysIntoMondayAlignedMonths() {
         XCTAssertEqual(CalendarGridMath.snapMinute(-10), 0)
         XCTAssertEqual(CalendarGridMath.snapMinute(68), 75)
         XCTAssertEqual(CalendarGridMath.snapMinute(1438), 1425)
+        var calendar = Calendar(identifier: .gregorian)
+        guard let utc = TimeZone(secondsFromGMT: 0),
+              let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 1)) else {
+            return XCTFail("the Gregorian test year must be constructible")
+        }
+        calendar.timeZone = utc
+        var days: [Centraid_Core_V1_RoomCalendarDay] = []
+        for offset in 0..<365 {
+            guard let date = calendar.date(byAdding: .day, value: offset, to: start) else {
+                return XCTFail("each day in the test year must be constructible")
+            }
+            let parts = calendar.dateComponents([.year, .month, .day], from: date)
+            guard let year = parts.year, let month = parts.month, let number = parts.day else {
+                return XCTFail("year, month and day must be available")
+            }
+            let monthName = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1]
+            days.append(.with {
+                $0.day = String(format: "%04d-%02d-%02d", year, month, number)
+                $0.label = "Mon \(number) \(monthName)"
+                if number == 1 { $0.monthLabel = "\(monthName) 2026" }
+            })
+        }
 
-        var d1 = Centraid_Core_V1_RoomCalendarDay()
-        d1.day = "2026-11-01"
-        d1.label = "1"
-        var d2 = Centraid_Core_V1_RoomCalendarDay()
-        d2.day = "2026-11-02"
-        d2.label = "2"
-        var d3 = Centraid_Core_V1_RoomCalendarDay()
-        d3.day = "2026-12-01"
-        d3.label = "1"
-
-        let groups = CalendarGridMath.groupDaysByMonth([d1, d2, d3])
-        XCTAssertEqual(groups.map(\.monthKey), ["2026-11", "2026-12"])
-        XCTAssertEqual(groups[0].days.count, 2)
-        XCTAssertEqual(groups[1].days.count, 1)
+        let groups = CalendarGridMath.groupDaysByMonth(days)
+        XCTAssertEqual(groups.count, 12)
+        XCTAssertEqual(groups.map(\.days.count).reduce(0, +), 365)
+        XCTAssertEqual(groups.first?.title, "Jan 2026")
+        XCTAssertEqual(groups.first?.leadingBlankCount, 3)
+        XCTAssertEqual(CalendarGridMath.yearCellLabel(groups[0].days[0]), "1")
+        XCTAssertEqual(CalendarGridMath.monthTargetDay(groups[0]), "2026-01-01")
+        XCTAssertEqual(CalendarGridMath.monthAccessibilityLabel(groups[0]), "Jan 2026")
     }
 
     func testCalendarDayLayoutSeparatesOverdueOnlyOnToday() {
@@ -301,13 +347,39 @@ final class CanvasTests: XCTestCase {
 
     func testNoteMarkdownFormatActions() {
         XCTAssertEqual(NoteMarkdownFormat.apply(.heading, to: ""), "# ")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.checklist, to: "Intro"), "Intro\n- [ ] ")
+        XCTAssertEqual(NoteMarkdownFormat.apply(.checklist, to: "Intro"), "- [ ] Intro")
         XCTAssertEqual(NoteMarkdownFormat.apply(.bullet, to: "Line\n"), "Line\n- ")
         XCTAssertEqual(NoteMarkdownFormat.apply(.bold, to: ""), "**text**")
         XCTAssertEqual(NoteMarkdownFormat.apply(.italic, to: ""), "*text*")
         XCTAssertEqual(NoteMarkdownFormat.apply(.code, to: ""), "`code`")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.wikilink, to: "See "), "See [[")
+        XCTAssertEqual(NoteMarkdownFormat.apply(.wikilink, to: "See "), "See [[link]]")
         XCTAssertEqual(NoteMarkdownFormat.apply(.mention, to: "Ask"), "Ask @")
         XCTAssertEqual(NoteMarkdownFormat.apply(.mention, to: "Ask "), "Ask @")
+    }
+
+    func testNoteMarkdownFormatWrapsSelectionAtCaretAndFormatsSelectedLines() {
+        let inline = NoteMarkdownFormat.apply(
+            .bold,
+            to: "mid text end",
+            selection: NSRange(location: 4, length: 4)
+        )
+        XCTAssertEqual(inline.text, "mid **text** end")
+        XCTAssertEqual(inline.selection, NSRange(location: 6, length: 4))
+
+        let inserted = NoteMarkdownFormat.apply(
+            .italic,
+            to: "left right",
+            selection: NSRange(location: 5, length: 0)
+        )
+        XCTAssertEqual(inserted.text, "left *text* right")
+        XCTAssertEqual(inserted.selection, NSRange(location: 6, length: 4))
+
+        let lines = NoteMarkdownFormat.apply(
+            .heading,
+            to: "alpha\nbeta",
+            selection: NSRange(location: 0, length: 10)
+        )
+        XCTAssertEqual(lines.text, "# alpha\n# beta")
+        XCTAssertEqual(lines.selection, NSRange(location: 2, length: 12))
     }
 }

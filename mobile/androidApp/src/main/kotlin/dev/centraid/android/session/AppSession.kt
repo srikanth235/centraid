@@ -8,9 +8,17 @@ import android.util.Log
 import android.Manifest
 import dev.centraid.android.backup.LinkFacts
 import dev.centraid.android.notify.Notify
+import dev.centraid.android.glance.GlanceSnapshot
+import dev.centraid.android.glance.GlanceWidgets
+import dev.centraid.android.glance.HealthSnapshot
+import dev.centraid.android.glance.HealthWidget
 import dev.centraid.android.room.RoomClient
 import dev.centraid.android.share.ShareInboxWriter
 import dev.centraid.core.CentraidCore
+import centraid.core.v1.DeviceGet
+import centraid.core.v1.DeviceRequest
+import centraid.core.v1.Envelope
+import centraid.core.v1.Request
 import dev.centraid.core.CoreConfiguration
 import dev.centraid.core.CoreFailure
 import dev.centraid.core.CoreOutcome
@@ -23,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,6 +39,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+private val WIDGET_REFRESH_TABLES = setOf(
+    "event", "task", "entity", "vault", "measurement", "workout", "reading", "shelf",
+)
 
 /**
  * THE PROCESS'S ONE CORE AND ITS SCREEN RUNTIME, WHOEVER ARRIVES FIRST (#1080; #1135).
@@ -61,14 +75,59 @@ internal object AppSession {
         val effects: ShellEffects,
         private val context: Context,
     ) {
+        /** Prompt rendezvous survive Activity/Compose recreation while this session stays pinned. */
+        val uiAsks = UiEffectAsks()
+        @Volatile private var currentVaultOwnerId: String = ""
+        private val initialOwnerReady = CompletableDeferred<String>()
+
+        suspend fun awaitCurrentVaultOwnerId(): String = initialOwnerReady.await()
+        val activeVaultOwnerId: String get() = currentVaultOwnerId
+
+        fun noteCurrentVaultOwner(ownerVaultId: String) {
+            currentVaultOwnerId = ownerVaultId
+            initialOwnerReady.complete(ownerVaultId)
+        }
+
         suspend fun environment() = AppSession.environment(context, screens)
+
+        suspend fun refreshWidgets(refreshNotifications: Boolean) {
+            val owner = if (refreshNotifications) {
+                Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }.orEmpty()
+            } else currentVaultOwnerId
+            noteCurrentVaultOwner(owner)
+            val validOwner = owner.takeIf(String::isNotEmpty)
+            GlanceSnapshot.store(context, currentDeviceValue(GlanceSnapshot.KEY, validOwner))
+            HealthSnapshot.store(context, currentDeviceValue(HealthSnapshot.KEY, validOwner))
+            GlanceWidgets.reload(context)
+            HealthWidget.reload(context)
+        }
+
+        private suspend fun currentDeviceValue(key: String, owner: String?): String? {
+            if (owner == null) return null
+            val outcome = core.call(
+                Envelope(
+                    request_id = 0,
+                    request = Request(device = DeviceRequest(get_ = DeviceGet(key = key))),
+                ),
+            )
+            val value = when (outcome) {
+                is CoreOutcome.Answered -> outcome.value.response?.device?.takeIf { it.found }?.value_
+                is CoreOutcome.Failed -> null
+            } ?: return null
+            return runCatching {
+                value.takeIf { JSONObject(it).optString("owner_vault_id") == owner }
+            }.getOrNull()
+        }
 
         suspend fun foreground(on: Boolean) {
             if (on) {
+                effects.shareReturned()
                 rooms.foreground()
                 AppSession.environment(context, screens)
                 AppSession.drainShareInbox(context, rooms)
+                refreshWidgets(refreshNotifications = true)
             } else {
+                effects.backgrounded()
                 rooms.background()
             }
             screens.lifecycle(foreground = on)
@@ -254,14 +313,21 @@ internal object AppSession {
             rooms.open(RoomClient.DEFAULT_TAB, tab = RoomClient.DEFAULT_TAB, root = true)
             drainShareInbox(context, rooms)
             Notify.replayPresses(context, core)
-            Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }
+            open.refreshWidgets(refreshNotifications = true)
         }
         scope.launch {
             core.events.collect { event ->
                 event.notify?.let { schedule ->
-                    Notify.applyAndReport(context, core, schedule) {
-                        effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS)
+                    if (schedule.owner_vault_id == open.activeVaultOwnerId) {
+                        Notify.applyAndReport(context, core, schedule) {
+                            effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        open.refreshWidgets(refreshNotifications = false)
                     }
+                }
+                val changedTable = event.change?.table
+                if (changedTable in WIDGET_REFRESH_TABLES) {
+                    open.refreshWidgets(refreshNotifications = changedTable == "shelf")
                 }
             }
         }

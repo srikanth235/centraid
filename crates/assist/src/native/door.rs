@@ -34,19 +34,15 @@
 //! never [`Door::run`]: **nothing a card shows has touched the vault.** The writes happen only in
 //! `Session::confirm`, and the core's door must make them like this:
 //!
-//! * [`Door::act_keyed`] is `act` with `invoke_key` = the key it is given,
-//!   `<PendingWrite::id>:<step index>`. The key is derived from the pending write and the step's
-//!   place in it, so a confirm that is delivered twice (a retry after a dropped reply, a replayed
-//!   request) finds its steps already RUN and writes nothing more. **The core's `act` records the
-//!   key in the vault's `action_key` table, in the commit it names**, so that holds across a restart and the
-//!   door keeps no memory of its own; the session answers the second confirm from memory as
-//!   well. The door must NOT mint a fresh key per call.
-//! * The change feed fires as it does for a screen's write (`ChangeFeed::tables_changed`), once per
-//!   step that ran, so every screen that reads those tables refreshes. The harness has no feed and
-//!   fires none.
+//! * [`Door::act_atomic`] applies the complete pending turn in one transaction. Each step uses
+//!   `invoke_key` = `<PendingWrite::id>:<step index>`, so a retry finds its durable keys and cannot
+//!   write twice. The keys and all command rows commit together; if a step refuses, every prior
+//!   step and key rolls back. A door that cannot guarantee that boundary must refuse the turn.
+//! * The change feed fires once, after the outer transaction commits, with the union of source
+//!   tables changed by the turn. A rolled-back turn emits no change event.
 //! * A step the vault refuses comes back as a [`Ran`] with `ok` false (the check id in `predicate`,
-//!   the owner-facing sentence in `reason`), never an `Err`: `confirm` types it (`Confirmed::Refused`)
-//!   and names how many steps landed before it. A batch is not atomic across commands.
+//!   the owner-facing sentence in `reason`), never an `Err`; `confirm` reports the refusing step
+//!   and no writes landed.
 //! * The reads (`table`) see the vault as it is NOW, through the query path a
 //!   screen uses: `confirm` reads the rows its steps address again before it runs anything, and a
 //!   row that changed since the turn planned is a typed `Confirmed::Stale`, nothing written. A door
@@ -78,6 +74,40 @@ pub struct Ran {
     /// What takes the write back, when the act has an inverse (`ActResponse.inverse`): the card's
     /// Undo runs it through the one door every screen's Undo uses.
     pub inverse: Option<Inverse>,
+}
+
+/// One command yielded by a pure atomic confirmation plan. `key` is the same durable per-step
+/// idempotency key used by an ordinary confirmed write.
+#[derive(Debug, Clone)]
+pub struct AtomicStep {
+    pub key: String,
+    pub call: Call,
+    pub input: Value,
+}
+
+/// A pure step producer. Core calls `next` only while it owns the vault's atomic write boundary;
+/// implementations may inspect prior results but must not call back into the Door.
+pub trait AtomicPlan {
+    fn next(&mut self, completed: &[Ran]) -> Option<AtomicStep>;
+}
+
+/// Why an atomic confirmation did not commit. Any failed step rolls back the whole plan, so this
+/// carries no landed inverses.
+#[derive(Debug, Clone)]
+pub struct AtomicFailure {
+    pub step: usize,
+    pub ran: Option<Box<Ran>>,
+    pub reason: String,
+    pub locked: bool,
+}
+
+/// Results from a committed atomic turn, including the single transaction's source tables and
+/// revision receipts. These receipts are captured before the transaction commits.
+#[derive(Debug, Clone, Default)]
+pub struct AtomicDone {
+    pub runs: Vec<Ran>,
+    pub tables: Vec<String>,
+    pub settled_entities: Vec<centraid_vault::SettledEntity>,
 }
 
 /// What takes an executed write back: the app whose action it is, and the core's own encoded
@@ -221,13 +251,22 @@ pub trait Door: Send {
         false
     }
 
-    /// Run one action of a confirmed pending write: [`act`](Self::act) under a key that names the
-    /// step (`<pending id>:<step index>`), so a confirm sent twice cannot write twice. The core
-    /// hands the key to `act`, which records it in the vault with the commit; the harness does not
-    /// and just runs it (see the module docs, "park and confirm").
+    /// Run one independent keyed action. Parked confirmations use [`act_atomic`](Self::act_atomic)
+    /// so the complete turn shares one transaction; this method serves non-Park execution paths.
     fn act_keyed(&self, key: &str, call: &Call, input: Value) -> Result<Ran, String> {
         let _ = key;
         self.act(call, input)
+    }
+
+    /// Run a confirmed turn as one transaction. Doors that cannot guarantee rollback must refuse
+    /// the operation rather than falling back to a sequence of independent commits.
+    fn act_atomic(&self, _plan: &mut dyn AtomicPlan) -> Result<AtomicDone, AtomicFailure> {
+        Err(AtomicFailure {
+            step: 0,
+            ran: None,
+            reason: "this door cannot apply an atomic turn".to_owned(),
+            locked: false,
+        })
     }
 
     /// Run one action a second after the last: [`advance`](Self::advance), then

@@ -458,12 +458,25 @@ struct DeleteRuleInput {
 
 fn delete(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: DeleteRuleInput = ctx.parse_input()?;
+    let before = stored(ctx, &input.id)?.map(|(rule, _)| {
+        json!({
+            "id": rule.id,
+            "match": rule.kind,
+            "text": rule.text,
+            "min": rule.min,
+            "max": rule.max,
+            "account_id": rule.account,
+            "category_id": rule.category,
+            "display_name": rule.display_name,
+            "position": rule.position,
+        })
+    });
     // Deleting what is not there is the same end state as deleting it.
     let deleted = ctx
         .connection()
         .execute("DELETE FROM rule WHERE id = ?1", [input.id.as_str()])?
         > 0;
-    Ok(json!({ "deleted": deleted }))
+    Ok(json!({ "deleted": deleted, "replaced": before.filter(|_| deleted) }))
 }
 
 fn pre_apply(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {

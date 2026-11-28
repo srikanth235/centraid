@@ -209,7 +209,7 @@ fn an_archive_imported_into_another_vault_gives_the_notes_back_with_their_links_
         "links stay as written"
     );
     assert!(text_of("Trip/Hotel.md").contains("journal: 2026-02-24"));
-    assert!(text_of("Trip/Paris.md").contains("tags: [food, travel]"));
+    assert!(text_of("Trip/Paris.md").contains("tags: [\"food\",\"travel\"]"));
 
     // The shell's side: text files as text, anything else as bytes it put in the store.
     let b = world("portable_round_b");

@@ -65,6 +65,38 @@ pub struct EventDetail {
     pub created_at: String,
 }
 
+/// One stored exception to a recurring event. Nullable fields stay nullable: a null here means
+/// the series value was not overridden, while the occurrence's stored title/location preserve an
+/// explicit empty value when the member cleared one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OccurrenceOverride {
+    pub series_id: String,
+    pub original_start: String,
+    pub cancelled: bool,
+    pub starts: Option<String>,
+    pub ends: Option<String>,
+    pub timing: Option<String>,
+    pub zone: Option<String>,
+    pub title: Option<String>,
+    pub location: Option<String>,
+}
+
+impl OccurrenceOverride {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            series_id: row.get("series_id")?,
+            original_start: row.get("original_start")?,
+            cancelled: row.get::<_, i64>("cancelled")? != 0,
+            starts: row.get("starts")?,
+            ends: row.get("ends")?,
+            timing: row.get("timing")?,
+            zone: row.get("zone")?,
+            title: row.get("title")?,
+            location: row.get("location")?,
+        })
+    }
+}
+
 impl EventDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -163,6 +195,44 @@ impl PersonDateOnDay {
             date: row.get("date")?,
         })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonDateCount {
+    pub day: String,
+    pub count: i64,
+}
+
+impl PersonDateCount {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            day: row.get("day")?,
+            count: row.get("count")?,
+        })
+    }
+}
+
+/// Expand month-day counts for one visible year, moving February 29 to February 28 only in a
+/// common year. The caller can pass the bounded result directly to the calendar marks.
+#[must_use]
+pub fn person_date_counts_for_year(rows: Vec<PersonDateCount>, year: i32) -> Vec<PersonDateCount> {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let feb29 = rows
+        .iter()
+        .find(|row| row.day == "02-29")
+        .map_or(0, |row| row.count);
+    rows.into_iter()
+        .filter_map(|mut row| {
+            if row.day == "02-29" && !leap {
+                return None;
+            }
+            if row.day == "02-28" && !leap {
+                row.count += feb29;
+            }
+            row.day = format!("{year}-{}", row.day);
+            Some(row)
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,6 +367,55 @@ pub const RECURRING: Read<EventSummary> = read(
     EventSummary::of,
 );
 
+/// All exceptions whose original wall-clock occurrence is in one series' visible window.
+/// Moved-out and cancelled occurrences are retained so the caller can replace/remove their
+/// original expanded occurrence. The composite primary key supplies this walk and cursor.
+pub const OCCURRENCES_BY_SERIES: Read<OccurrenceOverride> = read(
+    ReadDecl {
+        name: "calendar.occurrences_by_series",
+        shape: Shape::PagedList,
+        sql: "SELECT series_id, original_start, cancelled, starts, ends, timing, zone, title, location \
+              FROM occurrence INDEXED BY sqlite_autoindex_occurrence_1 \
+              WHERE series_id = :series_id AND original_start >= :low AND original_start < :high \
+                AND original_start > :a \
+              ORDER BY original_start ASC LIMIT :n",
+        params: &[
+            param("series_id", ParamTy::Id),
+            param("low", ParamTy::Text),
+            param("high", ParamTy::Text),
+        ],
+        reads: &["occurrence"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("original_start", "a")],
+    },
+    OccurrenceOverride::of,
+);
+
+/// Exceptions moved into a visible instant/wall window, irrespective of their original date.
+/// The final original-start key makes the page cursor unique when a series has same-start moves.
+pub const MOVED_OCCURRENCES: Read<OccurrenceOverride> = read(
+    ReadDecl {
+        name: "calendar.moved_occurrences",
+        shape: Shape::PagedList,
+        sql: "SELECT series_id, original_start, cancelled, starts, ends, timing, zone, title, location \
+              FROM occurrence INDEXED BY occurrence_by_moved \
+              WHERE starts >= :low AND starts < :high AND cancelled = 0 \
+                AND (starts, series_id, original_start) > (:a, :b, :c) \
+              ORDER BY starts ASC, series_id ASC, original_start ASC LIMIT :n",
+        params: &[param("low", ParamTy::Text), param("high", ParamTy::Text)],
+        reads: &["occurrence"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc("starts", "a"),
+            asc("series_id", "b"),
+            asc("original_start", "c"),
+        ],
+    },
+    OccurrenceOverride::of,
+);
+
 pub const BY_ID: Read<EventDetail> = read(
     ReadDecl {
         name: "calendar.by_id",
@@ -323,12 +442,14 @@ pub const GUESTS: Read<GuestRow> = read(
     ReadDecl {
         name: "calendar.guests",
         shape: Shape::BoundedChild,
-        sql: "SELECT g.id, g.address, g.person_id, g.name, g.role, g.status, g.organizer \
-              FROM event_guest g WHERE g.event_id = :event_id \
-              ORDER BY g.id ASC LIMIT 100",
+        sql: "SELECT g.id, g.address, g.person_id, coalesce(p.title, g.name, g.address) AS name, \
+                    g.role, g.status, g.organizer \
+              FROM event_guest g LEFT JOIN entity p ON p.id = g.person_id \
+             WHERE g.event_id = :event_id \
+              ORDER BY g.id ASC LIMIT 101",
         params: &[param("event_id", ParamTy::Id)],
         reads: &["event_guest"],
-        across: &[],
+        across: &["entity"],
         bound: 100,
         cursor: &[],
     },
@@ -341,7 +462,7 @@ pub const REMINDERS: Read<AlertRow> = read(
         shape: Shape::BoundedChild,
         sql: "SELECT id, offset_min FROM reminder \
               WHERE entity_id = :event_id AND ifnull(date_id, '') = '' AND ifnull(field_id, '') = '' \
-              ORDER BY offset_min ASC LIMIT 20",
+              ORDER BY offset_min ASC LIMIT 21",
         params: &[param("event_id", ParamTy::Id)],
         reads: &["reminder"],
         across: &[],
@@ -371,16 +492,51 @@ pub const PERSON_DATES_ON_MD: Read<PersonDateOnDay> = read(
         name: "calendar.person_dates_on_md",
         shape: Shape::BoundedChild,
         sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date \
-              FROM person_date d JOIN entity e ON e.id = d.person_id \
-              WHERE substr(d.date, -5) = :md AND e.deleted_at IS NULL \
-              ORDER BY d.person_id ASC LIMIT 50",
-        params: &[param("md", ParamTy::Text)],
+              FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
+              WHERE substr(d.date, -5) = :md \
+                AND (substr(d.date, 1, 2) = '--' OR substr(d.date, 1, 4) <= printf('%04d', :year)) \
+                AND e.deleted_at IS NULL \
+              ORDER BY d.person_id ASC LIMIT 201",
+        params: &[param("md", ParamTy::Text), param("year", ParamTy::Int)],
         reads: &[],
         across: &["person_date", "entity"],
-        bound: 50,
+        bound: 200,
         cursor: &[],
     },
     PersonDateOnDay::of,
+);
+
+pub const PERSON_DATES_FEB29: Read<PersonDateOnDay> = read(
+    ReadDecl {
+        name: "calendar.person_dates_feb29",
+        shape: Shape::BoundedChild,
+        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date \
+              FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
+              WHERE substr(d.date, -5) = '02-29' \
+                AND (substr(d.date, 1, 2) = '--' OR substr(d.date, 1, 4) <= printf('%04d', :year)) \
+                AND e.deleted_at IS NULL \
+              ORDER BY d.person_id ASC LIMIT 201",
+        params: &[param("year", ParamTy::Int)],
+        reads: &[],
+        across: &["person_date", "entity"],
+        bound: 200,
+        cursor: &[],
+    },
+    PersonDateOnDay::of,
+);
+
+pub const PERSON_DATE_COUNTS_BY_MD: Read<PersonDateCount> = read(
+    ReadDecl {
+        name: "calendar.person_date_counts_by_md",
+        shape: Shape::Aggregate,
+        sql: include_str!("calendar_person_date_counts.sql"),
+        params: &[param("year", ParamTy::Int)],
+        reads: &[],
+        across: &["person_date", "entity"],
+        bound: 366,
+        cursor: &[],
+    },
+    PersonDateCount::of,
 );
 
 pub const CALENDARS: Read<CalendarRow> = read(
@@ -390,7 +546,7 @@ pub const CALENDARS: Read<CalendarRow> = read(
         sql: "SELECT c.id, e.title, c.color, c.icon \
               FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'calendar' AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 100",
+              ORDER BY c.id ASC LIMIT 101",
         params: &[],
         reads: &[],
         across: &["container", "entity"],
@@ -425,11 +581,15 @@ pub const READS: &[ReadDecl] = &[
     RANGE_SHORT.decl,
     RANGE_LONG.decl,
     RECURRING.decl,
+    OCCURRENCES_BY_SERIES.decl,
+    MOVED_OCCURRENCES.decl,
     BY_ID.decl,
     GUESTS.decl,
     REMINDERS.decl,
     SNOOZE.decl,
     PERSON_DATES_ON_MD.decl,
+    PERSON_DATES_FEB29.decl,
+    PERSON_DATE_COUNTS_BY_MD.decl,
     CALENDARS.decl,
     CALENDAR_BY_ID.decl,
 ];

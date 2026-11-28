@@ -59,7 +59,7 @@
 //! ## Priority is not iCalendar's
 //!
 //! `0` is unset and a higher number is more urgent (Todoist's scale, and the board's order); the
-//! column's CHECK is the only range.
+//! command schemas cap it at 9 and the table rejects negative values.
 //!
 //! ## Followed
 //!
@@ -631,7 +631,12 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             reminders: leads.as_deref(),
         },
     )?;
-    Ok(json!({ "id": id }))
+    let series_id: Option<String> =
+        ctx.connection()
+            .query_row("SELECT series_id FROM task WHERE id = ?1", [&id], |row| {
+                row.get(0)
+            })?;
+    Ok(json!({ "id": id, "series_id": series_id }))
 }
 
 #[derive(serde::Deserialize)]
@@ -944,17 +949,15 @@ struct TaskIdInput {
 fn complete_command(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: TaskIdInput = ctx.parse_input()?;
     let done = complete(ctx, &input.id)?;
-    Ok(json!({
-        "id": done.id,
-        "status": "done",
-        "series_id": done.series_id,
-        "next_id": done.next_id,
-        "next_due": done.next_due,
-    }))
+    let mut output = json!({ "id": done.id, "status": "done", "series_id": done.series_id });
+    if let Some(next_id) = done.next_id {
+        output["next_id"] = json!(next_id);
+        output["next_due"] = json!(done.next_due);
+    }
+    Ok(output)
 }
 
-/// Close or reopen a task without a successor: cancelling ends the occurrence, reopening makes a
-/// closed one open again. Both are idempotent.
+/// Close or reopen a task without a completion successor.
 fn settle(ctx: &CommandCtx<'_, '_>, status: &str) -> Result<Json> {
     let input: TaskIdInput = ctx.parse_input()?;
     let changed = ctx.connection().execute(
@@ -968,8 +971,75 @@ fn settle(ctx: &CommandCtx<'_, '_>, status: &str) -> Result<Json> {
     Ok(json!({ "id": input.id, "status": status }))
 }
 
+/// Reopen a task; when paired with a completion, also remove that exact untouched successor.
 fn reopen(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
-    settle(ctx, "open")
+    let input: ReopenInput = ctx.parse_input()?;
+    if let Some(next_id) = input.next_id.as_deref() {
+        // The successor is part of the completion this inverse names. Its exact due and series
+        // are checked again by the precondition; trashing it here makes reopen one atomic undo.
+        let stamp = crate::commands::entity::trash_stamp(ctx)?;
+        crate::commands::entity::trash_one(ctx, next_id, &stamp, &mut Vec::new())?;
+    }
+    let changed = ctx.connection().execute(
+        "UPDATE task SET status = 'open', done_at = NULL WHERE id = ?1 AND status <> 'open'",
+        [&input.id],
+    )?;
+    if changed > 0 {
+        ctx.touch(&input.id)?;
+    }
+    Ok(json!({ "id": input.id, "status": "open", "changed": changed > 0 }))
+}
+
+#[derive(serde::Deserialize)]
+struct ReopenInput {
+    id: String,
+    next_id: Option<String>,
+}
+
+fn pre_reopen(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if let Some(sentence) = pre_live(ctx)? {
+        return Ok(Some(sentence));
+    }
+    let Some(next_id) = ctx.optional_str("next_id") else {
+        return Ok(ctx
+            .optional_str("next_due")
+            .is_some()
+            .then(|| "the repeating task's successor details are incomplete".to_owned()));
+    };
+    let Some(next_due) = ctx.optional_str("next_due") else {
+        return Ok(Some(
+            "the repeating task's successor details are missing".to_owned(),
+        ));
+    };
+    let id = ctx.required_str("id")?;
+    let source: (Option<String>, String) = ctx.connection().query_row(
+        "SELECT series_id, status FROM task WHERE id = ?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let successor: Option<(String, String, String, Option<String>)> = ctx
+        .connection()
+        .query_row(
+            "SELECT e.kind, t.status, t.series_id, t.due
+           FROM entity e JOIN task t ON t.id = e.id
+          WHERE e.id = ?1 AND e.deleted_at IS NULL",
+            [next_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let expected = source.0.as_deref();
+    let valid = source.1 == "done"
+        && expected.is_some()
+        && successor
+            .as_ref()
+            .is_some_and(|(kind, status, series, due)| {
+                kind == "task"
+                    && status == "open"
+                    && Some(series.as_str()) == expected
+                    && due.as_deref() == Some(next_due)
+            })
+        && crate::history::head(ctx.connection(), next_id)? == 0;
+    Ok((!valid).then(|| "the repeating task's successor changed since this completion".to_owned()))
 }
 
 fn cancel(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
@@ -1033,6 +1103,13 @@ const ORGANIZE_SCHEMA: &str = r#"{
 const BY_ID: &str = r#"{ "type": "object", "required": ["id"], "additionalProperties": false,
   "properties": { "id": { "type": "string", "minLength": 1 } } }"#;
 
+const REOPEN_SCHEMA: &str = r#"{ "type": "object", "required": ["id"], "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "next_id": { "type": "string", "minLength": 1 },
+    "next_due": { "type": "string", "minLength": 1 }
+  } }"#;
+
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
     const ADD: &[CommandCondition] = &[CommandCondition {
@@ -1088,9 +1165,12 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "task.reopen",
             "task",
-            BY_ID,
+            REOPEN_SCHEMA,
             Idempotency::Idempotent,
-            LIVE,
+            &[CommandCondition {
+                predicate: "task_reopen_successor_matches_completion",
+                check: pre_reopen,
+            }],
             reopen,
         ),
         CommandDefinition::plain(

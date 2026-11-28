@@ -1,0 +1,16 @@
+   Compiling centraid-vault v1.0.0-alpha.0 (/workspace/centraid/crates/vault)
+   Compiling centraid-domain v1.0.0-alpha.0 (/workspace/centraid/crates/domain)
+   Compiling centraid-blobs v1.0.0-alpha.0 (/workspace/centraid/crates/blobs)
+   Compiling centraid-search v1.0.0-alpha.0 (/workspace/centraid/crates/search)
+   Compiling centraid-assist v1.0.0-alpha.0 (/workspace/centraid/crates/assist)
+   Compiling centraid-core v1.0.0-alpha.0 (/workspace/centraid/crates/core)
+   Compiling centraid-screens v1.0.0-alpha.0 (/workspace/centraid/crates/screens)
+    Finished `test` profile [unoptimized] target(s) in 54.99s
+     Running tests/room_locker_security.rs (target/debug/deps/room_locker_security-0307da1d8db03c7c)
+
+running 3 tests
+test starred_locker_items_keep_the_lock_action_available ... ok
+test emptying_locker_trash_through_the_room_keeps_notes_trash_untouched ... ok
+test owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_background ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s

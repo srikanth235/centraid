@@ -6,6 +6,7 @@ struct ShareInboxWriter: Sendable {
     static let manifestFileName = "manifest.json"
     static let payloadFileName = "payload"
     static let supportedVersion = 1
+    static let abandonedStagingAge: TimeInterval = 24 * 60 * 60
 
     enum ItemKind: String, Codable, Equatable, Sendable {
         case file
@@ -79,6 +80,7 @@ struct ShareInboxWriter: Sendable {
     }
 
     static func hasPendingItems(in directory: URL, fileManager: FileManager = .default) -> Bool {
+        sweepAbandonedStaging(in: directory, fileManager: fileManager)
         guard let entries = try? fileManager.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -93,6 +95,35 @@ struct ShareInboxWriter: Sendable {
             }
         }
         return false
+    }
+
+    /// Extension termination can leave a private payload before its manifest/rename commit.
+    /// A day-old staging directory cannot belong to a live extension request, so remove only
+    /// those incomplete transaction directories when the app next checks the inbox.
+    @discardableResult
+    static func sweepAbandonedStaging(
+        in directory: URL,
+        now: Date = Date(),
+        fileManager: FileManager = .default
+    ) -> Int {
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey]
+        ) else { return 0 }
+        var removed = 0
+        for entry in entries where entry.lastPathComponent.hasPrefix(".staging-") {
+            guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey]),
+                  values.isDirectory == true,
+                  let modified = values.contentModificationDate,
+                  now.timeIntervalSince(modified) >= abandonedStagingAge else { continue }
+            do {
+                try fileManager.removeItem(at: entry)
+                removed += 1
+            } catch {
+                continue
+            }
+        }
+        return removed
     }
 
     @discardableResult

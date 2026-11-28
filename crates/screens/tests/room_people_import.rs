@@ -9,8 +9,9 @@ const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon aba
                      abandon abandon abandon abandon abandon abandon abandon abandon \
                      abandon abandon abandon abandon abandon abandon abandon art";
 const NOW: i64 = 1_795_687_200_000;
-const VCARD: &[u8] =
-    b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Imported Contact\r\nN:Contact;Imported;;;\r\nEND:VCARD\r\n";
+const VCARD: &[u8] = b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Existing Contact\r\nTITLE:Designer\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Imported Contact\r\nN:Contact;Imported;;;\r\nEND:VCARD\r\n";
+const UPDATE_ONLY_VCARD: &[u8] =
+    b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Existing Contact\r\nTITLE:Researcher\r\nEND:VCARD\r\n";
 
 fn phone(dir: &std::path::Path) -> Handle {
     let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
@@ -77,15 +78,17 @@ fn stage(handle: &Handle, bytes: &[u8]) -> wire::StageHandle {
     else {
         panic!("stage did not begin")
     };
-    let wire::stage_response::Kind::Chunked(_) =
-        frame(wire::stage_request::Kind::Chunk(wire::StageChunk {
-            staging_id: begun.staging_id.clone(),
-            seq: 0,
-            payload: bytes.to_vec(),
-        }))
-    else {
-        panic!("stage did not accept the bytes")
-    };
+    for (seq, payload) in bytes.chunks(512 * 1024).enumerate() {
+        let wire::stage_response::Kind::Chunked(_) =
+            frame(wire::stage_request::Kind::Chunk(wire::StageChunk {
+                staging_id: begun.staging_id.clone(),
+                seq: u64::try_from(seq).expect("few test chunks"),
+                payload: payload.to_vec(),
+            }))
+        else {
+            panic!("stage did not accept the bytes")
+        };
+    }
     let wire::stage_response::Kind::Handle(staged) =
         frame(wire::stage_request::Kind::End(wire::StageEnd {
             staging_id: begun.staging_id,
@@ -102,10 +105,110 @@ fn tap(selector_id: &str) -> wire::room_event::Kind {
     })
 }
 
+fn import_vcard(handle: &Handle, instance: u64, bytes: &[u8]) -> wire::RoomResponse {
+    let requested = call(
+        handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("more/import")),
+            }),
+        }),
+    );
+    let picker = requested
+        .effects
+        .iter()
+        .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PickFile(_))))
+        .expect("import opens a native file picker");
+    let staged = stage(handle, bytes);
+    let result = wire::ShellEffectResult {
+        effect_id: picker.effect_id,
+        outcome: Some(wire::shell_effect_result::Outcome::Picked(
+            wire::ShellPicked {
+                items: vec![wire::ShellPickedItem {
+                    name: "contacts.vcf".to_owned(),
+                    media_type: "text/vcard".to_owned(),
+                    size: staged.byte_size,
+                    stage_handle: Some(staged),
+                    ..Default::default()
+                }],
+            },
+        )),
+    };
+    let preview = call(
+        handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::EffectResult(result)),
+            }),
+        }),
+    );
+    let review = preview.shown.last().expect("People review is shown");
+    call(
+        handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: review.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("confirm/yes")),
+            }),
+        }),
+    )
+}
+
+fn preview_vcard(handle: &Handle, instance: u64, bytes: &[u8]) -> wire::RoomResponse {
+    let requested = call(
+        handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("more/import")),
+            }),
+        }),
+    );
+    let picker = requested
+        .effects
+        .iter()
+        .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PickFile(_))))
+        .expect("import opens a native file picker");
+    let staged = stage(handle, bytes);
+    call(
+        handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::EffectResult(
+                    wire::ShellEffectResult {
+                        effect_id: picker.effect_id,
+                        outcome: Some(wire::shell_effect_result::Outcome::Picked(
+                            wire::ShellPicked {
+                                items: vec![wire::ShellPickedItem {
+                                    name: "contacts.vcf".to_owned(),
+                                    media_type: "text/vcard".to_owned(),
+                                    size: staged.byte_size,
+                                    stage_handle: Some(staged),
+                                    ..Default::default()
+                                }],
+                            },
+                        )),
+                    },
+                )),
+            }),
+        }),
+    )
+}
+
 #[test]
 fn staged_vcard_is_previewed_before_confirmed_import() {
     let dir = tempfile::tempdir().expect("temp directory");
     let handle = phone(dir.path());
+    handle
+        .command(
+            "person.add",
+            &serde_json::json!({ "title": "Existing Contact" }),
+            "seed-existing-contact",
+        )
+        .expect("existing contact is created for the merge fixture");
     let opened = call(
         &handle,
         wire::room_request::Kind::Open(wire::RoomOpen {
@@ -143,7 +246,9 @@ fn staged_vcard_is_previewed_before_confirmed_import() {
                         outcome: Some(wire::shell_effect_result::Outcome::Picked(
                             wire::ShellPicked {
                                 items: vec![wire::ShellPickedItem {
-                                    name: "contacts.vcf".to_owned(),
+                                    // A provider may omit the display name; MIME still identifies
+                                    // this as a VCF and the preview remains explicit.
+                                    name: String::new(),
                                     media_type: "text/vcard".to_owned(),
                                     size: staged.byte_size,
                                     stage_handle: Some(staged),
@@ -186,5 +291,97 @@ fn staged_vcard_is_previewed_before_confirmed_import() {
             .and_then(|room| room.status_line.as_ref())
             .is_some_and(|line| !line.action_label.is_empty()),
         "the import command reports its undo action"
+    );
+    let undone = call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: result.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("status/undo")),
+            }),
+        }),
+    );
+    let after_undo = undone.shown.last().expect("undo refreshes People");
+    let text = snapshot::render(after_undo.room.as_ref().expect("room exists"));
+    assert!(!text.contains("Imported Contact"), "{text}");
+    assert!(text.contains("Existing Contact"), "{text}");
+    assert!(
+        !text.contains("Designer"),
+        "the existing row's imported edit was restored: {text}"
+    );
+
+    let updated = import_vcard(&handle, after_undo.instance, UPDATE_ONLY_VCARD);
+    let updated = updated.shown.last().expect("updated People root returns");
+    let text = snapshot::render(updated.room.as_ref().expect("room exists"));
+    assert!(
+        text.contains("Researcher"),
+        "the existing row was updated: {text}"
+    );
+    assert!(
+        updated
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .is_some_and(|line| !line.action_label.is_empty()),
+        "an update-only import has one Undo"
+    );
+    let undone = call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: updated.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("status/undo")),
+            }),
+        }),
+    );
+    let undone = undone.shown.last().expect("update Undo refreshes People");
+    let text = snapshot::render(undone.room.as_ref().expect("room exists"));
+    assert!(text.contains("Existing Contact"), "{text}");
+    assert!(
+        !text.contains("Researcher"),
+        "update-only Undo restores prior state: {text}"
+    );
+}
+
+#[test]
+fn vcard_preview_reports_cards_beyond_the_import_limit() {
+    let dir = tempfile::tempdir().expect("temp directory");
+    let handle = phone(dir.path());
+    let opened = call(
+        &handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "people".to_owned(),
+            tab: "people".to_owned(),
+            root: true,
+            ..Default::default()
+        }),
+    );
+    let root = opened.shown.last().expect("People root is open");
+    let mut vcard = Vec::with_capacity(800_000);
+    for index in 0..20_001 {
+        vcard.extend_from_slice(
+            format!("BEGIN:VCARD\r\nFN:Contact {index}\r\nEND:VCARD\r\n").as_bytes(),
+        );
+    }
+
+    let preview = preview_vcard(&handle, root.instance, &vcard);
+    let review = preview.shown.last().expect("review is shown");
+    let text = snapshot::render(review.room.as_ref().expect("review room exists"));
+    assert!(
+        text.contains("1 contact was omitted by the import limit."),
+        "{text}"
+    );
+    assert!(text.contains("confirm/yes"), "{text}");
+    assert!(
+        preview.effects.is_empty(),
+        "preview does not commit the import"
+    );
+    assert!(
+        review
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .is_none_or(|line| line.action_selector_id.is_empty()),
+        "preview does not offer an Undo before confirmation"
     );
 }

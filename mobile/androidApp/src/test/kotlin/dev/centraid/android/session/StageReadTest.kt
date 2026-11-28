@@ -9,6 +9,8 @@ import centraid.core.v1.StageAborted
 import centraid.core.v1.StageBegun
 import centraid.core.v1.StageRequest
 import centraid.core.v1.StageResponse
+import centraid.core.v1.StageHandle
+import centraid.core.v1.StageSource
 import dev.centraid.core.CoreFailure
 import dev.centraid.core.CoreOutcome
 import kotlinx.coroutines.CompletableDeferred
@@ -89,6 +91,43 @@ class StageReadTest {
 
         assertTrue(outcome is Stage.Outcome.Refused)
         assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun hashOnlyStageStreamsToRustWithoutAnOsLibraryReference() = runTest {
+        val requests = mutableListOf<StageRequest>()
+        val hash = "42".repeat(32)
+        var sent = false
+        val result = Stage.stage(
+            sendStage = { request ->
+                requests += request
+                when {
+                    request.begin != null -> {
+                        assertEquals(StageSource.STAGE_SOURCE_HASH_ONLY, request.begin!!.source)
+                        assertEquals("", request.begin!!.os_ref)
+                        answered(StageResponse(begun = StageBegun(staging_id = STAGE_ID, chunk_bytes = 64)))
+                    }
+                    request.chunk != null -> answered(StageResponse(chunked = centraid.core.v1.StageChunked()))
+                    request.end != null -> answered(
+                        StageResponse(handle = StageHandle(content_hash = hash, byte_size = 3)),
+                    )
+                    else -> error("hash-only stream should begin, chunk, and end")
+                }
+            },
+            mediaType = "image/jpeg",
+            byteSize = 3,
+            hashOnly = true,
+            read = {
+                if (sent) ByteArray(0) else {
+                    sent = true
+                    byteArrayOf(1, 2, 3)
+                }
+            },
+        )
+
+        assertTrue(result is Stage.Outcome.Staged)
+        assertEquals(hash, (result as Stage.Outcome.Staged).handle.content_hash)
+        assertEquals(listOf("begin", "chunk", "end"), requests.map(::requestKind))
     }
 
     private suspend fun stageWithEndAnswer(

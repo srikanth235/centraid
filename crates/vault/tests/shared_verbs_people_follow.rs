@@ -82,11 +82,10 @@ fn a_pass_makes_people_and_updates_only_what_the_member_left_alone() {
         w.one::<i64>("SELECT COUNT(*) FROM origin WHERE system = 'contacts'", &[]),
         1
     );
-    // The revision a pass writes is the store's, naming the origin.
+    // The imported record has a source row; a new entity has not been changed by a pass yet.
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM revision WHERE entity_id = ?1 AND actor = 'store' AND origin_id IS NOT NULL", &[&id])
-            + w.one::<i64>("SELECT COUNT(*) FROM source WHERE entity_id = ?1", &[&id]),
-        1 + w.one::<i64>("SELECT COUNT(*) FROM revision WHERE entity_id = ?1 AND actor = 'store' AND origin_id IS NOT NULL", &[&id])
+        w.one::<i64>("SELECT COUNT(*) FROM source WHERE entity_id = ?1", &[&id]),
+        1
     );
 
     // The member changes the nickname; the phone changes the role and the nickname.
@@ -104,6 +103,11 @@ fn a_pass_makes_people_and_updates_only_what_the_member_left_alone() {
         )],
     );
     assert_eq!(out["updated"], 1);
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM revision WHERE entity_id = ?1 AND actor = 'store' AND origin_id IS NOT NULL", &[&id]),
+        1,
+        "a store update records one revision attributed to its origin"
+    );
     assert_eq!(
         field(&w, &id, "role").as_deref(),
         Some("Mathematician"),

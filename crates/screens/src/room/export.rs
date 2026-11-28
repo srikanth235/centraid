@@ -266,6 +266,10 @@ mod tests {
     }
 
     impl Door for TestDoor {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
         fn act(
             &self,
             _: &super::super::selector::Act,

@@ -7,10 +7,13 @@ struct TodayGlanceSnapshot: Codable, Equatable, Sendable {
     static let appGroup = "group.dev.centraid"
 
     var v: Int
+    var ownerVaultId: String?
     var title: String
     var day: String
     var summary: String
     var lines: [Line]
+    var refreshAfterMs: Int64?
+    var staleSentence: String?
 
     struct Line: Codable, Equatable, Sendable, Identifiable {
         var text: String
@@ -21,10 +24,21 @@ struct TodayGlanceSnapshot: Codable, Equatable, Sendable {
     }
 
     static func decode(_ data: Data) -> TodayGlanceSnapshot? {
-        guard let snapshot = try? JSONDecoder().decode(TodayGlanceSnapshot.self, from: data),
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let snapshot = try? decoder.decode(TodayGlanceSnapshot.self, from: data),
               snapshot.v == supportedVersion
         else { return nil }
         return snapshot
+    }
+
+    var refreshDate: Date? {
+        refreshAfterMs.map { Date(timeIntervalSince1970: Double($0) / 1_000) }
+    }
+
+    func isStale(now: Date) -> Bool {
+        guard let refreshDate else { return false }
+        return now >= refreshDate
     }
 
     static func containerURL() -> URL? {

@@ -23,5 +23,5 @@
 pub mod guard;
 pub mod identifiers;
 
-pub use guard::{ChangeCensus, CommitResult, CommitTx, Pending};
+pub use guard::{ChangeCensus, CommitResult, CommitTx, Pending, SettledEntity};
 pub use identifiers::{primary_key_of, quoted, table_columns};

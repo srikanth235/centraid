@@ -12,7 +12,7 @@ rule.edit,rule,edit,,rule.edit,one,,pair:rule.edit,none,direct:edit
 rule.delete,rule,delete,,rule.delete,one,,pair:rule.add,none,direct:delete
 rule.apply,rule,apply,,rule.apply,one,,restore,none,handoff:open
 txn.add,txn,add,,txn.add,one,account day person,pair:entity.trash,none,direct:create
-txn.add/csv,txn,add,csv,txn.add,one,account,pair:entity.trash,none,handoff:pick_file
+txn.import,txn,import,,txn.import,one,account,pair:entity.trash,none,handoff:pick_file
 txn.edit,txn,edit,,txn.edit,one,,restore,none,direct:edit
 txn.categorize,txn,categorize,,txn.categorize,set,,restore,none,direct:categorize
 txn.split,txn,split,,txn.split,one,,restore,none,direct:edit:split
@@ -54,6 +54,7 @@ vault.rename,vault,rename,,vault.rename,one,,pair:vault.rename,none,handoff:open
 vault.export_all,vault,export_all,,vault.export_all,one,,none,owner,handoff:owner_check
 event.propose,event,propose,,event.propose,one,home day person,pair:entity.trash,none,direct:create
 event.propose/ics,event,propose,ics,event.propose,one,home,pair:entity.trash,none,handoff:pick_file
+event.import_ics,event,import_ics,,event.import_ics,one,home,pair:entity.trash,none,handoff:pick_file
 event.add_guest,event,add_guest,,event.add_guest,one,,restore,none,direct:edit:guest
 event.edit,event,edit,,event.edit,one,,restore,none,direct:edit
 event.edit_occurrence,event,edit_occurrence,,event.edit_occurrence,one,,pair:event.edit_occurrence,none,direct:reschedule
@@ -95,6 +96,7 @@ place.edit,place,edit,,place.edit,one,,restore,none,handoff:open
 place.locate,place,locate,,place.locate,one,,restore,none,handoff:open
 place.merge,place,merge,,place.merge,one,,none,outlined,handoff:destructive
 person.add,person,add,,person.add,one,home,pair:entity.trash,none,direct:create
+person.save,person,save,,person.save,one,,pair:entity.trash,none,handoff:open
 person.edit,person,edit,,person.edit,one,,restore,none,direct:edit
 person.edit/cadence,person,edit,cadence,person.edit,one,,restore,none,direct:edit:cadence
 person.add_date,person,add_date,,person.add_date,one,,restore,none,handoff:open

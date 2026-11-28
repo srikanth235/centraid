@@ -74,17 +74,36 @@ final class ShareInboxWriterTests: XCTestCase {
         XCTAssertThrowsError(try writer.writeText("hi", uuid: ".hidden"))
     }
 
+    func testInboxDrainSweepsOnlyDayOldStagingDirectories() throws {
+        let inbox = try makeTempDir()
+        let old = inbox.appendingPathComponent(".staging-old", isDirectory: true)
+        let fresh = inbox.appendingPathComponent(".staging-fresh", isDirectory: true)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fresh, withIntermediateDirectories: true)
+        let now = Date()
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-ShareInboxWriter.abandonedStagingAge - 1)],
+            ofItemAtPath: old.path
+        )
+
+        XCTAssertFalse(ShareInboxWriter.hasPendingItems(in: inbox))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path))
+    }
+
     func testNotificationOutboxWritesVersionedD7Envelope() throws {
         let dir = try makeTempDir()
         let store = NotificationOutboxStore(fileURL: dir.appendingPathComponent("outbox.json"))
 
-        let press = NotificationOutbox.add(
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let press = try XCTUnwrap(NotificationOutbox.add(
             notificationID: "alert|rem1|2026-11-27T09:00",
             verb: Centraid_Core_V1_NotificationVerb.done.rawValue,
             entityID: "task-123",
-            atMs: 1_732_680_003_000,
+            ownerVaultId: "vault-a",
+            atMs: nowMs,
             store: store
-        )
+        ))
 
         let raw = try Data(contentsOf: store.fileURL)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
@@ -95,14 +114,73 @@ final class ShareInboxWriterTests: XCTestCase {
         XCTAssertEqual(items[0]["action"] as? String, "done")
         XCTAssertEqual(items[0]["entity"] as? String, "task-123")
         XCTAssertEqual(items[0]["key"] as? String, press.pressID)
+        XCTAssertEqual(items[0]["owner_vault_id"] as? String, "vault-a")
 
         let pending = NotificationOutbox.pending(store: store)
         XCTAssertEqual(pending.count, 1)
         XCTAssertEqual(pending[0].proto()?.verb, .done)
         XCTAssertEqual(pending[0].proto()?.entityID, "task-123")
+        XCTAssertEqual(pending[0].proto()?.ownerVaultID, "vault-a")
 
         NotificationOutbox.remove(press.pressID, store: store)
         XCTAssertTrue(NotificationOutbox.pending(store: store).isEmpty)
+    }
+
+    func testOutboxExpiresOldPressesAndCapsRetainedEntries() throws {
+        let dir = try makeTempDir()
+        let store = NotificationOutboxStore(fileURL: dir.appendingPathComponent("outbox.json"))
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let old = NotificationOutbox.Press(
+            pressID: "expired", notificationID: "expired", verb: 1,
+            atMs: now - NotificationOutbox.retentionMilliseconds - 1
+        )
+        let recent = (0...NotificationOutbox.maximumPending).map { index in
+            NotificationOutbox.Press(
+                pressID: "press-\(index)", notificationID: "notification-\(index)", verb: 1,
+                atMs: now - Int64(NotificationOutbox.maximumPending - index)
+            )
+        }
+        XCTAssertTrue(store.write([old] + recent))
+        let pending = NotificationOutbox.pending(store: store, nowMs: now)
+        XCTAssertEqual(pending.count, NotificationOutbox.maximumPending)
+        XCTAssertFalse(pending.contains(where: { $0.pressID == "expired" }))
+        XCTAssertFalse(pending.contains(where: { $0.pressID == "press-0" }))
+    }
+
+    func testOutboxAddReportsAtomicWriteFailure() throws {
+        let dir = try makeTempDir()
+        let fileURL = dir.appendingPathComponent("outbox-as-directory", isDirectory: true)
+        try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: true)
+        let store = NotificationOutboxStore(fileURL: fileURL)
+
+        XCTAssertNil(NotificationOutbox.add(
+            notificationID: "alert",
+            verb: Centraid_Core_V1_NotificationVerb.done.rawValue,
+            store: store
+        ))
+    }
+
+    func testLegacyOutboxOwnerDefaultsUnboundAndMixedOwnersRoundTrip() throws {
+        let dir = try makeTempDir()
+        let store = NotificationOutboxStore(fileURL: dir.appendingPathComponent("outbox.json"))
+        let legacy = #"{"v":1,"items":[{"id":"old-press","action":"done","notification_id":"old-alert","entity":"same-id","key":"old-press"}]}"#
+        try Data(legacy.utf8).write(to: store.fileURL)
+
+        let old = try XCTUnwrap(store.read().first)
+        XCTAssertEqual(old.ownerVaultId, "")
+        XCTAssertEqual(old.proto()?.ownerVaultID, "")
+
+        let bound = NotificationOutbox.Press(
+            pressID: "new-press",
+            notificationID: "new-alert",
+            verb: Centraid_Core_V1_NotificationVerb.done.rawValue,
+            entityID: "same-id",
+            ownerVaultId: "vault-b"
+        )
+        store.write([old, bound])
+        let roundTrip = store.read()
+        XCTAssertEqual(roundTrip.map(\.ownerVaultId), ["", "vault-b"])
+        XCTAssertEqual(roundTrip[1].proto()?.ownerVaultID, "vault-b")
     }
 
     #if os(iOS)

@@ -2,11 +2,12 @@
 //! a door that answers the backup status and keeps the device store in memory.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_screens::room::selector::Act;
-use centraid_screens::room::shell::{self, APPEARANCE_KEY, DETAILS_KEY};
+use centraid_screens::room::shell::{self, APPEARANCE_KEY, DETAILS_KEY, UNITS_KEY};
 use centraid_screens::room::{Done, Door, Move, Refused, Rooms, snapshot};
 
 const NOW: i64 = 1_795_687_200_000;
@@ -16,9 +17,33 @@ struct Phone {
     status: Mutex<Option<wire::BackupStatusResponse>>,
     device: Mutex<BTreeMap<String, String>>,
     failing: Mutex<bool>,
+    reader_path: Option<PathBuf>,
+    _dir: Option<tempfile::TempDir>,
+}
+
+impl Phone {
+    fn readable() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("vault.db");
+        let vault = centraid_vault::Vault::create(&path).expect("vault");
+        vault.found("Centraid", "Owner").expect("founded vault");
+        let mut device = BTreeMap::new();
+        device.insert("welcome.seen".to_owned(), "1".to_owned());
+        Self {
+            status: Mutex::new(None),
+            device: Mutex::new(device),
+            failing: Mutex::new(false),
+            reader_path: Some(path),
+            _dir: Some(dir),
+        }
+    }
 }
 
 impl Door for Phone {
+    fn undo_generation(&self) -> u64 {
+        0
+    }
+
     fn act(&self, _: &Act) -> Result<Done, Refused> {
         Err(Refused("no actions here".into()))
     }
@@ -29,6 +54,16 @@ impl Door for Phone {
 
     fn now_ms(&self) -> i64 {
         NOW
+    }
+
+    fn reader(&self) -> Result<centraid_domain::read::Reader, Refused> {
+        self.reader_path
+            .as_ref()
+            .ok_or_else(|| Refused("reader unavailable in this fixture".into()))
+            .and_then(|path| {
+                centraid_domain::read::Reader::open(path)
+                    .map_err(|error| Refused(error.to_string()))
+            })
     }
 
     fn call(&self, request: &wire::Request) -> Result<wire::Response, Refused> {
@@ -96,7 +131,7 @@ fn paired() -> wire::BackupStatusResponse {
 
 #[test]
 fn home_is_a_placeholder_room_with_the_band_and_two_tiles() {
-    let phone = Phone::default();
+    let phone = Phone::readable();
     *phone.status.lock().unwrap() = Some(paired());
     let mut rooms = Rooms::new(shell::registry());
     let home = rooms.open(&phone, "home", "home", true).unwrap();
@@ -108,12 +143,9 @@ fn settings_shows_the_choices_the_device_keeps_and_saves_a_pick() {
     let phone = Phone::default();
     *phone.status.lock().unwrap() = Some(paired());
     let mut rooms = Rooms::new(shell::registry());
-    let home = rooms.open(&phone, "home", "home", true).unwrap();
     let settings = rooms
-        .event(&phone, home.instance, &tap("tile/settings"))
-        .unwrap()
-        .unwrap();
-    assert_eq!((settings.depth, settings.movement), (2, Move::Push));
+        .open(&phone, "settings", "home", true)
+        .expect("settings opens directly for the choice persistence check");
     snapshot::assert_room("shell_settings", &settings.room);
 
     let dark = rooms
@@ -137,12 +169,24 @@ fn settings_shows_the_choices_the_device_keeps_and_saves_a_pick() {
         phone.device.lock().unwrap()[DETAILS_KEY],
         r#"{"v":1,"value":"off"}"#
     );
+
+    rooms
+        .event(&phone, settings.instance, &pick("choice/units", "metric"))
+        .expect("the units choice is handled");
+    assert_eq!(
+        phone.device.lock().unwrap()[UNITS_KEY],
+        r#"{"v":1,"value":"metric"}"#
+    );
 }
 
 #[test]
 fn settings_says_so_when_a_pick_could_not_be_kept() {
     struct Refusing(Phone);
     impl Door for Refusing {
+        fn undo_generation(&self) -> u64 {
+            self.0.undo_generation()
+        }
+
         fn act(&self, a: &Act) -> Result<Done, Refused> {
             self.0.act(a)
         }
@@ -210,7 +254,7 @@ fn backup_fails_in_the_cores_sentence_with_a_retry_and_recovers() {
 
 #[test]
 fn back_from_settings_returns_to_home_where_it_was() {
-    let phone = Phone::default();
+    let phone = Phone::readable();
     *phone.status.lock().unwrap() = Some(paired());
     let mut rooms = Rooms::new(shell::registry());
     let home = rooms.open(&phone, "home", "home", true).unwrap();

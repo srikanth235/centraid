@@ -78,7 +78,7 @@ Reading alone found none of the reproduced purge and merge bugs. For any model c
 
 ## 6. Year-3 scale tests
 
-The shared `crates/domain/tests/read_registry.rs` year-3 test exercises a hot registered read for every app module against one deterministic corpus. `Year3Shape` names each row count; the fixture walks complete keyset pages, checks each page bound and uniqueness, exercises bounded child reads, and proves the pinned note remains visible outside the ordinary first window. When a change adds a hot read or grows a table that scales with years of use (notes, transactions, photos, events), extend the shape and its assertion in the same change. Timings are reported as provenance, never as ceilings.
+The shared `crates/domain/tests/read_registry.rs` year-3 test exercises representative hot registered reads for every domain app module against one deterministic 27,600-row corpus. `Year3Shape` names each row count; the fixture walks complete keyset pages, checks each page bound and uniqueness, exercises bounded child reads, and proves the pinned note remains visible outside the ordinary first window. This is count/page coverage, not a latency benchmark or a claim that every registered read runs against this corpus. When a change adds a hot read or grows a table that scales with years of use (notes, transactions, photos, events), extend the shape and its assertion in the same change. Timings are reported as provenance, never as ceilings.
 
 ## 7. How to check it
 
@@ -93,7 +93,7 @@ cargo test -p centraid-domain --lib                  # domain helpers and derive
 cargo xtask gate --profile pr           # the real gate; one crate green is not enough
 ```
 
-`export-ddl` in [crates/ontology](../../../crates/ontology) prints a vault file's schema; point it at a copy, never a live file. The `mobile-jvm` profile runs on Linux with the repository's Cargo and Bun tooling plus JDK 21; it does not need the Android SDK. CI runs it on Ubuntu. Android and iOS device or native framework builds have separate platform requirements. The search budget and restore drill run in the gate; if you cannot run the full gate, name which profile steps you ran.
+`export-ddl` in [crates/ontology](../../../crates/ontology) prints a vault file's schema; point it at a copy, never a live file. The `mobile-jvm` profile runs on Linux with the repository's Cargo tooling plus JDK 21; it does not need the Android SDK. CI runs it on Ubuntu. Android and iOS device or native framework builds have separate platform requirements. The search budget and restore drill run in the gate; if you cannot run the full gate, name which profile steps you ran.
 
 ## 8. Final checklist
 

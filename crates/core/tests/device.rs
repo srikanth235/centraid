@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use centraid_core::CoreError;
 use centraid_core::device::inbox::{self, Fate, Filer, Route};
 use centraid_core::device::open_url::{self, Refused};
 use centraid_core::device::registry::{self, DEVICE_KEYS, KeyError};
-use centraid_core::device::{Checked, Drafts, MemoryStore};
+use centraid_core::device::{Checked, MemoryStore};
 use serde_json::{Value, json};
 
 fn root() -> PathBuf {
@@ -106,6 +107,34 @@ fn an_unlisted_key_and_a_json_value_without_v_are_refused() {
 }
 
 #[test]
+fn notification_active_owner_is_a_registered_shell_settings_marker() {
+    let key = "centraid.notification.active-vault";
+    let declaration = registry::find(key).expect("the notification owner key is registered");
+    assert_eq!(declaration.owner, registry::Owner::Shell);
+    assert_eq!(declaration.place, registry::Place::Settings);
+    assert_eq!(declaration.shape, registry::Shape::Opaque);
+
+    let settings = Checked::new(MemoryStore::default());
+    settings
+        .put(key, "vault-owner-a")
+        .expect("the owner marker stores");
+    assert_eq!(
+        settings
+            .get(key)
+            .expect("the owner marker reads")
+            .as_deref(),
+        Some("vault-owner-a")
+    );
+    settings
+        .delete(key)
+        .expect("legacy owner markers can be cleared");
+    assert_eq!(
+        settings.get(key).expect("the marker reads after clear"),
+        None
+    );
+}
+
+#[test]
 fn every_key_the_rust_side_names_is_in_the_registry() {
     let mut files = Vec::new();
     walk(&root().join("crates/screens/src"), &mut files, &["rs"]);
@@ -155,6 +184,47 @@ fn every_key_the_rust_side_names_is_in_the_registry() {
 }
 
 #[test]
+fn malformed_ics_dates_and_extreme_alarm_durations_are_refused_without_panicking() {
+    let malformed =
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:ééééTaééé\r\nEND:VEVENT\r\nEND:VCALENDAR";
+    assert!(
+        inbox::parse_ics_events(malformed).is_empty(),
+        "a non-ASCII date must not be sliced as UTF-8 byte offsets"
+    );
+
+    let extreme = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20260615T180000Z\r\nBEGIN:VALARM\r\nTRIGGER:P9223372036854775807W\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR";
+    let events = inbox::parse_ics_events(extreme);
+    assert_eq!(events.len(), 1);
+    assert!(events[0].get("reminders").is_none());
+}
+
+#[test]
+fn ics_projection_keeps_uid_sequence_and_reports_unsupported_batch_semantics() {
+    let publish = "BEGIN:VCALENDAR\r\nMETHOD:PUBLISH\r\nBEGIN:VEVENT\r\nUID:stable-1\r\nSEQUENCE:7\r\nDTSTART:20260615T180000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART:20260616T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR";
+    let calendar = inbox::parse_ics_calendar(publish);
+    assert_eq!(calendar.method.as_deref(), Some("PUBLISH"));
+    assert_eq!(calendar.events.len(), 2);
+    assert_eq!(calendar.events[0]["uid"], "stable-1");
+    assert_eq!(calendar.events[0]["sequence"], "7");
+    assert!(calendar.events[1].get("uid").is_none());
+    assert_eq!(calendar.invalid_event_count, 0);
+
+    let recurrence = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:stable-1\r\nDTSTART:20260615T180000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:stable-1\r\nRECURRENCE-ID:20260616T180000Z\r\nDTSTART:20260616T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR";
+    let calendar = inbox::parse_ics_calendar(recurrence);
+    assert_eq!(calendar.unsupported_recurrence_id_count, 1);
+    assert_eq!(calendar.duplicate_uid_count, 1);
+
+    let invalid = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:bad-start\r\nDTSTART:not-a-date\r\nEND:VEVENT\r\nEND:VCALENDAR";
+    let calendar = inbox::parse_ics_calendar(invalid);
+    assert_eq!(calendar.invalid_event_count, 1);
+
+    let method = inbox::parse_ics_calendar(
+        "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nDTSTART:20260615T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR",
+    );
+    assert_eq!(method.method.as_deref(), Some("REQUEST"));
+}
+
+#[test]
 fn every_store_the_shells_name_is_in_the_registry() {
     let mut files = Vec::new();
     walk(&root().join("mobile"), &mut files, &["kt", "swift"]);
@@ -177,52 +247,6 @@ fn every_store_the_shells_name_is_in_the_registry() {
         }
     }
     assert!(checked >= 4, "the scan found only {checked} stores");
-}
-
-#[test]
-fn a_draft_is_one_record_per_vault_and_kind_and_never_locker() {
-    let store = Checked::new(MemoryStore::default());
-    let drafts = Drafts::new(&store, "v1");
-    let mut fields = serde_json::Map::new();
-    fields.insert("title".into(), json!("Bread"));
-    drafts.keep("note", fields.clone(), 10).unwrap();
-    fields.insert("title".into(), json!("Bread and butter"));
-    drafts.keep("note", fields, 20).unwrap();
-    let draft = drafts.load("note").unwrap().unwrap();
-    assert_eq!(draft.fields["title"], "Bread and butter");
-    assert_eq!(draft.saved_at, 20);
-    assert!(
-        drafts
-            .keep("locker_item", serde_json::Map::new(), 1)
-            .is_err()
-    );
-    assert!(drafts.load("locker_item").unwrap().is_none());
-    let raw = store.get("draft.v1.note").unwrap().unwrap();
-    let value: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(value["v"], 1);
-    assert_eq!(value["kind"], "note");
-}
-
-#[test]
-fn a_draft_goes_on_save_on_a_confirmed_discard_and_on_a_vault_switch() {
-    let store = Checked::new(MemoryStore::default());
-    let one = Drafts::new(&store, "v1");
-    let two = Drafts::new(&store, "v2");
-    for kind in ["note", "task", "txn"] {
-        one.keep(kind, serde_json::Map::new(), 1).unwrap();
-    }
-    two.keep("note", serde_json::Map::new(), 1).unwrap();
-    one.saved("note").unwrap();
-    assert!(one.load("note").unwrap().is_none());
-    one.discarded("task").unwrap();
-    assert!(one.load("task").unwrap().is_none());
-    assert!(one.load("txn").unwrap().is_some());
-    assert_eq!(one.left_vault().unwrap(), 1);
-    assert!(one.load("txn").unwrap().is_none());
-    assert!(
-        two.load("note").unwrap().is_some(),
-        "another vault's draft stays"
-    );
 }
 
 #[test]
@@ -354,12 +378,21 @@ fn each_inbox_item_is_filed_through_the_mapping_with_its_arrival() {
     );
     share(
         inbox,
+        "a-password-export",
+        "file",
+        "text/csv",
+        "passwords.csv",
+        7,
+        b"Name,URL,Username,Password\nExample,https://example.com,member,pw\n",
+    );
+    share(
+        inbox,
         "an-ics",
         "file",
         "text/calendar",
         "party.ics",
-        7,
-        b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Party\r\nDTSTART:20260615T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        8,
+        b"BEGIN:VCALENDAR\r\nMETHOD:PUBLISH\r\nBEGIN:VEVENT\r\nUID:party-1\r\nSEQUENCE:2\r\nSUMMARY:Party\r\nDTSTART:20260615T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
     );
     share(
         inbox,
@@ -367,7 +400,7 @@ fn each_inbox_item_is_filed_through_the_mapping_with_its_arrival() {
         "url",
         "text/uri-list",
         "",
-        8,
+        9,
         b"https://example.com/loaf",
     );
     let filer = Recorder::default();
@@ -393,6 +426,12 @@ fn each_inbox_item_is_filed_through_the_mapping_with_its_arrival() {
                     "a spreadsheet of money or Locker items needs its column mapping".into()
                 )
             ),
+            (
+                "a-password-export",
+                Fate::Kept(
+                    "a spreadsheet of money or Locker items needs its column mapping".into()
+                )
+            ),
             ("an-ics", Fate::Filed(Route::Ics)),
             ("a-link", Fate::Filed(Route::Note)),
         ]
@@ -407,7 +446,7 @@ fn each_inbox_item_is_filed_through_the_mapping_with_its_arrival() {
             "document.add",
             "person.import_vcf",
             "person.import_csv",
-            "event.propose",
+            "event.import_ics",
             "note.import",
         ]
     );
@@ -426,6 +465,9 @@ fn each_inbox_item_is_filed_through_the_mapping_with_its_arrival() {
     assert_eq!(commands[1].1["blob"], "hash-of-payload");
     assert_eq!(commands[1].1["media_type"], "image/jpeg");
     assert_eq!(commands[2].1["title"], "tax");
+    assert_eq!(commands[5].1["events"].as_array().unwrap().len(), 1);
+    assert_eq!(commands[5].1["events"][0]["uid"], "party-1");
+    assert_eq!(commands[5].1["events"][0]["sequence"], "2");
     assert!(
         commands[0].1["files"][0]["text"]
             .as_str()
@@ -487,4 +529,32 @@ fn a_refused_filing_keeps_the_item_for_the_next_open() {
     *filer.fail.lock().unwrap() = false;
     assert_eq!(inbox::drain(inbox, &filer).filed(), 1);
     assert!(!inbox.join(U1).exists());
+}
+
+#[test]
+fn cancelling_share_in_stops_between_items_and_keeps_unprocessed_payloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path();
+    share(inbox, U1, "text", "text/plain", "", 1, b"first");
+    share(inbox, U2, "text", "text/plain", "", 2, b"second");
+    let filer = Recorder::default();
+    let mut checks = 0;
+    let result = inbox::drain_cancellable(inbox, &filer, || {
+        checks += 1;
+        if checks == 2 {
+            Err(CoreError::Cancelled { request_id: 41 })
+        } else {
+            Ok(())
+        }
+    });
+    assert!(matches!(
+        result,
+        Err(CoreError::Cancelled { request_id: 41 })
+    ));
+    assert!(!inbox.join(U1).exists(), "the completed first item settles");
+    assert!(
+        inbox.join(U2).exists(),
+        "cancellation leaves the next item intact"
+    );
+    assert_eq!(filer.commands.lock().unwrap().len(), 1);
 }

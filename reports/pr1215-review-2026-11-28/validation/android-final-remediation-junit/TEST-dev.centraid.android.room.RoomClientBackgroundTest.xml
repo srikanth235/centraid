@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.centraid.android.room.RoomClientBackgroundTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-28T11:46:05.552Z" hostname="4418e1e57012" time="0.039">
+  <properties/>
+  <testcase name="foregroundRebuildsLockedWallAndRejectsLatePreBackgroundSecureSnapshot" classname="dev.centraid.android.room.RoomClientBackgroundTest" time="0.031"/>
+  <testcase name="backgroundMasksSecureCachedRoomBeforeCoreAndPerformsReturnedOwnerCancelOnce" classname="dev.centraid.android.room.RoomClientBackgroundTest" time="0.006"/>
+  <testcase name="queuedPreBackgroundOwnerPromptIsDroppedAfterEpochAdvancesButRelockCancelRuns" classname="dev.centraid.android.room.RoomClientBackgroundTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
