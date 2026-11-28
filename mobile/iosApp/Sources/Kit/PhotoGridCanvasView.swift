@@ -1,5 +1,7 @@
 import SwiftUI
 
+typealias PhotoSlideshowSleep = @MainActor (Duration) async throws -> Void
+
 struct PhotoJustifiedItem: Equatable, Sendable, Identifiable {
     let id: String
     let tile: Centraid_Core_V1_RoomPhotoTile
@@ -217,6 +219,19 @@ enum PhotoGridMath {
 struct PhotoGridCanvasView: View {
     let grid: Centraid_Core_V1_RoomPhotoGrid
     let callbacks: RoomCallbacks
+    let slideshowSleep: PhotoSlideshowSleep
+
+    init(
+        grid: Centraid_Core_V1_RoomPhotoGrid,
+        callbacks: RoomCallbacks,
+        slideshowSleep: @escaping PhotoSlideshowSleep = { duration in
+            try await Task.sleep(for: duration)
+        }
+    ) {
+        self.grid = grid
+        self.callbacks = callbacks
+        self.slideshowSleep = slideshowSleep
+    }
 
     @State private var containerWidth: CGFloat = 0
     @State private var layoutZoom: Centraid_Core_V1_RoomPhotoZoom = .unspecified
@@ -230,7 +245,12 @@ struct PhotoGridCanvasView: View {
     var body: some View {
         Group {
             if grid.hasViewer {
-                PhotoViewerView(viewer: grid.viewer, callbacks: callbacks, contentPaths: contentPaths)
+                PhotoViewerView(
+                    viewer: grid.viewer,
+                    callbacks: callbacks,
+                    contentPaths: contentPaths,
+                    slideshowSleep: slideshowSleep
+                )
             } else {
                 gridContent
             }
@@ -474,6 +494,7 @@ private struct PhotoViewerView: View {
     let viewer: Centraid_Core_V1_RoomPhotoViewer
     let callbacks: RoomCallbacks
     let contentPaths: [String: String]
+    let slideshowSleep: PhotoSlideshowSleep
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
@@ -521,7 +542,7 @@ private struct PhotoViewerView: View {
             .task(id: PhotoGridMath.slideshowTaskID(enabled: viewer.slideshow, index: viewer.index)) {
                 guard viewer.slideshow, viewer.count > 1 else { return }
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(4))
+                    try? await slideshowSleep(.seconds(4))
                     if Task.isCancelled { break }
                     if let next = PhotoGridMath.slideshowNextIndex(current: viewer.index, count: viewer.count) {
                         emitPage(next)

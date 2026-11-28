@@ -274,12 +274,16 @@ private struct RoomMomentField: View {
         }
         .onAppear {
             if !moment.value.isEmpty {
-                date = RoomMomentCodec.parse(moment.value, kind: moment.kind, zone: moment.zone)
+                if let parsed = RoomMomentCodec.parse(moment.value, kind: moment.kind, zone: moment.zone) {
+                    date = parsed
+                }
             }
         }
         .onChange(of: moment.value) { _, next in
             if !next.isEmpty {
-                date = RoomMomentCodec.parse(next, kind: moment.kind, zone: moment.zone)
+                if let parsed = RoomMomentCodec.parse(next, kind: moment.kind, zone: moment.zone) {
+                    date = parsed
+                }
             }
         }
     }

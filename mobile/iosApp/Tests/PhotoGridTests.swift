@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import UIKit
 import XCTest
 @testable import CentraidApp
@@ -129,6 +130,70 @@ final class PhotoGridTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testLiveSlideshowAdvancesTwiceAndCancelsWhenViewerLeaves() async {
+        let clock = ManualPhotoSlideshowClock()
+        let capture = PhotoPageEventCapture()
+        let callbacks = RoomCallbacks(
+            tap: { _ in },
+            change: { _, _, _ in },
+            scrolled: { _, _ in },
+            canvas: { event in
+                guard case .photoPage(let page)? = event.kind else { return }
+                let selector = event.selectorID
+                let index = page.index
+                Task { @MainActor in capture.record(selector: selector, page: index) }
+            },
+            photoPaths: nil,
+            photoScope: "slideshow-test"
+        )
+        let sleep: PhotoSlideshowSleep = { duration in
+            _ = duration
+            try await clock.sleep()
+        }
+        let grid = slideshowGrid(enabled: true, index: 0)
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        let host = UIHostingController(
+            rootView: PhotoGridCanvasView(grid: grid, callbacks: callbacks, slideshowSleep: sleep)
+        )
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        await clock.waitUntilSleeping()
+        clock.advance()
+        await clock.waitUntilSleeping()
+        await capture.waitForPages(1)
+        XCTAssertEqual(capture.pages, [1])
+        host.rootView = PhotoGridCanvasView(
+            grid: slideshowGrid(enabled: true, index: 1),
+            callbacks: callbacks,
+            slideshowSleep: sleep
+        )
+        await clock.waitUntilCancelled(count: 1)
+        await clock.waitUntilSleeping()
+        clock.advance()
+        await capture.waitForPages(2)
+        XCTAssertEqual(capture.pages, [1, 0])
+        XCTAssertEqual(capture.selectors, ["photos/viewer", "photos/viewer"])
+
+        await clock.waitUntilSleeping()
+        host.rootView = PhotoGridCanvasView(
+            grid: slideshowGrid(enabled: false, index: 0),
+            callbacks: callbacks,
+            slideshowSleep: sleep
+        )
+        await clock.waitUntilCancelled(count: 2)
+        XCTAssertEqual(clock.cancelledSleeps, 2)
+        XCTAssertEqual(capture.pages, [1, 0])
+    }
+
     func testPhotoPagesResolveOnlyUncachedReferences() {
         XCTAssertEqual(
             PhotoGridMath.unresolvedPhotoReferences(["photo:a", "photo:b"], resolved: ["photo:a"]),
@@ -209,6 +274,84 @@ final class PhotoGridTests: XCTestCase {
         shown.room.key = "photos"
         shown.room.state = .ready(.init())
         return shown
+    }
+}
+
+@MainActor
+private func slideshowGrid(enabled: Bool, index: UInt32) -> Centraid_Core_V1_RoomPhotoGrid {
+    .with { grid in
+        grid.viewer = .with { viewer in
+            viewer.tileSelectorID = "photos/viewer"
+            viewer.index = index
+            viewer.count = 2
+            viewer.slideshow = enabled
+        }
+    }
+}
+
+@MainActor
+private final class PhotoPageEventCapture {
+    private(set) var pages: [UInt32] = []
+    private(set) var selectors: [String] = []
+    private var pageWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
+
+    func record(selector: String, page: UInt32) {
+        pages.append(page)
+        selectors.append(selector)
+        let ready = pageWaiters.filter { pages.count >= $0.0 }
+        pageWaiters.removeAll { pages.count >= $0.0 }
+        ready.forEach { $0.1.resume() }
+    }
+
+    func waitForPages(_ count: Int) async {
+        guard pages.count < count else { return }
+        await withCheckedContinuation { pageWaiters.append((count, $0)) }
+    }
+}
+
+@MainActor
+private final class ManualPhotoSlideshowClock {
+    private var sleepers: [CheckedContinuation<Void, any Error>] = []
+    private var sleepingWaiters: [CheckedContinuation<Void, Never>] = []
+    private var cancellationWaiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var cancelledSleeps = 0
+
+    func sleep() async throws {
+        try Task.checkCancellation()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                sleepers.append(continuation)
+                let waiting = sleepingWaiters
+                sleepingWaiters.removeAll()
+                waiting.forEach { $0.resume() }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                guard !self.sleepers.isEmpty else { return }
+                self.sleepers.removeFirst().resume(throwing: CancellationError())
+                self.cancelledSleeps += 1
+                let waiting = self.cancellationWaiters
+                self.cancellationWaiters.removeAll()
+                waiting.forEach { $0.resume() }
+            }
+        }
+    }
+
+    func advance() {
+        guard !sleepers.isEmpty else { return }
+        sleepers.removeFirst().resume()
+    }
+
+    func waitUntilSleeping() async {
+        while sleepers.isEmpty {
+            await withCheckedContinuation { sleepingWaiters.append($0) }
+        }
+    }
+
+    func waitUntilCancelled(count: Int) async {
+        while cancelledSleeps < count {
+            await withCheckedContinuation { cancellationWaiters.append($0) }
+        }
     }
 }
 

@@ -335,7 +335,7 @@ final class RoomStore: ObservableObject {
         }
         var open = Centraid_Core_V1_RoomOpen()
         open.deepLink = deepLink.absoluteString
-        open.ownerVaultId = ownerVaultId
+        open.ownerVaultID = ownerVaultId
         open.platform = "ios"
         open.timeZone = TimeZone.current.identifier
         open.photoDeleteSupported = Self.photoDeleteSupported
@@ -1374,7 +1374,7 @@ final class RoomStore: ObservableObject {
             roomFilesWalks = [cursor.walkID: walk]
         }
         guard walk.fingerprint.utf8.count <= 128 else { return nil }
-        if cursor.phase == 1 {
+        if cursor.phase.rawValue == 1 {
             let present = Set(walk.entries.map(\.externalID))
             let gone = walk.complete
                 ? cursor.knownExternalIds.filter { !present.contains($0) }
@@ -1389,7 +1389,7 @@ final class RoomStore: ObservableObject {
                 "gone": gone,
             ]
         }
-        guard cursor.phase == 2,
+        guard cursor.phase.rawValue == 2,
               cursor.walkFingerprint == walk.fingerprint,
               let page = await importFilePage(walk: walk, sourceCursor: cursor.cursor) else { return nil }
         let hasMore = page.hasMore
@@ -2495,6 +2495,9 @@ final class RoomStore: ObservableObject {
         if #available(iOS 18.0, *), status == .limited { return .limited }
         switch status {
         case .authorized: return .granted
+        case .limited:
+            if #available(iOS 18.0, *) { return .limited }
+            return .unspecified
         case .denied: return .refused
         case .restricted: return .restricted
         case .notDetermined: return .unspecified
@@ -2539,9 +2542,12 @@ final class RoomStore: ObservableObject {
                 if success {
                     continuation.resume(returning: .done(Centraid_Core_V1_EffectDone()))
                 } else {
-                    continuation.resume(returning: .failed(ScreenStore.failure(
-                        EffectReason.ofWrite(error ?? NSError(domain: "Photos", code: 0), otherwise: EffectReason.failed)
-                    )))
+                    var failed = Centraid_Core_V1_EffectFailed()
+                    failed.reason = EffectReason.ofWrite(
+                        error ?? NSError(domain: "Photos", code: 0),
+                        otherwise: EffectReason.failed
+                    )
+                    continuation.resume(returning: .failed(failed))
                 }
             }
         }
@@ -2553,7 +2559,7 @@ final class RoomStore: ObservableObject {
     ) async -> Centraid_Core_V1_ShellEffectResult.OneOf_Outcome {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else {
-            return photoDeleteFailure(EffectReason.denied, denied: true)
+            return photoDeleteFailure(EffectReason.denied)
         }
         guard let byRef = uniquePhotoDeleteItems(items) else {
             return photoDeleteFailure(EffectReason.unreadable)
@@ -2567,7 +2573,7 @@ final class RoomStore: ObservableObject {
                 let currentAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
                 guard photoDeleteCanProveAbsence(currentAuthorization) else {
                     let denied = currentAuthorization == .denied || currentAuthorization == .notDetermined
-                    return photoDeleteFailure(denied ? EffectReason.denied : EffectReason.unreadable, denied: denied)
+                    return photoDeleteFailure(denied ? EffectReason.denied : EffectReason.unreadable)
                 }
                 alreadyAbsentRefs.insert(item.osRef)
                 continue
@@ -2592,7 +2598,7 @@ final class RoomStore: ObservableObject {
             let currentAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             guard currentAuthorization == .authorized else {
                 let denied = currentAuthorization == .denied || currentAuthorization == .notDetermined
-                return photoDeleteFailure(denied ? EffectReason.denied : EffectReason.unreadable, denied: denied)
+                return photoDeleteFailure(denied ? EffectReason.denied : EffectReason.unreadable)
             }
             let current = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
             guard current.count == identifiers.count else {
@@ -2642,7 +2648,7 @@ final class RoomStore: ObservableObject {
         let finalAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard photoDeleteCanProveAbsence(finalAuthorization) else {
             let denied = finalAuthorization == .denied || finalAuthorization == .notDetermined
-            return photoDeleteFailure(denied ? EffectReason.denied : EffectReason.unreadable, denied: denied)
+            return photoDeleteFailure(denied ? EffectReason.denied : EffectReason.unreadable)
         }
         let deletedIDs = Set(alreadyAbsentRefs.map(LibraryRefs.identifier(of:)))
         let absentRefs = photoDeleteAcknowledgedRefs(
@@ -2660,13 +2666,11 @@ final class RoomStore: ObservableObject {
 
     private static func photoDeleteFailure(
         _ reason: String,
-        denied: Bool = false,
         cancelled: Bool = false
     ) -> Centraid_Core_V1_ShellEffectResult.OneOf_Outcome {
         var failed = Centraid_Core_V1_ShellFailed()
         failed.grant = Self.followGrant(reason)
         failed.reason = reason
-        failed.denied = denied
         failed.cancelled = cancelled
         return .failed(failed)
     }

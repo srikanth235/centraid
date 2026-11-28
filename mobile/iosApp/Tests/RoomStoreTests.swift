@@ -1275,7 +1275,7 @@ final class RoomStoreTests: XCTestCase {
             openedKeys.append(open.key)
             if !open.deepLink.isEmpty {
                 openedDeepLink = open.deepLink
-                openedOwner = open.ownerVaultId
+                openedOwner = open.ownerVaultID
                 break
             }
         }
