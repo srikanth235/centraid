@@ -206,8 +206,11 @@ final class RoomStore: ObservableObject {
     private var starting = false
     private var pendingDeepLinks: [(url: URL, ownerVaultId: String)] = []
     private var ownerContext: LAContext?
+    private var activeOwnerCheck: (effect: Centraid_Core_V1_ShellEffect, instance: UInt64)?
+    private var ownerCheckGeneration: UInt64 = 0
     private var secureEpochFloor: UInt64 = 0
     private var roomRevisionByInstance: [UInt64: UInt64] = [:]
+    private var secureRevisionFloorByInstance: [UInt64: UInt64] = [:]
     private var backgrounded = false
     private var phoneWatchTokens: [String: NSObjectProtocol] = [:]
     #if os(iOS)
@@ -671,11 +674,23 @@ final class RoomStore: ObservableObject {
         }
         let responseEpoch = answer.secureEpoch
         secureEpochFloor = max(secureEpochFloor, responseEpoch)
+        var inactiveSecureReloads = Set<UInt64>()
         for shown in answer.shown {
+            let tab = shown.tab.isEmpty ? activeTab : shown.tab
+            if shown.room.secure, shown.transition == .reload,
+               !isVisiblePresentation(instance: shown.instance, tab: tab) {
+                inactiveSecureReloads.insert(shown.instance)
+            }
             apply(shown)
         }
+        let effectOrigin = instance ?? answer.shown.last?.instance
+        if let effectOrigin, isSecureInstance(effectOrigin), !isVisiblePresentation(instance: effectOrigin) {
+            inactiveSecureReloads.insert(effectOrigin)
+        }
+        let inactiveSecureOrigin = effectOrigin.map(inactiveSecureReloads.contains) ?? false
         let effects = answer.effects.filter {
             Self.allows(effect: $0, responseEpoch: responseEpoch, secureEpochFloor: secureEpochFloor)
+                && (!inactiveSecureOrigin || Self.allowsInactiveSecureOriginEffect($0))
         }
         answerEffects(
             effects,
@@ -702,9 +717,14 @@ final class RoomStore: ObservableObject {
     }
 
     private func cancelOwnerCheck() {
+        ownerCheckGeneration &+= 1
         let context = ownerContext
         ownerContext = nil
         context?.invalidate()
+        if let pending = activeOwnerCheck {
+            activeOwnerCheck = nil
+            answer(pending.effect, instance: pending.instance, failed: EffectReason.cancelled)
+        }
     }
 
     func answerCoreEffect(_ effect: Centraid_Core_V1_ShellEffect) async {
@@ -712,6 +732,7 @@ final class RoomStore: ObservableObject {
         if Self.isLifecycleControl(effect) {
             guard claimedEffectIDs.insert(effect.effectID).inserted else { return }
             if let shellEffectPerformer {
+                if case .ownerCheck? = effect.kind { cancelOwnerCheck() }
                 _ = await shellEffectPerformer(effect)
             } else {
                 switch effect.kind {
@@ -1841,9 +1862,19 @@ final class RoomStore: ObservableObject {
     ) async {
         guard Self.allows(effect: effect, responseEpoch: responseEpoch, secureEpochFloor: secureEpochFloor) else { return }
         guard claimedEffectIDs.insert(effect.effectID).inserted else { return }
+        let ownerTicket: UInt64?
+        if case .ownerCheck(let check)? = effect.kind, !check.cancel {
+            cancelOwnerCheck()
+            ownerTicket = ownerCheckGeneration
+            activeOwnerCheck = (effect, instance)
+        } else {
+            ownerTicket = nil
+        }
         if let shellEffectPerformer {
             let outcome = await shellEffectPerformer(effect)
             guard Self.allows(effect: effect, responseEpoch: responseEpoch, secureEpochFloor: secureEpochFloor) else { return }
+            if let ownerTicket, ownerTicket != ownerCheckGeneration { return }
+            if ownerTicket != nil { activeOwnerCheck = nil }
             answer(effect, instance: instance, outcome: outcome)
             return
         }
@@ -1943,12 +1974,13 @@ final class RoomStore: ObservableObject {
                 return
             }
             let context = LAContext()
-            cancelOwnerCheck()
             ownerContext = context
             var policyError: NSError?
             let available = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError)
             guard available else {
                 ownerContext = nil
+                guard ownerTicket == ownerCheckGeneration else { return }
+                activeOwnerCheck = nil
                 answer(effect, instance: instance, outcome: Self.ownerCheckOutcome(
                     available: false, errorCode: policyError?.code, passed: false
                 ))
@@ -1958,9 +1990,11 @@ final class RoomStore: ObservableObject {
                 Task { @MainActor in
                     guard let self,
                           self.ownerContext === context,
+                          ownerTicket == self.ownerCheckGeneration,
                           Self.allows(effect: effect, responseEpoch: responseEpoch, secureEpochFloor: self.secureEpochFloor)
                     else { return }
                     self.ownerContext = nil
+                    self.activeOwnerCheck = nil
                     self.answer(effect, instance: instance, outcome: Self.ownerCheckOutcome(
                         available: true, errorCode: (error as? LAError)?.code.rawValue, passed: passed
                     ))
@@ -2746,24 +2780,56 @@ final class RoomStore: ObservableObject {
 
     func apply(_ shown: Centraid_Core_V1_RoomShown) {
         guard !shown.room.secure || shown.secureEpoch >= secureEpochFloor else { return }
+        if shown.room.secure,
+           let floor = secureRevisionFloorByInstance[shown.instance],
+           shown.revision <= floor { return }
         if shown.revision > 0 {
             guard shown.revision > (roomRevisionByInstance[shown.instance] ?? 0) else { return }
             roomRevisionByInstance[shown.instance] = shown.revision
         }
         secureEpochFloor = max(secureEpochFloor, shown.secureEpoch)
         let tab = shown.tab.isEmpty ? activeTab : shown.tab
+        let maskInactiveReload = shown.room.secure
+            && shown.transition == .reload
+            && !isVisiblePresentation(instance: shown.instance, tab: tab)
         lastTransition = shown.transition
+
+        if shown.transition != .reload {
+            cancelOwnerCheck()
+            if tab != activeTab { maskSecureRooms(in: activeTab) }
+            switch shown.transition {
+            case .push:
+                maskCoveredSecureRooms(in: tab, keeping: shown.instance)
+                if sheet?.room.secure == true, sheet?.instance != shown.instance { maskSecurePresentation(&sheet) }
+                if stage?.room.secure == true, stage?.instance != shown.instance { maskSecurePresentation(&stage) }
+            case .pop:
+                maskCoveredSecureRooms(in: tab, keeping: shown.instance)
+                if sheet?.room.secure == true, sheet?.instance != shown.instance { maskSecurePresentation(&sheet) }
+                if stage?.room.secure == true, stage?.instance != shown.instance { maskSecurePresentation(&stage) }
+            case .replace, .unspecified, .UNRECOGNIZED:
+                maskSecureRooms(in: tab)
+                if sheet?.room.secure == true { maskSecurePresentation(&sheet) }
+                if stage?.room.secure == true { maskSecurePresentation(&stage) }
+            case .reload:
+                break
+            }
+        }
 
         switch shown.transition {
         case .reload:
+            var value = shown
+            if maskInactiveReload {
+                recordSecureRevisionFloor(for: shown)
+                value = Self.maskSecureRoom(shown)
+            }
             if sheet?.instance == shown.instance {
-                sheet = shown
+                sheet = value
             } else if stage?.instance == shown.instance {
-                stage = shown
+                stage = value
             } else if var stack = stacks[tab],
                       stack.contains(where: { $0.instance == shown.instance }) || Int(shown.depth) <= stack.count + 1 {
                 let depth = max(Int(shown.depth), 1)
-                stack = Array(stack.prefix(depth - 1)) + [shown]
+                stack = Array(stack.prefix(depth - 1)) + [value]
                 stacks[tab] = stack
             }
         case .push:
@@ -2807,6 +2873,69 @@ final class RoomStore: ObservableObject {
             sheet = nil
             stage = nil
             stacks[tab] = [shown]
+        }
+    }
+
+    private func maskSecurePresentation(_ presentation: inout Centraid_Core_V1_RoomShown?) {
+        guard let shown = presentation, shown.room.secure else { return }
+        recordSecureRevisionFloor(for: shown)
+        presentation = Self.maskSecureRoom(shown)
+    }
+
+    private func maskCoveredSecureRooms(in tab: String, keeping instance: UInt64) {
+        guard var stack = stacks[tab] else { return }
+        for index in stack.indices where stack[index].room.secure && stack[index].instance != instance {
+            recordSecureRevisionFloor(for: stack[index])
+            stack[index] = Self.maskSecureRoom(stack[index])
+        }
+        stacks[tab] = stack
+    }
+
+    private func maskSecureRooms(in tab: String) {
+        guard var stack = stacks[tab] else { return }
+        for index in stack.indices where stack[index].room.secure {
+            recordSecureRevisionFloor(for: stack[index])
+            stack[index] = Self.maskSecureRoom(stack[index])
+        }
+        stacks[tab] = stack
+    }
+
+    private func recordSecureRevisionFloor(for shown: Centraid_Core_V1_RoomShown) {
+        let revision = max(shown.revision, roomRevisionByInstance[shown.instance] ?? 0)
+        secureRevisionFloorByInstance[shown.instance] = max(
+            secureRevisionFloorByInstance[shown.instance] ?? 0,
+            revision
+        )
+    }
+
+    private func isVisiblePresentation(instance: UInt64, tab: String) -> Bool {
+        guard tab == activeTab else { return false }
+        if let stage { return stage.instance == instance }
+        if let sheet { return sheet.instance == instance }
+        return stacks[tab]?.last?.instance == instance
+    }
+
+    private func isVisiblePresentation(instance: UInt64) -> Bool {
+        if let stage { return stage.instance == instance }
+        if let sheet { return sheet.instance == instance }
+        return stacks[activeTab]?.last?.instance == instance
+    }
+
+    private func isSecureInstance(_ instance: UInt64) -> Bool {
+        if sheet?.instance == instance { return sheet?.room.secure == true }
+        if stage?.instance == instance { return stage?.room.secure == true }
+        return stacks.values.contains { stack in
+            stack.contains { $0.instance == instance && $0.room.secure }
+        }
+    }
+
+    static func allowsInactiveSecureOriginEffect(_ effect: Centraid_Core_V1_ShellEffect) -> Bool {
+        if isLifecycleControl(effect) { return true }
+        switch effect.kind {
+        case .ownerCheck(let check)?: return check.cancel
+        case .clipboardCopy(let copy)?: return !copy.sealed || copy.clearOwned_p
+        case .share?: return false
+        default: return true
         }
     }
 

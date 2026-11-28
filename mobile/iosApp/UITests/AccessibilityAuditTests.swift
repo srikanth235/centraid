@@ -186,6 +186,23 @@ final class AccessibilityAuditTests: XCTestCase {
     @MainActor private func dismissKeyboardBeforeFormAudit(_ app: XCUIApplication, screen: String) {
         let keyboard = app.keyboards.firstMatch
         guard keyboard.exists else { return }
+        if screen == "Notes Add" {
+            let title = app.el("editor-title")
+            let body = app.el("editor-body")
+            XCTAssertTrue(title.exists, "Notes Add: the autosave editor is open")
+            XCTAssertTrue(body.exists, "Notes Add: the editor body is open")
+            let originalTitle = title.value as? String
+            let originalBody = body.value as? String
+            let scroll = app.scrollViews.firstMatch
+            XCTAssertTrue(scroll.exists, "Notes Add: the editor scroll view supports normal keyboard dismissal")
+            guard scroll.exists else { return }
+            scroll.swipeDown()
+            XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists }, "Notes Add: scrolling dismisses the keyboard")
+            XCTAssertTrue(title.exists && body.exists, "Notes Add: the same autosave editor remains open")
+            XCTAssertEqual(title.value as? String, originalTitle, "Notes Add: keyboard dismissal preserves the title")
+            XCTAssertEqual(body.value as? String, originalBody, "Notes Add: keyboard dismissal preserves the body")
+            return
+        }
         let primaryField = app.el(screen == "People Add" ? "field/name" : "field/title")
         XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form is open")
         let originalValue = primaryField.value as? String

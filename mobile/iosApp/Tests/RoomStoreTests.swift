@@ -1204,6 +1204,111 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(store.topRoom?.revision, 8)
     }
 
+    func testCoveredSecureRoomMasksAndRequiresFreshRevisionAfterReturn() {
+        let store = RoomStore(core: RoomEffectTestCore())
+        store.apply(shown(instance: 1, depth: 1, key: "home", secure: false, transition: .push, revision: 1))
+        var revealed = shown(instance: 2, depth: 2, key: "locker/item/revealed", secure: true, transition: .push, revision: 7)
+        revealed.room.header.title = "Private item"
+        store.apply(revealed)
+
+        store.apply(shown(instance: 3, depth: 3, key: "people/person", secure: false, transition: .push, revision: 1))
+        XCTAssertTrue(store.stacks[RustScreens.homeTab]?[1].room.secure == true)
+        XCTAssertEqual(store.stacks[RustScreens.homeTab]?[1].room.key, "")
+        XCTAssertNotEqual(store.stacks[RustScreens.homeTab]?[1].room.header.title, "Private item")
+
+        var staleReturn = revealed
+        staleReturn.depth = 2
+        staleReturn.transition = .pop
+        store.apply(staleReturn)
+        XCTAssertEqual(store.currentStack.last?.instance, 3, "an equal-revision pre-cover DTO cannot reappear immediately after return")
+
+        var inactiveRefresh = revealed
+        inactiveRefresh.transition = .reload
+        inactiveRefresh.revision = 8
+        store.apply(inactiveRefresh)
+        XCTAssertEqual(store.stacks[RustScreens.homeTab]?[1].room.key, "", "a newer reload cannot put revealed content back into a covered stack")
+
+        var freshReturn = revealed
+        freshReturn.depth = 2
+        freshReturn.transition = .pop
+        freshReturn.revision = 9
+        store.apply(freshReturn)
+        XCTAssertEqual(store.currentStack.last?.room.header.title, "Private item", "a higher same-epoch Owner-checked snapshot is accepted")
+
+        staleReturn.transition = .reload
+        store.apply(staleReturn)
+        XCTAssertEqual(store.currentStack.last?.room.header.title, "Private item", "the old DTO remains rejected after a fresh snapshot arrives")
+    }
+
+    func testInactiveSecureReloadSuppressesSensitiveEffectsButKeepsLifecycleControls() {
+        let ownerPrompt = Centraid_Core_V1_ShellEffect.with { $0.kind = .ownerCheck(.init()) }
+        let ownerCancel = Centraid_Core_V1_ShellEffect.with { $0.kind = .ownerCheck(.with { $0.cancel = true }) }
+        let sealedCopy = Centraid_Core_V1_ShellEffect.with {
+            $0.kind = .clipboardCopy(.with { $0.sealed = true; $0.text = "private" })
+        }
+        let clearOwned = Centraid_Core_V1_ShellEffect.with {
+            $0.kind = .clipboardCopy(.with { $0.sealed = true; $0.clearOwned_p = true })
+        }
+        let share = Centraid_Core_V1_ShellEffect.with { $0.kind = .share(.init()) }
+        let unrelated = Centraid_Core_V1_ShellEffect.with { $0.kind = .openSettings(.init()) }
+
+        XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(ownerPrompt))
+        XCTAssertTrue(RoomStore.allowsInactiveSecureOriginEffect(ownerCancel))
+        XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(sealedCopy))
+        XCTAssertTrue(RoomStore.allowsInactiveSecureOriginEffect(clearOwned))
+        XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(share))
+        XCTAssertTrue(RoomStore.allowsInactiveSecureOriginEffect(unrelated))
+    }
+
+    func testSelectingAnotherTabMasksInactiveSecureCache() {
+        let store = RoomStore(core: RoomEffectTestCore())
+        store.apply(shown(instance: 1, depth: 1, key: "home", secure: false, transition: .push, revision: 1))
+        var revealed = shown(instance: 2, depth: 2, key: "locker/item/revealed", secure: true, transition: .push, revision: 5)
+        revealed.room.header.title = "Private item"
+        store.apply(revealed)
+
+        var backup = shown(instance: 7, depth: 1, key: "backup", secure: false, transition: .replace, revision: 1)
+        backup.tab = RustScreens.backupTab
+        store.apply(backup)
+
+        XCTAssertEqual(store.activeTab, RustScreens.backupTab)
+        XCTAssertEqual(store.stacks[RustScreens.homeTab]?[1].room.key, "")
+        XCTAssertNotEqual(store.stacks[RustScreens.homeTab]?[1].room.header.title, "Private item")
+    }
+
+    func testCoveredRoomInvalidatesSuspendedOwnerCheckResult() async {
+        let core = RoomEffectTestCore()
+        let entered = expectation(description: "the production effect performer starts the owner check")
+        var resume: CheckedContinuation<Centraid_Core_V1_ShellEffectResult.OneOf_Outcome, Never>?
+        let store = RoomStore(core: core) { _ in
+            entered.fulfill()
+            return await withCheckedContinuation { resume = $0 }
+        }
+        store.apply(shown(instance: 1, depth: 1, key: "locker", secure: true, transition: .push, revision: 4))
+        let effect = Centraid_Core_V1_ShellEffect.with {
+            $0.effectID = 901
+            $0.kind = .ownerCheck(.init())
+        }
+        let answerTask = Task {
+            var iterator = core.answers.makeAsyncIterator()
+            return await iterator.next()
+        }
+        let task = Task { await store.performResponseEffects([effect], instance: 1, responseEpoch: 0) }
+        await fulfillment(of: [entered], timeout: 2)
+
+        store.apply(shown(instance: 2, depth: 2, key: "people/person", secure: false, transition: .push, revision: 1))
+        resume?(.done(.init()))
+        await task.value
+
+        let answer = await answerTask.value
+        let answerCount = await core.roomEffectAnswerCount()
+        XCTAssertEqual(answerCount, 1, "navigation settles the pending OwnerCheck once")
+        guard case .failed(let failure)? = answer?.outcome else {
+            return XCTFail("navigation should settle the old OwnerCheck as cancelled")
+        }
+        XCTAssertTrue(failure.cancelled)
+    }
+
     private func shown(
         instance: UInt64,
         depth: UInt32,

@@ -1,12 +1,7 @@
 import AppIntents
 import Foundation
 
-struct WhatsNextIntent: AppIntent {
-    static let title: LocalizedStringResource = KitWords.WHATS_NEXT_INTENT_TITLE
-    static let openAppWhenRun: Bool = false
-
-    init() {}
-
+extension WhatsNextIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let spoken: String
         if let snapshot = TodayGlanceSnapshot.load() {

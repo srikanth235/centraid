@@ -76,7 +76,6 @@ public enum KitWords {
     public static let TODAY = "Today"
     public static let TRASH_RESTORE = "Restore"
     public static let UNFLAG = "Unflag"
-    public static let WHATS_NEXT_INTENT_TITLE: LocalizedStringResource = "What's next"
     public static let WIDGET_HEALTH = "Health"
     public static let WIDGET_HEALTH_DESCRIPTION = "Today's steps, sleep and activity."
     public static let WIDGET_REMINDERS = "Reminders"

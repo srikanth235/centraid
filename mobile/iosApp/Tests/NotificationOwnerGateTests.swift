@@ -208,7 +208,7 @@ private final class DelayedNotificationBackend: NotificationScheduleBackend {
     private var transitionCount = 0
     private var transitionWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
     var postFailuresRemaining = 0
-    private var postAttempts = 0
+    private(set) var postAttempts = 0
     private var remembered: [String: Set<String>] = [:]
 
     init(requests: [String: String]) {

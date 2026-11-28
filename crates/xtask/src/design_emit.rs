@@ -36,6 +36,7 @@ use crate::design_words;
 
 const KOTLIN_DIR: &str = "mobile/androidApp/src/main/kotlin/dev/centraid/android/design";
 const SWIFT_DIR: &str = "mobile/iosApp/Design";
+const WHATS_NEXT_INTENT_SWIFT: &str = "mobile/iosApp/Sources/Glance/WhatsNextIntentMetadata.swift";
 const IOS_FONTS: &str = "mobile/iosApp/Resources/Fonts";
 const ANDROID_FONTS: &str = "mobile/androidApp/src/main/res/font";
 const ANDROID_RES: &str = "mobile/androidApp/src/main/res";
@@ -1217,6 +1218,10 @@ pub fn emit(root: &Path) -> Result<Emitted> {
     put(
         format!("{SWIFT_DIR}/Words.swift"),
         design_words::swift(&words),
+    );
+    put(
+        WHATS_NEXT_INTENT_SWIFT.to_owned(),
+        design_words::whats_next_intent_swift(&words),
     );
     put(
         format!("{ANDROID_RES}/values/strings.xml"),

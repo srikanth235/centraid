@@ -14,6 +14,8 @@ import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomEvent
 import centraid.core.v1.RoomOpen
 import centraid.core.v1.RoomLifecycle
+import centraid.core.v1.RoomLoading
+import centraid.core.v1.Room
 import centraid.core.v1.RoomRequest
 import centraid.core.v1.RoomScrolled
 import centraid.core.v1.RoomSend
@@ -48,6 +50,7 @@ import kotlinx.coroutines.sync.withLock
 import java.time.ZoneId
 import java.io.File
 import java.util.LinkedHashSet
+import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 internal class RoomClient internal constructor(
@@ -67,6 +70,8 @@ internal class RoomClient internal constructor(
     private var nextPhotoScopeRevision = 0L
     private val claimedRoomEffects = LinkedHashSet<Pair<Long, Long>>()
     private val claimedGlobalControls = LinkedHashSet<Long>()
+    /** Per-instance revision fences reject delayed secure snapshots after their tab was covered. */
+    private val secureRevisionFloors = LinkedHashMap<Long, Long>()
     /** Invalidates a pending native owner prompt before its cancelled callback can reach Core. */
     private val ownerPromptCancellationRevision = AtomicLong(0)
     private val byTab = MutableStateFlow<Map<String, RoomShown>>(emptyMap())
@@ -343,10 +348,6 @@ internal class RoomClient internal constructor(
         noticeState.value = (noticeState.value + messages).filter(String::isNotBlank).distinct()
     }
 
-    fun selectTab(tab: String) {
-        selectedTab.value = tab
-    }
-
     private fun applyResponse(outcome: CoreOutcome<Envelope>, asker: Long?): CoreOutcome<Unit> = when (outcome) {
         is CoreOutcome.Failed -> {
             showCoreFailure(outcome)
@@ -356,6 +357,18 @@ internal class RoomClient internal constructor(
             val room = outcome.value.response?.room
             val priorFloor = minimumSecureEpoch
             val staleRoomResponse = room != null && room.secure_epoch < priorFloor
+            val responseActiveTab = room?.shown.orEmpty()
+                .lastOrNull { it.transition != RoomTransition.ROOM_TRANSITION_RELOAD }
+                ?.tab
+                ?.ifEmpty { DEFAULT_TAB }
+                ?: selectedTab.value
+            val inactiveSecureInstances = room?.shown.orEmpty()
+                .filter { shown ->
+                    shown.room?.secure == true &&
+                        shown.transition == RoomTransition.ROOM_TRANSITION_RELOAD &&
+                        shown.tab.ifEmpty { DEFAULT_TAB } != responseActiveTab
+                }
+                .mapTo(HashSet()) { it.instance }
             room?.takeUnless { staleRoomResponse }?.let {
                 val shownEpoch = it.shown.filter { shown -> shown.room?.secure == true }.maxOfOrNull { shown -> shown.secure_epoch } ?: 0L
                 minimumSecureEpoch = maxOf(minimumSecureEpoch, it.secure_epoch, shownEpoch)
@@ -367,6 +380,11 @@ internal class RoomClient internal constructor(
                         effect.clipboard_copy?.clear_owned == true ||
                         effect.clipboard_copy?.sealed_ == true
                     )
+            }.filterNot { effect ->
+                val ownerCancel = effect.owner_check?.cancel == true
+                val inactiveRoomEffect = asker ?: room?.shown?.lastOrNull()?.instance
+                inactiveRoomEffect in inactiveSecureInstances && !ownerCancel &&
+                    (effect.owner_check != null || effect.clipboard_copy?.sealed_ == true)
             }
             if (effects.any { it.owner_check?.cancel == true }) {
                 ownerPromptCancellationRevision.incrementAndGet()
@@ -522,15 +540,63 @@ internal class RoomClient internal constructor(
         synchronized(secureCacheLock) {
             if (shown.room?.secure == true) {
                 if (backgrounded || shown.secure_epoch < minimumSecureEpoch) return
+                val revisionFloor = secureRevisionFloors[shown.instance]
+                if (revisionFloor != null && shown.revision <= revisionFloor) return
                 minimumSecureEpoch = maxOf(minimumSecureEpoch, shown.secure_epoch)
             }
             val tab = shown.tab.ifEmpty { DEFAULT_TAB }
             val current = byTab.value[tab]
             if (current?.instance == shown.instance && shown.revision <= current.revision) return
-            byTab.value = byTab.value + (tab to shown)
+            val inactiveSecureReload = shown.room?.secure == true &&
+                shown.transition == RoomTransition.ROOM_TRANSITION_RELOAD && selectedTab.value != tab
+            if (inactiveSecureReload) ownerPromptCancellationRevision.incrementAndGet()
+            if (shown.transition != RoomTransition.ROOM_TRANSITION_RELOAD && selectedTab.value != tab) {
+                maskCachedSecureTab(selectedTab.value)
+            }
+            byTab.value = byTab.value + (tab to if (inactiveSecureReload) maskedSecureSnapshot(shown) else shown)
+            if (shown.room?.secure == true) rememberSecureRevision(shown.instance, shown.revision)
             if (shown.transition != RoomTransition.ROOM_TRANSITION_RELOAD) {
                 selectedTab.value = tab
             }
+        }
+    }
+
+    /** Drop cached headers, blocks, forms, and effects before a secure tab becomes covered. */
+    private fun maskCachedSecureTab(tab: String) {
+        val cached = byTab.value[tab] ?: return
+        if (cached.room?.secure != true) return
+        ownerPromptCancellationRevision.incrementAndGet()
+        byTab.value = byTab.value + (tab to maskedSecureSnapshot(cached))
+    }
+
+    private fun maskedSecureSnapshot(shown: RoomShown): RoomShown {
+        val room = shown.room ?: return shown
+        return RoomShown(
+            tab = shown.tab,
+            instance = shown.instance,
+            depth = shown.depth,
+            transition = shown.transition,
+            room = Room(
+                kind = room.kind,
+                key = room.key,
+                loading = RoomLoading(),
+                secure = true,
+                hue_key = room.hue_key,
+            ),
+            secure_epoch = shown.secure_epoch,
+            revision = shown.revision,
+        )
+    }
+
+    private fun rememberSecureRevision(instance: Long, revision: Long) {
+        secureRevisionFloors.remove(instance)
+        secureRevisionFloors[instance] = revision
+        while (secureRevisionFloors.size > MAX_SECURE_REVISION_FLOORS) {
+            val visibleSecureInstances = byTab.value.values
+                .filter { it.room?.secure == true }
+                .mapTo(HashSet()) { it.instance }
+            val expired = secureRevisionFloors.keys.firstOrNull { it !in visibleSecureInstances } ?: break
+            secureRevisionFloors.remove(expired)
         }
     }
 
@@ -547,6 +613,7 @@ internal class RoomClient internal constructor(
         const val APPEARANCE_DARK: String = "dark"
         const val MAX_CONTENT_URLS = 100
         private const val MAX_CLAIMED_ROOM_EFFECTS = 2_048
+        private const val MAX_SECURE_REVISION_FLOORS = 2_048
     }
 }
 
