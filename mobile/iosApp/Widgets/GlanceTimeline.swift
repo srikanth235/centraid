@@ -20,10 +20,8 @@ struct GlanceProvider: TimelineProvider {
     }
 
     static func timeline(now: Date, snapshot: TodayGlanceSnapshot?) -> Timeline<GlanceEntry> {
-        var entries = [GlanceEntry(date: now, snapshot: snapshot)]
-        if let refreshDate = snapshot?.refreshDate, refreshDate > now {
-            entries.append(GlanceEntry(date: refreshDate, snapshot: snapshot))
-        }
+        let entries = GlanceTimelineSchedule.dates(now: now, refreshDate: snapshot?.refreshDate)
+            .map { GlanceEntry(date: $0, snapshot: snapshot) }
         return Timeline(entries: entries, policy: .never)
     }
 }

@@ -1,0 +1,61 @@
+import SwiftUI
+import XCTest
+
+@testable import CentraidApp
+
+/// The Room header's controls are distinct from the older KitAccentKey/ToolbarIcon helpers:
+/// each concrete Room control must retain its 44-point target and the filter must speak the
+/// Rust-authored menu heading.
+@MainActor
+final class RoomHeaderControlsTests: XCTestCase {
+    private func size<V: View>(_ view: V) -> CGSize {
+        let host = UIHostingController(rootView: view)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        return host.sizeThatFits(in: CGSize(width: 400, height: 400))
+    }
+
+    private func assertTarget(_ value: CGSize, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertGreaterThanOrEqual(value.width, 44, "\(name) is only \(value.width) pt wide", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(value.height, 44, "\(name) is only \(value.height) pt tall", file: file, line: line)
+    }
+
+    private func menu() -> Centraid_Core_V1_RoomMenu {
+        .with { menu in
+            menu.selectorID = "calendar-view"
+            menu.sections = [
+                .with { section in
+                    section.heading = "Calendar view"
+                    section.items = [
+                        .with { item in
+                            item.selectorID = "view/month"
+                            item.label = "Month"
+                            item.enabled = true
+                        },
+                    ]
+                },
+            ]
+        }
+    }
+
+    func testRoomHeaderMenuKeyUsesTheHeaderTarget() {
+        let key = Centraid_Core_V1_RoomKey.with { key in
+            key.selectorID = "calendar-options"
+            key.role = .menu
+            key.icon = "MoreHoriz"
+            key.label = "Calendar options"
+            key.enabled = true
+            key.menu = menu()
+        }
+        assertTarget(size(RoomHeaderKeyView(key: key, onTap: { _ in })), "Room header menu key")
+    }
+
+    func testRoomFilterUsesTheHeaderTargetAndMenuHeadingForVoiceOver() {
+        let filter = Centraid_Core_V1_RoomFilterMenu.with { filter in
+            filter.menu = menu()
+        }
+        let button = RoomFilterButton(filter: filter, onTap: { _ in })
+        XCTAssertEqual(button.filterAccessibilityLabel, "Calendar view")
+        assertTarget(size(button), "Room filter button")
+    }
+}

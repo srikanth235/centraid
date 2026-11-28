@@ -640,7 +640,18 @@ enum Notifications {
             if case .launched? = notifyReq.kind,
                case .refused(let error) = failure,
                error.code == .rebootstrapRequired {
-                await transitionActiveOwner(to: nil, gate: gate, backend: backend)
+                await transitionActiveOwner(
+                    to: nil,
+                    gate: gate,
+                    backend: backend,
+                    persist: { owner in
+                        if let owner {
+                            UserDefaults.standard.set(owner, forKey: activeOwnerKey)
+                        } else {
+                            UserDefaults.standard.removeObject(forKey: activeOwnerKey)
+                        }
+                    }
+                )
             }
             return []
         } catch {

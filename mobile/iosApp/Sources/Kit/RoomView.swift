@@ -483,7 +483,7 @@ private struct RoomSubtitleBar: View {
     }
 }
 
-private struct RoomHeaderKeyView: View {
+struct RoomHeaderKeyView: View {
     let key: Centraid_Core_V1_RoomKey
     let onTap: (String) -> Void
 
@@ -537,7 +537,7 @@ private struct RoomHeaderKeyView: View {
     }
 }
 
-private struct RoomFilterButton: View {
+struct RoomFilterButton: View {
     let filter: Centraid_Core_V1_RoomFilterMenu
     let onTap: (String) -> Void
 
@@ -569,7 +569,7 @@ private struct RoomFilterButton: View {
 
     /// The menu's section headings are core-authored and describe the choices
     /// this control opens (for example, the calendar's view selector).
-    private var filterAccessibilityLabel: String {
+    var filterAccessibilityLabel: String {
         let headings = filter.menu.sections
             .map(\.heading)
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

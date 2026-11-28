@@ -120,9 +120,12 @@ final class NotificationOwnerGateTests: XCTestCase {
     }
 
     func testOnlyTypedUnpairedLaunchClearsThePersistedOwnerSchedule() async {
+        let activeOwnerKey = "centraid.notification.active-vault"
+        defer { UserDefaults.standard.removeObject(forKey: activeOwnerKey) }
         for outcome in [NotifyLaunchTestCore.Outcome.unpaired, .noChange, .transport] {
             let gate = NotificationOwnerGate(activeOwner: "vault-A")
             let backend = DelayedNotificationBackend(requests: ["same-id": "vault-A"])
+            UserDefaults.standard.set("vault-A", forKey: activeOwnerKey)
             var request = Centraid_Core_V1_NotifyRequest()
             request.kind = .launched(.init())
 
@@ -136,9 +139,11 @@ final class NotificationOwnerGateTests: XCTestCase {
             if outcome == .unpaired {
                 XCTAssertNil(gate.activeOwner)
                 XCTAssertTrue(backend.snapshot().isEmpty)
+                XCTAssertNil(UserDefaults.standard.string(forKey: activeOwnerKey))
             } else {
                 XCTAssertEqual(gate.activeOwner, "vault-A")
                 XCTAssertEqual(backend.snapshot(), ["same-id": "vault-A"])
+                XCTAssertEqual(UserDefaults.standard.string(forKey: activeOwnerKey), "vault-A")
             }
         }
     }

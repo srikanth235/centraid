@@ -145,6 +145,15 @@ fn option_change(
     seq: u64,
     value: &str,
 ) -> wire::RoomShown {
+    let previous_key = shown
+        .room
+        .as_ref()
+        .map_or("<none>", |room| room.key.as_str());
+    let previous_room = shown
+        .room
+        .as_ref()
+        .map(snapshot::render)
+        .unwrap_or_default();
     let answer = handle
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Room(wire::RoomRequest {
@@ -166,7 +175,13 @@ fn option_change(
     let wire::response::Kind::Room(response) = answer else {
         panic!("expected room response");
     };
-    response.shown.into_iter().last().expect("room is shown")
+    let response_debug = format!("{response:#?}");
+    response.shown.into_iter().last().unwrap_or_else(|| {
+        panic!(
+            "option change selector {selector:?} seq {seq} returned no RoomShown from instance {} ({previous_key}): {response_debug}; previous room:\n{previous_room}",
+            shown.instance
+        )
+    })
 }
 
 fn stage_fixture(
@@ -438,15 +453,14 @@ fn emit_review_room_artifacts_when_opted_in() {
         1,
         "Date,Description,Amount\n2026-11-03,Transit,-3.25\n2026-11-01,Bakery,-12.50\n2026-11-02,Refund,5.00",
     );
-    let csv = option_change(&money, &csv, "csv/date_col", 1, "Date");
-    let csv = option_change(&money, &csv, "csv/desc_col", 1, "Description");
-    let mapped = option_change(&money, &csv, "csv/amount_col", 1, "Amount");
+    // The current importer detects these standard headers and presents its preview directly;
+    // this screen no longer has the older date/description/amount mapping selectors.
     stage_fixture(
         &root,
-        "money_import_mapping.pb",
-        &mapped,
+        "money_import_preview.pb",
+        &csv,
         "money/import-csv",
-        "CSV mapping preview from source rows supplied out of date order",
+        "Auto-detected CSV preview from source rows supplied out of date order",
         "review_room_artifacts::emit_review_room_artifacts_when_opted_in",
         &mut fixtures,
     );
@@ -459,9 +473,6 @@ fn emit_review_room_artifacts_when_opted_in() {
         1,
         "Date,Description,Amount\n03/04/2026,Market,-18.25\n04/03/2026,Transit,-3.25",
     );
-    let ambiguous_csv = option_change(&money, &ambiguous_csv, "csv/date_col", 1, "Date");
-    let ambiguous_csv = option_change(&money, &ambiguous_csv, "csv/desc_col", 1, "Description");
-    let ambiguous_csv = option_change(&money, &ambiguous_csv, "csv/amount_col", 1, "Amount");
     let question = ambiguous_csv
         .room
         .as_ref()

@@ -190,7 +190,10 @@ enum NotificationOutbox {
             key: id,
             ownerVaultId: ownerVaultId
         )
-        guard mutate(in: store, nowMs: atMs) { $0.append(press) } else { return nil }
+        let stored = mutate(in: store, nowMs: atMs) { presses in
+            presses.append(press)
+        }
+        guard stored else { return nil }
         return press
     }
 

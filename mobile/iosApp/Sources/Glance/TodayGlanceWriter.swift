@@ -14,8 +14,12 @@ enum TodayGlanceWriter {
         }
     }
 
-    static func keep(_ document: Data) throws {
-        guard let directory = TodayGlanceSnapshot.containerURL() else { throw Failure.noContainer }
+    static func keep(
+        _ document: Data,
+        in directory: URL? = TodayGlanceSnapshot.containerURL(),
+        reload: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    ) throws {
+        guard let directory else { throw Failure.noContainer }
         var file = directory.appendingPathComponent(TodayGlanceSnapshot.fileName)
         do {
             try document.write(
@@ -28,7 +32,7 @@ enum TodayGlanceWriter {
         } catch {
             throw Failure.write(String(describing: error))
         }
-        WidgetCenter.shared.reloadAllTimelines()
+        reload()
     }
 
     static func clear() {
