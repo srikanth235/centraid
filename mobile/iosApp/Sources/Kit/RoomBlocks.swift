@@ -917,11 +917,12 @@ struct RoomTilesBlock: View {
     let onTap: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-    ]
+    private var columns: [GridItem] {
+        let count = dynamicTypeSize >= Theme.reflowSize ? 1 : 2
+        return Array(repeating: GridItem(.flexible(), spacing: 12), count: count)
+    }
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: 12) {
@@ -941,7 +942,7 @@ struct RoomTilesBlock: View {
                             Text(tile.subtitle)
                                 .kitType(.meta)
                                 .foregroundStyle(Surface.meta)
-                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)

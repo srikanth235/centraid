@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Home cards at the largest text size</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.page{width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:Geist,system-ui,sans-serif;color:var(--text-ink)}
+.header{display:flex;align-items:center;gap:12px;padding:58px 20px 12px}
+.title{flex:1;min-width:0;font-size:30px;font-weight:700;line-height:1.1}
+.setting{border:1px solid var(--surface-border);border-radius:24px;background:var(--glass-bar);padding:8px 14px;font-size:20px;font-weight:600}
+.scroll{height:calc(100% - 118px);overflow:auto;padding:0 18px 112px;box-sizing:border-box}
+.status{padding:14px 16px;border-radius:18px;background:var(--surface-card);font-size:22px;line-height:1.25;color:var(--text-ink);margin-bottom:12px}
+.status small{display:block;color:var(--text-meta);font-size:18px;line-height:1.25;margin-top:4px}
+.tiles{display:flex;flex-direction:column;gap:12px}
+.tile{display:flex;flex-direction:column;gap:8px;min-height:104px;padding:14px;border-radius:20px;background:var(--surface-card);box-sizing:border-box}
+.name{font-size:23px;font-weight:600;line-height:1.2}
+.copy{font-size:22px;line-height:1.25;overflow-wrap:anywhere}
+.meta{font-size:18px;line-height:1.25;color:var(--text-meta)}
+.band{position:absolute;left:16px;right:16px;bottom:24px;height:56px;border:1px solid var(--glass-bar);border-radius:30px;background:var(--glass-bar);box-shadow:0 6px 20px var(--shadow-card);display:flex;align-items:center;justify-content:space-around;font-size:14px;font-weight:600}
+</style>
+</helmet>
+<div class="page">
+  <div class="header"><div class="title">Nativetools</div><div class="setting">Settings</div></div>
+  <div class="scroll">
+    <div class="status">Not backed up yet<small>Pair a backup device</small></div>
+    <div class="tiles">
+      <div class="tile"><div class="name" style="color:var(--app-calendar)">Calendar</div><div class="copy">Nothing coming up</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-reminders)">Reminders</div><div class="copy">Nothing today</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-photos)">Photos</div><div class="copy">Photos</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-money)">Money</div><div class="copy">Nothing spent this month</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-health)">Health</div><div class="copy">Connect Apple Health</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-people)">People</div><div class="copy">Import contacts</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-notes)">Notes</div><div class="copy">This note is yours</div></div>
+      <div class="tile"><div class="name" style="color:var(--app-docs)">Docs</div><div class="copy">Add a document</div></div>
+    </div>
+  </div>
+  <div class="band"><span>Home</span><span>Chat</span><span>Backup</span></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

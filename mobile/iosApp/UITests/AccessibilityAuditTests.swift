@@ -116,7 +116,10 @@ final class AccessibilityAuditTests: XCTestCase {
         // `CENTRAID_UI_ONLY` (comma-separated screen names) narrows a run to those roots, to iterate on one
         // screen; unset, the whole tour runs, which is what the gate does.
         let only = ProcessInfo.processInfo.environment["CENTRAID_UI_ONLY"].flatMap { $0.isEmpty ? nil : $0 }.map { Set($0.split(separator: ",").map(String.init)) }
-        if only == nil { audit(app, mode: mode, screen: "Home") {} }
+        if only == nil {
+            audit(app, mode: mode, screen: "Home") {}
+            if mode == "accessibility-xxxl" { assertHomeTilesScrollClearOfBand(app) }
+        }
 
         for root in Self.roots where only?.contains(root.name) ?? true {
             try open(app, tile: root.tile)
@@ -135,6 +138,7 @@ final class AccessibilityAuditTests: XCTestCase {
             }
             if let add = root.add.map({ app.el($0) }).first(where: { $0.exists }) {
                 add.tap()
+                dismissKeyboardBeforeFormAudit(app, screen: "\(root.name) Add")
                 audit(app, mode: mode, screen: "\(root.name) Add")
                 dismissSheet(app)
             }
@@ -174,6 +178,46 @@ final class AccessibilityAuditTests: XCTestCase {
         audit(app, mode: mode, screen: "Backup")
         try goHome(app)
         settle(mode: mode)
+    }
+
+    /// The Add-room tour audits the form itself, not iOS's keyboard suggestion strip. A downward
+    /// scroll is the normal ScrollView keyboard-dismiss interaction; keep the form open and its
+    /// Save/Cancel controls present so the audit still covers the complete app surface.
+    @MainActor private func dismissKeyboardBeforeFormAudit(_ app: XCUIApplication, screen: String) {
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.exists else { return }
+        let primaryField = app.el(screen == "People Add" ? "field/name" : "field/title")
+        XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form is open")
+        let originalValue = primaryField.value as? String
+        let scroll = app.scrollViews.firstMatch
+        XCTAssertTrue(scroll.exists, "\(screen): the open form has a scroll view for normal keyboard dismissal")
+        guard scroll.exists else { return }
+        scroll.swipeDown()
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !keyboard.exists },
+            "\(screen): scrolling the open form dismisses the keyboard before auditing app content"
+        )
+        XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form remains open")
+        XCTAssertEqual(primaryField.value as? String, originalValue, "\(screen): keyboard dismissal leaves the draft unchanged")
+        XCTAssertTrue(app.el("form/save").exists, "\(screen): form remains open after keyboard dismissal")
+        XCTAssertTrue(app.el("form/cancel").exists, "\(screen): Cancel remains available; the audit did not commit")
+    }
+
+    /// Home's one-column cards remain scrollable to a position clear of the glass band.
+    @MainActor private func assertHomeTilesScrollClearOfBand(_ app: XCUIApplication) {
+        let scroll = app.scrollViews.firstMatch
+        let lastTile = app.el("tile/docs")
+        let band = app.el("band/home")
+        XCTAssertTrue(scroll.exists, "largest-text Home has a scrolling card column")
+        XCTAssertTrue(band.exists, "largest-text Home retains the fixed Home band")
+        guard scroll.exists, band.exists else { return }
+        for _ in 0..<10 {
+            if lastTile.exists && lastTile.isHittable && lastTile.frame.maxY <= band.frame.minY { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(lastTile.exists, "scrolling Home loads the final app card")
+        XCTAssertTrue(lastTile.isHittable, "the final Home card can be reached by scrolling")
+        XCTAssertLessThanOrEqual(lastTile.frame.maxY, band.frame.minY, "the final card scrolls clear of the band")
     }
 
     /// Brings the wall out of "Unlocking" to its settled state: send the app to the Home Screen and

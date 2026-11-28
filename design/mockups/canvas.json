@@ -809,6 +809,22 @@
       "x": 7520,
       "y": 4700
     },
+    "BackupStatusWrap.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Backup: status wraps beneath the row",
+      "w": 390,
+      "x": 5640,
+      "y": 19720
+    },
+    "BackupStatusWrapDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Backup: status wraps beneath the row · dark",
+      "w": 390,
+      "x": 5640,
+      "y": 19720
+    },
     "BackupTooLarge.dc.html": {
       "h": 844,
       "page": "light",
@@ -2319,6 +2335,22 @@
       "title": "5 · Largest text: Health range picker scrolls · dark",
       "w": 390,
       "x": 2350,
+      "y": 19720
+    },
+    "LargeTextHome.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "9 · Largest text: Home cards reflow and scroll",
+      "w": 390,
+      "x": 4700,
+      "y": 19720
+    },
+    "LargeTextHomeDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "9 · Largest text: Home cards reflow and scroll · dark",
+      "w": 390,
+      "x": 4700,
       "y": 19720
     },
     "LargeTextRows.dc.html": {
@@ -5819,6 +5851,7 @@
     "LargeTextDocs.dc.html",
     "LargeTextCalendarList.dc.html",
     "LargeTextHealth.dc.html",
+    "LargeTextHome.dc.html",
     "LargeTextWeek.dc.html",
     "LargeTextRows.dc.html",
     "LargeTextControls.dc.html",
@@ -6064,6 +6097,7 @@
     "RestoreNewer.dc.html",
     "BackupWaiting.dc.html",
     "BackupBacklog.dc.html",
+    "BackupStatusWrap.dc.html",
     "BackupCheckKept.dc.html",
     "BackupCheckFailed.dc.html",
     "RestoreWorking.dc.html",

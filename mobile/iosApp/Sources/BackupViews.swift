@@ -425,28 +425,39 @@ struct BackupHomeView: View {
     @ViewBuilder
     private func appRows(_ rows: [Centraid_Core_V1_BackupAppRow]) -> some View {
         ForEach(Array(rows.enumerated()), id: \.element.appID) { index, row in
-            HStack(spacing: 12) {
-                // ONE ROW PER CLASS (#1209): its own mark, not an app's.
-                KitTile(iconKey: row.iconKey, size: 32)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(row.name).kitType(.row).foregroundStyle(Surface.ink)
-                    if !row.detail.isEmpty { sentence(row.detail) }
-                    if !row.note.isEmpty { sentence(row.note) }
-                    // THE STATUS UNDER THE WORDS AT ACCESSIBILITY SIZES (#1202): beside them it was left
-                    // a column too narrow and broke as "waitin/g" and "Backe/d up".
-                    if dynamicTypeSize.isAccessibilitySize, !row.status.isEmpty {
-                        Text(row.status)
-                            .kitType(.meta)
-                            .foregroundStyle(row.waiting ? StateColor.amber.text : Surface.meta)
+            let copy = VStack(alignment: .leading, spacing: 1) {
+                Text(row.name).kitType(.row).foregroundStyle(Surface.ink)
+                if !row.detail.isEmpty { sentence(row.detail) }
+                if !row.note.isEmpty { sentence(row.note) }
+            }
+            let mark = KitTile(iconKey: row.iconKey, size: 32)
+            let status = Text(row.status)
+                .kitType(.meta)
+                .foregroundStyle(row.waiting ? StateColor.amber.text : Surface.meta)
+            let stacked = VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
+                    mark
+                    copy.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !row.status.isEmpty {
+                    status
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 44)
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                if !dynamicTypeSize.isAccessibilitySize {
+                    HStack(spacing: 12) {
+                        mark
+                        copy.frame(maxWidth: .infinity, alignment: .leading)
+                        if !row.status.isEmpty {
+                            status
+                                .fixedSize(horizontal: true, vertical: false)
+                                .multilineTextAlignment(.trailing)
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !dynamicTypeSize.isAccessibilitySize, !row.status.isEmpty {
-                    Text(row.status)
-                        .kitType(.meta)
-                        .foregroundStyle(row.waiting ? StateColor.amber.text : Surface.meta)
-                        .multilineTextAlignment(.trailing)
-                }
+                stacked
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

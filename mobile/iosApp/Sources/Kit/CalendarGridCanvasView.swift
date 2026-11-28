@@ -169,7 +169,7 @@ enum CalendarGridMath {
             let title = monthDays.first?.monthLabel.isEmpty == false
                 ? monthDays[0].monthLabel
                 : (tokens.last.map(String.init) ?? "")
-            CalendarMonthGroup(
+            return CalendarMonthGroup(
                 id: key,
                 title: title,
                 leadingBlankCount: leadingBlankCount(for: monthDays.first?.day ?? ""),
