@@ -115,7 +115,7 @@ final class RoomStoreTests: XCTestCase {
             "Keep this note",
             uuid: "01930000-0000-7000-8000-000000000011"
         )
-        let core = RoomEffectTestCore(failShareIn: true, followSentence: "Older follow status")
+        let core = RoomEffectTestCore(followSentence: "Older follow status", failShareIn: true)
         let store = RoomStore(core: core)
         var effect = Centraid_Core_V1_ShellEffect()
         effect.effectID = 55
@@ -1297,7 +1297,7 @@ final class RoomStoreTests: XCTestCase {
         await fulfillment(of: [entered], timeout: 2)
 
         store.apply(shown(instance: 2, depth: 2, key: "people/person", secure: false, transition: .push, revision: 1))
-        resume?(.done(.init()))
+        resume?.resume(returning: .done(.init()))
         await task.value
 
         let answer = await answerTask.value
