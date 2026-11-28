@@ -78,6 +78,46 @@ final class BoldTextLayoutTests: XCTestCase {
         assertFits("Calendar week grid", view, sizes: [.large, .accessibility3])
     }
 
+    func testCalendarYearMonthCardsHoldHeadingsAndDatesUnderBoldText() {
+        var grid = Centraid_Core_V1_RoomCalendarGrid()
+        grid.view = .year
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let monthFormatter = DateFormatter()
+        monthFormatter.locale = Locale(identifier: "en_US_POSIX")
+        for ordinal in 0..<365 {
+            var components = DateComponents()
+            components.year = 2026
+            components.month = 1
+            components.day = ordinal + 1
+            guard let date = calendar.date(from: components) else {
+                XCTFail("Gregorian date for day \(ordinal + 1) exists")
+                return
+            }
+            let values = calendar.dateComponents([.year, .month, .day], from: date)
+            guard let month = values.month, let dayNumber = values.day else {
+                XCTFail("Gregorian month/day components exist")
+                return
+            }
+            var day = Centraid_Core_V1_RoomCalendarDay()
+            day.day = String(format: "2026-%02d-%02d", month, dayNumber)
+            day.label = "Mon \(dayNumber)"
+            day.inScope = true
+            if dayNumber == 1 {
+                day.monthLabel = monthFormatter.monthSymbols[month - 1] + " 2026"
+            }
+            grid.days.append(day)
+        }
+        let groups = CalendarGridMath.groupDaysByMonth(grid.days)
+        XCTAssertEqual(groups.count, 12)
+        XCTAssertEqual(groups.first?.title, "January 2026")
+        XCTAssertEqual(groups.last?.title, "December 2026")
+        XCTAssertEqual(groups.reduce(0) { $0 + $1.days.count }, 365)
+
+        let view = CalendarGridCanvasView(grid: grid, onTap: { _ in }, onCanvas: { _ in })
+        assertFits("Calendar year month cards", view, sizes: [.large, .accessibility3])
+    }
+
     // MARK: What the audit's Dynamic Type exemption for the Home eyebrow rests on
 
     /// The 11pt eyebrow is the system's caption2 face, which UIFontMetrics holds at 11pt for the four

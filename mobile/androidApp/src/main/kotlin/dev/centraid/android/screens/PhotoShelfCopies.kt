@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.media.ExifInterface
 import android.os.Build
 import android.provider.MediaStore
@@ -13,6 +14,7 @@ import androidx.core.content.FileProvider
 import centraid.core.v1.ContentRef
 import centraid.core.v1.ContentUrlRequest
 import centraid.core.v1.ContentSource
+import centraid.core.v1.ContentUrls
 import centraid.core.v1.EffectFailed
 import centraid.core.v1.EffectResult
 import centraid.core.v1.Envelope
@@ -56,7 +58,36 @@ internal suspend fun performExportOriginals(
     if (export.mode == ExportOriginals.Mode.MODE_ARCHIVE) {
         return performArchiveOriginal(context, core, export)
     }
-    val located = withContext(Dispatchers.IO) { locateOriginals(context, core, export.photo_ids) }
+    return performExportOriginalsResolved(
+        context = context,
+        export = export,
+        resolve = { refs ->
+            when (
+                val outcome = core.call(
+                    Envelope(request_id = 0, request = Request(content_urls = ContentUrlRequest(refs = refs))),
+                )
+            ) {
+                is CoreOutcome.Answered -> outcome.value.response?.content_urls
+                is CoreOutcome.Failed -> null
+            }
+        },
+        copyLibrary = { uri, destination -> copyLibraryOriginal(context, uri, destination) },
+        launchChooser = { intent -> context.startActivity(intent) },
+    )
+}
+
+/** The non-archive export path, with narrow seams for provider/chooser tests. */
+internal suspend fun performExportOriginalsResolved(
+    context: Context,
+    export: ExportOriginals,
+    resolve: suspend (List<ContentRef>) -> ContentUrls?,
+    copyLibrary: (Uri, File) -> Boolean,
+    launchChooser: (Intent) -> Unit,
+): EffectResult {
+    require(export.mode != ExportOriginals.Mode.MODE_ARCHIVE) { "archive exports use Stage" }
+    val located = withContext(Dispatchers.IO) {
+        locateOriginals(context, export.photo_ids, resolve, copyLibrary)
+    }
     val missing = located.missing
     var storageFull = false
     fun exported(status: OriginalsExported.Status, handed: Int = 0) = EffectResult(
@@ -89,7 +120,7 @@ internal suspend fun performExportOriginals(
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 if (directory != null) ShareCopyCache.retain(directory)
-                context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                launchChooser(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 exported(OriginalsExported.Status.STATUS_DONE, files.size)
             } catch (_: Exception) {
                 directory?.let(ShareCopyCache::discard)
@@ -209,8 +240,9 @@ private data class LocatedBatch(
 
 private suspend fun locateOriginals(
     context: Context,
-    core: CentraidCore,
     photoIds: List<String>,
+    resolve: suspend (List<ContentRef>) -> ContentUrls?,
+    copyLibrary: (Uri, File) -> Boolean,
 ): LocatedBatch {
     val ids = photoIds.filter { it.isNotEmpty() }.distinct()
     if (ids.isEmpty()) return LocatedBatch(emptyList(), 0)
@@ -222,14 +254,7 @@ private suspend fun locateOriginals(
     try {
       for (chunk in ids.chunked(100)) {
         val refs = chunk.map { id -> ContentRef(content_id = id, owner_type = "photo", owner_id = id) }
-        val response = when (
-            val outcome = core.call(
-                Envelope(request_id = 0, request = Request(content_urls = ContentUrlRequest(refs = refs))),
-            )
-        ) {
-            is CoreOutcome.Answered -> outcome.value.response?.content_urls
-            is CoreOutcome.Failed -> null
-        } ?: continue
+        val response = resolve(refs) ?: continue
         for (url in response.urls) {
             val mime = url.media_type.ifEmpty { "image/jpeg" }
             val isVideo = mime.startsWith("video/")
@@ -247,11 +272,7 @@ private suspend fun locateOriginals(
                 val uri = ContentUris.withAppendedId(baseUri, row.id)
                 val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).orEmpty().ifEmpty { "bin" }
                 val dest = File(scratch, "${row.id}.$ext")
-                val copied = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        dest.outputStream().use { out -> input.copyTo(out) }
-                    } != null
-                }.getOrDefault(false)
+                val copied = runCatching { copyLibrary(uri, dest) }.getOrDefault(false)
                 if (copied) found.add(LocatedOriginal(dest, mime, isVideo))
             }
         }
@@ -262,6 +283,11 @@ private suspend fun locateOriginals(
       throw error
     }
 }
+
+private fun copyLibraryOriginal(context: Context, uri: Uri, destination: File): Boolean =
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        destination.outputStream().use { output -> input.copyTo(output) }
+    } != null
 
 private fun prepareCopies(
     context: Context,

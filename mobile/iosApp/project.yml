@@ -376,6 +376,7 @@ targets:
         includes:
           - DesignScale.swift
           - Theme.swift
+          - Words.swift
       - path: Resources/Fonts
         buildPhase: resources
       - path: Resources/Assets.xcassets

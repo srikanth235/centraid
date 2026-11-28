@@ -15,14 +15,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomAttachments
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
-import centraid.core.v1.RoomBack
 import centraid.core.v1.RoomBand
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomCalendarGrid
@@ -66,7 +64,6 @@ import centraid.core.v1.RoomOrigin
 import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomProgress
 import centraid.core.v1.RoomProse
-import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSays
 import centraid.core.v1.RoomSaysField
@@ -135,18 +132,6 @@ class RoomBlockGoldensTest {
         val path = "$BLOCK_GOLDENS_DIR/$name.png"
         File(path).parentFile?.mkdirs()
         rule.onNodeWithTag("golden-root").captureRoboImage(filePath = path)
-    }
-
-    private fun captureScreen(name: String, isDark: Boolean = false, content: @Composable () -> Unit) {
-        rule.runOnIdle {
-            dark = isDark
-            generation += 1
-            body = content
-        }
-        rule.waitForIdle()
-        val path = "$SCREEN_RENDERS_DIR/$name.png"
-        File(path).parentFile?.mkdirs()
-        rule.onRoot().captureRoboImage(filePath = path)
     }
 
     @Test
@@ -723,78 +708,9 @@ class RoomBlockGoldensTest {
             )
         }
 
-        // Full-screen room renders go to the gitignored build output directory.
-        captureScreen("room_home") {
-            RoomView(
-                room = Room(
-                    kind = RoomKind.ROOM_KIND_HOME,
-                    key = "home",
-                    header_ = RoomHeader(title = "Centraid"),
-                    band = RoomBand(
-                        tabs = listOf(
-                            RoomTab(selector_id = "tab/home", label = "Home", icon = "Home", selected = true),
-                            RoomTab(selector_id = "tab/backup", label = "Backup", icon = "Backup", selected = false),
-                        ),
-                    ),
-                    ready = RoomReady(
-                        blocks = listOf(
-                            RoomBlock(
-                                tiles = RoomTiles(
-                                    tiles = listOf(
-                                        RoomTile(selector_id = "tile/backup", label = "Backup", subtitle = "Backed up", glyph = RoomGlyph(icon = "Backup")),
-                                        RoomTile(selector_id = "tile/settings", label = "Settings", glyph = RoomGlyph(icon = "Settings")),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-                onTap = {},
-                onChange = {},
-            )
-        }
-
-        captureScreen("room_pushed_settings") {
-            RoomView(
-                room = Room(
-                    kind = RoomKind.ROOM_KIND_SYSTEM_PLACE,
-                    key = "settings",
-                    header_ = RoomHeader(
-                        title = "Settings",
-                        back = RoomBack(label = "Home", selector_id = "back"),
-                    ),
-                    ready = RoomReady(
-                        blocks = listOf(
-                            RoomBlock(
-                                section = RoomSection(
-                                    selector_id = "section/appearance",
-                                    heading = "Appearance",
-                                    blocks = listOf(
-                                        RoomBlock(
-                                            choice = RoomChoice(
-                                                selector_id = "choice/appearance",
-                                                style = RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED,
-                                                options = listOf(
-                                                    RoomOption(id = "system", label = "System", selected = true),
-                                                    RoomOption(id = "light", label = "Light", selected = false),
-                                                    RoomOption(id = "dark", label = "Dark", selected = false),
-                                                ),
-                                            ),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-                onTap = {},
-                onChange = {},
-            )
-        }
     }
 
     private companion object {
         const val BLOCK_GOLDENS_DIR = "src/test/snapshots/blocks"
-        const val SCREEN_RENDERS_DIR = "build/outputs/roborazzi/screens"
     }
 }
