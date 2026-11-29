@@ -285,6 +285,8 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         .run(
             &money::TXN_ACTIVITY_FILTERED,
             &Args::new()
+                .day("from_day", "2000-01-01")
+                .day("to_day", "2100-12-31")
                 .text("account_id", &account)
                 .text("category_id", &category)
                 .int("pending_only", 1)
@@ -300,6 +302,8 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         .run(
             &money::TXN_ACTIVITY_FILTERED,
             &Args::new()
+                .day("from_day", "2000-01-01")
+                .day("to_day", "2100-12-31")
                 .text("account_id", &account)
                 .text("category_id", "")
                 .int("pending_only", 1)

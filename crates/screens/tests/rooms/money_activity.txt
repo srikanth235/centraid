@@ -1,6 +1,6 @@
 room app_place key="money"
   header title="Money"
-    key add sym="Plus" "Add transaction" #key/add
+    key add sym="Plus" "Import statement" #key/add
     filter clear=#filter/clear
       menu #money/filter
         section "Show"
@@ -44,6 +44,7 @@ room app_place key="money"
     tab "Cash flow" sym="Coin" #tab/cashflow
     menu #band/more/menu
       section
+        item "Add transaction" #more/new-txn
         item "Accounts" #more/accounts
         item "Budgets" #more/budgets
         item "Rules" #more/rules
@@ -56,8 +57,25 @@ room app_place key="money"
         item "Export" #more/export
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
-    section #section/activity/2026-11-24 "Tue 24 November" count="-$84.50"
-      row #row/01900000-0000-7000-8000-000000000301 "Market Fresh" meta="Checking" trailing="-$84.50" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000301/trash
+    choice menu "Month" #month
+      option "November 2026" id="2026-11" selected
+      option "October 2026" id="2026-10"
+      option "September 2026" id="2026-09"
+      option "August 2026" id="2026-08"
+      option "July 2026" id="2026-07"
+      option "June 2026" id="2026-06"
+      option "May 2026" id="2026-05"
+      option "April 2026" id="2026-04"
+      option "March 2026" id="2026-03"
+      option "February 2026" id="2026-02"
+      option "January 2026" id="2026-01"
+      option "December 2025" id="2025-12"
+    figure "Spent in November" "$144.50" caption="Planned $400.00 · Left $255.50" trailing="4 days left" plan=3612 pace=8666
+      column "In" "$4,200.00"
+      column "Out" "$144.50"
+      column "Net" "+$4,055.50" tone=net
+    section #section/activity/2026-11-24 "Tue 24 November" count="-$84.50" style=day
+      row #row/01900000-0000-7000-8000-000000000301 "Market Fresh" meta="Groceries · Checking" trailing="-$84.50" mark=initials:M/teal/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000301/trash
         menu #row/01900000-0000-7000-8000-000000000301/menu
           section
             item "Open" #row/01900000-0000-7000-8000-000000000301/menu/open
@@ -66,8 +84,8 @@ room app_place key="money"
             item "Move or tag" #row/01900000-0000-7000-8000-000000000301/menu/organize
             item "Select" #row/01900000-0000-7000-8000-000000000301/menu/select
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000301/menu/trash
-    section #section/activity/2026-11-20 "Fri 20 November" count="-$60.00"
-      row #row/01900000-0000-7000-8000-000000000303 "Corner Co-op" meta="Checking" trailing="-$60.00" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000303/trash
+    section #section/activity/2026-11-20 "Fri 20 November" count="-$60.00" style=day
+      row #row/01900000-0000-7000-8000-000000000303 "Corner Co-op" meta="Groceries · Checking" trailing="-$60.00" mark=initials:C/teal/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000303/trash
         menu #row/01900000-0000-7000-8000-000000000303/menu
           section
             item "Open" #row/01900000-0000-7000-8000-000000000303/menu/open
@@ -76,8 +94,8 @@ room app_place key="money"
             item "Move or tag" #row/01900000-0000-7000-8000-000000000303/menu/organize
             item "Select" #row/01900000-0000-7000-8000-000000000303/menu/select
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000303/menu/trash
-    section #section/activity/2026-11-15 "Sun 15 November" count="+$4,200.00"
-      row #row/01900000-0000-7000-8000-000000000302 "Payroll" meta="Checking" trailing="$4,200.00":net swipe="Move to trash" #row/01900000-0000-7000-8000-000000000302/trash
+    section #section/activity/2026-11-15 "Sun 15 November" count="+$4,200.00" style=day
+      row #row/01900000-0000-7000-8000-000000000302 "Payroll" meta="Checking" trailing="$4,200.00":net chips="No category":warning mark=initials:P/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000302/trash
         menu #row/01900000-0000-7000-8000-000000000302/menu
           section
             item "Open" #row/01900000-0000-7000-8000-000000000302/menu/open

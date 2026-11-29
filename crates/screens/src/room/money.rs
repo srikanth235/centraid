@@ -325,9 +325,26 @@ fn activity_row(
     } else {
         wire::RoomTone::Neutral
     };
+    let meta = if txn.transfer {
+        words::transfer_meta(EN)
+    } else {
+        match txn.category_title.as_deref() {
+            Some(category) => format!("{category} · {}", txn.account_title),
+            None => txn.account_title.clone(),
+        }
+    };
+    let hue = txn
+        .category_id
+        .as_deref()
+        .map_or("", centraid_design::identity_hue_key);
     let menu = txn_row_menu(sel, txn);
     let mut row = blocks::row(sel, &format!("row/{}", txn.id), &txn.title, tap)
-        .meta(&txn.account_title)
+        .meta(&meta)
+        .mark(blocks::initials_mark(
+            &merchant_initial(&txn.title),
+            hue,
+            true,
+        ))
         .trailing(&amount, tone)
         .selected(ui.is_picked(&txn.id))
         .menu(menu)
@@ -337,6 +354,14 @@ fn activity_row(
             &shared::trash_move(EN),
             Handler::Act(Act::new("entity.trash", json!({ "ids": [txn.id] }))),
         );
+    if txn.transfer {
+        row = row.dimmed();
+    } else if txn.category_id.is_none() {
+        row = row.chip(blocks::chip(
+            &words::no_category_chip(EN),
+            wire::RoomTone::Warning,
+        ));
+    }
     if txn.status == "pending" {
         row = row.pending().chip(blocks::chip(
             &words::pending_chip(EN),
@@ -344,6 +369,164 @@ fn activity_row(
         ));
     }
     row.into_block()
+}
+
+/// The merchant's first letter, as main's Money rows wear it: `?` for a blank title.
+fn merchant_initial(title: &str) -> String {
+    title
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect())
+}
+
+/// The month menu over Activity ("November 2026"): the twelve months up to this one.
+fn month_choice(sel: &mut Sel, (year, month): (i32, u32), now_ms: i64) -> wire::RoomBlock {
+    let (cy, cm) = current_ym(now_ms);
+    let options = (0..12)
+        .map(|back| {
+            let (y, m) = shift_ym(cy, cm, -back);
+            blocks::option(
+                &ym_string(y, m),
+                &month_title(y, m),
+                (y, m) == (year, month),
+            )
+        })
+        .collect();
+    blocks::choice_block(blocks::choice(
+        sel,
+        "month",
+        &words::month_choice(EN),
+        wire::RoomChoiceStyle::Menu,
+        false,
+        options,
+        "month",
+    ))
+}
+
+/// `November 2026`.
+fn month_title(year: i32, month: u32) -> String {
+    format!("{} {year}", crate::kit::civil::month_name(EN, month))
+}
+
+/// The month's overview card (PartFigure month) and the Need-a-category line, in the vault's
+/// currency: spent with the plan bar and the pace tick (this month only), planned and left, days
+/// left, and In, Out and Net. Nothing is added across currencies.
+fn month_overview(
+    b: &mut Build<'_>,
+    (year, month): (i32, u32),
+    from_day: &str,
+    to_day: &str,
+    now_ms: i64,
+) -> Vec<wire::RoomBlock> {
+    let Ok(currency) = try_vault_currency(b) else {
+        return Vec::new();
+    };
+    let window = Args::new()
+        .text("from_day", from_day)
+        .text("to_day", to_day);
+    let Ok(flows) = read_all_currency_pages(b, &reads::CASHFLOW_WINDOW, window.clone()) else {
+        return Vec::new();
+    };
+    let flow = flows.into_iter().find(|row| row.currency == currency);
+    let (inflow, outflow) = flow.map_or((0, 0), |row| (row.inflow_minor, row.outflow_minor));
+    let planned: i64 = b
+        .run(
+            &reads::BUDGETS_FOR_MONTH,
+            &Args::new().text("month", &ym_string(year, month)),
+        )
+        .map(|answer| answer.rows.iter().map(|row| row.amount_minor).sum())
+        .unwrap_or(0);
+    let (cy, cm) = current_ym(now_ms);
+    let this_month = (year, month) == (cy, cm);
+    let (_, last) = month_bounds(year, month);
+    let days_in_month: u32 = last.get(8..10).and_then(|d| d.parse().ok()).unwrap_or(30);
+    let today = b.door.today();
+    let day_of_month: u32 = today.get(8..10).and_then(|d| d.parse().ok()).unwrap_or(1);
+
+    let mut figure = wire::RoomFigure {
+        label: fill(
+            &words::spent_in(EN),
+            &[("month", &crate::kit::civil::month_name(EN, month))],
+        ),
+        value: fmt_minor(outflow, &currency),
+        ..Default::default()
+    };
+    if planned > 0 {
+        let spent_bp = outflow.saturating_mul(10_000) / planned;
+        figure.plan_bp = Some(u32::try_from(spent_bp.clamp(0, 10_000)).unwrap_or(10_000));
+        if this_month {
+            figure.pace_bp = Some(day_of_month * 10_000 / days_in_month.max(1));
+        }
+        let left = planned - outflow;
+        figure.caption = if left >= 0 {
+            fill(
+                &words::planned_left(EN),
+                &[
+                    ("planned", &fmt_minor(planned, &currency)),
+                    ("left", &fmt_minor(left, &currency)),
+                ],
+            )
+        } else {
+            fill(
+                &words::planned_over(EN),
+                &[
+                    ("planned", &fmt_minor(planned, &currency)),
+                    ("over", &fmt_minor(-left, &currency)),
+                ],
+            )
+        };
+    }
+    if this_month {
+        figure.trailing =
+            words::days_left(EN, u64::from(days_in_month.saturating_sub(day_of_month)));
+    }
+    let net = inflow - outflow;
+    figure.columns = vec![
+        wire::RoomFigureColumn {
+            label: words::overview_in(EN),
+            value: fmt_minor(inflow, &currency),
+            tone: wire::RoomTone::Neutral as i32,
+        },
+        wire::RoomFigureColumn {
+            label: words::overview_out(EN),
+            value: fmt_minor(outflow, &currency),
+            tone: wire::RoomTone::Neutral as i32,
+        },
+        wire::RoomFigureColumn {
+            label: words::overview_net(EN),
+            value: fmt_minor_signed(net, &currency),
+            tone: if net > 0 {
+                wire::RoomTone::Net
+            } else {
+                wire::RoomTone::Neutral
+            } as i32,
+        },
+    ];
+    let mut out = vec![blocks::figure_block(figure)];
+
+    if let Ok(uncategorized) = read_all_currency_pages(b, &reads::SPENDING_UNCATEGORIZED, window)
+        && let Some(row) = uncategorized
+            .into_iter()
+            .find(|row| row.currency == currency && row.line_count > 0)
+    {
+        let amount = fmt_minor(row.total_minor.abs(), &currency);
+        out.push(
+            blocks::row(
+                &mut b.sel,
+                "need-category",
+                &fill(&words::need_category(EN), &[("amount", &amount)]),
+                Handler::Filter(FILTER_UNCATEGORIZED.to_owned()),
+            )
+            .mark(blocks::initials_mark(
+                &row.line_count.to_string(),
+                "amber",
+                true,
+            ))
+            .trailing(&words::need_category_review(EN), wire::RoomTone::Warning)
+            .into_block(),
+        );
+    }
+    out
 }
 
 /// `Wed 11 March` for a civil day, or the input when it is not one.
@@ -509,6 +692,12 @@ pub(super) fn money_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
     let more_items = vec![
         blocks::menu_item(
             sel,
+            "more/new-txn",
+            &words::add_txn(EN),
+            Handler::Open(NEW_TXN.to_owned()),
+        ),
+        blocks::menu_item(
+            sel,
             "more/accounts",
             &words::more_accounts(EN),
             Handler::Open(ACCOUNTS.to_owned()),
@@ -667,6 +856,8 @@ fn txn_row_menu(sel: &mut Sel, txn: &reads::TxnSummary) -> wire::RoomMenu {
 
 #[derive(Default)]
 struct ActivityRoom {
+    /// The month on show; this month until the member picks another.
+    year_month: Option<(i32, u32)>,
     loaded: usize,
     account_filter: Option<String>,
     category_filter: Option<String>,
@@ -753,7 +944,12 @@ impl RoomScreen for ActivityRoom {
 
         let uncategorized_only = b.ui.is_filtered(FILTER_UNCATEGORIZED);
         let pending_only = b.ui.is_filtered(FILTER_PENDING);
+        let now_ms = b.door.now_ms();
+        let (year, month) = *self.year_month.get_or_insert_with(|| current_ym(now_ms));
+        let (from_day, to_day) = month_bounds(year, month);
         let query_args = Args::new()
+            .day("from_day", &from_day)
+            .day("to_day", &to_day)
             .text("account_id", self.account_filter.as_deref().unwrap_or(""))
             .text("category_id", self.category_filter.as_deref().unwrap_or(""))
             .int("pending_only", if pending_only { 1 } else { 0 })
@@ -877,8 +1073,8 @@ impl RoomScreen for ActivityRoom {
                 "key/add",
                 wire::RoomKeyRole::Add,
                 "Plus",
-                &words::add_txn(EN),
-                Handler::Open(NEW_TXN.to_owned()),
+                &words::empty_action(EN),
+                Handler::Open(IMPORT_CSV.to_owned()),
             )
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
 
@@ -937,6 +1133,16 @@ impl RoomScreen for ActivityRoom {
                     "",
                     None,
                 )]
+            } else if first::holds(b, "txn") {
+                vec![blocks::empty(
+                    glyph("Coin", "app.money"),
+                    &fill(
+                        &words::empty_month(EN),
+                        &[("month", &crate::kit::civil::month_name(EN, month))],
+                    ),
+                    "",
+                    None,
+                )]
             } else {
                 vec![first::first_open(
                     b,
@@ -985,6 +1191,7 @@ impl RoomScreen for ActivityRoom {
                     &format!("section/activity/{day}"),
                     &crate::kit::civil::relative_day(EN, &day, &today),
                 )
+                .style(wire::RoomSectionStyle::Day)
                 .count_label(&total)
                 .blocks(rows);
                 if index == last && answer.next.is_some() {
@@ -995,6 +1202,18 @@ impl RoomScreen for ActivityRoom {
             sections
         };
 
+        let has_filters = self.account_filter.is_some()
+            || self.category_filter.is_some()
+            || uncategorized_only
+            || pending_only;
+        let mut blocks_out = blocks_out;
+        if !selecting && (!filtered.is_empty() || first::holds(b, "txn")) {
+            let mut head = vec![month_choice(&mut b.sel, (year, month), now_ms)];
+            if !has_filters {
+                head.extend(month_overview(b, (year, month), &from_day, &to_day, now_ms));
+            }
+            blocks_out.splice(0..0, head);
+        }
         frame.ready(blocks_out).build()
     }
 
@@ -1004,6 +1223,15 @@ impl RoomScreen for ActivityRoom {
         }
         if let Some(outcome) = handle_band_nav(tag) {
             return outcome;
+        }
+        if tag == "month"
+            && let Input::Option(value) = input
+            && let Some((y, m)) = value.split_once('-')
+            && let (Ok(y), Ok(m)) = (y.parse::<i32>(), m.parse::<u32>())
+        {
+            self.year_month = Some((y, m));
+            self.loaded = 0;
+            return Outcome::default();
         }
         if tag == "scope:clear" {
             self.account_filter = None;
