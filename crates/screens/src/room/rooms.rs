@@ -983,6 +983,7 @@ impl Rooms {
     /// itself (the idle minutes ran out) while a request was on its way, and the request is
     /// still handled.
     pub fn forget_locker_reveals(&mut self, door: &dyn Door) {
+        self.clear_chat_ephemeral(door);
         for stack in self.stacks.values_mut() {
             for entry in stack
                 .iter_mut()
