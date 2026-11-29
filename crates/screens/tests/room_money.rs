@@ -719,8 +719,36 @@ fn home_notes_tile_counts_past_one_recent_page() {
     let home = open(&handle, "home", "home", true);
     let rendered = snapshot::render(home.room.as_ref().unwrap());
     assert!(
-        rendered.contains("55 notes"),
+        rendered.contains("widget notes \"Notes\"") && rendered.contains("count=\"55\""),
         "Home count comes from the live aggregate, not its 50-row recent page:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("say=\"Open Notes, 55 notes\""),
+        "the spoken label names the same count:\n{rendered}"
+    );
+}
+
+#[test]
+fn home_notes_widget_shows_the_newest_title_and_when_it_was_edited() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    for (title, key) in [("First note", "seed-first"), ("Second note", "seed-second")] {
+        cmd(
+            &handle,
+            "note.create",
+            json!({ "title": title, "body": "member note" }),
+            key,
+        );
+    }
+    let home = open(&handle, "home", "home", true);
+    let rendered = snapshot::render(home.room.as_ref().unwrap());
+    assert!(
+        rendered.contains("line \"Second note\" meta=\"Edited"),
+        "the line face names the newest note and the edit day:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("widget notes \"Notes\" size=medium state=content holds"),
+        "{rendered}"
     );
 }
 

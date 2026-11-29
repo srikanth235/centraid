@@ -28,6 +28,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::Wall(_) => "wall",
         B::Tiles(_) => "tiles",
         B::Glance(_) => "glance",
+        B::Widgets(_) => "widgets",
         B::Trash(_) => "trash",
         B::Confirm(_) => "confirm",
         B::Menu(_) => "menu",
@@ -300,6 +301,27 @@ fn everything() -> (wire::Room, Sel) {
         glyph("calendar", ""),
         open("today"),
     );
+    let widgets = blocks::widgets(centraid_screens::room::widgets::fold(vec![
+        wire::RoomWidget {
+            widget_key: "calendar".into(),
+            app_key: "calendar".into(),
+            name: "Calendar".into(),
+            state: wire::RoomWidgetState::Content as i32,
+            glyph: Some(glyph("Calendar", "calendar")),
+            selector_id: s.on("tile/calendar", open("calendar")),
+            face: Some(wire::room_widget::Face::Day(wire::RoomWidgetDay {
+                weekday: "Wednesday".into(),
+                day_of_month: "4".into(),
+                events: vec![wire::RoomWidgetEvent {
+                    title: "Lunch".into(),
+                    span: "11:15 – 12:30".into(),
+                    hue_key: "blue".into(),
+                }],
+                foot: "Calendar".into(),
+            })),
+            ..wire::RoomWidget::default()
+        },
+    ]));
     let trash_rows = vec![blocks::trash_row(
         s,
         "trash/1",
@@ -491,6 +513,7 @@ fn everything() -> (wire::Room, Sel) {
             wall,
             tiles,
             glance,
+            widgets,
             trash_block,
             confirm,
             menu,
@@ -518,7 +541,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 27, "23 blocks and 4 canvases: {seen:?}");
+    assert_eq!(seen.len(), 28, "24 blocks and 4 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

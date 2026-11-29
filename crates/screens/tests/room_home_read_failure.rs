@@ -102,7 +102,7 @@ fn home_count_read_failure_fails_closed_and_retry_rebuilds_from_live_counts() {
         .expect("retry event is accepted")
         .expect("retry returns a rebuilt Home room");
     assert_eq!(door.calls.load(Ordering::SeqCst), 2);
-    assert_eq!(retried.room.kind, wire::RoomKind::Stage as i32);
+    assert_eq!(retried.room.kind, wire::RoomKind::SystemPlace as i32);
     assert_eq!(retried.room.key, "welcome");
     assert!(matches!(
         retried.room.state,

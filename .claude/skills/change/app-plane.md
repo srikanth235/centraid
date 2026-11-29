@@ -4,7 +4,7 @@ The one interface between the vault, the core, the assistant and both shells. A 
 
 **Built.** The app plane has the Rust room plane, native renderers, supported follow adapters and shell-effect performers: the vault below ([`crates/vault`](../../../crates/vault), [`001_baseline.sql`](../../../contracts/migrations/001_baseline.sql), [`vault-commands.txt`](../../../contracts/schema/vault-commands.txt)); the declaration layer ([`crates/domain`](../../../crates/domain): read registry in sections 2–3, action catalogue in section 4, kind registry in section 8, and the chat census in section 7, held by the registry and census tests); the core services (reads, actions, draft service, notification scheduler, device store with its key registry, and widget snapshots); the room builders, room runtime and rooms for Home, Chat, Settings, Backup and all nine apps ([`crates/screens/src/room`](../../../crates/screens/src/room)); and the blocks and four canvases in both shells (iOS SwiftUI and Android Compose). Physical OS prompts, permissions, save/share/picker flows and background delivery still need device verification (sections 16–17). Chat Send remains unavailable and Photos place naming is a target.
 
-**Day one** is in [`room/first.rs`](../../../crates/screens/src/room/first.rs): a founded vault with nothing of the member's opens the `welcome` room (a Stage) until Get started writes the device key `welcome.seen`; Home then shows one layout at every stage, each empty widget teaching with its own line, and every app's root shows one `first_open` card. The import and Open Settings buttons send the follow tags (`follow:enrol:<system>`, `follow:settings:<system>`), which the runtime hands to `follow::handle` before the screen, so a card or Home widget uses the same enrolment and `open_settings` effect as the More sheet; a refusal is read from `follow::status`. The room plane receives `RoomOpen.platform`; no starter note is seeded.
+**Day one** is in [`room/first.rs`](../../../crates/screens/src/room/first.rs): a phone with no vault, or a founded vault with nothing of the member's, opens the `welcome` room (a system place, not a Stage, so what its buttons open is seen). With no vault (`Door::founded`), Get started opens the make flow (`custody::routes::make()`) and Restore backup the restore flow (`custody::routes::restore()`), both as `open_screen` effects; the shelf writes the device key `welcome.seen` into the first vault it founds. With a vault, Get started writes `welcome.seen` and replaces Home with it; Home then shows one layout at every stage, each empty widget teaching with its own line, and every app's root shows one `first_open` card. The import and Open Settings buttons send the follow tags (`follow:enrol:<system>`, `follow:settings:<system>`), which the runtime hands to `follow::handle` before the screen, so a card or Home widget uses the same enrolment and `open_settings` effect as the More sheet; a refusal is read from `follow::status`. The room plane receives `RoomOpen.platform`; no starter note is seeded.
 
 ## 1. Who owns what
 
@@ -168,7 +168,7 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 
 | Room | Holds | Slots it draws |
 | --- | --- | --- |
-| `HOME` | Vault lockup, `tiles`, `glance`, one status line, one trailing verb | `band` (Home, Chat, Backup), `search` |
+| `HOME` | The vault lockup (`header.lockup`: mark, name, one status line with its one verb), round Search and Settings keys, one `widgets` block | `band` (Home, Chat, Backup), `search` |
 | `APP_PLACE` | An app root: title, `subtitle`, at most two `keys` (the funnel via `header.filter`, a filled `+` or Select), blocks or a canvas | `band` (two to four tabs, then More), `search`, `selection` |
 | `PUSHED_PAGE` | A drilled page: `back` to the named parent, at most one trailing key (a "…" `menu` counts) | `search` in a list page |
 | `EDITOR` | Full screen, `form` or `note_editor`; band hidden | `status_line` hosted inside |
@@ -182,7 +182,7 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 
 | Slot | Fields and meaning |
 | --- | --- |
-| `header` | `title`, `subtitle` (scope line; `subtitle_clear_selector_id` shows ✕ when the scope can be cleared), `back` (`label` of the named parent, computed by Rust), `keys[]` (`RoomKey`: `role` `ADD`/`TOOL`/`MENU`/`VERB`, `icon`, `label`, optional `menu`), `filter` |
+| `header` | `title`, `subtitle` (scope line; `subtitle_clear_selector_id` shows ✕ when the scope can be cleared), `back` (`label` of the named parent, computed by Rust), `keys[]` (`RoomKey`: `role` `ADD`/`TOOL`/`MENU`/`VERB`, `icon`, `label`, optional `menu`), `filter`, `lockup` (Home only: `initial`, `hue_key`, and the status line as `status`, `status_tone`, `status_verb`, `status_selector_id`) |
 | `filter` (`RoomFilterMenu`) | The funnel's whole menu as `menu` sections (checked options, submenus, then the sort, then any view choice), `filtering` (draws the funnel solid; "Clear filters" stands first), `clear_selector_id` |
 | `band` | `tabs[]` (`label`, `icon`, `selected`), `home_selector_id`, `search_selector_id`, `more` (a `menu` ordered: following, import and export, Trash) |
 | `status_line` | `sentence`, `action_label` (Undo, or empty), `refused`. One line, never a toast |
@@ -192,7 +192,7 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 
 ### 5.3 Blocks
 
-Twenty-three blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **26 blocks**, plus the room's `status_line`, plus four canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
+Twenty-four blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **27 blocks**, plus the room's `status_line`, plus four canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
 
 | Block | Fields (meaning) |
 | --- | --- |
@@ -208,8 +208,9 @@ Twenty-three blocks sit in `RoomBlock`; with `filter`, `search` and `selection` 
 | `progress` | `label`, `done`, `total`, `count_label`, `cancel`; determinate with exact counts |
 | `empty` | `glyph`, `title`, `body`, `action` (an empty state with something to do carries it) |
 | `wall` | Locker's locked state: `title`, `body`, `unlock` (starts the owner check), `failure` |
-| `tiles` | Home's app tiles: `label`, `subtitle`, `glyph` |
-| `glance` | A widget card: `title`, `lines[]`; the same shape is written to the widget snapshot (D6) |
+| `tiles` | App tiles: `label`, `subtitle`, `glyph`. Home no longer builds it; `widgets` replaced it |
+| `glance` | A card: `title`, `lines[]`. Home no longer builds it; `widgets` replaced it. The OS widget snapshot (D6) is written by the core, not from this block |
+| `widgets` | Home's board: `widgets[]` in board order and `rows[]` (the widgets that share a row). A widget has `widget_key`, `app_key`, `name`, `size` (small, medium, large), `tall`, `state` (loading, unknown, empty, content), `holds`, `invite`, `count_label`, `glyph` (drawn on a small glance only; a medium or large header is the name alone), `a11y_label`, `selector_id`, and one `face`: `day` (weekday, date, up to two `events` with a finished `span` and a calendar `hue_key`, `foot`), `checklist` (up to three `titles`, `caption`), `mosaic` (up to four `thumbs`, `caption`, `absent_line`), `glance` (`figure`, `caption`) or `line` (`title`, `meta`) |
 | `trash` | `heading` ("Trash · 4"), `retention` ("30 days, then erased"), `rows[]` (`title`, `meta` "Deleted … · Erased …", `restore_selector_id`, `purge_selector_id`), `empty_trash` |
 | `confirm` | `class` (outlined, owner), `title`, `body`, `warning` (one amber line), `confirm_label`, `cancel_label` |
 | `menu` | `sections[]` of items (`label`, `secondary`, `icon`, `destructive`, `checked`, `enabled`, `submenu[]`): the More sheet, a "…" menu, a long-press menu |
@@ -221,6 +222,8 @@ Twenty-three blocks sit in `RoomBlock`; with `filter`, `search` and `selection` 
 | `origin` | Footer: `line` ("From Contacts, 3 Nov"; "Shared from Safari"), optional `selector_id` |
 | `filter`, `search`, `selection` | Room slots above |
 
+**Colour keys.** A `hue_key` names an app or a party, never a value. An app's mark, widget and thumb carry the bare app id (`calendar`, `reminders`, `photos`, `money`, `health`, `people`, `locker`, `notes`, `docs`), which is also `Room.hue_key` inside an app and `RoomWidget.app_key`; a calendar's event bar and a vault's mark carry a party wheel key (`blue`, `rose`, ...). The shells resolve an app id through the app's own accent (fill, text, tile, tint) and a wheel key through the party roles; an empty key inherits the room's, and in the shell (which has no hue) it resolves to the native ink accent. `app.money`, `app.health`, `app.locker`, `state.positive` and `text.ink` are older spellings still sent by those rooms and owed a move to this grammar.
+
 **The shared text field.** One field per platform replaces the old clean gate. It owns caret, selection and composition (IME) and sends `RoomChange` only for a committed edit, with `seq` rising per field. Rust answers with the value, `rev`, and `accepted_seq` (the highest input sequence it applied); the shell adopts Rust's value only when it differs and no edit above `accepted_seq` is pending, so the caret never jumps. `RoomText.kind` is `LINE`, `PARAGRAPH`, `EMAIL`, `PHONE`, `URL` or `NUMBER`; `chips[]` carry a typed date that became a removable chip (Reminders). A field with `focused` takes focus when the room appears (capture in two seconds, N18). Money's field is a keypad entry whose `RoomMoney.display` is finished by Rust (formatting law: [`money-render.json`](../../../contracts/screens/money-render.json)); the shell never formats a figure.
 
 **Room snapshot order.** `RoomShown.revision` increases for every snapshot of one `instance`. A shell applies a snapshot only when its revision is greater than the last applied revision for that instance; instance identity resets the comparison. This rejects reordered room responses without relying on arrival order. `RoomSearch.accepted_seq` and `RoomSecret.accepted_seq` use the same accepted-input rule as `RoomText`; `RoomSecret.value` remains write-only and is never adopted into a shell field.
@@ -231,7 +234,7 @@ Twenty-three blocks sit in `RoomBlock`; with `filter`, `search` and `selection` 
 
 What moves into Rust is **which blocks a screen holds, in what order, with what data**. How a block looks and behaves is native code written once per platform from its own components. No web view, no cross-platform toolkit.
 
-1. **Blocks state meaning, never layout.** "A row with a destructive action", "a choice of one from three", "a form with a repeatable child". Never a colour, a position or a size in points or dp.
+1. **Blocks state meaning, never layout.** "A row with a destructive action", "a choice of one from three", "a form with a repeatable child", "a medium widget wearing the checklist face". Meaning includes a size class (small, medium, large), a face and a state: how much of the board an app is owed and what shape its content takes. Never a colour, a position or a size in points or dp; the four columns, the gap and the radii are `design/tokens.toml`'s (`widget*` geometry), and the shell packs nothing Rust did not row.
 2. **Chrome is the platform's; content is the kit's** ([behaviour § Controls](../design/behaviour.md#controls)).
 
 | Meaning | iOS | Android | Drawn by |

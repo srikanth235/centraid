@@ -67,3 +67,19 @@ enum KitHue {
         return centraidColorRoles.contains(wheel) ? wheel : nil
     }
 }
+
+extension KitHue {
+    private static let apps: Set<String> = ["calendar", "reminders", "photos", "money", "health", "people", "locker", "notes", "docs"]
+
+    /// A BARE APP ID, or `app.<id>` (older rooms still send that form).
+    static func appId(_ key: String) -> String? {
+        let bare = key.hasPrefix("app.") ? String(key.dropFirst(4)) : key
+        return apps.contains(bare) ? bare : nil
+    }
+
+    /// The colour a glyph, thumb or mark wears: an app's own accent, else a wheel role.
+    static func color(_ key: String, scheme: ColorScheme) -> Color? {
+        if let app = appId(key) { return AppAccent(app).fill }
+        return role(key).map { Theme.color($0, scheme) }
+    }
+}

@@ -368,7 +368,7 @@ public fun KitProgressBar(
     modifier: Modifier = Modifier,
     ink: String = "accent",
     onStage: Boolean = false,
-    /** A fill that is no token (the chat's download wears the shell's teal), over [ink]. */
+    /** A fill that is no token (a bar in a state colour), over [ink]. */
     fill: Color? = null,
     /** 2dp is the rule of a progress line; a status card's bar (Backup's run) is 6dp. */
     height: Dp = 2.dp,

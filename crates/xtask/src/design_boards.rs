@@ -72,7 +72,13 @@ pub fn css_roles(tokens: &Tokens) -> Vec<CssRole> {
             dark: dark.clone(),
         });
     }
-    accent_roles(&mut out, "shell", &tokens.shell);
+    for (name, role) in [("accent", "accent"), ("on-accent", "onAccent")] {
+        out.push(CssRole {
+            name: name.to_owned(),
+            light: tokens.native.colors.light[role].clone(),
+            dark: tokens.native.colors.dark[role].clone(),
+        });
+    }
     for (id, accent) in &tokens.app {
         accent_roles(&mut out, &format!("app-{id}"), accent);
     }
@@ -934,8 +940,12 @@ fn token_hexes(tokens: &Tokens) -> (BTreeSet<String>, BTreeSet<String>) {
     for value in [&l.ink, &l.body, &l.meta, &d.ink, &d.body, &d.meta] {
         put(&mut core, value);
     }
-    let mut accents: Vec<&Accent> = vec![&tokens.shell];
-    accents.extend(tokens.app.values());
+    for colors in [&tokens.native.colors.light, &tokens.native.colors.dark] {
+        for role in ["accent", "onAccent"] {
+            put(&mut core, &colors[role]);
+        }
+    }
+    let mut accents: Vec<&Accent> = tokens.app.values().collect();
     accents.extend(tokens.state.values());
     for accent in accents {
         for value in [&accent.light, &accent.dark_fill, &accent.dark_text] {

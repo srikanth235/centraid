@@ -178,7 +178,7 @@ private struct SettingsRowView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// THE ROW'S TILE, as Rust names it: the vault's round initial, the state-amber fill (the
-    /// recovery key), or the shell's colour.
+    /// recovery key), or the shell's ink.
     @ViewBuilder
     private var tile: some View {
         switch row.tile {
@@ -186,7 +186,7 @@ private struct SettingsRowView: View {
             Text(row.initial)
                 .kitType(.row)
                 .fontWeight(.bold)
-                .foregroundStyle(.white)
+                .foregroundStyle(AppAccent.shell.onFill)
                 .kitScaledSquare(32, relativeTo: .body)
                 .background(AppAccent.shell.fill, in: Circle())
                 .accessibilityHidden(true)

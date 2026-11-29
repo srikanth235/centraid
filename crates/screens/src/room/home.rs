@@ -2,21 +2,25 @@ use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{
-    calendar as cal_reads, entity as entity_reads, reminders as task_reads,
+    docs as doc_reads, entity as entity_reads, health as health_reads, notes as note_reads,
+    photos as photo_reads, reminders as task_reads,
 };
 use centraid_domain::read::Args;
 
 use super::blocks::{self, glyph};
-use super::calendar;
+use super::calendar::{self, now_minute_of};
+use super::docs;
 use super::door::Door;
 use super::first;
 use super::frame::{self, room};
+use super::health;
 use super::money;
 use super::people;
 use super::reminders;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
 use super::shell::{self, BACKUP, HOME, SETTINGS};
+use super::widgets;
 use crate::strings::{
     Locale, fill, home as home_words, room as words, settings as settings_words, shared,
 };
@@ -29,6 +33,12 @@ pub const HEALTH: &str = "health";
 pub const LOCKER: &str = "locker";
 
 const EN: Locale = Locale::En;
+/// How many of today's events a calendar widget lists; the rest are counted.
+const DAY_EVENTS: usize = 2;
+/// How many owed titles a reminders widget lists.
+const DUE_TITLES: usize = 3;
+/// The newest photographs a mosaic draws.
+const PHOTO_CELLS: usize = 4;
 const BACKUP_TABLES: [&str; 2] = ["backup", "blob"];
 
 #[must_use]
@@ -110,240 +120,549 @@ pub(super) fn kind_label(kind: &str) -> String {
 struct Home;
 
 impl Home {
+    /// Home's widgets: one per app (two for Calendar), each stating its face, state and words.
+    /// Size, height, order and rows are the fold's ([`widgets::fold`]), never decided here.
     fn widgets(
         &mut self,
         b: &mut Build<'_>,
         live_counts: Option<&BTreeMap<String, usize>>,
     ) -> Vec<wire::RoomBlock> {
+        let has = |kind: &str| first::holds_count(live_counts, kind);
+        let mut out = Vec::new();
+        if first::day_one(live_counts) {
+            out.push(blocks::prose(&home_words::home_welcome(EN)));
+        }
+        let board = vec![
+            self.calendar_widget(b, has("event")),
+            self.reminders_widget(b, has("task")),
+            self.photos_widget(b, has("photo"), live_counts),
+            self.money_widget(b, has("txn")),
+            self.health_widget(b, has("workout")),
+            self.people_widget(b, has("person"), live_counts),
+            self.locker_widget(b, has("locker_item")),
+            self.notes_widget(b, has("note"), live_counts),
+            self.docs_widget(b, has("document"), live_counts),
+        ];
+        out.push(blocks::widgets(widgets::fold(board)));
+        out
+    }
+
+    /// A widget with its identity, mark and tap; the caller fills its state and face.
+    fn widget(
+        &self,
+        b: &mut Build<'_>,
+        key: &str,
+        app: &str,
+        name: String,
+        icon: &str,
+        handler: Handler,
+    ) -> wire::RoomWidget {
+        wire::RoomWidget {
+            widget_key: key.to_owned(),
+            app_key: app.to_owned(),
+            name,
+            glyph: Some(glyph(icon, app)),
+            selector_id: b.sel.on(format!("tile/{key}"), handler),
+            ..wire::RoomWidget::default()
+        }
+    }
+
+    /// A widget with nothing to show: the app's invitation, or its quiet line when it holds something.
+    fn empty(
+        b: &Build<'_>,
+        mut widget: wire::RoomWidget,
+        store: &str,
+        has: bool,
+        quiet: &str,
+        teach: &str,
+        refused: &str,
+    ) -> wire::RoomWidget {
+        widget.state = wire::RoomWidgetState::Empty as i32;
+        widget.holds = has;
+        widget.invite = Self.empty_line(b, store, has, quiet, teach, refused);
+        widget.a11y_label = spoken(&widget.name, &widget.invite);
+        widget
+    }
+
+    /// A widget whose read could not be made: never empty, since nothing was learned.
+    fn unknown(&self, mut widget: wire::RoomWidget) -> wire::RoomWidget {
+        widget.state = wire::RoomWidgetState::Unknown as i32;
+        widget.invite = shared::read_failed(EN);
+        widget.a11y_label = spoken(&widget.name, &widget.invite);
+        widget
+    }
+
+    fn content(
+        mut widget: wire::RoomWidget,
+        count_label: String,
+        said: &str,
+        face: wire::room_widget::Face,
+    ) -> wire::RoomWidget {
+        widget.state = wire::RoomWidgetState::Content as i32;
+        widget.holds = true;
+        widget.count_label = count_label;
+        widget.a11y_label = spoken(&widget.name, said);
+        widget.face = Some(face);
+        widget
+    }
+
+    fn calendar_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
         let day = b.door.today();
-        let low = b.door.shift_day(&day, -7);
+        let handler = self.widget_handler(b, "calendar", has, calendar::CALENDAR);
+        let mut widget = self.widget(
+            b,
+            "calendar",
+            "calendar",
+            home_words::app_calendar(EN),
+            "Calendar",
+            handler,
+        );
+        let date = wire::RoomWidgetDay {
+            weekday: weekday_long(&day),
+            day_of_month: crate::kit::civil::day_of_month_of(&day)
+                .map(|number| number.to_string())
+                .unwrap_or_default(),
+            ..wire::RoomWidgetDay::default()
+        };
+        let Ok(today) = calendar::widget_events(b, &day) else {
+            return self.unknown(widget);
+        };
+        if today.is_empty() && !has {
+            // AN EMPTY CALENDAR KEEPS ITS DATE (FirstHome): the weekday and the day, then its invitation.
+            widget.face = Some(wire::room_widget::Face::Day(date));
+            return Self::empty(
+                b,
+                widget,
+                "calendar",
+                false,
+                &home_words::tile_quiet_calendar(EN),
+                &home_words::tile_empty_calendar(EN),
+                &home_words::tile_calendar_refused(EN),
+            );
+        }
+        // WHAT IS STILL TO COME on the day, or still running: an event over by now is not drawn.
+        let now = now_minute_of(&b.door.now_local());
+        let coming: Vec<&calendar::WidgetEvent> = today
+            .iter()
+            .filter(|event| event.all_day || event.ends_minute > now)
+            .collect();
+        let rest = coming.len().saturating_sub(DAY_EVENTS);
+        let foot = if coming.is_empty() {
+            if today.is_empty() {
+                home_words::tile_agenda_none_today(EN)
+            } else {
+                home_words::tile_agenda_finished_today(EN)
+            }
+        } else if rest > 0 {
+            fill(
+                &home_words::tile_agenda_foot_more(EN),
+                &[("n", &rest.to_string())],
+            )
+        } else {
+            home_words::app_calendar(EN)
+        };
+        let events: Vec<wire::RoomWidgetEvent> = coming
+            .iter()
+            .take(DAY_EVENTS)
+            .map(|event| wire::RoomWidgetEvent {
+                title: event.title.clone(),
+                span: if event.all_day {
+                    shared::all_day(EN)
+                } else if event.to.is_empty() {
+                    event.from.clone()
+                } else {
+                    format!("{} – {}", event.from, event.to)
+                },
+                hue_key: event.hue_key.clone(),
+            })
+            .collect();
+        let lead = events
+            .first()
+            .map_or(foot.as_str(), |event| event.title.as_str());
+        let said = format!("{} {}, {lead}", date.weekday, date.day_of_month);
+        Self::content(
+            widget,
+            String::new(),
+            &said,
+            wire::room_widget::Face::Day(wire::RoomWidgetDay {
+                events,
+                foot,
+                ..date
+            }),
+        )
+    }
+
+    fn reminders_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
+        let day = b.door.today();
         let next = b.door.shift_day(&day, 1);
         let from = b.door.day_start(&day);
         let to = b.door.day_start(&next);
-        let floating_from = format!("{day}T00:00");
-        let floating_to = format!("{day}T23:59");
-        let day_one = first::day_one(live_counts);
-        let has_events = first::holds_count(live_counts, "event");
-        let has_tasks = first::holds_count(live_counts, "task");
-        let has_photos = first::holds_count(live_counts, "photo");
-        let has_people = first::holds_count(live_counts, "person");
-        let has_money = first::holds_count(live_counts, "txn");
-        let has_health = first::holds_count(live_counts, "workout");
-        let has_notes = first::holds_count(live_counts, "note");
-        let has_docs = first::holds_count(live_counts, "document");
-        let has_locker = first::holds_count(live_counts, "locker_item");
-
-        let mut events: Vec<String> = Vec::new();
-        if let Ok(short) = b.run(
-            &cal_reads::TODAY_SHORT,
-            &Args::new()
-                .day("day", &day)
-                .text("from", &from)
-                .text("to", &to)
-                .text("floating_from", &floating_from)
-                .text("floating_to", &floating_to)
-                .text("low", &low)
-                .text("high", &to),
-        ) {
-            events.extend(short.rows.into_iter().take(2).map(|ev| ev.title));
-        }
-        let mut tasks: Vec<String> = Vec::new();
-        if let Ok(due) = b.run(
+        let handler = self.widget_handler(b, "reminders", has, reminders::REMINDERS);
+        let widget = self.widget(
+            b,
+            widgets::REMINDERS,
+            "reminders",
+            home_words::app_reminders(EN),
+            "Check",
+            handler,
+        );
+        let owed = match b.run(
             &task_reads::TODAY_DUE,
             &Args::new()
                 .day("day", &day)
                 .text("from", &from)
                 .text("to", &to)
-                .text("floating_from", &floating_from)
-                .text("floating_to", &floating_to)
+                .text("floating_from", format!("{day}T00:00"))
+                .text("floating_to", format!("{day}T23:59"))
                 .text("low", &day)
                 .text("high", &to),
         ) {
-            tasks.extend(due.rows.into_iter().take(2).map(|t| t.title));
-        }
-
-        let mut out = Vec::new();
-        if day_one {
-            out.push(blocks::prose(&home_words::home_welcome(EN)));
-        }
-
-        let calendar_lines = if events.is_empty() {
-            vec![self.empty_line(
-                b,
-                "calendar",
-                has_events,
-                &home_words::tile_quiet_calendar(EN),
-                &home_words::tile_empty_calendar(EN),
-                &home_words::tile_calendar_refused(EN),
-            )]
-        } else {
-            events
+            Ok(answer) => answer.rows,
+            Err(_) => return self.unknown(widget),
         };
-        let calendar_refs: Vec<&str> = calendar_lines.iter().map(String::as_str).collect();
-        let h_cal = self.widget_handler(b, "calendar", has_events, calendar::CALENDAR);
-        out.push(blocks::glance(
-            &mut b.sel,
-            "tile/calendar",
-            &home_words::app_calendar(EN),
-            &calendar_refs,
-            glyph("Calendar", ""),
-            h_cal,
-        ));
-
-        let reminders_empty = if b.door.reminders_source() {
-            home_words::tile_empty_reminders(EN)
-        } else {
-            home_words::tile_empty_reminders_by_hand(EN)
-        };
-        let reminder_lines = if tasks.is_empty() {
-            vec![self.empty_line(
+        if owed.is_empty() {
+            let by_hand = if b.door.reminders_source() {
+                home_words::tile_empty_reminders(EN)
+            } else {
+                home_words::tile_empty_reminders_by_hand(EN)
+            };
+            return Self::empty(
                 b,
+                widget,
                 "reminders",
-                has_tasks,
-                &words::widget_nothing(EN),
-                &reminders_empty,
+                has,
+                &home_words::tile_reminders_none(EN),
+                &by_hand,
                 &home_words::tile_reminders_refused(EN),
-            )]
-        } else {
-            tasks
-        };
-        let reminder_refs: Vec<&str> = reminder_lines.iter().map(String::as_str).collect();
-        let h_rem = self.widget_handler(b, "reminders", has_tasks, reminders::REMINDERS);
-        out.push(blocks::glance(
-            &mut b.sel,
-            "tile/reminders",
-            &home_words::app_reminders(EN),
-            &reminder_refs,
-            glyph("Check", ""),
-            h_rem,
-        ));
+            );
+        }
+        let count = owed.len().to_string();
+        let said = format!("{count} {}", home_words::tile_reminders_due(EN));
+        let titles = owed.into_iter().take(DUE_TITLES).map(|t| t.title).collect();
+        Self::content(
+            widget,
+            count,
+            &said,
+            wire::room_widget::Face::Checklist(wire::RoomWidgetChecklist {
+                titles,
+                caption: shared::today(EN),
+            }),
+        )
+    }
 
-        let photos_line = self.empty_line(
+    fn photos_widget(
+        &self,
+        b: &mut Build<'_>,
+        has: bool,
+        live_counts: Option<&BTreeMap<String, usize>>,
+    ) -> wire::RoomWidget {
+        let handler = self.widget_handler(b, "photos", has, PHOTOS);
+        let widget = self.widget(
             b,
             "photos",
-            has_photos,
-            &home_words::app_photos(EN),
-            &home_words::tile_empty_photos(EN),
-            &home_words::tile_photos_refused(EN),
+            "photos",
+            home_words::app_photos(EN),
+            "Image",
+            handler,
         );
-        let h_photo = self.widget_handler(b, "photos", has_photos, PHOTOS);
-        out.push(blocks::glance(
-            &mut b.sel,
-            "tile/photos",
-            &home_words::app_photos(EN),
-            &[photos_line.as_str()],
-            glyph("Image", ""),
-            h_photo,
-        ));
+        if !has {
+            return Self::empty(
+                b,
+                widget,
+                "photos",
+                false,
+                &home_words::app_photos(EN),
+                &home_words::tile_empty_photos(EN),
+                &home_words::tile_photos_refused(EN),
+            );
+        }
+        // THE NEWEST FOUR: a thumb's ref is the photo's id; the shell draws grey for a photograph whose
+        // bytes are not on this phone yet.
+        let Ok(newest) = b.run(&photo_reads::LIBRARY, &Args::new()) else {
+            return self.unknown(widget);
+        };
+        let thumbs = newest
+            .rows
+            .into_iter()
+            .take(PHOTO_CELLS)
+            .map(|photo| wire::RoomThumb {
+                r#ref: photo.id,
+                alt: photo.title,
+                hue_key: "photos".to_owned(),
+            })
+            .collect();
+        let total = live_counts
+            .and_then(|counts| counts.get("photo"))
+            .copied()
+            .unwrap_or_default();
+        let noun = counted_noun(
+            total,
+            home_words::tile_photos_count_one(EN),
+            home_words::tile_photos_count_many(EN),
+        );
+        Self::content(
+            widget,
+            total.to_string(),
+            &format!("{total} {noun}"),
+            wire::room_widget::Face::Mosaic(wire::RoomWidgetMosaic {
+                thumbs,
+                ..wire::RoomWidgetMosaic::default()
+            }),
+        )
+    }
 
-        let counted = |n: usize, one: String, many: String| {
-            format!("{n} {}", if n == 1 { one } else { many })
-        };
-        let count_line = |kind: &str, one: String, many: String| {
-            live_counts.as_ref().map_or_else(
-                || shared::read_failed(EN),
-                |counts| counted(counts.get(kind).copied().unwrap_or_default(), one, many),
+    fn money_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
+        let widget = self.widget(
+            b,
+            "money",
+            "money",
+            words::home_money_tile(EN),
+            "Coin",
+            Handler::Open(money::MONEY.to_owned()),
+        );
+        if !has {
+            return Self::empty(
+                b,
+                widget,
+                "money",
+                false,
+                &home_words::tile_quiet_money(EN),
+                &home_words::tile_empty_money(EN),
+                &home_words::tile_empty_money(EN),
+            );
+        }
+        match money::month_spend(b, b.door.now_ms()) {
+            Ok(Some((figure, month))) => {
+                let caption = fill(&home_words::tile_money_caption(EN), &[("month", &month)]);
+                let said = format!("{figure} {caption}");
+                Self::content(
+                    widget,
+                    String::new(),
+                    &said,
+                    wire::room_widget::Face::Glance(wire::RoomWidgetGlance { figure, caption }),
+                )
+            }
+            Ok(None) => Self::empty(
+                b,
+                widget,
+                "money",
+                true,
+                &home_words::tile_quiet_money(EN),
+                &home_words::tile_empty_money(EN),
+                &home_words::tile_empty_money(EN),
+            ),
+            Err(_) => self.unknown(widget),
+        }
+    }
+
+    fn health_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
+        let handler = self.widget_handler(b, "health", has, HEALTH);
+        let widget = self.widget(
+            b,
+            "health",
+            "health",
+            words::home_health_tile(EN),
+            "Footprints",
+            handler,
+        );
+        let day = b.door.today();
+        let steps = health::owner_id(b).ok().and_then(|owner| {
+            b.run(
+                &health_reads::DAY_TOTALS,
+                &Args::new().text("person", &owner).day("day", &day),
             )
-        };
-        let people_line = if has_people {
-            count_line(
-                "person",
-                home_words::tile_people_count_one(EN),
-                home_words::tile_people_count_many(EN),
-            )
-        } else if first::refused(b.door, "people") {
-            home_words::tile_contacts_refused(EN)
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().find(|row| row.metric == "steps"))
+        });
+        let figure = steps
+            .map(|row| crate::kit::quantity::grouped(crate::kit::quantity::round(row.value)))
+            .unwrap_or_default();
+        if figure.is_empty() && !has {
+            let teach = if b.door.reminders_source() {
+                home_words::tile_empty_health(EN)
+            } else {
+                home_words::tile_empty_health_connect(EN)
+            };
+            return Self::empty(b, widget, "health", false, &teach, &teach, &teach);
+        }
+        let caption = if figure.is_empty() {
+            String::new()
         } else {
-            home_words::tile_empty_people(EN)
+            crate::strings::quantity::unit_steps(EN)
         };
-        let money_line = if has_money {
-            money::month_spend(b, b.door.now_ms()).unwrap_or_else(|_| shared::read_failed(EN))
-        } else {
-            home_words::tile_empty_money(EN)
+        let said = format!("{figure} {caption}");
+        Self::content(
+            widget,
+            String::new(),
+            said.trim(),
+            wire::room_widget::Face::Glance(wire::RoomWidgetGlance { figure, caption }),
+        )
+    }
+
+    fn people_widget(
+        &self,
+        b: &mut Build<'_>,
+        has: bool,
+        live_counts: Option<&BTreeMap<String, usize>>,
+    ) -> wire::RoomWidget {
+        let handler = self.widget_handler(b, "people", has, people::PEOPLE);
+        let widget = self.widget(
+            b,
+            "people",
+            "people",
+            words::home_people_tile(EN),
+            "User",
+            handler,
+        );
+        let Some(counts) = live_counts else {
+            return self.unknown(widget);
         };
-        let health_line = if has_health {
-            home_words::app_health(EN)
-        } else if b.door.reminders_source() {
-            home_words::tile_empty_health(EN)
-        } else {
-            home_words::tile_empty_health_connect(EN)
+        if !has {
+            return Self::empty(
+                b,
+                widget,
+                "people",
+                false,
+                &home_words::tile_empty_people(EN),
+                &home_words::tile_empty_people(EN),
+                &home_words::tile_contacts_refused(EN),
+            );
+        }
+        let total = counts.get("person").copied().unwrap_or_default();
+        let caption = counted_noun(
+            total,
+            home_words::tile_people_count_one(EN),
+            home_words::tile_people_count_many(EN),
+        );
+        let said = format!("{total} {caption}");
+        Self::content(
+            widget,
+            total.to_string(),
+            &said,
+            wire::room_widget::Face::Glance(wire::RoomWidgetGlance {
+                figure: total.to_string(),
+                caption,
+            }),
+        )
+    }
+
+    fn locker_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
+        let widget = self.widget(
+            b,
+            "locker",
+            "locker",
+            words::home_locker_tile(EN),
+            "Lock",
+            Handler::Open(LOCKER.to_owned()),
+        );
+        if !has {
+            let teach = home_words::tile_empty_locker(EN);
+            return Self::empty(b, widget, "locker", false, &teach, &teach, &teach);
+        }
+        // HOW MANY AND WHETHER IT IS OPEN, never an item: a launcher says nothing a locked Locker holds.
+        let figure = home_words::tile_locker_locked(EN);
+        let said = figure.clone();
+        let caption = widget.name.clone();
+        Self::content(
+            widget,
+            String::new(),
+            &said,
+            wire::room_widget::Face::Glance(wire::RoomWidgetGlance { figure, caption }),
+        )
+    }
+
+    fn notes_widget(
+        &self,
+        b: &mut Build<'_>,
+        has: bool,
+        live_counts: Option<&BTreeMap<String, usize>>,
+    ) -> wire::RoomWidget {
+        let widget = self.widget(
+            b,
+            "notes",
+            "notes",
+            words::home_notes_tile(EN),
+            "Journal",
+            Handler::Open(NOTES.to_owned()),
+        );
+        if !has {
+            let teach = home_words::tile_empty_notes(EN);
+            return Self::empty(b, widget, "notes", false, &teach, &teach, &teach);
+        }
+        let Ok(newest) = b.run(&note_reads::LIST, &Args::new()) else {
+            return self.unknown(widget);
         };
-        let locker_line = if has_locker {
-            home_words::tile_locker_locked(EN)
-        } else {
-            home_words::tile_empty_locker(EN)
+        let Some(first) = newest.rows.into_iter().next() else {
+            return self.unknown(widget);
         };
-        let notes_line = if has_notes {
-            count_line(
-                "note",
-                home_words::tile_notes_count_one(EN),
-                home_words::tile_notes_count_many(EN),
-            )
-        } else {
-            home_words::tile_empty_notes(EN)
+        let today = b.door.today();
+        let day = b
+            .door
+            .wall_time(&first.at)
+            .unwrap_or_else(|| first.at.clone());
+        let meta = edited_line(day.get(..10).unwrap_or(&day), &today);
+        let total = live_counts
+            .and_then(|counts| counts.get("note"))
+            .copied()
+            .unwrap_or_default();
+        let noun = counted_noun(
+            total,
+            home_words::tile_notes_count_one(EN),
+            home_words::tile_notes_count_many(EN),
+        );
+        Self::content(
+            widget,
+            total.to_string(),
+            &format!("{total} {noun}"),
+            wire::room_widget::Face::Line(wire::RoomWidgetLine {
+                title: first.title,
+                meta,
+            }),
+        )
+    }
+
+    fn docs_widget(
+        &self,
+        b: &mut Build<'_>,
+        has: bool,
+        live_counts: Option<&BTreeMap<String, usize>>,
+    ) -> wire::RoomWidget {
+        let widget = self.widget(
+            b,
+            "docs",
+            "docs",
+            words::home_docs_tile(EN),
+            "FileText",
+            Handler::Open(DOCS.to_owned()),
+        );
+        if !has {
+            let teach = home_words::tile_empty_docs(EN);
+            return Self::empty(b, widget, "docs", false, &teach, &teach, &teach);
+        }
+        let Ok(newest) = b.run(&doc_reads::TOP_LEVEL, &Args::new()) else {
+            return self.unknown(widget);
         };
-        let docs_line = if has_docs {
-            count_line(
-                "document",
-                home_words::tile_docs_count_one(EN),
-                home_words::tile_docs_count_many(EN),
-            )
-        } else {
-            home_words::tile_empty_docs(EN)
+        let Some(first) = newest.rows.into_iter().next() else {
+            return self.unknown(widget);
         };
-        let health_handler = self.widget_handler(b, "health", has_health, HEALTH);
-        let people_handler = self.widget_handler(b, "people", has_people, people::PEOPLE);
-        out.push(blocks::tiles(vec![
-            blocks::tile(
-                &mut b.sel,
-                "tile/money",
-                &words::home_money_tile(EN),
-                &money_line,
-                glyph("Coin", ""),
-                Handler::Open(money::MONEY.to_owned()),
-            ),
-            blocks::tile(
-                &mut b.sel,
-                "tile/health",
-                &words::home_health_tile(EN),
-                &health_line,
-                glyph("Heart", ""),
-                health_handler,
-            ),
-            blocks::tile(
-                &mut b.sel,
-                "tile/people",
-                &words::home_people_tile(EN),
-                &people_line,
-                glyph("Users", ""),
-                people_handler,
-            ),
-            blocks::tile(
-                &mut b.sel,
-                "tile/locker",
-                &words::home_locker_tile(EN),
-                &locker_line,
-                glyph("Lock", ""),
-                Handler::Open(LOCKER.to_owned()),
-            ),
-            blocks::tile(
-                &mut b.sel,
-                "tile/notes",
-                &words::home_notes_tile(EN),
-                &notes_line,
-                glyph("Journal", ""),
-                Handler::Open(NOTES.to_owned()),
-            ),
-            blocks::tile(
-                &mut b.sel,
-                "tile/docs",
-                &words::home_docs_tile(EN),
-                &docs_line,
-                glyph("FileText", ""),
-                Handler::Open(DOCS.to_owned()),
-            ),
-        ]));
-        out
+        let total = live_counts
+            .and_then(|counts| counts.get("document"))
+            .copied()
+            .unwrap_or_default();
+        let noun = counted_noun(
+            total,
+            home_words::tile_docs_count_one(EN),
+            home_words::tile_docs_count_many(EN),
+        );
+        Self::content(
+            widget,
+            total.to_string(),
+            &format!("{total} {noun}"),
+            wire::room_widget::Face::Line(wire::RoomWidgetLine {
+                title: first.title,
+                meta: docs::format_bytes(first.size),
+            }),
+        )
     }
 
     fn empty_line(
@@ -380,22 +699,71 @@ impl Home {
         }
     }
 
-    fn backup_status(&self, b: &mut Build<'_>) -> String {
+    /// Where the vault stands, said under its name: the words, their tone and the one verb.
+    fn backup_status(&self, b: &mut Build<'_>) -> (String, wire::RoomTone, String) {
+        let none = (String::new(), wire::RoomTone::Neutral, String::new());
         let Ok((line, reading, now)) = shell::the_line(b.door) else {
-            return String::new();
+            return none;
         };
         if !reading.destinations.is_empty() {
-            return line.status;
+            return (line.status, shell::tone_of(line.tone), String::new());
         }
         if crate::backup::line::pair_owed(&reading, now) {
-            format!(
-                "{} · {}",
+            (
                 home_words::home_backup_unpaired_status(EN),
-                home_words::home_backup_unpaired_action(EN)
+                wire::RoomTone::Seam,
+                home_words::home_backup_unpaired_action(EN),
             )
         } else {
-            String::new()
+            none
         }
+    }
+}
+
+/// The day's full name, "Wednesday", or empty for a day that does not parse.
+fn weekday_long(day: &str) -> String {
+    use crate::strings::shared as w;
+    match crate::kit::civil::iso_weekday_of(day) {
+        Some(1) => w::weekday_full_mon(EN),
+        Some(2) => w::weekday_full_tue(EN),
+        Some(3) => w::weekday_full_wed(EN),
+        Some(4) => w::weekday_full_thu(EN),
+        Some(5) => w::weekday_full_fri(EN),
+        Some(6) => w::weekday_full_sat(EN),
+        Some(7) => w::weekday_full_sun(EN),
+        _ => String::new(),
+    }
+}
+
+/// "Edited today", "Edited yesterday", else "Edited 4 Nov".
+fn edited_line(day: &str, today: &str) -> String {
+    if day.is_empty() {
+        return String::new();
+    }
+    if day == today {
+        home_words::tile_notes_edited_today(EN)
+    } else if crate::kit::civil::plus_days(today, -1).as_deref() == Some(day) {
+        home_words::tile_notes_edited_yesterday(EN)
+    } else {
+        fill(
+            &home_words::tile_notes_edited_on(EN),
+            &[("day", &crate::kit::civil::short_date(EN, day))],
+        )
+    }
+}
+
+/// The noun for `count`: singular only at exactly one.
+fn counted_noun(count: usize, one: String, many: String) -> String {
+    if count == 1 { one } else { many }
+}
+
+/// What a screen reader says for a widget: "Open Photos, 812 photos".
+fn spoken(name: &str, said: &str) -> String {
+    let open = fill(&home_words::open_app(EN), &[("name", name)]);
+    if said.is_empty() {
+        open
+    } else {
+        format!("{open}, {said}")
     }
 }
 
@@ -407,6 +775,9 @@ impl RoomScreen for Home {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         b.watch(&BACKUP_TABLES);
         b.watch(&["entity", centraid_core::vaults::SHELF_TABLE]);
+        if !b.door.founded() {
+            return first::welcome(b);
+        }
         let live_counts = first::counts(b);
         if !first::welcomed(b.door) && first::day_one(live_counts.as_ref()) {
             return first::welcome(b);
@@ -419,7 +790,26 @@ impl RoomScreen for Home {
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| words::home_title(EN));
 
-        let backup_status = self.backup_status(b);
+        let (status, status_tone, status_verb) = self.backup_status(b);
+        let lockup = wire::RoomLockup {
+            initial: vault_title
+                .chars()
+                .next()
+                .map(|letter| letter.to_uppercase().collect())
+                .unwrap_or_default(),
+            hue_key: Some(b.door.vault_id())
+                .filter(|id| !id.is_empty())
+                .map(|id| centraid_design::identity_hue_key(&id).to_owned())
+                .unwrap_or_default(),
+            status_selector_id: if status.is_empty() {
+                String::new()
+            } else {
+                b.sel.on("home/status", Handler::Open(BACKUP.to_owned()))
+            },
+            status,
+            status_tone: status_tone as i32,
+            status_verb,
+        };
 
         let tabs = vec![
             frame::tab(
@@ -433,7 +823,7 @@ impl RoomScreen for Home {
                 &mut b.sel,
                 "tab/chat",
                 &home_words::band_chat(EN),
-                "NewChat",
+                "Sparkle",
                 false,
             ),
             frame::tab(
@@ -444,7 +834,7 @@ impl RoomScreen for Home {
                 false,
             ),
         ];
-        let band = frame::band(tabs, None, Some(Handler::SearchOpen), &mut b.sel);
+        let band = frame::band(tabs, None, None, &mut b.sel);
 
         let mut search_slot = wire::RoomSearch {
             open: b.ui.search_open(),
@@ -659,11 +1049,19 @@ impl RoomScreen for Home {
 
         let builder = room(wire::RoomKind::Home, HOME)
             .title(&vault_title)
-            .subtitle(&backup_status)
+            .lockup(lockup)
+            .key(
+                &mut b.sel,
+                "home/search",
+                wire::RoomKeyRole::Tool,
+                "Search",
+                &home_words::home_search_placeholder(EN),
+                Handler::SearchOpen,
+            )
             .key(
                 &mut b.sel,
                 "tile/settings",
-                wire::RoomKeyRole::Verb,
+                wire::RoomKeyRole::Tool,
                 "Settings",
                 &settings_words::settings_title(EN),
                 Handler::Open(SETTINGS.to_owned()),
@@ -684,9 +1082,8 @@ impl RoomScreen for Home {
         match tag {
             "tab:tab/backup" | "tab/backup" => Outcome::push(BACKUP),
             "tab:tab/chat" | "tab/chat" => Outcome::push(CHAT),
-            first::START => {
-                first::mark_welcomed(e.door);
-                Outcome::replace(HOME)
+            first::START | first::RESTORE => {
+                first::welcome_on(e.door, tag).unwrap_or_default()
             }
             tag if tag.starts_with("go:") => Outcome::push(&tag["go:".len()..]),
             _ => Outcome::default(),

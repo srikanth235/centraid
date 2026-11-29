@@ -77,12 +77,6 @@ meta = "#A39E95"
 # The dark pairs are read off the Design rules board
 # (`design/mockups/DesignRules.dc.html`, "Each accent gets two dark values").
 
-# The shell's own colour: Welcome, Home, Chat, Backup.
-[shell]
-light = "#1F4A45"
-dark_fill = "#2E7268"
-dark_text = "#7FC4B8"
-
 # The eight apps. `tint` and `dark_tint` are the accent chip's ground (a status chip in the app's
 # own good news: `TONE_ACCENT`), read off the Money boards (`#ECEAF6` under `#27388B`) and made
 # the same way for the others. `tile` is the bright colour on tiles and icons where it is
@@ -517,6 +511,23 @@ pageMargin = 18
 readableWidth = 720
 targetMinCoarse = 44
 targetMinFine = 34
+# Home's widget grid (the Home board): four columns, a floor each row never drops below, and the gap and
+# inner padding between them. A small widget takes one column, a medium two, a large all four.
+widgetColumns = 4
+widgetGap = 14
+widgetInset = 20
+widgetMosaicGap = 2
+widgetPad = 12
+widgetRadiusLarge = 22
+widgetRadiusSmall = 18
+widgetRowFloor = 74
+# The Android board draws the same grid with its own metrics.
+widgetAndroidGap = 12
+widgetAndroidInset = 16
+widgetAndroidMosaicGap = 4
+widgetAndroidRadiusLarge = 28
+widgetAndroidRadiusSmall = 24
+widgetAndroidRowFloor = 80
 
 [[native.app]]
 id = "notes"

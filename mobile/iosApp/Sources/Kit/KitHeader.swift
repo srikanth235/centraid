@@ -54,7 +54,7 @@ struct KitAccentKey: View {
 
     var body: some View {
         Button(action: action) {
-            CentraidIconView(iconKey: iconKey, tint: .white, size: 18)
+            CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 18)
                 .frame(width: 30, height: 30)
         }
         .buttonStyle(.borderedProminent)

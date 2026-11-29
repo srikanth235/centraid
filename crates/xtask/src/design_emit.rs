@@ -956,7 +956,6 @@ fn color_assets(tokens: &Tokens) -> Vec<ColorAsset> {
             dark: dark.clone(),
         });
     }
-    accent_assets(&mut out, "shell", "", &tokens.shell, false);
     for (id, accent) in &tokens.app {
         accent_assets(&mut out, "app", id, accent, true);
     }

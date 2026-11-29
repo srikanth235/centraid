@@ -208,14 +208,14 @@ struct KitPillButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if !iconKey.isEmpty { CentraidIconView(iconKey: iconKey, tint: .white, size: 16) }
+                if !iconKey.isEmpty { CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 16) }
                 Text(label)
                     .kitType(.row)
                     .fontWeight(.semibold)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(enabled ? Color.white : Surface.meta)
+            .foregroundStyle(enabled ? accent.onFill : Surface.meta)
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
             .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -247,7 +247,7 @@ struct KitTile: View {
     private var side: CGFloat { size * min(scaleBase, 2) }
 
     var body: some View {
-        CentraidIconView(iconKey: iconKey, tint: .white, size: (side * 0.5).rounded())
+        CentraidIconView(iconKey: iconKey, tint: fill == nil ? accent.onFill : .white, size: (side * 0.5).rounded())
             .frame(width: side, height: side)
             .background(fill ?? accent.fill, in: RoundedRectangle(cornerRadius: side * CentraidGeometry.iconChipRadiusRatio, style: .continuous))
             .accessibilityHidden(true)

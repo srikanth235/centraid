@@ -1049,6 +1049,22 @@
       "x": 4230,
       "y": 3480
     },
+    "CalendarWidgets.dc.html": {
+      "h": 1290,
+      "page": "light",
+      "title": "1 · Calendar and Reminders widgets (iPhone and Android)",
+      "w": 880,
+      "x": 2850,
+      "y": 23200
+    },
+    "CalendarWidgetsDark.dc.html": {
+      "h": 1290,
+      "page": "dark",
+      "title": "1 · Calendar and Reminders widgets (iPhone and Android) · dark",
+      "w": 880,
+      "x": 2850,
+      "y": 23200
+    },
     "CalendarYear.dc.html": {
       "h": 844,
       "page": "light",
@@ -3713,6 +3729,22 @@
       "x": 1410,
       "y": 2008
     },
+    "PartHeaderLockup.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Header lockup",
+      "w": 390,
+      "x": 1880,
+      "y": 5107
+    },
+    "PartHeaderLockupDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Header lockup · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 5107
+    },
     "PartHero.dc.html": {
       "h": 800,
       "page": "parts",
@@ -3983,6 +4015,22 @@
       "title": "Part · Wall · dark",
       "w": 390,
       "x": 940,
+      "y": 5107
+    },
+    "PartWidgets.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Widgets",
+      "w": 390,
+      "x": 1410,
+      "y": 5107
+    },
+    "PartWidgetsDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Widgets · dark",
+      "w": 390,
+      "x": 1410,
       "y": 5107
     },
     "People.dc.html": {
@@ -5972,6 +6020,7 @@
     "AndroidRecoveryKey.dc.html",
     "HomeWidgets.dc.html",
     "HealthWidgets.dc.html",
+    "CalendarWidgets.dc.html",
     "WelcomeDark.dc.html",
     "HomeWidgetsDark.dc.html",
     "BackupSettingsDark.dc.html",

@@ -39,6 +39,7 @@ pub mod shell;
 pub mod snapshot;
 pub mod ui;
 pub mod versions;
+pub mod widgets;
 
 pub use door::{Done, Door, Refused, ResolvedRoomMoment};
 pub use host::RoomRuntime;

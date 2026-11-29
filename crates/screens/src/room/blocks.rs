@@ -551,6 +551,12 @@ pub fn glance(
     }))
 }
 
+/// Home's widgets, folded: the widgets in board order and the rows they pack into.
+#[must_use]
+pub fn widgets(widgets: wire::RoomWidgets) -> wire::RoomBlock {
+    block(B::Widgets(widgets))
+}
+
 pub fn trash_row(
     sel: &mut Sel,
     id: &str,

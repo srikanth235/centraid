@@ -106,7 +106,7 @@ fn a_shell_opens_settings_by_key_and_a_pick_lands_in_the_device_store() {
     };
     let welcome = open(&handle, "home", "home", true);
     let welcome_room = welcome.room.as_ref().unwrap();
-    assert_eq!(welcome_room.kind, wire::RoomKind::Stage as i32);
+    assert_eq!(welcome_room.kind, wire::RoomKind::SystemPlace as i32);
     assert_eq!(welcome_room.key, "welcome");
     let home = send(&handle, welcome.instance, tap("welcome/start")).remove(0);
     assert_eq!(home.depth, 1);

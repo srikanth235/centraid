@@ -500,7 +500,7 @@ struct KitInkButton: View {
     /// drawn: the fill colour with meta ink, never hidden, never faded.
     private var ink: Color {
         guard enabled else { return Surface.meta }
-        return destructive ? StateColor.red.text : .white
+        return destructive ? StateColor.red.text : accent.onFill
     }
 
     var body: some View {

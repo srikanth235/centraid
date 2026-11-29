@@ -73,6 +73,8 @@ struct RoomView: View {
 
     private var room: Centraid_Core_V1_Room { shown.room }
 
+    private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
+
     private var callbacks: RoomCallbacks {
         RoomCallbacks(
             tap: { store.tap(instance: shown.instance, selectorID: $0) },
@@ -120,7 +122,10 @@ struct RoomView: View {
 
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         VStack(spacing: 0) {
-            if room.hasHeader, !room.header.subtitle.isEmpty {
+            if lockedUp {
+                RoomLockupBar(header: room.header, onTap: callbacks.tap)
+            }
+            if room.hasHeader, !lockedUp, !room.header.subtitle.isEmpty {
                 RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
@@ -131,13 +136,15 @@ struct RoomView: View {
             roomBodyContent(readable: readable)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.proseCard, room.kind == .home)
         .background(Surface.page.ignoresSafeArea())
         .navigationTitle(room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
-            roomToolbar(largeLeadingTitle: largeLeadingTitle)
+            if !lockedUp { roomToolbar(largeLeadingTitle: largeLeadingTitle) }
         }
+        .toolbar(lockedUp ? .hidden : .automatic, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             roomBottomChrome
                 .readableColumn()
@@ -754,7 +761,31 @@ private struct RoomBandBar: View {
 
     @Environment(\.colorScheme) private var scheme
 
+    private var isShellBand: Bool {
+        band.homeSelectorID.isEmpty && band.searchSelectorID.isEmpty
+            && !band.hasMore && band.moreSelectorID.isEmpty && !band.tabs.isEmpty
+    }
+
     var body: some View {
+        if isShellBand {
+            HomeBand(
+                places: band.tabs.map { tab in
+                    BandPlace(
+                        id: tab.selectorID,
+                        label: tab.label,
+                        spoken: tab.label + (tab.selected ? ", " + KitWords.BAND_CURRENT : ""),
+                        iconKey: tab.icon,
+                        selected: tab.selected
+                    )
+                },
+                onSelect: onTap
+            )
+        } else {
+            appBand
+        }
+    }
+
+    private var appBand: some View {
         BandGlassGroup(spacing: BandMetrics.groupSpacing) {
             HStack(spacing: BandMetrics.plateGap) {
                 if !band.homeSelectorID.isEmpty {

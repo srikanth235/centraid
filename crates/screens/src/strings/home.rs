@@ -63,13 +63,25 @@ catalog! {
     plain tile_empty_reminders_by_hand = ("Write your first reminder", "Write your first reminder");
     plain tile_quiet_calendar = ("Nothing coming up", "Nothing coming up");
     plain tile_money_spent = ("{amount} spent", "{amount} spent");
-    plain tile_quiet_money = ("Nothing spent this month", "Nothing spent this month");
+    plain tile_quiet_money = ("Nothing spent", "Nothing spent");
     plain tile_empty_people = ("Import contacts", "Import contacts");
     plain tile_photos_refused = ("Photo access is off · Open Settings", "Photo access is off · Open Settings");
     plain tile_calendar_refused = ("Calendar access is off · Open Settings", "Calendar access is off · Open Settings");
     plain tile_contacts_refused = ("Contacts access is off · Open Settings", "Contacts access is off · Open Settings");
     plain tile_reminders_refused = ("Reminders access is off · Open Settings", "Reminders access is off · Open Settings");
     plain tile_empty_photos = ("Import your camera roll", "Import your camera roll");
+    plain open_app = ("Open {name}", "Open {name}");
+    plain tile_agenda_finished_today = ("No more events today", "No more events today");
+    plain tile_agenda_foot_more = ("Calendar · {n} more", "Calendar · {n} more");
+    plain tile_agenda_none_today = ("No events today", "No events today");
+    plain tile_reminders_due = ("due", "due");
+    plain tile_reminders_none = ("Nothing due today", "Nothing due today");
+    plain tile_money_caption = ("spent in {month}", "spent in {month}");
+    plain tile_notes_edited_on = ("Edited {day}", "Edited {day}");
+    plain tile_notes_edited_today = ("Edited today", "Edited today");
+    plain tile_notes_edited_yesterday = ("Edited yesterday", "Edited yesterday");
+    plain tile_photos_count_one = ("photo", "photo");
+    plain tile_photos_count_many = ("photos", "photos");
 
     // ---- first open and refused ----
     plain first_open_calendar = ("Your events and invitations, day by day.", "Your events and invitations, day by day.");

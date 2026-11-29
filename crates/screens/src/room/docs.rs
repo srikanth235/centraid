@@ -151,7 +151,7 @@ fn draft_key(door: &dyn Door, kind: &str) -> Option<String> {
     }
 }
 
-fn format_bytes(bytes: i64) -> String {
+pub(super) fn format_bytes(bytes: i64) -> String {
     crate::kit::quantity::Quantity::bytes(bytes.max(0))
         .words(EN, crate::kit::quantity::UnitsPref::Metric)
 }

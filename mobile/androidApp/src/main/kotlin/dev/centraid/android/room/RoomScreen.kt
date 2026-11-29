@@ -258,7 +258,12 @@ private fun RoomStandardLayout(
                             readyBlocks,
                             key = { idx, block -> block.selectorIdOf().ifEmpty { "block-$idx" } },
                         ) { _, block ->
-                            RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                            val prose = block.prose
+                            if (prose != null && readyBlocks.any { it.widgets != null }) {
+                                RoomProseBlock(prose, onTap, card = true)
+                            } else {
+                                RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                            }
                         }
                         if (search != null && search.open_ && search.ask != null) {
                             item(key = "search-ask") {
@@ -424,7 +429,10 @@ internal fun RoomHeaderSlot(
                 onPress = { onTap(back.selector_id) },
             )
         }
-        Column(Modifier.weight(1f)) {
+        val lockup = header.lockup
+        if (lockup != null) {
+            RoomLockupView(header.title, lockup, onTap, Modifier.weight(1f))
+        } else Column(Modifier.weight(1f)) {
             if (header.title.isNotEmpty()) {
                 KitText(
                     header.title,
@@ -479,7 +487,7 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(38.dp).clip(CircleShape).background(accent.fill), contentAlignment = Alignment.Center) {
-                    CentraidIcon(key.icon.ifEmpty { "Plus" }, tint = Color.White, size = 18.dp)
+                    CentraidIcon(key.icon.ifEmpty { "Plus" }, tint = accent.onFill, size = 18.dp)
                 }
             }
             RoomKeyRole.ROOM_KEY_ROLE_VERB -> KitPillButton(
@@ -490,6 +498,7 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
             )
             else -> IconKey(
                 iconKey = key.icon.ifEmpty { "MoreHoriz" },
+                bordered = key.role != RoomKeyRole.ROOM_KEY_ROLE_TOOL,
                 label = key.label.ifEmpty { KitWords.BAND_MORE },
                 testTag = key.selector_id.ifEmpty { "header-key" },
                 enabled = key.enabled,

@@ -1986,10 +1986,12 @@ final class RoomStore: ObservableObject {
                 ))
                 return
             }
+            let contextID = ObjectIdentifier(context)
             context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: check.reason) { [weak self] passed, error in
                 Task { @MainActor in
                     guard let self,
-                          self.ownerContext === context,
+                          let current = self.ownerContext,
+                          ObjectIdentifier(current) == contextID,
                           ownerTicket == self.ownerCheckGeneration,
                           Self.allows(effect: effect, responseEpoch: responseEpoch, secureEpochFloor: self.secureEpochFloor)
                     else { return }

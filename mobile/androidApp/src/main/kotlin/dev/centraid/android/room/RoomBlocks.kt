@@ -133,6 +133,7 @@ internal fun RoomBlockView(
         block.wall != null -> RoomWallBlock(block.wall!!, onTap, modifier)
         block.tiles != null -> RoomTilesBlock(block.tiles!!, onTap, modifier)
         block.glance != null -> RoomGlanceBlock(block.glance!!, onTap, modifier)
+        block.widgets != null -> RoomWidgetsBlock(block.widgets!!, onTap, modifier)
         block.trash != null -> RoomTrashBlock(block.trash!!, onTap, modifier)
         block.confirm != null -> RoomConfirmBlock(block.confirm!!, onTap, modifier)
         block.menu != null -> RoomMenuBlock(block.menu!!, onTap, modifier)
@@ -713,6 +714,7 @@ internal fun RoomProseBlock(
     prose: RoomProse,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
+    card: Boolean = false,
 ) {
     val linkColor = appAccent().text
     val annotated = remember(prose.text, prose.spans, linkColor) {
@@ -740,6 +742,21 @@ internal fun RoomProseBlock(
                 }
             }
         }
+    }
+    if (card) {
+        Text(
+            text = annotated,
+            style = kitTextStyle(KitType.Row),
+            color = Surface.ink,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Surface.card)
+                .padding(16.dp)
+                .testTag("block-prose"),
+        )
+        return
     }
     Text(
         text = annotated,

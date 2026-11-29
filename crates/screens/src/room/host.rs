@@ -976,6 +976,10 @@ impl Door for CtxDoor<'_> {
     fn vault_id(&self) -> String {
         self.ctx.vault_id()
     }
+
+    fn founded(&self) -> bool {
+        self.ctx.founded()
+    }
 }
 
 fn refused(refusal: &Refusal) -> CoreError {

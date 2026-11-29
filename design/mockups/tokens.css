@@ -13,8 +13,8 @@
   --text-ink: #1C1B19;
   --text-body: #4A4741;
   --text-meta: #6F6B64;
-  --shell: #1F4A45;
-  --shell-fill: #1F4A45;
+  --accent: #141414;
+  --on-accent: #FDFDFC;
   --app-calendar: #266FC4;
   --app-calendar-fill: #266FC4;
   --app-calendar-tint: #EEF3FA;
@@ -175,8 +175,8 @@
   --text-ink: #F2EFEA;
   --text-body: #C9C4BA;
   --text-meta: #A39E95;
-  --shell: #7FC4B8;
-  --shell-fill: #2E7268;
+  --accent: #EDEDEC;
+  --on-accent: #0E0E0E;
   --app-calendar: #569EF7;
   --app-calendar-fill: #2761B2;
   --app-calendar-tint: #202F41;

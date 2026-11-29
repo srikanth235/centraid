@@ -170,7 +170,7 @@ fn temporal_delta_ms(from: &str, to: &str) -> Option<i64> {
     Some(wall_ms(to).saturating_sub(wall_ms(from)))
 }
 
-fn now_minute_of(local: &str) -> u32 {
+pub(super) fn now_minute_of(local: &str) -> u32 {
     let Some(time) = local.get(11..16) else {
         return 0;
     };
@@ -530,6 +530,66 @@ fn event_segment(
         String::new()
     };
     Some((starts, ends, time_label, false))
+}
+
+/// One of today's events as Home's calendar widget words it: the span's two clock times (the end
+/// empty when the event runs past midnight), whether it is all day, and its calendar's colour.
+pub(super) struct WidgetEvent {
+    pub title: String,
+    pub from: String,
+    pub to: String,
+    pub all_day: bool,
+    pub ends_minute: u32,
+    pub hue_key: String,
+}
+
+/// Today's events that are single occurrences, soonest first, with the registered range reads the
+/// Calendar room itself starts from. A series is the Calendar room's to expand; Home does not.
+pub(super) fn widget_events(b: &mut Build<'_>, day: &str) -> Result<Vec<WidgetEvent>, Refused> {
+    let low = format!("{}T00:00", shift_day(day, -1));
+    let high = format!("{}T23:59:59.999Z", shift_day(day, 2));
+    let args = || Args::new().text("low", &low).text("high", &high);
+    let mut events = read_all_pages(b, &reads::RANGE_SHORT, args())?;
+    for event in read_all_pages(b, &reads::RANGE_LONG, args())? {
+        if !events.iter().any(|loaded| loaded.id == event.id) {
+            events.push(event);
+        }
+    }
+    let colours = b
+        .run(&reads::CALENDARS, &Args::new())
+        .map(|answer| answer.rows)
+        .unwrap_or_default();
+    let mut today: Vec<(u32, WidgetEvent)> = Vec::new();
+    for event in &events {
+        let Some((starts, ends, label, all_day)) = event_segment(event, day, b.door) else {
+            continue;
+        };
+        let calendar_id = event.calendar_id.as_deref().unwrap_or_default();
+        let colour = colours
+            .iter()
+            .find(|calendar| calendar.id == calendar_id)
+            .and_then(|calendar| calendar.color.as_deref());
+        // An event that began on an earlier day and runs into this one has no start to say.
+        let all_day = all_day || label.is_empty();
+        let to = if all_day || ends >= 1440 {
+            String::new()
+        } else {
+            format!("{:02}:{:02}", ends / 60, ends % 60)
+        };
+        today.push((
+            starts,
+            WidgetEvent {
+                title: event.title.clone(),
+                from: label,
+                to,
+                all_day,
+                ends_minute: if all_day { 1440 } else { ends },
+                hue_key: calendar_hue_key(calendar_id, colour),
+            },
+        ));
+    }
+    today.sort_by_key(|(starts, _)| *starts);
+    Ok(today.into_iter().map(|(_, event)| event).collect())
 }
 
 fn recurrence_key(

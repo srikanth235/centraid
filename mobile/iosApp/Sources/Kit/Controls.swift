@@ -28,6 +28,8 @@ struct KitIconKey: View {
     /// A floating key over content (Home's header): a round plate on the band's ground — Liquid
     /// Glass on iOS 26 — in place of the hairline frame.
     var glass: Bool = false
+    /// The glass plate drawn flat: the page's card colour and a hairline, no glass shadow (Home's header keys).
+    var flat: Bool = false
     var tint: String = "text"
     /// The glyph is filled in its ink (a toggle that is on).
     var solid: Bool = false
@@ -46,9 +48,16 @@ struct KitIconKey: View {
         Button(action: action) {
             ZStack {
                 if glass {
-                    Color.clear
-                        .frame(width: 40 * factor, height: 40 * factor)
-                        .bandGround(Circle(), solid: "bg", interactive: true)
+                    if flat {
+                        Circle()
+                            .fill(Surface.card)
+                            .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+                            .frame(width: 40 * factor, height: 40 * factor)
+                    } else {
+                        Color.clear
+                            .frame(width: 40 * factor, height: 40 * factor)
+                            .bandGround(Circle(), solid: "bg", interactive: true)
+                    }
                 } else if framed && round {
                     Circle()
                         .strokeBorder(Theme.color("lineStrong", scheme), lineWidth: CentraidGeometry.hairline)
@@ -84,7 +93,7 @@ struct KitIconKey: View {
 struct KitLink: View {
     let label: String
     var dense: Bool = false
-    /// A link that wears the surrounding page's colour (the words pages' teal) instead of the link blue.
+    /// A link that wears the surrounding page's colour (the words pages' ink) instead of the link blue.
     var tint: Color? = nil
     var identifier: String = ""
     /// The link's whole row is its hit area (a link alone on a row: a tap anywhere along it, which is
@@ -493,7 +502,7 @@ struct KitProgressBar: View {
     var onStage: Bool = false
     /// 2 is the rule of a progress line; a status card's bar (Backup's run) is 6.
     var height: CGFloat = 2
-    /// A fill that is no token (Backup's run wears the shell's teal), over the accent.
+    /// A fill that is no token (a bar in a state colour), over the accent.
     var fill: Color? = nil
 
     @Environment(\.colorScheme) private var scheme

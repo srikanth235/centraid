@@ -1,4 +1,4 @@
-room stage key="welcome"
+room system_place key="welcome"
   header title="Welcome to Centraid"
   ready
     prose "Apps and an assistant on this phone, backed up to your own devices."

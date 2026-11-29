@@ -51,6 +51,7 @@ import centraid.core.v1.RoomKeyRole
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomLinkSpan
 import centraid.core.v1.RoomLinked
+import centraid.core.v1.RoomLockup
 import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomMedia
 import centraid.core.v1.RoomMediaKind
@@ -81,7 +82,19 @@ import centraid.core.v1.RoomToggle
 import centraid.core.v1.RoomTone
 import centraid.core.v1.RoomTrash
 import centraid.core.v1.RoomTrashRow
+import centraid.core.v1.RoomThumb
 import centraid.core.v1.RoomWall
+import centraid.core.v1.RoomWidget
+import centraid.core.v1.RoomWidgetChecklist
+import centraid.core.v1.RoomWidgetDay
+import centraid.core.v1.RoomWidgetEvent
+import centraid.core.v1.RoomWidgetGlance
+import centraid.core.v1.RoomWidgetLine
+import centraid.core.v1.RoomWidgetMosaic
+import centraid.core.v1.RoomWidgetRow
+import centraid.core.v1.RoomWidgetSize
+import centraid.core.v1.RoomWidgetState
+import centraid.core.v1.RoomWidgets
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.theme.CentraidTheme
@@ -708,9 +721,94 @@ class RoomBlockGoldensTest {
             )
         }
 
+        captureBlock("widgets_home") { WidgetsHomeBlock() }
+        captureBlock("widgets_home_dark", isDark = true) { WidgetsHomeBlock() }
+        captureBlock("header_lockup") {
+            RoomHeaderSlot(
+                kind = RoomKind.ROOM_KIND_HOME,
+                header = RoomHeader(
+                    title = "My vault",
+                    lockup = RoomLockup(initial = "M", hue_key = "slate", status = "Backed up 10 min ago", status_tone = RoomTone.ROOM_TONE_NEUTRAL),
+                    keys = listOf(
+                        RoomKey(selector_id = "home/search", role = RoomKeyRole.ROOM_KEY_ROLE_TOOL, icon = "Search", label = "Search everything", enabled = true),
+                        RoomKey(selector_id = "tile/settings", role = RoomKeyRole.ROOM_KEY_ROLE_TOOL, icon = "Settings", label = "Settings", enabled = true),
+                    ),
+                ),
+                onTap = {},
+            )
+        }
     }
 
     private companion object {
         const val BLOCK_GOLDENS_DIR = "src/test/snapshots/blocks"
     }
+}
+
+@Composable
+private fun WidgetsHomeBlock() {
+    fun widget(key: String, name: String, icon: String, size: RoomWidgetSize, tall: Boolean = false, state: RoomWidgetState = RoomWidgetState.ROOM_WIDGET_STATE_CONTENT, invite: String = "", count: String = "", face: RoomWidget = RoomWidget()) =
+        face.copy(
+            widget_key = key,
+            app_key = key,
+            name = name,
+            size = size,
+            tall = tall,
+            state = state,
+            invite = invite,
+            count_label = count,
+            glyph = RoomGlyph(icon = icon, hue_key = key),
+            a11y_label = "Open $name",
+            selector_id = "tile/$key",
+        )
+    val widgets = listOf(
+        widget(
+            "calendar", "Calendar", "Calendar", RoomWidgetSize.ROOM_WIDGET_SIZE_MEDIUM, tall = true,
+            face = RoomWidget(
+                day = RoomWidgetDay(
+                    weekday = "Wednesday",
+                    day_of_month = "4",
+                    events = listOf(
+                        RoomWidgetEvent(title = "Lunch with Ana", span = "11:15 – 12:30", hue_key = "petrol"),
+                        RoomWidgetEvent(title = "Lease call", span = "11:45", hue_key = "violet"),
+                    ),
+                    foot = "Calendar",
+                ),
+            ),
+        ),
+        widget(
+            "reminders", "Reminders", "Check", RoomWidgetSize.ROOM_WIDGET_SIZE_MEDIUM, tall = true, count = "3",
+            face = RoomWidget(checklist = RoomWidgetChecklist(titles = listOf("Pay electricity bill", "Call the bank", "Send lease to Ana"), caption = "Today")),
+        ),
+        widget(
+            "photos", "Photos", "Image", RoomWidgetSize.ROOM_WIDGET_SIZE_LARGE, tall = true,
+            face = RoomWidget(mosaic = RoomWidgetMosaic(thumbs = listOf("a", "b", "c", "d").map { RoomThumb(ref = it, hue_key = "photos") })),
+        ),
+        widget("money", "Money", "Money", RoomWidgetSize.ROOM_WIDGET_SIZE_SMALL, face = RoomWidget(glance = RoomWidgetGlance(figure = "USD 1,234", caption = "spent in November"))),
+        widget("health", "Health", "Health", RoomWidgetSize.ROOM_WIDGET_SIZE_SMALL, face = RoomWidget(glance = RoomWidgetGlance(figure = "9,108", caption = "steps"))),
+        widget("people", "People", "User", RoomWidgetSize.ROOM_WIDGET_SIZE_SMALL, face = RoomWidget(glance = RoomWidgetGlance(figure = "3", caption = "people"))),
+        widget("locker", "Locker", "Lock", RoomWidgetSize.ROOM_WIDGET_SIZE_SMALL, face = RoomWidget(glance = RoomWidgetGlance(figure = "Locked", caption = "Locker"))),
+        widget(
+            "notes", "Notes", "Notes", RoomWidgetSize.ROOM_WIDGET_SIZE_MEDIUM,
+            face = RoomWidget(line = RoomWidgetLine(title = "Link with [[", meta = "Edited yesterday")),
+        ),
+        widget(
+            "docs", "Docs", "FileText", RoomWidgetSize.ROOM_WIDGET_SIZE_MEDIUM, state = RoomWidgetState.ROOM_WIDGET_STATE_EMPTY,
+            invite = "Add your first document",
+        ),
+    )
+    RoomBlockView(
+        RoomBlock(
+            widgets = RoomWidgets(
+                widgets = widgets,
+                rows = listOf(
+                    listOf("calendar", "reminders"),
+                    listOf("photos"),
+                    listOf("money", "health", "people", "locker"),
+                    listOf("notes", "docs"),
+                ).map { RoomWidgetRow(widget_keys = it) },
+            ),
+        ),
+        onTap = {},
+        onChange = {},
+    )
 }

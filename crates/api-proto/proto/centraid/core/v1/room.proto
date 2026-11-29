@@ -1,7 +1,7 @@
 // The native wire of the app plane: rooms, blocks, four canvas slots, and the events back.
 // The meaning of every field is in `.claude/skills/change/app-plane.md`; this file states shape only.
 // Every interactive element carries a `selector_id`: the address an event names and a test taps.
-// A message states what a thing means, never how it looks.
+// A message states what a thing means (which block, what size class, what face, what state, what words), never how it looks.
 
 syntax = "proto3";
 
@@ -68,6 +68,25 @@ message RoomHeader {
   RoomBack back = 4;
   repeated RoomKey keys = 5;
   RoomFilterMenu filter = 6;
+  // Home's vault lockup: the mark, the name (`title`) and the line under it. Absent on every other room.
+  RoomLockup lockup = 7;
+}
+
+// WHERE THIS VAULT STANDS, said under its name on Home. The words, the tone and the one verb are
+// finished here; the shell draws the mark, the dot and the verb in its own metrics.
+message RoomLockup {
+  // The vault's one-letter mark, upper-cased.
+  string initial = 1;
+  // The mark's colour: a party wheel key ("rose"). Empty draws the neutral card.
+  string hue_key = 2;
+  // "Backed up 10 min ago", "Not backed up yet". Empty draws no line.
+  string status = 3;
+  // NEUTRAL is backed up or catching up, SEAM waits on the member, WARNING is urgent.
+  RoomTone status_tone = 4;
+  // The one quiet verb ("Pair"); empty when the line needs none.
+  string status_verb = 5;
+  // Where a tap on the line goes (Backup). Empty when there is no line.
+  string status_selector_id = 6;
 }
 
 message RoomBack {
@@ -161,6 +180,7 @@ message RoomBlock {
     RoomWall wall = 12;
     RoomTiles tiles = 13;
     RoomGlance glance = 14;
+    RoomWidgets widgets = 18;
     RoomTrash trash = 15;
     RoomConfirm confirm = 16;
     RoomMenu menu = 17;
@@ -546,6 +566,122 @@ message RoomGlance {
   string title = 2;
   repeated string lines = 3;
   RoomGlyph glyph = 4;
+}
+
+// HOME'S WIDGETS: a grid of one widget per app (two for Calendar and Reminders), like the phone's own.
+// Rust states which widgets, in what order, how much of the board each is owed (`size`), what face it
+// wears, what state it is in and every finished word; the shell draws them on four columns in
+// `design/tokens.toml`'s widget metrics and decides none of it.
+message RoomWidgets {
+  // In board order.
+  repeated RoomWidget widgets = 1;
+  // Which widgets share a row, in order; a row never holds more than four columns.
+  repeated RoomWidgetRow rows = 2;
+}
+
+message RoomWidgetRow {
+  // The `widget_key`s of the widgets in the row.
+  repeated string widget_keys = 1;
+}
+
+// How much of the four-column board a widget is owed: one column, two, or all four.
+enum RoomWidgetSize {
+  ROOM_WIDGET_SIZE_UNSPECIFIED = 0;
+  ROOM_WIDGET_SIZE_SMALL = 1;
+  ROOM_WIDGET_SIZE_MEDIUM = 2;
+  ROOM_WIDGET_SIZE_LARGE = 3;
+}
+
+// One widget is one of four things before it is a number. A read that could not be made is UNKNOWN,
+// never EMPTY: a widget that could not read has not learned its app holds nothing.
+enum RoomWidgetState {
+  ROOM_WIDGET_STATE_UNSPECIFIED = 0;
+  ROOM_WIDGET_STATE_LOADING = 1;
+  ROOM_WIDGET_STATE_UNKNOWN = 2;
+  ROOM_WIDGET_STATE_EMPTY = 3;
+  ROOM_WIDGET_STATE_CONTENT = 4;
+}
+
+message RoomWidget {
+  // The widget's identity, one per app except Calendar and Reminders: "calendar", "reminders", "photos".
+  string widget_key = 1;
+  // The app whose colour and mark it wears, an app id ("calendar"); the same word is `glyph.hue_key`.
+  string app_key = 2;
+  // The app's name, "Photos".
+  string name = 3;
+  RoomWidgetSize size = 4;
+  // It holds a list or a strip, so it is two rows high.
+  bool tall = 5;
+  RoomWidgetState state = 6;
+  // When not CONTENT: what to do ("Import your calendar") or, when `holds`, the quiet line
+  // ("Nothing due today"); or why it could not be read.
+  string invite = 7;
+  // The finished count, "5" or "812+"; empty when the widget withholds it.
+  string count_label = 8;
+  // The app's mark (`icon`) in the app's colour (`hue_key`, an app id). Shells draw it on a small
+  // glance only; a medium or large widget's header is the name alone.
+  RoomGlyph glyph = 9;
+  // The finished sentence a screen reader speaks for the whole widget.
+  string a11y_label = 10;
+  // Where a tap goes: the app, or the import or settings door when it has nothing to show.
+  string selector_id = 11;
+  // The app holds something of the member's even though the widget has nothing to show now, so
+  // `invite` is a quiet line and not an invitation to import.
+  bool holds = 12;
+  oneof face {
+    RoomWidgetDay day = 20;
+    RoomWidgetChecklist checklist = 21;
+    RoomWidgetMosaic mosaic = 22;
+    RoomWidgetGlance glance = 23;
+    RoomWidgetLine line = 24;
+  }
+}
+
+// Today: the weekday and date, up to two of the events still to come, and what else there is.
+// An empty calendar keeps its date and carries `RoomWidget.invite`.
+message RoomWidgetDay {
+  // "Wednesday"; the shell upper-cases it.
+  string weekday = 1;
+  // The day of the month, "4".
+  string day_of_month = 2;
+  repeated RoomWidgetEvent events = 3;
+  // "Calendar · 2 more", "No events today", "No more events today".
+  string foot = 4;
+}
+
+message RoomWidgetEvent {
+  string title = 1;
+  // "11:15 – 12:30", "11:45" or "All day".
+  string span = 2;
+  // The bar's colour: the event's calendar, a party wheel key. Empty takes the app's colour.
+  string hue_key = 3;
+}
+
+// What is owed today: up to three titles behind a ring, and the caption under them ("Today").
+message RoomWidgetChecklist {
+  repeated string titles = 1;
+  string caption = 2;
+}
+
+// The newest photographs, at most four; a thumb whose bytes are not on this phone draws grey.
+message RoomWidgetMosaic {
+  repeated RoomThumb thumbs = 1;
+  // A second line on the caption plate after the app's name; empty draws the name alone.
+  string caption = 2;
+  // Said under a strip of grey cells; empty when at least one cell can be drawn.
+  string absent_line = 3;
+}
+
+// A figure and its word ("₹21.6k", "spent in November"); Locker's figure is its state.
+message RoomWidgetGlance {
+  string figure = 1;
+  string caption = 2;
+}
+
+// The newest item by title and a word about it ("Edited yesterday").
+message RoomWidgetLine {
+  string title = 1;
+  string meta = 2;
 }
 
 message RoomTrashRow {

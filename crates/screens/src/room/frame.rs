@@ -34,6 +34,13 @@ impl Frame {
         self
     }
 
+    /// Home's vault lockup: the mark and the line under the name. The title is the vault's name.
+    #[must_use]
+    pub fn lockup(mut self, lockup: wire::RoomLockup) -> Self {
+        self.header().lockup = Some(lockup);
+        self
+    }
+
     /// A scope line the member can clear (✕).
     #[must_use]
     pub fn scope(mut self, sel: &mut Sel, subtitle: &str, clear: Handler) -> Self {

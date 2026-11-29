@@ -10,13 +10,14 @@ use super::door::Door;
 use super::frame::room;
 use super::screen::Build;
 use super::selector::Handler;
-use super::shell::BACKUP;
+use super::screen::Outcome;
 use crate::strings::{Locale, home as words};
 
 const EN: Locale = Locale::En;
 pub const WELCOME_SEEN: &str = "welcome.seen";
 pub const WELCOME: &str = "welcome";
 pub const START: &str = "welcome:start";
+pub const RESTORE: &str = "welcome:restore";
 
 /// The kinds a member adds or imports, in the order Home's widgets list them.
 const ADDED_KINDS: &[&str] = &[
@@ -95,6 +96,28 @@ pub fn mark_welcomed(door: &dyn Door) {
     let _ = door.device_put(WELCOME_SEEN, "1");
 }
 
+/// What Welcome's two buttons do. Without a vault, Get started opens the make flow, and the shelf
+/// writes the key into the vault it founds first: the device store is the vault's own.
+pub fn welcome_on(door: &dyn Door, tag: &str) -> Option<Outcome> {
+    let route = match tag {
+        START if door.founded() => {
+            mark_welcomed(door);
+            return Some(Outcome::replace(super::shell::HOME));
+        }
+        START => crate::custody::routes::make(),
+        RESTORE => crate::custody::routes::restore(),
+        _ => return None,
+    };
+    let route = wire::Route {
+        sheet: true,
+        ..route
+    };
+    Some(Outcome::effect(
+        "welcome:opened",
+        wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen { route: Some(route) }),
+    ))
+}
+
 /// The Welcome room: what Centraid is, then Get started or Restore backup.
 pub fn welcome(b: &mut Build<'_>) -> wire::Room {
     let facts = [
@@ -135,11 +158,11 @@ pub fn welcome(b: &mut Build<'_>) -> wire::Room {
         "welcome/restore",
         &words::first_launch_restore(EN),
         "",
-        Handler::Open(BACKUP.to_owned()),
+        Handler::Tag(RESTORE.to_owned()),
     );
     content.push(blocks::empty(glyph("Home", ""), "", "", Some(start)));
     content.push(blocks::empty(glyph("Backup", ""), "", "", Some(restore)));
-    room(wire::RoomKind::Stage, WELCOME)
+    room(wire::RoomKind::SystemPlace, WELCOME)
         .title(&words::first_launch_title(EN))
         .ready(content)
         .build()

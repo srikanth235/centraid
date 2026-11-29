@@ -105,18 +105,22 @@ fn drain_events(handle: &Handle) {
     {}
 }
 
+fn header_search_key(shown: &wire::RoomShown) -> String {
+    shown
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .and_then(|header| header.keys.iter().find(|key| key.icon == "Search"))
+        .map(|key| key.selector_id.clone())
+        .expect("Home has a search key in its header")
+}
+
 fn search_start(handle: &Handle, term: &str) -> wire::RoomShown {
     let mut home = open(handle, "home");
     if home.room.as_ref().is_some_and(|room| room.key == "welcome") {
         home = send(handle, home.instance, tap("welcome/start"));
     }
-    let search_selector = home
-        .room
-        .as_ref()
-        .and_then(|room| room.band.as_ref())
-        .map(|band| band.search_selector_id.as_str())
-        .expect("Home has a search band");
-    let opened = send(handle, home.instance, tap(search_selector));
+    let opened = send(handle, home.instance, tap(&header_search_key(&home)));
     let term_selector = opened
         .room
         .as_ref()
@@ -228,14 +232,7 @@ fn reopening_search_uses_a_new_input_selector_and_rejects_old_edits() {
         .selector_id
         .clone();
     let closed = send(&handle, opened.instance, tap("search/close"));
-    let band_search = closed
-        .room
-        .as_ref()
-        .and_then(|room| room.band.as_ref())
-        .expect("Home band is shown")
-        .search_selector_id
-        .clone();
-    let reopened = send(&handle, closed.instance, tap(&band_search));
+    let reopened = send(&handle, closed.instance, tap(&header_search_key(&closed)));
     let new_selector = reopened
         .room
         .as_ref()

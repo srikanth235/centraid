@@ -17,11 +17,21 @@ button{font:inherit;color:inherit}
 </helmet>
 <div data-theme="dark" style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 28px;">
   <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 700;">Band</div>
-  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">The home key, two to four places, then More, and the search key. API 31+ blurs the page beneath a translucent tint; API 24–30 keeps the tint without blur. High-contrast and secure rooms use an opaque plate.</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">On Home, Chat and Backup the band is one full-width floating pill of three places: Home, Chat (the sparkle) and Backup, with no search key and no Home key beside it; the lit place is ink and semibold, the others quiet. Search lives in the header keys. Inside an app the band is the home key, two to four places, then More, and the search key. API 31+ blurs the page beneath a translucent tint; API 24–30 keeps the tint without blur. High-contrast and secure rooms use an opaque plate.</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">HOME, CHAT AND BACKUP</div>
+  <div style="position: relative; height: 72px;">
+    <!-- variant:shell -->
+    <div style="position: absolute; left: 16px; right: 16px; bottom: 8px; height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: space-around; font-size: 11px;">
+      <span aria-current="page" style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-ink); font-weight: 600;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"></path></svg>Home</span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"></path></svg>Chat</span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 10-3 6.2M20 6v6h-6"></path></svg>Backup</span>
+    </div>
+    <!-- /variant -->
+  </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">FOUR PLACES AND MORE</div>
-  <div>
+  <div style="position: relative; height: 72px;">
     <!-- variant:places -->
-    <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; display: flex; align-items: center; gap: 8px;">
+    <div style="position: absolute; left: 16px; right: 16px; bottom: 8px; display: flex; align-items: center; gap: 8px;">
       <button aria-label="Home" style="width: 56px; height: 56px; flex-shrink: 0; border-radius: 28px; background: var(--glass-band); border: 1px solid var(--surface-border); backdrop-filter: blur(16px) saturate(1.25); -webkit-backdrop-filter: blur(16px) saturate(1.25); box-shadow: 0 3px 12px var(--shadow-card); display: flex; align-items: center; justify-content: center;">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"></path></svg>
       </button>
@@ -38,9 +48,9 @@ button{font:inherit;color:inherit}
     <!-- /variant -->
   </div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">TWO PLACES</div>
-  <div>
+  <div style="position: relative; height: 72px;">
     <!-- variant:two -->
-    <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; display: flex; align-items: center; gap: 8px;">
+    <div style="position: absolute; left: 16px; right: 16px; bottom: 8px; display: flex; align-items: center; gap: 8px;">
       <button aria-label="Home" style="width: 56px; height: 56px; flex-shrink: 0; border-radius: 28px; background: var(--glass-band); border: 1px solid var(--surface-border); backdrop-filter: blur(16px) saturate(1.25); -webkit-backdrop-filter: blur(16px) saturate(1.25); box-shadow: 0 3px 12px var(--shadow-card); display: flex; align-items: center; justify-content: center;">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"></path></svg>
       </button>

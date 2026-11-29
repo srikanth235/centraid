@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.centraid.android.R
+import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidDark
 import dev.centraid.design.CentraidCatalog
 import dev.centraid.design.CentraidGeometry
@@ -42,7 +43,7 @@ private fun Context.inScheme(dark: Boolean): Context {
 /**
  * AN APP'S COLOUR, as the three values the design gives it. The one hook for every screen that
  * wears an app: `appAccent("calendar")`. The shell's places (`home`, `chat`, `backup`) and any id
- * this table does not know wear the shell's teal.
+ * this table does not know wear no colour of their own: the native ink.
  *
  * - [fill] is the colour under white glyphs: the filled `+`, a button, a selected state. In dark
  *   it is the deeper value, so white on it stays 4.5:1 or more.
@@ -57,7 +58,7 @@ private fun Context.inScheme(dark: Boolean): Context {
  * Stars use [text], never amber: amber only means a state.
  */
 @Immutable
-public data class AppAccent(val appId: String, val fill: Color, val text: Color, val tile: Color, val tint: Color? = null) {
+public data class AppAccent(val appId: String, val fill: Color, val text: Color, val tile: Color, val tint: Color? = null, val onFill: Color = Color.White) {
     /** The tint behind an app's glyph: the fill at the icon chip's own strength. */
     public fun wash(dark: Boolean): Color =
         fill.copy(alpha = (if (dark) CentraidGeometry.ICON_CHIP_TINT_DARK else CentraidGeometry.ICON_CHIP_TINT_LIGHT).toFloat())
@@ -66,6 +67,10 @@ public data class AppAccent(val appId: String, val fill: Color, val text: Color,
 @Composable
 public fun appAccent(appId: String): AppAccent {
     val ids = accentResources(appId)
+    if (ids.isEmpty()) {
+        val ink = centraidColor("accent")
+        return AppAccent(appId, ink, ink, ink, onFill = centraidColor("onAccent"))
+    }
     return AppAccent(
         appId = appId,
         fill = centraidResource(ids[0]),
@@ -82,7 +87,7 @@ public val LocalAppAccentId = compositionLocalOf { "" }
 @Composable
 public fun appAccent(): AppAccent = appAccent(LocalAppAccentId.current)
 
-/** The fill, text and tile resources for an app id (fill, text, tile). */
+/** The fill, text, tile and tint resources for an app id; none for the shell, which wears the native accent. */
 private fun accentResources(appId: String): IntArray = when (appId) {
     "calendar" -> intArrayOf(R.color.centraid_app_calendar, R.color.centraid_app_calendar_text, R.color.centraid_app_calendar_tile, R.color.centraid_app_calendar_tint)
     "docs" -> intArrayOf(R.color.centraid_app_docs, R.color.centraid_app_docs_text, R.color.centraid_app_docs_tile, R.color.centraid_app_docs_tint)
@@ -93,7 +98,7 @@ private fun accentResources(appId: String): IntArray = when (appId) {
     "people" -> intArrayOf(R.color.centraid_app_people, R.color.centraid_app_people_text, R.color.centraid_app_people_tile, R.color.centraid_app_people_tint)
     "photos" -> intArrayOf(R.color.centraid_app_photos, R.color.centraid_app_photos_text, R.color.centraid_app_photos_tile, R.color.centraid_app_photos_tint)
     "reminders" -> intArrayOf(R.color.centraid_app_reminders, R.color.centraid_app_reminders_text, R.color.centraid_app_reminders_tile, R.color.centraid_app_reminders_tint)
-    else -> intArrayOf(R.color.centraid_shell, R.color.centraid_shell_text, R.color.centraid_shell)
+    else -> intArrayOf()
 }
 
 /**

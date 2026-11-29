@@ -27,7 +27,7 @@ import UIKit
 //    keyboard's dictionary or AutoFill.
 //
 // THE LOOK (#1173, the RecoveryKey, RestoreWords and RestoreHeld boards): a page
-// of cards in the shell's teal. The words are white chips in three columns, a notice is a
+// of cards in the ink. The words are white chips in three columns, a notice is a
 // tinted callout, the leave control is a round X, and the answers sit at the foot in one
 // stack: a tonal verb, then the ink one.
 
@@ -396,7 +396,7 @@ struct WordsEntryView: View {
 }
 
 /// One of the 24 cells: its number inside a white box, the field, and a mark on the edge: red
-/// for a word that is not on the list, the shell's teal for the cell being typed in.
+/// for a word that is not on the list, the ink for the cell being typed in.
 private struct EntryCell: View {
     let cell: Centraid_Core_V1_WordEntry
     let focus: Binding<UInt32?>
@@ -841,7 +841,7 @@ struct WordsControls: View {
     }
 }
 
-/// A SECOND VERB IN THE SHELL'S TINT: the shell's teal over its own pale ground, full width,
+/// A SECOND VERB IN THE INK: the ink over its own pale ground, full width,
 /// beside the one ink button ("Save a copy", "Scan QR code", "Try again").
 struct WordsTonalButton: View {
     let label: String

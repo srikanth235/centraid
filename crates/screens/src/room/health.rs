@@ -234,7 +234,7 @@ fn reading_draft_key(door: &dyn Door) -> Option<String> {
     (!vault.is_empty()).then(|| format!("draft.{vault}.reading"))
 }
 
-fn owner_id(b: &mut Build<'_>) -> Result<String, super::door::Refused> {
+pub(super) fn owner_id(b: &mut Build<'_>) -> Result<String, super::door::Refused> {
     let info = b.run(&entity_reads::VAULT_INFO, &Args::new())?;
     Ok(info
         .rows

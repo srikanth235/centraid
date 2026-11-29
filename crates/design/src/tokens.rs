@@ -12,8 +12,8 @@
 //! |---|---|
 //! | every one of the 55 native role names is in both schemes, and the schemes name the same set | the shells look roles up by string; a dropped role is a silent fallback |
 //! | every colour is `#RRGGBB` (roles may also be `rgba(…)` or a CSS shadow) | a typo must not reach a `Color(0x…)` literal |
-//! | every app, state and the shell has `light`, `dark_fill` and `dark_text` | dark is designed, not inverted |
-//! | app, state and shell colours reach 4.5:1 as text on the light page; dark text values reach 4.5:1 on the dark card; dark fills reach 4.5:1 under white glyphs | the issue's accessibility rule (text 4.5:1) |
+//! | every app and state has `light`, `dark_fill` and `dark_text` | dark is designed, not inverted |
+//! | app and state colours reach 4.5:1 as text on the light page; dark text values reach 4.5:1 on the dark card; dark fills reach 4.5:1 under white glyphs | the issue's accessibility rule (text 4.5:1) |
 //! | list colours reach 3:1 on the light page and on the dark card | lists are drawn as dots, bars and big titles |
 //!
 //! The floors are asserted over the committed file by this module's tests, so
@@ -122,7 +122,7 @@ pub const NATIVE_COLOR_ROLES: [&str; 55] = [
 /// The three roles that are CSS `box-shadow` strings, not colours.
 pub const NATIVE_EFFECT_ROLES: [&str; 3] = ["shadowLg", "shadowMd", "shadowSm"];
 
-/// Minimum contrast of an app, state or shell colour as text on the light page.
+/// Minimum contrast of an app or state colour as text on the light page.
 pub const TEXT_CONTRAST: f64 = 4.5;
 /// Minimum contrast of a list colour on the light page and on the dark card.
 pub const LIST_CONTRAST: f64 = 3.0;
@@ -244,7 +244,7 @@ pub struct BoardRole {
     pub dark: String,
 }
 
-/// One accent: an app, a state or the shell.
+/// One accent: an app or a state.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Accent {
@@ -506,7 +506,6 @@ pub struct Site {
 pub struct Tokens {
     pub surface: Surfaces,
     pub text: Texts,
-    pub shell: Accent,
     pub app: BTreeMap<String, Accent>,
     pub state: BTreeMap<String, Accent>,
     pub list: BTreeMap<String, String>,
@@ -556,9 +555,9 @@ impl Tokens {
     }
 
     /// The dark fill and dark text of every accent, by a name that says which:
-    /// `app.calendar`, `state.red`, `shell`.
+    /// `app.calendar`, `state.red`.
     pub fn accents(&self) -> Vec<(String, &Accent)> {
-        let mut out = vec![("shell".to_owned(), &self.shell)];
+        let mut out: Vec<(String, &Accent)> = Vec::new();
         out.extend(
             self.app
                 .iter()
@@ -954,7 +953,6 @@ mod tests {
         assert_eq!(tokens.state["red"].light, "#C8392F");
         assert_eq!(tokens.state["amber"].light, "#874300");
         assert_eq!(tokens.state["green"].light, "#2B7B51");
-        assert_eq!(tokens.shell.light, "#1F4A45");
         assert_eq!(tokens.surface.light.page, "#F4F2EE");
         assert_eq!(tokens.surface.light.plain_page, "#FBFAF8");
         assert_eq!(tokens.surface.dark.card, "#1F1E1C");

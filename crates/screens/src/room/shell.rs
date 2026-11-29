@@ -92,7 +92,7 @@ pub(super) fn the_line(
     ))
 }
 
-fn tone_of(tone: i32) -> wire::RoomTone {
+pub(super) fn tone_of(tone: i32) -> wire::RoomTone {
     match wire::backup_line::Tone::try_from(tone) {
         Ok(wire::backup_line::Tone::Urgent) => wire::RoomTone::Warning,
         Ok(wire::backup_line::Tone::Attention) => wire::RoomTone::Seam,

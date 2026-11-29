@@ -17,8 +17,6 @@
     <color name="centraid_text_ink">#F2EFEA</color>
     <color name="centraid_text_body">#C9C4BA</color>
     <color name="centraid_text_meta">#A39E95</color>
-    <color name="centraid_shell">#2E7268</color>
-    <color name="centraid_shell_text">#7FC4B8</color>
     <color name="centraid_app_calendar">#2761B2</color>
     <color name="centraid_app_calendar_text">#569EF7</color>
     <color name="centraid_app_calendar_tint">#202F41</color>

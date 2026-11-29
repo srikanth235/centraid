@@ -723,7 +723,7 @@ public fun InkButton(
         val ink = when {
             !enabled -> meta
             destructive -> red
-            else -> Color.White
+            else -> accent.onFill
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (iconKey.isNotEmpty()) {

@@ -60,7 +60,7 @@ pub fn registry() -> Registry {
 fn chat_band(sel: &mut Sel) -> wire::RoomBand {
     let tabs = vec![
         frame::tab(sel, "tab/home", &home_words::band_home(EN), "Home", false),
-        frame::tab(sel, "tab/chat", &words::title(EN), "MessageCircle", true),
+        frame::tab(sel, "tab/chat", &words::title(EN), "Sparkle", true),
         frame::tab(
             sel,
             "tab/backup",

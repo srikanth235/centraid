@@ -326,6 +326,11 @@ pub trait Door {
     fn vault_id(&self) -> String {
         String::new()
     }
+
+    /// Whether the phone holds a vault in front: a fresh install holds none.
+    fn founded(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

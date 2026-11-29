@@ -61,6 +61,8 @@ struct RoomBlockView: View {
             RoomWallBlock(wall: wall, onTap: callbacks.tap)
         case .tiles(let tiles)?:
             RoomTilesBlock(tiles: tiles, onTap: callbacks.tap)
+        case .widgets(let widgets)?:
+            RoomWidgetsBlock(widgets: widgets, callbacks: callbacks)
         case .glance(let glance)?:
             RoomGlanceBlock(glance: glance, onTap: callbacks.tap)
         case .trash(let trash)?:
@@ -148,10 +150,10 @@ struct RoomMarkView: View {
     var body: some View {
         switch mark.kind {
         case .glyph(let glyph)?:
-            let fill: Color? = KitHue.role(glyph.hueKey).map { Theme.color($0, scheme) }
+            let fill: Color? = KitHue.color(glyph.hueKey, scheme: scheme)
             KitTile(iconKey: glyph.icon, size: size, fill: fill)
         case .thumb(let thumb)?:
-            let fill: Color = KitHue.role(thumb.hueKey).map { Theme.color($0, scheme) } ?? Surface.fill
+            let fill: Color = KitHue.color(thumb.hueKey, scheme: scheme) ?? Surface.fill
             RoundedRectangle(cornerRadius: size * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
                 .fill(fill)
                 .frame(width: size, height: size)
@@ -713,16 +715,52 @@ struct RoomFigureBlock: View {
 
 // MARK: - Prose
 
+private struct ProseCardKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Home's day-zero prose is a white rounded card above the widgets, as the welcome board draws it.
+    var proseCard: Bool {
+        get { self[ProseCardKey.self] }
+        set { self[ProseCardKey.self] = newValue }
+    }
+}
+
 struct RoomProseBlock: View {
     let prose: Centraid_Core_V1_RoomProse
     let onTap: (String) -> Void
 
+    @Environment(\.proseCard) private var card
+
     var body: some View {
+        if card {
+            content
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, CentraidGeometry.widgetInset)
+                .padding(.bottom, 10)
+        } else {
+            content
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 6)
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(prose.text)
-                .kitType(.meta)
-                .foregroundStyle(Surface.body)
-                .fixedSize(horizontal: false, vertical: true)
+            if card {
+                Text(prose.text)
+                    .centraidType("body")
+                    .foregroundStyle(Surface.body)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(prose.text)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.body)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !prose.spans.isEmpty {
                 HStack(spacing: 12) {
                     ForEach(Array(prose.spans.enumerated()), id: \.offset) { _, span in
@@ -737,8 +775,6 @@ struct RoomProseBlock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 6)
     }
 
     private func spanLabel(_ span: Centraid_Core_V1_RoomLinkSpan) -> String {
@@ -765,7 +801,7 @@ struct RoomMediaBlock: View {
         let tile = VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .bottomTrailing) {
                 RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
-                    .fill(KitHue.role(media.thumb.hueKey).map { Theme.color($0, scheme) } ?? Surface.fill)
+                    .fill(KitHue.color(media.thumb.hueKey, scheme: scheme) ?? Surface.fill)
                     .aspectRatio(ratio, contentMode: .fit)
                     .overlay {
                         CentraidIconView(iconKey: mediaIcon, tint: Surface.meta, size: 28)
@@ -941,7 +977,7 @@ struct RoomTilesBlock: View {
                 Button { onTap(tile.selectorID) } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         if tile.hasGlyph {
-                            let fill: Color? = KitHue.role(tile.glyph.hueKey).map { Theme.color($0, scheme) }
+                            let fill: Color? = KitHue.color(tile.glyph.hueKey, scheme: scheme)
                             KitTile(iconKey: tile.glyph.icon, size: 36, fill: fill)
                         }
                         Text(tile.label)
@@ -982,7 +1018,7 @@ struct RoomGlanceBlock: View {
         let card = VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if glance.hasGlyph {
-                    let fill: Color? = KitHue.role(glance.glyph.hueKey).map { Theme.color($0, scheme) }
+                    let fill: Color? = KitHue.color(glance.glyph.hueKey, scheme: scheme)
                     KitTile(iconKey: glance.glyph.icon, size: 24, fill: fill)
                 }
                 Text(glance.title)

@@ -109,6 +109,9 @@ pub trait RoomCtx {
     /// What a draft is kept under for the vault in front.
     fn vault_id(&self) -> String;
 
+    /// Whether a vault is in front. A fresh install holds none, and no read can succeed.
+    fn founded(&self) -> bool;
+
     /// A read-only door onto the vault file, guarded by the SQLite authorizer.
     ///
     /// # Errors

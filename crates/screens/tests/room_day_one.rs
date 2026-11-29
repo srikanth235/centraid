@@ -448,7 +448,8 @@ fn home_calendar_widget_enrols_the_core_follow_and_health_subtitle_tracks_hold_s
     let (mut rooms, first, instance) = home(&door);
     let empty = snapshot::render(&first);
     assert!(
-        empty.contains("tile \"Health\" subtitle=\"Connect Apple Health\""),
+        empty.contains("widget health \"Health\" size=small state=empty")
+            && empty.contains("invite=\"Connect Apple Health\""),
         "{empty}"
     );
     let event = wire::RoomEvent {
@@ -480,7 +481,7 @@ fn home_calendar_widget_enrols_the_core_follow_and_health_subtitle_tracks_hold_s
     let (_rooms, held, _) = home(&door);
     let held = snapshot::render(&held);
     assert!(
-        held.contains("tile \"Health\" subtitle=\"Health\""),
+        held.contains("widget health \"Health\" size=small state=content holds"),
         "{held}"
     );
 }

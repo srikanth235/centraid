@@ -213,7 +213,7 @@ public fun KitTile(iconKey: String, modifier: Modifier = Modifier, size: Dp = 32
         modifier.size(size).clip(shape).background(fill ?: appAccent().fill).clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        CentraidIcon(iconKey = iconKey, tint = Color.White, size = (size.value * 0.5f).dp)
+        CentraidIcon(iconKey = iconKey, tint = if (fill == null) appAccent().onFill else Color.White, size = (size.value * 0.5f).dp)
     }
 }
 
@@ -246,7 +246,7 @@ public fun KitPillButton(
         Text(
             label,
             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-            color = if (enabled) Color.White else Surface.meta,
+            color = if (enabled) appAccent().onFill else Surface.meta,
             maxLines = 1,
         )
     }

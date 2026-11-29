@@ -218,6 +218,23 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
             &[("", q(&back.label)), ("", sel(&back.selector_id))],
         );
     }
+    if let Some(lockup) = &header.lockup {
+        let tone = wire::RoomTone::try_from(lockup.status_tone)
+            .map(|tone| lower(tone.as_str_name(), "ROOM_TONE_"))
+            .unwrap_or_default();
+        out.line(
+            2,
+            "lockup",
+            &[
+                ("", q(&lockup.initial)),
+                ("hue", q(&lockup.hue_key)),
+                ("status", q(&lockup.status)),
+                ("tone", tone),
+                ("verb", q(&lockup.status_verb)),
+                ("", sel(&lockup.status_selector_id)),
+            ],
+        );
+    }
     for key in &header.keys {
         let role = wire::RoomKeyRole::try_from(key.role)
             .map(|role| lower(role.as_str_name(), "ROOM_KEY_ROLE_"))
@@ -351,6 +368,102 @@ fn mark_of(mark: Option<&wire::RoomMark>) -> String {
             format!("check:{state}{}", sel(&check.selector_id))
         }
         None => String::new(),
+    }
+}
+
+fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
+    out.line(depth, "widgets", &[]);
+    for row in &board.rows {
+        out.line(depth + 1, "row", &[("", q(&row.widget_keys.join(" ")))]);
+    }
+    for widget in &board.widgets {
+        let size = wire::RoomWidgetSize::try_from(widget.size)
+            .map(|size| lower(size.as_str_name(), "ROOM_WIDGET_SIZE_"))
+            .unwrap_or_default();
+        let state = wire::RoomWidgetState::try_from(widget.state)
+            .map(|state| lower(state.as_str_name(), "ROOM_WIDGET_STATE_"))
+            .unwrap_or_default();
+        let glyph = widget.glyph.clone().unwrap_or_default();
+        let mark = glyph.icon.clone();
+        out.line(
+            depth + 1,
+            &format!("widget {}", widget.widget_key),
+            &[
+                ("", q(&widget.name)),
+                ("size", size),
+                ("tall", flag(widget.tall)),
+                ("state", state),
+                ("holds", flag(widget.holds)),
+                ("app", q(&widget.app_key)),
+                ("sym", q(&mark)),
+                ("hue", q(&glyph.hue_key)),
+                ("count", q(&widget.count_label)),
+                ("invite", q(&widget.invite)),
+                ("say", q(&widget.a11y_label)),
+                ("", sel(&widget.selector_id)),
+            ],
+        );
+        match &widget.face {
+            Some(wire::room_widget::Face::Day(day)) => {
+                out.line(
+                    depth + 2,
+                    "day",
+                    &[
+                        ("", q(&day.weekday)),
+                        ("date", q(&day.day_of_month)),
+                        ("foot", q(&day.foot)),
+                    ],
+                );
+                for event in &day.events {
+                    out.line(
+                        depth + 3,
+                        "event",
+                        &[
+                            ("", q(&event.title)),
+                            ("span", q(&event.span)),
+                            ("hue", q(&event.hue_key)),
+                        ],
+                    );
+                }
+            }
+            Some(wire::room_widget::Face::Checklist(list)) => {
+                out.line(depth + 2, "checklist", &[("caption", q(&list.caption))]);
+                for title in &list.titles {
+                    out.line(depth + 3, "item", &[("", q(title))]);
+                }
+            }
+            Some(wire::room_widget::Face::Mosaic(mosaic)) => {
+                out.line(
+                    depth + 2,
+                    "mosaic",
+                    &[
+                        ("caption", q(&mosaic.caption)),
+                        ("absent", q(&mosaic.absent_line)),
+                    ],
+                );
+                for thumb in &mosaic.thumbs {
+                    out.line(
+                        depth + 3,
+                        "thumb",
+                        &[("", q(&thumb.r#ref)), ("hue", q(&thumb.hue_key))],
+                    );
+                }
+            }
+            Some(wire::room_widget::Face::Glance(glance)) => out.line(
+                depth + 2,
+                "glance",
+                &[("", q(&glance.figure)), ("caption", q(&glance.caption))],
+            ),
+            Some(wire::room_widget::Face::Line(line)) => out.line(
+                depth + 2,
+                "line",
+                &[
+                    ("", q(&line.title)),
+                    ("meta", q(&line.meta)),
+                ],
+            ),
+            None => {}
+        }
     }
 }
 
@@ -574,6 +687,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 out.line(depth + 1, "line", &[("", q(line))]);
             }
         }
+        B::Widgets(board) => widgets_of(out, depth, board),
         B::Trash(trash) => {
             out.line(
                 depth,

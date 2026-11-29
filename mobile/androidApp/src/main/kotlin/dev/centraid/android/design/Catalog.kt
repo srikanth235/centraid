@@ -694,4 +694,18 @@ public object CentraidGeometry {
     public const val READABLE_WIDTH: Int = 720
     public const val TARGET_MIN_COARSE: Int = 44
     public const val TARGET_MIN_FINE: Int = 34
+    public const val WIDGET_ANDROID_GAP: Int = 12
+    public const val WIDGET_ANDROID_INSET: Int = 16
+    public const val WIDGET_ANDROID_MOSAIC_GAP: Int = 4
+    public const val WIDGET_ANDROID_RADIUS_LARGE: Int = 28
+    public const val WIDGET_ANDROID_RADIUS_SMALL: Int = 24
+    public const val WIDGET_ANDROID_ROW_FLOOR: Int = 80
+    public const val WIDGET_COLUMNS: Int = 4
+    public const val WIDGET_GAP: Int = 14
+    public const val WIDGET_INSET: Int = 20
+    public const val WIDGET_MOSAIC_GAP: Int = 2
+    public const val WIDGET_PAD: Int = 12
+    public const val WIDGET_RADIUS_LARGE: Int = 22
+    public const val WIDGET_RADIUS_SMALL: Int = 18
+    public const val WIDGET_ROW_FLOOR: Int = 74
 }

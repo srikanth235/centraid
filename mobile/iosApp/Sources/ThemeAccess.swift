@@ -18,6 +18,14 @@ enum Theme {
         scheme == .dark ? CentraidTokens.dark : CentraidTokens.light
     }
 
+    /// A role that follows the appearance by itself, for a value held outside a view (an accent
+    /// built once and read from any scheme).
+    static func adaptive(_ role: String) -> Color {
+        let light = UIColor(color(role, .light))
+        let dark = UIColor(color(role, .dark))
+        return Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light })
+    }
+
     /// A role, or a loud failure.
     ///
     /// A trap and not a fallback colour: a role renamed in `design/tokens.toml` and

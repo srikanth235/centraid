@@ -615,6 +615,9 @@ impl Shelf {
                 None
             }
         };
+        if first {
+            let _ = core.device_core_write(crate::room::first::WELCOME_SEEN, Some("1"));
+        }
         self.pump(&vault_id, &core);
         inner.outcome = Some(fill(
             &if own.is_some() {
