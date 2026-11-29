@@ -197,7 +197,7 @@ message RoomBlock {
     RoomPhotoGrid photo_grid = 41;
     RoomNoteEditor note_editor = 42;
     RoomChart chart = 43;
-    RoomRemindersSmartLists reminders_smart_lists = 50;
+    RoomCategoryGrid category_grid = 50;
   }
 }
 
@@ -773,23 +773,23 @@ message RoomOrigin {
   string selector_id = 2;
 }
 
-// REMINDERS' SMART LISTS (`AndroidReminders.dc.html`): Today, Scheduled, All and Starred as coloured
-// tiles two to a row with their counts, then the Completed bar. Rust states the words, counts and hue
-// keys; the shell draws the tiles.
-message RoomRemindersSmartLists {
-  repeated RoomRemindersSmartList lists = 1;
-  RoomRemindersSmartList completed = 2;
+// A GRID OF CATEGORY TILES: coloured tiles two to a row, each with its icon, count and name, then an
+// optional full-width bar (Reminders' smart lists and Completed; Locker's categories). Rust states the
+// words, counts and hue keys; the shell draws the tiles.
+message RoomCategoryGrid {
+  repeated RoomCategoryTile tiles = 1;
+  RoomCategoryTile bar = 2;
 }
 
-message RoomRemindersSmartList {
+message RoomCategoryTile {
   string selector_id = 1;
   string label = 2;
-  // "5"; empty on the Completed bar.
+  // "5"; empty when the tile carries no count.
   string count_label = 3;
-  // Icon and list colour key ("blue", "raspberry", "graphite", "mustard").
+  // Icon and colour key ("blue", "raspberry", "graphite", "mustard").
   RoomGlyph glyph = 4;
   string a11y_label = 5;
-  // The Completed bar's trailing word ("Logbook").
+  // The bar's trailing word ("Logbook").
   string trailing = 6;
 }
 

@@ -9,12 +9,12 @@ room app_place key="reminders"
         item "Export" #more/export
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
-    reminders_smart_lists
-      smart "Today" count="0" sym="Calendar" hue="blue" say="Today, 0" #smart/today
-      smart "Scheduled" count="0" sym="Clock" hue="raspberry" say="Scheduled, 0" #smart/scheduled
-      smart "All" count="0" sym="Inbox" hue="graphite" say="All, 0" #smart/all
-      smart "Starred" count="0" sym="Star" hue="mustard" say="Starred, 0" #smart/starred
-      smart "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
+    category_grid
+      tile "Today" count="0" sym="Calendar" hue="blue" say="Today, 0" #smart/today
+      tile "Scheduled" count="0" sym="Clock" hue="raspberry" say="Scheduled, 0" #smart/scheduled
+      tile "All" count="0" sym="Inbox" hue="graphite" say="All, 0" #smart/all
+      tile "Starred" count="0" sym="Star" hue="mustard" say="Starred, 0" #smart/starred
+      tile "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
     empty glyph="Check" body="Add the first thing you must not forget. Tap + to write one."
     section #section/my-lists "My Lists"
       trailing "New list" sym="Plus" #lists/add

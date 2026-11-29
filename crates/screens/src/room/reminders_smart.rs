@@ -32,7 +32,7 @@ fn tile(
     list: &str,
     count: Option<i64>,
     (icon, hue): (&str, &str),
-) -> wire::RoomRemindersSmartList {
+) -> wire::RoomCategoryTile {
     let name = label(locale, list);
     let count_label = count.map(|n| n.max(0).to_string()).unwrap_or_default();
     let a11y_label = if count_label.is_empty() {
@@ -43,7 +43,7 @@ fn tile(
             &[("list", &name), ("count", &count_label)],
         )
     };
-    wire::RoomRemindersSmartList {
+    wire::RoomCategoryTile {
         selector_id: sel.on(
             format!("smart/{list}"),
             Handler::Open(format!("{SMART_PREFIX}{list}")),
@@ -88,10 +88,10 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
     let mut completed = tile(sel, locale, "completed", None, ("Check", "graphite"));
     completed.trailing = words::logbook(locale);
     wire::RoomBlock {
-        kind: Some(wire::room_block::Kind::RemindersSmartLists(
-            wire::RoomRemindersSmartLists {
-                lists,
-                completed: Some(completed),
+        kind: Some(wire::room_block::Kind::CategoryGrid(
+            wire::RoomCategoryGrid {
+                tiles: lists,
+                bar: Some(completed),
             },
         )),
     }

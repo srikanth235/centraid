@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Reminders' smart lists (`EmptyReminders.dc.html`): four list-coloured tiles two to a row, each
-/// with its icon, count and name, then the Completed bar.
-struct RoomRemindersSmartListsBlock: View {
-    let smart: Centraid_Core_V1_RoomRemindersSmartLists
+/// A grid of category tiles (`PartCategoryGrid.dc.html`): coloured tiles two to a row, each with its
+/// icon, count and name, then the optional bar.
+struct RoomCategoryGridBlock: View {
+    let smart: Centraid_Core_V1_RoomCategoryGrid
     let onTap: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -17,12 +17,12 @@ struct RoomRemindersSmartListsBlock: View {
         )
         VStack(spacing: 10) {
             LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(Array(smart.lists.enumerated()), id: \.offset) { _, list in
+                ForEach(Array(smart.tiles.enumerated()), id: \.offset) { _, list in
                     tile(list)
                 }
             }
-            if smart.hasCompleted {
-                bar(smart.completed)
+            if smart.hasBar {
+                bar(smart.bar)
             }
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
@@ -30,11 +30,11 @@ struct RoomRemindersSmartListsBlock: View {
         .padding(.bottom, 12)
     }
 
-    private func fill(_ list: Centraid_Core_V1_RoomRemindersSmartList) -> Color {
+    private func fill(_ list: Centraid_Core_V1_RoomCategoryTile) -> Color {
         CanvasHue.color(for: list.glyph.hueKey, scheme: scheme, accent: accent)
     }
 
-    private func tile(_ list: Centraid_Core_V1_RoomRemindersSmartList) -> some View {
+    private func tile(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
         Button { onTap(list.selectorID) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
@@ -61,7 +61,7 @@ struct RoomRemindersSmartListsBlock: View {
         .accessibilityIdentifier(list.selectorID)
     }
 
-    private func bar(_ list: Centraid_Core_V1_RoomRemindersSmartList) -> some View {
+    private func bar(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
         Button { onTap(list.selectorID) } label: {
             HStack(spacing: 12) {
                 CentraidIconView(iconKey: list.glyph.icon, tint: .white, size: 20)

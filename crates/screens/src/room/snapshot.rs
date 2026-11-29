@@ -933,13 +933,13 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 }
             }
         }
-        B::RemindersSmartLists(smart) => {
-            out.line(depth, "reminders_smart_lists", &[]);
-            for list in smart.lists.iter().chain(smart.completed.as_ref()) {
+        B::CategoryGrid(smart) => {
+            out.line(depth, "category_grid", &[]);
+            for list in smart.tiles.iter().chain(smart.bar.as_ref()) {
                 let glyph = list.glyph.clone().unwrap_or_default();
                 out.line(
                     depth + 1,
-                    "smart",
+                    "tile",
                     &[
                         ("", q(&list.label)),
                         ("count", q(&list.count_label)),

@@ -63,8 +63,8 @@ struct RoomBlockView: View {
             RoomTilesBlock(tiles: tiles, onTap: callbacks.tap)
         case .widgets(let widgets)?:
             RoomWidgetsBlock(widgets: widgets, callbacks: callbacks)
-        case .remindersSmartLists(let smart)?:
-            RoomRemindersSmartListsBlock(smart: smart, onTap: callbacks.tap)
+        case .categoryGrid(let smart)?:
+            RoomCategoryGridBlock(smart: smart, onTap: callbacks.tap)
         case .glance(let glance)?:
             RoomGlanceBlock(glance: glance, onTap: callbacks.tap)
         case .trash(let trash)?:

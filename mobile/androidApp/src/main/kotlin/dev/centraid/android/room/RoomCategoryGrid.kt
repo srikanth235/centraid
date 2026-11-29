@@ -25,8 +25,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import centraid.core.v1.RoomRemindersSmartList
-import centraid.core.v1.RoomRemindersSmartLists
+import centraid.core.v1.RoomCategoryTile
+import centraid.core.v1.RoomCategoryGrid
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitText
@@ -34,10 +34,10 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.rememberLargestText
 
-/** Reminders' smart lists (`AndroidReminders.dc.html`): four list-coloured tiles two to a row, then Completed. */
+/** A grid of category tiles (`PartCategoryGrid.dc.html`): coloured tiles two to a row, then the optional bar. */
 @Composable
-internal fun RoomRemindersSmartListsBlock(
-    smart: RoomRemindersSmartLists,
+internal fun RoomCategoryGridBlock(
+    smart: RoomCategoryGrid,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -46,34 +46,34 @@ internal fun RoomRemindersSmartListsBlock(
         modifier
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-            .testTag("reminders-smart-lists"),
+            .testTag("category-grid"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        smart.lists.chunked(perRow).forEach { row ->
+        smart.tiles.chunked(perRow).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { list -> SmartTile(list, onTap, Modifier.weight(1f)) }
                 repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        smart.completed?.let { CompletedBar(it, onTap) }
+        smart.bar?.let { CompletedBar(it, onTap) }
     }
 }
 
 @Composable
-private fun smartFill(list: RoomRemindersSmartList): Color =
+private fun smartFill(list: RoomCategoryTile): Color =
     resolveCanvasHueColor(list.glyph?.hue_key.orEmpty(), appAccent("reminders").fill)
 
-private fun Modifier.smartTarget(list: RoomRemindersSmartList, onTap: (String) -> Unit): Modifier =
+private fun Modifier.smartTarget(list: RoomCategoryTile, onTap: (String) -> Unit): Modifier =
     this
         .clickable { onTap(list.selector_id) }
-        .testTag(list.selector_id.ifEmpty { "reminders-smart" })
+        .testTag(list.selector_id.ifEmpty { "category-tile" })
         .clearAndSetSemantics {
             contentDescription = list.a11y_label.ifEmpty { list.label }
             role = Role.Button
         }
 
 @Composable
-private fun SmartTile(list: RoomRemindersSmartList, onTap: (String) -> Unit, modifier: Modifier) {
+private fun SmartTile(list: RoomCategoryTile, onTap: (String) -> Unit, modifier: Modifier) {
     Column(
         modifier
             .heightIn(min = 96.dp)
@@ -93,7 +93,7 @@ private fun SmartTile(list: RoomRemindersSmartList, onTap: (String) -> Unit, mod
 }
 
 @Composable
-private fun CompletedBar(list: RoomRemindersSmartList, onTap: (String) -> Unit) {
+private fun CompletedBar(list: RoomCategoryTile, onTap: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

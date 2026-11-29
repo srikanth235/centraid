@@ -42,7 +42,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::PhotoGrid(_) => "photo_grid",
         B::NoteEditor(_) => "note_editor",
         B::Chart(_) => "chart",
-        B::RemindersSmartLists(_) => "reminders_smart_lists",
+        B::CategoryGrid(_) => "category_grid",
     }
 }
 

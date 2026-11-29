@@ -3569,6 +3569,22 @@
       "x": 2350,
       "y": 0
     },
+    "PartCategoryGrid.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · CategoryGrid",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
+    "PartCategoryGridDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · CategoryGrid · dark",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
     "PartChoice.dc.html": {
       "h": 800,
       "page": "parts",
@@ -3872,22 +3888,6 @@
       "w": 390,
       "x": 2350,
       "y": 2968
-    },
-    "PartRemindersSmartLists.dc.html": {
-      "h": 800,
-      "page": "parts",
-      "title": "Part · RemindersSmartLists",
-      "w": 390,
-      "x": 0,
-      "y": 6100
-    },
-    "PartRemindersSmartListsDark.dc.html": {
-      "h": 800,
-      "page": "dark",
-      "title": "Part · RemindersSmartLists · dark",
-      "w": 390,
-      "x": 0,
-      "y": 6100
     },
     "PartRow.dc.html": {
       "h": 800,
