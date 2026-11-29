@@ -4594,9 +4594,15 @@ impl RoomScreen for CalendarTrash {
                     let meta = format!(
                         "{} {} · {} {}",
                         shared::trash_deleted(EN),
-                        row.deleted_at.get(..10).unwrap_or(&row.deleted_at),
+                        crate::kit::civil::day_month(
+                            EN,
+                            row.deleted_at.get(..10).unwrap_or(&row.deleted_at)
+                        ),
                         shared::trash_erased(EN),
-                        row.purge_at.get(..10).unwrap_or(&row.purge_at),
+                        crate::kit::civil::day_month(
+                            EN,
+                            row.purge_at.get(..10).unwrap_or(&row.purge_at)
+                        ),
                     );
                     blocks::trash_row(
                         &mut b.sel,
