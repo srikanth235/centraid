@@ -52,6 +52,24 @@ impl Gateway {
     }
 }
 
+/// How long one look at the event door waits before the state is asked again: a poll interval,
+/// not a budget. Nothing here gives up on a clock.
+const LOOK: Duration = Duration::from_millis(20);
+
+/// Pump the phone, answering the shell's plumbing, until `ready` answers. Every wait in this file
+/// ends because work the core finishes by itself has finished (the vault opening, the pairing, the
+/// relaunched phone's own pass, the Backup screen's read), never because time ran out: a run on a
+/// loaded machine waits longer and asserts the same.
+fn until<T>(phone: &mut Phone, mut ready: impl FnMut(&mut Phone) -> Option<T>) -> T {
+    loop {
+        if let Some(answer) = ready(phone) {
+            return answer;
+        }
+        phone.driver.pump(LOOK);
+        phone.driver.serve(&mut phone.shell);
+    }
+}
+
 /// A keyed phone over `dir` holding `id`, with `shell` as its device and synchronised stores.
 fn launched(dir: &Path, id: &str, shell: FakeShell) -> Phone {
     let mut phone = Phone::standard(dir);
@@ -59,8 +77,7 @@ fn launched(dir: &Path, id: &str, shell: FakeShell) -> Phone {
     phone.keep_seed();
     phone.record_index(id, 0);
     phone.launch();
-    phone.driver.pump(Duration::from_millis(500));
-    assert!(phone.held(id).keyed, "the vault opens keyed");
+    until(&mut phone, |phone| phone.held(id).keyed.then_some(()));
     phone
 }
 
@@ -83,7 +100,7 @@ fn status(core: &Handle) -> wire::BackupStatusResponse {
 
 /// A drain once the phone's own pass is done. A relaunched phone starts a pass of its own, and a
 /// second pass while one runs is refused, never queued (core-ffi CONTRACT); so a refusal here
-/// pumps the phone and asks again, a bounded number of times.
+/// pumps the phone and asks again once that pass has had its turn.
 fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainResponse {
     let request = wire::request::Kind::Drain(wire::DrainRequest {
         deadline_ms: 0,
@@ -95,21 +112,18 @@ fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainResponse {
         asked: false,
         os_uploads: false,
     });
-    for _ in 0..200 {
+    until(phone, |_| {
         match core.call(&wire::Request {
             kind: Some(request.clone()),
         }) {
             Ok(wire::Response {
                 kind: Some(wire::response::Kind::Drain(drained)),
-            }) => return drained,
+            }) => Some(drained),
             Ok(other) => panic!("a drain answers: {other:?}"),
-            Err(error) if error.to_string().contains("a drain is already running") => {
-                phone.driver.pump(Duration::from_millis(50));
-            }
+            Err(error) if error.to_string().contains("a drain is already running") => None,
             Err(error) => panic!("refused: {error}"),
         }
-    }
-    panic!("the phone's own pass never finished");
+    })
 }
 
 /// Pair through the screen a member uses, and let the shell keep what it asks to keep.
@@ -132,14 +146,14 @@ fn pair(phone: &mut Phone, payload: &str) {
         }),
     );
     send(phone, P::Primary(wire::pair_laptop_event::Primary {}));
-    for _ in 0..100 {
-        phone.driver.pump(Duration::from_millis(100));
-        if pairing(phone) == wire::pair_laptop_state::Phase::Paired as i32 {
-            break;
-        }
-    }
+    let phase = until(phone, |phone| {
+        let phase = pairing(phone);
+        let pairing_on = phase == wire::pair_laptop_state::Phase::Waiting as i32
+            || phase == wire::pair_laptop_state::Phase::Pairing as i32;
+        (!pairing_on).then_some(phase)
+    });
     assert_eq!(
-        pairing(phone),
+        phase,
         wire::pair_laptop_state::Phase::Paired as i32,
         "the pairing completes"
     );
@@ -258,16 +272,22 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
 
     let card = |phone: &mut Phone| {
         let page = phone.driver.push("home", backup_routes::home());
-        phone.driver.pump(Duration::from_millis(500));
-        phone.driver.serve(&mut phone.shell);
-        phone.driver.pump(Duration::from_millis(500));
-        match &phone.driver.view(page).kind {
+        until(phone, |phone| match &phone.driver.view(page).kind {
             Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
                 body: Some(wire::backup_home_state::Body::Data(data)),
                 ..
-            })) => (data.pair_again_label.clone(), data.pair_again.clone()),
-            other => panic!("not a ready Backup screen: {other:?}"),
-        }
+            })) => Some((data.pair_again_label.clone(), data.pair_again.clone())),
+            Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
+                page:
+                    Some(wire::PageState {
+                        state: Some(state), ..
+                    }),
+                ..
+            })) if !matches!(state, wire::page_state::State::Loading(_)) => {
+                panic!("not a ready Backup screen: {state:?}")
+            }
+            _ => None,
+        })
     };
     assert_eq!(card(&mut phone), (String::new(), None), "a healthy phone");
 
@@ -280,6 +300,9 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
     drop(phone);
     let mut phone = launched(&dir, &id, shell);
     let core = phone.shelf.core_of(&id).expect("the vault is open");
+    // A pass has to reach the gateway before the phone knows it is not recognised: one that has
+    // finished, ours or the relaunched phone's own, is what the status is read after.
+    drain_when_free(&mut phone, &core);
     assert!(
         waiting_to_pair_again(&core),
         "{:?}",
