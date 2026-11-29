@@ -12,7 +12,7 @@ room pushed_page key="locker/item/019a1111-1111-7111-8111-111111111111" secure
           item "Lock" #menu/lock
           item "Move to trash" destructive #menu/trash
   ready
-    hero "GitHub" noun="Login" mark=glyph:Lock
+    hero "GitHub" noun="Login" mark=initials:G
       line "Never used"
     section #section/fields "Fields"
       trailing "Add field" sym="Plus" #fields/add

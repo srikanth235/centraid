@@ -385,7 +385,12 @@ pub(crate) struct LockerSession {
     pub(crate) key: centraid_identity::LockerKey,
     pub(crate) key_id: String,
     pub(crate) epoch: u64,
+    pub(crate) touched_ms: i64,
 }
+
+/// An unlocked Locker that sits idle this long locks itself. The clock is checked on every call,
+/// never scheduled: a timer in a suspended app may fire late or never.
+pub(crate) const LOCKER_IDLE_MS: i64 = 5 * 60 * 1_000;
 
 /// THE CLOCK AND ID SOURCE A CORE WAS OPENED WITH, kept for the life of the
 /// handle (#1025 S2).

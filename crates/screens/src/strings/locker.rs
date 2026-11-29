@@ -12,6 +12,9 @@ catalog! {
     plain unlocked_subtitle = ("Unlocked", "Unlocked");
     plain locked_subtitle = ("Locked", "Locked");
     plain lock_action = ("Lock", "Lock");
+    plain lock_now = ("Lock now", "Lock now");
+    plain starred_note = ("Secrets stay hidden until you reveal them", "Secrets stay hidden until you reveal them");
+    plain chip_code = ("Code", "Code");
     plain wall_unlock_cleared = ("Cleared {count} failed unlocks.", "Cleared {count} failed unlocks.");
     plain wall_failed = ("{count} failed unlocks · Last: {at}", "{count} failed unlocks · Last: {at}");
     plain wall_no_passcode = ("Set a passcode on this phone to open Locker.", "Set a passcode on this phone to open Locker.");
@@ -64,6 +67,9 @@ catalog! {
     plain item_menu_unstar = ("Unstar", "Unstar");
     plain item_last_used = ("Last used", "Last used");
     plain item_never_used = ("Never used", "Never used");
+    plain code_label = ("Verification code", "Verification code");
+    plain code_copy = ("Copy", "Copy");
+    plain code_said = ("{label} {digits}, {seconds} seconds left", "{label} {digits}, {seconds} seconds left");
 
     plain alerts_title = ("Expiry alerts", "Expiry alerts");
     plain alerts_empty_title = ("No expiry alerts", "No expiry alerts");

@@ -149,6 +149,7 @@ internal fun RoomBlockView(
         block.photo_grid != null -> PhotoGridCanvas(block.photo_grid!!, onTap, onChange, onCanvas, modifier)
         block.note_editor != null -> NoteEditorCanvas(block.note_editor!!, onTap, onCanvas, modifier)
         block.chart != null -> ChartCanvas(block.chart!!, onCanvas, modifier)
+        block.locker_code != null -> RoomLockerCodeBlock(block.locker_code!!, onTap, modifier)
     }
 }
 

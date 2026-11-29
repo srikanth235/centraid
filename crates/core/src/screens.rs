@@ -947,10 +947,7 @@ impl crate::rooms::RoomCtx for HandleState {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_unlocked(&*front);
         }
-        self.locker_session
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some()
+        self.locker_session_live(false)
     }
 
     fn locker_epoch(&self) -> u64 {
@@ -1045,7 +1042,12 @@ impl crate::rooms::RoomCtx for HandleState {
                 detail: "Locker was locked while the phone check was completing".to_owned(),
             });
         }
-        *session = Some(crate::handle::LockerSession { key, key_id, epoch });
+        *session = Some(crate::handle::LockerSession {
+            key,
+            key_id,
+            epoch,
+            touched_ms: crate::rooms::RoomCtx::now_ms(self),
+        });
         Ok((u32::try_from(cleared).unwrap_or(u32::MAX), at))
     }
 
@@ -1133,7 +1135,7 @@ impl crate::rooms::RoomCtx for HandleState {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_reveal_field(&*front, item_id, field_id);
         }
-        self.locker_open_live_field(item_id, field_id, |vault| {
+        self.locker_open_live_field(item_id, field_id, true, |vault| {
             vault.locker_sealed_field_cell(item_id, field_id)
         })
     }
@@ -1142,7 +1144,7 @@ impl crate::rooms::RoomCtx for HandleState {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_otp_code(&*front, item_id, field_id);
         }
-        let seed = self.locker_open_live_field(item_id, field_id, |vault| {
+        let seed = self.locker_open_live_field(item_id, field_id, false, |vault| {
             vault.locker_otp_field_cell(item_id, field_id)
         })?;
         let code = crate::locker_totp::code_at(&seed, crate::rooms::RoomCtx::now_ms(self))
@@ -1167,6 +1169,11 @@ impl crate::rooms::RoomCtx for HandleState {
             return crate::rooms::RoomCtx::locker_reveal_earlier_field(
                 &*front, item_id, seq, field_id,
             );
+        }
+        if !self.locker_session_live(true) {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker is locked".to_owned(),
+            });
         }
         use std::sync::atomic::Ordering;
         let (key, expected_key_id, epoch) = {
@@ -1444,6 +1451,11 @@ impl crate::rooms::RoomCtx for HandleState {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_seal_field(&*front, field_id, plaintext);
         }
+        if !self.locker_session_live(true) {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker is locked".to_owned(),
+            });
+        }
         use std::sync::atomic::Ordering;
         let (key, key_id, epoch) = {
             let session = self
@@ -1489,16 +1501,49 @@ impl crate::rooms::RoomCtx for HandleState {
 }
 
 impl HandleState {
+    /// Whether Locker is open, locking it first when it sat idle past [`LOCKER_IDLE_MS`]; `touch`
+    /// counts this call as use.
+    ///
+    /// [`LOCKER_IDLE_MS`]: crate::handle::LOCKER_IDLE_MS
+    fn locker_session_live(&self, touch: bool) -> bool {
+        let now = crate::rooms::RoomCtx::now_ms(self);
+        let mut session = self
+            .locker_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(open) = session.as_mut() else {
+            return false;
+        };
+        if now.saturating_sub(open.touched_ms) >= crate::handle::LOCKER_IDLE_MS {
+            session.take();
+            self.locker_epoch.store(
+                crate::handle::next_locker_epoch(),
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            return false;
+        }
+        if touch {
+            open.touched_ms = now;
+        }
+        true
+    }
+
     fn locker_open_live_field(
         &self,
         item_id: &str,
         field_id: &str,
+        stamp: bool,
         cell_of: impl FnOnce(
             &centraid_vault::Vault,
         ) -> centraid_vault::error::Result<
             Option<centraid_vault::custody::locker_key::SealedItemCell>,
         >,
     ) -> Result<zeroize::Zeroizing<String>> {
+        if !self.locker_session_live(stamp) {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker is locked".to_owned(),
+            });
+        }
         use std::sync::atomic::Ordering;
         let (key, expected_key_id, epoch) = {
             let session = self
@@ -1513,23 +1558,25 @@ impl HandleState {
                     })?;
             (session.key.clone(), session.key_id.clone(), session.epoch)
         };
-        let invoke_key = format!(
-            "locker-used-{}-{}",
-            self.locker_command_nonce,
-            crate::handle::NEXT_LOCKER_COMMAND_ID.fetch_add(1, Ordering::Relaxed),
-        );
-        let outcome = HandleState::command(
-            self,
-            "locker.mark_used",
-            &serde_json::json!({ "item_id": item_id }),
-            &invoke_key,
-        )?;
-        if outcome.status != centraid_vault::CommandStatus::Executed {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: outcome
-                    .reason
-                    .unwrap_or_else(|| "Locker could not record this use".to_owned()),
-            });
+        if stamp {
+            let invoke_key = format!(
+                "locker-used-{}-{}",
+                self.locker_command_nonce,
+                crate::handle::NEXT_LOCKER_COMMAND_ID.fetch_add(1, Ordering::Relaxed),
+            );
+            let outcome = HandleState::command(
+                self,
+                "locker.mark_used",
+                &serde_json::json!({ "item_id": item_id }),
+                &invoke_key,
+            )?;
+            if outcome.status != centraid_vault::CommandStatus::Executed {
+                return Err(crate::error::CoreError::InvalidRequest {
+                    detail: outcome
+                        .reason
+                        .unwrap_or_else(|| "Locker could not record this use".to_owned()),
+                });
+            }
         }
         let cell = {
             let vault = self

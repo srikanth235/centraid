@@ -1026,7 +1026,7 @@ fn owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_backgr
 }
 
 #[test]
-fn starred_locker_items_keep_the_lock_action_available() {
+fn starred_items_and_lock_now_sit_on_lockers_home() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
     seed_item(&handle);
@@ -1041,19 +1041,15 @@ fn starred_locker_items_keep_the_lock_action_available() {
     let wall = open(&handle, "locker", true);
     let unlocked = answer_owner(&handle, wall.instance, true);
     assert_eq!(unlocked.room.as_ref().expect("unlocked").key, "locker");
-    let starred = open(&handle, "locker/starred", false);
-    assert!(snapshot::render(starred.room.as_ref().expect("starred")).contains("Lock"));
-    let search_open = tap(&handle, starred.instance, "band/search");
+    let home = snapshot::render(unlocked.room.as_ref().expect("unlocked"));
+    assert!(home.contains("Starred"), "{home}");
+    assert!(home.contains("Lock now"), "{home}");
+    let search_open = tap(&handle, unlocked.instance, "band/search");
     let search_room = search_open
         .shown
         .iter()
-        .find(|shown| {
-            shown
-                .room
-                .as_ref()
-                .is_some_and(|room| room.key == "locker/starred")
-        })
-        .expect("Starred keeps the shared search field");
+        .find(|shown| shown.room.as_ref().is_some_and(|room| room.key == "locker"))
+        .expect("Locker keeps the shared search field");
     let search = search_room
         .room
         .as_ref()
@@ -1065,28 +1061,23 @@ fn starred_locker_items_keep_the_lock_action_available() {
     let searched_room = searched
         .shown
         .iter()
-        .find(|shown| {
-            shown
-                .room
-                .as_ref()
-                .is_some_and(|room| room.key == "locker/starred")
-        })
-        .expect("Starred search returns to the same room");
+        .find(|shown| shown.room.as_ref().is_some_and(|room| room.key == "locker"))
+        .expect("search returns to the same room");
     let searched_text = snapshot::render(searched_room.room.as_ref().unwrap());
     assert!(searched_text.contains("Bank login"), "{searched_text}");
     assert!(
-        searched_text.contains("Lock"),
+        searched_text.contains("Lock now"),
         "search retains the lock action: {searched_text}"
     );
 
-    let locked = tap(&handle, searched_room.instance, "more/lock");
+    let locked = tap(&handle, searched_room.instance, "key/lock");
     assert!(
         locked.shown.iter().any(|shown| {
             shown.room.as_ref().is_some_and(|room| {
                 room.key == "locker" && snapshot::render(room).contains("Unlock")
             })
         }),
-        "locking a starred item keeps the lock action available: {locked:?}"
+        "Lock now locks Locker: {locked:?}"
     );
 }
 

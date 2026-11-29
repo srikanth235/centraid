@@ -1,5 +1,6 @@
 room app_place key="locker" secure
   header title="Locker" subtitle="Unlocked"
+    key tool sym="Lock" "Lock now" #key/lock
     key add sym="Plus" "Add item" #key/add
     filter clear=#filter/clear
       menu #locker-filter-menu
@@ -22,7 +23,6 @@ room app_place key="locker" secure
           item "Document" #filter/type/document
   band home=#band/home search=#band/search more=#band/more
     tab "Items" sym="Lock" selected #tab/items
-    tab "Starred" sym="Star" #tab/starred
     menu #band/more/menu
       section
         item "Lock" #more/lock
@@ -30,7 +30,7 @@ room app_place key="locker" secure
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
     section #section/items "Items"
-      row #row/019a1111-1111-7111-8111-111111111111 "GitHub" meta="Login" swipe="Move to trash" #row/019a1111-1111-7111-8111-111111111111/swipe
+      row #row/019a1111-1111-7111-8111-111111111111 "GitHub" meta="Login · srikanth" mark=initials:G swipe="Move to trash" #row/019a1111-1111-7111-8111-111111111111/swipe
         menu #row/019a1111-1111-7111-8111-111111111111/menu
           section
             item "Open" #row/019a1111-1111-7111-8111-111111111111/menu/open

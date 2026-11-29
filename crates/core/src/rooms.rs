@@ -149,7 +149,8 @@ pub trait RoomCtx {
     ) -> Result<zeroize::Zeroizing<String>>;
 
     /// The current one-time code of a Locker `otp` field, behind the same unlock as a reveal.
-    /// The seed is opened, turned into the code and dropped; it never leaves the core.
+    /// The seed is opened, turned into the code and dropped; it never leaves the core. Showing a
+    /// code is not a use: the caller stamps one when the member copies it.
     fn locker_otp_code(&self, item_id: &str, field_id: &str) -> Result<LockerCode>;
 
     /// Reveal one sealed field from an earlier Locker item revision, after the shell's

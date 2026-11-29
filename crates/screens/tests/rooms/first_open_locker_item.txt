@@ -1,5 +1,6 @@
 room app_place key="locker" secure
   header title="Locker" subtitle="Step 2 of 2"
+    key tool sym="Lock" "Lock now" #key/lock
     key add sym="Plus" "Add item" #key/add
     filter clear=#filter/clear
       menu #locker-filter-menu
@@ -22,7 +23,6 @@ room app_place key="locker" secure
           item "Document" #filter/type/document
   band home=#band/home search=#band/search more=#band/more
     tab "Items" sym="Lock" selected #tab/items
-    tab "Starred" sym="Star" #tab/starred
     menu #band/more/menu
       section
         item "Lock" #more/lock

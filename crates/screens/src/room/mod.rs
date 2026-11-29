@@ -32,6 +32,7 @@ pub mod people;
 pub mod photos;
 pub mod reminders;
 pub mod rooms;
+pub mod said;
 pub mod screen;
 pub(crate) mod search_view;
 pub mod selector;

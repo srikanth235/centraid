@@ -467,10 +467,7 @@ fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
             Some(wire::room_widget::Face::Line(line)) => out.line(
                 depth + 2,
                 "line",
-                &[
-                    ("", q(&line.title)),
-                    ("meta", q(&line.meta)),
-                ],
+                &[("", q(&line.title)), ("meta", q(&line.meta))],
             ),
             None => {}
         }
@@ -831,6 +828,18 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ("", q(&earlier.summary)),
                 ("count", num(earlier.count)),
                 ("", sel(&earlier.selector_id)),
+            ],
+        ),
+        B::LockerCode(code) => out.line(
+            depth,
+            "locker_code",
+            &[
+                ("", q(&code.label)),
+                ("code", q(&code.code)),
+                ("left", num(code.seconds_left)),
+                ("copy", q(&code.copy_label)),
+                ("", sel(&code.copy_selector_id)),
+                ("refresh", sel(&code.refresh_selector_id)),
             ],
         ),
         B::Origin(origin) => out.line(

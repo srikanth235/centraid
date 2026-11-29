@@ -91,6 +91,8 @@ struct RoomBlockView: View {
             NoteEditorCanvasView(editor: editor, onTap: callbacks.tap, onCanvas: callbacks.canvas)
         case .chart(let chart)?:
             ChartCanvasView(chart: chart, onCanvas: callbacks.canvas)
+        case .lockerCode(let code)?:
+            RoomLockerCodeBlock(code: code, onTap: callbacks.tap)
         case nil:
             EmptyView()
         }
