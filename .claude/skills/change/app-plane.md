@@ -192,7 +192,7 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 
 ### 5.3 Blocks
 
-Twenty-four blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **27 blocks**, plus the room's `status_line`, plus four canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
+Twenty-five blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **28 blocks**, plus the room's `status_line`, plus four canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
 
 | Block | Fields (meaning) |
 | --- | --- |
@@ -211,6 +211,7 @@ Twenty-four blocks sit in `RoomBlock`; with `filter`, `search` and `selection` t
 | `tiles` | App tiles: `label`, `subtitle`, `glyph`. Home no longer builds it; `widgets` replaced it |
 | `glance` | A card: `title`, `lines[]`. Home no longer builds it; `widgets` replaced it. The OS widget snapshot (D6) is written by the core, not from this block |
 | `widgets` | Home's board: `widgets[]` in board order and `rows[]` (the widgets that share a row). A widget has `widget_key`, `app_key`, `name`, `size` (small, medium, large), `tall`, `state` (loading, unknown, empty, content), `holds`, `invite`, `count_label`, `glyph` (drawn on a small glance only; a medium or large header is the name alone), `a11y_label`, `selector_id`, and one `face`: `day` (weekday, date, up to two `events` with a finished `span` and a calendar `hue_key`, `foot`), `checklist` (up to three `titles`, `caption`), `mosaic` (up to four `thumbs`, `caption`, `absent_line`), `glance` (`figure`, `caption`) or `line` (`title`, `meta`) |
+| `intro` | A whole first page (Welcome, `PartIntro`): `title`, `body`, `points[]` (`glyph`, `title`, `body`), `primary` (the ink pill) and `secondary` (the quiet verb), pinned to the foot; the room has no header title |
 | `trash` | `heading` ("Trash · 4"), `retention` ("30 days, then erased"), `rows[]` (`title`, `meta` "Deleted … · Erased …", `restore_selector_id`, `purge_selector_id`), `empty_trash` |
 | `confirm` | `class` (outlined, owner), `title`, `body`, `warning` (one amber line), `confirm_label`, `cancel_label` |
 | `menu` | `sections[]` of items (`label`, `secondary`, `icon`, `destructive`, `checked`, `enabled`, `submenu[]`): the More sheet, a "…" menu, a long-press menu |
@@ -264,7 +265,7 @@ A canvas is a `RoomBlock` arm that owns the room's scrolling area. At most one p
 | Canvas | Takes | Draws | Events back | Boundary |
 | --- | --- | --- | --- | --- |
 | `calendar_grid` | `view` (day, week, month, list, year), `anchor_day`, `days[]` each with `items[]` (event, task or person date: `time_label`, `all_day`, minutes, `done`, `overdue`, `needs_reply`), `now_minute`, step and Today selectors | The time grid of the view, the now line, dated reminders inline | `calendar_day` (pick), `calendar_create` (long-press an empty slot: day, minute), taps on items and keys | The view picker, stepper and "Needs reply" filter are blocks around it; no drag-to-move in v0 |
-| `photo_grid` | `zoom` (years, months, all), `sections[]` of `tiles[]` (`thumb.ref`, `aspect_milli`, `starred`, `selected`), `next_page_selector_id`, optional `viewer` | The justified grid; the viewer (paging, pinch zoom, details sheet as `details[]` blocks, "…" `menu`, slideshow) | `photo_zoom`, `photo_page`, taps; selection through `RoomTap` | Only library photos (`parent_id IS NULL`); Places is a list of rows, not a map |
+| `photo_grid` | `zoom` (years, months, all; unspecified on album, place and viewer grids, which draw no zoom pill), `sections[]` (`heading` the month on its first run, `day` the run's day at All) of `tiles[]` (`thumb.ref`, `aspect_milli`, `starred`, `selected`), `next_page_selector_id`, optional `viewer` (`toolbar[]` verbs with `on`, "…" `menu`, `details[]`) | The justified grid with month and day headings and the floating zoom pill on the Library root (canvas selector `photo-grid-zoom`); the viewer (paging, pinch zoom, the glass toolbar, details sheet, slideshow) | `photo_zoom`, `photo_page`, taps; selection through `RoomTap` | Only library photos (`parent_id IS NULL`); Places is a list of rows, not a map |
 | `note_editor` | `title`, `body` (Markdown text), `rev`, `base_revision_id`, `autosave`, `suggest` (`[[`/`@` candidates), `assets[]`, `read_only` | The rich text, its formatting accessory and inline attachments | `note_edit` (text, `seq`), `note_trigger`, taps on suggestions | Autosave is Rust's; the body is plain text the vault stores, nothing native keeps a second copy |
 | `chart` | `series[]` (`mark` line, bar, area or point; `points[]` with finished `x_label`/`y_label`, optional `y_low`/`y_high`), `x_ticks`, `y_ticks`, `rules[]`, `summary` (a11y), `readout_point_id` | One mark set shared by Money's charts and Health's trends | `chart_scrub` (a point id) | Every label is finished by Rust; the canvas keeps no unit or currency logic |
 

@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomBlock
@@ -46,6 +47,7 @@ import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoSection
 import centraid.core.v1.RoomPhotoTile
 import centraid.core.v1.RoomPhotoTileKind
+import centraid.core.v1.RoomPhotoVerb
 import centraid.core.v1.RoomPhotoViewer
 import centraid.core.v1.RoomPhotoZoom
 import centraid.core.v1.RoomThumb
@@ -261,6 +263,7 @@ class CanvasesGoldensTest {
     @Test
     fun photoViewerPagesAndTogglesDetails() {
         val events = mutableListOf<RoomCanvasEvent>()
+        val taps = mutableListOf<String>()
         val viewerGrid = samplePhotoViewer(detailsOpen = false)
 
         rule.setContent {
@@ -268,7 +271,7 @@ class CanvasesGoldensTest {
                 CompositionLocalProvider(LocalAppAccentId provides "photos") {
                     RoomBlockView(
                         block = RoomBlock(photo_grid = viewerGrid),
-                        onTap = {},
+                        onTap = { taps.add(it) },
                         onChange = {},
                         onCanvas = { events.add(it) },
                     )
@@ -280,7 +283,25 @@ class CanvasesGoldensTest {
         rule.onNodeWithTag("photo-viewer-next").performClick()
         assertEquals(2, events.last().photo_page?.index)
 
-        rule.onNodeWithTag("photo-viewer-info").performClick()
+        rule.onNodeWithTag("viewer/verb/info").performClick()
+        assertEquals(listOf("viewer/verb/info"), taps)
+    }
+
+    @Test
+    fun photoViewerDrawsTheDetailsRustOpened() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalAppAccentId provides "photos") {
+                    RoomBlockView(
+                        block = RoomBlock(photo_grid = samplePhotoViewer(detailsOpen = true)),
+                        onTap = {},
+                        onChange = {},
+                        onCanvas = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
         rule.onNodeWithTag("photo-viewer-details").assertIsDisplayed()
         rule.onNodeWithText("Alfama, Lisbon").assertIsDisplayed()
     }
@@ -564,6 +585,12 @@ class CanvasesGoldensTest {
                 ),
             ),
             details_open = detailsOpen,
+            toolbar = listOf(
+                RoomPhotoVerb(
+                    action = RoomAction(selector_id = "viewer/verb/info", label = "Info", icon = "Info", enabled = true),
+                    on = detailsOpen,
+                ),
+            ),
             details = listOf(
                 RoomBlock(
                     facts = RoomFacts(

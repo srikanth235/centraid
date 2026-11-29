@@ -1337,7 +1337,9 @@ impl RoomScreen for PhotoViewer {
             toolbar,
         };
 
-        let stamp = photo.taken_at.as_deref().unwrap_or(&photo.created_at);
+        let raw = photo.taken_at.as_deref().unwrap_or(&photo.created_at);
+        let local = b.door.wall_time(raw).unwrap_or_else(|| raw.to_owned());
+        let stamp = local.as_str();
         let page_title = if photo.title.is_empty() {
             stamp_date(short_day(stamp))
         } else {

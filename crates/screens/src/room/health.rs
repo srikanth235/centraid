@@ -1054,10 +1054,13 @@ impl RoomScreen for WorkoutsRoom {
                     } else {
                         w.title.as_str()
                     };
-                    let mut parts = vec![
-                        w.type_title.clone(),
-                        crate::kit::civil::day_month(EN, w.starts.get(..10).unwrap_or(&w.starts)),
-                    ];
+                    let mut parts = vec![w.type_title.clone(), {
+                        let local = b
+                            .door
+                            .wall_time(&w.starts)
+                            .unwrap_or_else(|| w.starts.clone());
+                        crate::kit::civil::day_month(EN, local.get(..10).unwrap_or(&local))
+                    }];
                     if let Some(secs) = w.moving_s {
                         parts.push(fmt_duration(secs));
                     }
@@ -1244,14 +1247,17 @@ impl RoomScreen for WorkoutDetailRoom {
             ),
             blocks::fact(
                 &words::workout_starts_label(EN),
-                &format!(
-                    "{} · {}",
-                    crate::kit::civil::day_month(
-                        EN,
-                        detail.starts.get(..10).unwrap_or(&detail.starts)
-                    ),
-                    crate::kit::civil::clock(&detail.starts)
-                ),
+                &{
+                    let local = b
+                        .door
+                        .wall_time(&detail.starts)
+                        .unwrap_or_else(|| detail.starts.clone());
+                    format!(
+                        "{} · {}",
+                        crate::kit::civil::day_month(EN, local.get(..10).unwrap_or(&local)),
+                        crate::kit::civil::clock(&local)
+                    )
+                },
                 wire::RoomFactKind::Date,
             ),
         ];
