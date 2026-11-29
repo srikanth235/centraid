@@ -833,6 +833,8 @@ impl RoomScreen for LockerStarredRoom {
 struct LockerDetailRoom {
     id: String,
     revealed: BTreeMap<String, Zeroizing<String>>,
+    otp_fields: std::collections::BTreeSet<String>,
+    code_until: BTreeMap<String, i64>,
     plain_values: BTreeMap<String, String>,
     revision_seq: Option<i64>,
 }
@@ -842,6 +844,8 @@ impl LockerDetailRoom {
         Self {
             id,
             revealed: BTreeMap::new(),
+            otp_fields: std::collections::BTreeSet::new(),
+            code_until: BTreeMap::new(),
             plain_values: BTreeMap::new(),
             revision_seq: None,
         }
@@ -909,6 +913,22 @@ impl RoomScreen for LockerDetailRoom {
                     .map(|value| (field.id.clone(), value.clone()))
             })
             .collect();
+        self.otp_fields = fields
+            .iter()
+            .filter(|field| field.kind == "otp")
+            .map(|field| field.id.clone())
+            .collect();
+        let now = b.door.now_ms();
+        let expired: Vec<String> = self
+            .code_until
+            .iter()
+            .filter(|(_, until)| **until <= now)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expired {
+            self.code_until.remove(&id);
+            self.revealed.remove(&id);
+        }
         let passkeys = b
             .run(
                 &reads::PASSKEYS_OF_ITEM,
@@ -1291,6 +1311,22 @@ impl RoomScreen for LockerDetailRoom {
                 _ => Outcome::default(),
             };
         }
+        if let Some(id) = tag.strip_prefix("reveal:")
+            && self.otp_fields.contains(id)
+        {
+            return match e.door.locker_otp_code(&self.id, id) {
+                Ok(code) => {
+                    self.code_until.insert(
+                        id.to_owned(),
+                        e.door.now_ms() + i64::from(code.remaining_seconds) * 1_000,
+                    );
+                    self.revealed
+                        .insert(id.to_owned(), Zeroizing::new(grouped_code(&code.code)));
+                    Outcome::default()
+                }
+                Err(_) => Outcome::refuse(&words::wall_unlock_failed(EN)),
+            };
+        }
         if let Some(id) = tag.strip_prefix("reveal:") {
             match e.door.locker_reveal_field(&self.id, id) {
                 Ok(value) => {
@@ -1313,6 +1349,12 @@ impl RoomScreen for LockerDetailRoom {
                     return Outcome::refuse(&words::item_copy_failed(EN));
                 }
                 return Outcome::effect("locker:copy", clipboard_copy(e.door, value));
+            }
+            if self.otp_fields.contains(id) {
+                return match e.door.locker_otp_code(&self.id, id) {
+                    Ok(code) => Outcome::effect("locker:copy", clipboard_copy(e.door, &code.code)),
+                    Err(_) => Outcome::refuse(&words::item_copy_failed(EN)),
+                };
             }
             return match e.door.locker_reveal_field(&self.id, id) {
                 Ok(value) => Outcome::effect("locker:copy", clipboard_copy(e.door, value.as_str())),
@@ -1941,7 +1983,12 @@ impl RoomScreen for AddFieldForm {
                 .trim()
                 .to_owned();
         let raw_value = e.ui.fields.value("value").unwrap_or_default();
-        let value = Zeroizing::new(if matches!(self.kind.as_str(), "sealed" | "otp") {
+        let value = Zeroizing::new(if self.kind == "otp" && !raw_value.is_empty() {
+            match centraid_core::locker_totp::seed_of(raw_value) {
+                Ok(seed) => seed,
+                Err(refusal) => return Outcome::refuse(refusal.sentence()),
+            }
+        } else if self.kind == "sealed" {
             raw_value.to_owned()
         } else {
             raw_value.trim().to_owned()
@@ -2599,5 +2646,13 @@ impl RoomScreen for EmptyTrashConfirm {
             Ok(_) => Outcome::pop(),
             Err(refused) => Outcome::refuse(&refused.0),
         }
+    }
+}
+
+fn grouped_code(code: &str) -> String {
+    if code.len() == 6 && code.is_ascii() {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_owned()
     }
 }

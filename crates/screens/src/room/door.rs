@@ -50,7 +50,8 @@ pub struct LockerEarlierFieldPreview {
     pub value: Option<String>,
     /// Whether this historical field differs from the current live field.
     pub changed: bool,
-    /// A sealed/OTP cell has ciphertext and a key id and can be offered for Reveal.
+    /// A sealed cell has ciphertext and a key id and can be offered for Reveal; a one-time-code
+    /// seed never is.
     pub revealable: bool,
 }
 
@@ -134,6 +135,14 @@ pub trait Door {
         item_id: &str,
         field_id: &str,
     ) -> Result<zeroize::Zeroizing<String>, Refused> {
+        let _ = (item_id, field_id);
+        Err(Refused("Locker is unavailable.".to_owned()))
+    }
+    fn locker_otp_code(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<centraid_core::rooms::LockerCode, Refused> {
         let _ = (item_id, field_id);
         Err(Refused("Locker is unavailable.".to_owned()))
     }

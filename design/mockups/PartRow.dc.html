@@ -17,7 +17,7 @@ button{font:inherit;color:inherit}
 </helmet>
 <div style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 28px;">
   <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 700;">Row</div>
-  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Title, meta, trailing, chips and a mark; states dimmed, pending, selected and a trailing swipe.</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Title, meta, trailing, chips and a mark (a glyph, a thumb, a check or a letter tile); states dimmed, pending, selected and a trailing swipe.</div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">PLAIN</div>
   <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px; overflow: hidden;">
     <!-- variant:plain -->
@@ -87,6 +87,17 @@ button{font:inherit;color:inherit}
         <span style="width: 22px; height: 22px; border-radius: 11px; border: 1.6px solid var(--stroke-strong); flex-shrink: 0;"></span>
         <div><div data-slot="t0" style="font-size: 16px;">Renew home insurance</div><div data-slot="t1" style="font-size: 13px; color: var(--text-meta); margin-top: 3px;">Mon 9 Nov</div></div>
       </div>
+    </div>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">INITIALS</div>
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px; overflow: hidden;">
+    <!-- variant:initials -->
+    <div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px;">
+      <span data-slot="t0" style="width: 36px; height: 36px; border-radius: 9px; background: var(--surface-tile); display: flex; align-items: center; justify-content: center; color: var(--on-fill); font-weight: 700; font-size: 15px;">G</span>
+      <div style="flex-grow: 1; min-width: 0;"><div data-slot="t1" style="font-size: 16px;">GitHub</div><div data-slot="t2" style="font-size: 13px; color: var(--text-meta);">Login · srikanth@crowdshakti.com</div></div>
+      <span data-slot="t3" style="font-size: 11px; font-weight: 700; color: var(--text-body); background: var(--surface-fill); padding: 3px 6px; border-radius: 6px;">CODE</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
     </div>
     <!-- /variant -->
   </div>

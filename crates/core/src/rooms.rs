@@ -16,6 +16,12 @@ pub struct LockerEarlierPreview {
     pub passkeys: Vec<LockerEarlierPasskeyPreview>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockerCode {
+    pub code: String,
+    pub remaining_seconds: u32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LockerEarlierFieldPreview {
     pub id: String,
@@ -26,7 +32,8 @@ pub struct LockerEarlierFieldPreview {
     pub position: f64,
     /// Plain value only; sealed, OTP and file fields are always absent.
     pub value: Option<String>,
-    /// Whether this historical sealed/OTP cell has ciphertext and a key id to reveal.
+    /// Whether this historical sealed cell has ciphertext and a key id to reveal. A one-time-code
+    /// seed never is.
     pub revealable: bool,
     /// Whether this historical field differs from the current live field.
     pub changed: bool,
@@ -140,6 +147,10 @@ pub trait RoomCtx {
         item_id: &str,
         field_id: &str,
     ) -> Result<zeroize::Zeroizing<String>>;
+
+    /// The current one-time code of a Locker `otp` field, behind the same unlock as a reveal.
+    /// The seed is opened, turned into the code and dropped; it never leaves the core.
+    fn locker_otp_code(&self, item_id: &str, field_id: &str) -> Result<LockerCode>;
 
     /// Reveal one sealed field from an earlier Locker item revision, after the shell's
     /// owner check and current Locker unlock. The value is transient and must not be stored.

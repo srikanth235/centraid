@@ -411,3 +411,50 @@ fn room_field_edit_and_remove_undo_restore_metadata_and_secret() {
         "field restore status is successful"
     );
 }
+
+#[test]
+fn a_one_time_code_field_shows_the_code_and_never_the_seed() {
+    const OTP_ITEM: &str = "019a7711-2222-7222-8222-000000000105";
+    const OTP_FIELD: &str = "019a7711-2222-7222-8222-000000000106";
+    const SEED: &str = "JBSWY3DPEHPK3PXP";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    handle.locker_unlock().expect("unlock Locker");
+    let (ciphertext, key_id) = handle
+        .locker_seal_field(OTP_FIELD, SEED)
+        .expect("seal the seed");
+    command(
+        &handle,
+        "locker.add_item",
+        json!({
+            "item_id": OTP_ITEM,
+            "type": "login",
+            "title": "Bank",
+            "fields": [{
+                "field_id": OTP_FIELD,
+                "label": "One-time code",
+                "kind": "otp",
+                "value": ciphertext,
+                "key_id": key_id
+            }]
+        }),
+        "seed-otp",
+    );
+    assert!(
+        handle.locker_reveal_field(OTP_ITEM, OTP_FIELD).is_err(),
+        "the reveal path never answers a seed"
+    );
+
+    open(&handle, "locker", true);
+    let key = format!("locker/item/{OTP_ITEM}");
+    let item = open(&handle, &key, false);
+    let shown = tap(&handle, &item, &format!("field/{OTP_FIELD}/reveal"));
+    let page = format!("{:?}", shown_at(&shown, &key));
+    let code = centraid_core::locker_totp::code_at(SEED, NOW)
+        .expect("a code")
+        .code;
+    let grouped = format!("{} {}", &code[..3], &code[3..]);
+    assert!(page.contains(&grouped), "the page shows the current code");
+    assert!(!page.contains(SEED), "the page never shows the seed");
+    assert!(!page.to_ascii_uppercase().contains(SEED));
+}

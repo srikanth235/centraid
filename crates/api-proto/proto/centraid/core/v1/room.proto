@@ -268,7 +268,16 @@ message RoomMark {
     RoomGlyph glyph = 1;
     RoomThumb thumb = 2;
     RoomCheck check = 3;
+    RoomInitials initials = 4;
   }
+}
+
+// A letter tile: Locker's item ("G"), a person's avatar ("AD"). Rust states the finished letters and
+// the hue key ("" = the neutral tile); `round` draws a circle (a person) instead of a rounded square.
+message RoomInitials {
+  string text = 1;
+  string hue_key = 2;
+  bool round = 3;
 }
 
 message RoomSwipe {

@@ -818,8 +818,7 @@ impl crate::rooms::RoomCtx for HandleState {
     }
 
     fn founded(&self) -> bool {
-        self.foreground_if_shelved().is_some()
-            || (self.vaults().is_none() && self.path().exists())
+        self.foreground_if_shelved().is_some() || (self.vaults().is_none() && self.path().exists())
     }
 
     fn reader(&self) -> Result<centraid_domain::read::Reader> {
@@ -1134,87 +1133,28 @@ impl crate::rooms::RoomCtx for HandleState {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_reveal_field(&*front, item_id, field_id);
         }
-        use std::sync::atomic::Ordering;
-        let (key, expected_key_id, epoch) = {
-            let session = self
-                .locker_session
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let session =
-                session
-                    .as_ref()
-                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
-                        detail: "Locker is locked".to_owned(),
-                    })?;
-            (session.key.clone(), session.key_id.clone(), session.epoch)
-        };
-        let invoke_key = format!(
-            "locker-used-{}-{}",
-            self.locker_command_nonce,
-            crate::handle::NEXT_LOCKER_COMMAND_ID.fetch_add(1, Ordering::Relaxed),
-        );
-        let outcome = HandleState::command(
-            self,
-            "locker.mark_used",
-            &serde_json::json!({ "item_id": item_id }),
-            &invoke_key,
-        )?;
-        if outcome.status != centraid_vault::CommandStatus::Executed {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: outcome
-                    .reason
-                    .unwrap_or_else(|| "Locker could not record this use".to_owned()),
-            });
+        self.locker_open_live_field(item_id, field_id, |vault| {
+            vault.locker_sealed_field_cell(item_id, field_id)
+        })
+    }
+
+    fn locker_otp_code(&self, item_id: &str, field_id: &str) -> Result<crate::rooms::LockerCode> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_otp_code(&*front, item_id, field_id);
         }
-        let cell = {
-            let vault = self
-                .vault
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            vault
-                .as_ref()
-                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
-                    detail: "there is no vault to open Locker".to_owned(),
-                })?
-                .locker_sealed_field_cell(item_id, field_id)
-                .map_err(|error| crate::error::CoreError::InvalidRequest {
-                    detail: error.to_string(),
-                })?
-        }
-        .ok_or_else(|| crate::error::CoreError::InvalidRequest {
-            detail: "that sealed field is unavailable".to_owned(),
+        let seed = self.locker_open_live_field(item_id, field_id, |vault| {
+            vault.locker_otp_field_cell(item_id, field_id)
         })?;
-        let ciphertext =
-            cell.ciphertext
-                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
-                    detail: "that sealed field has no value".to_owned(),
-                })?;
-        let key_id = cell
-            .key_id
+        let code = crate::locker_totp::code_at(&seed, crate::rooms::RoomCtx::now_ms(self))
             .ok_or_else(|| crate::error::CoreError::InvalidRequest {
-                detail: "that sealed field has no key id".to_owned(),
+                detail: crate::locker_totp::SeedRefusal::NotASeed
+                    .sentence()
+                    .to_owned(),
             })?;
-        if key_id != expected_key_id {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: "that sealed field belongs to a different Locker key".to_owned(),
-            });
-        }
-        let plaintext = centraid_vault::custody::locker_key::decrypt_under_locker_key(
-            key.as_bytes(),
-            &key_id,
-            field_id,
-            &ciphertext,
-        )
-        .map_err(|error| crate::error::CoreError::InvalidRequest {
-            detail: error.to_string(),
-        })?;
-        let plaintext = zeroize::Zeroizing::new(plaintext);
-        if self.locker_epoch.load(Ordering::SeqCst) != epoch || !self.locker_unlocked() {
-            return Err(crate::error::CoreError::InvalidRequest {
-                detail: "Locker locked before the value could be shown".to_owned(),
-            });
-        }
-        Ok(plaintext)
+        Ok(crate::rooms::LockerCode {
+            code: code.code,
+            remaining_seconds: u32::try_from(code.remaining).unwrap_or(30),
+        })
     }
 
     fn locker_reveal_earlier_field(
@@ -1465,7 +1405,7 @@ impl crate::rooms::RoomCtx for HandleState {
                 } else {
                     text(value, "value_text")
                 },
-                revealable: sealed_or_otp
+                revealable: kind == "sealed"
                     && value.get("value_sealed").and_then(Value::as_str).is_some()
                     && value.get("key_id").and_then(Value::as_str).is_some(),
                 changed,
@@ -1545,6 +1485,104 @@ impl crate::rooms::RoomCtx for HandleState {
         self.events().push(wire::Event {
             kind: Some(wire::event::Kind::Effect(effect)),
         });
+    }
+}
+
+impl HandleState {
+    fn locker_open_live_field(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        cell_of: impl FnOnce(
+            &centraid_vault::Vault,
+        ) -> centraid_vault::error::Result<
+            Option<centraid_vault::custody::locker_key::SealedItemCell>,
+        >,
+    ) -> Result<zeroize::Zeroizing<String>> {
+        use std::sync::atomic::Ordering;
+        let (key, expected_key_id, epoch) = {
+            let session = self
+                .locker_session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let session =
+                session
+                    .as_ref()
+                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                        detail: "Locker is locked".to_owned(),
+                    })?;
+            (session.key.clone(), session.key_id.clone(), session.epoch)
+        };
+        let invoke_key = format!(
+            "locker-used-{}-{}",
+            self.locker_command_nonce,
+            crate::handle::NEXT_LOCKER_COMMAND_ID.fetch_add(1, Ordering::Relaxed),
+        );
+        let outcome = HandleState::command(
+            self,
+            "locker.mark_used",
+            &serde_json::json!({ "item_id": item_id }),
+            &invoke_key,
+        )?;
+        if outcome.status != centraid_vault::CommandStatus::Executed {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: outcome
+                    .reason
+                    .unwrap_or_else(|| "Locker could not record this use".to_owned()),
+            });
+        }
+        let cell = {
+            let vault = self
+                .vault
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            vault
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "there is no vault to open Locker".to_owned(),
+                })
+                .and_then(|vault| {
+                    cell_of(vault).map_err(|error| crate::error::CoreError::InvalidRequest {
+                        detail: error.to_string(),
+                    })
+                })?
+        }
+        .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+            detail: "that sealed field is unavailable".to_owned(),
+        })?;
+        let ciphertext =
+            cell.ciphertext
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "that sealed field has no value".to_owned(),
+                })?;
+        let key_id = cell
+            .key_id
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that sealed field has no key id".to_owned(),
+            })?;
+        if key_id != expected_key_id {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "that sealed field belongs to a different Locker key".to_owned(),
+            });
+        }
+        let plaintext = centraid_vault::custody::locker_key::decrypt_under_locker_key(
+            key.as_bytes(),
+            &key_id,
+            field_id,
+            &ciphertext,
+        )
+        .map_err(|error| crate::error::CoreError::InvalidRequest {
+            detail: error.to_string(),
+        })?;
+        let plaintext = zeroize::Zeroizing::new(plaintext);
+        if self.locker_epoch.load(Ordering::SeqCst) != epoch
+            || !crate::rooms::RoomCtx::locker_unlocked(self)
+        {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker locked before the value could be shown".to_owned(),
+            });
+        }
+        Ok(plaintext)
     }
 }
 
