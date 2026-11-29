@@ -337,16 +337,17 @@ struct RoomSectionBlock: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if !section.heading.isEmpty {
                         Text(section.heading)
-                            .kitType(.group)
+                            .kitType(.row)
+                            .fontWeight(.semibold)
                             .foregroundStyle(Surface.meta)
                             .accessibilityAddTraits(.isHeader)
                     }
+                    Spacer(minLength: 0)
                     if !section.countLabel.isEmpty {
                         Text(section.countLabel)
-                            .kitType(.group)
+                            .kitType(.meta)
                             .foregroundStyle(Surface.meta)
                     }
-                    Spacer(minLength: 0)
                     if section.hasTrailing, !section.trailing.label.isEmpty {
                         KitLink(
                             label: section.trailing.label,

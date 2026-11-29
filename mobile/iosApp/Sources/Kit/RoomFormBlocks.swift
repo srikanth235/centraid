@@ -4,6 +4,8 @@ struct RoomFormBlock: View {
     let form: Centraid_Core_V1_RoomForm
     let callbacks: RoomCallbacks
 
+    @Environment(\.saveInHeader) private var saveInHeader
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(Array(form.fields.enumerated()), id: \.offset) { _, field in
@@ -16,7 +18,9 @@ struct RoomFormBlock: View {
             case .autosave(let autosave)?:
                 RoomAutosaveRow(autosave: autosave, onTap: callbacks.tap)
             case .explicit(let explicit)?:
-                RoomExplicitSaveRow(explicit: explicit, onTap: callbacks.tap)
+                if !saveInHeader {
+                    RoomExplicitSaveRow(explicit: explicit, onTap: callbacks.tap)
+                }
             case nil:
                 EmptyView()
             }
