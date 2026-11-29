@@ -56,17 +56,39 @@ impl Gateway {
 /// not a budget. Nothing here gives up on a clock.
 const LOOK: Duration = Duration::from_millis(20);
 
-/// Pump the phone, answering the shell's plumbing, until `ready` answers. Every wait in this file
-/// ends because work the core finishes by itself has finished (the vault opening, the pairing, the
-/// relaunched phone's own pass, the Backup screen's read), never because time ran out: a run on a
-/// loaded machine waits longer and asserts the same.
-fn until<T>(phone: &mut Phone, mut ready: impl FnMut(&mut Phone) -> Option<T>) -> T {
+/// Looks in a row with nothing in flight, no event and no plumbing to answer, after which the phone
+/// is quiescent: what was waited for will not come, and the wait fails with where it stopped.
+const QUIET_LOOKS: u32 = 50;
+
+/// What a wait sees on one look.
+enum Look<T> {
+    /// What it waited for.
+    Ready(T),
+    /// Work it can see is still in flight (a pass running, a screen loading): not quiescent.
+    Busy,
+    /// Nothing it can see in flight; the state it is in, for the failure.
+    Idle(String),
+}
+
+/// Pump the phone, answering the shell's plumbing, until `look` is ready. Bounded by state, never by
+/// time: it fails once the phone is quiescent ([`QUIET_LOOKS`] looks with nothing in flight and
+/// nothing arriving), so a loaded machine only waits longer and a regression fails instead of hanging.
+fn until<T>(phone: &mut Phone, mut look: impl FnMut(&mut Phone) -> Look<T>) -> T {
+    let mut quiet = 0;
     loop {
-        if let Some(answer) = ready(phone) {
-            return answer;
+        let idle = match look(phone) {
+            Look::Ready(answer) => return answer,
+            Look::Busy => None,
+            Look::Idle(state) => Some(state),
+        };
+        let moved = phone.driver.pump(LOOK) + phone.driver.serve(&mut phone.shell);
+        match idle {
+            Some(state) if moved == 0 => {
+                quiet += 1;
+                assert!(quiet < QUIET_LOOKS, "the phone went quiet: {state}");
+            }
+            _ => quiet = 0,
         }
-        phone.driver.pump(LOOK);
-        phone.driver.serve(&mut phone.shell);
     }
 }
 
@@ -77,7 +99,13 @@ fn launched(dir: &Path, id: &str, shell: FakeShell) -> Phone {
     phone.keep_seed();
     phone.record_index(id, 0);
     phone.launch();
-    until(&mut phone, |phone| phone.held(id).keyed.then_some(()));
+    until(&mut phone, |phone| {
+        if phone.held(id).keyed {
+            Look::Ready(())
+        } else {
+            Look::Idle(format!("the vault {id} is not keyed"))
+        }
+    });
     phone
 }
 
@@ -118,9 +146,9 @@ fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainResponse {
         }) {
             Ok(wire::Response {
                 kind: Some(wire::response::Kind::Drain(drained)),
-            }) => Some(drained),
+            }) => Look::Ready(drained),
             Ok(other) => panic!("a drain answers: {other:?}"),
-            Err(error) if error.to_string().contains("a drain is already running") => None,
+            Err(error) if error.to_string().contains("a drain is already running") => Look::Busy,
             Err(error) => panic!("refused: {error}"),
         }
     })
@@ -148,9 +176,13 @@ fn pair(phone: &mut Phone, payload: &str) {
     send(phone, P::Primary(wire::pair_laptop_event::Primary {}));
     let phase = until(phone, |phone| {
         let phase = pairing(phone);
-        let pairing_on = phase == wire::pair_laptop_state::Phase::Waiting as i32
-            || phase == wire::pair_laptop_state::Phase::Pairing as i32;
-        (!pairing_on).then_some(phase)
+        if phase == wire::pair_laptop_state::Phase::Pairing as i32 {
+            Look::Busy
+        } else if phase == wire::pair_laptop_state::Phase::Waiting as i32 {
+            Look::Idle("the pairing screen is still waiting".to_owned())
+        } else {
+            Look::Ready(phase)
+        }
     });
     assert_eq!(
         phase,
@@ -276,7 +308,7 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
             Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
                 body: Some(wire::backup_home_state::Body::Data(data)),
                 ..
-            })) => Some((data.pair_again_label.clone(), data.pair_again.clone())),
+            })) => Look::Ready((data.pair_again_label.clone(), data.pair_again.clone())),
             Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
                 page:
                     Some(wire::PageState {
@@ -286,7 +318,8 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
             })) if !matches!(state, wire::page_state::State::Loading(_)) => {
                 panic!("not a ready Backup screen: {state:?}")
             }
-            _ => None,
+            Some(wire::view_state::Kind::BackupHome(_)) => Look::Busy,
+            other => Look::Idle(format!("not the Backup screen: {other:?}")),
         })
     };
     assert_eq!(card(&mut phone), (String::new(), None), "a healthy phone");
