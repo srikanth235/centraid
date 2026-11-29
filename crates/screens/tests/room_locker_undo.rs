@@ -8,6 +8,7 @@ use centraid_screens::room::{
     Build, Event, Input, Outcome, Registry, RoomRuntime, RoomScreen, blocks,
     frame::room,
     selector::{Act, Handler},
+    snapshot,
 };
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::{Value, json};
@@ -468,6 +469,9 @@ fn an_idle_locker_locks_itself_and_use_keeps_it_open() {
             .with_clock(clock.clone(), Arc::new(SeededIds::new("locker-idle"))),
     )
     .expect("core");
+    handle.attach_rooms(Arc::new(RoomRuntime::new(
+        centraid_screens::room::shell::registry(),
+    )));
     handle
         .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
         .expect("vault founded");
@@ -483,4 +487,33 @@ fn an_idle_locker_locks_itself_and_use_keeps_it_open() {
     clock.advance_ms(5 * 60 * 1_000);
     assert!(!handle.locker_unlocked(), "five idle minutes lock Locker");
     assert!(handle.locker_reveal_field(SOURCE, FIELD).is_err());
+
+    handle.locker_unlock().expect("unlock again");
+    open(&handle, "locker", true);
+    let key = format!("locker/item/{SOURCE}");
+    let item = open(&handle, &key, false);
+    let revealed = tap(&handle, &item, &format!("field/{FIELD}/reveal"));
+    assert!(
+        format!("{revealed:?}").contains(SECRET),
+        "the reveal shows the value"
+    );
+    clock.advance_ms(5 * 60 * 1_000);
+    let after = tap(&handle, &item, &format!("field/{FIELD}/copy"));
+    let shown = format!("{after:?}");
+    assert!(
+        !shown.contains(SECRET),
+        "an idle lock hides what was revealed: {shown}"
+    );
+    assert!(
+        after
+            .shown
+            .iter()
+            .any(|shown| shown.room.as_ref().is_some_and(
+                |room| room.key == "locker" && snapshot::render(room).contains("wall")
+            )),
+        "the idle lock shows Locker's wall: {shown}"
+    );
+    handle.locker_unlock().expect("unlock once more");
+    let reopened = format!("{:?}", open(&handle, &key, false));
+    assert!(!reopened.contains(SECRET), "a fresh unlock starts masked");
 }

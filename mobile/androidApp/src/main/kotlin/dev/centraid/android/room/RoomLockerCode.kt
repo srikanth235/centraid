@@ -47,8 +47,8 @@ internal fun RoomLockerCodeBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var remaining by remember(code.code) { mutableIntStateOf(code.seconds_left) }
-    LaunchedEffect(code.code) {
+    var remaining by remember(code) { mutableIntStateOf(code.seconds_left) }
+    LaunchedEffect(code) {
         while (remaining > 0) {
             delay(1_000)
             remaining -= 1

@@ -571,10 +571,14 @@ impl RoomScreen for LockerItemsRoom {
             )]
         } else {
             let mut out = Vec::new();
-            let starred: Vec<&&reads::LockerItemSummary> = filtered
-                .iter()
-                .filter(|item| item.starred_at.is_some())
-                .collect();
+            let starred_rows = if self.filter_type.is_none() {
+                b.reload(&reads::STARRED, &Args::new(), 50)
+                    .map(|answer| answer.rows)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let starred: Vec<&reads::LockerItemSummary> = starred_rows.iter().collect();
             if !starred.is_empty() && self.filter_type.is_none() {
                 let rows: Vec<wire::RoomBlock> = starred
                     .iter()
@@ -878,12 +882,8 @@ impl RoomScreen for LockerDetailRoom {
                     if let Ok(code) = b.door.locker_otp_code(&self.id, &f.id) {
                         code_blocks.push(code_block(&mut b.sel, &f.id, &code));
                     } else {
-                        let fact = blocks::sealed_fact(
-                            &mut b.sel,
-                            &f.label,
-                            &format!("field/{}", f.id),
-                            Handler::Tag("code:refresh".to_owned()),
-                        );
+                        let mut fact = blocks::fact(&f.label, "", wire::RoomFactKind::Secret);
+                        fact.sealed = true;
                         plain_and_sealed_facts.push(fact);
                     }
                 }

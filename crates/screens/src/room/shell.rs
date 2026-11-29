@@ -33,7 +33,7 @@ pub fn registry() -> Registry {
     Registry::new()
         .exact(SETTINGS, || Box::new(Settings))
         .exact(SETTINGS_RECOVERY, || Box::new(RecoveryKeyConfirm))
-        .exact(BACKUP, || Box::new(Backup))
+        .exact(BACKUP, || Box::new(Backup::default()))
         .merge(super::follow::registry())
         .merge(super::people::registry())
         .merge(super::money::registry())
@@ -283,7 +283,10 @@ fn backup_band(sel: &mut super::selector::Sel) -> wire::RoomBand {
     super::frame::band(tabs, None, None, sel)
 }
 
-struct Backup;
+#[derive(Default)]
+struct Backup {
+    depth: usize,
+}
 
 impl RoomScreen for Backup {
     fn key(&self) -> String {
@@ -291,6 +294,7 @@ impl RoomScreen for Backup {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        self.depth = b.depth;
         b.watch(&BACKUP_TABLES);
         let mut frame = room(wire::RoomKind::SystemPlace, BACKUP)
             .title(&words::backup_title(EN))
@@ -399,6 +403,7 @@ impl RoomScreen for Backup {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         match tag {
+            "tab:tab/home" if self.depth > 1 => return Outcome::pop(),
             "tab:tab/home" => return Outcome::replace(HOME),
             "tab:tab/chat" => return Outcome::replace(super::chat::CHAT),
             _ => {}

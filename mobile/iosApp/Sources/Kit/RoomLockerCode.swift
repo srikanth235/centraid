@@ -13,7 +13,7 @@ struct RoomLockerCodeBlock: View {
         TimelineView(.periodic(from: arrived, by: 1)) { context in
             card(remaining: secondsLeft(at: context.date))
         }
-        .onChange(of: code.code) { _, _ in arrived = Date() }
+        .onChange(of: code) { _, _ in arrived = Date() }
     }
 
     private func card(remaining: Int) -> some View {
