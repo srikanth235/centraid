@@ -1,5 +1,5 @@
 catalog! {
-    plain title = ("Library", "Library");
+    plain title = ("Photos", "Photos");
     plain albums_title = ("Albums", "Albums");
     plain places_title = ("Places", "Places");
     plain new_album_title = ("New album", "New album");
@@ -14,12 +14,11 @@ catalog! {
     plain more_export = ("Export", "Export");
 
     plain search_placeholder = ("Search photos", "Search photos");
-    plain add_photo = ("Add photo", "Add photo");
     plain add_album = ("New album", "New album");
     plain add_place = ("New place", "New place");
     plain add_to_album = ("Add to album", "Add to album");
 
-    plain zoom_label = ("View", "View");
+    plain add_photo = ("Add photo", "Add photo");
     plain zoom_years = ("Years", "Years");
     plain zoom_months = ("Months", "Months");
     plain zoom_all = ("All", "All");

@@ -703,7 +703,18 @@ fn photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning() {
     snapshot::assert_room("photos_library", &room);
 
     // Persist zoom in D3 view.photos.
-    let zoomed = send(&handle, shown.instance, option_change("zoom", 1, "years"));
+    let zoomed = send(
+        &handle,
+        shown.instance,
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: "photo-grid-zoom".to_owned(),
+            kind: Some(wire::room_canvas_event::Kind::PhotoZoom(
+                wire::RoomPhotoZoomed {
+                    zoom: wire::RoomPhotoZoom::Years as i32,
+                },
+            )),
+        }),
+    );
     let zoomed_text = snapshot::render(zoomed[0].room.as_ref().expect("zoomed library"));
     assert!(zoomed_text.contains("photo_grid years"), "{zoomed_text}");
     let reopened = open(&handle, "photos", "home", true);

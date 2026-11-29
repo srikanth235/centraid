@@ -87,13 +87,16 @@ room app_place key="everything"
       day "2026-11-26" label="Thu 26" today
         item unspecified #cal/item/1 "Lunch" time="12:00"
     photo_grid months
-      section "November"
+      section "November 2026" day="Wed, Nov 4"
         tile kind=unspecified #photo/1 a11y="Loaf"
     note_editor #editor title="Bread"
       body "Flour"
     chart #chart summary="Up"
       series line "Weight" points=1
         point "p1" x="Nov" y="70 kg"
+    intro "Welcome" body="What this is."
+      point "Apps" body="On this phone." sym="Grid"
+      primary "Get started" #intro/start
   status "Done" action="Undo" #status/undo
   search placeholder="Search" #search
   selection

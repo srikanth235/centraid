@@ -1,6 +1,6 @@
 room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
   header title="Golden Gate Fog"
-    back "Library" #back
+    back "Photos" #back
     key menu sym="MoreHoriz" "More" #header/more
       menu #viewer/menu
         section
@@ -14,7 +14,7 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
           item "Download original" #viewer/menu/download
           item "Move to trash" destructive #viewer/menu/trash
   ready
-    photo_grid all
+    photo_grid unspecified
       viewer index=1 count=2 tile=#tile/01900000-0000-7000-8000-000000003010 previous="01900000-0000-7000-8000-000000003020"
         media image #viewer/media thumb="01900000-0000-7000-8000-000000003010" caption="Golden Gate Fog"
         menu #viewer/menu
@@ -29,8 +29,8 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
             item "Download original" #viewer/menu/download
             item "Move to trash" destructive #viewer/menu/trash
         facts
-          fact "Taken" "2026-11-26" kind=date
-          fact "Type" "image/jpeg" kind=text
+          fact "Taken" "Thu 26 November" kind=date
+          fact "Type" "JPEG" kind=text
           fact "Size" "120 KB" kind=text
           fact "Dimensions" "4000 × 3000" kind=text
           fact "Place" "Baker Beach" kind=address open=#fact/place/open

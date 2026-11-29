@@ -14,6 +14,7 @@ use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use crate::kit::civil;
 use crate::strings::{Locale, fill, home as home_words, photos as words, shared};
 
 pub const PHOTOS: &str = "photos";
@@ -438,6 +439,21 @@ fn short_day(iso: &str) -> &str {
     iso.get(..10).unwrap_or(iso)
 }
 
+/// `Wed 4 November` out of a stamp.
+fn day_words(iso: &str) -> String {
+    civil::day_month(EN, short_day(iso))
+}
+
+/// The file format a member knows (`JPEG`, `HEIC`, `MOV`), never the media type.
+fn format_name(media_type: &str) -> String {
+    let sub = media_type.rsplit('/').next().unwrap_or(media_type);
+    match sub {
+        "quicktime" => "MOV".to_owned(),
+        "x-adobe-dng" => "DNG".to_owned(),
+        other => other.trim_start_matches("x-").to_uppercase(),
+    }
+}
+
 fn format_bytes(bytes: i64) -> String {
     crate::kit::quantity::Quantity::bytes(bytes.max(0))
         .words(EN, crate::kit::quantity::UnitsPref::Metric)
@@ -476,11 +492,32 @@ fn media_kind(form: &str) -> wire::RoomMediaKind {
     }
 }
 
-fn section_heading_for(at: &str, zoom: wire::RoomPhotoZoom) -> String {
-    match zoom {
-        wire::RoomPhotoZoom::Years => at.get(..4).unwrap_or(at).to_owned(),
-        wire::RoomPhotoZoom::Months => at.get(..7).unwrap_or(at).to_owned(),
-        _ => words::zoom_all(EN),
+/// `November 2026` out of a `YYYY-MM-…` stamp, or the stamp when it holds no month.
+fn month_title(stamp: &str) -> String {
+    let month = civil::month_of(EN, stamp);
+    match stamp.get(..4) {
+        Some(year) if !month.is_empty() => format!("{month} {year}"),
+        _ => stamp.to_owned(),
+    }
+}
+
+/// `Wed, Nov 4`, with `, 2025` when the day is not in `current_year`.
+fn photo_day_title(day: &str, current_year: &str) -> String {
+    let weekday = civil::weekday_short(EN, day);
+    let month = day
+        .get(5..7)
+        .and_then(|digits| digits.parse().ok())
+        .map(|month| civil::month_short(EN, month))
+        .unwrap_or_default();
+    let Some(dom) =
+        civil::day_of_month_of(day).filter(|_| !weekday.is_empty() && !month.is_empty())
+    else {
+        return day.to_owned();
+    };
+    let head = format!("{weekday}, {month} {dom}");
+    match day.get(..4) {
+        Some(year) if year != current_year => format!("{head}, {year}"),
+        _ => head,
     }
 }
 
@@ -488,13 +525,20 @@ fn build_photo_sections(
     sel: &mut Sel,
     rows: &[reads::PhotoTile],
     zoom: wire::RoomPhotoZoom,
+    today: &str,
     selecting: bool,
     is_picked: impl Fn(&str) -> bool,
 ) -> Vec<wire::RoomPhotoSection> {
     let mut grouped: BTreeMap<String, Vec<wire::RoomPhotoTile>> = BTreeMap::new();
     for tile in rows {
         let stamp = tile.taken_at.as_deref().unwrap_or(&tile.at);
-        let heading = section_heading_for(stamp, zoom);
+        let key = match zoom {
+            wire::RoomPhotoZoom::Years => stamp.get(..4),
+            wire::RoomPhotoZoom::Months => stamp.get(..7),
+            _ => stamp.get(..10),
+        }
+        .unwrap_or(stamp)
+        .to_owned();
         let id = &tile.id;
         let handler = if selecting {
             Handler::Pick(id.clone())
@@ -502,32 +546,56 @@ fn build_photo_sections(
             Handler::Open(format!("photos/photo/{id}"))
         };
         let label = if tile.title.is_empty() {
-            short_day(stamp).to_owned()
+            civil::long_day(EN, short_day(stamp))
         } else {
             tile.title.clone()
         };
-        grouped
-            .entry(heading)
-            .or_default()
-            .push(wire::RoomPhotoTile {
-                selector_id: sel.on(format!("tile/{id}"), handler),
-                kind: tile_kind(&tile.form) as i32,
-                thumb: Some(wire::RoomThumb {
-                    r#ref: tile.id.clone(),
-                    alt: label.clone(),
-                    hue_key: "photos".to_owned(),
-                }),
-                aspect_milli: aspect_milli(tile.width, tile.height),
-                duration_label: format_duration(tile.duration_s),
-                starred: tile.starred,
-                selected: is_picked(id),
-                a11y_label: label,
-            });
+        grouped.entry(key).or_default().push(wire::RoomPhotoTile {
+            selector_id: sel.on(format!("tile/{id}"), handler),
+            kind: tile_kind(&tile.form) as i32,
+            thumb: Some(wire::RoomThumb {
+                r#ref: tile.id.clone(),
+                alt: label.clone(),
+                hue_key: "photos".to_owned(),
+            }),
+            aspect_milli: aspect_milli(tile.width, tile.height),
+            duration_label: format_duration(tile.duration_s),
+            starred: tile.starred,
+            selected: is_picked(id),
+            a11y_label: label,
+        });
     }
+    let current_year = today.get(..4).unwrap_or_default();
+    let mut last_month = String::new();
     grouped
         .into_iter()
         .rev()
-        .map(|(heading, tiles)| wire::RoomPhotoSection { heading, tiles })
+        .map(|(key, tiles)| match zoom {
+            wire::RoomPhotoZoom::Years => wire::RoomPhotoSection {
+                heading: key,
+                tiles,
+                day: String::new(),
+            },
+            wire::RoomPhotoZoom::Months => wire::RoomPhotoSection {
+                heading: month_title(&key),
+                tiles,
+                day: String::new(),
+            },
+            _ => {
+                let month = key.get(..7).unwrap_or(&key).to_owned();
+                let heading = if month == last_month {
+                    String::new()
+                } else {
+                    month_title(&month)
+                };
+                last_month = month;
+                wire::RoomPhotoSection {
+                    heading,
+                    day: photo_day_title(&key, current_year),
+                    tiles,
+                }
+            }
+        })
         .collect()
 }
 
@@ -581,6 +649,17 @@ fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
                 "more/free-space",
                 &words::free_up_space_review(EN),
                 Handler::Open(FREE_SPACE.to_owned()),
+            ),
+        );
+    }
+    if active_tab == PHOTOS {
+        more_items.insert(
+            0,
+            blocks::menu_item(
+                sel,
+                "more/add-photo",
+                &words::add_photo(EN),
+                Handler::Tag("add:photo".to_owned()),
             ),
         );
     }
@@ -726,14 +805,6 @@ impl RoomScreen for LibraryPage {
 
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let count_str = words::photos_count(
-            EN,
-            if term.is_empty() {
-                rows.len()
-            } else {
-                b.ui.search_hits().len()
-            } as u64,
-        );
 
         let mut f_videos = blocks::menu_item(
             &mut b.sel,
@@ -817,40 +888,16 @@ impl RoomScreen for LibraryPage {
                 ));
             }
         } else {
-            let zoom_choice = blocks::choice(
-                &mut b.sel,
-                "zoom",
-                &words::zoom_label(EN),
-                wire::RoomChoiceStyle::Segmented,
-                false,
-                vec![
-                    blocks::option(
-                        "years",
-                        &words::zoom_years(EN),
-                        zoom == wire::RoomPhotoZoom::Years,
-                    ),
-                    blocks::option(
-                        "months",
-                        &words::zoom_months(EN),
-                        zoom == wire::RoomPhotoZoom::Months,
-                    ),
-                    blocks::option(
-                        "all",
-                        &words::zoom_all(EN),
-                        zoom == wire::RoomPhotoZoom::All,
-                    ),
-                ],
-                "zoom",
-            );
-            content.push(blocks::choice_block(zoom_choice));
-
-            let sections =
-                build_photo_sections(&mut b.sel, &rows, zoom, selecting, |id| b.ui.is_picked(id));
+            let today = b.door.today();
+            let sections = build_photo_sections(&mut b.sel, &rows, zoom, &today, selecting, |id| {
+                b.ui.is_picked(id)
+            });
             let next_page = if answer.next.is_some() {
                 b.sel.on("grid/more", Handler::NextPage("grid".to_owned()))
             } else {
                 String::new()
             };
+            blocks::canvas(&mut b.sel, "photo-grid-zoom", "zoom");
             content.push(blocks::photo_grid(wire::RoomPhotoGrid {
                 zoom: zoom as i32,
                 sections,
@@ -865,16 +912,7 @@ impl RoomScreen for LibraryPage {
 
         let mut built = room(wire::RoomKind::AppPlace, PHOTOS)
             .title(&words::title(EN))
-            .subtitle(&count_str)
             .filter(&mut b.sel, filter_menu, b.ui)
-            .key(
-                &mut b.sel,
-                "header/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::add_photo(EN),
-                Handler::Tag("add:photo".to_owned()),
-            )
             .key(
                 &mut b.sel,
                 "header/select",
@@ -932,18 +970,6 @@ impl RoomScreen for LibraryPage {
                 }
                 Err(refused) => Outcome::refuse(&refused.0),
             };
-        }
-        if tag == "zoom"
-            && let Input::Option(opt) = input
-        {
-            let next = match opt.as_str() {
-                "years" => wire::RoomPhotoZoom::Years,
-                "all" => wire::RoomPhotoZoom::All,
-                _ => wire::RoomPhotoZoom::Months,
-            };
-            self.zoom = Some(next);
-            save_zoom(e.door, next);
-            return Outcome::default();
         }
         if let Input::Canvas(wire::room_canvas_event::Kind::PhotoZoom(z)) = input {
             let next = wire::RoomPhotoZoom::try_from(z.zoom).unwrap_or(wire::RoomPhotoZoom::Months);
@@ -1009,12 +1035,12 @@ impl RoomScreen for PhotoViewer {
         let mut facts = vec![
             blocks::fact(
                 &words::fact_taken(EN),
-                short_day(photo.taken_at.as_deref().unwrap_or(&photo.created_at)),
+                &day_words(photo.taken_at.as_deref().unwrap_or(&photo.created_at)),
                 wire::RoomFactKind::Date,
             ),
             blocks::fact(
                 &words::fact_type(EN),
-                &photo.media_type,
+                &format_name(&photo.media_type),
                 wire::RoomFactKind::Text,
             ),
             blocks::fact(
@@ -1257,13 +1283,16 @@ impl RoomScreen for PhotoViewer {
         };
 
         let page_title = if photo.title.is_empty() {
-            short_day(photo.taken_at.as_deref().unwrap_or(&photo.created_at)).to_owned()
+            civil::long_day(
+                EN,
+                short_day(photo.taken_at.as_deref().unwrap_or(&photo.created_at)),
+            )
         } else {
             photo.title
         };
 
         let grid = blocks::photo_grid(wire::RoomPhotoGrid {
-            zoom: wire::RoomPhotoZoom::All as i32,
+            zoom: wire::RoomPhotoZoom::Unspecified as i32,
             sections: Vec::new(),
             next_page_selector_id: String::new(),
             viewer: Some(viewer),
@@ -1463,7 +1492,7 @@ impl RoomScreen for SlideshowStage {
         b.sel
             .on(&tile_selector_id, Handler::Tag("photo:page".to_owned()));
         let grid = blocks::photo_grid(wire::RoomPhotoGrid {
-            zoom: wire::RoomPhotoZoom::All as i32,
+            zoom: wire::RoomPhotoZoom::Unspecified as i32,
             sections: Vec::new(),
             next_page_selector_id: String::new(),
             viewer: Some(wire::RoomPhotoViewer {
@@ -1867,10 +1896,12 @@ impl RoomScreen for AlbumDetail {
                 Some(add),
             ));
         } else {
+            let today = b.door.today();
             let sections = build_photo_sections(
                 &mut b.sel,
                 &members.rows,
                 wire::RoomPhotoZoom::All,
+                &today,
                 false,
                 |_| false,
             );
@@ -1880,7 +1911,7 @@ impl RoomScreen for AlbumDetail {
                 String::new()
             };
             content.push(blocks::photo_grid(wire::RoomPhotoGrid {
-                zoom: wire::RoomPhotoZoom::All as i32,
+                zoom: wire::RoomPhotoZoom::Unspecified as i32,
                 sections,
                 next_page_selector_id: next_page,
                 viewer: None,
@@ -1963,7 +1994,7 @@ impl RoomScreen for AddPhotosToAlbum {
                 .iter()
                 .map(|photo| {
                     let label = if photo.title.is_empty() {
-                        short_day(&photo.at).to_owned()
+                        day_words(&photo.at)
                     } else {
                         photo.title.clone()
                     };
@@ -2400,7 +2431,7 @@ impl RoomScreen for PlaceDetail {
                     .iter()
                     .map(|p| {
                         let label = if p.title.is_empty() {
-                            short_day(&p.at).to_owned()
+                            day_words(&p.at)
                         } else {
                             p.title.clone()
                         };
@@ -2410,7 +2441,7 @@ impl RoomScreen for PlaceDetail {
                             &label,
                             Handler::Open(format!("photos/photo/{}", p.id)),
                         )
-                        .meta(short_day(&p.at))
+                        .meta(&day_words(&p.at))
                         .mark(blocks::thumb_mark(&p.id, &label, "photos"))
                         .into_block()
                     })
@@ -2431,7 +2462,7 @@ impl RoomScreen for PlaceDetail {
                             &ev.title,
                             Handler::Open(format!("calendar/event/{}", ev.id)),
                         )
-                        .meta(short_day(&ev.at))
+                        .meta(&day_words(&ev.at))
                         .mark(blocks::glyph_mark("Calendar", "calendar"))
                         .into_block()
                     })
@@ -2452,7 +2483,7 @@ impl RoomScreen for PlaceDetail {
                             &w.title,
                             Handler::Open(format!("health/workout/{}", w.id)),
                         )
-                        .meta(short_day(&w.at))
+                        .meta(&day_words(&w.at))
                         .mark(blocks::glyph_mark("Activity", "health"))
                         .into_block()
                     })
@@ -2468,7 +2499,7 @@ impl RoomScreen for PlaceDetail {
                     .iter()
                     .map(|t| {
                         blocks::still_row(&mut b.sel, &format!("touch/{}", t.id), &t.title)
-                            .meta(short_day(&t.at))
+                            .meta(&day_words(&t.at))
                             .mark(blocks::glyph_mark("Users", "people"))
                             .into_block()
                     })
@@ -3132,9 +3163,9 @@ impl RoomScreen for PhotosTrash {
                     let meta = format!(
                         "{} {} · {} {}",
                         shared::trash_deleted(EN),
-                        short_day(&row.deleted_at),
+                        day_words(&row.deleted_at),
                         shared::trash_erased(EN),
-                        short_day(&row.purge_at)
+                        day_words(&row.purge_at)
                     );
                     blocks::trash_row(
                         &mut b.sel,

@@ -29,6 +29,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::Tiles(_) => "tiles",
         B::Glance(_) => "glance",
         B::Widgets(_) => "widgets",
+        B::Intro(_) => "intro",
         B::Trash(_) => "trash",
         B::Confirm(_) => "confirm",
         B::Menu(_) => "menu",
@@ -301,6 +302,17 @@ fn everything() -> (wire::Room, Sel) {
         glyph("calendar", ""),
         open("today"),
     );
+    let intro = blocks::intro(
+        "Welcome",
+        "What this is.",
+        vec![wire::RoomIntroPoint {
+            glyph: Some(glyph("Grid", "")),
+            title: "Apps".to_owned(),
+            body: "On this phone.".to_owned(),
+        }],
+        blocks::action(s, "intro/start", "Get started", "", open("home")),
+        None,
+    );
     let widgets = blocks::widgets(centraid_screens::room::widgets::fold(vec![
         wire::RoomWidget {
             widget_key: "calendar".into(),
@@ -442,7 +454,8 @@ fn everything() -> (wire::Room, Sel) {
     let photos = blocks::photo_grid(wire::RoomPhotoGrid {
         zoom: wire::RoomPhotoZoom::Months as i32,
         sections: vec![wire::RoomPhotoSection {
-            heading: "November".into(),
+            heading: "November 2026".into(),
+            day: "Wed, Nov 4".into(),
             tiles: vec![wire::RoomPhotoTile {
                 selector_id: s.on("photo/1", Handler::Tag("photo".into())),
                 a11y_label: "Loaf".into(),
@@ -527,6 +540,7 @@ fn everything() -> (wire::Room, Sel) {
             photos,
             editor,
             chart,
+            intro,
         ])
         .build();
     (built, sel)
@@ -541,7 +555,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 28, "24 blocks and 4 canvases: {seen:?}");
+    assert_eq!(seen.len(), 29, "25 blocks and 4 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

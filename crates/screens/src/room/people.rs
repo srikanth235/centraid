@@ -1130,7 +1130,7 @@ impl RoomScreen for PersonDetail {
                 };
                 date_rows.push(
                     blocks::row(&mut b.sel, &format!("date/{}", date.id), &label, handler)
-                        .meta(&date.date)
+                        .meta(&person_date(&date.date))
                         .trailing(&trailing, wire::RoomTone::Neutral)
                         .into_block(),
                 );
@@ -1177,7 +1177,7 @@ impl RoomScreen for PersonDetail {
             let items: Vec<(String, String, String)> = events
                 .rows
                 .into_iter()
-                .map(|ev| (ev.id, ev.title, ev.starts))
+                .map(|ev| (ev.id, ev.title, day_words(&ev.starts)))
                 .collect();
             if let Some(sec) = Self::timeline_section(
                 b,
@@ -1707,7 +1707,7 @@ impl RoomScreen for WithSection {
                 Ok(a) => (
                     a.rows
                         .into_iter()
-                        .map(|r| (r.id, r.title, r.starts))
+                        .map(|r| (r.id, r.title, day_words(&r.starts)))
                         .collect(),
                     a.next.is_some(),
                 ),
@@ -3366,6 +3366,38 @@ fn short_day(iso: &str) -> &str {
     iso.get(..10).unwrap_or(iso)
 }
 
+/// `Wed 4 November` out of a stamp.
+fn day_words(iso: &str) -> String {
+    crate::kit::civil::day_month(EN, short_day(iso))
+}
+
+/// A stored person date as a member reads it: `14 August` for a yearless `--08-14`, `14 August 1990`
+/// for a full day, the stored text otherwise.
+fn person_date(stored: &str) -> String {
+    let (year, rest) = match stored.strip_prefix("--") {
+        Some(rest) => ("", rest),
+        None => match stored.split_once('-') {
+            Some((year, rest)) => (year, rest),
+            None => return stored.to_owned(),
+        },
+    };
+    let Some((month, day)) = rest.split_once('-') else {
+        return stored.to_owned();
+    };
+    let (Ok(month), Ok(day)) = (month.parse::<u32>(), day.parse::<u32>()) else {
+        return stored.to_owned();
+    };
+    let name = crate::kit::civil::month_name(EN, month);
+    if name.is_empty() {
+        return stored.to_owned();
+    }
+    if year.is_empty() {
+        format!("{day} {name}")
+    } else {
+        format!("{day} {name} {year}")
+    }
+}
+
 impl RoomScreen for PeopleTrash {
     fn key(&self) -> String {
         TRASH.to_owned()
@@ -3405,9 +3437,9 @@ impl RoomScreen for PeopleTrash {
                     let meta = format!(
                         "{} {} · {} {}",
                         shared::trash_deleted(EN),
-                        short_day(&row.deleted_at),
+                        day_words(&row.deleted_at),
                         shared::trash_erased(EN),
-                        short_day(&row.purge_at),
+                        day_words(&row.purge_at),
                     );
                     let title = if row.title.is_empty() {
                         shared::trash_untitled(EN)

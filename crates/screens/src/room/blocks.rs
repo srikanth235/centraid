@@ -551,6 +551,23 @@ pub fn glance(
     }))
 }
 
+#[must_use]
+pub fn intro(
+    title: &str,
+    body: &str,
+    points: Vec<wire::RoomIntroPoint>,
+    primary: wire::RoomAction,
+    secondary: Option<wire::RoomAction>,
+) -> wire::RoomBlock {
+    block(B::Intro(wire::RoomIntro {
+        title: title.to_owned(),
+        body: body.to_owned(),
+        points,
+        primary: Some(primary),
+        secondary,
+    }))
+}
+
 /// Home's widgets, folded: the widgets in board order and the rows they pack into.
 #[must_use]
 pub fn widgets(widgets: wire::RoomWidgets) -> wire::RoomBlock {

@@ -13,7 +13,7 @@ room app_place key="health/workouts"
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
     section #section/workouts "Workouts"
-      row #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472 "Morning loop" meta="Run · 2026-11-26 · 1 h 01 min · 3.3 mi" swipe="Move to trash" #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/swipe
+      row #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472 "Morning loop" meta="Run · Thu 26 November · 1 h 01 min · 3.3 mi" swipe="Move to trash" #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/swipe
         menu #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/menu
           section
             item "Open" #row/0c13813e-b98f-7b5f-8124-4aaeeff9b472/menu/open

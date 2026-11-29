@@ -20,6 +20,7 @@ struct PhotoJustifiedRow: Equatable, Sendable, Identifiable {
 struct PhotoSectionLayout: Equatable, Sendable, Identifiable {
     let id: String
     let heading: String
+    var day: String = ""
     let rows: [PhotoJustifiedRow]
 }
 
@@ -148,7 +149,7 @@ enum PhotoGridMath {
     ) -> [PhotoSectionLayout] {
         guard containerWidth > 0 else { return [] }
         return sections.enumerated().map { index, section in
-            let id = section.heading.isEmpty ? "photo-section-\(index)" : "photo-section-\(index)-\(section.heading)"
+            let id = "photo-section-\(index)-\(section.heading)-\(section.day)"
             let prior = previous.indices.contains(index) && previous[index].id == id ? previous[index] : nil
             let priorTiles = prior?.rows.flatMap { $0.items.map(\.tile) } ?? []
             if let prior,
@@ -171,10 +172,10 @@ enum PhotoGridMath {
                     startIndex: startIndex,
                     rowOffset: stableRows.count
                 )
-                return PhotoSectionLayout(id: id, heading: section.heading, rows: stableRows + appendedRows)
+                return PhotoSectionLayout(id: id, heading: section.heading, day: section.day, rows: stableRows + appendedRows)
             }
             let rows = justify(tiles: section.tiles, containerWidth: containerWidth, zoom: zoom, sectionIndex: index)
-            return PhotoSectionLayout(id: id, heading: section.heading, rows: rows)
+            return PhotoSectionLayout(id: id, heading: section.heading, day: section.day, rows: rows)
         }
     }
 
@@ -307,10 +308,21 @@ struct PhotoGridCanvasView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 if !section.heading.isEmpty {
                                     Text(section.heading)
-                                        .kitType(.group)
+                                        .kitType(.section)
+                                        .foregroundStyle(Surface.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.5)
+                                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                                        .padding(.top, 12)
+                                        .accessibilityAddTraits(.isHeader)
+                                }
+                                if !section.day.isEmpty {
+                                    Text(section.day)
+                                        .kitType(.meta)
+                                        .fontWeight(.semibold)
                                         .foregroundStyle(Surface.meta)
                                         .padding(.horizontal, CentraidGeometry.pageMargin)
-                                        .padding(.top, 8)
+                                        .padding(.top, 4)
                                         .accessibilityAddTraits(.isHeader)
                                 }
                                 VStack(alignment: .leading, spacing: PhotoGridMath.tileGap) {
@@ -340,9 +352,11 @@ struct PhotoGridCanvasView: View {
                 }
                 .softBottomScrollEdge()
 
-                zoomControl
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .padding(.bottom, 12)
+                if grid.zoom != .unspecified {
+                    zoomControl
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                        .padding(.bottom, 12)
+                }
             }
             .onAppear {
                 updateLayout(width: geo.size.width)

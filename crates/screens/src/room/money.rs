@@ -11,6 +11,7 @@ use centraid_vault::commands::txn_import::{
 use rand::RngCore as _;
 use serde_json::{Map, Value, json};
 
+use super::Ui;
 use super::blocks::{self, Confirm, glyph};
 use super::door::Door;
 use super::field::Fields;
@@ -305,6 +306,49 @@ fn save_last_used_account(door: &dyn Door, account_id: &str) {
 pub(super) fn fmt_minor(minor: i64, currency: &str) -> String {
     let exp = u32::from(fmt_money::minor_units(currency));
     fmt_money::format(&Amount::new(minor, currency, exp), LOCALE_TAG)
+}
+
+fn activity_row(
+    sel: &mut Sel,
+    ui: &Ui,
+    txn: &reads::TxnSummary,
+    selecting: bool,
+) -> wire::RoomBlock {
+    let tap = if selecting {
+        Handler::Pick(txn.id.clone())
+    } else {
+        Handler::Open(format!("money/txn/{}", txn.id))
+    };
+    let amount = fmt_minor(txn.amount_minor, &txn.currency);
+    let tone = if txn.amount_minor > 0 {
+        wire::RoomTone::Net
+    } else {
+        wire::RoomTone::Neutral
+    };
+    let menu = txn_row_menu(sel, txn);
+    let mut row = blocks::row(sel, &format!("row/{}", txn.id), &txn.title, tap)
+        .meta(&txn.account_title)
+        .trailing(&amount, tone)
+        .selected(ui.is_picked(&txn.id))
+        .menu(menu)
+        .swipe(
+            sel,
+            &format!("row/{}/trash", txn.id),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [txn.id] }))),
+        );
+    if txn.status == "pending" {
+        row = row.pending().chip(blocks::chip(
+            &words::pending_chip(EN),
+            wire::RoomTone::Warning,
+        ));
+    }
+    row.into_block()
+}
+
+/// `Wed 11 March` for a civil day, or the input when it is not one.
+fn day_words(day: &str) -> String {
+    crate::kit::civil::day_month(EN, day)
 }
 
 fn fmt_minor_signed(minor: i64, currency: &str) -> String {
@@ -911,50 +955,44 @@ impl RoomScreen for ActivityRoom {
                 )]
             }
         } else {
-            let rows: Vec<wire::RoomBlock> = filtered
-                .iter()
-                .map(|txn| {
-                    let tap = if selecting {
-                        Handler::Pick(txn.id.clone())
-                    } else {
-                        Handler::Open(format!("money/txn/{}", txn.id))
-                    };
-                    let meta = format!("{} · {}", txn.posted_on, txn.account_title);
-                    let amount = fmt_minor(txn.amount_minor, &txn.currency);
-                    let tone = if txn.amount_minor > 0 {
-                        wire::RoomTone::Net
-                    } else {
-                        wire::RoomTone::Neutral
-                    };
-                    let menu = txn_row_menu(&mut b.sel, txn);
-                    let mut row =
-                        blocks::row(&mut b.sel, &format!("row/{}", txn.id), &txn.title, tap)
-                            .meta(&meta)
-                            .trailing(&amount, tone)
-                            .selected(b.ui.is_picked(&txn.id))
-                            .menu(menu)
-                            .swipe(
-                                &mut b.sel,
-                                &format!("row/{}/trash", txn.id),
-                                &shared::trash_move(EN),
-                                Handler::Act(Act::new("entity.trash", json!({ "ids": [txn.id] }))),
-                            );
-                    if txn.status == "pending" {
-                        row = row.pending().chip(blocks::chip(
-                            &words::pending_chip(EN),
-                            wire::RoomTone::Warning,
-                        ));
-                    }
-                    row.into_block()
-                })
-                .collect();
-            let mut section =
-                blocks::section(&mut b.sel, "section/activity", &words::tab_activity(EN))
-                    .blocks(rows);
-            if answer.next.is_some() {
-                section = section.next_page(&mut b.sel, "section/activity/next");
+            let today = b.door.today();
+            let mut days: Vec<(String, Vec<&reads::TxnSummary>)> = Vec::new();
+            for txn in &filtered {
+                match days.last_mut() {
+                    Some((day, list)) if *day == txn.posted_on => list.push(txn),
+                    _ => days.push((txn.posted_on.clone(), vec![txn])),
+                }
             }
-            vec![section.into_block()]
+            let last = days.len().saturating_sub(1);
+            let mut sections = Vec::with_capacity(days.len());
+            for (index, (day, txns)) in days.into_iter().enumerate() {
+                let rows: Vec<wire::RoomBlock> = txns
+                    .iter()
+                    .map(|txn| activity_row(&mut b.sel, b.ui, txn, selecting))
+                    .collect();
+                let complete = index < last || answer.next.is_none();
+                let currency = &txns[0].currency;
+                let total = (complete && txns.iter().all(|txn| txn.currency == *currency))
+                    .then(|| {
+                        fmt_minor_signed(
+                            txns.iter().map(|txn| txn.amount_minor).sum::<i64>(),
+                            currency,
+                        )
+                    })
+                    .unwrap_or_default();
+                let mut section = blocks::section(
+                    &mut b.sel,
+                    &format!("section/activity/{day}"),
+                    &crate::kit::civil::relative_day(EN, &day, &today),
+                )
+                .count_label(&total)
+                .blocks(rows);
+                if index == last && answer.next.is_some() {
+                    section = section.next_page(&mut b.sel, "section/activity/next");
+                }
+                sections.push(section.into_block());
+            }
+            sections
         };
 
         frame.ready(blocks_out).build()
@@ -1574,7 +1612,11 @@ impl RoomScreen for CashflowRoom {
                 };
                 month_rows.push(
                     blocks::still_row(&mut b.sel, &format!("cf/{currency}/{key}"), label)
-                        .meta(&format!("{in_str} · -{out_str}"))
+                        .meta(&format!(
+                            "{} {in_str} · {} {out_str}",
+                            words::cashflow_inflow(EN),
+                            words::cashflow_outflow(EN)
+                        ))
                         .trailing(&net_str, tone)
                         .into_block(),
                 );
@@ -1694,7 +1736,7 @@ impl RoomScreen for CashflowRoom {
                     &format!("section/months/{currency}"),
                     &words::cashflow_months(EN),
                 )
-                .blocks(month_rows)
+                .blocks(month_rows.into_iter().rev().collect::<Vec<_>>())
                 .into_block(),
             );
             blocks_out.push(
@@ -1895,7 +1937,11 @@ impl RoomScreen for TxnDetailRoom {
         let mut hero = blocks::hero(&txn.title)
             .noun(&words::txn_detail_title(EN))
             .line(&amount_str)
-            .line(&format!("{} · {}", txn.posted_on, txn.account_title));
+            .line(&format!(
+                "{} · {}",
+                day_words(&txn.posted_on),
+                txn.account_title
+            ));
         if txn.status == "pending" {
             hero = hero.chip(blocks::chip(
                 &words::pending_chip(EN),
@@ -1923,7 +1969,7 @@ impl RoomScreen for TxnDetailRoom {
             ),
             blocks::fact(
                 &words::field_date(EN),
-                &txn.posted_on,
+                &day_words(&txn.posted_on),
                 wire::RoomFactKind::Date,
             ),
             blocks::fact(
@@ -2003,7 +2049,7 @@ impl RoomScreen for TxnDetailRoom {
                 other_title,
                 Handler::Open(format!("money/txn/{other_id}")),
             )
-            .meta(other_day)
+            .meta(&day_words(other_day))
             .trailing(&fmt_minor(other_minor, other_cur), wire::RoomTone::Neutral)
             .into_block();
             blocks_out.push(
@@ -2055,8 +2101,8 @@ impl RoomScreen for TxnDetailRoom {
                         &mut b.sel,
                         "says/date",
                         &words::field_date(EN),
-                        stated_day,
-                        &txn.posted_on,
+                        &day_words(stated_day),
+                        &day_words(&txn.posted_on),
                         Handler::Tag(format!("take:date:{stated_day}")),
                     ));
                 }
@@ -3429,7 +3475,7 @@ impl RoomScreen for CsvImportRoom {
                             wire::RoomTone::Neutral
                         };
                         blocks::still_row(&mut b.sel, &format!("preview/{index}"), &row.description)
-                            .meta(&row.posted_on)
+                            .meta(&day_words(&row.posted_on))
                             .trailing(&fmt_minor_signed(amount, &currency), tone)
                             .into_block()
                     })
@@ -4277,7 +4323,7 @@ impl RoomScreen for AccountDetailRoom {
             let cp_rows: Vec<wire::RoomBlock> = checkpoints
                 .iter()
                 .map(|cp| {
-                    blocks::still_row(&mut b.sel, &format!("cp/{}", cp.day), &cp.day)
+                    blocks::still_row(&mut b.sel, &format!("cp/{}", cp.day), &day_words(&cp.day))
                         .trailing(
                             &fmt_minor(cp.balance_minor, &acc.currency),
                             wire::RoomTone::Neutral,
@@ -4306,7 +4352,7 @@ impl RoomScreen for AccountDetailRoom {
                         &t.title,
                         Handler::Open(format!("money/txn/{}", t.id)),
                     )
-                    .meta(&t.posted_on)
+                    .meta(&day_words(&t.posted_on))
                     .trailing(
                         &fmt_minor(t.amount_minor, &t.currency),
                         wire::RoomTone::Neutral,

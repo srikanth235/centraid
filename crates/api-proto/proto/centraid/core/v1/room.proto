@@ -194,6 +194,7 @@ message RoomBlock {
     RoomPhotoGrid photo_grid = 41;
     RoomNoteEditor note_editor = 42;
     RoomChart chart = 43;
+    RoomIntro intro = 60;
   }
 }
 
@@ -536,6 +537,22 @@ message RoomProgress {
   RoomAction cancel = 5;
 }
 
+// A whole first page (Welcome): the brand mark, a title, a sentence, points, and a primary pill with a
+// quiet verb pinned to the foot.
+message RoomIntro {
+  string title = 1;
+  string body = 2;
+  repeated RoomIntroPoint points = 3;
+  RoomAction primary = 4;
+  RoomAction secondary = 5;
+}
+
+message RoomIntroPoint {
+  RoomGlyph glyph = 1;
+  string title = 2;
+  string body = 3;
+}
+
 message RoomEmpty {
   RoomGlyph glyph = 1;
   string title = 2;
@@ -849,9 +866,12 @@ message RoomPhotoTile {
   string a11y_label = 8;
 }
 
+// One run of tiles. `heading` is the month ("November 2026") on the first run of a month and empty
+// after it; `day` is the run's day ("Wed, Nov 4"), empty when the zoom has no day level.
 message RoomPhotoSection {
   string heading = 1;
   repeated RoomPhotoTile tiles = 2;
+  string day = 3;
 }
 
 message RoomPhotoViewer {

@@ -262,7 +262,13 @@ private fun RoomStandardLayout(
                             if (prose != null && readyBlocks.any { it.widgets != null }) {
                                 RoomProseBlock(prose, onTap, card = true)
                             } else {
-                                RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                                RoomBlockView(
+                                    block,
+                                    onTap = onTap,
+                                    onChange = onChange,
+                                    modifier = if (block.intro != null) Modifier.fillParentMaxHeight() else Modifier,
+                                    onCanvas = onCanvas,
+                                )
                             }
                         }
                         if (search != null && search.open_ && search.ask != null) {

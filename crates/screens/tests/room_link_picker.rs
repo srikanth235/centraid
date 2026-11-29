@@ -446,7 +446,7 @@ fn photo_picker_saves_an_edited_copy_with_source_moment_place_and_cancel_safety(
     assert_eq!(source.status, centraid_vault::CommandStatus::Executed);
 
     let library = open_photo(&handle, "photos", true);
-    let picker = send_response(&handle, library.instance, tap("header/add"));
+    let picker = send_response(&handle, library.instance, tap("more/add-photo"));
     let effect = picker
         .effects
         .iter()
@@ -711,7 +711,7 @@ fn photo_picker_saves_an_edited_copy_with_source_moment_place_and_cancel_safety(
         "source place is inherited: {rendered}"
     );
     assert!(
-        rendered.contains("2026-11-20"),
+        rendered.contains("Fri 20 November"),
         "source moment is inherited: {rendered}"
     );
 

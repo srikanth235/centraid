@@ -457,10 +457,7 @@ fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
             Some(wire::room_widget::Face::Line(line)) => out.line(
                 depth + 2,
                 "line",
-                &[
-                    ("", q(&line.title)),
-                    ("meta", q(&line.meta)),
-                ],
+                &[("", q(&line.title)), ("meta", q(&line.meta))],
             ),
             None => {}
         }
@@ -688,6 +685,35 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Widgets(board) => widgets_of(out, depth, board),
+        B::Intro(intro) => {
+            out.line(
+                depth,
+                "intro",
+                &[("", q(&intro.title)), ("body", q(&intro.body))],
+            );
+            for point in &intro.points {
+                let mark = point
+                    .glyph
+                    .as_ref()
+                    .map(|g| g.icon.clone())
+                    .unwrap_or_default();
+                out.line(
+                    depth + 1,
+                    "point",
+                    &[
+                        ("", q(&point.title)),
+                        ("body", q(&point.body)),
+                        ("sym", q(&mark)),
+                    ],
+                );
+            }
+            if let Some(action) = &intro.primary {
+                action_of(out, depth + 1, "primary", action);
+            }
+            if let Some(action) = &intro.secondary {
+                action_of(out, depth + 1, "secondary", action);
+            }
+        }
         B::Trash(trash) => {
             out.line(
                 depth,
@@ -893,7 +919,11 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 &[("next", sel(&grid.next_page_selector_id))],
             );
             for section in &grid.sections {
-                out.line(depth + 1, "section", &[("", q(&section.heading))]);
+                out.line(
+                    depth + 1,
+                    "section",
+                    &[("", q(&section.heading)), ("day", q(&section.day))],
+                );
                 for tile in &section.tiles {
                     out.line(
                         depth + 2,

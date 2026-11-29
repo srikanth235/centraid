@@ -3761,6 +3761,22 @@
       "x": 1880,
       "y": 2008
     },
+    "PartIntro.dc.html": {
+      "h": 1040,
+      "page": "parts",
+      "title": "Part · Intro",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
+    "PartIntroDark.dc.html": {
+      "h": 1040,
+      "page": "dark",
+      "title": "Part · Intro · dark",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
     "PartLinked.dc.html": {
       "h": 800,
       "page": "parts",

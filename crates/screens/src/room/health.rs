@@ -687,7 +687,7 @@ impl RoomScreen for SummaryRoom {
 
         let mut builder = room(wire::RoomKind::AppPlace, HEALTH)
             .title(&words::title(EN))
-            .subtitle(&day)
+            .subtitle(&crate::kit::civil::long_day(EN, &day))
             .key(
                 &mut b.sel,
                 "key/prev",
@@ -820,7 +820,7 @@ impl RoomScreen for DayFiguresForm {
         let form_block = form::form(fields_out, Vec::new(), Save::Explicit(save));
         room(wire::RoomKind::Editor, &self.key())
             .title(&words::day_figures_title(EN))
-            .subtitle(&self.day)
+            .subtitle(&crate::kit::civil::long_day(EN, &self.day))
             .ready(vec![form_block])
             .build()
     }
@@ -1056,7 +1056,7 @@ impl RoomScreen for WorkoutsRoom {
                     };
                     let mut parts = vec![
                         w.type_title.clone(),
-                        w.starts.get(..10).unwrap_or(&w.starts).to_owned(),
+                        crate::kit::civil::day_month(EN, w.starts.get(..10).unwrap_or(&w.starts)),
                     ];
                     if let Some(secs) = w.moving_s {
                         parts.push(fmt_duration(secs));
@@ -1244,7 +1244,14 @@ impl RoomScreen for WorkoutDetailRoom {
             ),
             blocks::fact(
                 &words::workout_starts_label(EN),
-                &detail.starts,
+                &format!(
+                    "{} · {}",
+                    crate::kit::civil::day_month(
+                        EN,
+                        detail.starts.get(..10).unwrap_or(&detail.starts)
+                    ),
+                    crate::kit::civil::clock(&detail.starts)
+                ),
                 wire::RoomFactKind::Date,
             ),
         ];
@@ -2939,9 +2946,15 @@ impl RoomScreen for HealthTrash {
                     let meta = format!(
                         "{} {} · {} {}",
                         shared::trash_deleted(EN),
-                        item.deleted_at.get(..10).unwrap_or(&item.deleted_at),
+                        crate::kit::civil::day_month(
+                            EN,
+                            item.deleted_at.get(..10).unwrap_or(&item.deleted_at)
+                        ),
                         shared::trash_erased(EN),
-                        item.purge_at.get(..10).unwrap_or(&item.purge_at),
+                        crate::kit::civil::day_month(
+                            EN,
+                            item.purge_at.get(..10).unwrap_or(&item.purge_at)
+                        ),
                     );
                     blocks::trash_row(
                         &mut b.sel,
