@@ -439,6 +439,15 @@ fn short_day(iso: &str) -> &str {
     iso.get(..10).unwrap_or(iso)
 }
 
+/// `4 November 2026`: a photo's day as its viewer titles it.
+fn stamp_date(day: &str) -> String {
+    let month = civil::month_of(EN, day);
+    match (civil::day_of_month_of(day), day.get(..4)) {
+        (Some(dom), Some(year)) if !month.is_empty() => format!("{dom} {month} {year}"),
+        _ => day.to_owned(),
+    }
+}
+
 /// `Wed 4 November` out of a stamp.
 fn day_words(iso: &str) -> String {
     civil::day_month(EN, short_day(iso))
@@ -1195,7 +1204,7 @@ impl RoomScreen for PhotoViewer {
                 &mut b.sel,
                 "viewer/menu/star",
                 &star_label,
-                Handler::Act(star_act),
+                Handler::Act(star_act.clone()),
             ),
             blocks::menu_item(
                 &mut b.sel,
@@ -1266,6 +1275,51 @@ impl RoomScreen for PhotoViewer {
         current.caption = photo.title.clone();
         current.duration_label = format_duration(photo.duration_s);
 
+        let mut toolbar = vec![
+            wire::RoomPhotoVerb {
+                action: Some(blocks::action(
+                    &mut b.sel,
+                    "viewer/verb/star",
+                    &star_label,
+                    "Star",
+                    Handler::Act(star_act.clone()),
+                )),
+                on: photo.starred,
+            },
+            wire::RoomPhotoVerb {
+                action: Some(blocks::action(
+                    &mut b.sel,
+                    "viewer/verb/info",
+                    &words::verb_info(EN),
+                    "Info",
+                    Handler::Tag("details:toggle".to_owned()),
+                )),
+                on: self.details_open,
+            },
+        ];
+        if photo.form == "photo" {
+            toolbar.push(wire::RoomPhotoVerb {
+                action: Some(blocks::action(
+                    &mut b.sel,
+                    "viewer/verb/edit",
+                    &words::verb_edit(EN),
+                    "Pencil",
+                    Handler::Tag("edited-copy".to_owned()),
+                )),
+                on: false,
+            });
+        }
+        toolbar.push(wire::RoomPhotoVerb {
+            action: Some(blocks::destructive(
+                &mut b.sel,
+                "viewer/verb/trash",
+                &shared::trash_move(EN),
+                "Trash",
+                Handler::Tag("trash".to_owned()),
+            )),
+            on: false,
+        });
+
         let tile_selector_id = format!("tile/{}", self.id);
         b.sel
             .on(&tile_selector_id, Handler::Tag("photo:page".to_owned()));
@@ -1280,16 +1334,22 @@ impl RoomScreen for PhotoViewer {
             details: details_blocks,
             details_open: self.details_open,
             slideshow: false,
+            toolbar,
         };
 
+        let stamp = photo.taken_at.as_deref().unwrap_or(&photo.created_at);
         let page_title = if photo.title.is_empty() {
-            civil::long_day(
-                EN,
-                short_day(photo.taken_at.as_deref().unwrap_or(&photo.created_at)),
-            )
+            stamp_date(short_day(stamp))
         } else {
             photo.title
         };
+        let mut stamp_line = vec![civil::clock(stamp)];
+        stamp_line.extend(photo.place_title.clone());
+        let stamp_line = stamp_line
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
 
         let grid = blocks::photo_grid(wire::RoomPhotoGrid {
             zoom: wire::RoomPhotoZoom::Unspecified as i32,
@@ -1300,6 +1360,7 @@ impl RoomScreen for PhotoViewer {
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&page_title)
+            .subtitle(&stamp_line)
             .back(&mut b.sel, &words::title(EN))
             .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
             .ready(vec![grid])
@@ -1506,6 +1567,7 @@ impl RoomScreen for SlideshowStage {
                 details: Vec::new(),
                 details_open: false,
                 slideshow: true,
+                toolbar: Vec::new(),
             }),
         });
         room(wire::RoomKind::Stage, &self.key())

@@ -965,6 +965,12 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 if let Some(current) = &viewer.current {
                     media_of(out, depth + 2, current);
                 }
+                for verb in &viewer.toolbar {
+                    if let Some(action) = &verb.action {
+                        let name = if verb.on { "verb on" } else { "verb" };
+                        action_of(out, depth + 2, name, action);
+                    }
+                }
                 if let Some(menu) = &viewer.menu {
                     menu_of(out, depth + 2, menu);
                 }

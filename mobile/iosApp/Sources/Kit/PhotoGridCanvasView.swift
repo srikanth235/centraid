@@ -684,7 +684,7 @@ private struct PhotoViewerView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
             }
-            HStack(spacing: 12) {
+            HStack(spacing: 0) {
                 if viewer.count > 1 {
                     KitIconKey(
                         iconKey: "ChevronLeft",
@@ -698,32 +698,10 @@ private struct PhotoViewerView: View {
                     )
                     .disabled(viewer.index == 0)
                 }
-
-                Spacer(minLength: 0)
-
-                if !viewer.details.isEmpty {
-                    KitIconKey(
-                        iconKey: "Info",
-                        label: KitWords.DETAILS,
-                        identifier: "photo-viewer-details",
-                        action: { detailsPresented = true }
-                    )
+                ForEach(Array(viewer.toolbar.enumerated()), id: \.offset) { _, verb in
+                    toolbarKey(verb)
+                        .frame(maxWidth: .infinity)
                 }
-
-                if viewer.hasMenu, !viewer.menu.sections.isEmpty {
-                    Menu {
-                        RoomMenuContent(menu: viewer.menu, onTap: callbacks.tap)
-                    } label: {
-                        CentraidIconView(iconKey: "MoreHoriz", tint: Surface.ink, size: 18)
-                            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(KitWords.BAND_MORE)
-                    .accessibilityIdentifier(viewer.menu.selectorID.isEmpty ? "photo-viewer-menu" : viewer.menu.selectorID)
-                }
-
-                Spacer(minLength: 0)
-
                 if viewer.count > 1 {
                     KitIconKey(
                         iconKey: "ChevronRight",
@@ -738,10 +716,25 @@ private struct PhotoViewerView: View {
                     .disabled(viewer.index + 1 >= viewer.count)
                 }
             }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 56)
+            .bandGround(Capsule(), solid: "bgElev")
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
         }
-        .background(Surface.page)
+    }
+
+    private func toolbarKey(_ verb: Centraid_Core_V1_RoomPhotoVerb) -> some View {
+        let tint: Color = verb.on ? AppAccent("photos").text : Surface.ink
+        return Button { callbacks.tap(verb.action.selectorID) } label: {
+            CentraidIconView(iconKey: verb.action.icon, tint: tint, size: 22)
+                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(verb.action.label)
+        .accessibilityAddTraits(verb.on ? .isSelected : [])
+        .accessibilityIdentifier(verb.action.selectorID)
     }
 
     private func toggleDoubleTapZoom() {

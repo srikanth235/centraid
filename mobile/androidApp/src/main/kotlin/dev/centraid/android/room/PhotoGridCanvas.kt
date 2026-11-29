@@ -461,7 +461,6 @@ private fun PhotoViewerCanvas(
 ) {
     val viewerSelectorId = viewer.tile_selector_id.ifEmpty { "photo_grid" }
     var detailsOpen by remember(viewerSelectorId, viewer.details_open) { mutableStateOf(viewer.details_open) }
-    var menuOpen by remember(viewerSelectorId) { mutableStateOf(false) }
     var scale by remember(viewerSelectorId, viewer.index) { mutableFloatStateOf(1f) }
     var pan by remember(viewerSelectorId, viewer.index) { mutableStateOf(Offset.Zero) }
 
@@ -553,33 +552,21 @@ private fun PhotoViewerCanvas(
                             onPress = { pageTo(viewer.index + 1) },
                         )
                     }
-                    if (viewer.details.isNotEmpty()) {
-                        IconKey(
-                            iconKey = "Info",
-                            label = KitWords.DETAILS,
-                            testTag = "photo-viewer-info",
-                            bordered = false,
-                            onPress = { detailsOpen = !detailsOpen },
-                        )
-                    }
-                    viewer.menu?.let { menu ->
-                        Box {
-                            IconKey(
-                                iconKey = "MoreHoriz",
-                                label = KitWords.BAND_MORE,
-                                testTag = menu.selector_id.ifEmpty { "photo-viewer-menu" },
-                                bordered = false,
-                                onPress = { menuOpen = true },
-                            )
-                            RoomDropdownMenu(
-                                menu = menu,
-                                expanded = menuOpen,
-                                onDismiss = { menuOpen = false },
-                                onTap = { id ->
-                                    menuOpen = false
-                                    onTap(id)
-                                },
-                            )
+                    viewer.toolbar.forEach { verb ->
+                        val action = verb.action ?: return@forEach
+                        val tint = if (verb.on) appAccent("photos").text else Surface.ink
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clickable { onTap(action.selector_id) }
+                                .semantics {
+                                    contentDescription = action.label
+                                    selected = verb.on
+                                }
+                                .testTag(action.selector_id),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CentraidIcon(iconKey = action.icon, tint = tint, size = 22.dp)
                         }
                     }
                 }

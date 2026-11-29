@@ -15,6 +15,8 @@ struct RoomIntroBlock: View {
                 .kitType(.title)
                 .foregroundStyle(Surface.ink)
                 .multilineTextAlignment(.center)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("kit-header-title")
                 .padding(.top, 28)

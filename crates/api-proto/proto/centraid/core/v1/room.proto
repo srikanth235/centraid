@@ -885,6 +885,13 @@ message RoomPhotoViewer {
   repeated RoomBlock details = 8;
   bool details_open = 9;
   bool slideshow = 10;
+  // The viewer's verbs under the photo, in board order; `on` lights a toggle (Starred, Info open).
+  repeated RoomPhotoVerb toolbar = 11;
+}
+
+message RoomPhotoVerb {
+  RoomAction action = 1;
+  bool on = 2;
 }
 
 message RoomPhotoGrid {
