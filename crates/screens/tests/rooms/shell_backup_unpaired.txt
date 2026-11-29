@@ -1,5 +1,9 @@
 room system_place key="backup"
   header title="Backup"
+  band
+    tab "Home" sym="Home" #tab/home
+    tab "Chat" sym="Sparkle" #tab/chat
+    tab "Backup" sym="Backup" selected #tab/backup
   ready
     section #section/line "Backup"
       row #row/line "Not backed up. Pair a backup device." chips="Not backed up. Pair a backup device.":seam
