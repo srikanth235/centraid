@@ -1043,6 +1043,16 @@ fn secret_fact(room: &wire::Room) -> Option<&wire::RoomFact> {
                         return Some(fact);
                     }
                 }
+                wire::room_block::Kind::ChatThread(thread) => {
+                    if let Some(fact) = thread
+                        .messages
+                        .iter()
+                        .flat_map(|message| message.items.iter())
+                        .find_map(|item| item.secret.as_ref())
+                    {
+                        return Some(fact);
+                    }
+                }
                 _ => {}
             }
         }

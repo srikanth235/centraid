@@ -150,6 +150,7 @@ internal fun RoomBlockView(
         block.note_editor != null -> NoteEditorCanvas(block.note_editor!!, onTap, onCanvas, modifier)
         block.chart != null -> ChartCanvas(block.chart!!, onCanvas, modifier)
         block.locker_code != null -> RoomLockerCodeBlock(block.locker_code!!, onTap, modifier)
+        block.chat_thread != null -> RoomChatThreadBlock(block.chat_thread!!, onTap, modifier)
     }
 }
 

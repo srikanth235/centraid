@@ -95,6 +95,11 @@ room app_place key="everything"
       series line "Weight" points=1
         point "p1" x="Nov" y="70 kg"
     locker_code "Verification code" code="482 913" left=17 copy="Copy" #code/copy refresh=#code/refresh
+    chat_thread
+      mine "When am I seeing Ana?"
+      answer "Lunch today."
+        item "Lunch with Ana" meta="Today" app="calendar" label="Calendar" #chat/item
+      composer "Ask your vault" scope="All apps" note="Not yet."
   status "Done" action="Undo" #status/undo
   search placeholder="Search" #search
   selection

@@ -831,6 +831,49 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ("", sel(&earlier.selector_id)),
             ],
         ),
+        B::ChatThread(thread) => {
+            out.line(depth, "chat_thread", &[]);
+            for message in &thread.messages {
+                out.line(
+                    depth + 1,
+                    if message.mine { "mine" } else { "answer" },
+                    &[("", q(&message.text)), ("chips", chips_of(&message.chips))],
+                );
+                for item in &message.items {
+                    out.line(
+                        depth + 2,
+                        "item",
+                        &[
+                            ("", q(&item.title)),
+                            ("meta", q(&item.meta)),
+                            ("app", q(&item.app_key)),
+                            ("label", q(&item.app_label)),
+                            ("gone", flag(item.gone)),
+                            (
+                                "secret",
+                                item.secret
+                                    .as_ref()
+                                    .map(|fact| q(&fact.label))
+                                    .unwrap_or_default(),
+                            ),
+                            ("", sel(&item.selector_id)),
+                        ],
+                    );
+                }
+            }
+            if let Some(composer) = &thread.composer {
+                out.line(
+                    depth + 1,
+                    "composer",
+                    &[
+                        ("", q(&composer.placeholder)),
+                        ("scope", q(&composer.scope_label)),
+                        ("enabled", flag(composer.enabled)),
+                        ("note", q(&composer.note)),
+                    ],
+                );
+            }
+        }
         B::LockerCode(code) => out.line(
             depth,
             "locker_code",

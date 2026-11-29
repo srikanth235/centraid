@@ -93,6 +93,8 @@ struct RoomBlockView: View {
             ChartCanvasView(chart: chart, onCanvas: callbacks.canvas)
         case .lockerCode(let code)?:
             RoomLockerCodeBlock(code: code, onTap: callbacks.tap)
+        case .chatThread(let thread)?:
+            RoomChatThreadBlock(thread: thread, onTap: callbacks.tap)
         case nil:
             EmptyView()
         }
