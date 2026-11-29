@@ -750,8 +750,52 @@ internal fun RoomFigureBlock(
             KitText(figure.label, KitType.Meta, Surface.meta)
         }
         KitText(figure.value_, KitType.Title, roomToneColor(figure.tone))
-        if (figure.caption.isNotEmpty()) {
-            KitText(figure.caption, KitType.Meta, Surface.meta)
+        figure.plan_bp?.let { plan -> FigurePlanBar(plan, figure.pace_bp) }
+        if (figure.caption.isNotEmpty() || figure.trailing.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth()) {
+                KitText(figure.caption, KitType.Meta, Surface.meta, Modifier.weight(1f))
+                if (figure.trailing.isNotEmpty()) KitText(figure.trailing, KitType.Meta, Surface.meta)
+            }
+        }
+        if (figure.columns.isNotEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                figure.columns.forEach { column ->
+                    Column(Modifier.weight(1f)) {
+                        KitText(column.label, KitType.Meta, Surface.meta)
+                        Text(
+                            column.value_,
+                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            color = roomToneColor(column.tone),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The plan bar of a month figure: the fill in the app's colour on its tint, the pace tick in ink. */
+@Composable
+private fun FigurePlanBar(planBp: Int, paceBp: Int?) {
+    val accent = appAccent()
+    val track = accent.tint ?: accent.wash(centraidDark())
+    val ink = Surface.ink
+    androidx.compose.foundation.Canvas(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+            .height(14.dp)
+            .clearAndSetSemantics { },
+    ) {
+        val barTop = (size.height - 8.dp.toPx()) / 2
+        val radius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx())
+        drawRoundRect(track, topLeft = androidx.compose.ui.geometry.Offset(0f, barTop), size = androidx.compose.ui.geometry.Size(size.width, 8.dp.toPx()), cornerRadius = radius)
+        val fill = size.width * planBp.coerceIn(0, 10_000) / 10_000f
+        drawRoundRect(accent.fill, topLeft = androidx.compose.ui.geometry.Offset(0f, barTop), size = androidx.compose.ui.geometry.Size(fill, 8.dp.toPx()), cornerRadius = radius)
+        paceBp?.let { pace ->
+            val x = size.width * pace.coerceIn(0, 10_000) / 10_000f
+            drawRect(ink, topLeft = androidx.compose.ui.geometry.Offset(x - 1.dp.toPx(), 0f), size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height))
         }
     }
 }

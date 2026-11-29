@@ -438,7 +438,14 @@ pub fn figure(label: &str, value: &str, caption: &str, tone: wire::RoomTone) -> 
         caption: caption.to_owned(),
         tone: tone as i32,
         selector_id: String::new(),
+        ..Default::default()
     }))
+}
+
+/// A figure as it stands, for a room that fills its plan bar and columns (Money's month).
+#[must_use]
+pub fn figure_block(figure: wire::RoomFigure) -> wire::RoomBlock {
+    block(B::Figure(figure))
 }
 
 #[must_use]

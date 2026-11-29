@@ -596,16 +596,32 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::Form(form) => form_of(out, depth, form),
         B::Choice(choice) => choice_of(out, depth, "choice", choice),
-        B::Figure(figure) => out.line(
-            depth,
-            "figure",
-            &[
-                ("", q(&figure.label)),
-                ("", q(&figure.value)),
-                ("caption", q(&figure.caption)),
-                ("tone", tone(figure.tone)),
-            ],
-        ),
+        B::Figure(figure) => {
+            out.line(
+                depth,
+                "figure",
+                &[
+                    ("", q(&figure.label)),
+                    ("", q(&figure.value)),
+                    ("caption", q(&figure.caption)),
+                    ("tone", tone(figure.tone)),
+                    ("trailing", q(&figure.trailing)),
+                    ("plan", figure.plan_bp.map(num).unwrap_or_default()),
+                    ("pace", figure.pace_bp.map(num).unwrap_or_default()),
+                ],
+            );
+            for column in &figure.columns {
+                out.line(
+                    depth + 1,
+                    "column",
+                    &[
+                        ("", q(&column.label)),
+                        ("", q(&column.value)),
+                        ("tone", tone(column.tone)),
+                    ],
+                );
+            }
+        }
         B::Prose(prose) => {
             out.line(depth, "prose", &[("", q(&prose.text))]);
             for span in &prose.spans {

@@ -519,6 +519,20 @@ message RoomFigure {
   string caption = 3;
   RoomTone tone = 4;
   string selector_id = 5;
+  // A plan bar under the value (PartFigure month): how far along, in basis points of the plan, and
+  // where the pace tick sits; absent draws no bar, no tick.
+  optional uint32 plan_bp = 18;
+  optional uint32 pace_bp = 19;
+  // A note at the trailing edge of the caption line ("9 days left").
+  string trailing = 20;
+  // Figures side by side under a hairline (In, Out, Net).
+  repeated RoomFigureColumn columns = 21;
+}
+
+message RoomFigureColumn {
+  string label = 1;
+  string value = 2;
+  RoomTone tone = 3;
 }
 
 message RoomLinkSpan {

@@ -740,10 +740,43 @@ struct RoomFigureBlock: View {
                 .kitType(.title)
                 .monospacedDigit()
                 .foregroundStyle(RoomToneStyle.color(figure.tone, scheme: scheme, accent: accent))
-            if !figure.caption.isEmpty {
-                Text(figure.caption)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
+            if figure.hasPlanBp {
+                RoomFigurePlanBar(planBP: figure.planBp, paceBP: figure.hasPaceBp ? figure.paceBp : nil)
+                    .padding(.top, 6)
+            }
+            if !figure.caption.isEmpty || !figure.trailing.isEmpty {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(figure.caption)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                    Spacer(minLength: 8)
+                    if !figure.trailing.isEmpty {
+                        Text(figure.trailing)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                    }
+                }
+            }
+            if !figure.columns.isEmpty {
+                KitHairline(inset: 0)
+                    .padding(.top, 8)
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(Array(figure.columns.enumerated()), id: \.offset) { _, column in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(column.label)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                            Text(column.value)
+                                .kitType(.row)
+                                .fontWeight(.semibold)
+                                .monospacedDigit()
+                                .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -759,6 +792,36 @@ struct RoomFigureBlock: View {
         } else {
             card
         }
+    }
+}
+
+/// The plan bar of a month figure: the fill in the app's colour on its tint, and the pace tick in ink.
+private struct RoomFigurePlanBar: View {
+    let planBP: UInt32
+    let paceBP: UInt32?
+
+    @Environment(\.appAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(accent.tint ?? accent.wash(dark: scheme == .dark))
+                Capsule()
+                    .fill(accent.fill)
+                    .frame(width: width * CGFloat(min(planBP, 10_000)) / 10_000)
+                if let paceBP {
+                    Rectangle()
+                        .fill(Surface.ink)
+                        .frame(width: 2, height: 14)
+                        .offset(x: width * CGFloat(min(paceBP, 10_000)) / 10_000 - 1)
+                }
+            }
+        }
+        .frame(height: 8)
+        .padding(.vertical, 3)
+        .accessibilityHidden(true)
     }
 }
 
