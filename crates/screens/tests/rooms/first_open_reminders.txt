@@ -17,4 +17,7 @@ room app_place key="reminders"
       smart "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
     empty glyph="Check" body="Things to do, by day and by list. Or tap + to write one."
       action "Import your reminders" #first/reminders/action
+    section #section/my-lists "My Lists"
+      trailing "New list" sym="Plus" #lists/add
+      row #list/inbox "Inbox" trailing="0" mark=glyph:Inbox
   search placeholder="Search Reminders" #search

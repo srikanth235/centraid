@@ -266,15 +266,33 @@ fn device_get(handle: &Handle, key: &str) -> Option<String> {
 }
 
 fn choose_view(handle: &Handle, shown: &wire::RoomShown, view: &str) -> wire::RoomShown {
-    send(
-        handle,
-        shown.instance,
-        wire::room_event::Kind::Change(wire::RoomChange {
-            selector_id: "choice/view".to_owned(),
-            seq: 1,
-            value: Some(wire::room_change::Value::Option(view.to_owned())),
-        }),
-    )
+    let room = shown.room.as_ref().expect("room");
+    let header_menus = room
+        .header
+        .iter()
+        .flat_map(|header| header.keys.iter())
+        .filter_map(|key| key.menu.as_ref());
+    let grid_menus = room
+        .state
+        .iter()
+        .filter_map(|state| match state {
+            wire::room::State::Ready(ready) => Some(&ready.blocks),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::CalendarGrid(grid)) => grid.view_menu.as_ref(),
+            _ => None,
+        });
+    let item = header_menus
+        .chain(grid_menus)
+        .flat_map(|menu| menu.sections.iter())
+        .flat_map(|section| section.items.iter())
+        .find(|item| item.selector_id.ends_with(&format!("/{view}")))
+        .expect("the view menu offers the view")
+        .selector_id
+        .clone();
+    send(handle, shown.instance, tap(&item))
 }
 
 fn select_day(handle: &Handle, shown: &wire::RoomShown, day: &str) -> wire::RoomShown {

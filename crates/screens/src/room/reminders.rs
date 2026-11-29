@@ -636,9 +636,7 @@ impl RoomScreen for RemindersRoot {
         if lists_more {
             list_section = list_section.next_page(&mut b.sel, "lists/more");
         }
-        if holds || !lists.is_empty() {
-            content.push(list_section.into_block());
-        }
+        content.push(list_section.into_block());
 
         room(wire::RoomKind::AppPlace, REMINDERS)
             .title(&words::app_title(EN))

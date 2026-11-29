@@ -18,4 +18,7 @@ room app_place key="reminders"
       smart "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
     empty glyph="Check" "Reminders access is off." body="Turn it on in Settings to import your reminders."
       action "Open Settings" #first/reminders/settings
+    section #section/my-lists "My Lists"
+      trailing "New list" sym="Plus" #lists/add
+      row #list/inbox "Inbox" trailing="0" mark=glyph:Inbox
   search placeholder="Search Reminders" #search

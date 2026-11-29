@@ -1808,16 +1808,6 @@ impl RoomScreen for CalendarRoot {
                 self.anchor_day = Some(today);
                 Outcome::default()
             }
-            "view-choice" => {
-                if let Input::Option(choice) = input {
-                    if choice != "list" {
-                        e.ui.select_mode(false);
-                    }
-                    e.ui.set_lens(choice);
-                    save_lens(e.door, choice);
-                }
-                Outcome::default()
-            }
             "cal:canvas" => match input {
                 Input::Canvas(wire::room_canvas_event::Kind::CalendarDay(pick)) => {
                     if let Some((year, month, day)) = parse_ymd(&pick.day) {
