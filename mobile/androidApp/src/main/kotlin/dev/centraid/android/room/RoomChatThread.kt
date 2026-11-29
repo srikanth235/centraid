@@ -35,6 +35,7 @@ import centraid.core.v1.RoomChatMessage
 import centraid.core.v1.RoomChatThread
 import centraid.core.v1.RoomFacts
 import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.StatusChipView
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
@@ -50,7 +51,10 @@ internal fun RoomChatThreadBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier.padding(horizontal = KitGeometry.GUTTER).fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         thread.messages.forEach { message -> ChatMessage(message, onTap) }
         thread.composer?.let { ChatComposer(it, Modifier.padding(top = 12.dp)) }
     }

@@ -379,7 +379,10 @@ private struct RoomSecretField: View {
             HStack(spacing: 8) {
                 Group {
                     if secret.masked {
+                        // A vault secret must never be offered to the system's password store:
+                        // a secure field is read as a password and iOS asks to save it.
                         SecureField(hint, text: $typed)
+                            .textContentType(.oneTimeCode)
                     } else {
                         TextField(hint, text: $typed)
                             .autocorrectionDisabled(true)

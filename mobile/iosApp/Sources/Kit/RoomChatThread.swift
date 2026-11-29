@@ -20,6 +20,7 @@ struct RoomChatThreadBlock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
     }
 
     @ViewBuilder
