@@ -373,6 +373,16 @@ fn mark_of(mark: Option<&wire::RoomMark>) -> String {
     match mark.and_then(|mark| mark.kind.as_ref()) {
         Some(wire::room_mark::Kind::Glyph(glyph)) => format!("glyph:{}", glyph.icon),
         Some(wire::room_mark::Kind::Thumb(thumb)) => format!("thumb:{}", thumb.r#ref),
+        Some(wire::room_mark::Kind::Initials(initials)) => format!(
+            "initials:{}{}{}",
+            initials.text,
+            if initials.hue_key.is_empty() {
+                String::new()
+            } else {
+                format!("/{}", initials.hue_key)
+            },
+            if initials.round { "/round" } else { "" }
+        ),
         Some(wire::room_mark::Kind::Check(check)) => {
             let state = wire::RoomCheckState::try_from(check.state)
                 .map(|state| lower(state.as_str_name(), "ROOM_CHECK_STATE_"))

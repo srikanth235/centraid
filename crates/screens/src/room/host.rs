@@ -426,6 +426,16 @@ impl Door for CtxDoor<'_> {
             .map_err(|error| Refused(error.to_string()))
     }
 
+    fn locker_otp_code(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> std::result::Result<centraid_core::rooms::LockerCode, Refused> {
+        self.ctx
+            .locker_otp_code(item_id, field_id)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
     fn locker_reveal_earlier_field(
         &self,
         item_id: &str,

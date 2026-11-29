@@ -167,6 +167,25 @@ struct RoomMarkView: View {
                     }
                 }
                 .accessibilityLabel(thumb.alt)
+        case .initials(let initials)?:
+            let ground: Color = KitHue.color(initials.hueKey, scheme: scheme) ?? Surface.tile
+            Group {
+                if initials.round {
+                    Circle().fill(ground)
+                } else {
+                    RoundedRectangle(cornerRadius: size * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
+                        .fill(ground)
+                }
+            }
+            .frame(width: size, height: size)
+            .overlay {
+                Text(initials.text)
+                    .font(.system(size: size * 0.42, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .accessibilityHidden(true)
         case .check(let check)?:
             KitCheckBox(
                 state: checkState(check.state),

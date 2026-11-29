@@ -190,7 +190,7 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
         .expect("historical OTP field is listed");
     assert_eq!(preview_otp.kind, "otp");
     assert_eq!(preview_otp.value, None);
-    assert!(preview_otp.revealable);
+    assert!(!preview_otp.revealable);
     assert!(!format!("{preview:?}").contains(OLD_OTP));
     assert!(!format!("{preview:?}").contains(NEW_OTP));
     let preview_plain = preview
@@ -217,11 +217,13 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
         .locker_reveal_earlier_field(ITEM, seq, FIELD)
         .expect("unlocked Core reveals the historical value");
     assert_eq!(historical.as_str(), OLD);
-    let historical_otp = sample
-        .handle
-        .locker_reveal_earlier_field(ITEM, seq, OTP_FIELD)
-        .expect("unlocked Core reveals the historical OTP seed");
-    assert_eq!(historical_otp.as_str(), OLD_OTP);
+    assert!(
+        sample
+            .handle
+            .locker_reveal_earlier_field(ITEM, seq, OTP_FIELD)
+            .is_err(),
+        "an earlier one-time-code seed is never revealed"
+    );
     let current = sample
         .handle
         .locker_reveal_field(ITEM, FIELD)
@@ -257,11 +259,25 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
         .locker_reveal_field(ITEM, FIELD)
         .expect("restore preserves the original sealed cell");
     assert_eq!(live.as_str(), OLD);
-    let live_otp = sample
+    assert!(
+        sample.handle.locker_reveal_field(ITEM, OTP_FIELD).is_err(),
+        "a one-time-code seed is never revealed"
+    );
+    let seed = centraid_core::locker_totp::seed_of(OLD_OTP).expect("the fixture is a seed");
+    let code_now = || {
+        centraid_core::locker_totp::code_at(&seed, sample.handle.now_ms())
+            .expect("a code")
+            .code
+    };
+    let before = code_now();
+    let live_code = sample
         .handle
-        .locker_reveal_field(ITEM, OTP_FIELD)
+        .locker_otp_code(ITEM, OTP_FIELD)
         .expect("restore preserves the original OTP cell");
-    assert_eq!(live_otp.as_str(), OLD_OTP);
+    let after = code_now();
+    assert!(live_code.code == before || live_code.code == after);
+    assert_eq!(live_code.code.len(), 6);
+    assert_ne!(live_code.code, OLD_OTP);
 
     let fields = Reader::open(sample.vault_path())
         .expect("reader opens")

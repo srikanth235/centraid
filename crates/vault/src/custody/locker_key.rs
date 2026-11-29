@@ -395,10 +395,11 @@ impl crate::file::Vault {
         })
     }
 
-    /// One sealed field's value (a secret or a one-time-code seed), for a reveal behind the
-    /// owner check. `None` when no field `field_id` of a LIVE item `item_id` exists or it is not
-    /// a sealed or one-time-code field: the same `None` for each, so a reveal adds no existence
-    /// oracle beside the item's own.
+    /// One sealed secret's value, for a reveal behind the owner check. `None` when no field
+    /// `field_id` of a LIVE item `item_id` exists or it is not a `sealed` field: the same `None`
+    /// for each, so a reveal adds no existence oracle beside the item's own. A one-time-code
+    /// seed is never answered here; [`Self::locker_otp_field_cell`] hands it to the core, which
+    /// shows the code and never the seed.
     ///
     /// The ciphertext's additional data binds it to the FIELD's id, not the item's.
     ///
@@ -415,7 +416,33 @@ impl crate::file::Vault {
                    FROM locker_item_field f
                    JOIN entity i ON i.id = f.item_id
                   WHERE f.id = ?1 AND f.item_id = ?2
-                    AND f.kind IN ('sealed', 'otp') AND i.deleted_at IS NULL",
+                    AND f.kind = 'sealed' AND i.deleted_at IS NULL",
+            )?;
+            let mut rows = statement.query([field_id, item_id])?;
+            Ok(match rows.next()? {
+                Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
+                None => None,
+            })
+        })
+    }
+
+    /// One one-time-code field's sealed seed, for the core to compute the current code from.
+    /// `None` unless `field_id` is an `otp` field of a LIVE item `item_id`.
+    ///
+    /// # Errors
+    /// A failed read.
+    pub fn locker_otp_field_cell(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> crate::error::Result<Option<SealedItemCell>> {
+        self.read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT f.value_sealed, f.key_id
+                   FROM locker_item_field f
+                   JOIN entity i ON i.id = f.item_id
+                  WHERE f.id = ?1 AND f.item_id = ?2
+                    AND f.kind = 'otp' AND i.deleted_at IS NULL",
             )?;
             let mut rows = statement.query([field_id, item_id])?;
             Ok(match rows.next()? {
@@ -515,8 +542,8 @@ impl crate::file::Vault {
     }
 
     /// One sealed field of a LIVE item as an EARLIER version held it, for a reveal of a changed
-    /// secret (a one-time-code seed too). `None` when the item is not live or the version does
-    /// not hold that sealed field. The ciphertext is as the version kept it, bound to the same
+    /// secret. `None` when the item is not live or the version does not hold that `sealed` field;
+    /// a one-time-code seed is never answered. The ciphertext is as the version kept it, bound to the same
     /// field id and key generation it was sealed with, so the core opens it with the same key
     /// and the same AAD as the live cell.
     ///
@@ -548,12 +575,10 @@ impl crate::file::Vault {
                 .flatten()
                 .find(|row| text_of(row, "id").as_deref() == Some(field_id));
             Ok(match field {
-                Some(row) if matches!(text_of(row, "kind").as_deref(), Some("sealed" | "otp")) => {
-                    Some(cell_of(
-                        text_of(row, "value_sealed"),
-                        text_of(row, "key_id"),
-                    ))
-                }
+                Some(row) if text_of(row, "kind").as_deref() == Some("sealed") => Some(cell_of(
+                    text_of(row, "value_sealed"),
+                    text_of(row, "key_id"),
+                )),
                 _ => None,
             })
         })

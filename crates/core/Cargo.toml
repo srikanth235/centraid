@@ -33,6 +33,10 @@ centraid-assist = { path = "../assist" }
 # takes a connection; the core hands it `Vault::read`'s, and writes no SQL.
 centraid-search = { path = "../search" }
 rand.workspace = true
+# RFC 6238's HMAC-SHA-1 for a Locker one-time code, in `locker_totp` only; see the
+# workspace manifest's note beside `sha1`.
+hmac.workspace = true
+sha1.workspace = true
 # THE ONE CONTENT STORE (#1025 S3, D-1025-S3-1). A core opens the vault, so a
 # core is what attaches the byte door; `centraid_blobs::ContentBytes` is the
 # door and this is the crate that has both halves in scope.

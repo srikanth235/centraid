@@ -64,6 +64,7 @@ pub mod follow;
 pub mod handle;
 pub mod identity;
 pub mod load;
+pub mod locker_totp;
 pub mod notify;
 /// THE ORIGINALS ON THIS PHONE, AND THE ALBUMS WHOSE ORIGINALS STAY (#1029,
 /// the photos port). See `originals.proto`.
