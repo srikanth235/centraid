@@ -108,10 +108,6 @@ pub fn welcome_on(door: &dyn Door, tag: &str) -> Option<Outcome> {
         RESTORE => crate::custody::routes::restore(),
         _ => return None,
     };
-    let route = wire::Route {
-        sheet: true,
-        ..route
-    };
     Some(Outcome::effect(
         "welcome:opened",
         wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen { route: Some(route) }),
