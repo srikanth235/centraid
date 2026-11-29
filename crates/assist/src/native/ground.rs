@@ -2128,8 +2128,6 @@ impl Session {
     }
 }
 
-impl Session {}
-
 fn self_limit(object: &Map<String, Value>) -> Option<i64> {
     match object.get("limit")? {
         Value::Number(number) => number.as_i64(),

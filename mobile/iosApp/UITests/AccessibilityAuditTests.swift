@@ -197,10 +197,15 @@ final class AccessibilityAuditTests: XCTestCase {
             XCTAssertTrue(body.exists, "Notes Add: the editor body is open")
             let originalTitle = title.value as? String
             let originalBody = body.value as? String
-            let scroll = app.scrollViews.firstMatch
-            XCTAssertTrue(scroll.exists, "Notes Add: the editor scroll view supports normal keyboard dismissal")
-            guard scroll.exists else { return }
-            dragScrollAboveKeyboard(app, scroll: scroll, keyboard: keyboard, screen: "Notes Add")
+            let scroll = formScrollView(
+                app,
+                containing: "editor-title",
+                field: title,
+                keyboard: keyboard,
+                screen: "Notes Add"
+            )
+            guard let scroll else { return }
+            dragScrollAboveKeyboard(app, scroll: scroll, field: title, keyboard: keyboard, screen: "Notes Add")
             XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists }, "Notes Add: scrolling dismisses the keyboard")
             XCTAssertTrue(title.exists && body.exists, "Notes Add: the same autosave editor remains open")
             XCTAssertEqual(title.value as? String, originalTitle, "Notes Add: keyboard dismissal preserves the title")
@@ -210,10 +215,16 @@ final class AccessibilityAuditTests: XCTestCase {
         let primaryField = app.el(screen == "People Add" ? "field/name" : "field/title")
         XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form is open")
         let originalValue = primaryField.value as? String
-        let scroll = app.scrollViews.firstMatch
-        XCTAssertTrue(scroll.exists, "\(screen): the open form has a scroll view for normal keyboard dismissal")
-        guard scroll.exists else { return }
-        dragScrollAboveKeyboard(app, scroll: scroll, keyboard: keyboard, screen: screen)
+        let fieldIdentifier = screen == "People Add" ? "field/name" : "field/title"
+        let scroll = formScrollView(
+            app,
+            containing: fieldIdentifier,
+            field: primaryField,
+            keyboard: keyboard,
+            screen: screen
+        )
+        guard let scroll else { return }
+        dragScrollAboveKeyboard(app, scroll: scroll, field: primaryField, keyboard: keyboard, screen: screen)
         XCTAssertTrue(
             waitUntil(timeout: 5) { !keyboard.exists },
             "\(screen): scrolling the open form dismisses the keyboard before auditing app content"
@@ -224,6 +235,135 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("form/cancel").exists, "\(screen): Cancel remains available; the audit did not commit")
     }
 
+    private struct KeyboardDismissPlan {
+        let start: CGPoint
+        let end: CGPoint
+        let scrollFrame: CGRect
+        let fieldFrame: CGRect
+        let keyboardFrame: CGRect
+        let safeTop: CGFloat
+        let safeBottom: CGFloat
+        let horizontalGutter: CGFloat
+        let isWindowSized: Bool
+
+        var diagnostic: String {
+            "scroll=\(scrollFrame), field=\(fieldFrame), keyboard=\(keyboardFrame), " +
+                "safeVertical=\(safeTop)...\(safeBottom), gutterX=\(horizontalGutter), " +
+                "windowSized=\(isWindowSized)"
+        }
+    }
+
+    /// Reuse one geometry calculation for scroll selection and the actual gesture. Its
+    /// viewport begins below the real status/navigation chrome and no earlier than the active
+    /// field's top; its x coordinate stays in a noneditable gutter beside that field.
+    @MainActor private func keyboardDismissPlan(
+        _ app: XCUIApplication,
+        scroll: XCUIElement,
+        field: XCUIElement,
+        keyboard: XCUIElement
+    ) -> (plan: KeyboardDismissPlan?, diagnostic: String) {
+        let appFrame = app.frame
+        let scrollFrame = scroll.frame
+        let fieldFrame = field.frame
+        let keyboardFrame = keyboard.frame
+        let statusFrames = app.statusBars.allElementsBoundByIndex.map(\.frame).filter {
+            $0.width > 0 && $0.height > 0 && $0.intersects(appFrame)
+        }
+        let navigationFrames = app.navigationBars.allElementsBoundByIndex.map(\.frame).filter {
+            $0.width > 0 && $0.height > 0 && $0.intersects(appFrame)
+        }
+        let headerFrames = ["kit-header-title", "kit-sheet-title"].compactMap { identifier -> CGRect? in
+            let element = app.el(identifier)
+            let frame = element.frame
+            return element.exists && frame.width > 0 && frame.height > 0 && frame.intersects(appFrame) ? frame : nil
+        }
+
+        // On devices where XCTest does not expose a status-bar element, reserve the
+        // conventional status area as a floor; visible nav/header frames can only move
+        // the boundary lower. This prevents a full-window ScrollView from starting at y=12.
+        let statusBottom = max(statusFrames.map(\.maxY).max() ?? (appFrame.minY + 44), appFrame.minY + 44)
+        let chromeBottom = max(statusBottom, max(navigationFrames.map(\.maxY).max() ?? 0, headerFrames.map(\.maxY).max() ?? 0))
+        let safeTop = max(scrollFrame.minY + 12, max(chromeBottom + 12, fieldFrame.minY + 12))
+        let safeBottom = min(scrollFrame.maxY - 12, min(appFrame.maxY - 12, keyboardFrame.minY - 12))
+
+        let visibleViewport = scrollFrame.intersection(appFrame)
+        let leftGutter = fieldFrame.minX - visibleViewport.minX
+        let rightGutter = visibleViewport.maxX - fieldFrame.maxX
+        let gutter: CGFloat?
+        if leftGutter >= 14 {
+            gutter = fieldFrame.minX - 7
+        } else if rightGutter >= 14 {
+            gutter = fieldFrame.maxX + 7
+        } else {
+            gutter = nil
+        }
+
+        let isWindowSized = scrollFrame.width >= appFrame.width - 8 && scrollFrame.height >= appFrame.height - 40
+        let diagnostics = "app=\(appFrame), scroll=\(scrollFrame), field=\(fieldFrame), keyboard=\(keyboardFrame), " +
+            "statusBars=\(statusFrames), navigationBars=\(navigationFrames), headers=\(headerFrames), " +
+            "safeVertical=\(safeTop)...\(safeBottom), leftGutter=\(leftGutter), rightGutter=\(rightGutter), " +
+            "windowSized=\(isWindowSized)"
+
+        guard !visibleViewport.isNull, visibleViewport.width > 0, visibleViewport.height > 0,
+              fieldFrame.width > 0, fieldFrame.height > 0, visibleViewport.intersects(fieldFrame),
+              let gutter, gutter >= visibleViewport.minX + 8, gutter <= visibleViewport.maxX - 8,
+              gutter < fieldFrame.minX || gutter > fieldFrame.maxX,
+              safeBottom - safeTop >= 60
+        else {
+            return (nil, diagnostics)
+        }
+
+        // Start level with the focused field in its horizontal gutter and finish above the
+        // keyboard. Both endpoints remain inside the app/scroll intersection and outside the
+        // field's horizontal hit area.
+        let plan = KeyboardDismissPlan(
+            start: CGPoint(x: gutter, y: safeTop),
+            end: CGPoint(x: gutter, y: safeBottom),
+            scrollFrame: scrollFrame,
+            fieldFrame: fieldFrame,
+            keyboardFrame: keyboardFrame,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            horizontalGutter: gutter,
+            isWindowSized: isWindowSized
+        )
+        return (plan, plan.diagnostic)
+    }
+
+    /// Prefer the smallest usable field-containing scroll view, so a window-sized parent
+    /// cannot outrank a local form scroll just because it is first in XCTest's query order.
+    @MainActor private func formScrollView(
+        _ app: XCUIApplication,
+        containing identifier: String,
+        field: XCUIElement,
+        keyboard: XCUIElement,
+        screen: String
+    ) -> XCUIElement? {
+        let candidates = app.scrollViews.allElementsBoundByIndex.filter {
+            $0.descendants(matching: .any).matching(identifier: identifier).firstMatch.exists
+        }
+        let assessments = candidates.map { candidate in
+            (candidate, keyboardDismissPlan(app, scroll: candidate, field: field, keyboard: keyboard))
+        }
+        let usable = assessments.compactMap { candidate, assessment -> (XCUIElement, KeyboardDismissPlan)? in
+            guard let plan = assessment.plan else { return nil }
+            return (candidate, plan)
+        }
+        let chosen = usable.min { lhs, rhs in
+            if lhs.1.isWindowSized != rhs.1.isWindowSized { return !lhs.1.isWindowSized }
+            let lhsArea = lhs.1.scrollFrame.width * lhs.1.scrollFrame.height
+            let rhsArea = rhs.1.scrollFrame.width * rhs.1.scrollFrame.height
+            return lhsArea < rhsArea
+        }
+        let descriptions = assessments.map { _, assessment in assessment.diagnostic }.joined(separator: "; ")
+        XCTAssertNotNil(
+            chosen,
+            "\(screen): no field-containing scroll has a safe 60-point form-body gutter above the keyboard; " +
+                "field=\(field.frame), keyboard=\(keyboard.frame), candidates: \(descriptions)"
+        )
+        return chosen?.0
+    }
+
     /// Scroll downward only inside the visible part of the app, ending above the keyboard. A
     /// broad `swipeDown()` on a scroll view can cross the software keyboard while a field is
     /// focused; iOS interprets that path as QuickPath input (for example, inserting “The only”).
@@ -232,24 +372,18 @@ final class AccessibilityAuditTests: XCTestCase {
     @MainActor private func dragScrollAboveKeyboard(
         _ app: XCUIApplication,
         scroll: XCUIElement,
+        field: XCUIElement,
         keyboard: XCUIElement,
         screen: String
     ) {
-        let scrollFrame = scroll.frame
-        let appFrame = app.frame
-        let keyboardFrame = keyboard.frame
-        let top = max(scrollFrame.minY + 12, appFrame.minY + 12)
-        let bottom = min(scrollFrame.maxY - 12, min(appFrame.maxY - 12, keyboardFrame.minY - 12))
-        guard bottom - top >= 60 else {
-            XCTFail("\(screen): enough visible scroll area remains above the keyboard to dismiss it")
+        let assessment = keyboardDismissPlan(app, scroll: scroll, field: field, keyboard: keyboard)
+        guard let plan = assessment.plan else {
+            XCTFail("\(screen): no safe keyboard-dismiss gesture after selecting the form scroll; \(assessment.diagnostic)")
             return
         }
         let origin = scroll.coordinate(withNormalizedOffset: .zero)
-        // Form inputs are inset from the scroll edge; use the gutter so the drag never starts
-        // on an editable control, and keep both endpoints above the keyboard.
-        let x = scrollFrame.minX + 6
-        let start = origin.withOffset(CGVector(dx: x - scrollFrame.minX, dy: top - scrollFrame.minY))
-        let end = origin.withOffset(CGVector(dx: x - scrollFrame.minX, dy: bottom - scrollFrame.minY))
+        let start = origin.withOffset(CGVector(dx: plan.start.x - plan.scrollFrame.minX, dy: plan.start.y - plan.scrollFrame.minY))
+        let end = origin.withOffset(CGVector(dx: plan.end.x - plan.scrollFrame.minX, dy: plan.end.y - plan.scrollFrame.minY))
         start.press(forDuration: 0.05, thenDragTo: end)
     }
 
@@ -275,6 +409,15 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.hittable(lastTile), "the final Home card can be reached by scrolling")
         XCTAssertLessThanOrEqual(lastTile.frame.maxY, fixedBandTop, "the final card scrolls clear of the band")
         XCTAssertEqual(homeTab.frame.minY, fixedBandFrame.minY, accuracy: 1, "scrolling the cards leaves the Home band fixed")
+
+        let screenshot = app.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = "HomeScrolled"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let dir = ProcessInfo.processInfo.environment["CENTRAID_UI_PROOF_DIR"] {
+            try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/HomeScrolled.png"))
+        }
     }
 
     /// Brings the wall out of "Unlocking" to its settled state: send the app to the Home Screen and
@@ -352,9 +495,12 @@ final class AccessibilityAuditTests: XCTestCase {
         let app = launch(textSize: nil)
         try open(app, tile: "tile/notes")
         let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'notes/note/' AND NOT identifier CONTAINS '/menu/'"))
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'note/' AND NOT identifier CONTAINS '/menu/'"))
             .firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "the seeded Notes room has an openable note")
+        guard row.waitForExistence(timeout: 10) else {
+            XCTFail("the seeded Notes room has an openable note")
+            return
+        }
         row.tap()
         XCTAssertTrue(app.el("editor-body").waitForExistence(timeout: 10))
         expectOrder(
@@ -454,27 +600,55 @@ final class AccessibilityAuditTests: XCTestCase {
 
     @MainActor private func open(_ app: XCUIApplication, tile: String?, id: String? = nil) throws {
         let key = app.el(tile ?? id ?? "")
-        // The grid is lazy: at the largest sizes a tile off the screen is not in the
-        // hierarchy at all, above the fold or below it. Home keeps its scroll position
-        // between visits, so go to the top, then down a screen at a time.
+        let title = key.staticTexts.firstMatch
+        let homeScroll = app.scrollViews.firstMatch
+
+        // A lazy Home tile can exist and report hittable while most of its frame is
+        // clipped by the ScrollView. Choose its actual visible title inside the
+        // ScrollView's viewport and above the floating band.
+        func visibleTargetFrame() -> CGRect? {
+            if tile == nil {
+                guard key.exists else { return nil }
+                let frame = key.frame
+                let visible = frame.intersection(app.frame)
+                return frame.width > 0 && frame.height > 0 && !visible.isNull && visible.width > 0 && visible.height > 0
+                    ? visible
+                    : nil
+            }
+            guard title.exists, homeScroll.exists else { return nil }
+            let scrollFrame = homeScroll.frame
+            let homeTab = app.el("tab/home")
+            let contentBottom = homeTab.exists ? min(scrollFrame.maxY, homeTab.frame.minY - 12) : min(scrollFrame.maxY, app.frame.maxY - 96)
+            let content = CGRect(
+                x: scrollFrame.minX,
+                y: scrollFrame.minY + 8,
+                width: scrollFrame.width,
+                height: max(0, contentBottom - (scrollFrame.minY + 8))
+            )
+            let titleFrame = title.frame
+            let visible = titleFrame.intersection(content)
+            let requiredHeight = min(18, titleFrame.height * 0.6)
+            return titleFrame.height > 0 && !visible.isNull && visible.width > 0 && visible.height >= requiredHeight
+                ? visible
+                : nil
+        }
+
+        // Home keeps its scroll position between visits. Reset near the top, then
+        // page toward the title until it is inside the real content viewport.
         func scrollTo() {
-            if app.hittable(key) { return }
+            if tile == nil || visibleTargetFrame() != nil { return }
             for _ in 0..<4 { app.swipeDown() }
             var swipes = 0
-            while !app.hittable(key) && swipes < 8 {
-                app.swipeUp()
+            while visibleTargetFrame() == nil && swipes < 8 {
+                if title.exists && title.frame.midY < homeScroll.frame.minY {
+                    app.swipeDown()
+                } else {
+                    app.swipeUp()
+                }
                 swipes += 1
             }
         }
         scrollTo()
-        // A TILE UNDER THE FLOATING BAND IS "HITTABLE" AND A TAP ON IT LANDS ON THE BAND (at the largest
-        // sizes the Locker tile stops there and the tap opened Chat): bring it above the band.
-        var nudges = 0
-        while key.exists, key.frame.midY > app.frame.height - 150, nudges < 4 {
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-            from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
-            nudges += 1
-        }
         if !key.exists {
             // The audit's text-size sweep can leave Home's lazy grid short of a tile it
             // had before (seen at the largest size, after Photos): a fresh launch is Home as
@@ -486,31 +660,21 @@ final class AccessibilityAuditTests: XCTestCase {
             scrollTo()
         }
         XCTAssertTrue(key.waitForExistence(timeout: 10), "\(tile ?? id ?? "") is on Home")
-        // A tile the grid reports as hittable can lie wholly above the screen or under the band (at
-        // the largest sizes a tile is taller than the screen): scroll until a strip of it is clear of the
-        // header and the band, and press there.
-        let top: CGFloat = 130, bottom: CGFloat = app.frame.maxY - 120
-        func clear() -> (CGFloat, CGFloat)? {
-            let f = key.frame
-            let lo = max(f.minY, top), hi = min(f.maxY, bottom)
-            return hi - lo >= 30 ? (lo, hi) : nil
-        }
         func press() {
-            if tile == nil { key.tap(); return }
-            for _ in 0..<8 where clear() == nil {
-                if key.frame.minY >= bottom { app.swipeUp() } else { app.swipeDown() }
+            guard let visible = visibleTargetFrame() else {
+                XCTFail("\(tile ?? id ?? "") has a visible target inside the Home content viewport")
+                return
             }
-            let f = key.frame
-            let (lo, hi) = clear() ?? (max(f.minY, top), min(f.maxY, bottom))
-            let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: (lo + min(hi, lo + 60)) / 2))
-            point.tap()
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: visible.midX, dy: visible.midY))
+                .tap()
         }
         press()
         // At the largest sizes a tap can land while the grid is still settling and open nothing:
         // an audit of "the app" would then read Home under another screen's name.
         for _ in 0..<3 {
             if waitUntil(timeout: 6, { !self.homeShowing(app) }) { return }
-            if app.hittable(key) { press() }
+            if visibleTargetFrame() != nil { press() }
         }
     }
 

@@ -223,14 +223,6 @@ pub fn field_fix(kind: Kind, field: &str, using: FieldUse) -> String {
     }
 }
 
-/// THE CALL TO SEND INSTEAD OF A LINK THE KINDS LACK, when it is decidable: the photos of a
-/// person or of an album are the photos `linked_to` that row. A sentence with a leading space,
-/// or nothing.
-#[must_use]
-pub fn link_fix(_kind: Kind, _target: Kind) -> String {
-    String::new()
-}
-
 /// The fields a kind has, as the error lists them.
 #[must_use]
 pub fn field_list(kind: Kind) -> String {
@@ -895,12 +887,11 @@ pub(crate) fn parse_cond(kind: Kind, part: &str) -> Result<Cond, String> {
         })?;
         if spec.link_to(linked_kind).is_none() {
             return Err(format!(
-                "error: {} are not linked to {}. {} links: {}.{}",
+                "error: {} are not linked to {}. {} links: {}.",
                 kind.plural(),
                 linked_kind.plural(),
                 kind.name(),
-                link_names(kind),
-                link_fix(kind, linked_kind)
+                link_names(kind)
             ));
         }
         let (op, value) = split_op(rest).ok_or_else(|| {

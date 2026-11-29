@@ -412,8 +412,6 @@ fn text<'v>(input: &'v Value, key: &str) -> Option<&'v str> {
     input.get(key).and_then(Value::as_str)
 }
 
-impl Cx {}
-
 /// How long a trashed row stays restorable.
 const PURGE_MS: i64 = 30 * 86_400_000;
 
@@ -440,12 +438,6 @@ fn trash(row: &mut Row, cx: &Cx) {
     row.trashed = true;
     row.updated = cx.now.clone();
     row.extra.insert("purge_at", purge_at(&cx.now));
-}
-
-fn untrash(row: &mut Row, cx: &Cx) {
-    row.trashed = false;
-    row.updated = cx.now.clone();
-    row.extra.remove("purge_at");
 }
 
 /// Apply one command to the patched world: what the vault's command does, as far as the model's
@@ -2592,100 +2584,13 @@ fn gone(world: &World, id: &str) -> String {
     }
 }
 
-/// The containers the model takes out of the world when they go to the trash.
-fn is_container(_kind: Kind) -> bool {
-    false
-}
-
-/// The kinds that leave the model's world when they go to the trash.
-fn leaves_when_trashed(kind: Kind) -> bool {
-    is_container(kind)
-}
-
-/// What goes to the trash with a holder, and comes back with it (the vault's `members`).
-fn members(_world: &World, _holder: &Key) -> Vec<Key> {
-    Vec::new()
-}
-
-fn trash_with(
-    world: &mut World,
-    bin: &mut BTreeMap<String, (Row, Vec<Edge>)>,
-    cx: &Cx,
-    key: &Key,
-    out: &mut Vec<String>,
-) {
-    let kids = members(world, key);
-    if leaves_when_trashed(key.0) {
-        // a row the model has no trash for leaves the world, with the edges it held
-        let held: Vec<Edge> = world
-            .edges
-            .iter()
-            .filter(|edge| edge.from == *key || edge.to == *key)
-            .cloned()
-            .collect();
-        unlink(world, |edge| !(edge.from == *key || edge.to == *key));
-        if let Some(mut row) = world.rows.remove(key) {
-            row.extra.insert("purge_at", purge_at(&cx.now));
-            bin.insert(key.1.clone(), (row, held));
-        }
-    } else if let Some(row) = world.rows.get_mut(key) {
-        trash(row, cx);
-    }
-    out.push(key.1.clone());
-    for kid in kids {
-        if world.rows.get(&kid).is_some_and(|row| !row.trashed) {
-            trash_with(world, bin, cx, &kid, out);
-        }
-    }
-}
-
 fn trash_entity(
     world: &mut World,
     bin: &mut BTreeMap<String, (Row, Vec<Edge>)>,
     cx: &Cx,
     input: &Value,
 ) -> Result<Ran, String> {
-    let id = text(input, "id").unwrap_or_default();
-    let Some(key) = key_of(world, id).filter(|key| world.rows[key].trashed.eq(&false)) else {
-        return Ok(refused("entity_can_be_trashed", &gone(world, id)));
-    };
-    let mut trashed = Vec::new();
-    trash_with(world, bin, cx, &key, &mut trashed);
-    Ok(ok(
-        json!({"trashed": trashed, "purge_at": purge_at(&cx.now)}),
-    ))
-}
-
-fn restore_with(
-    world: &mut World,
-    bin: &mut BTreeMap<String, (Row, Vec<Edge>)>,
-    cx: &Cx,
-    key: &Key,
-    stamp: &str,
-    out: &mut Vec<String>,
-) {
-    if let Some((mut row, held)) = bin.remove(&key.1) {
-        row.extra.remove("purge_at");
-        row.updated = cx.now.clone();
-        world.rows.insert(row.key(), row);
-        for edge in held {
-            world.edges.push(edge);
-        }
-        world.edges.sort();
-        world.edges.dedup();
-    } else if let Some(row) = world.rows.get_mut(key) {
-        untrash(row, cx);
-    }
-    out.push(key.1.clone());
-    // what went to the trash WITH the holder comes back with it; what was already there stays
-    for kid in members(world, key) {
-        let with_it = world.rows.get(&kid).is_some_and(|row| {
-            row.trashed && row.extra.get("purge_at").map(String::as_str) == Some(stamp)
-        });
-        if with_it {
-            restore_with(world, bin, cx, &kid, stamp, out);
-        }
-    }
+    crate::native::park_entity_trash::trash(world, bin, cx, input)
 }
 
 fn restore_entity(
@@ -2694,32 +2599,7 @@ fn restore_entity(
     cx: &Cx,
     input: &Value,
 ) -> Result<Ran, String> {
-    let id = text(input, "id").unwrap_or_default();
-    let (key, row) = match bin.get(id) {
-        Some((row, _)) => (row.key(), row.clone()),
-        None => match key_of(world, id)
-            .and_then(|key| world.rows.get(&key).map(|row| (key, row.clone())))
-        {
-            Some(found) => found,
-            None => {
-                return Ok(refused(
-                    "entity_is_in_the_trash",
-                    &format!("there is nothing with the id `{id}`"),
-                ));
-            }
-        },
-    };
-    let trashed = row.trashed || bin.contains_key(id);
-    if !trashed {
-        return Ok(refused(
-            "entity_is_in_the_trash",
-            &format!("“{}” is not in the trash", row.name),
-        ));
-    }
-    let stamp = row.extra.get("purge_at").cloned().unwrap_or_default();
-    let mut restored = Vec::new();
-    restore_with(world, bin, cx, &key, &stamp, &mut restored);
-    Ok(ok(json!({"restored": restored})))
+    crate::native::park_entity_trash::restore(world, bin, cx, input)
 }
 
 /// A purge, as far as the model reads one: a row that is in the trash goes.

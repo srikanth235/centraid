@@ -1426,7 +1426,7 @@
       "family": "value",
       "id": "whr.x_are_not_linked_to_x",
       "source": "whr.rs",
-      "template": "error: {} are not linked to {}. {} links: {}.{}",
+      "template": "error: {} are not linked to {}. {} links: {}.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },

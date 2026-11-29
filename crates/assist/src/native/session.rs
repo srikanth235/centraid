@@ -400,6 +400,9 @@ pub struct Session {
     /// The kinds the last read could not be made exact over (`store_reach`): rows of the kind
     /// outside the window may match, and the store could not hand them all in.
     pub(crate) inexact: BTreeSet<Kind>,
+    /// A selector read was refused because this bounded projection cannot answer it without
+    /// recurrence expansion (or could not prove that no recurring event contributes).
+    pub(crate) read_unavailable: Option<String>,
     /// A line that ends the next reply, after every other note (nt12 R5: `only the first call ran`).
     closing_note: Option<String>,
     /// Reads of this turn that came back empty by name and left the turn open
@@ -739,6 +742,7 @@ impl Session {
             pending_notes: Vec::new(),
             pinned: Vec::new(),
             inexact: BTreeSet::new(),
+            read_unavailable: None,
             closing_note: None,
             read_misses: 0,
             trace: None,
@@ -1374,6 +1378,12 @@ impl Session {
     /// `matched "Farrukh Kasimov" for "Farukh"` under the reply when that tier is a typo's, and
     /// the contains reading of a free-text `=` (`read_as_contains`) when nothing was reached.
     pub(crate) fn select_read(&mut self, selector: &mut Selector) -> Vec<Key> {
+        self.read_unavailable = None;
+        self.inexact.clear();
+        if let Some(reason) = self.recurring_event_read_problem(selector) {
+            self.read_unavailable = Some(reason);
+            return Vec::new();
+        }
         self.inexact = self.store_reach(selector);
         let mut named = self.select_named(selector);
         // THE TRASH DATE IS NOT KEPT (nt11 R6): a row's `date` is the day it was for, not the day
@@ -1424,6 +1434,79 @@ impl Session {
         keys
     }
 
+    /// A date-sensitive Event selector cannot use base-series rows as if they were occurrences.
+    /// Probe the existing `event_by_rule`-backed read surface at a bounded limit; if a live series
+    /// can have started by the requested window, or the probe cannot prove otherwise, fail closed
+    /// and send the member to Calendar's occurrence view.
+    fn recurring_event_read_problem(&self, selector: &Selector) -> Option<String> {
+        if !selector.kinds.contains(&Kind::Event) || selector.when.is_none() || selector.trashed {
+            return None;
+        }
+
+        let unavailable = "I can’t verify recurring occurrences for this date; check Calendar for the full schedule.";
+        let possible =
+            "Recurring events may affect this date; check Calendar for the full schedule.";
+        let (_, high) = selector.when?.ends();
+        // Zoned starts are stored as instants, while the selector follows the member's civil day.
+        // One extra day covers the largest legal zone offset without claiming a precise expansion.
+        let high = high
+            .date()
+            .checked_add(jiff::Span::new().days(1))
+            .ok()
+            .map(|date| format!("{date}T23:59:59.999Z"));
+        let predicate = if high.is_some() {
+            "rule IS NOT NULL AND status <> 'cancelled' AND starts <= ?"
+        } else {
+            "rule IS NOT NULL AND status <> 'cancelled'"
+        };
+        let binds: Vec<String> = high.into_iter().collect();
+        let candidates = match self.door.window(&WindowQuery {
+            table: "event",
+            columns: "id, starts",
+            sort: "starts",
+            pk: "id",
+            predicate,
+            binds: &binds,
+            limit: crate::native::world::HYDRATE_ROWS,
+            newest_first: false,
+        }) {
+            Ok(window) => window,
+            Err(_) => return Some(unavailable.to_owned()),
+        };
+
+        for chunk in candidates.rows.chunks(64) {
+            let ids: Vec<String> = chunk
+                .iter()
+                .filter_map(|row| crate::native::door::text(row, "id"))
+                .collect();
+            if ids.is_empty() {
+                continue;
+            }
+            let marks = vec!["?"; ids.len()].join(", ");
+            match self.door.table_where(
+                "entity",
+                "id",
+                "id",
+                "id",
+                &format!("id IN ({marks}) AND deleted_at IS NULL"),
+                &ids,
+            ) {
+                Ok(rows) if !rows.is_empty() => return Some(possible.to_owned()),
+                Ok(_) => {}
+                Err(_) => return Some(unavailable.to_owned()),
+            }
+        }
+        if candidates.more {
+            Some(unavailable.to_owned())
+        } else {
+            None
+        }
+    }
+
+    fn take_read_unavailable(&mut self) -> Option<String> {
+        self.read_unavailable.take()
+    }
+
     /// AN EXACT TIME ON ROWS DATED BY A RECORD'S TIMESTAMP, READ AS THE PART OF THE DAY AROUND IT
     /// (nt14 N9; a read that reached nothing, off with `--no-normalize`): `19:00` on notes is the
     /// evening, 17:00 to 23:59 (morning 05:00 to 11:59, afternoon 12:00 to 16:59), since a person
@@ -1432,6 +1515,15 @@ impl Session {
     /// the rows it reaches (not empty) and `note: read 19:00 as the evening`.
     fn part_of_day_reading(&self, selector: &Selector) -> Option<(Selector, Vec<Key>, String)> {
         if !self.flags.normalize {
+            return None;
+        }
+        // Event and Task dates are their scheduled instants, not record timestamps. A nearby
+        // occurrence must never satisfy an exact-time query for either kind.
+        if selector
+            .kinds
+            .iter()
+            .any(|kind| matches!(kind, Kind::Event | Kind::Task))
+        {
             return None;
         }
         let when = selector.when?;
@@ -1834,9 +1926,8 @@ impl Session {
                     .map(Row::key)
                     .take(ROW_CAP)
                     .collect();
-                let fix = whr::link_fix(*kind, target.0);
                 let mut text = format!(
-                    "{} are not linked to {}.{fix}{}",
+                    "{} are not linked to {}.{}",
                     kind.plural(),
                     target.0.plural(),
                     self.link_verdict(selector, *kind),
@@ -2983,6 +3074,9 @@ impl Session {
         }
         let mut selector = selector;
         let keys = self.select_read(&mut selector);
+        if let Some(reason) = self.take_read_unavailable() {
+            return Ok(Outcome::error(reason));
+        }
         let keys = self.name_without_when(&mut selector, keys);
         let mut outcome = Outcome::text("");
         // A FIND IS A LOOKUP (SPEC §4.8): a name that reaches nothing is a miss the turn goes
@@ -3285,6 +3379,9 @@ impl Session {
             }
             let mut selector = selector;
             let keys = self.select_read(&mut selector);
+            if let Some(reason) = self.take_read_unavailable() {
+                return Ok(Outcome::error(reason));
+            }
             let keys = self.name_without_when(&mut selector, keys);
             if keys.is_empty() {
                 // A DEAD END (SPEC §8.5; `dead_end`) is a recovery and the
@@ -3545,6 +3642,9 @@ impl Session {
             }
             let mut selector = selector;
             let keys = self.select_read(&mut selector);
+            if let Some(reason) = self.take_read_unavailable() {
+                return Err(reason);
+            }
             (selector.kinds.clone(), keys, Some(selector))
         };
         // A NUMBER OVER ROWS THE WORLD DID NOT HOLD COMES FROM THE STORE OR IS REFUSED (#1188, C3):
@@ -3755,6 +3855,10 @@ impl Session {
         crate::native::prompt::prompt(self)
     }
 }
+
+#[cfg(test)]
+#[path = "session_part_of_day_tests.rs"]
+mod part_of_day_tests;
 
 /// Store counts must use the same population filters as the loaded world. People and photos
 /// have application-level reach predicates, so a broader vault count would overstate results.

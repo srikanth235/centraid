@@ -104,6 +104,54 @@ fn list(names: &[&str]) -> String {
     )
 }
 
+/// Current exceptions keep known incomplete projections out of the generated Assist surface.
+/// This list is not a complete capability matrix; a route still needs planner-specific evidence.
+fn assist_route_supported(action: &ActionDecl, say: &centraid_domain::action::Say) -> bool {
+    !matches!(
+        (action.command, say.verb, say.qualifier),
+        ("checkpoint.record", "log", None)
+            | ("event.add_guest", "edit", Some("guest"))
+            | ("event.split", "reschedule", Some("split"))
+            | ("alert.snooze", "reschedule", Some("snooze"))
+            | ("reminder.add", "edit", Some("reminder"))
+            | ("reminder.remove", "edit", Some("no_reminder"))
+            | ("txn.split", "edit", Some("split"))
+            | ("note.restore_version", "restore", Some("version"))
+            | ("document.restore_version", "restore", Some("version"))
+            | ("photo.set_place", "edit", Some("place"))
+            | ("locker.set_field", "edit", Some("field"))
+            | ("locker.remove_field", "delete", Some("field"))
+    )
+}
+
+/// Some actions are safe only for part of their declared kind set: deleting an Account would
+/// cascade into Money rows, and the current Park projection refuses these structural edits.
+fn assist_kind_supported(
+    action: &ActionDecl,
+    say: &centraid_domain::action::Say,
+    kind: &str,
+) -> bool {
+    assist_route_supported(action, say)
+        && !matches!(
+            (action.command, say.verb, say.qualifier, kind),
+            (
+                "container.move",
+                "edit",
+                Some("position"),
+                "folder" | "notebook" | "album" | "list"
+            ) | (
+                "container.style",
+                "edit",
+                Some("color"),
+                "folder" | "notebook" | "album" | "list"
+            ) | ("album.set_cover", "edit", Some("cover"), "album")
+                | ("tag.color", "edit", Some("label_color"), "document")
+                | ("entity.move", "edit", Some("move"), _)
+                | ("entity.trash", "delete", None, "account")
+                | ("entity.restore", "restore", None, "account")
+        )
+}
+
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let verbs_path = root.join("contracts/assist/verbs.json");
@@ -207,11 +255,20 @@ fn main() {
     // One row per `(chat verb, chat kind, qualifier)`: an action says one verb on its kinds.
     let direct: Vec<(&ActionDecl, &centraid_domain::action::Say)> = centraid_domain::ACTIONS
         .iter()
-        .filter_map(|action| action.says().map(|say| (action, say)))
+        .filter_map(|action| {
+            action
+                .says()
+                .filter(|say| assist_route_supported(action, say))
+                .map(|say| (action, say))
+        })
         .collect();
     let backs = |name: &str| {
-        direct.iter().any(|(_, say)| {
-            say.verb == name && say.kinds.iter().any(|kind| writable.contains(kind))
+        direct.iter().any(|(action, say)| {
+            say.verb == name
+                && say
+                    .kinds
+                    .iter()
+                    .any(|kind| writable.contains(kind) && assist_kind_supported(action, say, kind))
         })
     };
     let live_verbs: Vec<&Value> = vocabulary
@@ -252,6 +309,9 @@ fn main() {
             say.verb
         );
         for kind in say.kinds {
+            if !assist_kind_supported(action, say, kind) {
+                continue;
+            }
             assert!(
                 writable.contains(kind),
                 "catalog: action {} says {kind}, which is not a writable chat kind",
@@ -314,6 +374,9 @@ fn main() {
         let required: Vec<&Field> = action.input.iter().filter(|field| field.required).collect();
         let minted: Vec<&Field> = action.input.iter().filter(|field| field.minted).collect();
         for kind in say.kinds {
+            if !assist_kind_supported(action, say, kind) {
+                continue;
+            }
             let chat_kind = live
                 .iter()
                 .find(|row| row.id == *kind)

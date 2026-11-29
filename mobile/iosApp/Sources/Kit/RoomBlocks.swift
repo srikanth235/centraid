@@ -959,6 +959,7 @@ struct RoomTilesBlock: View {
                     .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
                     .padding(14)
                     .kitCard()
+                    .contentShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(tile.selectorID)

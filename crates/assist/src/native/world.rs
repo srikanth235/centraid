@@ -1475,7 +1475,7 @@ impl World {
 use crate::native::door::{int, text};
 use centraid_domain::row::Row as VaultRow;
 
-const ENTITY_COLUMNS: &str = "id, kind, title, parent_id, parent_kind, created_at, updated_at, deleted_at, purge_at, \
+const ENTITY_COLUMNS: &str = "id, kind, title, parent_id, parent_kind, created_at, updated_at, deleted_at, purge_at, trashed_by, \
      starred_at, pinned_at, archived_at";
 const IN_CHUNK: usize = 64;
 const EDGES_PER_CHUNK: usize = IN_CHUNK * 8;
@@ -1516,6 +1516,17 @@ fn row_of(kind: Kind, id: &str, entity: &VaultRow, fields: BTreeMap<&'static str
     let mut extra = BTreeMap::new();
     if let Some(purge) = text(entity, "purge_at") {
         extra.insert("purge_at", purge);
+    }
+    if kind.spec().container {
+        if let Some(parent_id) = text(entity, "parent_id") {
+            extra.insert("parent_id", parent_id);
+        }
+        if let Some(parent_kind) = text(entity, "parent_kind") {
+            extra.insert("parent_kind", parent_kind);
+        }
+    }
+    if let Some(trashed_by) = text(entity, "trashed_by") {
+        extra.insert("trashed_by", trashed_by);
     }
     Row {
         kind,

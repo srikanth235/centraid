@@ -47,6 +47,7 @@ mod normalize;
 pub mod nums;
 pub mod park;
 pub(crate) mod park_document;
+pub(crate) mod park_entity_trash;
 pub mod park_health;
 pub(crate) mod park_history;
 pub(crate) mod park_locker;

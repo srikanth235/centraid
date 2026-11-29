@@ -31,6 +31,10 @@ The rules that never bend are in [safety.md](./safety.md). This file follows one
 10. One exception: the model's own `decline out_of_scope` gets one free generation (256 tokens, no tools, no grammar, told it can do nothing). It falls back to the sentence if that fails or says nothing.
 11. The core saves the turn through `thread.save_turn`. A stored thread reopens into a fresh session. The tool calls are never stored.
 
+## Date-sensitive Calendar reads
+
+Assist does not expand recurring Event series into occurrences. For a date-filtered Event read or count, it checks a bounded set of live recurring series; if one could affect the requested date, or the check cannot prove otherwise, it refuses and directs the member to Calendar rather than reporting an empty or partial result. Calendar remains the occurrence-expanded schedule surface.
+
 ## Writes and sealed values
 
 - A write is planned against a patched copy of the world. The turn ends in one `PendingWrite`, put on the wire as `AssistPending`. The card is built from structured row changes in [`native_turn/pending.rs`](../../../crates/assist/src/native_turn/pending.rs), not from the text the model saw.

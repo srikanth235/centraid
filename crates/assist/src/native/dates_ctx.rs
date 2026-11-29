@@ -10,8 +10,9 @@ use std::collections::BTreeSet;
 
 use jiff::civil::Date;
 
-use crate::native::phrases::{self, Context, Reading};
-use crate::native::session::Session;
+use crate::native::meta::Kind;
+use crate::native::phrases::{self, Context, Reading, RowDate};
+use crate::native::session::{Session, words};
 
 /// "the first" to "the thirty-first": a day of the month, as a person says it.
 fn ordinal_word(day: i8) -> String {
@@ -105,12 +106,43 @@ impl Session {
         }
     }
 
+    /// The loaded one-off events a `before X` phrase can safely use as a date anchor.
+    fn anchor_rows(&self) -> Vec<RowDate> {
+        self.world
+            .of_kind(Kind::Event)
+            .filter(|row| !row.trashed)
+            .filter(|row| {
+                row.extra
+                    .get("rrule")
+                    .is_none_or(|rule| rule.trim().is_empty())
+            })
+            .filter_map(|row| {
+                let title = row.name.trim();
+                let date = row.date?.date;
+                let name_words = words(title);
+                if title.is_empty() || name_words.is_empty() {
+                    return None;
+                }
+                let title = title.replace('"', "'");
+                let label = self.numbers.get(&row.key()).map_or_else(
+                    || format!("event \"{title}\""),
+                    |number| format!("#{number} event \"{title}\""),
+                );
+                Some(RowDate {
+                    label,
+                    words: name_words,
+                    date,
+                })
+            })
+            .collect()
+    }
+
     /// What the conversation adds to the `dates:` line of the message being read.
     #[must_use]
     pub fn dates_context(&self) -> Context {
         Context {
             that_day: self.that_day(),
-            rows: Vec::new(),
+            rows: self.anchor_rows(),
         }
     }
 

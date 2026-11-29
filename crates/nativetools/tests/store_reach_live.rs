@@ -1,3 +1,4 @@
+use centraid_assist::native::meta::Kind;
 use centraid_assist::native::{Flags, park::Writes};
 use centraid_nativetools::vaultio::{Handle, SetClock, open_session};
 use serde_json::json;
@@ -132,20 +133,52 @@ fn person_and_photo_counts_do_not_use_broader_store_population() {
     drop(setup);
 
     let mut session = open(&path);
-    let people = session.call("compute", &json!({"op":"count","kind":"person"}));
+    let initial_people = session
+        .world()
+        .of_kind(Kind::Person)
+        .filter(|row| !row.trashed)
+        .count();
+    let initial_photos = session
+        .world()
+        .of_kind(Kind::Photo)
+        .filter(|row| !row.trashed)
+        .count();
     assert!(
-        people["effect"]["value"]["values"][0]["amount"] == 502,
+        initial_people <= 500,
+        "initial People window is bounded: {initial_people}"
+    );
+    assert!(
+        initial_photos <= 500,
+        "initial Photos window is bounded: {initial_photos}"
+    );
+    assert!(session.world().older.contains(&Kind::Person));
+    assert!(session.world().older.contains(&Kind::Photo));
+    let people = session.call("compute", &json!({"op":"count","kind":"person"}));
+    let eligible_people = session
+        .world()
+        .of_kind(Kind::Person)
+        .filter(|row| !row.trashed)
+        .count();
+    assert!(
+        eligible_people == 502
+            && people["effect"]["value"]["values"][0]["amount"] == eligible_people,
         "the count must include the 501 actual people plus the vault owner and exclude the organization row: {people}"
     );
     let photos = session.call("compute", &json!({"op":"count","kind":"photo"}));
+    let eligible_photos = session
+        .world()
+        .of_kind(Kind::Photo)
+        .filter(|row| !row.trashed)
+        .count();
     assert!(
-        photos["effect"]["value"]["values"][0]["amount"] == 500,
+        eligible_photos == 500
+            && photos["effect"]["value"]["values"][0]["amount"] == eligible_photos,
         "the count must exclude the one child photo omitted from World: {photos}"
     );
 }
 
 #[test]
-fn people_count_refuses_when_rows_exceed_the_bounded_hydration_limit() {
+fn person_and_photo_counts_refuse_when_rows_exceed_the_bounded_hydration_limit() {
     let dir = tempfile::tempdir().expect("temporary vault directory");
     let path = dir.path().join("vault.db");
     let setup = Handle::create(&path, SetClock::at(NOW_MS), "store-count-boundary", OWNER)
@@ -164,9 +197,45 @@ fn people_count_refuses_when_rows_exceed_the_bounded_hydration_limit() {
             )
             .expect("person is created through the Vault command");
     }
+    for index in 0..1001 {
+        let bytes = format!("bounded-count photo bytes {index}");
+        let (blob, size) = setup
+            .keep(bytes.as_bytes())
+            .expect("photo bytes are held by the real content store");
+        setup
+            .must(
+                "photo.add",
+                json!({
+                    "id":id(8000 + index),
+                    "blob":blob,
+                    "size":size,
+                    "media_type":"image/jpeg",
+                    "title":format!("Photo {index}")
+                }),
+            )
+            .expect("photo is created through the Vault command");
+    }
+    assert_eq!(
+        setup
+            .table("person", "id", "id", "id")
+            .expect("people read")
+            .len(),
+        1002,
+        "the founded owner plus 1,001 added people are present in the Vault"
+    );
+    assert_eq!(
+        setup
+            .table("photo", "id", "id", "id")
+            .expect("photos read")
+            .len(),
+        1001,
+        "all 1,001 independently staged photo assets are present in the Vault"
+    );
     drop(setup);
 
     let mut session = open(&path);
+    assert!(session.world().older.contains(&Kind::Person));
+    assert!(session.world().older.contains(&Kind::Photo));
     let count = session.call("compute", &json!({"op":"count","kind":"person"}));
     assert!(
         count["text"].as_str().is_some_and(|text| {
@@ -175,5 +244,14 @@ fn people_count_refuses_when_rows_exceed_the_bounded_hydration_limit() {
                 && text.contains("counted exactly")
         }),
         "a person count beyond bounded hydration must refuse instead of using the 500-row window or a broader store count: {count}"
+    );
+    let photo_count = session.call("compute", &json!({"op":"count","kind":"photo"}));
+    assert!(
+        photo_count["text"].as_str().is_some_and(|text| {
+            text.starts_with("error:")
+                && text.contains("more photos")
+                && text.contains("counted exactly")
+        }),
+        "a photo count beyond bounded hydration must refuse instead of using the 500-row window or a broader store count: {photo_count}"
     );
 }

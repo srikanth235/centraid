@@ -68,16 +68,6 @@
       "verb": "create"
     },
     {
-      "action": "checkpoint.record",
-      "app": "money",
-      "command": "checkpoint.record",
-      "id_param": "id",
-      "kind": "account",
-      "names": [],
-      "qualifier": null,
-      "verb": "log"
-    },
-    {
       "action": "rule.add",
       "app": "money",
       "command": "rule.add",
@@ -160,16 +150,6 @@
       "verb": "categorize"
     },
     {
-      "action": "txn.split",
-      "app": "money",
-      "command": "txn.split",
-      "id_param": "id",
-      "kind": "transaction",
-      "names": [],
-      "qualifier": "split",
-      "verb": "edit"
-    },
-    {
       "action": "txn.unlink_transfer",
       "app": "money",
       "command": "txn.unlink_transfer",
@@ -230,96 +210,6 @@
       ],
       "qualifier": null,
       "verb": "create"
-    },
-    {
-      "action": "container.move",
-      "app": "docs",
-      "command": "container.move",
-      "id_param": "id",
-      "kind": "folder",
-      "names": [],
-      "qualifier": "position",
-      "verb": "edit"
-    },
-    {
-      "action": "container.move",
-      "app": "notes",
-      "command": "container.move",
-      "id_param": "id",
-      "kind": "notebook",
-      "names": [],
-      "qualifier": "position",
-      "verb": "edit"
-    },
-    {
-      "action": "container.move",
-      "app": "photos",
-      "command": "container.move",
-      "id_param": "id",
-      "kind": "album",
-      "names": [],
-      "qualifier": "position",
-      "verb": "edit"
-    },
-    {
-      "action": "container.move",
-      "app": "reminders",
-      "command": "container.move",
-      "id_param": "id",
-      "kind": "list",
-      "names": [],
-      "qualifier": "position",
-      "verb": "edit"
-    },
-    {
-      "action": "container.style",
-      "app": "docs",
-      "command": "container.style",
-      "id_param": "id",
-      "kind": "folder",
-      "names": [],
-      "qualifier": "color",
-      "verb": "edit"
-    },
-    {
-      "action": "container.style",
-      "app": "notes",
-      "command": "container.style",
-      "id_param": "id",
-      "kind": "notebook",
-      "names": [],
-      "qualifier": "color",
-      "verb": "edit"
-    },
-    {
-      "action": "container.style",
-      "app": "photos",
-      "command": "container.style",
-      "id_param": "id",
-      "kind": "album",
-      "names": [],
-      "qualifier": "color",
-      "verb": "edit"
-    },
-    {
-      "action": "container.style",
-      "app": "reminders",
-      "command": "container.style",
-      "id_param": "id",
-      "kind": "list",
-      "names": [],
-      "qualifier": "color",
-      "verb": "edit"
-    },
-    {
-      "action": "album.set_cover",
-      "app": "photos",
-      "command": "album.set_cover",
-      "id_param": "id",
-      "kind": "album",
-      "names": [],
-      "qualifier": "cover",
-      "verb": "edit"
     },
     {
       "action": "entity.trash",
@@ -447,16 +337,6 @@
       "command": "entity.trash",
       "id_param": "id",
       "kind": "list",
-      "names": [],
-      "qualifier": null,
-      "verb": "delete"
-    },
-    {
-      "action": "entity.trash",
-      "app": "money",
-      "command": "entity.trash",
-      "id_param": "id",
-      "kind": "account",
       "names": [],
       "qualifier": null,
       "verb": "delete"
@@ -600,86 +480,6 @@
       "names": [],
       "qualifier": null,
       "verb": "restore"
-    },
-    {
-      "action": "entity.restore",
-      "app": "money",
-      "command": "entity.restore",
-      "id_param": "id",
-      "kind": "account",
-      "names": [],
-      "qualifier": null,
-      "verb": "restore"
-    },
-    {
-      "action": "entity.move",
-      "app": "calendar",
-      "command": "entity.move",
-      "id_param": "id",
-      "kind": "event",
-      "names": [],
-      "qualifier": "move",
-      "verb": "edit"
-    },
-    {
-      "action": "entity.move",
-      "app": "notes",
-      "command": "entity.move",
-      "id_param": "id",
-      "kind": "note",
-      "names": [],
-      "qualifier": "move",
-      "verb": "edit"
-    },
-    {
-      "action": "entity.move",
-      "app": "docs",
-      "command": "entity.move",
-      "id_param": "id",
-      "kind": "document",
-      "names": [],
-      "qualifier": "move",
-      "verb": "edit"
-    },
-    {
-      "action": "entity.move",
-      "app": "reminders",
-      "command": "entity.move",
-      "id_param": "id",
-      "kind": "task",
-      "names": [],
-      "qualifier": "move",
-      "verb": "edit"
-    },
-    {
-      "action": "entity.move",
-      "app": "people",
-      "command": "entity.move",
-      "id_param": "id",
-      "kind": "person",
-      "names": [],
-      "qualifier": "move",
-      "verb": "edit"
-    },
-    {
-      "action": "entity.move",
-      "app": "docs",
-      "command": "entity.move",
-      "id_param": "id",
-      "kind": "folder",
-      "names": [],
-      "qualifier": "move",
-      "verb": "edit"
-    },
-    {
-      "action": "entity.move",
-      "app": "notes",
-      "command": "entity.move",
-      "id_param": "id",
-      "kind": "notebook",
-      "names": [],
-      "qualifier": "move",
-      "verb": "edit"
     },
     {
       "action": "entity.retitle",
@@ -1310,16 +1110,6 @@
       "verb": "untag"
     },
     {
-      "action": "tag.color",
-      "app": "docs",
-      "command": "tag.color",
-      "id_param": "id",
-      "kind": "document",
-      "names": [],
-      "qualifier": "label_color",
-      "verb": "edit"
-    },
-    {
       "action": "edge.add/contains",
       "app": "photos",
       "command": "edge.add",
@@ -1539,16 +1329,6 @@
       "verb": "create"
     },
     {
-      "action": "event.add_guest",
-      "app": "calendar",
-      "command": "event.add_guest",
-      "id_param": "id",
-      "kind": "event",
-      "names": [],
-      "qualifier": "guest",
-      "verb": "edit"
-    },
-    {
       "action": "event.edit",
       "app": "calendar",
       "command": "event.edit",
@@ -1573,16 +1353,6 @@
       "verb": "reschedule"
     },
     {
-      "action": "event.split",
-      "app": "calendar",
-      "command": "event.split",
-      "id_param": "id",
-      "kind": "event",
-      "names": [],
-      "qualifier": "split",
-      "verb": "reschedule"
-    },
-    {
       "action": "event.cancel",
       "app": "calendar",
       "command": "event.cancel",
@@ -1603,126 +1373,6 @@
       ],
       "qualifier": null,
       "verb": "respond"
-    },
-    {
-      "action": "alert.snooze",
-      "app": "reminders",
-      "command": "alert.snooze",
-      "id_param": "id",
-      "kind": "task",
-      "names": [],
-      "qualifier": "snooze",
-      "verb": "reschedule"
-    },
-    {
-      "action": "alert.snooze",
-      "app": "calendar",
-      "command": "alert.snooze",
-      "id_param": "id",
-      "kind": "event",
-      "names": [],
-      "qualifier": "snooze",
-      "verb": "reschedule"
-    },
-    {
-      "action": "alert.snooze",
-      "app": "people",
-      "command": "alert.snooze",
-      "id_param": "id",
-      "kind": "person",
-      "names": [],
-      "qualifier": "snooze",
-      "verb": "reschedule"
-    },
-    {
-      "action": "alert.snooze",
-      "app": "locker",
-      "command": "alert.snooze",
-      "id_param": "id",
-      "kind": "locker item",
-      "names": [],
-      "qualifier": "snooze",
-      "verb": "reschedule"
-    },
-    {
-      "action": "reminder.add",
-      "app": "reminders",
-      "command": "reminder.add",
-      "id_param": "id",
-      "kind": "task",
-      "names": [],
-      "qualifier": "reminder",
-      "verb": "edit"
-    },
-    {
-      "action": "reminder.add",
-      "app": "calendar",
-      "command": "reminder.add",
-      "id_param": "id",
-      "kind": "event",
-      "names": [],
-      "qualifier": "reminder",
-      "verb": "edit"
-    },
-    {
-      "action": "reminder.add",
-      "app": "people",
-      "command": "reminder.add",
-      "id_param": "id",
-      "kind": "person",
-      "names": [],
-      "qualifier": "reminder",
-      "verb": "edit"
-    },
-    {
-      "action": "reminder.add",
-      "app": "locker",
-      "command": "reminder.add",
-      "id_param": "id",
-      "kind": "locker item",
-      "names": [],
-      "qualifier": "reminder",
-      "verb": "edit"
-    },
-    {
-      "action": "reminder.remove",
-      "app": "reminders",
-      "command": "reminder.remove",
-      "id_param": "id",
-      "kind": "task",
-      "names": [],
-      "qualifier": "no_reminder",
-      "verb": "edit"
-    },
-    {
-      "action": "reminder.remove",
-      "app": "calendar",
-      "command": "reminder.remove",
-      "id_param": "id",
-      "kind": "event",
-      "names": [],
-      "qualifier": "no_reminder",
-      "verb": "edit"
-    },
-    {
-      "action": "reminder.remove",
-      "app": "people",
-      "command": "reminder.remove",
-      "id_param": "id",
-      "kind": "person",
-      "names": [],
-      "qualifier": "no_reminder",
-      "verb": "edit"
-    },
-    {
-      "action": "reminder.remove",
-      "app": "locker",
-      "command": "reminder.remove",
-      "id_param": "id",
-      "kind": "locker item",
-      "names": [],
-      "qualifier": "no_reminder",
-      "verb": "edit"
     },
     {
       "action": "task.add",
@@ -1840,16 +1490,6 @@
       "verb": "edit"
     },
     {
-      "action": "note.restore_version",
-      "app": "notes",
-      "command": "note.restore_version",
-      "id_param": "id",
-      "kind": "note",
-      "names": [],
-      "qualifier": "version",
-      "verb": "restore"
-    },
-    {
       "action": "document.create_text",
       "app": "docs",
       "command": "document.create_text",
@@ -1877,16 +1517,6 @@
       "verb": "edit"
     },
     {
-      "action": "document.restore_version",
-      "app": "docs",
-      "command": "document.restore_version",
-      "id_param": "id",
-      "kind": "document",
-      "names": [],
-      "qualifier": "version",
-      "verb": "restore"
-    },
-    {
       "action": "photo.edit",
       "app": "photos",
       "command": "photo.edit",
@@ -1894,16 +1524,6 @@
       "kind": "photo",
       "names": [],
       "qualifier": null,
-      "verb": "edit"
-    },
-    {
-      "action": "photo.set_place",
-      "app": "photos",
-      "command": "photo.set_place",
-      "id_param": "id",
-      "kind": "photo",
-      "names": [],
-      "qualifier": "place",
       "verb": "edit"
     },
     {
@@ -2073,26 +1693,6 @@
       ],
       "qualifier": null,
       "verb": "edit"
-    },
-    {
-      "action": "locker.set_field",
-      "app": "locker",
-      "command": "locker.set_field",
-      "id_param": "item_id",
-      "kind": "locker item",
-      "names": [],
-      "qualifier": "field",
-      "verb": "edit"
-    },
-    {
-      "action": "locker.remove_field",
-      "app": "locker",
-      "command": "locker.remove_field",
-      "id_param": "item_id",
-      "kind": "locker item",
-      "names": [],
-      "qualifier": "field",
-      "verb": "delete"
     },
     {
       "action": "locker.totp_code",
@@ -5511,7 +5111,7 @@
     },
     {
       "app": "money",
-      "card": "account: name, type (checking|savings|credit_card|cash|loan|investment|asset), currency, opening (USD), opening_on, on_budget (yes|no) · verbs: create edit delete restore log tag untag archive unarchive",
+      "card": "account: name, type (checking|savings|credit_card|cash|loan|investment|asset), currency, opening (USD), opening_on, on_budget (yes|no) · verbs: create edit tag untag archive unarchive",
       "container": false,
       "date": null,
       "entity": "account",
@@ -5611,9 +5211,6 @@
       "verbs": [
         "create",
         "edit",
-        "delete",
-        "restore",
-        "log",
         "tag",
         "untag",
         "archive",
@@ -5866,58 +5463,42 @@
     "account.add",
     "account.edit",
     "account.set_opening",
-    "album.set_cover",
-    "alert.snooze",
     "budget.set",
     "budget.set_carry",
     "category.add",
-    "checkpoint.record",
     "container.create",
-    "container.move",
-    "container.style",
     "document.create_text",
     "document.edit",
-    "document.restore_version",
     "edge.add",
     "edge.remove",
-    "entity.move",
     "entity.restore",
     "entity.retitle",
     "entity.trash",
-    "event.add_guest",
     "event.cancel",
     "event.edit",
     "event.edit_occurrence",
     "event.propose",
     "event.respond",
-    "event.split",
     "flag.clear",
     "flag.set",
     "link.add",
     "link.remove",
     "locker.add_item",
     "locker.edit_item",
-    "locker.remove_field",
-    "locker.set_field",
     "locker.totp_code",
     "measurement.clear",
     "measurement.log",
     "note.create",
     "note.edit",
-    "note.restore_version",
     "person.add",
     "person.add_note",
     "person.edit",
     "person.move",
     "photo.edit",
-    "photo.set_place",
-    "reminder.add",
-    "reminder.remove",
     "rule.add",
     "rule.delete",
     "rule.edit",
     "tag.add",
-    "tag.color",
     "tag.remove",
     "task.add",
     "task.cancel",
@@ -5929,7 +5510,6 @@
     "txn.add",
     "txn.categorize",
     "txn.edit",
-    "txn.split",
     "txn.unlink_transfer",
     "workout.edit",
     "workout.log"
@@ -6248,10 +5828,6 @@
           "entity.trash"
         ],
         [
-          "account",
-          "entity.trash"
-        ],
-        [
           "category",
           "entity.trash"
         ],
@@ -6318,10 +5894,6 @@
         ],
         [
           "workout",
-          "entity.restore"
-        ],
-        [
-          "account",
           "entity.restore"
         ]
       ],
@@ -6436,10 +6008,6 @@
         [
           "person",
           "touch.log"
-        ],
-        [
-          "account",
-          "checkpoint.record"
         ]
       ],
       "done": "logged",

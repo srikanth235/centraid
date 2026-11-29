@@ -121,10 +121,6 @@ pub struct Source {
     pub column: &'static str,
 }
 
-#[allow(
-    dead_code,
-    reason = "the generated catalogue calls it once a kind declares a field"
-)]
 const fn at(table: &'static str, column: &'static str) -> Source {
     Source { table, column }
 }
@@ -141,10 +137,6 @@ pub struct Field {
     pub source: Source,
 }
 
-#[allow(
-    dead_code,
-    reason = "the generated catalogue calls it once a kind declares a field"
-)]
 const fn field(name: &'static str, ty: FieldType, source: Source) -> Field {
     Field {
         name,
@@ -156,18 +148,10 @@ const fn field(name: &'static str, ty: FieldType, source: Source) -> Field {
 }
 
 impl Field {
-    #[allow(
-        dead_code,
-        reason = "the generated catalogue calls it once a field has a unit"
-    )]
     const fn unit(mut self, unit: &'static str) -> Self {
         self.unit = Some(unit);
         self
     }
-    #[allow(
-        dead_code,
-        reason = "the generated catalogue calls it once a field has values"
-    )]
     const fn values(mut self, values: &'static [(&'static str, &'static str)]) -> Self {
         self.values = values;
         self
@@ -900,5 +884,180 @@ mod locker_schema_tests {
                 assert_eq!(found, owned.then_some(*column), "{item_type} {field}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod direct_route_tests {
+    use super::{
+        ACTIONS, ActionSpec, Kind, VERBS, Verb, edit_action, edit_actions, flat_field_names, lookup,
+    };
+
+    fn has_action(command: &str) -> bool {
+        ACTIONS.iter().any(|action| action.command == command)
+    }
+
+    fn has_kind_action(command: &str, kind: Kind) -> bool {
+        ACTIONS
+            .iter()
+            .any(|action| action.command == command && action.kind == kind)
+    }
+
+    #[test]
+    fn unsupported_assistant_routes_are_not_advertised_or_resolvable() {
+        for command in [
+            "checkpoint.record",
+            "event.add_guest",
+            "event.split",
+            "alert.snooze",
+            "reminder.add",
+            "reminder.remove",
+            "txn.split",
+            "note.restore_version",
+            "document.restore_version",
+            "photo.set_place",
+            "locker.set_field",
+            "locker.remove_field",
+            "container.move",
+            "container.style",
+            "album.set_cover",
+            "tag.color",
+            "entity.move",
+        ] {
+            assert!(
+                !has_action(command),
+                "{command} must not appear in Assist ACTIONS"
+            );
+        }
+        for spec in VERBS {
+            assert!(
+                spec.commands.iter().all(|(_, command)| !matches!(
+                    *command,
+                    "checkpoint.record"
+                        | "event.add_guest"
+                        | "event.split"
+                        | "alert.snooze"
+                        | "reminder.add"
+                        | "reminder.remove"
+                        | "txn.split"
+                        | "note.restore_version"
+                        | "document.restore_version"
+                        | "photo.set_place"
+                        | "locker.set_field"
+                        | "locker.remove_field"
+                        | "container.move"
+                        | "container.style"
+                        | "album.set_cover"
+                        | "tag.color"
+                        | "entity.move"
+                )),
+                "unsupported direct route leaked into {} command map",
+                spec.name
+            );
+        }
+        assert!(lookup(Verb::Edit, Kind::Photo, Some("place")).is_none());
+        assert!(lookup(Verb::Edit, Kind::Transaction, Some("split")).is_none());
+        assert!(edit_action(Kind::Transaction, "split").is_none());
+        for (command, kind) in [
+            ("container.move", Kind::Folder),
+            ("container.move", Kind::Notebook),
+            ("container.move", Kind::Album),
+            ("container.move", Kind::List),
+            ("container.style", Kind::Folder),
+            ("container.style", Kind::Notebook),
+            ("container.style", Kind::Album),
+            ("container.style", Kind::List),
+            ("album.set_cover", Kind::Album),
+            ("tag.color", Kind::Document),
+            ("entity.move", Kind::Event),
+            ("entity.move", Kind::Document),
+            ("entity.move", Kind::Workout),
+            ("entity.move", Kind::LockerItem),
+            ("entity.move", Kind::Transaction),
+            ("entity.move", Kind::Note),
+            ("entity.move", Kind::Task),
+            ("entity.move", Kind::Person),
+            ("entity.move", Kind::Folder),
+            ("entity.move", Kind::Notebook),
+        ] {
+            assert!(!has_kind_action(command, kind), "{command} on {kind:?}");
+        }
+        assert!(!has_kind_action("entity.trash", Kind::Account));
+        assert!(!has_kind_action("entity.restore", Kind::Account));
+        assert!(has_kind_action("entity.trash", Kind::Note));
+        assert!(has_kind_action("entity.restore", Kind::Event));
+        assert!(has_kind_action("locker.edit_item", Kind::LockerItem));
+        assert!(!has_action("locker.set_field"));
+        assert!(!has_action("locker.remove_field"));
+        assert!(lookup(Verb::Edit, Kind::LockerItem, None).is_some());
+        assert!(lookup(Verb::Edit, Kind::LockerItem, Some("field")).is_none());
+        assert!(lookup(Verb::Delete, Kind::LockerItem, Some("field")).is_none());
+        assert!(lookup(Verb::Delete, Kind::Account, None).is_none());
+        assert!(lookup(Verb::Restore, Kind::Account, None).is_none());
+        assert!(lookup(Verb::Delete, Kind::Note, None).is_some());
+        assert!(lookup(Verb::Restore, Kind::Event, None).is_some());
+        for spec in VERBS {
+            assert!(!spec.commands.contains(&(Kind::Account, "entity.trash")));
+            assert!(!spec.commands.contains(&(Kind::Account, "entity.restore")));
+        }
+        assert!(lookup(Verb::Edit, Kind::Event, Some("guest")).is_none());
+        assert_eq!(
+            lookup(Verb::Reschedule, Kind::Event, None).map(|action| action.command),
+            Some("event.edit_occurrence"),
+            "Event reschedule is planned as a faithful event.edit for nonrecurring events"
+        );
+        assert!(lookup(Verb::Reschedule, Kind::Event, Some("split")).is_none());
+        assert!(lookup(Verb::Restore, Kind::Note, Some("version")).is_none());
+        assert!(lookup(Verb::Restore, Kind::Document, Some("version")).is_none());
+        assert!(lookup(Verb::Log, Kind::Account, None).is_none());
+        assert!(edit_action(Kind::Photo, "place").is_none());
+        let event_edit_names: Vec<_> = edit_actions(Kind::Event)
+            .iter()
+            .flat_map(|action| action.chat_names())
+            .collect();
+        assert!(!event_edit_names.contains(&"guest"));
+        assert!(!event_edit_names.contains(&"reminder"));
+        let flat_names = flat_field_names();
+        for unsupported in [
+            "guest",
+            "field",
+            "snooze",
+            "reminder",
+            "no_reminder",
+            "split",
+            "version",
+            "place",
+            "color",
+            "cover",
+            "label_color",
+            "move",
+        ] {
+            assert!(
+                !flat_names.contains(&unsupported),
+                "unsupported route arg {unsupported} leaked into grammar names"
+            );
+        }
+        assert!(edit_actions(Kind::Task).iter().all(|action| {
+            !matches!(
+                action.command,
+                "alert.snooze" | "reminder.add" | "reminder.remove"
+            )
+        }));
+    }
+
+    #[test]
+    fn faithful_direct_routes_remain_available() {
+        assert!(ACTIONS.iter().any(|action: &ActionSpec| {
+            action.command == "photo.edit" && action.kind == Kind::Photo
+        }));
+        assert!(lookup(Verb::Respond, Kind::Event, None).is_some());
+        assert!(lookup(Verb::AddTo, Kind::Task, None).is_some());
+        let account_create = lookup(Verb::Create, Kind::Account, None)
+            .expect("ordinary account creation remains available");
+        assert_eq!(
+            account_create.inverse.map(|inverse| inverse.command),
+            Some("entity.trash"),
+            "account creation retains its ordinary Undo inverse"
+        );
     }
 }
