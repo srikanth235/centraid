@@ -9,17 +9,23 @@ struct RoomChatThreadBlock: View {
 
     @Environment(\.colorScheme) private var scheme
 
+    /// The composer sits at the foot of the page, above the band, as on main's board: the
+    /// conversation is at least the screen less the header and the band.
+    private var footHeight: CGFloat {
+        max(0, (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds.height ?? 844) - 240)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(thread.messages.enumerated()), id: \.offset) { _, message in
                 messageView(message)
             }
             if thread.hasComposer {
+                Spacer(minLength: 12)
                 composer(thread.composer)
-                    .padding(.top, 12)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: footHeight, alignment: .topLeading)
         .padding(.horizontal, CentraidGeometry.pageMargin)
     }
 

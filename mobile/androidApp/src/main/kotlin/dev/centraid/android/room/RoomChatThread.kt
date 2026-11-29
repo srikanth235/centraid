@@ -1,6 +1,9 @@
 package dev.centraid.android.room
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,12 +54,17 @@ internal fun RoomChatThreadBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The composer sits at the foot of the page, above the band, as on main's board.
+    val foot = (LocalConfiguration.current.screenHeightDp - 240).coerceAtLeast(0).dp
     Column(
-        modifier.padding(horizontal = KitGeometry.GUTTER).fillMaxWidth(),
+        modifier.padding(horizontal = KitGeometry.GUTTER).fillMaxWidth().heightIn(min = foot),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         thread.messages.forEach { message -> ChatMessage(message, onTap) }
-        thread.composer?.let { ChatComposer(it, Modifier.padding(top = 12.dp)) }
+        thread.composer?.let {
+            Spacer(Modifier.weight(1f))
+            ChatComposer(it)
+        }
     }
 }
 
