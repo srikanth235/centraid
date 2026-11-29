@@ -137,8 +137,24 @@ final class AccessibilityAuditTests: XCTestCase {
             audit(app, mode: mode, screen: root.name)
             if root.more, app.el("band/more").exists {
                 app.el("band/more").tap()
+                let moreTitle = app.el("kit-sheet-title")
+                guard moreTitle.waitForExistence(timeout: 10) else {
+                    XCTFail("\(root.name) More sheet opens")
+                    try goHome(app)
+                    continue
+                }
+                XCTAssertEqual(moreTitle.label, "More", "\(root.name) More sheet has its own title")
+                guard moreTitle.label == "More" else {
+                    dismissSheet(app)
+                    try goHome(app)
+                    continue
+                }
                 audit(app, mode: mode, screen: "\(root.name) More")
                 dismissSheet(app)
+                XCTAssertTrue(
+                    waitUntil(timeout: 10) { app.el("kit-header-title").exists && app.el("kit-header-title").label == root.name },
+                    "dismissing \(root.name) More returns to the \(root.name) root"
+                )
             }
             if let add = root.add.map({ app.el($0) }).first(where: { $0.exists }) {
                 add.tap()
@@ -266,16 +282,20 @@ final class AccessibilityAuditTests: XCTestCase {
         let scrollFrame = scroll.frame
         let fieldFrame = field.frame
         let keyboardFrame = keyboard.frame
-        let statusFrames = app.statusBars.allElementsBoundByIndex.map(\.frame).filter {
-            $0.width > 0 && $0.height > 0 && $0.intersects(appFrame)
+        func visibleFrames(_ query: XCUIElementQuery) -> [CGRect] {
+            query.allElementsBoundByIndex.compactMap { element in
+                guard element.exists else { return nil }
+                let frame = element.frame
+                return frame.width > 0 && frame.height > 0 && frame.intersects(appFrame) ? frame : nil
+            }
         }
-        let navigationFrames = app.navigationBars.allElementsBoundByIndex.map(\.frame).filter {
-            $0.width > 0 && $0.height > 0 && $0.intersects(appFrame)
-        }
+        let statusFrames = visibleFrames(app.statusBars)
+        let navigationFrames = visibleFrames(app.navigationBars)
         let headerFrames = ["kit-header-title", "kit-sheet-title"].compactMap { identifier -> CGRect? in
             let element = app.el(identifier)
+            guard element.exists else { return nil }
             let frame = element.frame
-            return element.exists && frame.width > 0 && frame.height > 0 && frame.intersects(appFrame) ? frame : nil
+            return frame.width > 0 && frame.height > 0 && frame.intersects(appFrame) ? frame : nil
         }
 
         // On devices where XCTest does not expose a status-bar element, reserve the
@@ -494,13 +514,24 @@ final class AccessibilityAuditTests: XCTestCase {
     @MainActor func testFocusOrderOpenNote() throws {
         let app = launch(textSize: nil)
         try open(app, tile: "tile/notes")
+        let title = app.el("kit-header-title")
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "the Notes page is open")
+        XCTAssertEqual(title.label, "Notes", "the Notes page, rather than another Notes tab, is open")
         let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'note/' AND NOT identifier CONTAINS '/menu/'"))
+            .matching(NSPredicate(format: "(identifier BEGINSWITH 'pinned/' OR identifier BEGINSWITH 'note/') AND NOT identifier CONTAINS '/menu' AND NOT identifier CONTAINS '/swipe'"))
             .firstMatch
         guard row.waitForExistence(timeout: 10) else {
             XCTFail("the seeded Notes room has an openable note")
             return
         }
+        let scroll = app.scrollViews.firstMatch
+        var rowIsHittable = app.hittable(row)
+        for _ in 0..<8 where !rowIsHittable {
+            scroll.swipeUp()
+            rowIsHittable = app.hittable(row)
+        }
+        XCTAssertTrue(rowIsHittable, "the seeded note row is visible and can be opened")
+        guard rowIsHittable else { return }
         row.tap()
         XCTAssertTrue(app.el("editor-body").waitForExistence(timeout: 10))
         expectOrder(
@@ -1139,6 +1170,10 @@ final class AccessibilityAuditTests: XCTestCase {
             print("A11Y-CONFIRM|\(mode)|\(screen)|sweep \(again + 1): \(before) -> \(sweep.count)")
         }
         let standing = Set(sweep)
+        if !standing.isEmpty, let dir = ProcessInfo.processInfo.environment["CENTRAID_UI_PROOF_DIR"] {
+            let name = "\(mode)-\(screen)-after-audit".replacingOccurrences(of: " ", with: "-")
+            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        }
         for (type, key) in flagged where type != .dynamicType || standing.contains(key) {
             issues += 1
             found["\(mode)|\(screen)|\(Self.typeName(type))", default: 0] += 1

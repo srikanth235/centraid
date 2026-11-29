@@ -334,16 +334,33 @@ struct RoomView: View {
                     band: room.band,
                     onTap: callbacks.tap,
                     onOpenMore: {
-                        if !room.band.moreSelectorID.isEmpty {
-                            callbacks.tap(room.band.moreSelectorID)
-                        } else if room.band.hasMore {
+                        switch RoomMoreRoute.resolve(hasBand: room.hasBand, band: room.band) {
+                        case .menu:
                             moreMenuPresented = true
+                        case let .selector(selectorID):
+                            callbacks.tap(selectorID)
+                        case .none:
+                            break
                         }
                     }
                 )
             }
         }
         .bandStrip()
+    }
+}
+
+enum RoomMoreRoute: Equatable {
+    case menu
+    case selector(String)
+    case none
+
+    static func resolve(hasBand: Bool, band: Centraid_Core_V1_RoomBand) -> Self {
+        guard hasBand else { return .none }
+        let menuHasItems = band.more.sections.contains { !$0.items.isEmpty }
+        if band.hasMore && menuHasItems { return .menu }
+        if !band.moreSelectorID.isEmpty { return .selector(band.moreSelectorID) }
+        return .none
     }
 }
 

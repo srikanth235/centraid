@@ -58,4 +58,44 @@ final class RoomHeaderControlsTests: XCTestCase {
         XCTAssertEqual(button.filterAccessibilityLabel, "Calendar view")
         assertTarget(size(button), "Room filter button")
     }
+
+    func testRoomBandMorePrefersItsMenuToItsAnchor() {
+        let band = Centraid_Core_V1_RoomBand.with { band in
+            band.moreSelectorID = "band/more"
+            band.more = menu()
+        }
+
+        XCTAssertEqual(RoomMoreRoute.resolve(hasBand: true, band: band), .menu)
+    }
+
+    func testRoomBandMoreUsesItsSelectorWhenItHasNoMenu() {
+        let band = Centraid_Core_V1_RoomBand.with { band in
+            band.moreSelectorID = "band/more"
+        }
+
+        XCTAssertEqual(RoomMoreRoute.resolve(hasBand: true, band: band), .selector("band/more"))
+    }
+
+    func testRoomBandMoreUsesItsSelectorWhenTheDeclaredMenuHasNoItems() {
+        let band = Centraid_Core_V1_RoomBand.with { band in
+            band.moreSelectorID = "band/more"
+            band.more = Centraid_Core_V1_RoomMenu()
+        }
+
+        XCTAssertEqual(RoomMoreRoute.resolve(hasBand: true, band: band), .selector("band/more"))
+    }
+
+    func testRoomBandMoreHasNoRouteWithoutMenuOrSelector() {
+        let band = Centraid_Core_V1_RoomBand()
+
+        XCTAssertEqual(RoomMoreRoute.resolve(hasBand: true, band: band), .none)
+    }
+
+    func testRoomBandMoreIgnoresMenuWhenTheBandIsAbsent() {
+        let band = Centraid_Core_V1_RoomBand.with { band in
+            band.more = menu()
+        }
+
+        XCTAssertEqual(RoomMoreRoute.resolve(hasBand: false, band: band), .none)
+    }
 }
