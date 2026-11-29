@@ -217,7 +217,9 @@ internal fun RoomMarkView(
         }
         mark.initials != null -> {
             val initials = mark.initials!!
-            val ground = if (initials.hue_key.isEmpty()) Surface.tile else hueColor(initials.hue_key)
+            val hue = if (initials.hue_key.isEmpty()) null else hueColor(initials.hue_key)
+            val ground = hue?.copy(alpha = 0.16f) ?: Surface.tile
+            val letter = hue ?: Color.White
             val shape = if (initials.round) CircleShape else RoundedCornerShape((size.value * 0.28f).dp)
             Box(
                 modifier
@@ -229,7 +231,7 @@ internal fun RoomMarkView(
             ) {
                 Text(
                     initials.text,
-                    color = Color.White,
+                    color = letter,
                     fontSize = (size.value * 0.42f).sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,

@@ -172,7 +172,9 @@ struct RoomMarkView: View {
                 }
                 .accessibilityLabel(thumb.alt)
         case .initials(let initials)?:
-            let ground: Color = KitHue.color(initials.hueKey, scheme: scheme) ?? Surface.tile
+            let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
+            let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile
+            let letter: Color = hue ?? .white
             Group {
                 if initials.round {
                     Circle().fill(ground)
@@ -185,7 +187,7 @@ struct RoomMarkView: View {
             .overlay {
                 Text(initials.text)
                     .font(.system(size: size * 0.42, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(letter)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
