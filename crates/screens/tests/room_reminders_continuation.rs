@@ -221,7 +221,10 @@ fn inbox_continues_past_500_tasks_and_matches_its_aggregate_count() {
 
     let root = open(&handle, "reminders", true);
     let root_text = snapshot::render(root.room.as_ref().expect("root room"));
-    assert!(root_text.contains(&format!("{ROWS} open")), "{root_text}");
+    assert!(
+        root_text.contains(&format!("trailing=\"{ROWS}\"")),
+        "{root_text}"
+    );
     let inbox = push(&handle, &root, "list/inbox", "reminders/inbox");
     assert_eq!(inbox.room.as_ref().expect("inbox").key, "reminders/inbox");
     let complete = assert_all_pages(&handle, inbox, "section/inbox", "inbox-task/", ROWS);

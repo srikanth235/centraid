@@ -13,14 +13,14 @@ struct RoomHostView: View {
     @ObservedObject var store: RoomStore
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let shown = store.topRoom {
-                    RoomView(shown: shown, store: store)
-                        .id(shown.instance)
-                } else {
-                    BarePaper()
-                }
+        // No NavigationStack here: the app's typed stack (`ShellModel.path`) already holds this view, and
+        // a nested untyped one took the shell's pushes and crashed comparing `Route` to its own path.
+        Group {
+            if let shown = store.topRoom {
+                RoomView(shown: shown, store: store)
+                    .id(shown.instance)
+            } else {
+                BarePaper()
             }
         }
         .sheet(
@@ -161,18 +161,34 @@ struct RoomView: View {
         }
     }
 
+    /// The explicit save of this room's form, drawn in the room's own header rather than after the form.
+    private var headerSave: Centraid_Core_V1_RoomExplicitSave? {
+        guard case .ready(let ready)? = room.state else { return nil }
+        return Centraid_Core_V1_RoomBlock.explicitSave(in: ready.blocks)
+    }
+
     private var editorRoom: some View {
         VStack(spacing: 0) {
+            if let save = headerSave {
+                RoomSheetHeader(
+                    title: room.header.title,
+                    save: save,
+                    cancelFallback: room.header.hasBack ? room.header.back.selectorID : "",
+                    onTap: callbacks.tap
+                )
+            }
             roomBodyContent(readable: true)
         }
+        .environment(\.saveInHeader, headerSave != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Surface.page.ignoresSafeArea())
         .navigationTitle(room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
-            roomToolbar(largeLeadingTitle: false)
+            if headerSave == nil { roomToolbar(largeLeadingTitle: false) }
         }
+        .toolbar(headerSave == nil ? .automatic : .hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
                 RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
@@ -183,7 +199,14 @@ struct RoomView: View {
 
     private var sheetRoom: some View {
         VStack(spacing: 0) {
-            if !hasStandaloneConfirm {
+            if let save = headerSave {
+                RoomSheetHeader(
+                    title: room.header.title,
+                    save: save,
+                    cancelFallback: room.header.hasBack ? room.header.back.selectorID : "",
+                    onTap: callbacks.tap
+                )
+            } else if !hasStandaloneConfirm {
                 HStack(spacing: 8) {
                     if room.hasHeader, !room.header.title.isEmpty {
                         Text(room.header.title)
@@ -207,6 +230,7 @@ struct RoomView: View {
             }
 
             roomBodyContent(readable: false)
+                .environment(\.saveInHeader, headerSave != nil)
 
             if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
                 RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
@@ -276,6 +300,8 @@ struct RoomView: View {
                 .accessibilityLabel(KitWords.backTo(parent: room.header.back.label))
                 .accessibilityIdentifier(room.header.back.selectorID)
             }
+        } else if room.hasHeader, room.header.hasLead {
+            RoomLeadChip(key: room.header.lead, onTap: callbacks.tap)
         } else if largeLeadingTitle, room.hasHeader, !room.header.title.isEmpty {
             RootBarTitle(title: room.header.title)
         }

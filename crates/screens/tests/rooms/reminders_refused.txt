@@ -10,16 +10,15 @@ room app_place key="reminders"
         item "Export" #more/export
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
-    choice chips "Reminders" #choice/smart
-      option "Today" id="today" selected
-      option "Scheduled" id="scheduled"
-      option "All" id="all"
-      option "Starred" id="starred"
-      option "Completed" id="completed"
+    category_grid
+      tile "Today" count="0" sym="Calendar" hue="blue" say="Today, 0" #smart/today
+      tile "Scheduled" count="0" sym="Clock" hue="raspberry" say="Scheduled, 0" #smart/scheduled
+      tile "All" count="0" sym="Inbox" hue="graphite" say="All, 0" #smart/all
+      tile "Starred" count="0" sym="Star" hue="mustard" say="Starred, 0" #smart/starred
+      tile "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
     empty glyph="Check" "Reminders access is off." body="Turn it on in Settings to import your reminders."
       action "Open Settings" #first/reminders/settings
     section #section/my-lists "My Lists"
       trailing "New list" sym="Plus" #lists/add
-      row #list/inbox "Inbox" meta="0 open" mark=glyph:Inbox
+      row #list/inbox "Inbox" trailing="0" mark=glyph:Inbox
   search placeholder="Search Reminders" #search
-  selection

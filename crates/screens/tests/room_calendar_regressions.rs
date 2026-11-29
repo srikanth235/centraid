@@ -266,15 +266,33 @@ fn device_get(handle: &Handle, key: &str) -> Option<String> {
 }
 
 fn choose_view(handle: &Handle, shown: &wire::RoomShown, view: &str) -> wire::RoomShown {
-    send(
-        handle,
-        shown.instance,
-        wire::room_event::Kind::Change(wire::RoomChange {
-            selector_id: "choice/view".to_owned(),
-            seq: 1,
-            value: Some(wire::room_change::Value::Option(view.to_owned())),
-        }),
-    )
+    let room = shown.room.as_ref().expect("room");
+    let header_menus = room
+        .header
+        .iter()
+        .flat_map(|header| header.keys.iter())
+        .filter_map(|key| key.menu.as_ref());
+    let grid_menus = room
+        .state
+        .iter()
+        .filter_map(|state| match state {
+            wire::room::State::Ready(ready) => Some(&ready.blocks),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::CalendarGrid(grid)) => grid.view_menu.as_ref(),
+            _ => None,
+        });
+    let item = header_menus
+        .chain(grid_menus)
+        .flat_map(|menu| menu.sections.iter())
+        .flat_map(|section| section.items.iter())
+        .find(|item| item.selector_id.ends_with(&format!("/{view}")))
+        .expect("the view menu offers the view")
+        .selector_id
+        .clone();
+    send(handle, shown.instance, tap(&item))
 }
 
 fn select_day(handle: &Handle, shown: &wire::RoomShown, day: &str) -> wire::RoomShown {
@@ -381,6 +399,18 @@ fn form_text(shown: &wire::RoomShown, selector: &str) -> String {
 fn month_navigation_keeps_the_selected_day_after_a_short_month() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id":"01900000-0000-7000-8000-000000000499",
+            "title":"Standup",
+            "starts":"2026-06-01T09:00",
+            "ends":"2026-06-01T09:30",
+            "timing":"floating"
+        }),
+        "seed-standup",
+    );
     let root = open(&handle);
     let january = select_day(&handle, &root, "2026-01-31");
     let january = choose_view(&handle, &january, "month");
@@ -394,6 +424,18 @@ fn month_navigation_keeps_the_selected_day_after_a_short_month() {
 fn week_navigation_displays_the_monday_first_civil_week() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id":"01900000-0000-7000-8000-000000000499",
+            "title":"Standup",
+            "starts":"2026-06-01T09:00",
+            "ends":"2026-06-01T09:30",
+            "timing":"floating"
+        }),
+        "seed-standup",
+    );
     let root = open(&handle);
     let selected = select_day(&handle, &root, "2026-06-17");
     let week = choose_view(&handle, &selected, "week");

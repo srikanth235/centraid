@@ -9,8 +9,8 @@ use super::blocks::{self, glyph};
 use super::door::Door;
 use super::frame::room;
 use super::screen::Build;
-use super::selector::Handler;
 use super::screen::Outcome;
+use super::selector::Handler;
 use crate::strings::{Locale, home as words};
 
 const EN: Locale = Locale::En;
@@ -107,10 +107,6 @@ pub fn welcome_on(door: &dyn Door, tag: &str) -> Option<Outcome> {
         START => crate::custody::routes::make(),
         RESTORE => crate::custody::routes::restore(),
         _ => return None,
-    };
-    let route = wire::Route {
-        sheet: true,
-        ..route
     };
     Some(Outcome::effect(
         "welcome:opened",

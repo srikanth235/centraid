@@ -101,7 +101,7 @@ internal fun RoomFormBlock(
         form.autosave?.let { autosave ->
             RoomAutosaveBar(autosave = autosave, onTap = onTap)
         }
-        form.explicit?.let { explicit ->
+        form.explicit?.takeUnless { LocalSaveInHeader.current }?.let { explicit ->
             RoomExplicitSaveBar(explicit = explicit, onTap = onTap)
         }
     }

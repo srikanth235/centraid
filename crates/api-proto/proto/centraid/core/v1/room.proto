@@ -70,6 +70,9 @@ message RoomHeader {
   RoomFilterMenu filter = 6;
   // Home's vault lockup: the mark, the name (`title`) and the line under it. Absent on every other room.
   RoomLockup lockup = 7;
+  // A leading chip that names where the room is and goes up one level ("‹ November" on Calendar's Day
+  // and Week). When set the shell draws it instead of `title`, which stays the spoken name.
+  RoomKey lead = 10;
 }
 
 // WHERE THIS VAULT STANDS, said under its name on Home. The words, the tone and the one verb are
@@ -194,6 +197,7 @@ message RoomBlock {
     RoomPhotoGrid photo_grid = 41;
     RoomNoteEditor note_editor = 42;
     RoomChart chart = 43;
+    RoomCategoryGrid category_grid = 50;
     RoomLockerCode locker_code = 70;
     RoomChatThread chat_thread = 71;
   }
@@ -842,6 +846,26 @@ message RoomOrigin {
   string selector_id = 2;
 }
 
+// A GRID OF CATEGORY TILES: coloured tiles two to a row, each with its icon, count and name, then an
+// optional full-width bar (Reminders' smart lists and Completed; Locker's categories). Rust states the
+// words, counts and hue keys; the shell draws the tiles.
+message RoomCategoryGrid {
+  repeated RoomCategoryTile tiles = 1;
+  RoomCategoryTile bar = 2;
+}
+
+message RoomCategoryTile {
+  string selector_id = 1;
+  string label = 2;
+  // "5"; empty when the tile carries no count.
+  string count_label = 3;
+  // Icon and colour key ("blue", "raspberry", "graphite", "mustard").
+  RoomGlyph glyph = 4;
+  string a11y_label = 5;
+  // The bar's trailing word ("Logbook").
+  string trailing = 6;
+}
+
 enum RoomCalendarView {
   ROOM_CALENDAR_VIEW_UNSPECIFIED = 0;
   ROOM_CALENDAR_VIEW_DAY = 1;
@@ -871,6 +895,8 @@ message RoomCalendarItem {
   bool overdue = 10;
   bool needs_reply = 11;
   string a11y_label = 12;
+  // The finished second line: the place or the calendar ("Café Lume", "Errands"). `time_label` is the span.
+  string detail = 13;
 }
 
 message RoomCalendarDay {
@@ -884,6 +910,12 @@ message RoomCalendarDay {
   string a11y_label = 8;
   // Full localized heading on the first day of each month in a Year grid.
   string month_label = 9;
+  // The finished day of the month ("29") and weekday initial ("S"); shells never split `label`.
+  string number_label = 10;
+  string weekday_initial = 11;
+  // Calendar colours that have something on this day: the dots under a week strip day.
+  repeated string dot_hue_keys = 12;
+  bool weekend = 13;
 }
 
 message RoomCalendarGrid {
@@ -895,6 +927,23 @@ message RoomCalendarGrid {
   string next_selector_id = 6;
   string today_selector_id = 7;
   string create_selector_id = 8;
+  // Finished weekday initials in column order: the Month grid's header row.
+  repeated string weekday_header = 9;
+  // The anchor's week, Monday first: Day's week strip. Week's own `days` carry their initials.
+  repeated RoomCalendarDay strip = 10;
+  // Month, Year and List: the view pill ("Month") and its menu, beside previous and next.
+  string view_label = 11;
+  RoomMenu view_menu = 12;
+  string prev_label = 13;
+  string next_label = 14;
+  // List: where the window starts ("From today"), and the sentence when it holds nothing.
+  string range_label = 15;
+  string empty_line = 16;
+  string all_day_label = 17;
+  string today_label = 18;
+  // Day on today: the reminders already due, oldest first ("3 days ago"), under their heading ("Overdue 3").
+  string overdue_label = 19;
+  repeated RoomCalendarItem overdue = 20;
 }
 
 enum RoomPhotoZoom {

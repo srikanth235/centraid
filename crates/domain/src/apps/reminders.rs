@@ -141,6 +141,61 @@ pub const INBOX_COUNT: Read<i64> = read(
     |row| row.get("count"),
 );
 
+/// The smart lists' counts (`AndroidReminders.dc.html`): open tasks due or scheduled by `:today`,
+/// open tasks with a due, every open task, open starred tasks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SmartCounts {
+    pub today: i64,
+    pub scheduled: i64,
+    pub all: i64,
+    pub starred: i64,
+}
+
+pub const SMART_COUNTS: Read<SmartCounts> = read(
+    ReadDecl {
+        name: "reminders.smart_counts",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS all_open, \
+                ifnull(sum(t.due IS NOT NULL), 0) AS scheduled, \
+                ifnull(sum(e.starred_at IS NOT NULL), 0) AS starred, \
+                ifnull(sum((t.due IS NOT NULL AND substr(t.due, 1, 10) <= :today) \
+                  OR t.scheduled_on = :today), 0) AS today \
+              FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
+              WHERE t.status = 'open' AND e.deleted_at IS NULL",
+        params: &[param("today", ParamTy::Day)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(SmartCounts {
+            today: row.get("today")?,
+            scheduled: row.get("scheduled")?,
+            all: row.get("all_open")?,
+            starred: row.get("starred")?,
+        })
+    },
+);
+
+/// Open tasks in one list: the count beside it under My Lists.
+pub const LIST_OPEN_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "reminders.list_open_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_by_home \
+                CROSS JOIN task t ON t.id = e.id \
+              WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
+                AND t.status = 'open'",
+        params: &[param("list_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
 pub const TRASH_COUNT: Read<i64> = read(
     ReadDecl {
         name: "reminders.trash_count",
@@ -446,6 +501,8 @@ pub const READS: &[ReadDecl] = &[
     OPEN_UNDATED.decl,
     INBOX.decl,
     INBOX_COUNT.decl,
+    SMART_COUNTS.decl,
+    LIST_OPEN_COUNT.decl,
     TRASH_COUNT.decl,
     COMPLETED.decl,
     STARRED.decl,

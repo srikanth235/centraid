@@ -67,13 +67,6 @@ fn opened_route(response: &wire::RoomResponse) -> wire::Route {
         .expect("the tap asks the shell to open a screen")
 }
 
-fn sheet(route: wire::Route) -> wire::Route {
-    wire::Route {
-        sheet: true,
-        ..route
-    }
-}
-
 fn unfounded() -> Driver {
     let driver = Driver::unfounded(Runtime::new(Registry::default(), Vec::new()));
     driver
@@ -97,7 +90,7 @@ fn get_started_opens_the_make_flow_and_welcome_stays_until_a_vault_exists() {
     let driver = unfounded();
     let home = open_home(&driver.handle);
     let answer = tap(&driver.handle, home.instance, "welcome/start");
-    assert_eq!(opened_route(&answer), sheet(routes::make()));
+    assert_eq!(opened_route(&answer), routes::make());
     let again = open_home(&driver.handle);
     assert_eq!(again.room.as_ref().expect("a room").key, "welcome");
 }
@@ -113,7 +106,7 @@ fn the_first_vault_made_from_welcome_opens_day_one_home_not_a_second_welcome() {
     let welcome = open_home(&handle);
     assert_eq!(welcome.room.as_ref().expect("a room").key, "welcome");
     let answer = tap(&handle, welcome.instance, "welcome/start");
-    assert_eq!(opened_route(&answer), sheet(routes::make()));
+    assert_eq!(opened_route(&answer), routes::make());
 
     let founded = phone.shelf.found(None, "Family");
     phone.apply(&founded.writes);
@@ -128,5 +121,5 @@ fn restore_opens_the_restore_flow() {
     let driver = unfounded();
     let home = open_home(&driver.handle);
     let answer = tap(&driver.handle, home.instance, "welcome/restore");
-    assert_eq!(opened_route(&answer), sheet(routes::restore()));
+    assert_eq!(opened_route(&answer), routes::restore());
 }

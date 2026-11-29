@@ -42,6 +42,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::PhotoGrid(_) => "photo_grid",
         B::NoteEditor(_) => "note_editor",
         B::Chart(_) => "chart",
+        B::CategoryGrid(_) => "category_grid",
         B::LockerCode(_) => "locker_code",
         B::ChatThread(_) => "chat_thread",
     }
@@ -324,6 +325,16 @@ fn everything() -> (wire::Room, Sel) {
             ..wire::RoomWidget::default()
         },
     ]));
+    let smart_lists = centraid_screens::room::reminders_smart::smart_lists(
+        s,
+        centraid_screens::strings::Locale::En,
+        centraid_domain::apps::reminders::SmartCounts {
+            today: 5,
+            scheduled: 14,
+            all: 31,
+            starred: 3,
+        },
+    );
     let trash_rows = vec![blocks::trash_row(
         s,
         "trash/1",
@@ -568,6 +579,7 @@ fn everything() -> (wire::Room, Sel) {
             photos,
             editor,
             chart,
+            smart_lists,
             locker_code,
             chat_thread,
         ])
@@ -584,7 +596,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 30, "26 blocks and 4 canvases: {seen:?}");
+    assert_eq!(seen.len(), 31, "27 blocks and 4 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

@@ -136,6 +136,7 @@ internal fun RoomBlockView(
         block.tiles != null -> RoomTilesBlock(block.tiles!!, onTap, modifier)
         block.glance != null -> RoomGlanceBlock(block.glance!!, onTap, modifier)
         block.widgets != null -> RoomWidgetsBlock(block.widgets!!, onTap, modifier)
+        block.category_grid != null -> RoomCategoryGridBlock(block.category_grid!!, onTap, modifier)
         block.trash != null -> RoomTrashBlock(block.trash!!, onTap, modifier)
         block.confirm != null -> RoomConfirmBlock(block.confirm!!, onTap, modifier)
         block.menu != null -> RoomMenuBlock(block.menu!!, onTap, modifier)
@@ -371,15 +372,18 @@ internal fun RoomSectionBlock(
                 Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val label = if (section.count_label.isNotEmpty()) {
-                    "${section.heading} · ${section.count_label}"
-                } else {
-                    section.heading
-                }
-                if (label.isNotEmpty()) {
-                    KitText(label, KitType.Group, Surface.meta, Modifier.weight(1f).semantics { heading() })
+                if (section.heading.isNotEmpty()) {
+                    Text(
+                        text = section.heading,
+                        style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                        color = Surface.meta,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                    )
                 } else {
                     Spacer(Modifier.weight(1f))
+                }
+                if (section.count_label.isNotEmpty()) {
+                    KitText(section.count_label, KitType.Meta, Surface.meta, Modifier.padding(start = 8.dp))
                 }
                 section.trailing?.let { trailing ->
                     KitLink(

@@ -9,6 +9,7 @@
 pub(crate) mod attachments;
 pub mod blocks;
 pub mod calendar;
+pub(crate) mod calendar_chrome;
 pub mod chat;
 pub mod doc_kind;
 pub mod docs;
@@ -32,8 +33,10 @@ pub(crate) mod organize;
 pub mod people;
 pub mod photos;
 pub mod reminders;
+pub mod reminders_smart;
 pub mod rooms;
 pub mod said;
+pub(crate) mod schedule_words;
 pub mod screen;
 pub(crate) mod search_view;
 pub mod selector;

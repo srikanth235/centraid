@@ -147,7 +147,13 @@ internal fun RoomView(
             } else {
                 RoomSheetModal(room, onTap, onChange, onCanvas, modifier)
             }
-            else -> RoomStandardLayout(room, onTap, onChange, onScrolled, onCanvas, modifier)
+            else -> CompositionLocalProvider(
+                LocalSaveInHeader provides (
+                    room.kind == RoomKind.ROOM_KIND_EDITOR && explicitSaveOf(room.ready?.blocks.orEmpty()) != null
+                    ),
+            ) {
+                RoomStandardLayout(room, onTap, onChange, onScrolled, onCanvas, modifier)
+            }
         }
     }
 }
@@ -205,12 +211,17 @@ private fun RoomStandardLayout(
             .background(Surface.page)
             .testTag("room-${room.key.ifEmpty { room.kind.name.lowercase() }}"),
     ) {
+        val headerSave = if (isEditor) explicitSaveOf(readyBlocks) else null
         room.header_?.let { header ->
-            RoomHeaderSlot(
-                kind = room.kind,
-                header = header,
-                onTap = onTap,
-            )
+            if (headerSave != null) {
+                RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
+            } else {
+                RoomHeaderSlot(
+                    kind = room.kind,
+                    header = header,
+                    onTap = onTap,
+                )
+            }
         }
 
         Box(
@@ -381,7 +392,10 @@ internal fun RoomSheetBody(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val title = room.header_?.title.orEmpty()
-        if (title.isNotEmpty()) {
+        val sheetSave = explicitSaveOf(room.ready?.blocks.orEmpty())
+        if (sheetSave != null) {
+            RoomSheetHeader(title, sheetSave, room.header_?.back?.selector_id.orEmpty(), onTap)
+        } else if (title.isNotEmpty()) {
             KitText(
                 title,
                 KitType.Section,
@@ -389,8 +403,10 @@ internal fun RoomSheetBody(
                 Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).semantics { heading() },
             )
         }
-        room.ready?.blocks?.forEach { block ->
-            RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+        CompositionLocalProvider(LocalSaveInHeader provides (sheetSave != null)) {
+            room.ready?.blocks?.forEach { block ->
+                RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+            }
         }
         room.status_line?.let { RoomStatusLineSlot(it, onTap) }
     }
@@ -430,8 +446,11 @@ internal fun RoomHeaderSlot(
             )
         }
         val lockup = header.lockup
+        val lead = header.lead
         if (lockup != null) {
             RoomLockupView(header.title, lockup, onTap, Modifier.weight(1f))
+        } else if (lead != null) {
+            Box(Modifier.weight(1f)) { RoomLeadChip(lead, onTap) }
         } else Column(Modifier.weight(1f)) {
             if (header.title.isNotEmpty()) {
                 KitText(
