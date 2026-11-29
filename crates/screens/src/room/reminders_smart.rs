@@ -92,6 +92,7 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
             wire::RoomCategoryGrid {
                 tiles: lists,
                 bar: Some(completed),
+                card: false,
             },
         )),
     }

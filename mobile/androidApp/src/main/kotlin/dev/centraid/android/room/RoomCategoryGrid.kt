@@ -1,6 +1,10 @@
 package dev.centraid.android.room
 
 import androidx.compose.foundation.background
+import dev.centraid.android.kit.Surface
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -51,7 +55,13 @@ internal fun RoomCategoryGridBlock(
     ) {
         smart.tiles.chunked(perRow).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { list -> SmartTile(list, onTap, Modifier.weight(1f)) }
+                row.forEach { list ->
+                    if (smart.card) {
+                        CardTile(list, onTap, Modifier.weight(1f))
+                    } else {
+                        SmartTile(list, onTap, Modifier.weight(1f))
+                    }
+                }
                 repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -71,6 +81,31 @@ private fun Modifier.smartTarget(list: RoomCategoryTile, onTap: (String) -> Unit
             contentDescription = list.a11y_label.ifEmpty { list.label }
             role = Role.Button
         }
+
+@Composable
+private fun CardTile(list: RoomCategoryTile, onTap: (String) -> Unit, modifier: Modifier) {
+    Column(
+        modifier
+            .heightIn(min = 76.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface.card)
+            .smartTarget(list, onTap)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            Box(
+                Modifier.size(30.dp).clip(CircleShape).background(smartFill(list)),
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 15.dp)
+            }
+            Spacer(Modifier.weight(1f))
+            Text(list.count_label, color = Surface.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        Text(list.label, color = Surface.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
 
 @Composable
 private fun SmartTile(list: RoomCategoryTile, onTap: (String) -> Unit, modifier: Modifier) {

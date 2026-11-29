@@ -852,6 +852,9 @@ message RoomOrigin {
 message RoomCategoryGrid {
   repeated RoomCategoryTile tiles = 1;
   RoomCategoryTile bar = 2;
+  // White card tiles with the glyph in a coloured circle (Locker's home) instead of solid colour
+  // tiles (Reminders).
+  bool card = 20;
 }
 
 message RoomCategoryTile {

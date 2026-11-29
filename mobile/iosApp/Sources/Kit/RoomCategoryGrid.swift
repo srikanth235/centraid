@@ -34,7 +34,45 @@ struct RoomCategoryGridBlock: View {
         CanvasHue.color(for: list.glyph.hueKey, scheme: scheme, accent: accent)
     }
 
+    @ViewBuilder
     private func tile(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
+        if smart.card {
+            cardTile(list)
+        } else {
+            solidTile(list)
+        }
+    }
+
+    private func cardTile(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
+        Button { onTap(list.selectorID) } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    Circle()
+                        .fill(fill(list))
+                        .frame(width: 30, height: 30)
+                        .overlay(CentraidIconView(iconKey: list.glyph.icon, tint: .white, size: 15))
+                    Spacer(minLength: 4)
+                    Text(list.countLabel)
+                        .font(.system(size: 22, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Surface.ink)
+                }
+                Spacer(minLength: 4)
+                Text(list.label)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Surface.ink)
+                    .lineLimit(1)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+            .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(list.a11YLabel.isEmpty ? list.label : list.a11YLabel)
+        .accessibilityIdentifier(list.selectorID)
+    }
+
+    private func solidTile(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
         Button { onTap(list.selectorID) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
