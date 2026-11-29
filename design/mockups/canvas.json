@@ -3506,7 +3506,7 @@
       "y": 0
     },
     "PartCanvasCalendarGrid.dc.html": {
-      "h": 800,
+      "h": 1300,
       "page": "parts",
       "title": "Part · CanvasCalendarGrid",
       "w": 390,
@@ -3514,7 +3514,7 @@
       "y": 0
     },
     "PartCanvasCalendarGridDark.dc.html": {
-      "h": 800,
+      "h": 1300,
       "page": "dark",
       "title": "Part · CanvasCalendarGrid · dark",
       "w": 390,
@@ -3872,6 +3872,22 @@
       "w": 390,
       "x": 2350,
       "y": 2968
+    },
+    "PartRemindersSmartLists.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · RemindersSmartLists",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
+    "PartRemindersSmartListsDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · RemindersSmartLists · dark",
+      "w": 390,
+      "x": 0,
+      "y": 6100
     },
     "PartRow.dc.html": {
       "h": 800,

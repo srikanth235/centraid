@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Part: Reminders smart lists (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div data-theme="dark" style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 28px;">
+  <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 700;">Reminders smart lists</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Today, Scheduled, All and Starred as list-coloured tiles with their counts, then the Completed bar.</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">IPHONE</div>
+  <div>
+    <!-- variant:ios -->
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0 20px;">
+      <a href="TodayDark.dc.html" style="text-decoration: none; color: var(--on-fill); background: var(--list-blue); border-radius: 18px; padding: 14px; height: 92px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M3 10h18"></path></svg>
+          <span data-slot="t0" style="font-size: 28px; font-weight: 700;">0</span>
+        </div>
+        <span style="font-size: 17px; font-weight: 600;">Today</span>
+      </a>
+      <div style="text-decoration: none; color: var(--on-fill); background: var(--list-raspberry); border-radius: 18px; padding: 14px; height: 92px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01"></path></svg>
+          <span data-slot="t1" style="font-size: 28px; font-weight: 700;">0</span>
+        </div>
+        <span style="font-size: 17px; font-weight: 600;">Scheduled</span>
+      </div>
+      <div style="text-decoration: none; color: var(--on-fill); background: var(--chip-ink); border-radius: 18px; padding: 14px; height: 92px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg>
+          <span data-slot="t2" style="font-size: 28px; font-weight: 700;">0</span>
+        </div>
+        <span style="font-size: 17px; font-weight: 600;">All</span>
+      </div>
+      <div style="text-decoration: none; color: var(--on-fill); background: var(--state-amber-fill); border-radius: 18px; padding: 14px; height: 92px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9z"></path></svg>
+          <span data-slot="t3" style="font-size: 28px; font-weight: 700;">0</span>
+        </div>
+        <span style="font-size: 17px; font-weight: 600;">Starred</span>
+      </div>
+      <div style="grid-column: span 2; color: var(--on-fill); background: var(--chip-slate); border-radius: 18px; padding: 14px; height: 64px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between;">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>
+          <span style="font-size: 17px; font-weight: 600;">Completed</span>
+        </div>
+        <span style="font-size: 15px; font-weight: 500; opacity: 0.85;">Logbook</span>
+      </div>
+    </div>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ANDROID</div>
+  <div>
+    <!-- variant:android -->
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px 16px 0;">
+      <a href="TodayDark.dc.html" style="text-decoration: none; color: var(--on-fill); background: var(--list-blue); border-radius: 24px; padding: 16px; height: 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M3 10h18"></path></svg>
+          <span data-slot="t0" style="font-size: 28px; font-weight: 500; line-height: 32px;">5</span>
+        </div>
+        <span style="font-size: 16px; font-weight: 500;">Today</span>
+      </a>
+      <div style="color: var(--on-fill); background: var(--list-raspberry); border-radius: 24px; padding: 16px; height: 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01"></path></svg>
+          <span data-slot="t1" style="font-size: 28px; font-weight: 500; line-height: 32px;">14</span>
+        </div>
+        <span style="font-size: 16px; font-weight: 500;">Scheduled</span>
+      </div>
+      <div style="color: var(--on-fill); background: var(--chip-graphite); border-radius: 24px; padding: 16px; height: 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg>
+          <span data-slot="t2" style="font-size: 28px; font-weight: 500; line-height: 32px;">31</span>
+        </div>
+        <span style="font-size: 16px; font-weight: 500;">All</span>
+      </div>
+      <div style="color: var(--on-fill); background: var(--state-amber-fill); border-radius: 24px; padding: 16px; height: 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" aria-hidden="true"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9z"></path></svg>
+          <span data-slot="t3" style="font-size: 28px; font-weight: 500; line-height: 32px;">3</span>
+        </div>
+        <span style="font-size: 16px; font-weight: 500;">Starred</span>
+      </div>
+      <div style="grid-column: span 2; color: var(--on-fill); background: var(--chip-slate); border-radius: 24px; padding: 0 16px; height: 64px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between;">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>
+          <span style="font-size: 16px; font-weight: 500;">Completed</span>
+        </div>
+        <span style="font-size: 14px; font-weight: 500; opacity: 0.85;">Logbook</span>
+      </div>
+    </div>
+    <!-- /variant -->
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
