@@ -441,7 +441,7 @@
 <div class="colrow"><span class="cn">original_amount_minor</span><span class="ct">integer</span><span></span><span class="cref"></span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">original_currency</span><span class="ct">text</span><span></span><span class="cref"></span><span class="cnote"></span></div>
 </div></div>
-<div class="tbl rv in" data-group="kinds" data-table="txn_split"><header><h4>txn_split</h4><p class="tp">The part of a line a category takes: one row for an ordinary line, several for a split. The parts sum to the line's amount.</p></header>
+<div class="tbl rv in" data-group="kinds" data-table="txn_split"><header><h4>txn_split</h4><p class="tp">The part of a line a category takes: one row for an ordinary line, several for a split. The parts sum to the line's amount. By the 2026-11-29 owner decision, an ungrouped category cannot be permanently deleted while any transaction part names it, including a lone category part; the member must reassign every affected part first. A live group still receives the established roll-up.</p></header>
 <div class="colscroll"><div class="colhead"><span>column</span><span>type</span><span>constraints</span><span>references</span><span class="cnote">note</span></div>
 <div class="colrow"><span class="cn">txn_id</span><span class="ct">text</span><span><span class="badge b-PK">PK</span><span class="badge b-FK">FK</span></span><span class="cref">→ txn.id</span><span class="cnote"></span></div>
 <div class="colrow"><span class="cn">position</span><span class="ct">real</span><span><span class="badge b-PK">PK</span></span><span class="cref"></span><span class="cnote"></span></div>
