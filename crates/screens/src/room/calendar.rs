@@ -457,9 +457,8 @@ fn inherited_occurrence_end(
     series_end: Option<&str>,
 ) -> Option<String> {
     let duration = temporal_delta_ms(series_start, series_end?)?;
-    Some(centraid_vault::time::recurrence::shift_temporal(
-        start, duration,
-    ))
+    let shifted = centraid_vault::time::recurrence::shift_temporal(start, duration);
+    Some(centraid_vault::time::temporal::floating_minute(&shifted).unwrap_or(shifted))
 }
 
 fn task_local_due(task: &task_reads::TaskSummary, door: &dyn Door) -> Option<String> {

@@ -1065,6 +1065,22 @@
       "x": 940,
       "y": 3480
     },
+    "CalendarYearLargeText.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "10 · Largest text: Calendar view choices stack without truncating",
+      "w": 390,
+      "x": 4230,
+      "y": 19720
+    },
+    "CalendarYearLargeTextDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "10 · Largest text: Calendar view choices stack without truncating · dark",
+      "w": 390,
+      "x": 4230,
+      "y": 19720
+    },
     "Chat.dc.html": {
       "h": 844,
       "page": "light",
@@ -5937,6 +5953,7 @@
     "LargeTextWeek.dc.html",
     "LargeTextRows.dc.html",
     "LargeTextControls.dc.html",
+    "CalendarYearLargeText.dc.html",
     "SolidBand.dc.html",
     "AndroidHome.dc.html",
     "AndroidReminders.dc.html",

@@ -103,6 +103,7 @@ class RustRoomReviewCaptureTest {
                 val scheme = if (isDark) "dark" else "light"
                 val output = File(outputDirectory, "$scheme/${name.substringBefore('|').removeSuffix(".pb")}.png")
                 output.parentFile?.mkdirs()
+                removeStaleReviewPng(output)
                 rule.onRoot().captureRoboImage(filePath = output.path)
                 assertTrue("Robolectric did not write review PNG: ${output.path}", output.isFile && output.length() > 0L)
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -152,6 +153,7 @@ class RustRoomReviewCaptureTest {
             val variant = if (isDark) "dark" else "light"
             val image = File(reportDir, "$variant/money_glass_scroll.png")
             image.parentFile?.mkdirs()
+            removeStaleReviewPng(image)
             rule.onRoot().captureRoboImage(filePath = image.path)
             assertTrue("Robolectric did not write scroll glass PNG: ${image.path}", image.isFile && image.length() > 0)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -201,11 +203,18 @@ class RustRoomReviewCaptureTest {
         variants.forEach { (name, dark, fontScale) ->
             stage.show(rule, dark, fontScale) { RoomView(room = room, onTap = {}, onChange = {}) }
             val image = File(reportDir, "$name.png")
+            removeStaleReviewPng(image)
             rule.onRoot().captureRoboImage(filePath = image.path)
             assertTrue("Robolectric did not write Calendar review PNG: ${image.path}", image.isFile && image.length() > 0)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(image.path, bounds)
             assertTrue("Calendar review PNG has invalid dimensions: ${image.path}", bounds.outWidth > 0 && bounds.outHeight > 0)
+        }
+    }
+
+    private fun removeStaleReviewPng(image: File) {
+        if (image.exists()) {
+            assertTrue("Could not remove stale review PNG before capture: ${image.path}", image.delete())
         }
     }
 

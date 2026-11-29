@@ -213,7 +213,7 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "kinds",
         "txn_split",
-        "The part of a line a category takes: one row for an ordinary line, several for a split. The parts sum to the line's amount.",
+        "The part of a line a category takes: one row for an ordinary line, several for a split. The parts sum to the line's amount. By the 2026-11-29 owner decision, an ungrouped category cannot be permanently deleted while any transaction part names it, including a lone category part; the member must reassign every affected part first. A live group still receives the established roll-up.",
     ),
     (
         "kinds",

@@ -7,7 +7,7 @@ room pushed_page key="calendar/event/01900000-0000-7000-8000-000000000102"
           item "Edit" #menu/edit
           item "Star" #menu/star
           item "Snooze" #menu/snooze
-          item "Cancel event" #menu/cancel
+          item "Cancel series" #menu/cancel
           item "Move to trash" destructive #menu/trash
           item "Move or tag" #menu/organize
   ready

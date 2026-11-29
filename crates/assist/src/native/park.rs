@@ -2020,9 +2020,6 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
     let changes_time = ["starts", "ends", "timing", "zone"]
         .iter()
         .any(|field| input.get(*field).is_some());
-    if changes_time && (text(input, "starts").is_none() || text(input, "ends").is_none()) {
-        return Err("error: park needs both event start and end to project a time edit".to_owned());
-    }
     let key = (Kind::Event, id.to_owned());
     let Some(existing) = world.rows.get(&key) else {
         return Ok(refused("event_is_live", &gone(world, id)));
@@ -2063,8 +2060,20 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
         world.rows.insert(key, row);
         return Ok(ok(json!({"id": id})));
     }
-    let starts = text(input, "starts").expect("checked above");
-    let ends = text(input, "ends").expect("checked above");
+    let starts = match input.get("starts") {
+        Some(Value::String(starts)) => starts.as_str(),
+        Some(_) => return Err("error: event start must be text".to_owned()),
+        None => row
+            .extra
+            .get("starts_raw")
+            .map(String::as_str)
+            .ok_or_else(|| "error: event start is unavailable in World".to_owned())?,
+    };
+    let stated_ends = match input.get("ends") {
+        Some(Value::String(ends)) => ends.as_str(),
+        Some(_) => return Err("error: event end must be text".to_owned()),
+        None => return Err("error: event end is unavailable in input".to_owned()),
+    };
     let timing = text(input, "timing")
         .or_else(|| row.extra.get("timing").map(String::as_str))
         .unwrap_or("floating")
@@ -2074,6 +2083,45 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
         .and_then(Value::as_str)
         .or_else(|| row.extra.get("zone").map(String::as_str))
         .map(str::to_owned);
+    let normalize_zoned = |raw: &str| -> Result<String, String> {
+        use centraid_vault::time::{
+            FireZone, parse_instant_ms,
+            temporal::{self, Kind as TemporalKind},
+            zone::parse_wall_iso,
+        };
+
+        match temporal::classify(raw) {
+            Some(TemporalKind::Instant) => parse_instant_ms(raw)
+                .map(centraid_vault::clock::format_iso_ms)
+                .ok_or_else(|| "error: event instant is invalid".to_owned()),
+            Some(TemporalKind::FloatingDateTime) => {
+                let zone = zone
+                    .as_deref()
+                    .ok_or_else(|| "error: event time zone is missing".to_owned())?;
+                let fire_zone = FireZone::named(zone)
+                    .map_err(|_| "error: event time zone is invalid".to_owned())?;
+                let wall = parse_wall_iso(raw)
+                    .ok_or_else(|| "error: event wall time is invalid".to_owned())?;
+                fire_zone
+                    .resolve_wall_time(wall)
+                    .map(|resolved| resolved.instant)
+                    .ok_or_else(|| {
+                        "error: event wall time does not exist in its time zone".to_owned()
+                    })
+            }
+            _ => Err("error: zoned event time needs an instant or wall time".to_owned()),
+        }
+    };
+    let starts = if timing == "zoned" {
+        normalize_zoned(starts)?
+    } else {
+        starts.to_owned()
+    };
+    let ends = if timing == "zoned" {
+        normalize_zoned(stated_ends)?
+    } else {
+        stated_ends.to_owned()
+    };
     let parse_stamp = |raw: &str| -> Result<crate::native::dates::Stamp, String> {
         if timing == "all-day" {
             return crate::native::dates::Stamp::parse(raw)
@@ -2101,12 +2149,12 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
             .filter(|stamp| stamp.time.is_some())
             .ok_or_else(|| "error: floating event time is invalid".to_owned())
     };
-    let start_stamp = parse_stamp(starts)?;
-    let end_stamp = parse_stamp(ends)?;
+    let start_stamp = parse_stamp(&starts)?;
+    let end_stamp = parse_stamp(&ends)?;
     let duration = if timing == "zoned" {
-        let start = centraid_vault::time::parse_instant_ms(starts)
+        let start = centraid_vault::time::parse_instant_ms(&starts)
             .ok_or_else(|| "error: event instant is invalid".to_owned())?;
-        let end = centraid_vault::time::parse_instant_ms(ends)
+        let end = centraid_vault::time::parse_instant_ms(&ends)
             .ok_or_else(|| "error: event instant is invalid".to_owned())?;
         end.checked_sub(start)
             .filter(|millis| *millis > 0)
@@ -2121,16 +2169,16 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
             / 60_000
     };
     let time_changed = row.date != Some(start_stamp)
-        || row.extra.get("starts_raw").map(String::as_str) != Some(starts)
-        || row.extra.get("ends_raw").map(String::as_str) != Some(ends)
+        || row.extra.get("starts_raw").map(String::as_str) != Some(starts.as_str())
+        || row.extra.get("ends_raw").map(String::as_str) != Some(ends.as_str())
         || row.extra.get("timing").map(String::as_str) != Some(timing.as_str())
         || row.extra.get("zone").map(String::as_str) != zone.as_deref()
         || row.fields.get("duration") != Some(&Val::Num(duration));
     if time_changed {
         row.date = Some(start_stamp);
         row.fields.insert("duration", Val::Num(duration));
-        row.extra.insert("starts_raw", starts.to_owned());
-        row.extra.insert("ends_raw", ends.to_owned());
+        row.extra.insert("starts_raw", starts);
+        row.extra.insert("ends_raw", ends);
         row.extra.insert("timing", timing.clone());
         if let Some(zone) = zone {
             row.extra.insert("zone", zone);
@@ -2149,6 +2197,107 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
 #[cfg(test)]
 mod event_edit_atomicity_tests {
     use super::*;
+
+    #[test]
+    fn zoned_end_only_edit_uses_the_existing_start_and_resolves_the_wall_clock() {
+        let id = "event-1";
+        let mut world = World::default();
+        world.rows.insert(
+            (Kind::Event, id.to_owned()),
+            Row {
+                kind: Kind::Event,
+                id: id.to_owned(),
+                name: "Call Riley".to_owned(),
+                date: Some(crate::native::dates::Stamp::parse("2026-11-29T14:00").unwrap()),
+                fields: BTreeMap::from([("duration", Val::Num(45))]),
+                trashed: false,
+                created: "2026-01-01T00:00:00.000Z".to_owned(),
+                updated: "2026-01-01T00:00:00.000Z".to_owned(),
+                extra: BTreeMap::from([
+                    ("starts_raw", "2026-11-29T22:00:00.000Z".to_owned()),
+                    ("ends_raw", "2026-11-29T22:45:00.000Z".to_owned()),
+                    ("timing", "zoned".to_owned()),
+                    ("zone", "America/Los_Angeles".to_owned()),
+                ]),
+            },
+        );
+
+        let changed = apply(
+            &mut world,
+            &mut BTreeMap::new(),
+            &Cx {
+                now: "2026-01-02T00:00:00.000Z".to_owned(),
+            },
+            "event.edit",
+            &json!({"id": id, "ends": "2026-11-29T15:00"}),
+        )
+        .expect("end-only event.edit projects from existing World start");
+
+        assert!(changed.ok);
+        let row = world.rows.get(&(Kind::Event, id.to_owned())).unwrap();
+        assert_eq!(row.fields.get("duration"), Some(&Val::Num(60)));
+        assert_eq!(
+            row.extra.get("starts_raw").map(String::as_str),
+            Some("2026-11-29T22:00:00.000Z")
+        );
+        assert_eq!(
+            row.extra.get("ends_raw").map(String::as_str),
+            Some("2026-11-29T23:00:00.000Z")
+        );
+        assert_eq!(
+            row.extra.get("zone").map(String::as_str),
+            Some("America/Los_Angeles")
+        );
+    }
+
+    #[test]
+    fn explicit_null_start_or_end_is_not_treated_as_omitted() {
+        let id = "event-1";
+        let mut world = World::default();
+        world.rows.insert(
+            (Kind::Event, id.to_owned()),
+            Row {
+                kind: Kind::Event,
+                id: id.to_owned(),
+                name: "Call Riley".to_owned(),
+                date: Some(crate::native::dates::Stamp::parse("2026-11-29T14:00").unwrap()),
+                fields: BTreeMap::from([("duration", Val::Num(45))]),
+                trashed: false,
+                created: "2026-01-01T00:00:00.000Z".to_owned(),
+                updated: "2026-01-01T00:00:00.000Z".to_owned(),
+                extra: BTreeMap::from([
+                    ("starts_raw", "2026-11-29T22:00:00.000Z".to_owned()),
+                    ("ends_raw", "2026-11-29T22:45:00.000Z".to_owned()),
+                    ("timing", "zoned".to_owned()),
+                    ("zone", "America/Los_Angeles".to_owned()),
+                ]),
+            },
+        );
+
+        for field in ["starts", "ends"] {
+            let before = world.clone();
+            let input = if field == "starts" {
+                json!({"id": id, "starts": null, "ends": "2026-11-29T15:00"})
+            } else {
+                json!({"id": id, "ends": null})
+            };
+            let result = apply(
+                &mut world,
+                &mut BTreeMap::new(),
+                &Cx {
+                    now: "2026-01-02T00:00:00.000Z".to_owned(),
+                },
+                "event.edit",
+                &input,
+            );
+
+            assert!(result.is_err(), "explicit null `{field}` must refuse");
+            assert!(
+                drift(&world, &before).is_empty(),
+                "explicit null `{field}` must leave World unchanged"
+            );
+        }
+    }
 
     #[test]
     fn invalid_time_does_not_leave_title_or_description_changes_in_world() {

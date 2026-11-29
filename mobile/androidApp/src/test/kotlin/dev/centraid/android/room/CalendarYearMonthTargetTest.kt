@@ -10,7 +10,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.Density
 import centraid.core.v1.RoomCalendarDay
 import centraid.core.v1.RoomCalendarGrid
 import centraid.core.v1.RoomCalendarView
+import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChoice
 import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomOption
@@ -28,6 +29,7 @@ import centraid.core.v1.RoomCanvasEvent
 import dev.centraid.android.theme.CentraidTheme
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,13 +100,14 @@ class CalendarYearMonthTargetTest {
 
     @Test
     fun largestTextStacksCalendarViewChoicesWithoutTruncatingMonth() {
+        val changes = mutableListOf<RoomChange>()
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(rule.density.density, 2f)) {
                 CentraidTheme(dark = false) {
                     RoomChoiceBlock(
                         choice = RoomChoice(
                             selector_id = "calendar/view",
-                            style = RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS,
+                            style = RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED,
                             options = listOf(
                                 RoomOption(id = "day", label = "Day"),
                                 RoomOption(id = "week", label = "Week"),
@@ -112,14 +115,39 @@ class CalendarYearMonthTargetTest {
                                 RoomOption(id = "list", label = "List"),
                             ),
                         ),
-                        onChange = {},
+                        onChange = changes::add,
                     )
                 }
             }
         }
 
-        rule.onNodeWithTag("calendar/view-month").assertIsDisplayed()
-        rule.onNodeWithText("Month", useUnmergedTree = true).assertIsDisplayed()
+        val optionIds = listOf("day", "week", "month", "list")
+        val bounds = optionIds.map { id ->
+            val node = rule.onNodeWithTag("kit-segment-$id")
+                .assertIsDisplayed()
+                .assertHasClickAction()
+            node.fetchSemanticsNode().boundsInRoot
+        }
+        val rootWidth = rule.onRoot().fetchSemanticsNode().boundsInRoot.width
+        bounds.forEach { target ->
+            assertTrue("segment should use the full row width", target.width >= rootWidth * 0.8f)
+            assertTrue("segment should meet the 44dp target minimum", target.height / rule.density.density >= 44f)
+        }
+        assertTrue(
+            "segments should stack as separate rows",
+            bounds.zipWithNext().all { (first, next) -> next.top > first.top },
+        )
+
+        rule.onNodeWithTag("kit-segment-month")
+            .assertContentDescriptionEquals("Month")
+            .performClick()
+        rule.onNodeWithTag("kit-segment-day").performClick()
+        rule.onNodeWithTag("kit-segment-week").performClick()
+        rule.onNodeWithTag("kit-segment-list").performClick()
+
+        assertEquals(listOf("month", "day", "week", "list"), changes.map { it.option })
+        assertEquals(listOf(1L, 2L, 3L, 4L), changes.map { it.seq })
+        assertEquals(listOf("calendar/view"), changes.map { it.selector_id }.distinct())
     }
 
     private fun yearDays() = (1..12).flatMap { month ->

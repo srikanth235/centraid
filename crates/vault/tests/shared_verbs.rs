@@ -690,12 +690,32 @@ fn a_purge_refuses_only_the_owner_the_founded_calendar_and_a_kind_in_use() {
         )?;
         Ok(())
     });
-    // A category with a line filed under it is deleted: the line is left uncategorised.
+    // Even one part blocks an ungrouped category purge until it is explicitly reassigned.
+    let category_writes = w.one::<i64>("SELECT writes FROM vault", &[]);
+    assert!(
+        w.refused("entity.purge", json!({"id": "category:food"}))
+            .contains("Reassign their parts")
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT writes FROM vault", &[]),
+        category_writes
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM txn_split WHERE txn_id = ?1", &[&line]),
+        1
+    );
+    w.ok(
+        "txn.categorize",
+        json!({"ids": [&line], "category_id": "category:housing"}),
+    );
     w.ok("entity.purge", json!({"id": "category:food"}));
     assert!(!w.exists("category:food"));
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM txn_split WHERE txn_id = ?1", &[&line]),
-        0
+        w.one::<String>(
+            "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1",
+            &[&line]
+        ),
+        "category:housing-900"
     );
     // A trash-less kind is deleted, not moved to the trash; a trash kind must be in it first.
     assert!(
@@ -1460,12 +1480,10 @@ fn empty_trash_with_nested_holders_always_succeeds() {
     }
 }
 
-/// Current behavior: losing a child category refiles its parts under the parent, and parts that
-/// then name one category become one. Purging an ungrouped category removes all parts on that line,
-/// leaving the unchanged transaction uncategorised; this test does not settle whether that should
-/// remain the product behavior.
+/// E3 owner decision (2026-11-29): a live group remains the destination for child parts, while
+/// an ungrouped category cannot be deleted while any transaction part names it.
 #[test]
-fn purging_an_ungrouped_split_category_uncategorizes_the_whole_line() {
+fn grouped_category_rolls_up_but_ungrouped_purge_waits_for_split_reassignment() {
     let w = World::new();
     let id = w.ok(
         "account.add",
@@ -1486,53 +1504,168 @@ fn purging_an_ungrouped_split_category_uncategorizes_the_whole_line() {
         .expect("an id")
         .to_owned();
     let line = |amount: i64, parts: serde_json::Value| {
-        w.ok(
-            "txn.add",
-            json!({ "account_id": id, "posted_on": "2026-03-01", "amount_minor": amount, "splits": parts }),
-        )["id"]
-            .as_str()
-            .expect("an id")
-            .to_owned()
+        w.ok("txn.add", json!({ "account_id": id, "posted_on": "2026-03-01", "amount_minor": amount, "splits": parts }))
+            ["id"].as_str().expect("an id").to_owned()
     };
     let split = line(
         -1_000,
         json!([
-            { "category_id": child, "amount_minor": -600 },
-            { "category_id": "category:food", "amount_minor": -100 },
-            { "category_id": "category:health.care", "amount_minor": -300 } ]),
+            { "category_id": child, "amount_minor": -600, "memo": "child" },
+            { "category_id": "category:food", "amount_minor": -100, "memo": "group" },
+            { "category_id": "category:health.care", "amount_minor": -300, "memo": "health" }
+        ]),
     );
+    w.ok("entity.purge", json!({ "id": child }));
+    assert_eq!(
+        w.one::<String>("SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1 ORDER BY position LIMIT 1", &[&split]),
+        "category:food-700"
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT SUM(amount_minor) FROM txn_split WHERE txn_id = ?1",
+            &[&split]
+        ),
+        -1_000
+    );
+
     let pets = line(
         -500,
         json!([
-            { "category_id": top, "amount_minor": -200 },
-            { "category_id": "category:health.care", "amount_minor": -300 } ]),
+            { "category_id": top, "amount_minor": -200, "memo": "food" },
+            { "category_id": "category:health.care", "amount_minor": -300, "memo": "clinic" }
+        ]),
     );
-    let sums = |line: &str| {
-        (
-            w.one::<i64>("SELECT COUNT(*) FROM txn_split WHERE txn_id = ?1", &[line]),
-            w.one::<i64>(
-                "SELECT COALESCE(SUM(amount_minor), 0) FROM txn_split WHERE txn_id = ?1",
-                &[line],
-            ),
-        )
-    };
-    w.ok("entity.purge", json!({ "id": child }));
+    let lone = line(
+        -125,
+        json!([
+            { "category_id": top, "amount_minor": -125, "memo": "only part" }
+        ]),
+    );
+    let before: Vec<(String, i64, Option<String>)> = w.vault().read(|connection| {
+        let mut statement = connection.prepare("SELECT category_id, amount_minor, memo FROM txn_split WHERE txn_id = ?1 ORDER BY position")?;
+        Ok(statement.query_map([&pets], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+    }).expect("split snapshot");
+    let top_writes = w.one::<i64>("SELECT writes FROM vault", &[]);
+    let reason = w.refused("entity.purge", json!({ "id": top }));
+    assert!(reason.contains("Reassign their parts"), "{reason}");
+    assert_eq!(w.one::<i64>("SELECT writes FROM vault", &[]), top_writes);
+    let after: Vec<(String, i64, Option<String>)> = w.vault().read(|connection| {
+        let mut statement = connection.prepare("SELECT category_id, amount_minor, memo FROM txn_split WHERE txn_id = ?1 ORDER BY position")?;
+        Ok(statement.query_map([&pets], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+    }).expect("split rows after refusal");
+    assert_eq!(after, before);
     assert_eq!(
-        sums(&split),
-        (2, -1_000),
-        "the two food parts became one and kept the sum"
+        w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&pets]),
+        -500
+    );
+    let lone_before = w.one::<String>(
+        "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1",
+        &[&lone],
+    );
+    assert_eq!(lone_before, format!("{top}-125"));
+    w.ok(
+        "txn.categorize",
+        json!({ "ids": [pets, lone], "category_id": "category:health.care" }),
+    );
+    w.ok("entity.purge", json!({ "id": top }));
+    assert_eq!(
+        w.one::<String>(
+            "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1",
+            &[&pets]
+        ),
+        "category:health.care-500"
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1 ORDER BY position LIMIT 1",
-            &[&split]
+            "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1",
+            &[&lone]
         ),
-        "category:food-700"
+        "category:health.care-125"
     );
-    w.ok("entity.purge", json!({ "id": top }));
-    assert_eq!(sums(&pets), (0, 0), "no group: the line is uncategorised");
     assert_eq!(
-        w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&pets]),
+        w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&lone]),
+        -125
+    );
+}
+
+#[test]
+fn purging_a_group_detaches_its_child_and_the_child_split_is_still_guarded() {
+    let w = World::new();
+    let account = w.ok(
+        "account.add",
+        json!({ "title": "A", "type": "checking", "currency": "USD" }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let group = w.ok("category.add", json!({ "title": "Household" }))["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let child = w.ok(
+        "category.add",
+        json!({ "title": "Pets", "parent_id": group }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let line = w.ok(
+        "txn.add",
+        json!({
+            "account_id": account, "posted_on": "2026-03-01", "amount_minor": -500,
+            "splits": [
+                { "category_id": child, "amount_minor": -200, "memo": "pets" },
+                { "category_id": "category:health.care", "amount_minor": -300, "memo": "clinic" }
+            ]
+        }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let before: Vec<(String, i64, Option<String>)> = w.vault().read(|connection| {
+        let mut statement = connection.prepare("SELECT category_id, amount_minor, memo FROM txn_split WHERE txn_id = ?1 ORDER BY position")?;
+        Ok(statement.query_map([&line], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+    }).expect("split snapshot");
+
+    // The current purge planner detaches top-level-eligible child categories; it does not purge
+    // their records or split references with the group.
+    w.ok("entity.purge", json!({ "id": group }));
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&group]),
+        0
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&child]),
+        1
+    );
+    assert_eq!(
+        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&child]),
+        None
+    );
+    let after_parent: Vec<(String, i64, Option<String>)> = w.vault().read(|connection| {
+        let mut statement = connection.prepare("SELECT category_id, amount_minor, memo FROM txn_split WHERE txn_id = ?1 ORDER BY position")?;
+        Ok(statement.query_map([&line], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+    }).expect("split rows after parent purge");
+    assert_eq!(after_parent, before);
+
+    let child_writes = w.one::<i64>("SELECT writes FROM vault", &[]);
+    let reason = w.refused("entity.purge", json!({ "id": child }));
+    assert!(reason.contains("Reassign their parts"), "{reason}");
+    assert_eq!(w.one::<i64>("SELECT writes FROM vault", &[]), child_writes);
+    w.ok(
+        "txn.categorize",
+        json!({ "ids": [line], "category_id": "category:health.care" }),
+    );
+    w.ok("entity.purge", json!({ "id": child }));
+    assert_eq!(
+        w.one::<String>(
+            "SELECT category_id || amount_minor FROM txn_split WHERE txn_id = ?1",
+            &[&line]
+        ),
+        "category:health.care-500"
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&line]),
         -500
     );
 }

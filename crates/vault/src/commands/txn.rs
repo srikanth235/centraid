@@ -175,13 +175,32 @@ pub(crate) fn check_split_sums(connection: &Connection, touched: &BTreeSet<Strin
     Ok(())
 }
 
-/// What a purge does with the parts filed under a category it is about to remove (E3, the case
-/// `PurgeRule::Drop` leaves to Money): **every part is filed again under the category's group when
-/// it has one that is not in the trash, so the line keeps summing and keeps its other parts, and
-/// two parts left under one category become one (amounts added, the first one's memo, in order);
-/// when it has none, every part of such a line goes and the line is uncategorised.** Trashing a
-/// category changes no line. A purge is never refused for it. The `Drop` that follows deletes what
-/// is left naming the category.
+/// Count distinct transactions that refer to any category in the purge planner's scope. This
+/// includes a lone part as well as a split transaction and uses `txn_split_by_category` seeks.
+pub(crate) fn ungrouped_purge_transactions(
+    connection: &Connection,
+    categories: &[String],
+) -> Result<usize> {
+    if categories.is_empty() {
+        return Ok(0);
+    }
+    let mut transactions = BTreeSet::new();
+    let mut statement = connection.prepare_cached(
+        "SELECT DISTINCT txn_id FROM txn_split INDEXED BY txn_split_by_category WHERE category_id = ?1",
+    )?;
+    for category in categories {
+        transactions.extend(
+            statement
+                .query_map([category], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        );
+    }
+    Ok(transactions.len())
+}
+
+/// Move parts to a live parent category, merging duplicate destinations while preserving the
+/// line sum and first memo. An ungrouped category has no fallback destination: command preflight
+/// refuses it while parts remain, and this check keeps any missed caller from dropping them.
 pub(crate) fn refile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Result<()> {
     let connection = ctx.connection();
     let group: Option<String> = connection
@@ -193,10 +212,14 @@ pub(crate) fn refile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Resul
         )
         .optional()?;
     let Some(group) = &group else {
-        connection.execute(
-            "DELETE FROM txn_split WHERE txn_id IN (SELECT txn_id FROM txn_split WHERE category_id = ?1)",
-            [category],
-        )?;
+        let scope = [category.to_owned()];
+        if ungrouped_purge_transactions(connection, &scope)? > 0 {
+            return Err(VaultError::InvalidInput {
+                name: "id".to_owned(),
+                detail: "Reassign every transaction part using this ungrouped category before permanently deleting it.".to_owned(),
+            });
+        }
+        connection.execute("DELETE FROM txn_split WHERE category_id = ?1", [category])?;
         return Ok(());
     };
     refile_parts_into(ctx, category, group)

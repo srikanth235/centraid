@@ -158,9 +158,14 @@ fn recurring_event_reschedule_refuses_series_change_and_one_off_reschedule_undoe
             .is_some_and(|text| text.contains("Call Riley")),
         "the one-off event is available: {one_off_found}"
     );
-    // `@n` names an issued result for the life of the session; this flow has prior find
-    // results for the recurring event. Use the stable row number shown by the one-off find.
-    let moved = session.call("edit", &json!({"rows":"#2", "args":{"date":"2026-12-01"}}));
+    let one_off_result = one_off_found["effect"]["result"]
+        .as_str()
+        .filter(|result| result.starts_with('@'))
+        .expect("find returns its issued result handle");
+    let moved = session.call(
+        "edit",
+        &json!({"rows":one_off_result, "args":{"date":"2026-12-01"}}),
+    );
     assert!(
         moved["text"]
             .as_str()
@@ -206,6 +211,11 @@ fn recurring_event_reschedule_refuses_series_change_and_one_off_reschedule_undoe
     let undo_drift = session.take_drift();
     assert!(undo_drift.is_empty(), "one-off Undo drift: {undo_drift:#?}");
 
+    let duration_turn = session.user("Change the one-off event duration after the move is undone.");
+    assert!(
+        !duration_turn["ends_turn"].as_bool().unwrap_or(false),
+        "duration edit starts a fresh turn: {duration_turn}"
+    );
     let one_off_for_duration = session.call("find", &json!({"kind":"event", "text":"Call Riley"}));
     assert!(
         one_off_for_duration["text"]
@@ -213,16 +223,24 @@ fn recurring_event_reschedule_refuses_series_change_and_one_off_reschedule_undoe
             .is_some_and(|text| text.contains("Call Riley")),
         "the one-off event is available for a duration edit: {one_off_for_duration}"
     );
-    let edited_duration = session.call("edit", &json!({"rows":"@1", "args":{"duration":"60"}}));
+    let one_off_duration_result = one_off_for_duration["effect"]["result"]
+        .as_str()
+        .filter(|result| result.starts_with('@'))
+        .expect("duration lookup returns its issued result handle");
+    let edited_duration = session.call(
+        "edit",
+        &json!({"rows":one_off_duration_result, "args":{"duration":"60"}}),
+    );
     assert!(
         edited_duration["text"]
             .as_str()
             .is_some_and(|text| !text.starts_with("error:")),
         "one-off duration edit remains supported: {edited_duration}"
     );
+    let duration_drift = session.take_drift();
     assert!(
-        session.take_drift().is_empty(),
-        "one-off duration edit drift must be empty"
+        duration_drift.is_empty(),
+        "one-off duration edit drift: {duration_drift:#?}"
     );
     let duration_edited = Reader::open(&path)
         .expect("typed reader opens")

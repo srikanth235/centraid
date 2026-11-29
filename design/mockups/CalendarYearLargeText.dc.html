@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Calendar year at largest text</title><script src="./support.js"></script></head>
+<body><x-dc><helmet><link rel="stylesheet" href="./tokens.css"><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet"><style>body{margin:0}button{font:inherit;color:inherit}</style></helmet>
+<div style="width:390px;height:844px;box-sizing:border-box;overflow-y:auto;background:var(--surface-plain-page);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);padding:52px 18px 20px;">
+  <div style="display:flex;align-items:center;gap:10px;height:44px;">
+    <button aria-label="Previous year" style="width:44px;height:44px;border:1px solid var(--surface-border);border-radius:22px;background:var(--glass-card);font-size:22px;">‹</button>
+    <h1 style="flex:1;margin:0;text-align:center;font-size:30px;letter-spacing:-.4px;">2026</h1>
+    <button aria-label="Next year" style="width:44px;height:44px;border:1px solid var(--surface-border);border-radius:22px;background:var(--glass-card);font-size:22px;">›</button>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;margin:4px 2px 10px;"><button aria-label="Calendar view: Year" style="height:44px;padding:0 14px;border:1px solid var(--surface-border);border-radius:22px;background:var(--glass-card);font-size:18px;font-weight:600;">Year⌄</button><span style="font-size:16px;color:var(--text-body);">Tap a month to open it</span></div>
+  <div aria-label="Calendar view choices" style="margin:12px 0 16px;">
+    <div style="font-size:14px;font-weight:600;letter-spacing:.04em;color:var(--text-meta);margin:0 4px 6px;">View</div>
+    <div role="radiogroup" style="display:flex;flex-direction:column;gap:2px;padding:3px;border-radius:12px;background:var(--surface-fill);">
+      <button role="radio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;font-size:22px;color:var(--text-meta);">Day</button>
+      <button role="radio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;font-size:22px;color:var(--text-meta);">Week</button>
+      <button role="radio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;font-size:22px;color:var(--text-meta);">Month</button>
+      <button role="radio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;font-size:22px;color:var(--text-meta);">List</button>
+    </div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(1,minmax(0,1fr));gap:12px;">
+    <button aria-label="Open January 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">January</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+          1  2  3  4
+ 5  6  7  8  9 10 11
+12 13 14 15 16 17 18
+19 20 21 22 23 24 25
+26 27 28 29 30 31
+</span></button>
+    <button aria-label="Open February 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">February</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+                   1
+ 2  3  4  5  6  7  8
+ 9 10 11 12 13 14 15
+16 17 18 19 20 21 22
+23 24 25 26 27 28
+</span></button>
+    <button aria-label="Open March 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">March</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+                   1
+ 2  3  4  5  6  7  8
+ 9 10 11 12 13 14 15
+16 17 18 19 20 21 22
+23 24 25 26 27 28 29
+30 31</span></button>
+    <button aria-label="Open April 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">April</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+       1  2  3  4  5
+ 6  7  8  9 10 11 12
+13 14 15 16 17 18 19
+20 21 22 23 24 25 26
+27 28 29 30
+</span></button>
+    <button aria-label="Open May 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">May</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+             1  2  3
+ 4  5  6  7  8  9 10
+11 12 13 14 15 16 17
+18 19 20 21 22 23 24
+25 26 27 28 29 30 31
+</span></button>
+    <button aria-label="Open June 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">June</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+ 1  2  3  4  5  6  7
+ 8  9 10 11 12 13 14
+15 16 17 18 19 20 21
+22 23 24 25 26 27 28
+29 30
+</span></button>
+    <button aria-label="Open July 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">July</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+       1  2  3  4  5
+ 6  7  8  9 10 11 12
+13 14 15 16 17 18 19
+20 21 22 23 24 25 26
+27 28 29 30 31
+</span></button>
+    <button aria-label="Open August 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">August</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+                1  2
+ 3  4  5  6  7  8  9
+10 11 12 13 14 15 16
+17 18 19 20 21 22 23
+24 25 26 27 28 29 30
+31</span></button>
+    <button aria-label="Open September 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">September</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+    1  2  3  4  5  6
+ 7  8  9 10 11 12 13
+14 15 16 17 18 19 20
+21 22 23 24 25 26 27
+28 29 30
+</span></button>
+    <button aria-label="Open October 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">October</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+          1  2  3  4
+ 5  6  7  8  9 10 11
+12 13 14 15 16 17 18
+19 20 21 22 23 24 25
+26 27 28 29 30 31
+</span></button>
+    <button aria-label="Open November 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">November</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+                   1
+ 2  3  4  5  6  7  8
+ 9 10 11 12 13 14 15
+16 17 18 19 20 21 22
+23 24 25 26 27 28 29
+30</span></button>
+    <button aria-label="Open December 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">December</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S
+    1  2  3  4  5  6
+ 7  8  9 10 11 12 13
+14 15 16 17 18 19 20
+21 22 23 24 25 26 27
+28 29 30 31
+</span></button>
+  </div>
+</div>
+</x-dc><script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>class Component extends DCLogic { renderVals() { return {}; } }</script></body></html>

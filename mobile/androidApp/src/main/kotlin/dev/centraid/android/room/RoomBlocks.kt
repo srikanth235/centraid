@@ -91,6 +91,7 @@ import dev.centraid.android.kit.KitLink
 import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.KitProgressBar
 import dev.centraid.android.kit.KitRowAction
+import dev.centraid.android.kit.KitSegment
 import dev.centraid.android.kit.KitSegmented
 import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.KitSwipeRow
@@ -567,11 +568,21 @@ internal fun RoomChoiceBlock(
         when (choice.style) {
             RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED -> {
                 val selected = choice.options.firstOrNull { it.selected }?.id.orEmpty()
-                KitSegmented(
-                    options = choice.options.map { it.id to it.label },
-                    selected = selected,
-                    onSelect = pick,
-                )
+                if (rememberLargestText()) {
+                    KitSegmented(
+                        segments = choice.options.map { option ->
+                            KitSegment(id = option.id, label = option.label, selected = option.selected)
+                        },
+                        testTag = "kit-segment",
+                        onPick = pick,
+                    )
+                } else {
+                    KitSegmented(
+                        options = choice.options.map { it.id to it.label },
+                        selected = selected,
+                        onSelect = pick,
+                    )
+                }
             }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS -> {
                 if (rememberLargestText()) {

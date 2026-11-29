@@ -1426,33 +1426,169 @@ fn a_purged_category_refiles_its_parts_under_its_group_and_the_line_keeps_summin
 }
 
 #[test]
-fn a_purged_category_with_no_group_leaves_a_split_line_uncategorised_and_a_purge_is_never_refused()
-{
-    let w = world("purge_group");
-    let id = account(&w, "Everyday");
-    let top = w.ok("category.add", json!({ "title": "Pets" }))["id"]
+fn an_ungrouped_category_purge_refuses_multi_part_lines_until_explicit_reassignment() {
+    // E3 owner decision, 2026-11-29: ungrouped category removal must not erase other parts.
+    let w = world("purge_ungrouped_split");
+    let account = account(&w, "Everyday");
+    let pets = category(&w, "Pets", None);
+    let line = w.ok(
+        "txn.add",
+        json!({
+            "account_id": account,
+            "posted_on": "2026-03-01",
+            "amount_minor": -500,
+            "title": "Mixed care",
+            "splits": [
+                { "category_id": pets, "amount_minor": -200, "memo": "food" },
+                { "category_id": "category:health.care", "amount_minor": -300, "memo": "clinic" }
+            ]
+        }),
+    )["id"]
         .as_str()
-        .expect("an id")
+        .expect("transaction id")
         .to_owned();
-    let split = hand(&w, &id, "2026-03-01", -1_000, "Mixed");
+    // Repeated uses of one category are still distinct parts and must receive the same protection.
+    let repeated = w.ok(
+        "txn.add",
+        json!({
+            "account_id": account, "posted_on": "2026-03-02", "amount_minor": -500,
+            "title": "Repeated category",
+            "splits": [
+                { "category_id": pets, "amount_minor": -50, "memo": "small" },
+                { "category_id": pets, "amount_minor": -150, "memo": "large" },
+                { "category_id": "category:health.care", "amount_minor": -300, "memo": "clinic" }
+            ]
+        }),
+    )["id"]
+        .as_str()
+        .expect("transaction id")
+        .to_owned();
     w.ok(
-        "txn.split",
-        json!({ "id": split, "parts": [
-            { "category_id": top, "amount_minor": -600 },
-            { "category_id": "category:health.care", "amount_minor": -400 } ] }),
+        "budget.set",
+        json!({
+            "month": "2026-03", "category_id": pets, "amount_minor": 20_000
+        }),
     );
-    let whole = hand(&w, &id, "2026-03-02", -300, "Only pets");
+    w.ok(
+        "budget.set",
+        json!({
+            "month": "2026-03", "category_id": "category:health.care", "amount_minor": 30_000
+        }),
+    );
+    let split_rows = |id: &str| {
+        w.vault().read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT position, category_id, amount_minor, memo FROM txn_split WHERE txn_id = ?1 ORDER BY position"
+            )?;
+            Ok(statement.query_map([id], |row| {
+                Ok((row.get::<_, f64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, Option<String>>(3)?))
+            })?.collect::<rusqlite::Result<Vec<_>>>()?)
+        }).expect("split rows")
+    };
+    let budgets = || {
+        w.vault().read(|connection| {
+        let mut statement = connection.prepare(
+            "SELECT category_id, amount_minor, carry FROM budget WHERE month = '2026-03' ORDER BY category_id"
+        )?;
+        Ok(statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, bool>(2)?))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }).expect("budget rows")
+    };
+    let parts_before = [split_rows(&line), split_rows(&repeated)];
+    let budgets_before = budgets();
+    let writes_before = w.one::<i64>("SELECT writes FROM vault", &[]);
+    let reason = w.refused("entity.purge", json!({ "id": pets }));
+    assert!(reason.contains("2 transactions"), "{reason}");
+    assert!(reason.contains("Reassign their parts"), "{reason}");
+    assert_eq!(
+        split_rows(&line),
+        parts_before[0],
+        "refusal preserves each part, memo, and position"
+    );
+    assert_eq!(
+        split_rows(&repeated),
+        parts_before[1],
+        "repeated-category parts remain distinct and intact"
+    );
+    assert_eq!(
+        budgets(),
+        budgets_before,
+        "refusal leaves both category budgets untouched"
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT writes FROM vault", &[]),
+        writes_before,
+        "refusal commits no writes"
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&line]),
+        -500
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE id = ?1 AND deleted_at IS NULL",
+            &[&pets]
+        ),
+        1
+    );
+
+    // An explicit member reassignment preserves the line's amount before purge is retried.
     w.ok(
         "txn.categorize",
-        json!({ "ids": [whole], "category_id": top }),
+        json!({ "ids": [line, repeated], "category_id": "category:health.care" }),
     );
-    // With no group to roll up to, the parts go and the lines are uncategorised.
-    w.ok("entity.purge", json!({ "id": top }));
-    assert!(parts(&w, &split).is_empty());
-    assert!(parts(&w, &whole).is_empty());
+    w.ok("entity.purge", json!({ "id": pets }));
     assert_eq!(
-        w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&split]),
-        -1_000
+        parts(&w, &line),
+        [("category:health.care".to_owned(), -500)]
+    );
+    assert_eq!(
+        parts(&w, &repeated),
+        [("category:health.care".to_owned(), -500)]
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&line]),
+        -500
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&repeated]),
+        -500
+    );
+
+    // Even a lone category part blocks an ungrouped purge until explicitly reassigned.
+    let lone_category = category(&w, "One part", None);
+    let lone = hand(&w, &account, "2026-03-03", -125, "Single category");
+    w.ok(
+        "txn.categorize",
+        json!({ "ids": [lone], "category_id": lone_category }),
+    );
+    let lone_before = split_rows(&lone);
+    let lone_writes = w.one::<i64>("SELECT writes FROM vault", &[]);
+    let reason = w.refused("entity.purge", json!({ "id": lone_category }));
+    assert!(reason.contains("1 transaction"), "{reason}");
+    assert_eq!(
+        split_rows(&lone),
+        lone_before,
+        "single part is unchanged on refusal"
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT writes FROM vault", &[]),
+        lone_writes,
+        "single-part refusal commits no writes"
+    );
+    w.ok(
+        "txn.categorize",
+        json!({ "ids": [lone], "category_id": "category:health.care" }),
+    );
+    w.ok("entity.purge", json!({ "id": lone_category }));
+    assert_eq!(
+        parts(&w, &lone),
+        [("category:health.care".to_owned(), -125)]
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&lone]),
+        -125
     );
 }
 

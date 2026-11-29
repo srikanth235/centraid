@@ -558,9 +558,9 @@ pub enum PurgeRule {
     /// a holder that has no trash lets what may sit at the top move there and purges the rest.
     /// A purge is never refused for what its target holds.
     Home,
-    /// The referrer's own row goes and nothing else: a split filed under a purged category. A line
-    /// left with other parts must still sum to its amount, so Money first files the parts again
-    /// under the category's group, or, with no group, drops them all
+    /// The referrer's own row goes and nothing else: a split filed under a purged category. Money
+    /// first files the parts again under a live group. Without a live group, any transaction part
+    /// in the category subtree blocks the purge until the member reassigns it
     /// ([`crate::commands::txn::refile_parts_of`]).
     Drop,
 }
@@ -604,10 +604,62 @@ pub(crate) fn protected(connection: &Connection, found: &Found) -> Result<Option
     Ok(None)
 }
 
+/// Category children are the only held rows whose purge destination is their parent category.
+/// Reuse the normal purge-child planner to collect just that category subtree before checking the
+/// final group destination; no row is changed during this preflight.
+fn category_purge_scope(connection: &Connection, root: &str) -> Result<Vec<String>> {
+    let mut categories = Vec::new();
+    let mut pending = vec![root.to_owned()];
+    let mut seen = HashSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let Some(found) = find(connection, &id)? else {
+            continue;
+        };
+        if found.kind != Kind::Category {
+            continue;
+        }
+        categories.push(id.clone());
+        for child in purge_children(connection, &id, &found, None)? {
+            if find(connection, &child)?.is_some_and(|child| child.kind == Kind::Category) {
+                pending.push(child);
+            }
+        }
+    }
+    Ok(categories)
+}
+
 /// A sentence when this kind of entity cannot be purged as it stands.
 fn purge_refusal(connection: &Connection, found: &Found) -> Result<Option<String>> {
     if let Some(sentence) = protected(connection, found)? {
         return Ok(Some(sentence));
+    }
+    if found.kind == Kind::Category {
+        let live_group: Option<String> = connection
+            .query_row(
+                "SELECT g.id FROM entity c JOIN entity g ON g.id = c.parent_id
+                  WHERE c.id = ?1 AND g.deleted_at IS NULL",
+                [&found.id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if live_group.is_none() {
+            let scope = category_purge_scope(connection, &found.id)?;
+            let affected = crate::commands::txn::ungrouped_purge_transactions(connection, &scope)?;
+            if affected > 0 {
+                return Ok(Some(format!(
+                    "“{}” is used in {affected} {}. Reassign their parts before permanently deleting this category.",
+                    found.title,
+                    if affected == 1 {
+                        "transaction"
+                    } else {
+                        "transactions"
+                    }
+                )));
+            }
+        }
     }
     for (table, columns, rule) in PURGE_RULES {
         let first = columns.split(',').next().unwrap_or_default();
