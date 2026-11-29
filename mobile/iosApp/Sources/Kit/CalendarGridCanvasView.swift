@@ -928,7 +928,7 @@ struct CalendarGridCanvasView: View {
     private var yearView: some View {
         let monthColumnCount = dynamicTypeSize >= Theme.reflowSize ? 1 : 3
         let monthColumns = Array(repeating: GridItem(.flexible(), spacing: 12), count: monthColumnCount)
-        let miniColumns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 7)
+        let miniColumns = Array(repeating: GridItem(.flexible(minimum: 10), spacing: 1), count: 7)
 
         return ScrollView {
             LazyVGrid(columns: monthColumns, alignment: .leading, spacing: 16) {
@@ -942,10 +942,10 @@ struct CalendarGridCanvasView: View {
                                 .kitHeld()
                                 .foregroundStyle(Surface.ink)
                             LazyVGrid(columns: miniColumns, spacing: 4) {
-                                ForEach(0..<group.leadingBlankCount, id: \.self) { _ in
-                                    Color.clear.frame(height: 21)
+                                ForEach(0..<group.leadingBlankCount, id: \.self) { blank in
+                                    Color.clear.frame(height: 21).id("blank-\(blank)")
                                 }
-                                ForEach(Array(group.days.enumerated()), id: \.offset) { _, day in
+                                ForEach(group.days, id: \.day) { day in
                                     VStack(spacing: 1) {
                                         Text(CalendarGridMath.yearCellLabel(day))
                                             .kitType(.badge)
@@ -955,7 +955,9 @@ struct CalendarGridCanvasView: View {
                                                     ? Color.white
                                                     : (day.inScope ? Surface.ink : Surface.meta)
                                             )
-                                            .frame(width: 18, height: 18)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.6)
+                                            .frame(minWidth: 14, maxWidth: 18, minHeight: 18, maxHeight: 18)
                                             .background {
                                                 if day.today { Circle().fill(accent.fill) }
                                             }
