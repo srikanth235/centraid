@@ -555,6 +555,14 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("", q(&section.heading)),
                     ("count", q(&section.count_label)),
                     ("next", sel(&section.next_page_selector_id)),
+                    (
+                        "style",
+                        wire::RoomSectionStyle::try_from(section.style)
+                            .ok()
+                            .filter(|style| *style != wire::RoomSectionStyle::Unspecified)
+                            .map(|style| lower(style.as_str_name(), "ROOM_SECTION_STYLE_"))
+                            .unwrap_or_default(),
+                    ),
                 ],
             );
             if let Some(trailing) = &section.trailing {

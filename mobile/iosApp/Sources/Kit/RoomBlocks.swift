@@ -331,22 +331,48 @@ struct RoomSectionBlock: View {
     let section: Centraid_Core_V1_RoomSection
     let callbacks: RoomCallbacks
 
+    /// The heading as the section's style reads it: a small caps group label, a page title in ink,
+    /// or a bold day.
+    @ViewBuilder private var heading: some View {
+        switch section.style {
+        case .title:
+            Text(section.heading)
+                .kitType(.section)
+                .foregroundStyle(Surface.ink)
+                .accessibilityAddTraits(.isHeader)
+        case .day:
+            Text(section.heading)
+                .kitType(.row)
+                .fontWeight(.bold)
+                .foregroundStyle(Surface.ink)
+                .accessibilityAddTraits(.isHeader)
+        default:
+            Text(section.heading)
+                .kitType(.group)
+                .foregroundStyle(Surface.meta)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !section.heading.isEmpty || !section.countLabel.isEmpty || section.hasTrailing {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if !section.heading.isEmpty {
-                        Text(section.heading)
-                            .kitType(.group)
-                            .foregroundStyle(Surface.meta)
-                            .accessibilityAddTraits(.isHeader)
+                        heading
                     }
-                    if !section.countLabel.isEmpty {
+                    if !section.countLabel.isEmpty, section.style != .day {
                         Text(section.countLabel)
                             .kitType(.group)
                             .foregroundStyle(Surface.meta)
                     }
                     Spacer(minLength: 0)
+                    if !section.countLabel.isEmpty, section.style == .day {
+                        Text(section.countLabel)
+                            .kitType(.row)
+                            .monospacedDigit()
+                            .foregroundStyle(Surface.meta)
+                    }
                     if section.hasTrailing, !section.trailing.label.isEmpty {
                         KitLink(
                             label: section.trailing.label,
@@ -358,8 +384,8 @@ struct RoomSectionBlock: View {
                     }
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.top, 16)
-                .padding(.bottom, 6)
+                .padding(.top, section.style == .title ? 20 : 16)
+                .padding(.bottom, section.style == .title ? 12 : 6)
             }
             VStack(spacing: 0) {
                 ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, block in

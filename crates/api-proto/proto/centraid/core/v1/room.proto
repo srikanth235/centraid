@@ -308,6 +308,16 @@ message RoomSection {
   RoomAction trailing = 4;
   repeated RoomBlock blocks = 5;
   string next_page_selector_id = 6;
+  RoomSectionStyle style = 19;
+}
+
+// How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
+// ink (Photos' months, Collections' shelves). DAY: a bold day with its count (a total) at the
+// trailing edge (Money's days).
+enum RoomSectionStyle {
+  ROOM_SECTION_STYLE_UNSPECIFIED = 0;
+  ROOM_SECTION_STYLE_TITLE = 1;
+  ROOM_SECTION_STYLE_DAY = 2;
 }
 
 message RoomHero {

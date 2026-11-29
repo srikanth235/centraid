@@ -77,6 +77,7 @@ import centraid.core.v1.RoomProgress
 import centraid.core.v1.RoomProse
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSection
+import centraid.core.v1.RoomSectionStyle
 import centraid.core.v1.RoomTiles
 import centraid.core.v1.RoomTone
 import centraid.core.v1.RoomTrash
@@ -370,15 +371,36 @@ internal fun RoomSectionBlock(
                 Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val label = if (section.count_label.isNotEmpty()) {
-                    "${section.heading} · ${section.count_label}"
-                } else {
-                    section.heading
-                }
-                if (label.isNotEmpty()) {
-                    KitText(label, KitType.Group, Surface.meta, Modifier.weight(1f).semantics { heading() })
-                } else {
-                    Spacer(Modifier.weight(1f))
+                when (section.style) {
+                    RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> KitText(
+                        section.heading,
+                        KitType.Section,
+                        Surface.ink,
+                        Modifier.weight(1f).padding(top = 12.dp).semantics { heading() },
+                    )
+                    RoomSectionStyle.ROOM_SECTION_STYLE_DAY -> {
+                        Text(
+                            section.heading,
+                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
+                            color = Surface.ink,
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
+                        if (section.count_label.isNotEmpty()) {
+                            KitText(section.count_label, KitType.Row, Surface.meta)
+                        }
+                    }
+                    else -> {
+                        val label = if (section.count_label.isNotEmpty()) {
+                            "${section.heading} · ${section.count_label}"
+                        } else {
+                            section.heading
+                        }
+                        if (label.isNotEmpty()) {
+                            KitText(label, KitType.Group, Surface.meta, Modifier.weight(1f).semantics { heading() })
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
                 section.trailing?.let { trailing ->
                     KitLink(

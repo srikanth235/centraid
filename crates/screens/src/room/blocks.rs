@@ -227,6 +227,12 @@ impl Section {
     }
 
     #[must_use]
+    pub fn style(mut self, style: wire::RoomSectionStyle) -> Self {
+        self.0.style = style as i32;
+        self
+    }
+
+    #[must_use]
     pub fn block(mut self, block: wire::RoomBlock) -> Self {
         self.0.blocks.push(block);
         self
