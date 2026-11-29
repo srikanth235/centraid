@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
@@ -88,6 +89,7 @@ import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitChip
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitLink
+import dev.centraid.android.kit.hueColor
 import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.KitProgressBar
 import dev.centraid.android.kit.KitRowAction
@@ -208,6 +210,27 @@ internal fun RoomMarkView(
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(iconKey = "Image", tint = Surface.meta, size = (size.value * 0.5f).dp)
+            }
+        }
+        mark.initials != null -> {
+            val initials = mark.initials!!
+            val ground = if (initials.hue_key.isEmpty()) Surface.tile else hueColor(initials.hue_key)
+            val shape = if (initials.round) CircleShape else RoundedCornerShape((size.value * 0.28f).dp)
+            Box(
+                modifier
+                    .size(size)
+                    .clip(shape)
+                    .background(ground)
+                    .clearAndSetSemantics { },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    initials.text,
+                    color = Color.White,
+                    fontSize = (size.value * 0.42f).sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
             }
         }
         mark.check != null -> RoomCheckView(mark.check!!, onTap, modifier)

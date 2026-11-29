@@ -26,6 +26,17 @@ pub fn glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
 }
 
 #[must_use]
+pub fn initials_mark(text: &str, hue_key: &str, round: bool) -> wire::RoomMark {
+    wire::RoomMark {
+        kind: Some(wire::room_mark::Kind::Initials(wire::RoomInitials {
+            text: text.to_owned(),
+            hue_key: hue_key.to_owned(),
+            round,
+        })),
+    }
+}
+
+#[must_use]
 pub fn thumb_mark(reference: &str, alt: &str, hue_key: &str) -> wire::RoomMark {
     wire::RoomMark {
         kind: Some(wire::room_mark::Kind::Thumb(wire::RoomThumb {
