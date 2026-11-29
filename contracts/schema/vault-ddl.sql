@@ -142,6 +142,9 @@ CREATE INDEX link_by_b ON link(b, a);
 -- index locker_item_by_type on locker_item
 CREATE INDEX locker_item_by_type ON locker_item(type, id);
 
+-- index locker_item_by_used on locker_item
+CREATE INDEX locker_item_by_used ON locker_item(last_used_at, id) WHERE last_used_at IS NOT NULL;
+
 -- index locker_item_field_by_blob on locker_item_field
 CREATE INDEX locker_item_field_by_blob ON locker_item_field(value_blob) WHERE value_blob IS NOT NULL;
 

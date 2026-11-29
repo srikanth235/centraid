@@ -286,6 +286,30 @@ pub const EXPIRY_ALERTS: Read<LockerExpiryAlert> = read(
 
 pub const TRASH: Read<Trashed> = trash!("locker.trash", "'locker_item'");
 
+/// Locker home's "Recently used": the three items used last.
+pub const RECENTLY_USED: Read<LockerItemSummary> = read(
+    ReadDecl {
+        name: "locker.recently_used",
+        shape: Shape::PagedList,
+        sql: "SELECT l.id, e.title, l.type AS item_type, l.compromised, l.last_used_at, \
+                     e.starred_at, l.last_used_at AS at, \
+                     (SELECT f.value_text FROM locker_item_field f \
+                       WHERE f.item_id = l.id AND f.field_key = 'username' LIMIT 1) AS username, \
+                     EXISTS (SELECT 1 FROM locker_item_field f \
+                       WHERE f.item_id = l.id AND f.kind = 'otp') AS has_code \
+              FROM locker_item l INDEXED BY locker_item_by_used CROSS JOIN entity e ON e.id = l.id \
+              WHERE l.last_used_at IS NOT NULL AND e.deleted_at IS NULL \
+                AND (l.last_used_at, l.id) < (:a, :b) \
+              ORDER BY l.last_used_at DESC, l.id DESC LIMIT :n",
+        params: &[],
+        reads: &["locker_item"],
+        across: &["entity", "locker_item_field"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc("at", "a"), desc("id", "b")],
+    },
+    LockerItemSummary::of,
+);
+
 /// Locker home's tiles: live items, those keeping a one-time code, cards, Wi-Fi networks, and the
 /// items in trash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -344,6 +368,7 @@ pub const READS: &[ReadDecl] = &[
     EXPIRY_ALERTS.decl,
     TRASH.decl,
     COUNTS.decl,
+    RECENTLY_USED.decl,
 ];
 
 pub const KINDS: &[KindDecl] = &[KindDecl::new(

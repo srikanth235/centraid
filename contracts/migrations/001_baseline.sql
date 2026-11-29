@@ -1217,6 +1217,7 @@ CREATE TABLE locker_item (
   FOREIGN KEY (type, type_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
 CREATE INDEX locker_item_by_type ON locker_item(type, id);
+CREATE INDEX locker_item_by_used ON locker_item(last_used_at, id) WHERE last_used_at IS NOT NULL;
 
 -- I2-I5, I7, I8. Every type's fields (built-in, template, custom) live uniformly here.
 --   field_key  stable for the built-in keys of all 15 types (NULL for custom and template fields); no

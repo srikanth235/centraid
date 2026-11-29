@@ -15,6 +15,7 @@ catalog! {
     plain lock_now = ("Lock now", "Lock now");
     plain starred_note = ("Secrets stay hidden until you reveal them", "Secrets stay hidden until you reveal them");
     plain chip_code = ("Code", "Code");
+    plain recently_used = ("Recently used", "Recently used");
     plain tile_all = ("All", "All");
     plain tile_codes = ("Codes", "Codes");
     plain tile_cards = ("Cards", "Cards");

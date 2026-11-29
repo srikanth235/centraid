@@ -277,6 +277,34 @@ fn item_row(
     selecting: bool,
     selected: bool,
 ) -> wire::RoomBlock {
+    item_row_marked(
+        sel,
+        item,
+        selecting,
+        selected,
+        blocks::initials_mark(&initial_of(&item.title), "", false),
+    )
+}
+
+/// The type's glyph in its colour: how "Recently used" marks an item.
+fn type_mark(item_type: &str) -> wire::RoomMark {
+    let (icon, hue) = match item_type {
+        "wifi" => ("Wifi", "petrol"),
+        "card" => ("Receipt", "violet"),
+        "note" => ("FileText", "graphite"),
+        "identity" => ("User", "blue"),
+        _ => ("Key", "blue"),
+    };
+    blocks::glyph_mark(icon, hue)
+}
+
+fn item_row_marked(
+    sel: &mut Sel,
+    item: &reads::LockerItemSummary,
+    selecting: bool,
+    selected: bool,
+    mark: wire::RoomMark,
+) -> wire::RoomBlock {
     let id = &item.id;
     let starred = item.starred_at.is_some();
     let star_act = if starred {
@@ -358,7 +386,7 @@ fn item_row(
         None => type_label(&item.item_type),
     };
     let mut row = blocks::row(sel, &format!("row/{id}"), &item.title, tap)
-        .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
+        .mark(mark)
         .meta(&meta)
         .selected(selected);
     if item.has_code {
@@ -602,10 +630,47 @@ impl RoomScreen for LockerItemsRoom {
                         .into_block(),
                 );
             }
-            let starred_shown = !starred.is_empty() && self.filter_type.is_none();
+            let starred_ids: std::collections::BTreeSet<&str> =
+                starred.iter().map(|item| item.id.as_str()).collect();
+            let recent_rows = if self.filter_type.is_none() {
+                b.reload(&reads::RECENTLY_USED, &Args::new(), 3)
+                    .map(|answer| answer.rows)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let recent: Vec<&reads::LockerItemSummary> = recent_rows
+                .iter()
+                .filter(|item| !starred_ids.contains(item.id.as_str()))
+                .take(3)
+                .collect();
+            if !recent.is_empty() {
+                let rows: Vec<wire::RoomBlock> = recent
+                    .iter()
+                    .map(|item| {
+                        item_row_marked(
+                            &mut b.sel,
+                            item,
+                            selecting,
+                            b.ui.is_picked(&item.id),
+                            type_mark(&item.item_type),
+                        )
+                    })
+                    .collect();
+                out.push(
+                    blocks::section(&mut b.sel, "section/recent", &words::recently_used(EN))
+                        .blocks(rows)
+                        .into_block(),
+                );
+            }
+            let shown_above: std::collections::BTreeSet<&str> = starred_ids
+                .iter()
+                .copied()
+                .chain(recent.iter().map(|item| item.id.as_str()))
+                .collect();
             let rows: Vec<wire::RoomBlock> = filtered
                 .iter()
-                .filter(|item| !(starred_shown && item.starred_at.is_some()))
+                .filter(|item| !shown_above.contains(item.id.as_str()))
                 .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
                 .collect();
             let section_is_empty = rows.is_empty();
@@ -614,7 +679,7 @@ impl RoomScreen for LockerItemsRoom {
             if page.next.is_some() {
                 section = section.next_page(&mut b.sel, "section/items/next");
             }
-            if !(starred_shown && section_is_empty) {
+            if shown_above.is_empty() || !section_is_empty {
                 out.push(section.into_block());
             }
             out

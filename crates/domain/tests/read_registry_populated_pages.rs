@@ -483,6 +483,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     world.ok("flag.set", json!({ "id": document, "flag": "starred" }));
     world.ok("flag.set", json!({ "id": photo, "flag": "starred" }));
     world.ok("flag.set", json!({ "id": locker_item, "flag": "starred" }));
+    world.ok("locker.mark_used", json!({ "item_id": locker_item }));
     world.ok(
         "edge.add",
         json!({ "from": album, "rel": "contains", "to": photo }),
@@ -749,7 +750,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         );
     }
     assert_eq!(
-        checked, 96,
+        checked, 97,
         "all registered PagedList declarations were visited"
     );
     assert!(
