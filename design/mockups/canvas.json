@@ -3857,6 +3857,22 @@
       "x": 1410,
       "y": 2968
     },
+    "PartPhotoShelves.dc.html": {
+      "h": 1100,
+      "page": "parts",
+      "title": "Part · PhotoShelves",
+      "w": 390,
+      "x": 470,
+      "y": 6100
+    },
+    "PartPhotoShelvesDark.dc.html": {
+      "h": 1100,
+      "page": "dark",
+      "title": "Part · PhotoShelves · dark",
+      "w": 390,
+      "x": 470,
+      "y": 6100
+    },
     "PartProgress.dc.html": {
       "h": 800,
       "page": "parts",
@@ -4368,6 +4384,22 @@
       "w": 390,
       "x": 940,
       "y": 12760
+    },
+    "PhotosCollections.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Collections",
+      "w": 390,
+      "x": 2350,
+      "y": 16240
+    },
+    "PhotosCollectionsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Collections · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 16240
     },
     "PhotosFilteredEmpty.dc.html": {
       "h": 844,

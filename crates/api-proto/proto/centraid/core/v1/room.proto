@@ -195,6 +195,7 @@ message RoomBlock {
     RoomNoteEditor note_editor = 42;
     RoomChart chart = 43;
     RoomIntro intro = 60;
+    RoomPhotoShelves photo_shelves = 61;
   }
 }
 
@@ -906,6 +907,27 @@ message RoomPhotoViewer {
   bool slideshow = 10;
   // The viewer's verbs under the photo, in board order; `on` lights a toggle (Starred, Info open).
   repeated RoomPhotoVerb toolbar = 11;
+  // The viewer draws its own bar (PhotoViewer): Close at the leading edge, the title and the line
+  // under it centred, the menu at the trailing edge.
+  string title = 12;
+  string subtitle = 13;
+  string close_selector_id = 14;
+}
+
+// A strip of shelf cards that scrolls sideways (PartPhotoShelves): an album or a pinned shelf.
+message RoomPhotoShelves {
+  repeated RoomPhotoShelf shelves = 1;
+}
+
+message RoomPhotoShelf {
+  string selector_id = 1;
+  string title = 2;
+  // "48", "Empty".
+  string count_label = 3;
+  // The cover photo; absent draws `glyph` on a quiet tile.
+  RoomThumb cover = 4;
+  RoomGlyph glyph = 5;
+  string a11y_label = 6;
 }
 
 message RoomPhotoVerb {

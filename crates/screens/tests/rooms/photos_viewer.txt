@@ -1,5 +1,5 @@
 room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
-  header title="Golden Gate Fog" subtitle="10:15 · Baker Beach"
+  header title="Golden Gate Fog"
     back "Photos" #back
     key menu sym="MoreHoriz" "More" #header/more
       menu #viewer/menu
@@ -15,7 +15,7 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
           item "Move to trash" destructive #viewer/menu/trash
   ready
     photo_grid unspecified
-      viewer index=1 count=2 tile=#tile/01900000-0000-7000-8000-000000003010 previous="01900000-0000-7000-8000-000000003020"
+      viewer index=1 count=2 tile=#tile/01900000-0000-7000-8000-000000003010 previous="01900000-0000-7000-8000-000000003020" title="Golden Gate Fog" line="10:15 · Baker Beach" close=#back
         media image #viewer/media thumb="01900000-0000-7000-8000-000000003010" caption="Golden Gate Fog"
         verb on "Unstar" sym="Star" #viewer/verb/star
         verb "Info" sym="Info" #viewer/verb/info

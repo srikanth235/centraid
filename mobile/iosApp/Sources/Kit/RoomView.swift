@@ -75,6 +75,13 @@ struct RoomView: View {
 
     private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
 
+    /// A photo viewer that draws its own bar (Close, centred title, menu), so the system bar steps aside.
+    private var ownsChrome: Bool {
+        guard case .ready(let ready)? = room.state, let first = ready.blocks.first,
+              case .photoGrid(let grid)? = first.kind else { return false }
+        return grid.hasViewer && !grid.viewer.title.isEmpty
+    }
+
     private var callbacks: RoomCallbacks {
         RoomCallbacks(
             tap: { store.tap(instance: shown.instance, selectorID: $0) },
@@ -142,9 +149,9 @@ struct RoomView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
-            if !lockedUp { roomToolbar(largeLeadingTitle: largeLeadingTitle) }
+            if !lockedUp && !ownsChrome { roomToolbar(largeLeadingTitle: largeLeadingTitle) }
         }
-        .toolbar(lockedUp ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(lockedUp || ownsChrome ? .hidden : .automatic, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             roomBottomChrome
                 .readableColumn()

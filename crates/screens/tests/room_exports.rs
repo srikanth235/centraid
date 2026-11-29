@@ -403,8 +403,7 @@ fn every_non_locker_export_runs_owner_check_then_real_formatter_and_save_cleanup
         ("people", "home", "more/export", None, ".vcf"),
         ("people/lists", "people", "more/export", None, ".vcf"),
         ("photos", "home", "more/export", None, ".zip"),
-        ("photos/albums", "photos", "more/export", None, ".zip"),
-        ("photos/places", "photos", "more/export", None, ".zip"),
+        ("photos/collections", "photos", "more/export", None, ".zip"),
         ("reminders", "home", "more/export", None, ".ics"),
         (
             "health",

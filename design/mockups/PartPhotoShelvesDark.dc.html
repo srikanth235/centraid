@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Part: PhotoShelves (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div data-theme="dark" style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 28px;">
+  <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 700;">PhotoShelves</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">A strip of shelf cards that scrolls sideways: an album or a pinned shelf, its cover (or its glyph when it has none), its name and how many it holds.</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">A SHELF WITH A COVER</div>
+  <div style="padding: 0 20px;">
+    <!-- variant:cover -->
+    <a href="PhotosShelfDark.dc.html" style="display: flex; flex-direction: column; gap: 6px; width: 150px; flex-shrink: 0; text-decoration: none; color: var(--text-ink);">
+      <div data-keep role="img" aria-label="Cover" style="width: 150px; height: 150px; border-radius: 16px; background: linear-gradient(160deg, #F2C9A0, #D9784E 60%, #A84A3A);"></div>
+      <div><div data-slot="t0" style="font-size: 15px; font-weight: 600;">Summer 2026</div><div data-slot="t1" style="font-size: 13px; color: var(--text-meta);">48</div></div>
+    </a>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">A SHELF WITHOUT ONE</div>
+  <div style="padding: 0 20px;">
+    <!-- variant:glyph -->
+    <a href="PhotosShelfDark.dc.html" style="display: flex; flex-direction: column; gap: 6px; width: 150px; flex-shrink: 0; text-decoration: none; color: var(--text-ink);">
+      <div style="width: 150px; height: 150px; border-radius: 16px; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--app-photos)" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.7 5.5 6 .9-4.3 4.2 1 6-5.4-2.8-5.4 2.8 1-6L3.3 9.4l6-.9z"></path></svg></div>
+      <div><div data-slot="t0" style="font-size: 15px; font-weight: 600;">Summer 2026</div><div data-slot="t1" style="font-size: 13px; color: var(--text-meta);">48</div></div>
+    </a>
+    <!-- /variant -->
+  </div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">VIDEOS</div>
+  <div style="padding: 0 20px;">
+    <!-- variant:glyph-video -->
+        <a href="PhotosShelfDark.dc.html" style="display: flex; flex-direction: column; gap: 6px; width: 150px; flex-shrink: 0; text-decoration: none; color: var(--text-ink);">
+          <div style="width: 150px; height: 150px; border-radius: 16px; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--app-photos)" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"></rect><path d="M16 10l5-3v10l-5-3z"></path></svg></div>
+          <div><div data-slot="t0" style="font-size: 15px; font-weight: 600;">Summer 2026</div><div data-slot="t1" style="font-size: 13px; color: var(--text-meta);">48</div></div>
+        </a>
+        <!-- /variant -->
+  </div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">PLACES</div>
+  <div style="padding: 0 20px;">
+    <!-- variant:glyph-place -->
+        <a href="PhotosShelfDark.dc.html" style="display: flex; flex-direction: column; gap: 6px; width: 150px; flex-shrink: 0; text-decoration: none; color: var(--text-ink);">
+          <div style="width: 150px; height: 150px; border-radius: 16px; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--app-photos)" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.5-6-11a6 6 0 0112 0c0 5.5-6 11-6 11z"></path><circle cx="12" cy="10" r="2"></circle></svg></div>
+          <div><div data-slot="t0" style="font-size: 15px; font-weight: 600;">Summer 2026</div><div data-slot="t1" style="font-size: 13px; color: var(--text-meta);">48</div></div>
+        </a>
+        <!-- /variant -->
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

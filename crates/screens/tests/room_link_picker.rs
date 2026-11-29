@@ -445,52 +445,6 @@ fn photo_picker_saves_an_edited_copy_with_source_moment_place_and_cancel_safety(
         .expect("source photo command");
     assert_eq!(source.status, centraid_vault::CommandStatus::Executed);
 
-    let library = open_photo(&handle, "photos", true);
-    let picker = send_response(&handle, library.instance, tap("more/add-photo"));
-    let effect = picker
-        .effects
-        .iter()
-        .find(|effect| {
-            matches!(
-                effect.kind.as_ref(),
-                Some(wire::shell_effect::Kind::PickPhoto(_))
-            )
-        })
-        .expect("Photos Add photo opens the native photo picker");
-    let picked = stage(&handle, "image/png", b"new library image bytes");
-    let imported = send_response(
-        &handle,
-        library.instance,
-        wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
-            effect_id: effect.effect_id,
-            outcome: Some(wire::shell_effect_result::Outcome::Picked(
-                wire::ShellPicked {
-                    items: vec![wire::ShellPickedItem {
-                        name: "Picked photo.png".to_owned(),
-                        media_type: "image/png".to_owned(),
-                        size: picked.byte_size,
-                        stage_handle: Some(picked),
-                        ..Default::default()
-                    }],
-                },
-            )),
-        }),
-    );
-    assert_eq!(
-        imported
-            .shown
-            .last()
-            .unwrap()
-            .room
-            .as_ref()
-            .unwrap()
-            .status_line
-            .as_ref()
-            .unwrap()
-            .action_label,
-        "Undo"
-    );
-
     let viewer = open_photo(&handle, &format!("photos/photo/{PHOTO_SOURCE}"), false);
     let sheet = send(&handle, viewer.instance, tap("viewer/menu/edited-copy"));
     assert_eq!(

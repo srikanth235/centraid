@@ -97,6 +97,8 @@ room app_place key="everything"
     intro "Welcome" body="What this is."
       point "Apps" body="On this phone." sym="Grid"
       primary "Get started" #intro/start
+    photo_shelves
+      shelf "Summer" count="48" sym="Layers" #shelf/summer
   status "Done" action="Undo" #status/undo
   search placeholder="Search" #search
   selection

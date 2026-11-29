@@ -461,6 +461,7 @@ private fun PhotoViewerCanvas(
 ) {
     val viewerSelectorId = viewer.tile_selector_id.ifEmpty { "photo_grid" }
     var detailsOpen by remember(viewerSelectorId, viewer.details_open) { mutableStateOf(viewer.details_open) }
+    var menuOpen by remember(viewerSelectorId) { mutableStateOf(false) }
     var scale by remember(viewerSelectorId, viewer.index) { mutableFloatStateOf(1f) }
     var pan by remember(viewerSelectorId, viewer.index) { mutableStateOf(Offset.Zero) }
 
@@ -515,6 +516,56 @@ private fun PhotoViewerCanvas(
                 }
             }
         } else {
+            if (viewer.title.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+                        .testTag("photo-viewer-bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconKey(
+                        iconKey = "X",
+                        label = KitWords.DISMISS,
+                        testTag = viewer.close_selector_id.ifEmpty { "photo-viewer-close" },
+                        onPress = { onTap(viewer.close_selector_id) },
+                    )
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            viewer.title,
+                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            color = Surface.ink,
+                            maxLines = 1,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        if (viewer.subtitle.isNotEmpty()) {
+                            KitText(viewer.subtitle, KitType.Meta, Surface.meta, maxLines = 1)
+                        }
+                    }
+                    val menu = viewer.menu
+                    if (menu != null) {
+                        Box {
+                            IconKey(
+                                iconKey = "MoreHoriz",
+                                label = KitWords.BAND_MORE,
+                                testTag = menu.selector_id.ifEmpty { "photo-viewer-menu" },
+                                onPress = { menuOpen = true },
+                            )
+                            RoomDropdownMenu(
+                                menu = menu,
+                                expanded = menuOpen,
+                                onDismiss = { menuOpen = false },
+                                onTap = { id ->
+                                    menuOpen = false
+                                    onTap(id)
+                                },
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(44.dp))
+                    }
+                }
+            }
             Row(
                 Modifier
                     .fillMaxWidth()

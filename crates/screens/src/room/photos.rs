@@ -18,7 +18,9 @@ use crate::kit::civil;
 use crate::strings::{Locale, fill, home as home_words, photos as words, shared};
 
 pub const PHOTOS: &str = "photos";
-pub const ALBUMS: &str = "photos/albums";
+pub const COLLECTIONS: &str = "photos/collections";
+const SHELF_STARRED: &str = "photos/shelf/starred";
+const SHELF_VIDEOS: &str = "photos/shelf/videos";
 pub const PLACES: &str = "photos/places";
 pub const NEW_ALBUM: &str = "photos/albums/new";
 pub const NEW_PLACE: &str = "photos/places/new";
@@ -158,7 +160,9 @@ const FILTER_STARRED: &str = "filter/starred";
 pub fn registry() -> Registry {
     Registry::new()
         .exact(PHOTOS, || Box::new(LibraryPage::default()))
-        .exact(ALBUMS, || Box::new(AlbumsList))
+        .exact(COLLECTIONS, || Box::new(Collections))
+        .exact(SHELF_STARRED, || Box::new(ShelfPage::new(Shelf::Starred)))
+        .exact(SHELF_VIDEOS, || Box::new(ShelfPage::new(Shelf::Videos)))
         .exact(PLACES, || Box::new(PlacesList::default()))
         .exact(NEW_ALBUM, || Box::new(NewAlbumForm::default()))
         .exact(NEW_PLACE, || Box::new(NewPlaceForm::default()))
@@ -621,17 +625,10 @@ fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         ),
         frame::tab(
             sel,
-            "tab/albums",
-            &words::tab_albums(EN),
+            "tab/collections",
+            &words::tab_collections(EN),
             "Layers",
-            active_tab == ALBUMS,
-        ),
-        frame::tab(
-            sel,
-            "tab/places",
-            &words::tab_places(EN),
-            "MapPin",
-            active_tab == PLACES,
+            active_tab == COLLECTIONS,
         ),
     ];
     let mut more_trash = blocks::menu_item(
@@ -661,17 +658,6 @@ fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             ),
         );
     }
-    if active_tab == PHOTOS {
-        more_items.insert(
-            0,
-            blocks::menu_item(
-                sel,
-                "more/add-photo",
-                &words::add_photo(EN),
-                Handler::Tag("add:photo".to_owned()),
-            ),
-        );
-    }
     more_items.splice(0..0, follow_rows);
     let more_menu = blocks::menu(
         "band/more/menu",
@@ -696,8 +682,7 @@ fn handle_more_or_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     match tag {
         "nav:home" => Some(Outcome::replace(super::shell::HOME)),
         "tab:tab/library" => Some(Outcome::replace(PHOTOS)),
-        "tab:tab/albums" => Some(Outcome::replace(ALBUMS)),
-        "tab:tab/places" => Some(Outcome::replace(PLACES)),
+        "tab:tab/collections" => Some(Outcome::replace(COLLECTIONS)),
         "more:export" => Some(super::export::ask(
             "photo.export_zip",
             json!({}),
@@ -985,9 +970,6 @@ impl RoomScreen for LibraryPage {
             self.zoom = Some(next);
             save_zoom(e.door, next);
             return Outcome::default();
-        }
-        if tag == "add:photo" {
-            return super::attachments::ask("photo", "");
         }
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
@@ -1335,6 +1317,9 @@ impl RoomScreen for PhotoViewer {
             details_open: self.details_open,
             slideshow: false,
             toolbar,
+            title: String::new(),
+            subtitle: String::new(),
+            close_selector_id: String::new(),
         };
 
         let raw = photo.taken_at.as_deref().unwrap_or(&photo.created_at);
@@ -1353,20 +1338,32 @@ impl RoomScreen for PhotoViewer {
             .collect::<Vec<_>>()
             .join(" · ");
 
-        let grid = blocks::photo_grid(wire::RoomPhotoGrid {
-            zoom: wire::RoomPhotoZoom::Unspecified as i32,
-            sections: Vec::new(),
-            next_page_selector_id: String::new(),
-            viewer: Some(viewer),
-        });
-
-        room(wire::RoomKind::PushedPage, &self.key())
+        let mut built = room(wire::RoomKind::PushedPage, &self.key())
             .title(&page_title)
-            .subtitle(&stamp_line)
             .back(&mut b.sel, &words::title(EN))
             .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
-            .ready(vec![grid])
-            .build()
+            .build();
+        let close_selector_id = built
+            .header
+            .as_ref()
+            .and_then(|header| header.back.as_ref())
+            .map(|back| back.selector_id.clone())
+            .unwrap_or_default();
+        let viewer = wire::RoomPhotoViewer {
+            title: page_title,
+            subtitle: stamp_line,
+            close_selector_id,
+            ..viewer
+        };
+        built.state = Some(wire::room::State::Ready(wire::RoomReady {
+            blocks: vec![blocks::photo_grid(wire::RoomPhotoGrid {
+                zoom: wire::RoomPhotoZoom::Unspecified as i32,
+                sections: Vec::new(),
+                next_page_selector_id: String::new(),
+                viewer: Some(viewer),
+            })],
+        }));
+        built
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
@@ -1570,6 +1567,9 @@ impl RoomScreen for SlideshowStage {
                 details_open: false,
                 slideshow: true,
                 toolbar: Vec::new(),
+                title: String::new(),
+                subtitle: String::new(),
+                close_selector_id: String::new(),
             }),
         });
         room(wire::RoomKind::Stage, &self.key())
@@ -1756,114 +1756,6 @@ impl RoomScreen for PickPlaceForPhoto {
     }
 }
 
-struct AlbumsList;
-
-impl RoomScreen for AlbumsList {
-    fn key(&self) -> String {
-        ALBUMS.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let albums = match b.run(&reads::ALBUMS, &Args::new()) {
-            Ok(answer) => answer.rows,
-            Err(err) => {
-                return room(wire::RoomKind::AppPlace, ALBUMS)
-                    .title(&words::albums_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let count_str = words::albums_count(EN, albums.len() as u64);
-        let mut content = Vec::new();
-        if albums.is_empty() {
-            let add = blocks::action(
-                &mut b.sel,
-                "empty/add",
-                &words::add_album(EN),
-                "Plus",
-                Handler::Open(NEW_ALBUM.to_owned()),
-            );
-            content.push(blocks::empty(
-                glyph("Layers", "photos"),
-                &words::empty_albums_title(EN),
-                &words::empty_albums_body(EN),
-                Some(add),
-            ));
-        } else {
-            let rows: Vec<_> = albums
-                .iter()
-                .map(|album| {
-                    let id = &album.id;
-                    let mut trash = blocks::menu_item(
-                        &mut b.sel,
-                        &format!("album/{id}/menu/trash"),
-                        &shared::trash_move(EN),
-                        Handler::Open(format!("photos/album/{id}/trash-confirm")),
-                    );
-                    trash.destructive = true;
-                    let menu = blocks::menu(
-                        &format!("album/{id}/menu"),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("album/{id}/menu/open"),
-                                    &shared::kit_open(EN),
-                                    Handler::Open(format!("photos/album/{id}")),
-                                ),
-                                trash,
-                            ],
-                        )],
-                        &mut b.sel,
-                    );
-                    let mark = match album.cover.as_deref() {
-                        Some(cover) => blocks::thumb_mark(cover, &album.title, "photos"),
-                        None => blocks::glyph_mark("Layers", "photos"),
-                    };
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("album/{id}"),
-                        &album.title,
-                        Handler::Open(format!("photos/album/{id}")),
-                    )
-                    .mark(mark)
-                    .menu(menu)
-                    .into_block()
-                })
-                .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/albums", &words::section_albums(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
-        }
-
-        let band = photos_band(b, ALBUMS);
-        room(wire::RoomKind::AppPlace, ALBUMS)
-            .title(&words::albums_title(EN))
-            .subtitle(&count_str)
-            .key(
-                &mut b.sel,
-                "header/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::add_album(EN),
-                Handler::Open(NEW_ALBUM.to_owned()),
-            )
-            .band(band)
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
-        handle_more_or_nav(e, tag).unwrap_or_default()
-    }
-}
-
 struct AlbumDetail {
     id: String,
     loaded: usize,
@@ -1879,16 +1771,16 @@ impl RoomScreen for AlbumDetail {
             Ok(answer) => answer.rows.into_iter().next(),
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::albums_title(EN))
-                    .back(&mut b.sel, &words::albums_title(EN))
+                    .title(&words::section_albums(EN))
+                    .back(&mut b.sel, &words::collections_title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
         };
         let Some(album) = meta else {
             return room(wire::RoomKind::PushedPage, &self.key())
-                .title(&words::albums_title(EN))
-                .back(&mut b.sel, &words::albums_title(EN))
+                .title(&words::section_albums(EN))
+                .back(&mut b.sel, &words::collections_title(EN))
                 .ready(vec![blocks::empty(
                     glyph("Layers", "photos"),
                     &words::album_not_found(EN),
@@ -1901,8 +1793,8 @@ impl RoomScreen for AlbumDetail {
             Ok(kept) => kept.contains(&self.id),
             Err(_) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::albums_title(EN))
-                    .back(&mut b.sel, &words::albums_title(EN))
+                    .title(&words::section_albums(EN))
+                    .back(&mut b.sel, &words::collections_title(EN))
                     .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
                     .build();
             }
@@ -1917,7 +1809,7 @@ impl RoomScreen for AlbumDetail {
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&album.title)
-                    .back(&mut b.sel, &words::albums_title(EN))
+                    .back(&mut b.sel, &words::collections_title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -2009,7 +1901,7 @@ impl RoomScreen for AlbumDetail {
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&album.title)
             .subtitle(&count_str)
-            .back(&mut b.sel, &words::albums_title(EN))
+            .back(&mut b.sel, &words::collections_title(EN))
             .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
             .ready(content)
             .build()
@@ -2266,6 +2158,287 @@ impl RoomScreen for TrashAlbumConfirm {
     }
 }
 
+struct Collections;
+
+impl RoomScreen for Collections {
+    fn key(&self) -> String {
+        COLLECTIONS.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let read = b
+            .run(&reads::SHELF_COUNTS, &Args::new())
+            .and_then(|shelves| {
+                let albums = b.run(&reads::ALBUMS, &Args::new())?;
+                let counts = b.run(&reads::ALBUM_COUNTS, &Args::new())?;
+                Ok((shelves.rows, albums.rows, counts.rows))
+            });
+        let (shelves, albums, album_counts) = match read {
+            Ok(read) => read,
+            Err(err) => {
+                return room(wire::RoomKind::AppPlace, COLLECTIONS)
+                    .title(&words::collections_title(EN))
+                    .band(photos_band(b, COLLECTIONS))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let count_of = |rows: &[centraid_domain::apps::Held], key: &str| {
+            rows.iter()
+                .find(|row| row.kind == key)
+                .map_or(0, |row| row.count)
+        };
+        let pinned = [
+            (
+                "starred",
+                words::filter_starred(EN),
+                glyph("Star", "photos"),
+                SHELF_STARRED,
+            ),
+            (
+                "video",
+                words::filter_videos(EN),
+                glyph("Video", "photos"),
+                SHELF_VIDEOS,
+            ),
+            (
+                "place",
+                words::places_title(EN),
+                glyph("MapPin", "photos"),
+                PLACES,
+            ),
+        ]
+        .into_iter()
+        .map(|(key, title, mark, route)| {
+            shelf(
+                &mut b.sel,
+                &format!("shelf/{key}"),
+                &title,
+                count_of(&shelves, key),
+                None,
+                mark,
+                Handler::Open(route.to_owned()),
+            )
+        })
+        .collect();
+        let mut content = vec![
+            blocks::section(&mut b.sel, "section/pinned", &words::section_pinned(EN))
+                .style(wire::RoomSectionStyle::Title)
+                .blocks(vec![blocks::photo_shelves(pinned)])
+                .into_block(),
+        ];
+
+        let new_album = blocks::action(
+            &mut b.sel,
+            "albums/new",
+            &words::add_album(EN),
+            "Plus",
+            Handler::Open(NEW_ALBUM.to_owned()),
+        );
+        let album_block = if albums.is_empty() {
+            blocks::empty(
+                glyph("Layers", "photos"),
+                &words::empty_albums_title(EN),
+                &words::empty_albums_body(EN),
+                None,
+            )
+        } else {
+            blocks::photo_shelves(
+                albums
+                    .iter()
+                    .map(|album| {
+                        shelf(
+                            &mut b.sel,
+                            &format!("album/{}", album.id),
+                            &album.title,
+                            count_of(&album_counts, &album.id),
+                            album.cover.as_deref(),
+                            glyph("Layers", "photos"),
+                            Handler::Open(format!("photos/album/{}", album.id)),
+                        )
+                    })
+                    .collect(),
+            )
+        };
+        content.push(
+            blocks::section(&mut b.sel, "section/albums", &words::section_albums(EN))
+                .style(wire::RoomSectionStyle::Title)
+                .trailing(new_album)
+                .blocks(vec![album_block])
+                .into_block(),
+        );
+
+        let utilities = vec![
+            blocks::row(
+                &mut b.sel,
+                "utility/trash",
+                &shared::trash_entry(EN),
+                Handler::Open(TRASH.to_owned()),
+            )
+            .meta(&shared::trash_entry_meta(EN))
+            .into_block(),
+            blocks::row(
+                &mut b.sel,
+                "utility/export",
+                &words::more_export(EN),
+                Handler::Tag("more:export".to_owned()),
+            )
+            .into_block(),
+        ];
+        content.push(
+            blocks::section(
+                &mut b.sel,
+                "section/utilities",
+                &words::section_utilities(EN),
+            )
+            .style(wire::RoomSectionStyle::Title)
+            .blocks(utilities)
+            .into_block(),
+        );
+
+        let band = photos_band(b, COLLECTIONS);
+        room(wire::RoomKind::AppPlace, COLLECTIONS)
+            .title(&words::collections_title(EN))
+            .band(band)
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
+        handle_more_or_nav(e, tag).unwrap_or_default()
+    }
+}
+
+/// One shelf card: its cover when it has one, else its glyph; "Empty" for nothing.
+fn shelf(
+    sel: &mut Sel,
+    id: &str,
+    title: &str,
+    count: i64,
+    cover: Option<&str>,
+    mark: wire::RoomGlyph,
+    handler: Handler,
+) -> wire::RoomPhotoShelf {
+    let count_label = if count == 0 {
+        words::count_empty(EN)
+    } else {
+        count.to_string()
+    };
+    wire::RoomPhotoShelf {
+        selector_id: sel.on(id, handler),
+        title: title.to_owned(),
+        a11y_label: format!("{title}, {count_label}"),
+        count_label,
+        cover: cover.map(|reference| wire::RoomThumb {
+            r#ref: reference.to_owned(),
+            alt: title.to_owned(),
+            hue_key: "photos".to_owned(),
+        }),
+        glyph: Some(mark),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Shelf {
+    Starred,
+    Videos,
+}
+
+/// A pinned shelf opened from Collections: the starred photos, or the videos, as a grid.
+struct ShelfPage {
+    shelf: Shelf,
+    loaded: usize,
+}
+
+impl ShelfPage {
+    fn new(shelf: Shelf) -> Self {
+        Self { shelf, loaded: 50 }
+    }
+}
+
+impl RoomScreen for ShelfPage {
+    fn key(&self) -> String {
+        match self.shelf {
+            Shelf::Starred => SHELF_STARRED,
+            Shelf::Videos => SHELF_VIDEOS,
+        }
+        .to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let key = self.key();
+        let (title, answer) = match self.shelf {
+            Shelf::Starred => (
+                words::filter_starred(EN),
+                reload_pages(b, &reads::STARRED, Args::new(), self.loaded),
+            ),
+            Shelf::Videos => (
+                words::filter_videos(EN),
+                reload_pages(
+                    b,
+                    &reads::BY_FORM,
+                    Args::new().text("form", "video"),
+                    self.loaded,
+                ),
+            ),
+        };
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(err) => {
+                return room(wire::RoomKind::PushedPage, &key)
+                    .title(&title)
+                    .back(&mut b.sel, &words::collections_title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let content = if answer.rows.is_empty() {
+            vec![blocks::empty(
+                glyph("Image", "photos"),
+                &words::empty_filtered_photos(EN),
+                "",
+                None,
+            )]
+        } else {
+            let today = b.door.today();
+            let sections = build_photo_sections(
+                &mut b.sel,
+                &answer.rows,
+                wire::RoomPhotoZoom::All,
+                &today,
+                false,
+                |_| false,
+            );
+            let next_page = if answer.next.is_some() {
+                b.sel.on("grid/more", Handler::NextPage("grid".to_owned()))
+            } else {
+                String::new()
+            };
+            vec![blocks::photo_grid(wire::RoomPhotoGrid {
+                zoom: wire::RoomPhotoZoom::Unspecified as i32,
+                sections,
+                next_page_selector_id: next_page,
+                viewer: None,
+            })]
+        };
+        room(wire::RoomKind::PushedPage, &key)
+            .title(&title)
+            .back(&mut b.sel, &words::collections_title(EN))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+        }
+        Outcome::default()
+    }
+}
+
 struct PlacesList {
     loaded: usize,
 }
@@ -2285,13 +2458,13 @@ impl RoomScreen for PlacesList {
         let answer = match reload_pages(b, &reads::PLACES, Args::new(), self.loaded) {
             Ok(answer) => answer,
             Err(err) => {
-                return room(wire::RoomKind::AppPlace, PLACES)
+                return room(wire::RoomKind::PushedPage, PLACES)
                     .title(&words::places_title(EN))
+                    .back(&mut b.sel, &words::collections_title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
         };
-        let count_str = words::places_count(EN, answer.rows.len() as u64);
         let mut content = Vec::new();
         if answer.rows.is_empty() {
             let add = blocks::action(
@@ -2365,10 +2538,9 @@ impl RoomScreen for PlacesList {
             content.push(sec.into_block());
         }
 
-        let band = photos_band(b, PLACES);
-        room(wire::RoomKind::AppPlace, PLACES)
+        room(wire::RoomKind::PushedPage, PLACES)
             .title(&words::places_title(EN))
-            .subtitle(&count_str)
+            .back(&mut b.sel, &words::collections_title(EN))
             .key(
                 &mut b.sel,
                 "header/add",
@@ -2377,7 +2549,6 @@ impl RoomScreen for PlacesList {
                 &words::add_place(EN),
                 Handler::Open(NEW_PLACE.to_owned()),
             )
-            .band(band)
             .ready(content)
             .build()
     }

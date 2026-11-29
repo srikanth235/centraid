@@ -585,6 +585,12 @@ pub fn intro(
     }))
 }
 
+/// A strip of photo shelf cards (Collections).
+#[must_use]
+pub fn photo_shelves(shelves: Vec<wire::RoomPhotoShelf>) -> wire::RoomBlock {
+    block(B::PhotoShelves(wire::RoomPhotoShelves { shelves }))
+}
+
 /// Home's widgets, folded: the widgets in board order and the rows they pack into.
 #[must_use]
 pub fn widgets(widgets: wire::RoomWidgets) -> wire::RoomBlock {

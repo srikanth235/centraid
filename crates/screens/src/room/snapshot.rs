@@ -703,6 +703,32 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Widgets(board) => widgets_of(out, depth, board),
+        B::PhotoShelves(strip) => {
+            out.line(depth, "photo_shelves", &[]);
+            for shelf in &strip.shelves {
+                let cover = shelf
+                    .cover
+                    .as_ref()
+                    .map(|thumb| thumb.r#ref.clone())
+                    .unwrap_or_default();
+                let mark = shelf
+                    .glyph
+                    .as_ref()
+                    .map(|g| g.icon.clone())
+                    .unwrap_or_default();
+                out.line(
+                    depth + 1,
+                    "shelf",
+                    &[
+                        ("", q(&shelf.title)),
+                        ("count", q(&shelf.count_label)),
+                        ("cover", q(&cover)),
+                        ("sym", q(&mark)),
+                        ("", sel(&shelf.selector_id)),
+                    ],
+                );
+            }
+        }
         B::Intro(intro) => {
             out.line(
                 depth,
@@ -978,6 +1004,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("next", q(&viewer.next_ref)),
                         ("details_open", flag(viewer.details_open)),
                         ("slideshow", flag(viewer.slideshow)),
+                        ("title", q(&viewer.title)),
+                        ("line", q(&viewer.subtitle)),
+                        ("close", sel(&viewer.close_selector_id)),
                     ],
                 );
                 if let Some(current) = &viewer.current {

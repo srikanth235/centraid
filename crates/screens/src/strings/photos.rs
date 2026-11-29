@@ -1,14 +1,13 @@
 catalog! {
     plain title = ("Photos", "Photos");
-    plain albums_title = ("Albums", "Albums");
+    plain collections_title = ("Collections", "Collections");
     plain places_title = ("Places", "Places");
     plain new_album_title = ("New album", "New album");
     plain new_place_title = ("New place", "New place");
     plain rename_place_title = ("Rename place", "Rename place");
 
     plain tab_library = ("Library", "Library");
-    plain tab_albums = ("Albums", "Albums");
-    plain tab_places = ("Places", "Places");
+    plain tab_collections = ("Collections", "Collections");
 
     plain more_camera_roll = ("Camera roll", "Camera roll");
     plain more_export = ("Export", "Export");
@@ -18,7 +17,6 @@ catalog! {
     plain add_place = ("New place", "New place");
     plain add_to_album = ("Add to album", "Add to album");
 
-    plain add_photo = ("Add photo", "Add photo");
     plain verb_info = ("Info", "Info");
     plain verb_edit = ("Edit", "Edit");
     plain zoom_years = ("Years", "Years");
@@ -38,6 +36,9 @@ catalog! {
     plain filter_starred = ("Starred", "Starred");
 
     plain section_albums = ("Albums", "Albums");
+    plain section_pinned = ("Pinned", "Pinned");
+    plain section_utilities = ("Utilities", "Utilities");
+    plain count_empty = ("Empty", "Empty");
     plain section_places = ("Places", "Places");
     plain section_photos = ("Photos", "Photos");
     plain section_events = ("Events", "Events");
@@ -67,8 +68,6 @@ catalog! {
     plain video_chip = ("Video", "Video");
     plain scan_chip = ("Scan", "Scan");
     counted photos_count = ("1 photo", "{n} photos");
-    counted albums_count = ("1 album", "{n} albums");
-    counted places_count = ("1 place", "{n} places");
     counted selected_count = ("1 selected", "{n} selected");
 
     plain menu_more = ("More", "More");

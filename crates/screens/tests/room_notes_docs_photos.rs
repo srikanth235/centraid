@@ -113,14 +113,6 @@ fn tap(id: &str) -> wire::room_event::Kind {
     })
 }
 
-fn option_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
-    wire::room_event::Kind::Change(wire::RoomChange {
-        selector_id: id.to_owned(),
-        seq,
-        value: Some(wire::room_change::Value::Option(value.to_owned())),
-    })
-}
-
 fn text_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
     wire::room_event::Kind::Change(wire::RoomChange {
         selector_id: id.to_owned(),
@@ -701,6 +693,15 @@ fn photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning() {
         "S12: homed capture never appears in Photos library:\n{text}"
     );
     snapshot::assert_room("photos_library", &room);
+
+    let collections = open(&handle, "photos/collections", "photos", true);
+    let collections = collections.room.expect("photos collections");
+    let collections_text = snapshot::render(&collections);
+    assert!(
+        collections_text.contains("tab \"Collections\""),
+        "{collections_text}"
+    );
+    snapshot::assert_room("photos_collections", &collections);
 
     // Persist zoom in D3 view.photos.
     let zoomed = send(

@@ -205,7 +205,8 @@ private fun RoomStandardLayout(
             .background(Surface.page)
             .testTag("room-${room.key.ifEmpty { room.kind.name.lowercase() }}"),
     ) {
-        room.header_?.let { header ->
+        val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.title?.isNotEmpty() == true
+        room.header_?.takeIf { !viewerOwnsChrome }?.let { header ->
             RoomHeaderSlot(
                 kind = room.kind,
                 header = header,

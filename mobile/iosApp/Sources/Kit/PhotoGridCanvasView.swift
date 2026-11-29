@@ -535,6 +535,9 @@ private struct PhotoViewerView: View {
                 ground.ignoresSafeArea()
 
                 VStack(spacing: 0) {
+                    if !viewer.slideshow, !viewer.title.isEmpty {
+                        viewerBar
+                    }
                     mediaStage(in: geo.size)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -722,6 +725,53 @@ private struct PhotoViewerView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
         }
+    }
+
+    /// PhotoViewer's own bar: Close at the leading edge, the day and "07:48 · place" centred, the menu
+    /// at the trailing edge.
+    private var viewerBar: some View {
+        HStack(spacing: 8) {
+            KitIconKey(
+                iconKey: "X",
+                label: KitWords.DISMISS,
+                round: true,
+                glass: true,
+                identifier: viewer.closeSelectorID.isEmpty ? "photo-viewer-close" : viewer.closeSelectorID,
+                action: { callbacks.tap(viewer.closeSelectorID) }
+            )
+            VStack(spacing: 2) {
+                Text(viewer.title)
+                    .kitType(.row)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Surface.ink)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if !viewer.subtitle.isEmpty {
+                    Text(viewer.subtitle)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            if viewer.hasMenu, !viewer.menu.sections.isEmpty {
+                Menu {
+                    RoomMenuContent(menu: viewer.menu, onTap: callbacks.tap)
+                } label: {
+                    CentraidIconView(iconKey: "MoreHoriz", tint: Surface.ink, size: 18)
+                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                        .background(Surface.card, in: Circle())
+                        .overlay(Circle().strokeBorder(Surface.border, lineWidth: 1))
+                }
+                .accessibilityLabel(KitWords.BAND_MORE)
+                .accessibilityIdentifier(viewer.menu.selectorID.isEmpty ? "photo-viewer-menu" : viewer.menu.selectorID)
+            } else {
+                Color.clear.frame(width: CentraidGeometry.targetMinCoarse, height: 1)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
     }
 
     private func toolbarKey(_ verb: Centraid_Core_V1_RoomPhotoVerb) -> some View {

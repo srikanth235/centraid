@@ -3,7 +3,7 @@ use rusqlite::Row;
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, plain};
 use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, desc, param, read};
 
-use super::{Trashed, trash};
+use super::{Held, Trashed, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tile {
@@ -322,6 +322,50 @@ pub const ALBUMS: Read<AlbumRow> = read(
     AlbumRow::of,
 );
 
+/// The pinned shelves' counts for Collections: `starred` and `video` library photos and `place`s.
+pub const SHELF_COUNTS: Read<Held> = read(
+    ReadDecl {
+        name: "photos.shelf_counts",
+        shape: Shape::Aggregate,
+        sql: "SELECT 'starred' AS kind, count(*) AS count FROM entity INDEXED BY entity_starred \
+              WHERE kind = 'photo' AND starred_at IS NOT NULL \
+                AND parent_id IS NULL AND deleted_at IS NULL \
+              UNION ALL SELECT 'video', count(*) FROM photo p INDEXED BY photo_by_form \
+                JOIN entity e ON e.id = p.id \
+                WHERE p.form = 'video' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
+              UNION ALL SELECT 'place', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+                WHERE kind = 'place' AND deleted_at IS NULL",
+        params: &[],
+        reads: &["entity", "photo"],
+        across: &[],
+        bound: 3,
+        cursor: &[],
+    },
+    Held::of,
+);
+
+/// How many live library photos each album holds, keyed by album id (`Held.kind`); an empty
+/// album has no row.
+pub const ALBUM_COUNTS: Read<Held> = read(
+    ReadDecl {
+        name: "photos.album_counts",
+        shape: Shape::Aggregate,
+        sql: "SELECT c.id AS kind, count(*) AS count \
+              FROM container c INDEXED BY container_by_kind \
+              JOIN edge x ON x.from_id = c.id AND x.rel = 'contains' \
+              JOIN entity e ON e.id = x.to_id \
+              WHERE c.kind = 'album' AND e.kind = 'photo' \
+                AND e.parent_id IS NULL AND e.deleted_at IS NULL \
+              GROUP BY c.id",
+        params: &[],
+        reads: &["container", "edge", "entity"],
+        across: &[],
+        bound: 100,
+        cursor: &[],
+    },
+    Held::of,
+);
+
 pub const ALBUM_MEMBERS: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.album_members",
@@ -459,6 +503,8 @@ pub const READS: &[ReadDecl] = &[
     BY_ID.decl,
     BURST.decl,
     ALBUMS.decl,
+    SHELF_COUNTS.decl,
+    ALBUM_COUNTS.decl,
     ALBUM_MEMBERS.decl,
     PLACES.decl,
     PLACE_BY_ID.decl,
