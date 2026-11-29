@@ -312,7 +312,9 @@ impl RoomScreen for Backup {
         };
         let mut status_row =
             blocks::still_row(&mut b.sel, "row/line", &the_line.sentence).meta(&the_line.detail);
-        if tone_of(the_line.tone) != wire::RoomTone::Neutral {
+        if tone_of(the_line.tone) != wire::RoomTone::Neutral
+            && !the_line.status.eq_ignore_ascii_case(&the_line.sentence)
+        {
             status_row = status_row.chip(blocks::chip(&the_line.status, tone_of(the_line.tone)));
         }
         let mut line_section =

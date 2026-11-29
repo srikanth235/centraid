@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomLockerCode
+import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import kotlinx.coroutines.delay
@@ -58,6 +59,7 @@ internal fun RoomLockerCodeBlock(
     val period = code.period_seconds.coerceAtLeast(1)
     Row(
         modifier
+            .padding(horizontal = KitGeometry.GUTTER)
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(Surface.card)
