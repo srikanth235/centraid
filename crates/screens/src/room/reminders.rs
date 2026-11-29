@@ -2458,7 +2458,7 @@ impl RoomScreen for TaskForm {
                 kind: wire::RoomMomentKind::Day as i32,
                 value: due_value.to_owned(),
                 display: if due_value.is_empty() {
-                    String::new()
+                    words::date_none(EN)
                 } else {
                     crate::kit::civil::short_day(EN, due_value)
                 },
@@ -2478,7 +2478,7 @@ impl RoomScreen for TaskForm {
                 kind: wire::RoomMomentKind::Day as i32,
                 value: scheduled_value.to_owned(),
                 display: if scheduled_value.is_empty() {
-                    String::new()
+                    words::date_none(EN)
                 } else {
                     crate::kit::civil::short_day(EN, scheduled_value)
                 },

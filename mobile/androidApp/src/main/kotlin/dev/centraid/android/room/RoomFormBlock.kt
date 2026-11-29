@@ -255,7 +255,7 @@ private fun RoomMomentField(
             KitText(
                 moment.display.ifEmpty { field.hint },
                 KitType.Row,
-                if (moment.display.isNotEmpty()) Surface.ink else Surface.meta,
+                if (moment.value_.isNotEmpty()) Surface.ink else Surface.meta,
                 Modifier.weight(1f),
             )
             if (moment.clearable && moment.value_.isNotEmpty()) {

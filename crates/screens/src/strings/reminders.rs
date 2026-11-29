@@ -68,6 +68,7 @@ catalog! {
     plain field_list_name = ("Name", "Name");
     plain field_list_name_hint = ("List name", "List name");
     plain priority_none = ("None", "None");
+    plain date_none = ("None", "None");
     plain priority_low = ("Low", "Low");
     plain priority_medium = ("Medium", "Medium");
     plain priority_high = ("High", "High");

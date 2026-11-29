@@ -231,11 +231,19 @@ private struct RoomMomentField: View {
                     let seq = sync.nextSeq()
                     onChange(seq, RoomMomentCodec.encode(now, kind: moment.kind, zone: moment.zone))
                 } label: {
-                    Text(KitWords.setMoment(label: label))
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                        .frame(minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 8) {
+                        Text(moment.display.isEmpty ? KitWords.setMoment(label: label) : label)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                        Spacer(minLength: 8)
+                        if !moment.display.isEmpty {
+                            Text(moment.display)
+                                .kitType(.row)
+                                .foregroundStyle(Surface.meta)
+                        }
+                    }
+                    .frame(minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(selectorID)
