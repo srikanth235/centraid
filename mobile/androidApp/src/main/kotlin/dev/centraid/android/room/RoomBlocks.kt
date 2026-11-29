@@ -404,6 +404,7 @@ internal fun RoomSectionBlock(
                         row = child.row!!,
                         onTap = onTap,
                         hairline = index < section.blocks.lastIndex,
+                        chevron = true,
                     )
                 }
             }
@@ -432,6 +433,7 @@ internal fun RoomRowBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
     hairline: Boolean = true,
+    chevron: Boolean = false,
 ) {
     val swipeActions = buildList {
         row.swipe?.let { swipe ->
@@ -491,6 +493,14 @@ internal fun RoomRowBlock(
                 hairline = hairline,
                 modifier = Modifier.weight(1f),
             )
+            if (chevron && tap != null && !row.selected && row.mark?.check == null) {
+                CentraidIcon(
+                    "ChevronRight",
+                    tint = Surface.meta,
+                    size = 14.dp,
+                    modifier = Modifier.padding(end = 12.dp),
+                )
+            }
         }
     }
     if (swipeActions.isNotEmpty()) {

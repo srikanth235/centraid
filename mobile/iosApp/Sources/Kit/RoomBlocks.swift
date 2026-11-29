@@ -335,6 +335,14 @@ struct RoomSectionBlock: View {
     let section: Centraid_Core_V1_RoomSection
     let callbacks: RoomCallbacks
 
+    /// A section of rows is one card with dividers between them, as `PartRow` draws it.
+    private var allRows: Bool {
+        !section.blocks.isEmpty && section.blocks.allSatisfy {
+            if case .row? = $0.kind { return true }
+            return false
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !section.heading.isEmpty || !section.countLabel.isEmpty || section.hasTrailing {
@@ -366,9 +374,21 @@ struct RoomSectionBlock: View {
                 .padding(.top, 16)
                 .padding(.bottom, 6)
             }
-            VStack(spacing: 0) {
-                ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, block in
-                    RoomBlockView(block: block, callbacks: callbacks)
+            if allRows {
+                VStack(spacing: 0) {
+                    ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
+                        RoomBlockView(block: block, callbacks: callbacks)
+                            .environment(\.rowInCard, index < section.blocks.count - 1 ? .middle : .last)
+                    }
+                }
+                .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, 16)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, block in
+                        RoomBlockView(block: block, callbacks: callbacks)
+                    }
                 }
             }
             if !section.nextPageSelectorID.isEmpty {
@@ -391,6 +411,16 @@ struct RoomRowBlock: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.rowInCard) private var inCard
+
+    private var inset: CGFloat { inCard == .no ? CentraidGeometry.pageMargin : 14 }
+
+    /// A row that opens something wears a chevron in a card; a row ticked in place does not.
+    private var opens: Bool {
+        guard inCard != .no, !row.selectorID.isEmpty, !row.selected else { return false }
+        if case .check? = row.mark.kind { return false }
+        return true
+    }
 
     var body: some View {
         let content = Group {
@@ -477,19 +507,41 @@ struct RoomRowBlock: View {
             if row.selected {
                 CentraidIconView(iconKey: "Check", tint: accent.text, size: 16)
             }
+            if opens, !stacked {
+                CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.horizontal, inset)
         .padding(.vertical, 8)
         .frame(minHeight: CentraidGeometry.targetMinCoarse)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(row.selected ? Theme.color("bgSel", scheme) : Color.clear)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Surface.line)
-                .frame(height: CentraidGeometry.hairline)
-                .padding(.leading, CentraidGeometry.pageMargin)
+            if inCard != .last {
+                Rectangle()
+                    .fill(Surface.line)
+                    .frame(height: CentraidGeometry.hairline)
+                    .padding(.leading, inset)
+            }
         }
         .contentShape(Rectangle())
+    }
+}
+
+enum RowInCard {
+    case no, middle, last
+}
+
+private struct RowInCardKey: EnvironmentKey {
+    static let defaultValue = RowInCard.no
+}
+
+extension EnvironmentValues {
+    /// Where a row sits when its section draws it in a card: its inset, divider and chevron follow.
+    var rowInCard: RowInCard {
+        get { self[RowInCardKey.self] }
+        set { self[RowInCardKey.self] = newValue }
     }
 }
 
