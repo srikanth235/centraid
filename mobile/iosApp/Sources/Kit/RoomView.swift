@@ -13,14 +13,14 @@ struct RoomHostView: View {
     @ObservedObject var store: RoomStore
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let shown = store.topRoom {
-                    RoomView(shown: shown, store: store)
-                        .id(shown.instance)
-                } else {
-                    BarePaper()
-                }
+        // No NavigationStack here: the app's typed stack (`ShellModel.path`) already holds this view, and
+        // a nested untyped one took the shell's pushes and crashed comparing `Route` to its own path.
+        Group {
+            if let shown = store.topRoom {
+                RoomView(shown: shown, store: store)
+                    .id(shown.instance)
+            } else {
+                BarePaper()
             }
         }
         .sheet(
