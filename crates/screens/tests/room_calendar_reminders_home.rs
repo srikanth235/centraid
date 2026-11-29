@@ -116,14 +116,6 @@ fn text_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
     })
 }
 
-fn option_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
-    wire::room_event::Kind::Change(wire::RoomChange {
-        selector_id: id.to_owned(),
-        seq,
-        value: Some(wire::room_change::Value::Option(value.to_owned())),
-    })
-}
-
 fn cmd(handle: &Handle, name: &str, input: serde_json::Value, key: &str) {
     let outcome = handle.command(name, &input, key).expect("command runs");
     assert_eq!(
@@ -287,17 +279,12 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
     assert!(day.a11y_label.contains("Priya Nair"), "{day:?}");
 
     // Switch lens to week and verify D3 persistence.
-    let week = send(
-        &handle,
-        root.instance,
-        option_change("choice/view", 1, "week"),
-    )
-    .remove(0);
+    let week = send(&handle, root.instance, tap("key/view/menu/week")).remove(0);
     let rendered = snapshot::render(room_of(&week));
     assert!(rendered.contains("calendar_grid week"), "{rendered}");
 
     // Filter to Needs reply: only Design review remains.
-    let filtered = send(&handle, week.instance, tap("filter/needs-reply/item")).remove(0);
+    let filtered = send(&handle, week.instance, tap("key/view/menu/needs-reply")).remove(0);
     let ftext = snapshot::render(room_of(&filtered));
     assert!(ftext.contains("Design review"), "{ftext}");
     assert!(!ftext.contains("Morning standup"), "{ftext}");
@@ -395,15 +382,15 @@ fn calendar_year_uses_one_day_count_projection_with_full_day_labels() {
     let year_selector = room_of(&root)
         .header
         .as_ref()
-        .and_then(|header| header.filter.as_ref())
-        .and_then(|filter| filter.menu.as_ref())
         .into_iter()
+        .flat_map(|header| header.keys.iter())
+        .filter_map(|key| key.menu.as_ref())
         .flat_map(|menu| menu.sections.iter())
         .flat_map(|section| section.items.iter())
-        .find(|item| item.selector_id == "view/year")
-        .expect("Year is a real header-filter option");
+        .find(|item| item.selector_id == "key/view/menu/year")
+        .expect("Year is a real option of the layout key");
     assert!(year_selector.enabled);
-    let year = send(&handle, root.instance, tap("view/year")).remove(0);
+    let year = send(&handle, root.instance, tap("key/view/menu/year")).remove(0);
     let Some(wire::room::State::Ready(ready)) = room_of(&year).state.as_ref() else {
         panic!("year calendar is ready")
     };
@@ -464,7 +451,11 @@ fn calendar_year_uses_one_day_count_projection_with_full_day_labels() {
         .expect("selecting a year month opens the month grid");
     assert_eq!(month_grid.view, wire::RoomCalendarView::Month as i32);
     assert_eq!(month_grid.anchor_day, "2026-06-01");
-    assert_eq!(month_grid.days.len(), 30);
+    assert_eq!(month_grid.days.len(), 42);
+    assert_eq!(
+        month_grid.days.iter().filter(|day| day.in_scope).count(),
+        30
+    );
 }
 
 #[test]
@@ -506,25 +497,21 @@ fn reminders_smart_lists_subtasks_typed_date_chips_and_holder_confirm() {
     assert!(!restored_text.contains("next week"));
 
     let root = open(&handle, "reminders", "reminders", true);
-    snapshot::assert_room("reminders_today", room_of(&root));
+    snapshot::assert_room("reminders_root", room_of(&root));
     let root_text = snapshot::render(room_of(&root));
     assert!(root_text.contains("Inbox"));
     assert!(
-        root_text.contains("1 open"),
+        root_text.contains("row #list/inbox \"Inbox\" trailing=\"1\""),
         "only the one open unfiled task counts: {root_text}"
     );
+    let today = open(&handle, "reminders/smart/today", "reminders", false);
+    snapshot::assert_room("reminders_today", room_of(&today));
     let inbox = open(&handle, "reminders/inbox", "reminders", false);
     assert!(snapshot::render(room_of(&inbox)).contains("Pay water bill"));
     assert!(!snapshot::render(room_of(&inbox)).contains("Book flights"));
 
-    // Switch to Completed smart list (exercises task_by_done).
-    let root = send(&handle, inbox.instance, tap("back")).remove(0);
-    let completed = send(
-        &handle,
-        root.instance,
-        option_change("choice/smart", 1, "completed"),
-    )
-    .remove(0);
+    // The Completed smart list (exercises task_by_done).
+    let completed = open(&handle, "reminders/smart/completed", "reminders", false);
     assert!(snapshot::render(room_of(&completed)).contains("Book flights"));
 
     // Task detail with subtask (one level).
@@ -684,13 +671,13 @@ fn reminders_use_zoned_due_day_and_display_local_time() {
         }),
         "seed-pacific-task",
     );
-    let root = open(&handle, "reminders", "reminders", true);
-    let list = snapshot::render(room_of(&root));
+    let today = open(&handle, "reminders/smart/today", "reminders", false);
+    let list = snapshot::render(room_of(&today));
     assert!(
         list.contains("Call before close"),
         "local day belongs in Today: {list}"
     );
-    assert!(list.contains("Mon 15 Jun · 23:00"), "{list}");
+    assert!(list.contains("meta=\"23:00\""), "{list}");
     assert!(!list.contains("2026-06-16T06:00"), "{list}");
 
     let detail = open(

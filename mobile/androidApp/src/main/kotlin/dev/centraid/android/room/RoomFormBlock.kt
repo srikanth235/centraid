@@ -66,6 +66,7 @@ import dev.centraid.android.kit.KitLink
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.KitWords
+import dev.centraid.android.kit.NoAutofill
 import dev.centraid.android.kit.OutlineButton
 import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.StateColor
@@ -101,7 +102,7 @@ internal fun RoomFormBlock(
         form.autosave?.let { autosave ->
             RoomAutosaveBar(autosave = autosave, onTap = onTap)
         }
-        form.explicit?.let { explicit ->
+        form.explicit?.takeUnless { LocalSaveInHeader.current }?.let { explicit ->
             RoomExplicitSaveBar(explicit = explicit, onTap = onTap)
         }
     }
@@ -255,7 +256,7 @@ private fun RoomMomentField(
             KitText(
                 moment.display.ifEmpty { field.hint },
                 KitType.Row,
-                if (moment.display.isNotEmpty()) Surface.ink else Surface.meta,
+                if (moment.value_.isNotEmpty()) Surface.ink else Surface.meta,
                 Modifier.weight(1f),
             )
             if (moment.clearable && moment.value_.isNotEmpty()) {
@@ -431,6 +432,7 @@ private fun RoomSecretField(
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    NoAutofill()
     val input = remember(field.selector_id) { WriteOnlySecretInput(secret.accepted_seq) }
     var text by remember(field.selector_id) { mutableStateOf("") }
     LaunchedEffect(secret.accepted_seq) { input.acknowledge(secret.accepted_seq) }

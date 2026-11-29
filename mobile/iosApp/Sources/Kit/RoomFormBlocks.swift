@@ -4,6 +4,8 @@ struct RoomFormBlock: View {
     let form: Centraid_Core_V1_RoomForm
     let callbacks: RoomCallbacks
 
+    @Environment(\.saveInHeader) private var saveInHeader
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(Array(form.fields.enumerated()), id: \.offset) { _, field in
@@ -16,7 +18,9 @@ struct RoomFormBlock: View {
             case .autosave(let autosave)?:
                 RoomAutosaveRow(autosave: autosave, onTap: callbacks.tap)
             case .explicit(let explicit)?:
-                RoomExplicitSaveRow(explicit: explicit, onTap: callbacks.tap)
+                if !saveInHeader {
+                    RoomExplicitSaveRow(explicit: explicit, onTap: callbacks.tap)
+                }
             case nil:
                 EmptyView()
             }
@@ -227,11 +231,19 @@ private struct RoomMomentField: View {
                     let seq = sync.nextSeq()
                     onChange(seq, RoomMomentCodec.encode(now, kind: moment.kind, zone: moment.zone))
                 } label: {
-                    Text(KitWords.setMoment(label: label))
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                        .frame(minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 8) {
+                        Text(moment.display.isEmpty ? KitWords.setMoment(label: label) : label)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                        Spacer(minLength: 8)
+                        if !moment.display.isEmpty {
+                            Text(moment.display)
+                                .kitType(.row)
+                                .foregroundStyle(Surface.meta)
+                        }
+                    }
+                    .frame(minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(selectorID)
@@ -367,7 +379,10 @@ private struct RoomSecretField: View {
             HStack(spacing: 8) {
                 Group {
                     if secret.masked {
+                        // A vault secret must never be offered to the system's password store:
+                        // a secure field is read as a password and iOS asks to save it.
                         SecureField(hint, text: $typed)
+                            .textContentType(.oneTimeCode)
                     } else {
                         TextField(hint, text: $typed)
                             .autocorrectionDisabled(true)

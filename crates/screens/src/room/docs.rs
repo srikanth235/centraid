@@ -156,8 +156,8 @@ pub(super) fn format_bytes(bytes: i64) -> String {
         .words(EN, crate::kit::quantity::UnitsPref::Metric)
 }
 
-fn short_day(iso: &str) -> &str {
-    iso.get(..10).unwrap_or(iso)
+fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
+    super::said::day(EN, door, iso)
 }
 
 fn docs_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
@@ -301,6 +301,7 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
 }
 
 fn build_doc_row(
+    door: &dyn super::door::Door,
     sel: &mut Sel,
     prefix: &str,
     doc: &reads::DocRow,
@@ -313,7 +314,7 @@ fn build_doc_row(
     } else {
         Handler::Open(format!("docs/doc/{id}"))
     };
-    let meta = format!("{} · {}", short_day(&doc.at), format_bytes(doc.size));
+    let meta = format!("{} · {}", short_day(door, &doc.at), format_bytes(doc.size));
     let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &doc.title, tap)
         .meta(&meta)
         .mark(blocks::glyph_mark("FileText", "docs"))
@@ -524,7 +525,7 @@ impl RoomScreen for DocsList {
                 .iter()
                 .map(|row| {
                     let sel_on = b.ui.is_picked(&row.id);
-                    build_doc_row(&mut b.sel, "doc", row, selecting, sel_on)
+                    build_doc_row(b.door, &mut b.sel, "doc", row, selecting, sel_on)
                 })
                 .collect();
             let mut sec = blocks::section(
@@ -877,7 +878,7 @@ impl RoomScreen for FolderDetail {
                 let rows: Vec<_> = docs
                     .rows
                     .iter()
-                    .map(|row| build_doc_row(&mut b.sel, "doc", row, false, false))
+                    .map(|row| build_doc_row(b.door, &mut b.sel, "doc", row, false, false))
                     .collect();
                 let mut sec = blocks::section(
                     &mut b.sel,
@@ -1459,7 +1460,7 @@ impl RoomScreen for DocDetail {
         let facts = vec![
             blocks::fact(
                 &words::fact_type(EN),
-                &doc.media_type,
+                &super::doc_kind::kind_of(&doc.media_type, &doc.title).name(EN),
                 wire::RoomFactKind::Text,
             ),
             blocks::fact(
@@ -1469,12 +1470,12 @@ impl RoomScreen for DocDetail {
             ),
             blocks::fact(
                 &words::fact_updated(EN),
-                short_day(&doc.updated_at),
+                &short_day(b.door, &doc.updated_at),
                 wire::RoomFactKind::Date,
             ),
             blocks::fact(
                 &words::fact_created(EN),
-                short_day(&doc.created_at),
+                &short_day(b.door, &doc.created_at),
                 wire::RoomFactKind::Date,
             ),
         ];
@@ -1738,7 +1739,7 @@ impl RoomScreen for DocVersions {
                     blocks::row(
                         &mut b.sel,
                         &format!("rev/{seq}"),
-                        short_day(&rev.at),
+                        &short_day(b.door, &rev.at),
                         Handler::Act(Act::new(
                             "document.restore_version",
                             json!({ "id": self.id, "seq": seq }),
@@ -1895,9 +1896,9 @@ impl RoomScreen for DocsTrash {
                     let meta = format!(
                         "{} {} · {} {}",
                         shared::trash_deleted(EN),
-                        short_day(&row.deleted_at),
+                        &short_day(b.door, &row.deleted_at),
                         shared::trash_erased(EN),
-                        short_day(&row.purge_at)
+                        short_day(b.door, &row.purge_at)
                     );
                     blocks::trash_row(
                         &mut b.sel,

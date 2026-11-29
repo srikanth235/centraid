@@ -1,36 +1,23 @@
 room app_place key="locker" secure
-  header title="Locker" subtitle="Unlocked"
+  header title="Locker" subtitle="Unlocked · locks after 5 minutes idle"
+    key tool sym="Lock" "Lock now" #key/lock
     key add sym="Plus" "Add item" #key/add
-    filter clear=#filter/clear
-      menu #locker-filter-menu
-        section "Type"
-          item "All types" checked #filter/type/all
-          item "Login" #filter/type/login
-          item "Card" #filter/type/card
-          item "Private note" #filter/type/note
-          item "Identity" #filter/type/identity
-          item "Wi-Fi" #filter/type/wifi
-          item "Password" #filter/type/password
-          item "SSH key" #filter/type/ssh_key
-          item "API credential" #filter/type/api_credential
-          item "Passport" #filter/type/passport
-          item "Bank account" #filter/type/bank_account
-          item "Driving licence" #filter/type/driving_licence
-          item "Software licence" #filter/type/software_licence
-          item "Crypto wallet" #filter/type/crypto_wallet
-          item "Membership" #filter/type/membership
-          item "Document" #filter/type/document
   band home=#band/home search=#band/search more=#band/more
     tab "Items" sym="Lock" selected #tab/items
-    tab "Starred" sym="Star" #tab/starred
     menu #band/more/menu
       section
         item "Lock" #more/lock
         item "Expiry alerts" #more/alerts
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
+    category_grid card
+      tile "All" count="1" sym="Key" hue="blue" say="All, 1" #tile/all
+      tile "Codes" count="0" sym="Hash" hue="green" say="Codes, 0" #tile/codes
+      tile "Cards" count="0" sym="Receipt" hue="violet" say="Cards, 0" #tile/cards
+      tile "Wi‑Fi" count="0" sym="Wifi" hue="petrol" say="Wi‑Fi, 0" #tile/wifi
+      tile "Trash" count="0" sym="Trash" hue="graphite" say="Trash, 0" #tile/trash
     section #section/items "Items"
-      row #row/019a1111-1111-7111-8111-111111111111 "GitHub" meta="Login" swipe="Move to trash" #row/019a1111-1111-7111-8111-111111111111/swipe
+      row #row/019a1111-1111-7111-8111-111111111111 "GitHub" meta="Login · srikanth" mark=initials:G swipe="Move to trash" #row/019a1111-1111-7111-8111-111111111111/swipe
         menu #row/019a1111-1111-7111-8111-111111111111/menu
           section
             item "Open" #row/019a1111-1111-7111-8111-111111111111/menu/open

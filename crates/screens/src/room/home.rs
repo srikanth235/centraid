@@ -1082,9 +1082,7 @@ impl RoomScreen for Home {
         match tag {
             "tab:tab/backup" | "tab/backup" => Outcome::push(BACKUP),
             "tab:tab/chat" | "tab/chat" => Outcome::push(CHAT),
-            first::START | first::RESTORE => {
-                first::welcome_on(e.door, tag).unwrap_or_default()
-            }
+            first::START | first::RESTORE => first::welcome_on(e.door, tag).unwrap_or_default(),
             tag if tag.starts_with("go:") => Outcome::push(&tag["go:".len()..]),
             _ => Outcome::default(),
         }

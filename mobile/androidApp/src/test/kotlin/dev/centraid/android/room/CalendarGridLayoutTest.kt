@@ -23,23 +23,13 @@ class CalendarGridLayoutTest {
         assertEquals("2026-11-30", weeks[5][0]?.day)
         assertNull(weeks[5][1])
         assertEquals(30, weeks.flatten().filterNotNull().size)
-        assertEquals("weekday" to "1", splitDayHeader(days.first()))
     }
 
     @Test
-    fun monthLabelsFollowActualDatesInsteadOfRustMonthText() {
-        val days = listOf(
-            RoomCalendarDay(day = "2026-11-01", label = "Sun 1 Nov", in_scope = true),
-            RoomCalendarDay(day = "2026-11-02", label = "Mon 2 Nov", in_scope = true),
-            RoomCalendarDay(day = "2026-11-03", label = "Tue 3 Nov", in_scope = true),
-            RoomCalendarDay(day = "2026-11-04", label = "Wed 4 Nov", in_scope = true),
-            RoomCalendarDay(day = "2026-11-05", label = "Thu 5 Nov", in_scope = true),
-            RoomCalendarDay(day = "2026-11-06", label = "Fri 6 Nov", in_scope = true),
-            RoomCalendarDay(day = "2026-11-07", label = "Sat 7 Nov", in_scope = true),
-        )
+    fun dayHeadersUseRustsFinishedInitialAndNumber() {
+        val day = RoomCalendarDay(day = "2026-11-29", label = "Sun 29 Nov", number_label = "29", weekday_initial = "S")
 
-        assertEquals(listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"), calendarWeekdayLabels(days))
-        assertEquals("Sun", splitDayHeader(days.first()).first)
+        assertEquals("S" to "29", splitDayHeader(day))
     }
 
     @Test

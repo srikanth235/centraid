@@ -63,6 +63,8 @@ struct RoomBlockView: View {
             RoomTilesBlock(tiles: tiles, onTap: callbacks.tap)
         case .widgets(let widgets)?:
             RoomWidgetsBlock(widgets: widgets, callbacks: callbacks)
+        case .categoryGrid(let smart)?:
+            RoomCategoryGridBlock(smart: smart, onTap: callbacks.tap)
         case .intro(let intro)?:
             RoomIntroBlock(intro: intro, onTap: callbacks.tap)
         case .photoShelves(let shelves)?:
@@ -95,6 +97,10 @@ struct RoomBlockView: View {
             NoteEditorCanvasView(editor: editor, onTap: callbacks.tap, onCanvas: callbacks.canvas)
         case .chart(let chart)?:
             ChartCanvasView(chart: chart, onCanvas: callbacks.canvas)
+        case .lockerCode(let code)?:
+            RoomLockerCodeBlock(code: code, onTap: callbacks.tap)
+        case .chatThread(let thread)?:
+            RoomChatThreadBlock(thread: thread, onTap: callbacks.tap)
         case nil:
             EmptyView()
         }
@@ -272,22 +278,31 @@ struct RoomHeroBlock: View {
     let hero: Centraid_Core_V1_RoomHero
     let onTap: (String) -> Void
 
+    /// Under the title, as `PartHero` draws it: the noun and the first line together ("Login · last used
+    /// today"), then any further lines.
+    private var heroLines: [String] {
+        var lines = hero.lines
+        if !hero.noun.isEmpty {
+            if lines.isEmpty {
+                lines = [hero.noun]
+            } else {
+                lines[0] = "\(hero.noun) · \(lines[0])"
+            }
+        }
+        return lines
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             if hero.hasMark {
                 RoomMarkView(mark: hero.mark, onTap: onTap, size: 56)
-            }
-            if !hero.noun.isEmpty {
-                Text(hero.noun)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
             }
             Text(hero.title)
                 .kitType(.hero)
                 .foregroundStyle(Surface.ink)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            ForEach(Array(hero.lines.enumerated()), id: \.offset) { _, line in
+            ForEach(Array(heroLines.enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
@@ -333,8 +348,8 @@ struct RoomSectionBlock: View {
     let section: Centraid_Core_V1_RoomSection
     let callbacks: RoomCallbacks
 
-    /// The heading as the section's style reads it: a small caps group label, a page title in ink,
-    /// or a bold day.
+    /// The heading in title case: a semibold meta label by default, a page title in ink (TITLE), or a
+    /// bold day (DAY).
     @ViewBuilder private var heading: some View {
         switch section.style {
         case .title:
@@ -350,9 +365,18 @@ struct RoomSectionBlock: View {
                 .accessibilityAddTraits(.isHeader)
         default:
             Text(section.heading)
-                .kitType(.group)
+                .kitType(.row)
+                .fontWeight(.semibold)
                 .foregroundStyle(Surface.meta)
                 .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    /// A section of rows is one card with dividers between them, as `PartRow` draws it.
+    private var allRows: Bool {
+        !section.blocks.isEmpty && section.blocks.allSatisfy {
+            if case .row? = $0.kind { return true }
+            return false
         }
     }
 
@@ -363,15 +387,10 @@ struct RoomSectionBlock: View {
                     if !section.heading.isEmpty {
                         heading
                     }
-                    if !section.countLabel.isEmpty, section.style != .day {
-                        Text(section.countLabel)
-                            .kitType(.group)
-                            .foregroundStyle(Surface.meta)
-                    }
                     Spacer(minLength: 0)
-                    if !section.countLabel.isEmpty, section.style == .day {
+                    if !section.countLabel.isEmpty {
                         Text(section.countLabel)
-                            .kitType(.row)
+                            .kitType(section.style == .day ? .row : .meta)
                             .monospacedDigit()
                             .foregroundStyle(Surface.meta)
                     }
@@ -389,9 +408,21 @@ struct RoomSectionBlock: View {
                 .padding(.top, section.style == .title ? 20 : 16)
                 .padding(.bottom, section.style == .title ? 12 : 6)
             }
-            VStack(spacing: 0) {
-                ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, block in
-                    RoomBlockView(block: block, callbacks: callbacks)
+            if allRows {
+                VStack(spacing: 0) {
+                    ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
+                        RoomBlockView(block: block, callbacks: callbacks)
+                            .environment(\.rowInCard, index < section.blocks.count - 1 ? .middle : .last)
+                    }
+                }
+                .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, 16)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, block in
+                        RoomBlockView(block: block, callbacks: callbacks)
+                    }
                 }
             }
             if !section.nextPageSelectorID.isEmpty {
@@ -414,6 +445,16 @@ struct RoomRowBlock: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.rowInCard) private var inCard
+
+    private var inset: CGFloat { inCard == .no ? CentraidGeometry.pageMargin : 14 }
+
+    /// A row that opens something wears a chevron in a card; a row ticked in place does not.
+    private var opens: Bool {
+        guard inCard != .no, !row.selectorID.isEmpty, !row.selected else { return false }
+        if case .check? = row.mark.kind { return false }
+        return true
+    }
 
     var body: some View {
         let content = Group {
@@ -458,6 +499,12 @@ struct RoomRowBlock: View {
                     .kitType(.row)
                     .foregroundStyle(row.dimmed ? Surface.meta : Surface.ink)
                     .kitLineLimit(2, wide: 6)
+                if !row.snippet.isEmpty {
+                    Text(row.snippet)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.body)
+                        .lineLimit(1)
+                }
                 if !row.meta.isEmpty || row.pending {
                     let metaText = row.pending
                         ? (row.meta.isEmpty ? KitWords.PENDING : "\(row.meta) · \(KitWords.PENDING)")
@@ -494,19 +541,41 @@ struct RoomRowBlock: View {
             if row.selected {
                 CentraidIconView(iconKey: "Check", tint: accent.text, size: 16)
             }
+            if opens, !stacked {
+                CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.horizontal, inset)
         .padding(.vertical, 8)
         .frame(minHeight: CentraidGeometry.targetMinCoarse)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(row.selected ? Theme.color("bgSel", scheme) : Color.clear)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Surface.line)
-                .frame(height: CentraidGeometry.hairline)
-                .padding(.leading, CentraidGeometry.pageMargin)
+            if inCard != .last {
+                Rectangle()
+                    .fill(Surface.line)
+                    .frame(height: CentraidGeometry.hairline)
+                    .padding(.leading, inset)
+            }
         }
         .contentShape(Rectangle())
+    }
+}
+
+enum RowInCard {
+    case no, middle, last
+}
+
+private struct RowInCardKey: EnvironmentKey {
+    static let defaultValue = RowInCard.no
+}
+
+extension EnvironmentValues {
+    /// Where a row sits when its section draws it in a card: its inset, divider and chevron follow.
+    var rowInCard: RowInCard {
+        get { self[RowInCardKey.self] }
+        set { self[RowInCardKey.self] = newValue }
     }
 }
 

@@ -137,6 +137,7 @@ internal fun RoomBlockView(
         block.tiles != null -> RoomTilesBlock(block.tiles!!, onTap, modifier)
         block.glance != null -> RoomGlanceBlock(block.glance!!, onTap, modifier)
         block.widgets != null -> RoomWidgetsBlock(block.widgets!!, onTap, modifier)
+        block.category_grid != null -> RoomCategoryGridBlock(block.category_grid!!, onTap, modifier)
         block.intro != null -> RoomIntroBlock(block.intro!!, onTap, modifier)
         block.photo_shelves != null -> RoomPhotoShelvesBlock(block.photo_shelves!!, onTap, modifier)
         block.trash != null -> RoomTrashBlock(block.trash!!, onTap, modifier)
@@ -152,6 +153,8 @@ internal fun RoomBlockView(
         block.photo_grid != null -> PhotoGridCanvas(block.photo_grid!!, onTap, onChange, onCanvas, modifier)
         block.note_editor != null -> NoteEditorCanvas(block.note_editor!!, onTap, onCanvas, modifier)
         block.chart != null -> ChartCanvas(block.chart!!, onCanvas, modifier)
+        block.locker_code != null -> RoomLockerCodeBlock(block.locker_code!!, onTap, modifier)
+        block.chat_thread != null -> RoomChatThreadBlock(block.chat_thread!!, onTap, modifier)
     }
 }
 
@@ -299,10 +302,12 @@ internal fun RoomHeroBlock(
     ) {
         hero.mark?.let { RoomMarkView(it, onTap, size = 72.dp) }
         KitText(hero.title, KitType.Hero, Surface.ink, Modifier.semantics { heading() })
-        if (hero.noun.isNotEmpty()) {
-            KitText(hero.noun, KitType.Meta, Surface.meta)
+        val heroLines = when {
+            hero.noun.isEmpty() -> hero.lines
+            hero.lines.isEmpty() -> listOf(hero.noun)
+            else -> listOf("${hero.noun} · ${hero.lines.first()}") + hero.lines.drop(1)
         }
-        hero.lines.forEach { line ->
+        heroLines.forEach { line ->
             KitText(line, KitType.Meta, Surface.body)
         }
         if (hero.chips.isNotEmpty()) {
@@ -372,36 +377,33 @@ internal fun RoomSectionBlock(
                 Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                when (section.style) {
-                    RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> KitText(
-                        section.heading,
-                        KitType.Section,
-                        Surface.ink,
-                        Modifier.weight(1f).padding(top = 12.dp).semantics { heading() },
-                    )
-                    RoomSectionStyle.ROOM_SECTION_STYLE_DAY -> {
-                        Text(
+                if (section.heading.isNotEmpty()) {
+                    when (section.style) {
+                        RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> KitText(
+                            section.heading,
+                            KitType.Section,
+                            Surface.ink,
+                            Modifier.weight(1f).padding(top = 12.dp).semantics { heading() },
+                        )
+                        RoomSectionStyle.ROOM_SECTION_STYLE_DAY -> Text(
                             section.heading,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
                             color = Surface.ink,
                             modifier = Modifier.weight(1f).semantics { heading() },
                         )
-                        if (section.count_label.isNotEmpty()) {
-                            KitText(section.count_label, KitType.Row, Surface.meta)
-                        }
+                        else -> Text(
+                            text = section.heading,
+                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            color = Surface.meta,
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
                     }
-                    else -> {
-                        val label = if (section.count_label.isNotEmpty()) {
-                            "${section.heading} · ${section.count_label}"
-                        } else {
-                            section.heading
-                        }
-                        if (label.isNotEmpty()) {
-                            KitText(label, KitType.Group, Surface.meta, Modifier.weight(1f).semantics { heading() })
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (section.count_label.isNotEmpty()) {
+                    val rung = if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_DAY) KitType.Row else KitType.Meta
+                    KitText(section.count_label, rung, Surface.meta, Modifier.padding(start = 8.dp))
                 }
                 section.trailing?.let { trailing ->
                     KitLink(
@@ -422,6 +424,7 @@ internal fun RoomSectionBlock(
                         row = child.row!!,
                         onTap = onTap,
                         hairline = index < section.blocks.lastIndex,
+                        chevron = true,
                     )
                 }
             }
@@ -450,6 +453,7 @@ internal fun RoomRowBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
     hairline: Boolean = true,
+    chevron: Boolean = false,
 ) {
     val swipeActions = buildList {
         row.swipe?.let { swipe ->
@@ -497,6 +501,7 @@ internal fun RoomRowBlock(
             CentraidRow(
                 title = row.title,
                 meta = row.meta,
+                snippet = row.snippet,
                 trailing = row.trailing,
                 trailingTone = row.trailing_tone,
                 chips = row.chips,
@@ -508,6 +513,14 @@ internal fun RoomRowBlock(
                 hairline = hairline,
                 modifier = Modifier.weight(1f),
             )
+            if (chevron && tap != null && !row.selected && row.mark?.check == null) {
+                CentraidIcon(
+                    "ChevronRight",
+                    tint = Surface.meta,
+                    size = 14.dp,
+                    modifier = Modifier.padding(end = 12.dp),
+                )
+            }
         }
     }
     if (swipeActions.isNotEmpty()) {

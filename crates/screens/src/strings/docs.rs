@@ -68,6 +68,14 @@ catalog! {
     plain menu_stop_following = ("Stop following", "Stop following");
 
     plain fact_type = ("Type", "Type");
+    plain kind_pdf = ("PDF", "PDF");
+    plain kind_image = ("Image", "Image");
+    plain kind_video = ("Video", "Video");
+    plain kind_audio = ("Audio", "Audio");
+    plain kind_spreadsheet = ("Spreadsheet", "Spreadsheet");
+    plain kind_presentation = ("Presentation", "Presentation");
+    plain kind_document = ("Document", "Document");
+    plain kind_other = ("File", "File");
     plain fact_size = ("Size", "Size");
     plain fact_updated = ("Updated", "Updated");
     plain fact_created = ("Added", "Added");

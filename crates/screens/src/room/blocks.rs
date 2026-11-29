@@ -279,6 +279,12 @@ pub fn still_row(sel: &mut Sel, id: &str, title: &str) -> Row {
 
 impl Row {
     #[must_use]
+    pub fn snippet(mut self, snippet: &str) -> Self {
+        self.0.snippet = snippet.to_owned();
+        self
+    }
+
+    #[must_use]
     pub fn meta(mut self, meta: &str) -> Self {
         self.0.meta = meta.to_owned();
         self

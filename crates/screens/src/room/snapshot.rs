@@ -29,7 +29,8 @@ marked!(
     wire::RoomKey,
     wire::RoomTab,
     wire::RoomMenuItem,
-    wire::RoomAction
+    wire::RoomAction,
+    wire::RoomGlyph
 );
 
 impl Out {
@@ -216,6 +217,17 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
             2,
             "back",
             &[("", q(&back.label)), ("", sel(&back.selector_id))],
+        );
+    }
+    if let Some(lead) = &header.lead {
+        out.line(
+            2,
+            "lead",
+            &[
+                ("", q(&lead.label)),
+                ("sym", q(&lead.symbol())),
+                ("", sel(&lead.selector_id)),
+            ],
         );
     }
     if let Some(lockup) = &header.lockup {
@@ -497,6 +509,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
         &[
             ("", sel(&row.selector_id)),
             ("", q(&row.title)),
+            ("snippet", q(&row.snippet)),
             ("meta", q(&row.meta)),
             ("trailing", trailing),
             ("chips", chips_of(&row.chips)),
@@ -909,6 +922,61 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ("", sel(&earlier.selector_id)),
             ],
         ),
+        B::ChatThread(thread) => {
+            out.line(depth, "chat_thread", &[]);
+            for message in &thread.messages {
+                out.line(
+                    depth + 1,
+                    if message.mine { "mine" } else { "answer" },
+                    &[("", q(&message.text)), ("chips", chips_of(&message.chips))],
+                );
+                for item in &message.items {
+                    out.line(
+                        depth + 2,
+                        "item",
+                        &[
+                            ("", q(&item.title)),
+                            ("meta", q(&item.meta)),
+                            ("app", q(&item.app_key)),
+                            ("label", q(&item.app_label)),
+                            ("gone", flag(item.gone)),
+                            (
+                                "secret",
+                                item.secret
+                                    .as_ref()
+                                    .map(|fact| q(&fact.label))
+                                    .unwrap_or_default(),
+                            ),
+                            ("", sel(&item.selector_id)),
+                        ],
+                    );
+                }
+            }
+            if let Some(composer) = &thread.composer {
+                out.line(
+                    depth + 1,
+                    "composer",
+                    &[
+                        ("", q(&composer.placeholder)),
+                        ("scope", q(&composer.scope_label)),
+                        ("enabled", flag(composer.enabled)),
+                        ("note", q(&composer.note)),
+                    ],
+                );
+            }
+        }
+        B::LockerCode(code) => out.line(
+            depth,
+            "locker_code",
+            &[
+                ("", q(&code.label)),
+                ("code", q(&code.code)),
+                ("left", num(code.seconds_left)),
+                ("copy", q(&code.copy_label)),
+                ("", sel(&code.copy_selector_id)),
+                ("refresh", sel(&code.refresh_selector_id)),
+            ],
+        ),
         B::Origin(origin) => out.line(
             depth,
             "origin",
@@ -928,8 +996,45 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("next", sel(&grid.next_selector_id)),
                     ("today", sel(&grid.today_selector_id)),
                     ("create", sel(&grid.create_selector_id)),
+                    ("pill", q(&grid.view_label)),
+                    ("range", q(&grid.range_label)),
+                    ("empty", q(&grid.empty_line)),
+                    ("weekdays", q(&grid.weekday_header.concat())),
                 ],
             );
+            if let Some(menu) = &grid.view_menu {
+                menu_of(out, depth + 1, menu);
+            }
+            if !grid.overdue_label.is_empty() {
+                out.line(depth + 1, "overdue", &[("", q(&grid.overdue_label))]);
+            }
+            for item in &grid.overdue {
+                out.line(
+                    depth + 2,
+                    "item",
+                    &[
+                        ("", sel(&item.selector_id)),
+                        ("", q(&item.title)),
+                        ("time", q(&item.time_label)),
+                    ],
+                );
+            }
+            for day in &grid.strip {
+                out.line(
+                    depth + 1,
+                    "strip",
+                    &[
+                        ("", q(&day.day)),
+                        (
+                            "",
+                            q(&format!("{} {}", day.weekday_initial, day.number_label)),
+                        ),
+                        ("today", flag(day.today)),
+                        ("selected", flag(day.selected)),
+                        ("dots", q(&day.dot_hue_keys.join(" "))),
+                    ],
+                );
+            }
             for day in &grid.days {
                 out.line(
                     depth + 1,
@@ -937,6 +1042,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     &[
                         ("", q(&day.day)),
                         ("label", q(&day.label)),
+                        ("number", q(&day.number_label)),
+                        ("initial", q(&day.weekday_initial)),
+                        ("weekend", flag(day.weekend)),
                         ("month", q(&day.month_label)),
                         ("today", flag(day.today)),
                         ("selected", flag(day.selected)),
@@ -956,6 +1064,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ("", sel(&item.selector_id)),
                             ("", q(&item.title)),
                             ("time", q(&item.time_label)),
+                            ("detail", q(&item.detail)),
                             ("all_day", flag(item.all_day)),
                             ("done", flag(item.done)),
                             ("overdue", flag(item.overdue)),
@@ -967,6 +1076,25 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ],
                     );
                 }
+            }
+        }
+        B::CategoryGrid(smart) => {
+            out.line(depth, "category_grid", &[("card", flag(smart.card))]);
+            for list in smart.tiles.iter().chain(smart.bar.as_ref()) {
+                let glyph = list.glyph.clone().unwrap_or_default();
+                out.line(
+                    depth + 1,
+                    "tile",
+                    &[
+                        ("", q(&list.label)),
+                        ("count", q(&list.count_label)),
+                        ("sym", q(&glyph.symbol())),
+                        ("hue", q(&glyph.hue_key)),
+                        ("trailing", q(&list.trailing)),
+                        ("say", q(&list.a11y_label)),
+                        ("", sel(&list.selector_id)),
+                    ],
+                );
             }
         }
         B::PhotoGrid(grid) => {

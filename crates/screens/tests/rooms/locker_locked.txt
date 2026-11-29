@@ -2,7 +2,6 @@ room app_place key="locker" secure
   header title="Locker" subtitle="Locked"
   band home=#band/home more=#band/more
     tab "Items" sym="Lock" selected #tab/items
-    tab "Starred" sym="Star" #tab/starred
     menu #band/more/menu
       section
         item "Expiry alerts" #more/alerts

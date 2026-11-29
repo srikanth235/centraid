@@ -10,6 +10,13 @@ catalog! {
     plain inbox_title = ("Inbox", "Inbox");
     counted inbox_count = ("1 open", "{n} open");
     plain section_overdue = ("Overdue", "Overdue");
+    counted days_ago = ("1 day ago", "{n} days ago");
+    plain logbook = ("Logbook", "Logbook");
+    counted to_do = ("1 to do", "{n} to do");
+    plain part_morning = ("Morning", "Morning");
+    plain part_afternoon = ("Afternoon", "Afternoon");
+    plain part_tonight = ("Tonight", "Tonight");
+    plain smart_spoken = ("{list}, {count}", "{list}, {count}");
     plain section_due_today = ("Due today", "Due today");
     plain section_tasks = ("Tasks", "Tasks");
     plain section_subtasks = ("Subtasks", "Subtasks");
@@ -61,6 +68,7 @@ catalog! {
     plain field_list_name = ("Name", "Name");
     plain field_list_name_hint = ("List name", "List name");
     plain priority_none = ("None", "None");
+    plain date_none = ("None", "None");
     plain priority_low = ("Low", "Low");
     plain priority_medium = ("Medium", "Medium");
     plain priority_high = ("High", "High");
