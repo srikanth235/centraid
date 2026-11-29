@@ -116,14 +116,6 @@ fn text_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
     })
 }
 
-fn option_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
-    wire::room_event::Kind::Change(wire::RoomChange {
-        selector_id: id.to_owned(),
-        seq,
-        value: Some(wire::room_change::Value::Option(value.to_owned())),
-    })
-}
-
 fn cmd(handle: &Handle, name: &str, input: serde_json::Value, key: &str) {
     let outcome = handle.command(name, &input, key).expect("command runs");
     assert_eq!(
