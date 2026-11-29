@@ -1,0 +1,25 @@
+room app_place key="reminders"
+  header title="Reminders"
+    key add sym="Plus" "New reminder" #key/add
+  band home=#band/home search=#band/search more=#band/more
+    tab "Reminders" sym="Check" selected #tab/reminders
+    menu #band/more/menu
+      section
+        item "Follow Reminders" #more/follow-reminders
+        item "Export" #more/export
+        item "Trash" secondary="30 days, then erased" #more/trash
+  ready
+    reminders_smart_lists
+      smart "Today" count="2" sym="Calendar" hue="blue" say="Today, 2" #smart/today
+      smart "Scheduled" count="2" sym="Clock" hue="raspberry" say="Scheduled, 2" #smart/scheduled
+      smart "All" count="4" sym="Inbox" hue="graphite" say="All, 4" #smart/all
+      smart "Starred" count="1" sym="Star" hue="mustard" say="Starred, 1" #smart/starred
+      smart "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
+    section #section/my-lists "My Lists"
+      trailing "New list" sym="Plus" #lists/add
+      row #list/inbox "Inbox" trailing="1" mark=glyph:Inbox
+      row #list/01900000-0000-7000-8000-000000000201 "Work" trailing="2" mark=glyph:List swipe="Move to trash" #list/01900000-0000-7000-8000-000000000201/swipe
+        menu #list/01900000-0000-7000-8000-000000000201/menu
+          section
+            item "Move to trash" destructive #list/01900000-0000-7000-8000-000000000201/trash
+  search placeholder="Search Reminders" #search

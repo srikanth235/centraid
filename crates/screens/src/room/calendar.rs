@@ -1729,7 +1729,7 @@ impl RoomScreen for CalendarRoot {
         let mut frame = room(wire::RoomKind::AppPlace, CALENDAR).title(&words::app_title(EN));
         if holds && chrome::has_calendar_header(&lens) {
             let lead = chrome::month_chip(&mut b.sel, EN, &anchor);
-            let layout = view_menu(&mut b.sel, "key/view");
+            let layout = view_menu(&mut b.sel, "key/view/menu");
             frame = frame.lead(lead).menu_key_icon(
                 &mut b.sel,
                 "key/view",

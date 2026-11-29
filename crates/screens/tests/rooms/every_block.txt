@@ -94,6 +94,12 @@ room app_place key="everything"
     chart #chart summary="Up"
       series line "Weight" points=1
         point "p1" x="Nov" y="70 kg"
+    reminders_smart_lists
+      smart "Today" count="5" sym="Calendar" hue="blue" say="Today, 5" #smart/today
+      smart "Scheduled" count="14" sym="Clock" hue="raspberry" say="Scheduled, 14" #smart/scheduled
+      smart "All" count="31" sym="Inbox" hue="graphite" say="All, 31" #smart/all
+      smart "Starred" count="3" sym="Star" hue="mustard" say="Starred, 3" #smart/starred
+      smart "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
   status "Done" action="Undo" #status/undo
   search placeholder="Search" #search
   selection

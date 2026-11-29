@@ -381,6 +381,18 @@ fn form_text(shown: &wire::RoomShown, selector: &str) -> String {
 fn month_navigation_keeps_the_selected_day_after_a_short_month() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id":"01900000-0000-7000-8000-000000000499",
+            "title":"Standup",
+            "starts":"2026-06-01T09:00",
+            "ends":"2026-06-01T09:30",
+            "timing":"floating"
+        }),
+        "seed-standup",
+    );
     let root = open(&handle);
     let january = select_day(&handle, &root, "2026-01-31");
     let january = choose_view(&handle, &january, "month");
@@ -394,6 +406,18 @@ fn month_navigation_keeps_the_selected_day_after_a_short_month() {
 fn week_navigation_displays_the_monday_first_civil_week() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id":"01900000-0000-7000-8000-000000000499",
+            "title":"Standup",
+            "starts":"2026-06-01T09:00",
+            "ends":"2026-06-01T09:30",
+            "timing":"floating"
+        }),
+        "seed-standup",
+    );
     let root = open(&handle);
     let selected = select_day(&handle, &root, "2026-06-17");
     let week = choose_view(&handle, &selected, "week");
