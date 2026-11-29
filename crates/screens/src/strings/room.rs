@@ -50,16 +50,5 @@ catalog! {
     plain home_placeholder_body = ("This app's room lands next.", "This app's room lands next.");
     plain home_chat_title = ("Chat", "Chat");
     plain home_chat_body = ("Ask about anything in this vault.", "Ask about anything in this vault.");
-    plain backup_title = ("Backup", "Backup");
-    plain backup_back_up_now = ("Back up now", "Back up now");
-    plain backup_waiting = ("Waiting", "Waiting");
-    plain backup_devices = ("Backup devices", "Backup devices");
-    plain backup_no_devices = ("No backup device yet", "No backup device yet");
-    plain backup_no_devices_body = ("Connect a backup device to keep a copy it can't open.", "Connect a backup device to keep a copy it can't open.");
     plain backup_not_ready = ("Backup isn't ready yet.", "Backup isn't ready yet.");
-    plain backup_retry = ("Try again", "Try again");
-    plain backup_started = ("Backing up", "Backing up");
-    plain backup_refused = ("Couldn't back up just now. Try again.", "Couldn't back up just now. Try again.");
-    plain device_last_backup = ("Last backed up {when}", "Last backed up {when}");
-    plain device_never = ("Never backed up", "Never backed up");
 }

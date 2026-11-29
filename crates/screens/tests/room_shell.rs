@@ -216,43 +216,6 @@ fn settings_says_so_when_a_pick_could_not_be_kept() {
 }
 
 #[test]
-fn backup_shows_the_one_honest_line_and_the_devices() {
-    let phone = Phone::default();
-    *phone.status.lock().unwrap() = Some(paired());
-    let mut rooms = Rooms::new(shell::registry());
-    let backup = rooms.open(&phone, "backup", "backup", true).unwrap();
-    snapshot::assert_room("shell_backup_paired", &backup.room);
-}
-
-#[test]
-fn backup_says_so_when_nothing_is_paired() {
-    let phone = Phone::default();
-    *phone.status.lock().unwrap() = Some(wire::BackupStatusResponse::default());
-    let mut rooms = Rooms::new(shell::registry());
-    let backup = rooms.open(&phone, "backup", "backup", true).unwrap();
-    snapshot::assert_room("shell_backup_unpaired", &backup.room);
-}
-
-#[test]
-fn backup_fails_in_the_cores_sentence_with_a_retry_and_recovers() {
-    let phone = Phone::default();
-    *phone.failing.lock().unwrap() = true;
-    let mut rooms = Rooms::new(shell::registry());
-    let backup = rooms.open(&phone, "backup", "backup", true).unwrap();
-    snapshot::assert_room("shell_backup_failed", &backup.room);
-    *phone.failing.lock().unwrap() = false;
-    *phone.status.lock().unwrap() = Some(paired());
-    let again = rooms
-        .event(&phone, backup.instance, &tap("retry"))
-        .unwrap()
-        .unwrap();
-    assert!(matches!(
-        again.room.state,
-        Some(wire::room::State::Ready(_))
-    ));
-}
-
-#[test]
 fn back_from_settings_returns_to_home_where_it_was() {
     let phone = Phone::readable();
     *phone.status.lock().unwrap() = Some(paired());

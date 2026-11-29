@@ -4,21 +4,19 @@
 use centraid_api_proto::core_v1 as wire;
 use serde_json::{Value, json};
 
-use super::blocks::{self, Confirm, glyph};
+use super::blocks::{self, Confirm};
 
 use super::frame::room;
 use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
 use crate::backup::{line, reading};
 use crate::strings::{
-    Locale, backup as backup_words, home as home_words, room as words, settings as settings_words,
-    shared,
+    Locale, home as home_words, room as words, settings as settings_words, shared,
 };
 
 pub const HOME: &str = "home";
 pub const SETTINGS: &str = "settings";
 pub const SETTINGS_RECOVERY: &str = "settings/recovery-key";
-pub const BACKUP: &str = "backup";
 
 const EN: Locale = Locale::En;
 
@@ -33,7 +31,6 @@ pub fn registry() -> Registry {
     Registry::new()
         .exact(SETTINGS, || Box::new(Settings))
         .exact(SETTINGS_RECOVERY, || Box::new(RecoveryKeyConfirm))
-        .exact(BACKUP, || Box::new(Backup::default()))
         .merge(super::follow::registry())
         .merge(super::people::registry())
         .merge(super::money::registry())
@@ -172,7 +169,7 @@ impl RoomScreen for Settings {
             &mut b.sel,
             "row/backup",
             &settings_words::settings_backup(EN),
-            Handler::Open(BACKUP.to_owned()),
+            Handler::Tag(OPEN_BACKUP.to_owned()),
         )
         .meta(&backup_meta)
         .into_block();
@@ -239,6 +236,9 @@ impl RoomScreen for Settings {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == OPEN_BACKUP {
+            return open_backup();
+        }
         let Input::Option(choice) = input else {
             return Outcome::default();
         };
@@ -261,174 +261,18 @@ impl RoomScreen for Settings {
     }
 }
 
-/// The shell's band (Home · Chat · Backup), so Backup is never a dead end.
-fn backup_band(sel: &mut super::selector::Sel) -> wire::RoomBand {
-    let tabs = vec![
-        super::frame::tab(sel, "tab/home", &home_words::band_home(EN), "Home", false),
-        super::frame::tab(
-            sel,
-            "tab/chat",
-            &home_words::band_chat(EN),
-            "Sparkle",
-            false,
-        ),
-        super::frame::tab(
-            sel,
-            "tab/backup",
-            &home_words::band_backup(EN),
-            "Backup",
-            true,
-        ),
-    ];
-    super::frame::band(tabs, None, None, sel)
-}
+/// Backup is the native `backup.home` screen, main's Backup page: the band's Backup tab, Home's
+/// status line and Settings' Backup row all open it.
+pub const OPEN_BACKUP: &str = "backup:open";
 
-#[derive(Default)]
-struct Backup {
-    depth: usize,
-}
-
-impl RoomScreen for Backup {
-    fn key(&self) -> String {
-        BACKUP.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        self.depth = b.depth;
-        b.watch(&BACKUP_TABLES);
-        let mut frame = room(wire::RoomKind::SystemPlace, BACKUP)
-            .title(&words::backup_title(EN))
-            .band(backup_band(&mut b.sel));
-        if b.depth > 1 {
-            frame = frame.back(&mut b.sel, &shared::back(EN));
-        }
-        let (the_line, reading, now) = match the_line(b.door) {
-            Ok(read) => read,
-            Err(sentence) => {
-                return frame
-                    .failed(&mut b.sel, &sentence, &words::backup_retry(EN))
-                    .build();
-            }
-        };
-        let mut status_row =
-            blocks::still_row(&mut b.sel, "row/line", &the_line.sentence).meta(&the_line.detail);
-        if tone_of(the_line.tone) != wire::RoomTone::Neutral
-            && !the_line.status.eq_ignore_ascii_case(&the_line.sentence)
-        {
-            status_row = status_row.chip(blocks::chip(&the_line.status, tone_of(the_line.tone)));
-        }
-        let mut line_section =
-            blocks::section(&mut b.sel, "section/line", &words::backup_title(EN))
-                .block(status_row.into_block());
-        if !reading.frozen && !reading.destinations.is_empty() {
-            line_section = line_section.block(
-                blocks::row(
-                    &mut b.sel,
-                    "row/backup-now",
-                    &words::backup_back_up_now(EN),
-                    Handler::Tag("backup:now".to_owned()),
-                )
-                .into_block(),
-            );
-        }
-        let mut blocks_out = vec![line_section.into_block()];
-        let waiting: Vec<wire::RoomBlock> = the_line
-            .waiting
-            .iter()
-            .enumerate()
-            .map(|(at, each)| {
-                blocks::still_row(&mut b.sel, &format!("row/waiting/{at}"), &each.sentence)
-                    .into_block()
-            })
-            .collect();
-        if !waiting.is_empty() {
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/waiting", &words::backup_waiting(EN))
-                    .blocks(waiting)
-                    .into_block(),
-            );
-        }
-        if reading.destinations.is_empty() {
-            blocks_out.push(blocks::empty(
-                glyph("Backup", ""),
-                &words::backup_no_devices(EN),
-                &words::backup_no_devices_body(EN),
-                Some(blocks::action(
-                    &mut b.sel,
-                    "action/pair",
-                    &backup_words::backup_add_destination(EN),
-                    "Plus",
-                    Handler::Tag("backup:pair".to_owned()),
-                )),
-            ));
-        } else {
-            let mut devices: Vec<wire::RoomBlock> = reading
-                .destinations
-                .iter()
-                .map(|device| {
-                    let name = line::device_name(EN, device);
-                    let when = device.last_ack_ms.map_or_else(
-                        || words::device_never(EN),
-                        |ack| {
-                            crate::strings::fill(
-                                &words::device_last_backup(EN),
-                                &[("when", &line::ago(EN, ack, now))],
-                            )
-                        },
-                    );
-                    blocks::still_row(
-                        &mut b.sel,
-                        &format!("row/device/{}", device.gateway_id),
-                        &name,
-                    )
-                    .meta(&when)
-                    .into_block()
-                })
-                .collect();
-            devices.push(
-                blocks::row(
-                    &mut b.sel,
-                    "row/pair",
-                    &backup_words::backup_add_destination(EN),
-                    Handler::Tag("backup:pair".to_owned()),
-                )
-                .into_block(),
-            );
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/devices", &words::backup_devices(EN))
-                    .blocks(devices)
-                    .into_block(),
-            );
-        }
-        frame.ready(blocks_out).build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        match tag {
-            "tab:tab/home" if self.depth > 1 => return Outcome::pop(),
-            "tab:tab/home" => return Outcome::replace(HOME),
-            "tab:tab/chat" => return Outcome::replace(super::chat::CHAT),
-            _ => {}
-        }
-        if tag == "backup:pair" {
-            return Outcome::effect(
-                "backup:pair-opened",
-                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
-                    route: Some(crate::backup::routes::add_destination()),
-                }),
-            );
-        }
-        if tag == "backup:now" {
-            let req = wire::Request {
-                kind: Some(wire::request::Kind::Drain(wire::DrainRequest::default())),
-            };
-            return match e.door.call(&req) {
-                Ok(_) => Outcome::say(&words::backup_started(EN)),
-                Err(_) => Outcome::refuse(&words::backup_refused(EN)),
-            };
-        }
-        Outcome::default()
-    }
+#[must_use]
+pub fn open_backup() -> Outcome {
+    Outcome::effect(
+        "backup:opened",
+        wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
+            route: Some(crate::backup::routes::home()),
+        }),
+    )
 }
 
 struct RecoveryKeyConfirm;

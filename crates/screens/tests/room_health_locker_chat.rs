@@ -2506,23 +2506,20 @@ fn deferred_core_reads_and_shell_backup_settings_actions() {
         .unwrap();
     assert!(diffs.rows.is_empty());
 
-    // Shell Backup "Back up now" and Settings recovery-key owner-check sheet.
+    // Settings' Backup row opens the native Backup page; the recovery key is an owner-check sheet.
     let mut rooms = Rooms::new(shell::registry());
-    let backup = rooms.open(&door, "backup", "backup", true).unwrap();
-    let backed = rooms
-        .event(&door, backup.instance, &tap("row/backup-now"))
-        .unwrap()
+    let settings = rooms.open(&door, "settings", "home", true).unwrap();
+    rooms
+        .event(&door, settings.instance, &tap("row/backup"))
         .unwrap();
-    assert_eq!(*door.drains.lock().unwrap(), 1);
-    assert_eq!(
-        backed
-            .room
-            .status_line
-            .as_ref()
-            .map(|s| s.sentence.as_str()),
-        Some("Backing up")
+    assert!(
+        rooms.take_effects().iter().any(|effect| matches!(
+            &effect.kind,
+            Some(wire::shell_effect::Kind::OpenScreen(open))
+                if open.route.as_ref().is_some_and(|route| route.screen == "backup.home")
+        )),
+        "Settings' Backup row opens backup.home"
     );
-
     let settings = rooms.open(&door, "settings", "home", true).unwrap();
     let rec = rooms
         .event(&door, settings.instance, &tap("row/recovery-key"))

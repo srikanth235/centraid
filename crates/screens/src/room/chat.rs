@@ -76,7 +76,7 @@ fn handle_shell_band(tag: &str) -> Option<Outcome> {
     match tag {
         "tab:tab/home" => Some(Outcome::replace(super::shell::HOME)),
         "tab:tab/chat" => Some(Outcome::replace(CHAT)),
-        "tab:tab/backup" => Some(Outcome::replace(super::shell::BACKUP)),
+        "tab:tab/backup" => Some(super::shell::open_backup()),
         _ => None,
     }
 }

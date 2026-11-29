@@ -19,7 +19,7 @@ use super::people;
 use super::reminders;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
-use super::shell::{self, BACKUP, HOME, SETTINGS};
+use super::shell::{self, HOME, OPEN_BACKUP, SETTINGS};
 use super::widgets;
 use crate::strings::{
     Locale, fill, home as home_words, room as words, settings as settings_words, shared,
@@ -804,7 +804,8 @@ impl RoomScreen for Home {
             status_selector_id: if status.is_empty() {
                 String::new()
             } else {
-                b.sel.on("home/status", Handler::Open(BACKUP.to_owned()))
+                b.sel
+                    .on("home/status", Handler::Tag(OPEN_BACKUP.to_owned()))
             },
             status,
             status_tone: status_tone as i32,
@@ -1080,7 +1081,7 @@ impl RoomScreen for Home {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         match tag {
-            "tab:tab/backup" | "tab/backup" => Outcome::push(BACKUP),
+            "tab:tab/backup" | "tab/backup" | OPEN_BACKUP => shell::open_backup(),
             "tab:tab/chat" | "tab/chat" => Outcome::push(CHAT),
             first::START | first::RESTORE => first::welcome_on(e.door, tag).unwrap_or_default(),
             tag if tag.starts_with("go:") => Outcome::push(&tag["go:".len()..]),

@@ -1,7 +1,0 @@
-room system_place key="backup"
-  header title="Backup"
-  band
-    tab "Home" sym="Home" #tab/home
-    tab "Chat" sym="Sparkle" #tab/chat
-    tab "Backup" sym="Backup" selected #tab/backup
-  failed "Backup isn't ready yet." retry="Try again" #retry
