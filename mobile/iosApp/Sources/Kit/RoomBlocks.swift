@@ -521,22 +521,33 @@ struct RoomFactsBlock: View {
         .padding(.vertical, 6)
     }
 
+    private func factLabelAndValue(_ fact: Centraid_Core_V1_RoomFact) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(fact.label)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+            if !fact.openSelectorID.isEmpty {
+                KitLink(label: fact.value, identifier: fact.openSelectorID) {
+                    onTap(fact.openSelectorID)
+                }
+            } else {
+                Text(fact.value)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.ink)
+                    .monospacedDigit()
+                    .privacySensitive(fact.kind == .secret || fact.sealed)
+            }
+        }
+    }
+
     private func factRow(_ fact: Centraid_Core_V1_RoomFact) -> some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(fact.label)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                if !fact.openSelectorID.isEmpty {
-                    KitLink(label: fact.value, identifier: fact.openSelectorID) {
-                        onTap(fact.openSelectorID)
-                    }
+            Group {
+                if fact.openSelectorID.isEmpty {
+                    factLabelAndValue(fact)
+                        .accessibilityElement(children: .combine)
                 } else {
-                    Text(fact.value)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                        .monospacedDigit()
-                        .privacySensitive(fact.kind == .secret || fact.sealed)
+                    factLabelAndValue(fact)
                 }
             }
             Spacer(minLength: 0)

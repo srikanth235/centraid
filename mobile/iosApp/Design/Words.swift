@@ -9,6 +9,7 @@
 import Foundation
 
 public enum KitWords {
+    public static let ADD_ATTACHMENT = "Add attachment"
     public static let ALL_DAY = "All day"
     public static let BACK = "Back"
     public static let BAND_CURRENT = "current place"

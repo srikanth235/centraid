@@ -9,6 +9,7 @@
 package dev.centraid.design
 
 public object KitWords {
+    public const val ADD_ATTACHMENT: String = "Add attachment"
     public const val ALL_DAY: String = "All day"
     public const val BACK: String = "Back"
     public const val BAND_CURRENT: String = "current place"

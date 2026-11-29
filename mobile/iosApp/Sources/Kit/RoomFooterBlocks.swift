@@ -19,8 +19,9 @@ struct RoomAttachmentsBlock: View {
                         RoomMenuContent(menu: attachments.add, onTap: onTap)
                     } label: {
                         CentraidIconView(iconKey: "Plus", tint: Surface.ink, size: 16)
-                            .frame(width: CentraidGeometry.targetMinFine, height: CentraidGeometry.targetMinFine)
+                            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                     }
+                    .accessibilityLabel(KitWords.ADD_ATTACHMENT)
                     .accessibilityIdentifier(attachments.add.selectorID)
                 }
             }

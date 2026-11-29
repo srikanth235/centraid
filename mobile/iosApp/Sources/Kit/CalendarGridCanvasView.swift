@@ -486,6 +486,10 @@ struct CalendarGridCanvasView: View {
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     ForEach(0..<24, id: \.self) { hour in
+                        let createLabel = KitWords.createCalendarEventAt(
+                            day: dayLayout.day.label,
+                            time: CalendarGridMath.hourLabels[hour]
+                        )
                         Rectangle()
                             .fill(Color.clear)
                             .frame(height: CalendarGridMath.hourHeight)
@@ -498,10 +502,8 @@ struct CalendarGridCanvasView: View {
                             .onLongPressGesture(minimumDuration: 0.45) {
                                 emitCreate(day: dayLayout.day.day, minute: UInt32(hour * 60), allDay: false)
                             }
-                            .accessibilityAction(named: Text(KitWords.createCalendarEventAt(
-                                day: dayLayout.day.day,
-                                time: CalendarGridMath.hourLabels[hour]
-                            ))) {
+                            .accessibilityLabel(createLabel)
+                            .accessibilityAction(named: Text(createLabel)) {
                                 emitCreate(day: dayLayout.day.day, minute: UInt32(hour * 60), allDay: false)
                             }
                     }

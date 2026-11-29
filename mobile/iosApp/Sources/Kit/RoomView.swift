@@ -400,6 +400,7 @@ private struct RoomReadyContent: View {
                     .readableColumn(readable)
                     .padding(.bottom, 16)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .contentMargins(.bottom, 12, for: .scrollContent)
                 .softBottomScrollEdge()
                 .onAppear { applyRestore(using: proxy) }

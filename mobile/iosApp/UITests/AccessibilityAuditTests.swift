@@ -18,6 +18,7 @@ final class AccessibilityAuditTests: XCTestCase {
         continueAfterFailure = true
         found = [:]
         visualProofs = [:]
+        homeTitle = ""
     }
 
     /// Issues found in this run, by `mode | screen | audit type`.
@@ -26,6 +27,9 @@ final class AccessibilityAuditTests: XCTestCase {
     /// Required durable canvas attachments per visual mode. This ratchets coverage
     /// independently of the export script's nonempty-PNG check.
     private var visualProofs: [String: Set<String>] = [:]
+    /// Home's title identifies the active root during navigation transitions without asking
+    /// XCTest for a band's transient activation point.
+    private var homeTitle = ""
     private static let requiredVisualProofs: Set<String> = [
         "calendar_grid", "note_editor", "photo_grid", "people_root", "money_root"
     ]
@@ -196,7 +200,7 @@ final class AccessibilityAuditTests: XCTestCase {
             let scroll = app.scrollViews.firstMatch
             XCTAssertTrue(scroll.exists, "Notes Add: the editor scroll view supports normal keyboard dismissal")
             guard scroll.exists else { return }
-            scroll.swipeDown()
+            dragScrollAboveKeyboard(app, scroll: scroll, keyboard: keyboard, screen: "Notes Add")
             XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists }, "Notes Add: scrolling dismisses the keyboard")
             XCTAssertTrue(title.exists && body.exists, "Notes Add: the same autosave editor remains open")
             XCTAssertEqual(title.value as? String, originalTitle, "Notes Add: keyboard dismissal preserves the title")
@@ -209,7 +213,7 @@ final class AccessibilityAuditTests: XCTestCase {
         let scroll = app.scrollViews.firstMatch
         XCTAssertTrue(scroll.exists, "\(screen): the open form has a scroll view for normal keyboard dismissal")
         guard scroll.exists else { return }
-        scroll.swipeDown()
+        dragScrollAboveKeyboard(app, scroll: scroll, keyboard: keyboard, screen: screen)
         XCTAssertTrue(
             waitUntil(timeout: 5) { !keyboard.exists },
             "\(screen): scrolling the open form dismisses the keyboard before auditing app content"
@@ -220,21 +224,57 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("form/cancel").exists, "\(screen): Cancel remains available; the audit did not commit")
     }
 
+    /// Scroll downward only inside the visible part of the app, ending above the keyboard. A
+    /// broad `swipeDown()` on a scroll view can cross the software keyboard while a field is
+    /// focused; iOS interprets that path as QuickPath input (for example, inserting “The only”).
+    /// The bounded drag exercises the room's interactive keyboard dismissal without crossing
+    /// the keyboard or touching a field's text-selection region.
+    @MainActor private func dragScrollAboveKeyboard(
+        _ app: XCUIApplication,
+        scroll: XCUIElement,
+        keyboard: XCUIElement,
+        screen: String
+    ) {
+        let scrollFrame = scroll.frame
+        let appFrame = app.frame
+        let keyboardFrame = keyboard.frame
+        let top = max(scrollFrame.minY + 12, appFrame.minY + 12)
+        let bottom = min(scrollFrame.maxY - 12, min(appFrame.maxY - 12, keyboardFrame.minY - 12))
+        guard bottom - top >= 60 else {
+            XCTFail("\(screen): enough visible scroll area remains above the keyboard to dismiss it")
+            return
+        }
+        let origin = scroll.coordinate(withNormalizedOffset: .zero)
+        // Form inputs are inset from the scroll edge; use the gutter so the drag never starts
+        // on an editable control, and keep both endpoints above the keyboard.
+        let x = scrollFrame.minX + 6
+        let start = origin.withOffset(CGVector(dx: x - scrollFrame.minX, dy: top - scrollFrame.minY))
+        let end = origin.withOffset(CGVector(dx: x - scrollFrame.minX, dy: bottom - scrollFrame.minY))
+        start.press(forDuration: 0.05, thenDragTo: end)
+    }
+
     /// Home's one-column cards remain scrollable to a position clear of the glass band.
     @MainActor private func assertHomeTilesScrollClearOfBand(_ app: XCUIApplication) {
         let scroll = app.scrollViews.firstMatch
         let lastTile = app.el("tile/docs")
-        let band = app.el("band/home")
+        // Home's bottom band is the Home/Chat/Backup tab set. `band/home` is
+        // the Home key shown inside an app, so it is absent on the Home screen.
+        let homeTab = app.el("tab/home")
+        let backupTab = app.el("tab/backup")
         XCTAssertTrue(scroll.exists, "largest-text Home has a scrolling card column")
-        XCTAssertTrue(band.exists, "largest-text Home retains the fixed Home band")
-        guard scroll.exists, band.exists else { return }
+        XCTAssertTrue(homeTab.exists && backupTab.exists, "largest-text Home retains its fixed Home tabs")
+        guard scroll.exists, homeTab.exists, backupTab.exists else { return }
+        let fixedBandTop = homeTab.frame.minY
+        let fixedBandFrame = homeTab.frame
+        XCTAssertEqual(homeTab.frame.minY, backupTab.frame.minY, accuracy: 1, "Home tabs share one fixed band")
         for _ in 0..<10 {
-            if lastTile.exists && lastTile.isHittable && lastTile.frame.maxY <= band.frame.minY { break }
+            if lastTile.exists && lastTile.frame.maxY <= fixedBandTop { break }
             scroll.swipeUp()
         }
         XCTAssertTrue(lastTile.exists, "scrolling Home loads the final app card")
-        XCTAssertTrue(lastTile.isHittable, "the final Home card can be reached by scrolling")
-        XCTAssertLessThanOrEqual(lastTile.frame.maxY, band.frame.minY, "the final card scrolls clear of the band")
+        XCTAssertTrue(app.hittable(lastTile), "the final Home card can be reached by scrolling")
+        XCTAssertLessThanOrEqual(lastTile.frame.maxY, fixedBandTop, "the final card scrolls clear of the band")
+        XCTAssertEqual(homeTab.frame.minY, fixedBandFrame.minY, accuracy: 1, "scrolling the cards leaves the Home band fixed")
     }
 
     /// Brings the wall out of "Unlocking" to its settled state: send the app to the Home Screen and
@@ -394,6 +434,10 @@ final class AccessibilityAuditTests: XCTestCase {
         }
         app.launch()
         XCTAssertTrue(app.el("tile/people").waitForExistence(timeout: 60), "Home draws its tiles")
+        let title = app.el("kit-header-title")
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "Home header appears after its tiles")
+        XCTAssertTrue(waitUntil(timeout: 10) { title.exists && !title.label.isEmpty }, "Home header has a title")
+        homeTitle = title.label
         return app
     }
 
@@ -470,13 +514,13 @@ final class AccessibilityAuditTests: XCTestCase {
         }
     }
 
-    /// WHETHER HOME IS THE PAGE ON SCREEN, asked of a key, never of the grid (#1202): `isHittable` of the
-    /// grid (a scroll container as tall as the screen) throws "Activation point invalid" while a cover is
-    /// sliding over or off it, and the throw fails the run whatever it was asked for. The band's Backup
-    /// key is small, always on Home's glass, and not hittable under any page or sheet that covers Home.
+    /// The active Room's navigation title identifies the top screen. Comparing
+    /// it avoids asking XCTest for a tab's activation point while a NavigationStack
+    /// cover is animating.
     @MainActor private func homeShowing(_ app: XCUIApplication) -> Bool {
-        let key = app.el("tab/backup")
-        return app.hittable(key)
+        let title = app.el("kit-header-title")
+        guard title.exists, !title.label.isEmpty, title.label == homeTitle else { return false }
+        return title.frame.intersects(app.frame)
     }
 
     @MainActor private func waitUntil(timeout: TimeInterval, _ condition: @escaping @MainActor () -> Bool) -> Bool {

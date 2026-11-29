@@ -40,7 +40,8 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 78] = [
+const CONSTANTS: [(&str, &str); 79] = [
+    ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
     ("BAND_CURRENT", "home::band_current_spoken"),
@@ -761,7 +762,16 @@ mod tests {
 
     #[test]
     fn a_word_the_catalogue_lacks_is_named() {
-        let error = resolve("catalog! {\n}\n", &others("catalog! {\n}\n")).expect_err("refused");
+        let shared = include_str!("../../screens/src/strings/shared.rs")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("plain all_day ="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = resolve(
+            &shared,
+            &others(include_str!("../../screens/src/strings/home.rs")),
+        )
+        .expect_err("refused");
         assert!(error.to_string().contains("`all_day`"), "{error}");
     }
 

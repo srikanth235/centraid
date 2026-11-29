@@ -288,6 +288,7 @@ struct NoteEditorCanvasView: View {
             .padding(.vertical, 12)
             .readableColumn()
         }
+        .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !editor.readOnly {
                 VStack(spacing: 0) {
