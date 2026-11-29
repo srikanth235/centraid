@@ -9,8 +9,8 @@ use super::blocks::{self, glyph};
 use super::door::Door;
 use super::frame::room;
 use super::screen::Build;
-use super::selector::Handler;
 use super::screen::Outcome;
+use super::selector::Handler;
 use crate::strings::{Locale, home as words};
 
 const EN: Locale = Locale::En;

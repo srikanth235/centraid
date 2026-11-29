@@ -276,6 +276,8 @@ struct RoomView: View {
                 .accessibilityLabel(KitWords.backTo(parent: room.header.back.label))
                 .accessibilityIdentifier(room.header.back.selectorID)
             }
+        } else if room.hasHeader, room.header.hasLead {
+            RoomLeadChip(key: room.header.lead, onTap: callbacks.tap)
         } else if largeLeadingTitle, room.hasHeader, !room.header.title.isEmpty {
             RootBarTitle(title: room.header.title)
         }

@@ -6,6 +6,7 @@ use centraid_search::{Answer as SearchAnswer, SearchRequest};
 use serde_json::{Map, Value, json};
 
 use super::blocks::{self, Confirm, glyph};
+use super::calendar_chrome as chrome;
 use super::door::{Door, Refused};
 use super::first;
 use super::form::{self, Explicit, Save};
@@ -386,10 +387,7 @@ fn visible_days(lens: &str, anchor: &str) -> Vec<String> {
                 .map(|offset| shift_day(anchor, offset - weekday))
                 .collect()
         }
-        "month" => {
-            let count = days_in_month(y, m);
-            (1..=count).map(|d| fmt_ymd(y, m, d)).collect()
-        }
+        "month" => chrome::month_grid_days(anchor),
         "list" => (0..14).map(|i| shift_day(anchor, i)).collect(),
         "year" => {
             let days = if days_in_month(y, 2) == 29 { 366 } else { 365 };
@@ -1048,7 +1046,11 @@ impl RoomScreen for CalendarRoot {
             return built;
         }
 
-        let days = visible_days(&lens, &anchor);
+        let days = if lens == "day" {
+            chrome::week_days(&anchor)
+        } else {
+            visible_days(&lens, &anchor)
+        };
         let first_day = days.first().cloned().unwrap_or_else(|| anchor.clone());
         let last_day = days.last().cloned().unwrap_or_else(|| anchor.clone());
         let person_date_counts: std::collections::BTreeMap<String, i64> = if lens == "year" {
@@ -1194,55 +1196,22 @@ impl RoomScreen for CalendarRoot {
             calendar_hues.insert(calendar_id.to_owned(), hue);
         }
 
-        let mut filter_items = vec![{
-            let mut item = blocks::menu_item(
-                &mut b.sel,
-                "filter/needs-reply/item",
-                &words::filter_needs_reply(EN),
-                Handler::Filter(FILTER_NEEDS_REPLY.to_owned()),
-            );
-            item.checked = needs_reply_only;
-            item
-        }];
-        for (v_id, v_label) in [
-            ("day", words::view_day(EN)),
-            ("week", words::view_week(EN)),
-            ("month", words::view_month(EN)),
-            ("list", words::view_list(EN)),
-            ("year", words::view_year(EN)),
-        ] {
-            let mut item = blocks::menu_item(
-                &mut b.sel,
-                &format!("view/{v_id}"),
-                &v_label,
-                Handler::Tag(format!("view:{v_id}")),
-            );
-            item.checked = lens == v_id;
-            filter_items.push(item);
-        }
-        let filter_menu = blocks::menu(
-            "header/filter",
-            vec![blocks::menu_section(&words::view_label(EN), filter_items)],
-            &mut b.sel,
-        );
-
-        let view_choice = blocks::choice_block(blocks::choice(
-            &mut b.sel,
-            "choice/view",
-            &words::view_label(EN),
-            wire::RoomChoiceStyle::Segmented,
-            false,
-            vec![
-                blocks::option("day", &words::view_day(EN), lens == "day"),
-                blocks::option("week", &words::view_week(EN), lens == "week"),
-                blocks::option("month", &words::view_month(EN), lens == "month"),
-                blocks::option("list", &words::view_list(EN), lens == "list"),
-            ],
-            "view-choice",
-        ));
+        let view_menu = |sel: &mut super::selector::Sel, id: &str| {
+            chrome::view_menu(
+                sel,
+                EN,
+                id,
+                &lens,
+                (
+                    words::filter_needs_reply(EN),
+                    needs_reply_only,
+                    FILTER_NEEDS_REPLY,
+                ),
+            )
+        };
 
         let mut grid_days: Vec<wire::RoomCalendarDay> = Vec::new();
-        let mut overdue_rows: Vec<wire::RoomBlock> = Vec::new();
+        let mut overdue_rows: Vec<(String, wire::RoomBlock)> = Vec::new();
 
         for task in &tasks {
             let Some(local_due) = task_local_due(task, b.door) else {
@@ -1251,31 +1220,45 @@ impl RoomScreen for CalendarRoot {
             let Some(due_day) = local_due.get(..10) else {
                 continue;
             };
-            if due_day < today.as_str() && !needs_reply_only {
-                overdue_rows.push(
+            if lens == "day" && anchor == today && due_day < today.as_str() && !needs_reply_only {
+                overdue_rows.push((
+                    due_day.to_owned(),
                     blocks::row(
                         &mut b.sel,
                         &format!("overdue/{}", task.id),
                         &task.title,
                         Handler::Open(format!("reminders/task/{}", task.id)),
                     )
-                    .meta(due_day)
-                    .chip(blocks::chip(
-                        &words::overdue_heading(EN),
-                        wire::RoomTone::Warning,
+                    .meta(&super::schedule_words::due_label(
+                        EN, due_day, "", &today, false,
+                    ))
+                    .mark(blocks::check_mark(
+                        &mut b.sel,
+                        &format!("overdue/{}/check", task.id),
+                        wire::RoomCheckState::Off,
+                        Handler::Act(Act::new("task.complete", json!({ "id": task.id }))),
                     ))
                     .into_block(),
-                );
+                ));
             }
         }
 
         for day in &days {
             let mut items: Vec<wire::RoomCalendarItem> = Vec::new();
             for (ev, occurrence_key) in &all_events {
-                let Some((start_minute, end_minute, time_label, all_day)) =
+                let Some((start_minute, end_minute, start_label, all_day)) =
                     event_segment(ev, day, b.door)
                 else {
                     continue;
+                };
+                let time_label = if all_day || start_label.is_empty() || end_minute >= 1440 {
+                    start_label
+                } else {
+                    format!(
+                        "{start_label} – {:02}:{:02}",
+                        end_minute / 60,
+                        end_minute % 60
+                    )
                 };
                 if needs_reply_only && !ev.needs_reply {
                     continue;
@@ -1321,6 +1304,7 @@ impl RoomScreen for CalendarRoot {
                     overdue: false,
                     needs_reply: ev.needs_reply,
                     a11y_label,
+                    detail: ev.location.clone().unwrap_or_default(),
                 });
             }
 
@@ -1367,6 +1351,7 @@ impl RoomScreen for CalendarRoot {
                         overdue,
                         needs_reply: false,
                         a11y_label,
+                        detail: String::new(),
                     });
                 }
 
@@ -1433,6 +1418,7 @@ impl RoomScreen for CalendarRoot {
                             overdue: false,
                             needs_reply: false,
                             a11y_label,
+                            detail: String::new(),
                         });
                     }
                 }
@@ -1473,36 +1459,101 @@ impl RoomScreen for CalendarRoot {
             } else {
                 String::new()
             };
+            let mut dot_hue_keys: Vec<String> = Vec::new();
+            for item in &items {
+                if !item.hue_key.is_empty() && !dot_hue_keys.contains(&item.hue_key) {
+                    dot_hue_keys.push(item.hue_key.clone());
+                }
+            }
             grid_days.push(wire::RoomCalendarDay {
                 day: day.clone(),
                 label,
                 today: *day == today,
                 selected: *day == anchor,
-                in_scope: true,
+                in_scope: lens != "month" || day.get(..7) == anchor.get(..7),
                 more_count,
                 items,
                 a11y_label,
                 month_label,
+                number_label: chrome::number_label(day),
+                weekday_initial: chrome::weekday_initial(EN, day),
+                dot_hue_keys,
+                weekend: chrome::is_weekend(day),
             });
         }
 
         let prev_selector_id = b.sel.on("cal/prev", Handler::Tag("cal:prev".to_owned()));
         let next_selector_id = b.sel.on("cal/next", Handler::Tag("cal:next".to_owned()));
-        let today_selector_id = b.sel.on("cal/today", Handler::Tag("cal:today".to_owned()));
+        let at_today = match lens.as_str() {
+            "month" => anchor.get(..7) == today.get(..7),
+            "year" => anchor.get(..4) == today.get(..4),
+            "week" => chrome::monday_of(&anchor) == chrome::monday_of(&today),
+            _ => anchor == today,
+        };
+        let today_selector_id = if at_today {
+            String::new()
+        } else {
+            b.sel.on("cal/today", Handler::Tag("cal:today".to_owned()))
+        };
+        let events_in_scope = grid_days
+            .iter()
+            .filter(|day| day.in_scope)
+            .map(|day| {
+                day.items
+                    .iter()
+                    .filter(|item| item.kind == wire::RoomCalendarItemKind::Event as i32)
+                    .count() as u64
+            })
+            .sum::<u64>();
+        let period = chrome::period(EN, &lens, &anchor, &today, events_in_scope);
+        let (grid_days, strip) = if lens == "day" {
+            let strip = grid_days
+                .iter()
+                .map(|day| wire::RoomCalendarDay {
+                    items: Vec::new(),
+                    ..day.clone()
+                })
+                .collect();
+            (
+                grid_days
+                    .into_iter()
+                    .filter(|day| day.day == anchor)
+                    .collect(),
+                strip,
+            )
+        } else {
+            (grid_days, Vec::new())
+        };
+        let grid_menu =
+            (!chrome::has_calendar_header(&lens)).then(|| view_menu(&mut b.sel, "cal/view"));
         let create_selector_id = blocks::canvas(&mut b.sel, "cal/grid", "cal:canvas");
 
-        let grid = blocks::calendar_grid(wire::RoomCalendarGrid {
+        let list_view = lens == "list";
+        let mut grid = wire::RoomCalendarGrid {
             view: view_enum(&lens) as i32,
             anchor_day: anchor.clone(),
-            days: grid_days,
+            days: if list_view { Vec::new() } else { grid_days },
             now_minute: now_minute_of(&b.door.now_local()),
             prev_selector_id,
             next_selector_id,
             today_selector_id,
             create_selector_id,
-        });
+            weekday_header: chrome::weekday_header(EN),
+            strip,
+            view_label: if grid_menu.is_some() {
+                period.view_label.clone()
+            } else {
+                String::new()
+            },
+            view_menu: grid_menu,
+            prev_label: period.prev_label.clone(),
+            next_label: period.next_label.clone(),
+            range_label: period.range_label.clone(),
+            empty_line: String::new(),
+            all_day_label: words::grid_all_day(EN),
+            today_label: shared::today(EN),
+        };
 
-        let list_view = lens == "list";
         let mut list_rows = Vec::new();
         let mut list_ids = Vec::new();
         if list_view {
@@ -1513,7 +1564,10 @@ impl RoomScreen for CalendarRoot {
                 let id = event.id.clone();
                 let date = local_wall(b.door, &event.starts, &event.timing)
                     .unwrap_or_else(|| event.starts.clone());
-                let date = date.get(..10).unwrap_or(&date);
+                let date = date.get(..10).unwrap_or(&date).to_owned();
+                if date.as_str() < first_day.as_str() || date.as_str() > last_day.as_str() {
+                    continue;
+                }
                 let time = if event.timing == "all-day" {
                     words::all_day_label(EN)
                 } else {
@@ -1526,11 +1580,16 @@ impl RoomScreen for CalendarRoot {
                 let selector_id = occurrence_key
                     .as_ref()
                     .map_or_else(|| id.clone(), |key| format!("{id}/{key}"));
+                let meta = match event.location.as_deref().filter(|place| !place.is_empty()) {
+                    Some(place) => format!("{time} · {place}"),
+                    None => time,
+                };
                 list_rows.push((
+                    date.clone(),
                     selector_id.clone(),
                     "event",
                     event.title.clone(),
-                    format!("{date} · {time}"),
+                    meta,
                     occurrence_key.as_ref().map_or_else(
                         || format!("calendar/event/{id}"),
                         |key| format!("calendar/event/{id}/occurrence/{key}"),
@@ -1555,9 +1614,9 @@ impl RoomScreen for CalendarRoot {
                         .as_deref()
                         .filter(|_| task.due_timing.as_deref() != Some("all-day"))
                         .and_then(|_| time_minutes(&local_due))
-                        .map(|(_, time)| format!("{date} · {time}"))
-                        .unwrap_or_else(|| format!("{date} · {}", words::all_day_label(EN)));
+                        .map_or_else(|| words::all_day_label(EN), |(_, time)| time);
                     list_rows.push((
+                        date.to_owned(),
                         id.clone(),
                         "task",
                         task.title.clone(),
@@ -1592,8 +1651,15 @@ impl RoomScreen for CalendarRoot {
             Vec::new()
         };
         let selected_count = shared::selected_count(EN, picked.len() as u64);
-        let mut calendar_rows = Vec::with_capacity(list_rows.len());
-        for (id, kind, title, meta, open) in list_rows {
+        list_rows.sort_by(|a, b| (&a.0, &a.4).cmp(&(&b.0, &b.4)));
+        let mut day_sections: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
+        for (date, id, kind, title, meta, open) in list_rows {
+            if day_sections.last().is_none_or(|(day, _)| *day != date) {
+                day_sections.push((date.clone(), Vec::new()));
+            }
+            let Some((_, calendar_rows)) = day_sections.last_mut() else {
+                continue;
+            };
             calendar_rows.push(selection_row(
                 &mut b.sel,
                 SelectionRow {
@@ -1608,22 +1674,42 @@ impl RoomScreen for CalendarRoot {
             ));
         }
 
-        let mut content = vec![view_choice];
-        if !list_view && anchor == today && !overdue_rows.is_empty() {
-            content.push(
-                blocks::section(&mut b.sel, "section/overdue", &words::overdue_heading(EN))
-                    .blocks(overdue_rows)
+        let mut content = Vec::new();
+        let holds = first::holds(b, "event");
+        if holds {
+            if !overdue_rows.is_empty() {
+                overdue_rows.sort_by(|a, b| a.0.cmp(&b.0));
+                let count = overdue_rows.len().to_string();
+                content.push(
+                    blocks::section(&mut b.sel, "section/overdue", &words::overdue_heading(EN))
+                        .count_label(&count)
+                        .blocks(overdue_rows.into_iter().map(|(_, row)| row))
+                        .into_block(),
+                );
+            }
+            if list_view && day_sections.is_empty() {
+                grid.empty_line = words::list_empty(EN);
+            }
+            content.push(blocks::calendar_grid(grid));
+            for (date, rows) in day_sections {
+                content.push(
+                    blocks::section(
+                        &mut b.sel,
+                        &format!("section/day/{date}"),
+                        &crate::kit::civil::short_day(EN, &date),
+                    )
+                    .blocks(rows)
                     .into_block(),
-            );
-        }
-        if !first::holds(b, "event") {
+                );
+            }
+        } else {
             let refused = first::refused(b.door, "calendar").then(|| {
                 (
                     home_words::refused_calendar_title(EN),
                     home_words::refused_calendar_body(EN),
                 )
             });
-            let card = first::first_open(
+            content.push(first::first_open(
                 b,
                 first::FirstOpen {
                     app: "calendar",
@@ -1637,24 +1723,24 @@ impl RoomScreen for CalendarRoot {
                     tail: first::Tail::OrWrite,
                     refused,
                 },
-            );
-            content.push(card);
-        }
-        if list_view {
-            if !calendar_rows.is_empty() {
-                content.push(
-                    blocks::section(&mut b.sel, "section/calendar-list", &words::view_list(EN))
-                        .blocks(calendar_rows)
-                        .into_block(),
-                );
-            }
-        } else {
-            content.push(grid);
+            ));
         }
 
-        let mut frame = room(wire::RoomKind::AppPlace, CALENDAR)
-            .title(&words::app_title(EN))
-            .filter(&mut b.sel, filter_menu, b.ui)
+        let mut frame = room(wire::RoomKind::AppPlace, CALENDAR).title(&words::app_title(EN));
+        if holds && chrome::has_calendar_header(&lens) {
+            let lead = chrome::month_chip(&mut b.sel, EN, &anchor);
+            let layout = view_menu(&mut b.sel, "key/view");
+            frame = frame.lead(lead).menu_key_icon(
+                &mut b.sel,
+                "key/view",
+                "Rows",
+                &words::view_label(EN),
+                layout,
+            );
+        } else if holds {
+            frame = frame.subtitle(&period.scope);
+        }
+        let mut frame = frame
             .key(
                 &mut b.sel,
                 "key/add",

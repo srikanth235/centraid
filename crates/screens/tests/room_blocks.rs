@@ -42,6 +42,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::PhotoGrid(_) => "photo_grid",
         B::NoteEditor(_) => "note_editor",
         B::Chart(_) => "chart",
+        B::RemindersSmartLists(_) => "reminders_smart_lists",
     }
 }
 
@@ -322,6 +323,16 @@ fn everything() -> (wire::Room, Sel) {
             ..wire::RoomWidget::default()
         },
     ]));
+    let smart_lists = centraid_screens::room::reminders_smart::smart_lists(
+        s,
+        centraid_screens::strings::Locale::En,
+        centraid_domain::apps::reminders::SmartCounts {
+            today: 5,
+            scheduled: 14,
+            all: 31,
+            starred: 3,
+        },
+    );
     let trash_rows = vec![blocks::trash_row(
         s,
         "trash/1",
@@ -527,6 +538,7 @@ fn everything() -> (wire::Room, Sel) {
             photos,
             editor,
             chart,
+            smart_lists,
         ])
         .build();
     (built, sel)

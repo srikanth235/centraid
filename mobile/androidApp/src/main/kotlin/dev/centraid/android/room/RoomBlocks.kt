@@ -134,6 +134,7 @@ internal fun RoomBlockView(
         block.tiles != null -> RoomTilesBlock(block.tiles!!, onTap, modifier)
         block.glance != null -> RoomGlanceBlock(block.glance!!, onTap, modifier)
         block.widgets != null -> RoomWidgetsBlock(block.widgets!!, onTap, modifier)
+        block.reminders_smart_lists != null -> RoomRemindersSmartListsBlock(block.reminders_smart_lists!!, onTap, modifier)
         block.trash != null -> RoomTrashBlock(block.trash!!, onTap, modifier)
         block.confirm != null -> RoomConfirmBlock(block.confirm!!, onTap, modifier)
         block.menu != null -> RoomMenuBlock(block.menu!!, onTap, modifier)

@@ -430,8 +430,11 @@ internal fun RoomHeaderSlot(
             )
         }
         val lockup = header.lockup
+        val lead = header.lead
         if (lockup != null) {
             RoomLockupView(header.title, lockup, onTap, Modifier.weight(1f))
+        } else if (lead != null) {
+            Box(Modifier.weight(1f)) { RoomLeadChip(lead, onTap) }
         } else Column(Modifier.weight(1f)) {
             if (header.title.isNotEmpty()) {
                 KitText(

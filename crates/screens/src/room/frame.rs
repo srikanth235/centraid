@@ -82,6 +82,34 @@ impl Frame {
         self
     }
 
+    /// A leading chip in place of the title (Calendar's "‹ November").
+    #[must_use]
+    pub fn lead(mut self, lead: wire::RoomKey) -> Self {
+        self.header().lead = Some(lead);
+        self
+    }
+
+    /// A menu key with its own icon (Calendar's layout key).
+    #[must_use]
+    pub fn menu_key_icon(
+        mut self,
+        sel: &mut Sel,
+        id: &str,
+        icon: &str,
+        label: &str,
+        menu: wire::RoomMenu,
+    ) -> Self {
+        self.header().keys.push(wire::RoomKey {
+            selector_id: sel.anchor(id),
+            role: wire::RoomKeyRole::Menu as i32,
+            icon: icon.to_owned(),
+            label: label.to_owned(),
+            enabled: true,
+            menu: Some(menu),
+        });
+        self
+    }
+
     /// A "…" key whose menu holds the page's less common verbs.
     #[must_use]
     pub fn menu_key(mut self, sel: &mut Sel, id: &str, label: &str, menu: wire::RoomMenu) -> Self {
