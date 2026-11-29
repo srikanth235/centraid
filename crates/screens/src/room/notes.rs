@@ -365,6 +365,7 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
 }
 
 fn build_note_row(
+    door: &dyn super::door::Door,
     sel: &mut Sel,
     prefix: &str,
     note: &reads::NoteRow,
@@ -378,12 +379,9 @@ fn build_note_row(
         Handler::Open(format!("notes/note/{id}"))
     };
     let title = note.title.clone();
-    let meta = note
-        .journal_on
-        .as_deref()
-        .unwrap_or_else(|| note.at.get(..10).unwrap_or(&note.at));
+    let meta = short_day(door, note.journal_on.as_deref().unwrap_or(&note.at));
     let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &title, tap)
-        .meta(meta)
+        .meta(&meta)
         .mark(blocks::glyph_mark("Journal", "notes"))
         .selected(selected);
     if note.pinned {
@@ -460,8 +458,8 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
     ]
 }
 
-fn short_day(iso: &str) -> &str {
-    iso.get(..10).unwrap_or(iso)
+fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
+    super::said::day(EN, door, iso)
 }
 
 fn kind_noun(kind: &str) -> String {
@@ -664,7 +662,7 @@ impl RoomScreen for NotesList {
                     .iter()
                     .map(|row| {
                         let sel_on = b.ui.is_picked(&row.id);
-                        build_note_row(&mut b.sel, "pinned", row, selecting, sel_on)
+                        build_note_row(b.door, &mut b.sel, "pinned", row, selecting, sel_on)
                     })
                     .collect();
                 content.push(
@@ -679,7 +677,7 @@ impl RoomScreen for NotesList {
                     .iter()
                     .map(|row| {
                         let sel_on = b.ui.is_picked(&row.id);
-                        build_note_row(&mut b.sel, "note", row, selecting, sel_on)
+                        build_note_row(b.door, &mut b.sel, "note", row, selecting, sel_on)
                     })
                     .collect();
                 let mut sec =
@@ -998,7 +996,7 @@ impl RoomScreen for NotebookDetail {
             let rows: Vec<_> = answer
                 .rows
                 .iter()
-                .map(|row| build_note_row(&mut b.sel, "note", row, false, false))
+                .map(|row| build_note_row(b.door, &mut b.sel, "note", row, false, false))
                 .collect();
             let mut sec = blocks::section(&mut b.sel, "section/notes", &words::section_notes(EN))
                 .blocks(rows);
@@ -1274,7 +1272,7 @@ impl RoomScreen for JournalList {
             let rows: Vec<_> = answer
                 .rows
                 .iter()
-                .map(|row| build_note_row(&mut b.sel, "journal", row, false, false))
+                .map(|row| build_note_row(b.door, &mut b.sel, "journal", row, false, false))
                 .collect();
             let mut sec =
                 blocks::section(&mut b.sel, "section/entries", &words::section_entries(EN))
@@ -1879,7 +1877,7 @@ impl RoomScreen for NoteVersions {
                     blocks::row(
                         &mut b.sel,
                         &format!("rev/{seq}"),
-                        short_day(&rev.at),
+                        &short_day(b.door, &rev.at),
                         Handler::Act(Act::new(
                             "note.restore_version",
                             json!({ "id": self.id, "seq": seq }),
@@ -2050,7 +2048,7 @@ impl RoomScreen for TagDetail {
             let rows: Vec<_> = notes
                 .rows
                 .iter()
-                .map(|row| build_note_row(&mut b.sel, "note", row, false, false))
+                .map(|row| build_note_row(b.door, &mut b.sel, "note", row, false, false))
                 .collect();
             let mut sec = blocks::section(&mut b.sel, "section/notes", &words::section_notes(EN))
                 .blocks(rows);
@@ -2360,9 +2358,9 @@ impl RoomScreen for NotesTrash {
                     let meta = format!(
                         "{} {} · {} {}",
                         shared::trash_deleted(EN),
-                        short_day(&row.deleted_at),
+                        &short_day(b.door, &row.deleted_at),
                         shared::trash_erased(EN),
-                        short_day(&row.purge_at)
+                        short_day(b.door, &row.purge_at)
                     );
                     blocks::trash_row(
                         &mut b.sel,

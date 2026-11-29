@@ -131,7 +131,8 @@ impl RoomScreen for ChatRootRoom {
                 .iter()
                 .take(5)
                 .map(|t| {
-                    let meta = t.scope.as_deref().unwrap_or(&t.at[..10.min(t.at.len())]);
+                    let day = super::said::day(EN, b.door, &t.at);
+                    let meta = t.scope.as_deref().unwrap_or(&day);
                     blocks::row(
                         &mut b.sel,
                         &format!("thread/{}", t.id),
@@ -262,7 +263,8 @@ impl RoomScreen for ThreadsListRoom {
             let rows: Vec<wire::RoomBlock> = filtered
                 .iter()
                 .map(|t| {
-                    let meta = t.scope.as_deref().unwrap_or(&t.at[..10.min(t.at.len())]);
+                    let day = super::said::day(EN, b.door, &t.at);
+                    let meta = t.scope.as_deref().unwrap_or(&day);
                     blocks::row(
                         &mut b.sel,
                         &format!("thread/{}", t.id),

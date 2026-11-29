@@ -10,6 +10,7 @@ pub(crate) mod attachments;
 pub mod blocks;
 pub mod calendar;
 pub mod chat;
+pub mod doc_kind;
 pub mod docs;
 pub mod door;
 pub(crate) mod export;
