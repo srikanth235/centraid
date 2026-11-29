@@ -21,18 +21,23 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -52,7 +57,6 @@ import centraid.core.v1.RoomCalendarPickDay
 import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomCanvasEvent
 import dev.centraid.android.R
-import dev.centraid.design.KitWords
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.HoldGridText
 import dev.centraid.android.kit.KitBadge
@@ -68,9 +72,10 @@ import dev.centraid.android.kit.centraidResource
 import dev.centraid.android.kit.kitCard
 import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.android.kit.rememberLargestText
+import dev.centraid.design.KitWords
+import java.time.LocalDate
 import kotlin.math.max
 import kotlin.math.min
-import java.time.LocalDate
 
 private const val DEFAULT_START_HOUR = 8
 private const val DEFAULT_END_HOUR = 18
