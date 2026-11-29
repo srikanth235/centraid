@@ -15,3 +15,14 @@ pub fn day(locale: Locale, door: &dyn Door, instant: &str) -> String {
     };
     crate::kit::civil::relative_day(locale, local_day, &door.today())
 }
+
+/// [`day`] for the middle of a sentence ("Edited today", "Last used yesterday"): the relative
+/// words lower-cased, a named day as it is.
+#[must_use]
+pub fn day_in_line(locale: Locale, door: &dyn Door, instant: &str) -> String {
+    let day = day(locale, door, instant);
+    let shared = crate::strings::shared::today(locale) == day
+        || crate::strings::shared::yesterday(locale) == day
+        || crate::strings::shared::tomorrow(locale) == day;
+    if shared { day.to_lowercase() } else { day }
+}

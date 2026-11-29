@@ -858,8 +858,11 @@ impl RoomScreen for LockerDetailRoom {
         let used_line = item.last_used_at.as_deref().map_or_else(
             || words::item_never_used(EN),
             |at| {
-                let day = super::said::day(EN, b.door, at);
-                format!("{} {}", words::item_last_used(EN), lower_relative(&day))
+                format!(
+                    "{} {}",
+                    words::item_last_used(EN),
+                    super::said::day_in_line(EN, b.door, at)
+                )
             },
         );
         hero = hero.line(&used_line);
@@ -2612,19 +2615,6 @@ fn initial_of(title: &str) -> String {
         .find(|character| character.is_alphanumeric())
         .map(|character| character.to_uppercase().collect())
         .unwrap_or_default()
-}
-
-fn lower_relative(day: &str) -> String {
-    let relative = [
-        shared::today(EN),
-        shared::yesterday(EN),
-        shared::tomorrow(EN),
-    ];
-    if relative.iter().any(|word| word == day) {
-        day.to_lowercase()
-    } else {
-        day.to_owned()
-    }
 }
 
 fn grouped_code(code: &str) -> String {

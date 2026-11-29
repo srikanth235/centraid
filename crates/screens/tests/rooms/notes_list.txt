@@ -21,7 +21,7 @@ room app_place key="notes"
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
     section #section/pinned "Pinned"
-      row #pinned/01900000-0000-7000-8000-000000001020 "Trip Plan" meta="Today" chips="Pinned":accent mark=glyph:Journal swipe="Move to trash" #pinned/01900000-0000-7000-8000-000000001020/swipe
+      row #pinned/01900000-0000-7000-8000-000000001020 "Trip Plan" snippet="Pack boots, map, and call Priya Nair." meta="Edited today · Field Notes" swipe="Move to trash" #pinned/01900000-0000-7000-8000-000000001020/swipe
         menu #pinned/01900000-0000-7000-8000-000000001020/menu
           section
             item "Open" #pinned/01900000-0000-7000-8000-000000001020/menu/open
@@ -31,7 +31,7 @@ room app_place key="notes"
             item "Select" #pinned/01900000-0000-7000-8000-000000001020/menu/select
             item "Move to trash" destructive #pinned/01900000-0000-7000-8000-000000001020/menu/trash
     section #section/notes "Notes"
-      row #note/01900000-0000-7000-8000-000000001040 "Morning Walk" meta="Today" chips="Journal" mark=glyph:Journal swipe="Move to trash" #note/01900000-0000-7000-8000-000000001040/swipe
+      row #note/01900000-0000-7000-8000-000000001040 "Morning Walk" snippet="Clear sky over the harbour." meta="Today" chips="Journal" swipe="Move to trash" #note/01900000-0000-7000-8000-000000001040/swipe
         menu #note/01900000-0000-7000-8000-000000001040/menu
           section
             item "Open" #note/01900000-0000-7000-8000-000000001040/menu/open
@@ -40,7 +40,7 @@ room app_place key="notes"
             item "Share" #note/01900000-0000-7000-8000-000000001040/menu/share
             item "Select" #note/01900000-0000-7000-8000-000000001040/menu/select
             item "Move to trash" destructive #note/01900000-0000-7000-8000-000000001040/menu/trash
-      row #note/01900000-0000-7000-8000-000000001030 "Reading List" meta="Today" mark=glyph:Journal swipe="Move to trash" #note/01900000-0000-7000-8000-000000001030/swipe
+      row #note/01900000-0000-7000-8000-000000001030 "Reading List" snippet="See Trip Plan for travel books." meta="Edited today · Field Notes" swipe="Move to trash" #note/01900000-0000-7000-8000-000000001030/swipe
         menu #note/01900000-0000-7000-8000-000000001030/menu
           section
             item "Open" #note/01900000-0000-7000-8000-000000001030/menu/open
