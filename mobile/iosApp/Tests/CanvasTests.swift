@@ -217,11 +217,13 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(CalendarGridMath.snapMinute(68), 75)
         XCTAssertEqual(CalendarGridMath.snapMinute(1438), 1425)
         var calendar = Calendar(identifier: .gregorian)
-        guard let utc = TimeZone(secondsFromGMT: 0),
-              let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 1)) else {
-            return XCTFail("the Gregorian test year must be constructible")
+        guard let utc = TimeZone(secondsFromGMT: 0) else {
+            return XCTFail("UTC must be constructible")
         }
         calendar.timeZone = utc
+        guard let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 1)) else {
+            return XCTFail("the Gregorian test year must be constructible")
+        }
         var days: [Centraid_Core_V1_RoomCalendarDay] = []
         for offset in 0..<365 {
             guard let date = calendar.date(byAdding: .day, value: offset, to: start) else {

@@ -374,6 +374,7 @@ struct CalendarGridCanvasView: View {
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
         .overlay(alignment: .bottom) { KitHairline() }
+        .modifier(StepSwipe(prev: grid.prevSelectorID, next: grid.nextSelectorID, onTap: onTap))
     }
 
     private func stripNumber(_ day: Centraid_Core_V1_RoomCalendarDay) -> some View {
@@ -512,6 +513,7 @@ struct CalendarGridCanvasView: View {
                 }
             }
             .overlay(alignment: .bottom) { KitHairline() }
+            .modifier(StepSwipe(prev: grid.prevSelectorID, next: grid.nextSelectorID, onTap: onTap))
 
             if dayLayouts.contains(where: { !$0.allDayItems.isEmpty }) {
                 HStack(alignment: .top, spacing: 0) {
@@ -1005,5 +1007,29 @@ struct CalendarGridCanvasView: View {
         event.selectorID = canvasSelectorID
         event.kind = .calendarCreate(create)
         onCanvas(event)
+    }
+}
+
+/// A horizontal swipe on the week strip steps to the previous or next period, as the board's strip does.
+private struct StepSwipe: ViewModifier {
+    let prev: String
+    let next: String
+    let onTap: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 30)
+                    .onEnded { drag in
+                        guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                        if drag.translation.width < -40, !next.isEmpty { onTap(next) }
+                        if drag.translation.width > 40, !prev.isEmpty { onTap(prev) }
+                    }
+            )
+            .accessibilityScrollAction { edge in
+                if edge == .trailing, !next.isEmpty { onTap(next) }
+                if edge == .leading, !prev.isEmpty { onTap(prev) }
+            }
     }
 }

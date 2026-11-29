@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -298,7 +300,7 @@ private fun CalendarDayView(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (grid.strip.isNotEmpty()) {
-            CalendarDayStrip(days = grid.strip, onPickDay = onPickDay)
+            CalendarDayStrip(days = grid.strip, onPickDay = onPickDay, modifier = Modifier.stepSwipe(grid, onTap))
         } else if (activeDay.label.isNotEmpty()) {
             KitText(
                 text = activeDay.label,
@@ -366,11 +368,12 @@ private fun CalendarDayView(
 private fun CalendarDayStrip(
     days: List<RoomCalendarDay>,
     onPickDay: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val accent = appAccent("calendar")
     HoldGridText {
         Row(
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
                 .testTag("calendar-day-strip"),
@@ -547,7 +550,7 @@ private fun CalendarWeekView(
             .testTag("calendar-view-week"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 38.dp, end = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 38.dp, end = 8.dp).stepSwipe(grid, onTap)) {
             CalendarDayStrip(days = days, onPickDay = onPickDay)
         }
 
@@ -1257,3 +1260,16 @@ internal fun resolveCanvasHueColor(hueKey: String, fallback: Color): Color = whe
     "amber" -> StateColor.Amber.fill
     else -> fallback
 }
+
+/** A horizontal swipe on the week strip steps to the previous or next period, as the board's strip does. */
+private fun Modifier.stepSwipe(grid: RoomCalendarGrid, onTap: (String) -> Unit): Modifier =
+    pointerInput(grid.prev_selector_id, grid.next_selector_id) {
+        var travelled = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { travelled = 0f },
+            onDragEnd = {
+                if (travelled < -120f && grid.next_selector_id.isNotEmpty()) onTap(grid.next_selector_id)
+                if (travelled > 120f && grid.prev_selector_id.isNotEmpty()) onTap(grid.prev_selector_id)
+            },
+        ) { _, amount -> travelled += amount }
+    }
