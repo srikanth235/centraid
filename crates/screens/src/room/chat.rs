@@ -321,7 +321,7 @@ impl RoomScreen for ThreadsListRoom {
 struct ThreadDetailRoom {
     id: String,
     revealed: BTreeMap<String, Zeroizing<String>>,
-    reveal_targets: BTreeMap<String, (String, String)>,
+    reveal_targets: BTreeMap<String, (String, String, bool)>,
 }
 
 impl ThreadDetailRoom {
@@ -538,8 +538,10 @@ impl RoomScreen for ThreadDetailRoom {
                                     Handler::Tag(format!("chat:hide:{card_key}")),
                                 );
                             }
-                            self.reveal_targets
-                                .insert(card_key.clone(), (eid.to_owned(), field.id.clone()));
+                            self.reveal_targets.insert(
+                                card_key.clone(),
+                                (eid.to_owned(), field.id.clone(), field.kind == "otp"),
+                            );
                             msg_blocks.push(blocks::facts(vec![fact]));
                         }
                     }
@@ -606,7 +608,7 @@ impl RoomScreen for ThreadDetailRoom {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(card_key) = tag.strip_prefix("chat:reveal:") {
             if let Input::Effect(result) = input {
-                let Some((item_id, field_id)) = self.reveal_targets.get(card_key) else {
+                let Some((item_id, field_id, otp)) = self.reveal_targets.get(card_key) else {
                     return Outcome::default();
                 };
                 return match &result.outcome {
@@ -622,7 +624,14 @@ impl RoomScreen for ThreadDetailRoom {
                                 EN,
                             ));
                         }
-                        match e.door.locker_reveal_field(item_id, field_id) {
+                        let value = if *otp {
+                            e.door
+                                .locker_otp_code(item_id, field_id)
+                                .map(|code| Zeroizing::new(code.code))
+                        } else {
+                            e.door.locker_reveal_field(item_id, field_id)
+                        };
+                        match value {
                             Ok(value) => {
                                 self.revealed.insert(card_key.to_owned(), value);
                                 Outcome::default()
@@ -663,7 +672,7 @@ impl RoomScreen for ThreadDetailRoom {
         }
         if let Some(card_key) = tag.strip_prefix("chat:copy:") {
             if let Some(value) = self.revealed.get(card_key) {
-                let Some((item_id, _)) = self.reveal_targets.get(card_key) else {
+                let Some((item_id, _, _)) = self.reveal_targets.get(card_key) else {
                     return Outcome::default();
                 };
                 if e.door

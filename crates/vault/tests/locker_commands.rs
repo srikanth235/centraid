@@ -312,7 +312,8 @@ fn a_secrets_age_moves_only_when_its_value_changes_and_a_seed_is_revealable() {
     );
     assert_ne!(age(&w), first);
 
-    // Both secrets, the seed too, come out of the doors as ciphertext only the core can open.
+    // Both secrets come out as ciphertext only the core can open: the password through the reveal
+    // door, the seed only through the one-time-code door.
     for (key, plaintext) in [("password", "second"), ("otp_seed", "JBSWY3DPEHPK3PXP")] {
         let cell = w
             .vault()
@@ -327,11 +328,20 @@ fn a_secrets_age_moves_only_when_its_value_changes_and_a_seed_is_revealable() {
         )
         .unwrap();
         assert_eq!(opened, plaintext);
-        let by_id = w
-            .vault()
-            .locker_sealed_field_cell(&item, &id_of(&item, key))
-            .unwrap();
-        assert_eq!(by_id, Some(cell));
+        let field_id = id_of(&item, key);
+        let (reveal, code) = (
+            w.vault()
+                .locker_sealed_field_cell(&item, &field_id)
+                .unwrap(),
+            w.vault().locker_otp_field_cell(&item, &field_id).unwrap(),
+        );
+        if key == "otp_seed" {
+            assert_eq!(reveal, None, "a seed never comes out of the reveal door");
+            assert_eq!(code, Some(cell));
+        } else {
+            assert_eq!(reveal, Some(cell));
+            assert_eq!(code, None);
+        }
     }
     // A trashed item reveals nothing.
     w.ok("entity.trash", json!({ "id": item }));
