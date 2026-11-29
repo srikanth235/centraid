@@ -11,7 +11,7 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
           item "Merge" #menu/merge
           item "Move to trash" destructive #menu/trash
   ready
-    hero "Priya Nair" noun="person" chips="Starred"
+    hero "Priya Nair" noun="person" mark=initials:PN/people/round chips="Starred"
       line "Architect · Studio North"
       line "Pri"
       line "Design week 2024"

@@ -21,7 +21,7 @@ room app_place key="people"
     empty glyph="Users" body="The people you know, and what you write about them. Or tap + to add one."
       action "Import contacts" #first/people/action
     section #section/people "People"
-      row #row/cbbd12a1-7305-7785-8c87-e0b266764281 "Ada" meta="My card" swipe="Move to trash" #row/cbbd12a1-7305-7785-8c87-e0b266764281/trash
+      row #row/cbbd12a1-7305-7785-8c87-e0b266764281 "Ada" meta="My card" mark=initials:A/people/round swipe="Move to trash" #row/cbbd12a1-7305-7785-8c87-e0b266764281/trash
         menu #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu
           section
             item "Open" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/open

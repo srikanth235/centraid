@@ -713,7 +713,12 @@ impl RoomScreen for PeopleList {
                     &person.title,
                     tap,
                 )
-                .selected(selecting && b.ui.is_picked(&person.id));
+                .selected(selecting && b.ui.is_picked(&person.id))
+                .mark(blocks::initials_mark(
+                    &initials(&person.title),
+                    "people",
+                    true,
+                ));
                 if !meta.is_empty() {
                     row = row.meta(&meta);
                 }
@@ -1012,6 +1017,11 @@ impl RoomScreen for PersonDetail {
             shared::trash_noun_person(EN)
         };
         let mut hero = blocks::hero(&person.title)
+            .mark(blocks::initials_mark(
+                &initials(&person.title),
+                "people",
+                true,
+            ))
             .noun(&noun)
             .primary(blocks::action(
                 &mut b.sel,
@@ -3364,6 +3374,21 @@ impl Default for PeopleTrash {
 
 fn short_day(iso: &str) -> &str {
     iso.get(..10).unwrap_or(iso)
+}
+
+/// A person's avatar letters: the first letter of the first two words, `?` for none.
+fn initials(name: &str) -> String {
+    let letters: String = name
+        .split_whitespace()
+        .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    if letters.is_empty() {
+        "?".to_owned()
+    } else {
+        letters
+    }
 }
 
 /// `Wed 4 November` out of a stamp.
