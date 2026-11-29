@@ -274,22 +274,31 @@ struct RoomHeroBlock: View {
     let hero: Centraid_Core_V1_RoomHero
     let onTap: (String) -> Void
 
+    /// Under the title, as `PartHero` draws it: the noun and the first line together ("Login · last used
+    /// today"), then any further lines.
+    private var heroLines: [String] {
+        var lines = hero.lines
+        if !hero.noun.isEmpty {
+            if lines.isEmpty {
+                lines = [hero.noun]
+            } else {
+                lines[0] = "\(hero.noun) · \(lines[0])"
+            }
+        }
+        return lines
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             if hero.hasMark {
                 RoomMarkView(mark: hero.mark, onTap: onTap, size: 56)
-            }
-            if !hero.noun.isEmpty {
-                Text(hero.noun)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
             }
             Text(hero.title)
                 .kitType(.hero)
                 .foregroundStyle(Surface.ink)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            ForEach(Array(hero.lines.enumerated()), id: \.offset) { _, line in
+            ForEach(Array(heroLines.enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)

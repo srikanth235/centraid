@@ -299,10 +299,12 @@ internal fun RoomHeroBlock(
     ) {
         hero.mark?.let { RoomMarkView(it, onTap, size = 72.dp) }
         KitText(hero.title, KitType.Hero, Surface.ink, Modifier.semantics { heading() })
-        if (hero.noun.isNotEmpty()) {
-            KitText(hero.noun, KitType.Meta, Surface.meta)
+        val heroLines = when {
+            hero.noun.isEmpty() -> hero.lines
+            hero.lines.isEmpty() -> listOf(hero.noun)
+            else -> listOf("${hero.noun} · ${hero.lines.first()}") + hero.lines.drop(1)
         }
-        hero.lines.forEach { line ->
+        heroLines.forEach { line ->
             KitText(line, KitType.Meta, Surface.body)
         }
         if (hero.chips.isNotEmpty()) {
