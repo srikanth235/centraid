@@ -1,0 +1,25 @@
+room app_place key="people/touch"
+  header title="People"
+    key add sym="Plus" "Add person" #key/add
+  band home=#band/home search=#band/search more=#band/more
+    tab "People" sym="Users" #tab/people
+    tab "Touch" sym="Activity" selected #tab/touch
+    menu #band/more/menu
+      section
+        item "Follow Contacts" #more/follow-contacts
+        item "Lists" #more/lists
+        item "Import vCard or CSV" #more/import
+        item "Export" #more/export
+        item "Trash" secondary="30 days, then erased" #more/trash
+  ready
+    tiles
+      tile "3" subtitle="People" glyph="Users" #tile/people
+      tile "0" subtitle="Reconnect" glyph="Activity" #tile/reconnect
+      tile "0" subtitle="Upcoming" glyph="Calendar" #tile/upcoming
+      tile "1" subtitle="Starred" glyph="Star" #tile/starred
+    section #section/reconnect "Reconnect"
+      prose "Nobody is overdue."
+    section #section/upcoming "Upcoming"
+      prose "No dates coming up."
+    section #section/recent "Recent"
+      prose "Nothing logged yet."

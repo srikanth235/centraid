@@ -50,7 +50,7 @@ One set of rules, the same in every app (owner, 2026-11-25). Values and words ar
 - **A trailing swipe moves a row to the trash** with no confirm; the status line's Undo and the trash cover it.
 - **Select** is one mode with one bar. Any verb the bar offers acts on one item or a hundred as **one commit with one Undo**. The band hides while selecting.
 - **Here.** `+` inside a notebook, folder, album, list, task list, account or day files the new item there; `+` from a person's page links that person. The place is pre-filled and can be changed.
-- **Capture in two seconds.** `+` opens with its primary input focused. Money opens a keypad with the last-used account; Reminders turns a typed date into a chip that can be removed; People logs a catch-up in one tap; Docs offers Scan and Choose file.
+- **Capture in two seconds.** `+` opens with its primary input focused. Money opens a keypad with the last-used account; Reminders turns a typed date into a chip that can be removed; People logs a touch in one tap; Docs offers Scan and Choose file.
 - **Keep my place.** Back restores the scroll position, the search term and the filter of the page below. An app root remembers its view (Day or Week, the photo zoom level) across launches; a cold start anchors time views to Today. The ✕ on search clears the term; Back does not.
 - **Star** is the one mark of importance (Docs, People, Locker, Photos, Reminders). Notes keeps Pin, which is about position. Archive hides without trashing.
 - **Prose autosaves; a form has Cancel and Save** and the one "Discard changes?" sheet when dismissed with changes.

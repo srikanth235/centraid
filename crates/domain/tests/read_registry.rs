@@ -1050,13 +1050,6 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
     );
     assert_eq!(contact_rows.len(), shape.contact_points);
     assert_eq!(
-        walk_ids(&reader, &people::LIST_STARRED, Args::new(), 1, |row| row
-            .id
-            .clone())
-        .len(),
-        1
-    );
-    assert_eq!(
         walk_ids(
             &reader,
             &entities::STARRED,

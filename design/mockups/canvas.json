@@ -4177,6 +4177,22 @@
       "x": 4770,
       "y": 24000
     },
+    "PeopleTouch.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Touch",
+      "w": 390,
+      "x": 2660,
+      "y": 75360
+    },
+    "PeopleTouchDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Touch · dark",
+      "w": 390,
+      "x": 2660,
+      "y": 75360
+    },
     "PeopleTouchEmpty.dc.html": {
       "h": 844,
       "page": "light",

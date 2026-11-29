@@ -72,7 +72,7 @@ SELECT ev.id, e.title, ev.starts
  WHERE g.person_id = :person AND e.deleted_at IS NULL AND (g.starts, g.event_id) < (:after_start, :after_id)
  ORDER BY g.starts DESC, g.event_id DESC LIMIT :n;          -- event_guest_by_person_start, no temp B-tree
 
--- Payments, Workouts, Catch-ups: one read each, :kind = 'txn' | 'workout' | 'touch'
+-- Payments, Workouts, Touches: one read each, :kind = 'txn' | 'workout' | 'touch'
 SELECT e.id, e.title FROM edge x JOIN entity e ON e.id = x.from_id
  WHERE x.to_id = :person AND x.rel = 'with' AND e.kind = :kind AND e.deleted_at IS NULL AND x.from_id < :after
  ORDER BY x.from_id DESC LIMIT :n;                          -- edge_to, no temp B-tree
@@ -196,7 +196,7 @@ Twenty-six blocks sit in `RoomBlock`; with `filter`, `search` and `selection` th
 
 | Block | Fields (meaning) |
 | --- | --- |
-| `hero` | `title`, `noun`, `mark`, `lines[]` (finished facts), `chips[]`, `primary` (one action: the one-tap catch-up), `menu` ("…") |
+| `hero` | `title`, `noun`, `mark`, `lines[]` (finished facts), `chips[]`, `primary` (one action: Log a touch), `menu` ("…") |
 | `section` | `heading`, `count_label`, `trailing` ("Show all"), `blocks[]`, `next_page_selector_id`, `selector_id` |
 | `row` | `title`, `meta`, `trailing` + `trailing_tone`, `chips[]`, `mark` (glyph, thumb or check), `a11y_label`, `dimmed`, `pending`, `selected`, `menu` (long-press), `swipe` (trailing swipe, trash) |
 | `facts` | `facts[]`: `label`, `value`, `kind` (text, date, money, link, phone, email, address, secret), `open_selector_id`, `copy_selector_id`, `sealed` + `reveal_selector_id` (a masked value) |

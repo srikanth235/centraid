@@ -349,7 +349,7 @@ fn staged_vcard_is_previewed_before_confirmed_import() {
 }
 
 #[test]
-fn lists_tab_import_uses_the_same_picker_preview_and_confirm_flow() {
+fn touch_tab_import_uses_the_same_picker_preview_and_confirm_flow() {
     let dir = tempfile::tempdir().expect("temp directory");
     let handle = phone(dir.path());
     let other = call(
@@ -365,13 +365,13 @@ fn lists_tab_import_uses_the_same_picker_preview_and_confirm_flow() {
     let opened = call(
         &handle,
         wire::room_request::Kind::Open(wire::RoomOpen {
-            key: "people/lists".to_owned(),
+            key: "people/touch".to_owned(),
             tab: "people".to_owned(),
             root: true,
             ..Default::default()
         }),
     );
-    let lists = opened.shown.last().expect("Lists tab is open");
+    let lists = opened.shown.last().expect("Touch tab is open");
     let requested = call(
         &handle,
         wire::room_request::Kind::Send(wire::RoomSend {

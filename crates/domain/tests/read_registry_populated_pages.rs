@@ -311,6 +311,8 @@ fn parameter_value(
                 "from" | "floating_from" => "2020-01-01T00:00".to_owned(),
                 "to" | "floating_to" => "2035-12-31T23:59".to_owned(),
                 "md" => "06-15".to_owned(),
+                "from_md" => "01-01".to_owned(),
+                "to_md" => "12-31".to_owned(),
                 "ref" if decl.name == "entity.file_source_ids" => "audit-files".to_owned(),
                 "ref" => "camera-roll".to_owned(),
                 "account_id" | "category_id" => String::new(),
@@ -779,7 +781,6 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "notes.in_notebook",
                 "notes.by_tag",
                 "people.list",
-                "people.list_recent",
                 "people.contact_points",
                 "people.list_members",
                 "photos.library",
@@ -791,7 +792,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "reminders.inbox",
                 "reminders.in_list",
             ],
-        "expected the known 31 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
+        "expected the known 30 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
 }
 

@@ -2,7 +2,34 @@ catalog! {
     plain title = ("People", "People");
     plain lists_title = ("Lists", "Lists");
     plain tab_people = ("People", "People");
-    plain tab_lists = ("Lists", "Lists");
+    plain tab_touch = ("Touch", "Touch");
+    plain more_lists = ("Lists", "Lists");
+    plain filter_overdue = ("Overdue", "Overdue");
+    plain overdue_chip = ("Overdue", "Overdue");
+    plain last_touch_never = ("No touch logged yet", "No touch logged yet");
+    plain last_touch_today = ("last touch today", "last touch today");
+    plain last_touch_yesterday = ("last touch yesterday", "last touch yesterday");
+    counted last_touch_days = ("last touch 1 day ago", "last touch {n} days ago");
+    counted to_reconnect = ("1 to reconnect", "{n} to reconnect");
+    counted days_over = ("1 day over", "{n} days over");
+    counted starred_count = ("1 starred", "{n} starred");
+    plain date_today = ("{label} today", "{label} today");
+    plain date_tomorrow = ("{label} tomorrow", "{label} tomorrow");
+    counted date_in_days = ("{label} in 1 day", "{label} in {n} days");
+    plain when_today = ("Today", "Today");
+    plain when_tomorrow = ("Tomorrow", "Tomorrow");
+    counted when_in_days = ("In 1 day", "In {n} days");
+    plain section_reconnect = ("Reconnect", "Reconnect");
+    plain section_upcoming = ("Upcoming", "Upcoming");
+    plain section_recent = ("Recent", "Recent");
+    plain tile_people = ("People", "People");
+    plain tile_reconnect = ("Reconnect", "Reconnect");
+    plain tile_upcoming = ("Upcoming", "Upcoming");
+    plain tile_starred = ("Starred", "Starred");
+    plain touch_none_overdue = ("Nobody is overdue.", "Nobody is overdue.");
+    plain touch_no_dates = ("No dates coming up.", "No dates coming up.");
+    plain touch_nothing_logged = ("Nothing logged yet.", "Nothing logged yet.");
+    plain touch_kind = ("Touch", "Touch");
     plain search_placeholder = ("Search people", "Search people");
     plain add_person = ("Add person", "Add person");
     plain new_person_title = ("New person", "New person");
@@ -37,8 +64,8 @@ catalog! {
     counted people_count = ("1 person", "{n} people");
     counted selected_count = ("1 selected", "{n} selected");
 
-    plain catch_up = ("Catch up", "Catch up");
-    plain catch_up_logged = ("Catch-up logged", "Catch-up logged");
+    plain catch_up = ("Log a touch", "Log a touch");
+    plain catch_up_logged = ("Touch logged", "Touch logged");
     plain menu_more = ("More", "More");
     plain menu_edit = ("Edit", "Edit");
     plain menu_star = ("Star", "Star");
@@ -51,7 +78,7 @@ catalog! {
     plain menu_remove_member = ("Remove from list", "Remove from list");
     plain menu_delete_list = ("Move to trash", "Move to trash");
 
-    plain here_catch_up = ("Log catch-up", "Log catch-up");
+    plain here_catch_up = ("Log a touch", "Log a touch");
     plain here_note = ("New note", "New note");
     plain here_event = ("New event", "New event");
 
@@ -63,7 +90,7 @@ catalog! {
     plain section_photos = ("Photos", "Photos");
     plain section_payments = ("Payments", "Payments");
     plain section_workouts = ("Workouts", "Workouts");
-    plain section_catch_ups = ("Catch-ups", "Catch-ups");
+    plain section_catch_ups = ("Touches", "Touches");
     plain section_docs = ("Docs", "Docs");
     plain show_all = ("Show all", "Show all");
 
