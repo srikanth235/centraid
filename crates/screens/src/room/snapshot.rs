@@ -497,6 +497,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
         &[
             ("", sel(&row.selector_id)),
             ("", q(&row.title)),
+            ("snippet", q(&row.snippet)),
             ("meta", q(&row.meta)),
             ("trailing", trailing),
             ("chips", chips_of(&row.chips)),

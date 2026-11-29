@@ -474,6 +474,7 @@ internal fun RoomRowBlock(
             CentraidRow(
                 title = row.title,
                 meta = row.meta,
+                snippet = row.snippet,
                 trailing = row.trailing,
                 trailingTone = row.trailing_tone,
                 chips = row.chips,

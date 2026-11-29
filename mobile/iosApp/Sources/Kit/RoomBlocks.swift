@@ -430,6 +430,12 @@ struct RoomRowBlock: View {
                     .kitType(.row)
                     .foregroundStyle(row.dimmed ? Surface.meta : Surface.ink)
                     .kitLineLimit(2, wide: 6)
+                if !row.snippet.isEmpty {
+                    Text(row.snippet)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.body)
+                        .lineLimit(1)
+                }
                 if !row.meta.isEmpty || row.pending {
                     let metaText = row.pending
                         ? (row.meta.isEmpty ? KitWords.PENDING : "\(row.meta) · \(KitWords.PENDING)")
