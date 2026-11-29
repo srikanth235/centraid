@@ -467,7 +467,7 @@ fn calendar_year_uses_one_day_count_projection_with_full_day_labels() {
 }
 
 #[test]
-fn category_grid_subtasks_typed_date_chips_and_holder_confirm() {
+fn reminders_smart_lists_subtasks_typed_date_chips_and_holder_confirm() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
     seed_world(&handle);
