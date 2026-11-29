@@ -504,14 +504,10 @@ fn an_idle_locker_locks_itself_and_use_keeps_it_open() {
         !shown.contains(SECRET),
         "an idle lock hides what was revealed: {shown}"
     );
+    let wall = snapshot::render(open(&handle, "locker", true).room.as_ref().expect("root"));
     assert!(
-        after
-            .shown
-            .iter()
-            .any(|shown| shown.room.as_ref().is_some_and(
-                |room| room.key == "locker" && snapshot::render(room).contains("wall")
-            )),
-        "the idle lock shows Locker's wall: {shown}"
+        wall.contains("wall"),
+        "Locker's root is the wall again: {wall}"
     );
     handle.locker_unlock().expect("unlock once more");
     let reopened = format!("{:?}", open(&handle, &key, false));

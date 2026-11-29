@@ -511,6 +511,9 @@ impl RoomScreen for LockerItemsRoom {
         }
 
         let page = match &self.filter_type {
+            Some(codes) if codes == "codes" => {
+                b.reload(&reads::ITEMS, &Args::new(), self.page_size())
+            }
             Some(item_type) => b.reload(
                 &reads::ITEMS_BY_TYPE,
                 &Args::new().text("item_type", item_type),
@@ -546,7 +549,10 @@ impl RoomScreen for LockerItemsRoom {
         let filtered: Vec<&reads::LockerItemSummary> = if searching {
             Vec::new()
         } else {
-            page.rows.iter().collect()
+            page.rows
+                .iter()
+                .filter(|item| self.filter_type.as_deref() != Some("codes") || item.has_code)
+                .collect()
         };
 
         let filtered_empty_first =
@@ -571,6 +577,11 @@ impl RoomScreen for LockerItemsRoom {
             )]
         } else {
             let mut out = Vec::new();
+            if let Ok(counts) = b.run(&reads::COUNTS, &Args::new())
+                && let Some(counts) = counts.rows.into_iter().next()
+            {
+                out.push(super::locker_tiles::grid(&mut b.sel, EN, counts, TRASH));
+            }
             let starred_rows = if self.filter_type.is_none() {
                 b.reload(&reads::STARRED, &Args::new(), 50)
                     .map(|answer| answer.rows)
@@ -609,34 +620,6 @@ impl RoomScreen for LockerItemsRoom {
             out
         };
 
-        let mut type_items = vec![{
-            let mut all = blocks::menu_item(
-                &mut b.sel,
-                "filter/type/all",
-                &words::filter_all_types(EN),
-                Handler::Tag("type:all".to_owned()),
-            );
-            all.checked = self.filter_type.is_none();
-            all
-        }];
-        for code in ITEM_TYPES {
-            let mut item = blocks::menu_item(
-                &mut b.sel,
-                &format!("filter/type/{code}"),
-                &type_label(code),
-                Handler::Tag(format!("type:{code}")),
-            );
-            item.checked = self.filter_type.as_deref() == Some(code);
-            type_items.push(item);
-        }
-        let filter_menu = blocks::menu(
-            "locker-filter-menu",
-            vec![blocks::menu_section(
-                &words::item_type_label(EN),
-                type_items,
-            )],
-            &mut b.sel,
-        );
         let selected_count = words::selected_count(EN, picked.len() as u64);
         let selection = selection_actions(&mut b.sel, &picked, false);
 
@@ -648,7 +631,6 @@ impl RoomScreen for LockerItemsRoom {
                 words::unlocked_subtitle(EN)
             })
             .secure()
-            .filter(&mut b.sel, filter_menu, b.ui)
             .key(
                 &mut b.sel,
                 "key/lock",

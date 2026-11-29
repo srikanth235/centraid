@@ -286,6 +286,54 @@ pub const EXPIRY_ALERTS: Read<LockerExpiryAlert> = read(
 
 pub const TRASH: Read<Trashed> = trash!("locker.trash", "'locker_item'");
 
+/// Locker home's tiles: live items, those keeping a one-time code, cards, Wi-Fi networks, and the
+/// items in trash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LockerCounts {
+    pub all: i64,
+    pub codes: i64,
+    pub cards: i64,
+    pub wifi: i64,
+    pub trash: i64,
+}
+
+pub const COUNTS: Read<LockerCounts> = read(
+    ReadDecl {
+        name: "locker.counts",
+        shape: Shape::Aggregate,
+        sql: "SELECT \
+                (SELECT count(*) FROM entity e INDEXED BY entity_by_updated \
+                  WHERE e.kind = 'locker_item' AND e.deleted_at IS NULL) AS all_live, \
+                (SELECT count(*) FROM entity e INDEXED BY entity_by_updated \
+                  WHERE e.kind = 'locker_item' AND e.deleted_at IS NULL \
+                    AND EXISTS (SELECT 1 FROM locker_item_field f INDEXED BY locker_item_field_by_item \
+                      WHERE f.item_id = e.id AND f.kind = 'otp')) AS codes, \
+                (SELECT count(*) FROM locker_item l INDEXED BY locker_item_by_type \
+                  CROSS JOIN entity e ON e.id = l.id \
+                  WHERE l.type = 'card' AND e.deleted_at IS NULL) AS cards, \
+                (SELECT count(*) FROM locker_item l INDEXED BY locker_item_by_type \
+                  CROSS JOIN entity e ON e.id = l.id \
+                  WHERE l.type = 'wifi' AND e.deleted_at IS NULL) AS wifi, \
+                (SELECT count(*) FROM entity e INDEXED BY entity_by_updated \
+                  WHERE e.kind = 'locker_item' AND e.deleted_at IS NOT NULL \
+                    AND e.trashed_by IS NULL) AS trash",
+        params: &[],
+        reads: &["locker_item"],
+        across: &["entity", "locker_item_field"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(LockerCounts {
+            all: row.get("all_live")?,
+            codes: row.get("codes")?,
+            cards: row.get("cards")?,
+            wifi: row.get("wifi")?,
+            trash: row.get("trash")?,
+        })
+    },
+);
+
 pub const READS: &[ReadDecl] = &[
     ITEMS.decl,
     ITEMS_BY_TYPE.decl,
@@ -295,6 +343,7 @@ pub const READS: &[ReadDecl] = &[
     PASSKEYS_OF_ITEM.decl,
     EXPIRY_ALERTS.decl,
     TRASH.decl,
+    COUNTS.decl,
 ];
 
 pub const KINDS: &[KindDecl] = &[KindDecl::new(

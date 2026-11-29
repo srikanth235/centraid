@@ -9,12 +9,18 @@ catalog! {
     plain wall_title = ("Locker is locked", "Locker is locked");
     plain wall_body = ("Confirm it's you to view your saved items.", "Confirm it's you to view your saved items.");
     plain wall_unlock = ("Unlock Locker", "Unlock Locker");
-    plain unlocked_subtitle = ("Unlocked", "Unlocked");
+    plain unlocked_subtitle = ("Unlocked · locks after 5 minutes idle", "Unlocked · locks after 5 minutes idle");
     plain locked_subtitle = ("Locked", "Locked");
     plain lock_action = ("Lock", "Lock");
     plain lock_now = ("Lock now", "Lock now");
     plain starred_note = ("Secrets stay hidden until you reveal them", "Secrets stay hidden until you reveal them");
     plain chip_code = ("Code", "Code");
+    plain tile_all = ("All", "All");
+    plain tile_codes = ("Codes", "Codes");
+    plain tile_cards = ("Cards", "Cards");
+    plain tile_wifi = ("Wi‑Fi", "Wi‑Fi");
+    plain tile_trash = ("Trash", "Trash");
+    plain tile_said = ("{label}, {count}", "{label}, {count}");
     plain wall_unlock_cleared = ("Cleared {count} failed unlocks.", "Cleared {count} failed unlocks.");
     plain wall_failed = ("{count} failed unlocks · Last: {at}", "{count} failed unlocks · Last: {at}");
     plain wall_no_passcode = ("Set a passcode on this phone to open Locker.", "Set a passcode on this phone to open Locker.");
@@ -26,7 +32,6 @@ catalog! {
     plain starred_empty_title = ("No starred items", "No starred items");
     plain starred_empty_body = ("Star an item to keep it at hand.", "Star an item to keep it at hand.");
 
-    plain filter_all_types = ("All types", "All types");
     plain filter_compromised = ("Compromised", "Compromised");
     plain chip_compromised = ("Compromised", "Compromised");
     plain chip_starred = ("Starred", "Starred");

@@ -25,6 +25,7 @@ pub mod home;
 pub mod host;
 pub(crate) mod link_picker;
 pub mod locker;
+pub mod locker_tiles;
 pub mod money;
 pub(crate) mod money_metrics;
 pub mod notes;
