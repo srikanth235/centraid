@@ -37,7 +37,7 @@ enum CalendarGridMath {
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = locale
         formatter.timeZone = timeZone
-        formatter.dateFormat = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)
+        formatter.dateFormat = DateFormatter.dateFormat(fromTemplate: "jmm", options: 0, locale: locale)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         return (0..<24).map { hour in
@@ -420,12 +420,18 @@ struct CalendarGridCanvasView: View {
                     if !dayLayout.allDayItems.isEmpty {
                         allDayLane(day: dayLayout.day.day, items: dayLayout.allDayItems)
                     }
-                    ScrollView {
-                        HStack(alignment: .top, spacing: 0) {
-                            hourGutter
-                            dayTimeColumn(dayLayout: dayLayout, compact: false)
+                    if !grid.overdue.isEmpty {
+                        overdueLane
+                    }
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            HStack(alignment: .top, spacing: 0) {
+                                hourGutter
+                                dayTimeColumn(dayLayout: dayLayout, compact: false)
+                            }
+                            .padding(.bottom, 24)
                         }
-                        .padding(.bottom, 24)
+                        .onAppear { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
                     }
                 }
             } else {
@@ -538,6 +544,7 @@ struct CalendarGridCanvasView: View {
                 .overlay(alignment: .bottom) { KitHairline() }
             }
 
+            ScrollViewReader { proxy in
             ScrollView {
                 HStack(alignment: .top, spacing: 0) {
                     hourGutter
@@ -552,7 +559,33 @@ struct CalendarGridCanvasView: View {
                 }
                 .padding(.bottom, 24)
             }
+            .onAppear { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
+            }
         }
+    }
+
+    /// The first hour shown: an hour before now on today, else the first timed item, else 08:00.
+    private var openingHour: Int {
+        if dayLayouts.contains(where: { $0.day.today }), grid.nowMinute < 1440 {
+            return max(Int(grid.nowMinute) / 60 - 1, 0)
+        }
+        let first = dayLayouts.flatMap(\.timedPlacements).map(\.startMinute).min()
+        return first.map { max(Int($0) / 60 - 1, 0) } ?? 8
+    }
+
+    private var overdueLane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(grid.overdueLabel)
+                .kitType(.group)
+                .foregroundStyle(StateColor.red.text)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.top, 10)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(Array(grid.overdue.enumerated()), id: \.offset) { _, item in
+                calendarItemRow(item: item)
+            }
+        }
+        .overlay(alignment: .bottom) { KitHairline() }
     }
 
     private var hourGutter: some View {
@@ -565,6 +598,7 @@ struct CalendarGridCanvasView: View {
                     .foregroundStyle(Surface.meta)
                     .frame(width: CalendarGridMath.hourGutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .topTrailing)
                     .padding(.trailing, 6)
+                    .id("hour-\(hour)")
             }
         }
         .frame(width: CalendarGridMath.hourGutterWidth)

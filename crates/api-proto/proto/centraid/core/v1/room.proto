@@ -868,6 +868,9 @@ message RoomCalendarGrid {
   string empty_line = 16;
   string all_day_label = 17;
   string today_label = 18;
+  // Day on today: the reminders already due, oldest first ("3 days ago"), under their heading ("Overdue 3").
+  string overdue_label = 19;
+  repeated RoomCalendarItem overdue = 20;
 }
 
 enum RoomPhotoZoom {

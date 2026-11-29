@@ -860,6 +860,20 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             if let Some(menu) = &grid.view_menu {
                 menu_of(out, depth + 1, menu);
             }
+            if !grid.overdue_label.is_empty() {
+                out.line(depth + 1, "overdue", &[("", q(&grid.overdue_label))]);
+            }
+            for item in &grid.overdue {
+                out.line(
+                    depth + 2,
+                    "item",
+                    &[
+                        ("", sel(&item.selector_id)),
+                        ("", q(&item.title)),
+                        ("time", q(&item.time_label)),
+                    ],
+                );
+            }
             for day in &grid.strip {
                 out.line(
                     depth + 1,

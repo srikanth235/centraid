@@ -1211,7 +1211,7 @@ impl RoomScreen for CalendarRoot {
         };
 
         let mut grid_days: Vec<wire::RoomCalendarDay> = Vec::new();
-        let mut overdue_rows: Vec<(String, wire::RoomBlock)> = Vec::new();
+        let mut overdue_items: Vec<(String, wire::RoomCalendarItem)> = Vec::new();
 
         for task in &tasks {
             let Some(local_due) = task_local_due(task, b.door) else {
@@ -1221,27 +1221,30 @@ impl RoomScreen for CalendarRoot {
                 continue;
             };
             if lens == "day" && anchor == today && due_day < today.as_str() && !needs_reply_only {
-                overdue_rows.push((
+                let ago = super::schedule_words::due_label(EN, due_day, "", &today, false);
+                let a11y_label =
+                    words::calendar_item_a11y(EN, &task.title, &ago, true, false, false, true);
+                overdue_items.push((
                     due_day.to_owned(),
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("overdue/{}", task.id),
-                        &task.title,
-                        Handler::Open(format!("reminders/task/{}", task.id)),
-                    )
-                    .meta(&super::schedule_words::due_label(
-                        EN, due_day, "", &today, false,
-                    ))
-                    .mark(blocks::check_mark(
-                        &mut b.sel,
-                        &format!("overdue/{}/check", task.id),
-                        wire::RoomCheckState::Off,
-                        Handler::Act(Act::new("task.complete", json!({ "id": task.id }))),
-                    ))
-                    .into_block(),
+                    wire::RoomCalendarItem {
+                        selector_id: b.sel.on(
+                            format!("overdue/{}", task.id),
+                            Handler::Open(format!("reminders/task/{}", task.id)),
+                        ),
+                        kind: wire::RoomCalendarItemKind::Task as i32,
+                        title: task.title.clone(),
+                        time_label: ago,
+                        all_day: true,
+                        overdue: true,
+                        a11y_label,
+                        ..wire::RoomCalendarItem::default()
+                    },
                 ));
             }
         }
+        overdue_items.sort_by(|a, b| a.0.cmp(&b.0));
+        let overdue_items: Vec<wire::RoomCalendarItem> =
+            overdue_items.into_iter().map(|(_, item)| item).collect();
 
         for day in &days {
             let mut items: Vec<wire::RoomCalendarItem> = Vec::new();
@@ -1551,6 +1554,12 @@ impl RoomScreen for CalendarRoot {
             range_label: period.range_label.clone(),
             empty_line: String::new(),
             all_day_label: words::grid_all_day(EN),
+            overdue_label: if overdue_items.is_empty() {
+                String::new()
+            } else {
+                format!("{} {}", words::overdue_heading(EN), overdue_items.len())
+            },
+            overdue: overdue_items,
             today_label: shared::today(EN),
         };
 
@@ -1677,16 +1686,6 @@ impl RoomScreen for CalendarRoot {
         let mut content = Vec::new();
         let holds = first::holds(b, "event");
         if holds {
-            if !overdue_rows.is_empty() {
-                overdue_rows.sort_by(|a, b| a.0.cmp(&b.0));
-                let count = overdue_rows.len().to_string();
-                content.push(
-                    blocks::section(&mut b.sel, "section/overdue", &words::overdue_heading(EN))
-                        .count_label(&count)
-                        .blocks(overdue_rows.into_iter().map(|(_, row)| row))
-                        .into_block(),
-                );
-            }
             if list_view && day_sections.is_empty() {
                 grid.empty_line = words::list_empty(EN);
             }

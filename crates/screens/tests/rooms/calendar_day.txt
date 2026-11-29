@@ -22,9 +22,9 @@ room app_place key="calendar"
         item "Export" #more/export
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
-    section #section/overdue "Overdue" count="1"
-      row #overdue/01900000-0000-7000-8000-000000000203 "Renew passport" meta="5 days ago" mark=check:off#overdue/01900000-0000-7000-8000-000000000203/check
     calendar_grid day anchor="2026-06-15" now=600 prev=#cal/prev next=#cal/next create=#cal/grid weekdays="MTWTFSS"
+      overdue "Overdue 1"
+        item #overdue/01900000-0000-7000-8000-000000000203 "Renew passport" time="5 days ago"
       strip "2026-06-15" "M 15" today selected dots="petrol"
       strip "2026-06-16" "T 16"
       strip "2026-06-17" "W 17"

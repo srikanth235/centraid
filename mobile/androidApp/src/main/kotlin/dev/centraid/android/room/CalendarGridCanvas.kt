@@ -334,6 +334,22 @@ private fun CalendarDayView(
             }
         }
 
+        if (grid.overdue.isNotEmpty()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = KitGeometry.GUTTER)
+                    .testTag("calendar-overdue-group"),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                KitText(grid.overdue_label, KitType.Group, StateColor.Red.text, Modifier.semantics { heading() })
+                grid.overdue.forEachIndexed { idx, item ->
+                    CalendarItemRow(item = item, onTap = onTap)
+                    if (idx < grid.overdue.lastIndex) RoomHairline()
+                }
+            }
+        }
+
         CalendarSingleDayTimeGrid(
             day = activeDay,
             timedItems = timedItems,

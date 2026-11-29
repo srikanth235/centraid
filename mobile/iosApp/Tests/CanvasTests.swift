@@ -235,6 +235,7 @@ final class CanvasTests: XCTestCase {
             days.append(.with {
                 $0.day = String(format: "%04d-%02d-%02d", year, month, number)
                 $0.label = "Mon \(number) \(monthName)"
+                $0.numberLabel = "\(number)"
                 if number == 1 { $0.monthLabel = "\(monthName) 2026" }
             })
         }
@@ -247,36 +248,6 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(CalendarGridMath.yearCellLabel(groups[0].days[0]), "1")
         XCTAssertEqual(CalendarGridMath.monthTargetDay(groups[0]), "2026-01-01")
         XCTAssertEqual(CalendarGridMath.monthAccessibilityLabel(groups[0]), "Jan 2026")
-    }
-
-    func testCalendarDayLayoutSeparatesOverdueOnlyOnToday() {
-        var overdueTask = Centraid_Core_V1_RoomCalendarItem()
-        overdueTask.selectorID = "t-over"
-        overdueTask.kind = .task
-        overdueTask.overdue = true
-        overdueTask.done = false
-
-        var doneOverdue = Centraid_Core_V1_RoomCalendarItem()
-        doneOverdue.selectorID = "t-done"
-        doneOverdue.kind = .task
-        doneOverdue.overdue = true
-        doneOverdue.done = true
-        doneOverdue.allDay = true
-
-        var today = Centraid_Core_V1_RoomCalendarDay()
-        today.day = "2026-11-26"
-        today.today = true
-        today.items = [overdueTask, doneOverdue]
-
-        var tomorrow = Centraid_Core_V1_RoomCalendarDay()
-        tomorrow.day = "2026-11-27"
-        tomorrow.today = false
-        tomorrow.items = [overdueTask]
-
-        let layouts = CalendarGridMath.buildDayLayouts(from: [today, tomorrow])
-        XCTAssertEqual(layouts[0].overdueItems.map(\.selectorID), ["t-over"])
-        XCTAssertEqual(layouts[0].allDayItems.map(\.selectorID), ["t-done"])
-        XCTAssertTrue(layouts[1].overdueItems.isEmpty)
     }
 
     // MARK: - NoteEditorCanvasView
