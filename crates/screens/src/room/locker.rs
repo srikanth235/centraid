@@ -15,7 +15,6 @@ use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, fill, home as home_words, locker as words, shared};
 
 pub const LOCKER: &str = "locker";
-pub const STARRED: &str = "locker/starred";
 pub const NEW_ITEM: &str = "locker/new";
 pub const ALERTS: &str = "locker/alerts";
 pub const TRASH: &str = "locker/trash";
@@ -56,7 +55,6 @@ fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
 pub fn registry() -> Registry {
     Registry::new()
         .exact(LOCKER, || Box::new(LockerItemsRoom::locked()))
-        .exact(STARRED, || Box::new(LockerStarredRoom::default()))
         .exact(NEW_ITEM, || Box::new(LockerItemForm::new_item()))
         .exact(ALERTS, || Box::new(ExpiryAlertsRoom))
         .exact(TRASH, || Box::new(LockerTrash::default()))
@@ -207,22 +205,13 @@ fn locker_band(
     allow_search: bool,
     allow_lock: bool,
 ) -> wire::RoomBand {
-    let tabs = vec![
-        frame::tab(
-            sel,
-            "tab/items",
-            &words::tab_items(EN),
-            "Lock",
-            active_tab == LOCKER,
-        ),
-        frame::tab(
-            sel,
-            "tab/starred",
-            &words::tab_starred(EN),
-            "Star",
-            active_tab == STARRED,
-        ),
-    ];
+    let tabs = vec![frame::tab(
+        sel,
+        "tab/items",
+        &words::tab_items(EN),
+        "Lock",
+        active_tab == LOCKER,
+    )];
     let mut more_trash = blocks::menu_item(
         sel,
         "more/trash",
@@ -271,7 +260,6 @@ fn handle_band_nav(tag: &str) -> Option<Outcome> {
     match tag {
         "nav:home" => Some(Outcome::replace(super::shell::HOME)),
         "tab:tab/items" => Some(Outcome::replace(LOCKER)),
-        "tab:tab/starred" => Some(Outcome::replace(STARRED)),
         _ => None,
     }
 }
@@ -365,9 +353,17 @@ fn item_row(
     } else {
         Handler::Open(format!("locker/item/{id}"))
     };
+    let meta = match item.username.as_deref().filter(|name| !name.is_empty()) {
+        Some(name) => format!("{} · {name}", type_label(&item.item_type)),
+        None => type_label(&item.item_type),
+    };
     let mut row = blocks::row(sel, &format!("row/{id}"), &item.title, tap)
-        .meta(&type_label(&item.item_type))
+        .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
+        .meta(&meta)
         .selected(selected);
+    if item.has_code {
+        row = row.chip(blocks::chip(&words::chip_code(EN), wire::RoomTone::Neutral));
+    }
     if !selecting {
         row = row.menu(menu).swipe(
             sel,
@@ -515,6 +511,9 @@ impl RoomScreen for LockerItemsRoom {
         }
 
         let page = match &self.filter_type {
+            Some(codes) if codes == "codes" => {
+                b.reload(&reads::ITEMS, &Args::new(), self.page_size())
+            }
             Some(item_type) => b.reload(
                 &reads::ITEMS_BY_TYPE,
                 &Args::new().text("item_type", item_type),
@@ -550,7 +549,10 @@ impl RoomScreen for LockerItemsRoom {
         let filtered: Vec<&reads::LockerItemSummary> = if searching {
             Vec::new()
         } else {
-            page.rows.iter().collect()
+            page.rows
+                .iter()
+                .filter(|item| self.filter_type.as_deref() != Some("codes") || item.has_code)
+                .collect()
         };
 
         let filtered_empty_first =
@@ -574,46 +576,50 @@ impl RoomScreen for LockerItemsRoom {
                 )),
             )]
         } else {
+            let mut out = Vec::new();
+            if let Ok(counts) = b.run(&reads::COUNTS, &Args::new())
+                && let Some(counts) = counts.rows.into_iter().next()
+            {
+                out.push(super::locker_tiles::grid(&mut b.sel, EN, counts, TRASH));
+            }
+            let starred_rows = if self.filter_type.is_none() {
+                b.reload(&reads::STARRED, &Args::new(), 50)
+                    .map(|answer| answer.rows)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let starred: Vec<&reads::LockerItemSummary> = starred_rows.iter().collect();
+            if !starred.is_empty() && self.filter_type.is_none() {
+                let rows: Vec<wire::RoomBlock> = starred
+                    .iter()
+                    .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
+                    .collect();
+                out.push(
+                    blocks::section(&mut b.sel, "section/starred", &words::tab_starred(EN))
+                        .count_label(&words::starred_note(EN))
+                        .blocks(rows)
+                        .into_block(),
+                );
+            }
+            let starred_shown = !starred.is_empty() && self.filter_type.is_none();
             let rows: Vec<wire::RoomBlock> = filtered
                 .iter()
+                .filter(|item| !(starred_shown && item.starred_at.is_some()))
                 .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
                 .collect();
+            let section_is_empty = rows.is_empty();
             let mut section =
                 blocks::section(&mut b.sel, "section/items", &words::tab_items(EN)).blocks(rows);
             if page.next.is_some() {
                 section = section.next_page(&mut b.sel, "section/items/next");
             }
-            vec![section.into_block()]
+            if !(starred_shown && section_is_empty) {
+                out.push(section.into_block());
+            }
+            out
         };
 
-        let mut type_items = vec![{
-            let mut all = blocks::menu_item(
-                &mut b.sel,
-                "filter/type/all",
-                &words::filter_all_types(EN),
-                Handler::Tag("type:all".to_owned()),
-            );
-            all.checked = self.filter_type.is_none();
-            all
-        }];
-        for code in ITEM_TYPES {
-            let mut item = blocks::menu_item(
-                &mut b.sel,
-                &format!("filter/type/{code}"),
-                &type_label(code),
-                Handler::Tag(format!("type:{code}")),
-            );
-            item.checked = self.filter_type.as_deref() == Some(code);
-            type_items.push(item);
-        }
-        let filter_menu = blocks::menu(
-            "locker-filter-menu",
-            vec![blocks::menu_section(
-                &words::item_type_label(EN),
-                type_items,
-            )],
-            &mut b.sel,
-        );
         let selected_count = words::selected_count(EN, picked.len() as u64);
         let selection = selection_actions(&mut b.sel, &picked, false);
 
@@ -625,7 +631,14 @@ impl RoomScreen for LockerItemsRoom {
                 words::unlocked_subtitle(EN)
             })
             .secure()
-            .filter(&mut b.sel, filter_menu, b.ui)
+            .key(
+                &mut b.sel,
+                "key/lock",
+                wire::RoomKeyRole::Tool,
+                "Lock",
+                &words::lock_now(EN),
+                Handler::Tag("locker:lock".to_owned()),
+            )
             .key(
                 &mut b.sel,
                 "key/add",
@@ -724,117 +737,10 @@ impl RoomScreen for LockerItemsRoom {
     }
 }
 
-#[derive(Default)]
-struct LockerStarredRoom {
-    loaded: usize,
-}
-
-impl LockerStarredRoom {
-    fn page_size(&self) -> usize {
-        if self.loaded == 0 { 50 } else { self.loaded }
-    }
-}
-
-impl RoomScreen for LockerStarredRoom {
-    fn key(&self) -> String {
-        STARRED.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let term = b.ui.search_term().trim().to_owned();
-        if !term.is_empty()
-            && let Err(sentence) = super::search_view::load(b.ui, b.door, &["locker_item"], &term)
-        {
-            return room(wire::RoomKind::AppPlace, STARRED)
-                .title(&words::tab_starred(EN))
-                .secure()
-                .band(locker_band(&mut b.sel, STARRED, true, true))
-                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
-                .build();
-        }
-        let searching = !term.is_empty();
-        let page = match b.reload(&reads::STARRED, &Args::new(), self.page_size()) {
-            Ok(ans) => ans,
-            Err(refused) => {
-                return room(wire::RoomKind::AppPlace, STARRED)
-                    .title(&words::tab_starred(EN))
-                    .secure()
-                    .band(locker_band(&mut b.sel, STARRED, true, true))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        if searching {
-            let ids: Vec<String> =
-                b.ui.search_hits()
-                    .iter()
-                    .map(|target| target.id.clone())
-                    .collect();
-            b.ui.list(ids);
-        } else {
-            b.ui.list(page.rows.iter().map(|item| item.id.clone()));
-        }
-        let selecting = b.ui.selecting();
-        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let blocks_out = if searching {
-            super::search_view::rows(&mut b.sel, b.ui, selecting)
-        } else if page.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("Star", "app.locker"),
-                &words::starred_empty_title(EN),
-                &words::starred_empty_body(EN),
-                None,
-            )]
-        } else {
-            let rows: Vec<wire::RoomBlock> = page
-                .rows
-                .iter()
-                .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
-                .collect();
-            let mut section =
-                blocks::section(&mut b.sel, "section/starred", &words::tab_starred(EN))
-                    .blocks(rows);
-            if page.next.is_some() {
-                section = section.next_page(&mut b.sel, "section/starred/next");
-            }
-            vec![section.into_block()]
-        };
-        let selected_count = words::selected_count(EN, picked.len() as u64);
-        let selection = selection_actions(&mut b.sel, &picked, true);
-
-        let mut built = room(wire::RoomKind::AppPlace, STARRED)
-            .title(&words::tab_starred(EN))
-            .secure()
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-            .selection(&mut b.sel, b.ui, &selected_count, selection)
-            .band(locker_band(&mut b.sel, STARRED, true, true))
-            .ready(blocks_out)
-            .build();
-        if let Some(search) = built.search.as_mut() {
-            super::search_view::decorate(&mut b.sel, search, b.ui);
-        }
-        built
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if let Some(outcome) = handle_band_nav(tag) {
-            return outcome;
-        }
-        if tag == "locker:lock" {
-            return lock_outcome(e);
-        }
-        if tag.starts_with("next:") {
-            self.loaded = self.page_size().saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
 struct LockerDetailRoom {
     id: String,
     revealed: BTreeMap<String, Zeroizing<String>>,
     otp_fields: std::collections::BTreeSet<String>,
-    code_until: BTreeMap<String, i64>,
     plain_values: BTreeMap<String, String>,
     revision_seq: Option<i64>,
 }
@@ -845,7 +751,6 @@ impl LockerDetailRoom {
             id,
             revealed: BTreeMap::new(),
             otp_fields: std::collections::BTreeSet::new(),
-            code_until: BTreeMap::new(),
             plain_values: BTreeMap::new(),
             revision_seq: None,
         }
@@ -918,17 +823,6 @@ impl RoomScreen for LockerDetailRoom {
             .filter(|field| field.kind == "otp")
             .map(|field| field.id.clone())
             .collect();
-        let now = b.door.now_ms();
-        let expired: Vec<String> = self
-            .code_until
-            .iter()
-            .filter(|(_, until)| **until <= now)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in expired {
-            self.code_until.remove(&id);
-            self.revealed.remove(&id);
-        }
         let passkeys = b
             .run(
                 &reads::PASSKEYS_OF_ITEM,
@@ -940,7 +834,7 @@ impl RoomScreen for LockerDetailRoom {
         let type_name = type_label(&item.item_type);
         let mut hero = blocks::hero(&item.title)
             .noun(&type_name)
-            .mark(blocks::glyph_mark("Lock", "app.locker"));
+            .mark(blocks::initials_mark(&initial_of(&item.title), "", false));
         if item.compromised {
             hero = hero.chip(blocks::chip(
                 &words::chip_compromised(EN),
@@ -949,17 +843,33 @@ impl RoomScreen for LockerDetailRoom {
         }
         let used_line = item.last_used_at.as_deref().map_or_else(
             || words::item_never_used(EN),
-            |at| format!("{}: {}", words::item_last_used(EN), &at[..10.min(at.len())]),
+            |at| {
+                format!(
+                    "{} {}",
+                    words::item_last_used(EN),
+                    super::said::day_in_line(EN, b.door, at)
+                )
+            },
         );
         hero = hero.line(&used_line);
 
         let mut blocks_out = vec![hero.block()];
 
+        let mut code_blocks = Vec::new();
         let mut plain_and_sealed_facts = Vec::new();
         let mut file_facts = Vec::new();
         for f in &fields {
             match f.kind.as_str() {
-                "sealed" | "otp" => {
+                "otp" => {
+                    if let Ok(code) = b.door.locker_otp_code(&self.id, &f.id) {
+                        code_blocks.push(code_block(&mut b.sel, &f.id, &code));
+                    } else {
+                        let mut fact = blocks::fact(&f.label, "", wire::RoomFactKind::Secret);
+                        fact.sealed = true;
+                        plain_and_sealed_facts.push(fact);
+                    }
+                }
+                "sealed" => {
                     if let Some(value) = self.revealed.get(&f.id) {
                         let mut fact =
                             blocks::fact(&f.label, value.as_str(), wire::RoomFactKind::Secret);
@@ -1027,6 +937,7 @@ impl RoomScreen for LockerDetailRoom {
                 }
             }
         }
+        blocks_out.extend(code_blocks);
         if !plain_and_sealed_facts.is_empty() {
             blocks_out.push(
                 blocks::section(
@@ -1311,21 +1222,8 @@ impl RoomScreen for LockerDetailRoom {
                 _ => Outcome::default(),
             };
         }
-        if let Some(id) = tag.strip_prefix("reveal:")
-            && self.otp_fields.contains(id)
-        {
-            return match e.door.locker_otp_code(&self.id, id) {
-                Ok(code) => {
-                    self.code_until.insert(
-                        id.to_owned(),
-                        e.door.now_ms() + i64::from(code.remaining_seconds) * 1_000,
-                    );
-                    self.revealed
-                        .insert(id.to_owned(), Zeroizing::new(grouped_code(&code.code)));
-                    Outcome::default()
-                }
-                Err(_) => Outcome::refuse(&words::wall_unlock_failed(EN)),
-            };
+        if tag == "code:refresh" {
+            return Outcome::default();
         }
         if let Some(id) = tag.strip_prefix("reveal:") {
             match e.door.locker_reveal_field(&self.id, id) {
@@ -1351,6 +1249,12 @@ impl RoomScreen for LockerDetailRoom {
                 return Outcome::effect("locker:copy", clipboard_copy(e.door, value));
             }
             if self.otp_fields.contains(id) {
+                if e.door
+                    .command_result("locker.mark_used", &json!({ "item_id": self.id }))
+                    .is_err()
+                {
+                    return Outcome::refuse(&words::item_copy_failed(EN));
+                }
                 return match e.door.locker_otp_code(&self.id, id) {
                     Ok(code) => Outcome::effect("locker:copy", clipboard_copy(e.door, &code.code)),
                     Err(_) => Outcome::refuse(&words::item_copy_failed(EN)),
@@ -2647,6 +2551,52 @@ impl RoomScreen for EmptyTrashConfirm {
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }
+}
+
+fn code_block(
+    sel: &mut Sel,
+    field_id: &str,
+    code: &centraid_core::rooms::LockerCode,
+) -> wire::RoomBlock {
+    let digits = grouped_code(&code.code);
+    let label = words::code_label(EN);
+    let spoken: String = code
+        .code
+        .chars()
+        .map(String::from)
+        .collect::<Vec<_>>()
+        .join(" ");
+    blocks::block(wire::room_block::Kind::LockerCode(wire::RoomLockerCode {
+        a11y_label: fill(
+            &words::code_said(EN),
+            &[
+                ("label", &label),
+                ("digits", &spoken),
+                ("seconds", &code.remaining_seconds.to_string()),
+            ],
+        ),
+        label,
+        code: digits,
+        seconds_left: code.remaining_seconds,
+        period_seconds: 30,
+        copy_label: words::code_copy(EN),
+        copy_selector_id: sel.on(
+            format!("field/{field_id}/copy"),
+            Handler::Tag(format!("copy:{field_id}")),
+        ),
+        refresh_selector_id: sel.on(
+            format!("field/{field_id}/refresh"),
+            Handler::Tag("code:refresh".to_owned()),
+        ),
+    }))
+}
+
+fn initial_of(title: &str) -> String {
+    title
+        .chars()
+        .find(|character| character.is_alphanumeric())
+        .map(|character| character.to_uppercase().collect())
+        .unwrap_or_default()
 }
 
 fn grouped_code(code: &str) -> String {

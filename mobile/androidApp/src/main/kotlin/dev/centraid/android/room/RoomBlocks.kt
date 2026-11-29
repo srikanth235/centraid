@@ -150,6 +150,8 @@ internal fun RoomBlockView(
         block.photo_grid != null -> PhotoGridCanvas(block.photo_grid!!, onTap, onChange, onCanvas, modifier)
         block.note_editor != null -> NoteEditorCanvas(block.note_editor!!, onTap, onCanvas, modifier)
         block.chart != null -> ChartCanvas(block.chart!!, onCanvas, modifier)
+        block.locker_code != null -> RoomLockerCodeBlock(block.locker_code!!, onTap, modifier)
+        block.chat_thread != null -> RoomChatThreadBlock(block.chat_thread!!, onTap, modifier)
     }
 }
 
@@ -477,6 +479,7 @@ internal fun RoomRowBlock(
             CentraidRow(
                 title = row.title,
                 meta = row.meta,
+                snippet = row.snippet,
                 trailing = row.trailing,
                 trailingTone = row.trailing_tone,
                 chips = row.chips,

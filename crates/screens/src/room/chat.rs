@@ -86,6 +86,56 @@ fn entity_route(kind: &str, id: &str) -> Option<String> {
     (route != super::shell::HOME).then_some(route)
 }
 
+/// The composer under a conversation. Sending is off while the assistant isn't available, and
+/// `note` says so.
+fn composer(scope: Option<&str>) -> wire::RoomChatComposer {
+    wire::RoomChatComposer {
+        placeholder: words::composer_placeholder(EN),
+        scope_label: scope.map_or_else(|| words::composer_scope_all(EN), str::to_owned),
+        attach_label: words::composer_attach(EN),
+        send_label: words::composer_send(EN),
+        enabled: false,
+        note: words::assistant_unavailable(EN),
+    }
+}
+
+/// A vault item an answer named, as a card in its app's colour.
+fn chat_item(
+    sel: &mut Sel,
+    id: &str,
+    title: &str,
+    meta: &str,
+    kind: &str,
+    entity_id: &str,
+) -> wire::RoomChatItem {
+    let (app_key, app_label) = app_of_kind(kind);
+    wire::RoomChatItem {
+        title: title.to_owned(),
+        meta: meta.to_owned(),
+        app_key: app_key.to_owned(),
+        app_label,
+        selector_id: entity_route(kind, entity_id)
+            .map(|route| sel.on(id.to_owned(), Handler::Open(route)))
+            .unwrap_or_default(),
+        ..wire::RoomChatItem::default()
+    }
+}
+
+fn app_of_kind(kind: &str) -> (&'static str, String) {
+    match kind {
+        "event" | "calendar" => ("calendar", home_words::app_calendar(EN)),
+        "task" | "task_list" | "list" => ("reminders", home_words::app_reminders(EN)),
+        "person" => ("people", home_words::app_people(EN)),
+        "note" | "notebook" => ("notes", home_words::app_notes(EN)),
+        "document" | "folder" => ("docs", home_words::app_docs(EN)),
+        "photo" | "album" | "place" => ("photos", home_words::app_photos(EN)),
+        "workout" => ("health", home_words::app_health(EN)),
+        "txn" | "account" => ("money", crate::strings::money::title(EN)),
+        "locker_item" => ("locker", crate::strings::locker::title(EN)),
+        _ => ("", String::new()),
+    }
+}
+
 struct ChatRootRoom;
 
 impl RoomScreen for ChatRootRoom {
@@ -94,17 +144,6 @@ impl RoomScreen for ChatRootRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let threads = match b.run(&reads::THREADS, &Args::new()) {
-            Ok(ans) => ans.rows,
-            Err(refused) => {
-                return room(wire::RoomKind::AppPlace, CHAT)
-                    .title(&words::title(EN))
-                    .band(chat_band(&mut b.sel))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-
         let mut blocks_out = Vec::new();
         let question = b.ui.search_term().trim();
         if !question.is_empty() {
@@ -113,54 +152,12 @@ impl RoomScreen for ChatRootRoom {
                 &[("question", question)],
             )));
         }
-        if threads.is_empty() {
-            blocks_out.push(blocks::empty(
-                glyph("MessageCircle", ""),
-                &words::empty_title(EN),
-                &words::empty_body(EN),
-                None,
-            ));
-        } else {
-            blocks_out.push(blocks::empty(
-                glyph("MessageCircle", ""),
-                &words::assistant_unavailable(EN),
-                &words::empty_body(EN),
-                None,
-            ));
-            let rows: Vec<wire::RoomBlock> = threads
-                .iter()
-                .take(5)
-                .map(|t| {
-                    let meta = t.scope.as_deref().unwrap_or(&t.at[..10.min(t.at.len())]);
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("thread/{}", t.id),
-                        &t.title,
-                        Handler::Open(format!("chat/{}", t.id)),
-                    )
-                    .meta(meta)
-                    .swipe(
-                        &mut b.sel,
-                        &format!("thread/{}/swipe", t.id),
-                        &shared::trash_move(EN),
-                        Handler::Act(Act::new("entity.trash", json!({ "ids": [t.id] }))),
-                    )
-                    .into_block()
-                })
-                .collect();
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/threads", &words::threads_title(EN))
-                    .trailing(blocks::action(
-                        &mut b.sel,
-                        "threads/all",
-                        &shared::kit_show_more(EN),
-                        "ChevronRight",
-                        Handler::Open(THREADS.to_owned()),
-                    ))
-                    .blocks(rows)
-                    .into_block(),
-            );
-        }
+        blocks_out.push(blocks::block(wire::room_block::Kind::ChatThread(
+            wire::RoomChatThread {
+                messages: Vec::new(),
+                composer: Some(composer(None)),
+            },
+        )));
 
         room(wire::RoomKind::AppPlace, CHAT)
             .title(&words::title(EN))
@@ -262,7 +259,8 @@ impl RoomScreen for ThreadsListRoom {
             let rows: Vec<wire::RoomBlock> = filtered
                 .iter()
                 .map(|t| {
-                    let meta = t.scope.as_deref().unwrap_or(&t.at[..10.min(t.at.len())]);
+                    let day = super::said::day(EN, b.door, &t.at);
+                    let meta = t.scope.as_deref().unwrap_or(&day);
                     blocks::row(
                         &mut b.sel,
                         &format!("thread/{}", t.id),
@@ -375,36 +373,41 @@ impl RoomScreen for ThreadDetailRoom {
             .map(|a| a.rows)
             .unwrap_or_default();
 
-        let mut msg_blocks = Vec::new();
+        let mut thread_messages = Vec::new();
         self.reveal_targets.clear();
         for msg in &messages {
-            let role_label = if msg.role == "user" {
-                words::role_you(EN)
-            } else {
-                words::role_assistant(EN)
-            };
-            let outcome_chip = match msg.outcome.as_str() {
-                "stopped" => Some((words::outcome_stopped(EN), wire::RoomTone::Neutral)),
-                "refused" => Some((words::outcome_refused(EN), wire::RoomTone::Warning)),
-                "proposed" => Some((words::outcome_proposed(EN), wire::RoomTone::Seam)),
-                "applied" => Some((words::outcome_applied(EN), wire::RoomTone::Neutral)),
-                "dismissed" => Some((words::outcome_dismissed(EN), wire::RoomTone::Neutral)),
-                _ => None,
-            };
-            let mut row = blocks::still_row(&mut b.sel, &format!("msg/{}", msg.ordinal), &msg.text)
-                .meta(&role_label);
-            if let Some((chip_label, tone)) = outcome_chip {
-                row = row.chip(blocks::chip(&chip_label, tone));
+            let mut chips = Vec::new();
+            match msg.outcome.as_str() {
+                "stopped" => chips.push(blocks::chip(
+                    &words::outcome_stopped(EN),
+                    wire::RoomTone::Neutral,
+                )),
+                "refused" => chips.push(blocks::chip(
+                    &words::outcome_refused(EN),
+                    wire::RoomTone::Warning,
+                )),
+                "proposed" => chips.push(blocks::chip(
+                    &words::outcome_proposed(EN),
+                    wire::RoomTone::Seam,
+                )),
+                "applied" => chips.push(blocks::chip(
+                    &words::outcome_applied(EN),
+                    wire::RoomTone::Neutral,
+                )),
+                "dismissed" => chips.push(blocks::chip(
+                    &words::outcome_dismissed(EN),
+                    wire::RoomTone::Neutral,
+                )),
+                _ => {}
             }
             if msg.notice.as_deref() == Some("doc_truncated") {
-                row = row.chip(blocks::chip(
+                chips.push(blocks::chip(
                     &words::notice_truncated(EN),
                     wire::RoomTone::Seam,
                 ));
             }
-            msg_blocks.push(row.into_block());
+            let mut items = Vec::new();
 
-            // S1b: live-resolved message attachments; NULL entity_id or deleted renders tombstone.
             for (idx, att) in attachments
                 .iter()
                 .filter(|a| a.ordinal == msg.ordinal)
@@ -412,166 +415,134 @@ impl RoomScreen for ThreadDetailRoom {
             {
                 let att_id = format!("msg/{}/att/{idx}", msg.ordinal);
                 if att.form == "image" {
-                    let label = att.label.as_deref().unwrap_or_default();
-                    msg_blocks.push(
-                        blocks::still_row(&mut b.sel, &att_id, label)
-                            .meta(&att.form)
-                            .into_block(),
-                    );
+                    items.push(wire::RoomChatItem {
+                        title: att.label.clone().unwrap_or_default(),
+                        meta: att.form.clone(),
+                        ..wire::RoomChatItem::default()
+                    });
+                } else if att.entity_id.is_some() && att.entity_deleted_at.is_none() {
+                    let kind = att.entity_kind.as_deref().unwrap_or(&att.form);
+                    let eid = att.entity_id.as_deref().unwrap_or_default();
+                    let title = att
+                        .entity_title
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&att.form);
+                    items.push(chat_item(&mut b.sel, &att_id, title, "", kind, eid));
                 } else {
-                    let live = att.entity_id.is_some() && att.entity_deleted_at.is_none();
-                    if live {
-                        let title = att
-                            .entity_title
-                            .as_deref()
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or(&att.form);
-                        let kind = att.entity_kind.as_deref().unwrap_or(&att.form);
-                        let eid = att.entity_id.as_deref().unwrap_or_default();
-                        if let Some(route) = entity_route(kind, eid) {
-                            msg_blocks.push(
-                                blocks::row(&mut b.sel, &att_id, title, Handler::Open(route))
-                                    .meta(kind)
-                                    .into_block(),
-                            );
-                        } else {
-                            msg_blocks.push(
-                                blocks::still_row(&mut b.sel, &att_id, title)
-                                    .meta(kind)
-                                    .into_block(),
-                            );
-                        }
+                    let tombstone = if att.form == "photo" {
+                        words::deleted_photo(EN)
                     } else {
-                        let tombstone = if att.form == "photo" {
-                            words::deleted_photo(EN)
-                        } else {
-                            words::deleted_item(EN)
-                        };
-                        msg_blocks.push(
-                            blocks::still_row(&mut b.sel, &att_id, &tombstone)
-                                .dimmed()
-                                .into_block(),
-                        );
-                    }
+                        words::deleted_item(EN)
+                    };
+                    items.push(wire::RoomChatItem {
+                        title: tombstone,
+                        gone: true,
+                        ..wire::RoomChatItem::default()
+                    });
                 }
             }
 
-            // S1, S2: live-resolved message cards; NULL entity_id or deleted renders tombstone.
             for (idx, card) in cards
                 .iter()
                 .filter(|c| c.ordinal == msg.ordinal)
                 .enumerate()
             {
                 let card_id = format!("msg/{}/card/{idx}", msg.ordinal);
-                let live = card.entity_id.is_some() && card.entity_deleted_at.is_none();
-                if live {
-                    let title = card
-                        .entity_title
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("Untitled");
-                    let kind = card.entity_kind.as_deref().unwrap_or_default();
-                    let meta = match card.qualifier.as_deref() {
-                        Some(q) if kind == "locker_item" && q.starts_with("reveal_") => {
-                            crate::strings::locker::title(EN).to_owned()
-                        }
-                        Some(q) if !kind.is_empty() => format!("{kind} · {q}"),
-                        Some(q) => q.to_owned(),
-                        None => kind.to_owned(),
-                    };
-                    let eid = card.entity_id.as_deref().unwrap_or_default();
-                    if let Some(route) = entity_route(kind, eid) {
-                        msg_blocks.push(
-                            blocks::row(&mut b.sel, &card_id, title, Handler::Open(route))
-                                .meta(&meta)
-                                .into_block(),
-                        );
-                    } else {
-                        msg_blocks.push(
-                            blocks::still_row(&mut b.sel, &card_id, title)
-                                .meta(&meta)
-                                .into_block(),
-                        );
-                    }
-                    if kind == "locker_item"
-                        && let Some(column) = card
-                            .qualifier
-                            .as_deref()
-                            .and_then(|qualifier| qualifier.strip_prefix("reveal_"))
-                    {
-                        let fields = b
-                            .run(
-                                &locker_reads::FIELDS_OF_ITEM,
-                                &Args::new().text("item_id", eid),
-                            )
-                            .map(|answer| answer.rows)
-                            .unwrap_or_default();
-                        if let Some(field) = fields.iter().find(|field| {
-                            field.field_key.as_deref() == Some(column)
-                                && matches!(field.kind.as_str(), "sealed" | "otp")
-                        }) {
-                            let card_key = Self::card_key(msg.ordinal, card.position, &field.id);
-                            let reveal_tag = format!("chat:reveal:{card_key}");
-                            let mut fact = if let Some(value) = self.revealed.get(&card_key) {
-                                let mut fact = blocks::fact(
-                                    &field.label,
-                                    value.as_str(),
-                                    wire::RoomFactKind::Secret,
-                                );
-                                fact.sealed = false;
-                                fact
-                            } else {
-                                blocks::sealed_fact(
-                                    &mut b.sel,
-                                    &field.label,
-                                    &format!("chat/card/{card_key}"),
-                                    Handler::Tag(reveal_tag.clone()),
-                                )
-                            };
-                            if self.revealed.contains_key(&card_key) {
-                                fact.copy_selector_id = b.sel.on(
-                                    format!("chat/card/{card_key}/copy"),
-                                    Handler::Tag(format!("chat:copy:{card_key}")),
-                                );
-                                fact.reveal_selector_id = b.sel.on(
-                                    format!("chat/card/{card_key}/hide"),
-                                    Handler::Tag(format!("chat:hide:{card_key}")),
-                                );
-                            }
-                            self.reveal_targets.insert(
-                                card_key.clone(),
-                                (eid.to_owned(), field.id.clone(), field.kind == "otp"),
-                            );
-                            msg_blocks.push(blocks::facts(vec![fact]));
-                        }
-                    }
-                } else {
-                    msg_blocks.push(
-                        blocks::still_row(&mut b.sel, &card_id, &words::deleted_card(EN))
-                            .dimmed()
-                            .into_block(),
-                    );
+                if card.entity_id.is_none() || card.entity_deleted_at.is_some() {
+                    items.push(wire::RoomChatItem {
+                        title: words::deleted_card(EN),
+                        gone: true,
+                        ..wire::RoomChatItem::default()
+                    });
+                    continue;
                 }
+                let title = card
+                    .entity_title
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Untitled");
+                let kind = card.entity_kind.as_deref().unwrap_or_default();
+                let eid = card.entity_id.as_deref().unwrap_or_default();
+                let meta = match card.qualifier.as_deref() {
+                    Some(q) if kind == "locker_item" && q.starts_with("reveal_") => String::new(),
+                    Some(q) if q != kind => q.to_owned(),
+                    _ => String::new(),
+                };
+                let mut item = chat_item(&mut b.sel, &card_id, title, &meta, kind, eid);
+                if kind == "locker_item"
+                    && let Some(column) = card
+                        .qualifier
+                        .as_deref()
+                        .and_then(|qualifier| qualifier.strip_prefix("reveal_"))
+                {
+                    let fields = b
+                        .run(
+                            &locker_reads::FIELDS_OF_ITEM,
+                            &Args::new().text("item_id", eid),
+                        )
+                        .map(|answer| answer.rows)
+                        .unwrap_or_default();
+                    if let Some(field) = fields.iter().find(|field| {
+                        field.field_key.as_deref() == Some(column)
+                            && matches!(field.kind.as_str(), "sealed" | "otp")
+                    }) {
+                        let card_key = Self::card_key(msg.ordinal, card.position, &field.id);
+                        let reveal_tag = format!("chat:reveal:{card_key}");
+                        let mut fact = if let Some(value) = self.revealed.get(&card_key) {
+                            let mut fact = blocks::fact(
+                                &field.label,
+                                value.as_str(),
+                                wire::RoomFactKind::Secret,
+                            );
+                            fact.sealed = false;
+                            fact
+                        } else {
+                            blocks::sealed_fact(
+                                &mut b.sel,
+                                &field.label,
+                                &format!("chat/card/{card_key}"),
+                                Handler::Tag(reveal_tag.clone()),
+                            )
+                        };
+                        if self.revealed.contains_key(&card_key) {
+                            fact.copy_selector_id = b.sel.on(
+                                format!("chat/card/{card_key}/copy"),
+                                Handler::Tag(format!("chat:copy:{card_key}")),
+                            );
+                            fact.reveal_selector_id = b.sel.on(
+                                format!("chat/card/{card_key}/hide"),
+                                Handler::Tag(format!("chat:hide:{card_key}")),
+                            );
+                        }
+                        self.reveal_targets.insert(
+                            card_key.clone(),
+                            (eid.to_owned(), field.id.clone(), field.kind == "otp"),
+                        );
+                        item.secret = Some(fact);
+                    }
+                }
+                items.push(item);
             }
+
+            thread_messages.push(wire::RoomChatMessage {
+                key: format!("msg/{}", msg.ordinal),
+                mine: msg.role == "user",
+                text: msg.text.clone(),
+                chips,
+                items,
+            });
         }
 
         self.revealed
             .retain(|key, _| self.reveal_targets.contains_key(key));
 
-        let mut blocks_out = Vec::new();
-        blocks_out.push(blocks::empty(
-            glyph("MessageCircle", ""),
-            &words::assistant_unavailable(EN),
-            &words::empty_body(EN),
-            None,
-        ));
-        if !msg_blocks.is_empty() {
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/messages", &words::messages_heading(EN))
-                    .blocks(msg_blocks)
-                    .into_block(),
-            );
-        }
+        let blocks_out = vec![blocks::block(wire::room_block::Kind::ChatThread(
+            wire::RoomChatThread {
+                messages: thread_messages,
+                composer: Some(composer(thread.scope.as_deref())),
+            },
+        ))];
 
         let mut trash_item = blocks::menu_item(
             &mut b.sel,

@@ -3585,6 +3585,22 @@
       "x": 0,
       "y": 6100
     },
+    "PartChatThread.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Chat thread",
+      "w": 390,
+      "x": 2350,
+      "y": 6107
+    },
+    "PartChatThreadDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Chat thread · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 6107
+    },
     "PartChoice.dc.html": {
       "h": 800,
       "page": "parts",
@@ -3792,6 +3808,22 @@
       "w": 390,
       "x": 2350,
       "y": 2008
+    },
+    "PartLockerCode.dc.html": {
+      "h": 800,
+      "page": "parts",
+      "title": "Part · Locker code",
+      "w": 390,
+      "x": 2350,
+      "y": 5107
+    },
+    "PartLockerCodeDark.dc.html": {
+      "h": 800,
+      "page": "dark",
+      "title": "Part · Locker code · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 5107
     },
     "PartMedia.dc.html": {
       "h": 1019,

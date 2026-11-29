@@ -43,6 +43,8 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::NoteEditor(_) => "note_editor",
         B::Chart(_) => "chart",
         B::CategoryGrid(_) => "category_grid",
+        B::LockerCode(_) => "locker_code",
+        B::ChatThread(_) => "chat_thread",
     }
 }
 
@@ -484,6 +486,45 @@ fn everything() -> (wire::Room, Sel) {
         }],
         ..wire::RoomChart::default()
     });
+    let chat_thread = blocks::block(B::ChatThread(wire::RoomChatThread {
+        messages: vec![
+            wire::RoomChatMessage {
+                key: "msg/0".into(),
+                mine: true,
+                text: "When am I seeing Ana?".into(),
+                ..wire::RoomChatMessage::default()
+            },
+            wire::RoomChatMessage {
+                key: "msg/1".into(),
+                text: "Lunch today.".into(),
+                items: vec![wire::RoomChatItem {
+                    title: "Lunch with Ana".into(),
+                    meta: "Today".into(),
+                    app_key: "calendar".into(),
+                    app_label: "Calendar".into(),
+                    selector_id: s.on("chat/item", Handler::Tag("item".into())),
+                    ..wire::RoomChatItem::default()
+                }],
+                ..wire::RoomChatMessage::default()
+            },
+        ],
+        composer: Some(wire::RoomChatComposer {
+            placeholder: "Ask your vault".into(),
+            scope_label: "All apps".into(),
+            note: "Not yet.".into(),
+            ..wire::RoomChatComposer::default()
+        }),
+    }));
+    let locker_code = blocks::block(B::LockerCode(wire::RoomLockerCode {
+        label: "Verification code".into(),
+        code: "482 913".into(),
+        seconds_left: 17,
+        period_seconds: 30,
+        copy_label: "Copy".into(),
+        copy_selector_id: s.on("code/copy", Handler::Tag("copy".into())),
+        refresh_selector_id: s.on("code/refresh", Handler::Tag("refresh".into())),
+        a11y_label: "Verification code 4 8 2 9 1 3, 17 seconds left".into(),
+    }));
 
     let built = room(wire::RoomKind::AppPlace, "everything")
         .title("Everything")
@@ -539,6 +580,8 @@ fn everything() -> (wire::Room, Sel) {
             editor,
             chart,
             smart_lists,
+            locker_code,
+            chat_thread,
         ])
         .build();
     (built, sel)
@@ -553,7 +596,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 29, "25 blocks and 4 canvases: {seen:?}");
+    assert_eq!(seen.len(), 31, "27 blocks and 4 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

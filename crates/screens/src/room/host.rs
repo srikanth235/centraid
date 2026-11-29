@@ -1011,6 +1011,12 @@ impl RoomHost for RoomRuntime {
                 return Ok(response(ctx, shown, Vec::new()));
             }
         }
+        // Locker's idle lock fires inside the core when it is next asked; when that ask is this
+        // request, forget what Locker rooms revealed before anything is drawn.
+        let epoch = ctx.locker_epoch();
+        if !ctx.locker_unlocked() && ctx.locker_epoch() != epoch {
+            rooms.forget_locker_reveals(&door);
+        }
         let shown = match &request.kind {
             Some(K::Open(open)) => {
                 if !open.platform.is_empty() {

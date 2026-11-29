@@ -59,6 +59,8 @@ catalog! {
 
     plain pinned_chip = ("Pinned", "Pinned");
     plain journal_chip = ("Journal", "Journal");
+    plain row_edited = ("Edited {day}", "Edited {day}");
+    plain row_tally = ("{done} of {total} done", "{done} of {total} done");
     counted notes_count = ("1 note", "{n} notes");
     counted notebooks_count = ("1 notebook", "{n} notebooks");
     counted entries_count = ("1 entry", "{n} entries");

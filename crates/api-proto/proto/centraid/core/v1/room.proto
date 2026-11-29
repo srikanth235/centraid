@@ -198,7 +198,69 @@ message RoomBlock {
     RoomNoteEditor note_editor = 42;
     RoomChart chart = 43;
     RoomCategoryGrid category_grid = 50;
+    RoomLockerCode locker_code = 70;
+    RoomChatThread chat_thread = 71;
   }
+}
+
+// CHAT'S CONVERSATION (`PartChatThread.dc.html`), a dedicated view: the member's words in ink
+// bubbles on the right, the answers as unframed prose, the vault items an answer named as cards in
+// their app's colour, and the composer under it all. Rust states every word, the app keys and
+// whether sending works; the shell draws it.
+message RoomChatThread {
+  repeated RoomChatMessage messages = 1;
+  RoomChatComposer composer = 2;
+}
+
+message RoomChatMessage {
+  string key = 1;
+  // The member's own words (a bubble); else the assistant's answer.
+  bool mine = 2;
+  string text = 3;
+  // "Stopped", "Proposed", "The document was cut short".
+  repeated RoomChip chips = 4;
+  repeated RoomChatItem items = 5;
+}
+
+message RoomChatItem {
+  string title = 1;
+  string meta = 2;
+  // The bare app id the card wears ("calendar", "people"); "" = neutral.
+  string app_key = 3;
+  // The app's name at the card's end ("Calendar").
+  string app_label = 4;
+  // Opens the item; empty when it can't be opened.
+  string selector_id = 5;
+  // The item is gone: a dimmed card that says so.
+  bool gone = 6;
+  // A Locker answer's sealed value, revealed behind the owner check.
+  RoomFact secret = 7;
+}
+
+message RoomChatComposer {
+  string placeholder = 1;
+  string scope_label = 2;
+  string attach_label = 3;
+  string send_label = 4;
+  // Sending works. False while the assistant isn't available; `note` then says so.
+  bool enabled = 5;
+  string note = 6;
+}
+
+// LOCKER'S ONE-TIME CODE (`PartLockerCode.dc.html`): the current code, never the setup key. The room
+// plane has no clock, so the shell counts `seconds_left` down from when the room arrived and taps
+// `refresh_selector_id` at zero; Rust answers with the next code.
+message RoomLockerCode {
+  string label = 1;
+  // Finished, grouped digits ("482 913").
+  string code = 2;
+  uint32 seconds_left = 3;
+  uint32 period_seconds = 4;
+  string copy_label = 5;
+  string copy_selector_id = 6;
+  string refresh_selector_id = 7;
+  // Spoken as is: "Verification code 4 8 2 9 1 3, 17 seconds left".
+  string a11y_label = 8;
 }
 
 message RoomAction {
@@ -302,6 +364,8 @@ message RoomRow {
   bool selected = 11;
   RoomMenu menu = 12;
   RoomSwipe swipe = 13;
+  // One line of the body under the title ("Passport, charger, the blue jacket"), above `meta`.
+  string snippet = 30;
 }
 
 message RoomSection {
@@ -788,6 +852,9 @@ message RoomOrigin {
 message RoomCategoryGrid {
   repeated RoomCategoryTile tiles = 1;
   RoomCategoryTile bar = 2;
+  // White card tiles with the glyph in a coloured circle (Locker's home) instead of solid colour
+  // tiles (Reminders).
+  bool card = 20;
 }
 
 message RoomCategoryTile {

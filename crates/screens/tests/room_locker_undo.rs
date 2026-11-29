@@ -8,6 +8,7 @@ use centraid_screens::room::{
     Build, Event, Input, Outcome, Registry, RoomRuntime, RoomScreen, blocks,
     frame::room,
     selector::{Act, Handler},
+    snapshot,
 };
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::{Value, json};
@@ -447,9 +448,7 @@ fn a_one_time_code_field_shows_the_code_and_never_the_seed() {
 
     open(&handle, "locker", true);
     let key = format!("locker/item/{OTP_ITEM}");
-    let item = open(&handle, &key, false);
-    let shown = tap(&handle, &item, &format!("field/{OTP_FIELD}/reveal"));
-    let page = format!("{:?}", shown_at(&shown, &key));
+    let page = format!("{:?}", open(&handle, &key, false));
     let code = centraid_core::locker_totp::code_at(SEED, NOW)
         .expect("a code")
         .code;
@@ -457,4 +456,60 @@ fn a_one_time_code_field_shows_the_code_and_never_the_seed() {
     assert!(page.contains(&grouped), "the page shows the current code");
     assert!(!page.contains(SEED), "the page never shows the seed");
     assert!(!page.to_ascii_uppercase().contains(SEED));
+}
+
+#[test]
+fn an_idle_locker_locks_itself_and_use_keeps_it_open() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let clock = Arc::new(FixedClock::at(NOW));
+    let seed = RecoveryPhrase::parse(WORDS).expect("phrase").seed();
+    let handle = Core::open(
+        CoreConfig::new(dir.path().join("vault.db"))
+            .with_seed(seed, 0)
+            .with_clock(clock.clone(), Arc::new(SeededIds::new("locker-idle"))),
+    )
+    .expect("core");
+    handle.attach_rooms(Arc::new(RoomRuntime::new(
+        centraid_screens::room::shell::registry(),
+    )));
+    handle
+        .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
+        .expect("vault founded");
+    handle.locker_unlock().expect("unlock Locker");
+    seed_sealed_item(&handle, SOURCE, FIELD);
+
+    clock.advance_ms(4 * 60 * 1_000);
+    assert!(handle.locker_unlocked());
+    assert!(handle.locker_reveal_field(SOURCE, FIELD).is_ok());
+    clock.advance_ms(4 * 60 * 1_000);
+    assert!(handle.locker_unlocked(), "a reveal counts as use");
+
+    clock.advance_ms(5 * 60 * 1_000);
+    assert!(!handle.locker_unlocked(), "five idle minutes lock Locker");
+    assert!(handle.locker_reveal_field(SOURCE, FIELD).is_err());
+
+    handle.locker_unlock().expect("unlock again");
+    open(&handle, "locker", true);
+    let key = format!("locker/item/{SOURCE}");
+    let item = open(&handle, &key, false);
+    let revealed = tap(&handle, &item, &format!("field/{FIELD}/reveal"));
+    assert!(
+        format!("{revealed:?}").contains(SECRET),
+        "the reveal shows the value"
+    );
+    clock.advance_ms(5 * 60 * 1_000);
+    let after = tap(&handle, &item, &format!("field/{FIELD}/copy"));
+    let shown = format!("{after:?}");
+    assert!(
+        !shown.contains(SECRET),
+        "an idle lock hides what was revealed: {shown}"
+    );
+    let wall = snapshot::render(open(&handle, "locker", true).room.as_ref().expect("root"));
+    assert!(
+        wall.contains("wall"),
+        "Locker's root is the wall again: {wall}"
+    );
+    handle.locker_unlock().expect("unlock once more");
+    let reopened = format!("{:?}", open(&handle, &key, false));
+    assert!(!reopened.contains(SECRET), "a fresh unlock starts masked");
 }

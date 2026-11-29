@@ -26,6 +26,10 @@ catalog! {
     plain cards_heading = ("Items", "Items");
     plain attachments_heading = ("Attachments", "Attachments");
     plain messages_heading = ("Conversation", "Conversation");
+    plain composer_placeholder = ("Ask your vault", "Ask your vault");
+    plain composer_scope_all = ("All apps", "All apps");
+    plain composer_attach = ("Attach", "Attach");
+    plain composer_send = ("Send", "Send");
 
     plain clear_action = ("Clear chats", "Clear chats");
     plain clear_title = ("Clear all chats?", "Clear all chats?");

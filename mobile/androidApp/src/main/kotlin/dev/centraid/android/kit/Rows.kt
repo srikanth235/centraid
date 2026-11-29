@@ -75,6 +75,8 @@ public fun CentraidRow(
     title: String,
     modifier: Modifier = Modifier,
     meta: String = "",
+    /** One line of the body under the title, above [meta] (Notes). */
+    snippet: String = "",
     trailing: String = "",
     trailingNote: String = "",
     trailingTone: RoomTone = RoomTone.ROOM_TONE_UNSPECIFIED,
@@ -157,6 +159,9 @@ public fun CentraidRow(
             }
             Column(Modifier.weight(1f)) {
                 KitText(title, KitType.Row, titleInk, maxLines = 2)
+                if (snippet.isNotEmpty()) {
+                    KitText(snippet, KitType.Meta, Surface.body, maxLines = 1)
+                }
                 // [metaRuns] is the same line with spans a machine marked (a
                 // search snippet's matches); it replaces [meta] when set.
                 if (metaRuns != null && metaRuns.isNotEmpty()) {

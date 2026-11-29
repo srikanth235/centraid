@@ -5,21 +5,20 @@ use centraid_api_proto::core_v1 as wire;
 use serde_json::{Value, json};
 
 use super::blocks::{self, Confirm, glyph};
-use super::form::{self, Explicit, Save};
+
 use super::frame::room;
 use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
 use crate::backup::{line, reading};
 use crate::strings::{
-    Locale, backup as backup_words, home as home_words, pairing as pairing_words, room as words,
-    settings as settings_words, shared,
+    Locale, backup as backup_words, home as home_words, room as words, settings as settings_words,
+    shared,
 };
 
 pub const HOME: &str = "home";
 pub const SETTINGS: &str = "settings";
 pub const SETTINGS_RECOVERY: &str = "settings/recovery-key";
 pub const BACKUP: &str = "backup";
-pub const BACKUP_PAIR: &str = "backup/pair";
 
 const EN: Locale = Locale::En;
 
@@ -34,8 +33,7 @@ pub fn registry() -> Registry {
     Registry::new()
         .exact(SETTINGS, || Box::new(Settings))
         .exact(SETTINGS_RECOVERY, || Box::new(RecoveryKeyConfirm))
-        .exact(BACKUP, || Box::new(Backup))
-        .exact(BACKUP_PAIR, || Box::new(BackupPair))
+        .exact(BACKUP, || Box::new(Backup::default()))
         .merge(super::follow::registry())
         .merge(super::people::registry())
         .merge(super::money::registry())
@@ -263,7 +261,32 @@ impl RoomScreen for Settings {
     }
 }
 
-struct Backup;
+/// The shell's band (Home · Chat · Backup), so Backup is never a dead end.
+fn backup_band(sel: &mut super::selector::Sel) -> wire::RoomBand {
+    let tabs = vec![
+        super::frame::tab(sel, "tab/home", &home_words::band_home(EN), "Home", false),
+        super::frame::tab(
+            sel,
+            "tab/chat",
+            &home_words::band_chat(EN),
+            "Sparkle",
+            false,
+        ),
+        super::frame::tab(
+            sel,
+            "tab/backup",
+            &home_words::band_backup(EN),
+            "Backup",
+            true,
+        ),
+    ];
+    super::frame::band(tabs, None, None, sel)
+}
+
+#[derive(Default)]
+struct Backup {
+    depth: usize,
+}
 
 impl RoomScreen for Backup {
     fn key(&self) -> String {
@@ -271,10 +294,13 @@ impl RoomScreen for Backup {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        self.depth = b.depth;
         b.watch(&BACKUP_TABLES);
-        let mut frame = room(wire::RoomKind::SystemPlace, BACKUP).title(&words::backup_title(EN));
+        let mut frame = room(wire::RoomKind::SystemPlace, BACKUP)
+            .title(&words::backup_title(EN))
+            .band(backup_band(&mut b.sel));
         if b.depth > 1 {
-            frame = frame.back(&mut b.sel, &settings_words::settings_title(EN));
+            frame = frame.back(&mut b.sel, &shared::back(EN));
         }
         let (the_line, reading, now) = match the_line(b.door) {
             Ok(read) => read,
@@ -286,7 +312,9 @@ impl RoomScreen for Backup {
         };
         let mut status_row =
             blocks::still_row(&mut b.sel, "row/line", &the_line.sentence).meta(&the_line.detail);
-        if tone_of(the_line.tone) != wire::RoomTone::Neutral {
+        if tone_of(the_line.tone) != wire::RoomTone::Neutral
+            && !the_line.status.eq_ignore_ascii_case(&the_line.sentence)
+        {
             status_row = status_row.chip(blocks::chip(&the_line.status, tone_of(the_line.tone)));
         }
         let mut line_section =
@@ -330,7 +358,7 @@ impl RoomScreen for Backup {
                     "action/pair",
                     &backup_words::backup_add_destination(EN),
                     "Plus",
-                    Handler::Open(BACKUP_PAIR.to_owned()),
+                    Handler::Tag("backup:pair".to_owned()),
                 )),
             ));
         } else {
@@ -362,7 +390,7 @@ impl RoomScreen for Backup {
                     &mut b.sel,
                     "row/pair",
                     &backup_words::backup_add_destination(EN),
-                    Handler::Open(BACKUP_PAIR.to_owned()),
+                    Handler::Tag("backup:pair".to_owned()),
                 )
                 .into_block(),
             );
@@ -376,6 +404,20 @@ impl RoomScreen for Backup {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        match tag {
+            "tab:tab/home" if self.depth > 1 => return Outcome::pop(),
+            "tab:tab/home" => return Outcome::replace(HOME),
+            "tab:tab/chat" => return Outcome::replace(super::chat::CHAT),
+            _ => {}
+        }
+        if tag == "backup:pair" {
+            return Outcome::effect(
+                "backup:pair-opened",
+                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
+                    route: Some(crate::backup::routes::add_destination()),
+                }),
+            );
+        }
         if tag == "backup:now" {
             let req = wire::Request {
                 kind: Some(wire::request::Kind::Drain(wire::DrainRequest::default())),
@@ -426,71 +468,6 @@ impl RoomScreen for RecoveryKeyConfirm {
             );
             outcome.nav = Nav::Pop;
             return outcome;
-        }
-        Outcome::default()
-    }
-}
-
-struct BackupPair;
-
-impl RoomScreen for BackupPair {
-    fn key(&self) -> String {
-        BACKUP_PAIR.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let payload = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "payload",
-            &pairing_words::paste_label(EN),
-            wire::RoomTextKind::Line,
-            "",
-            4096,
-        )
-        .focused()
-        .build();
-        let dirty = !b.ui.fields.value("payload").unwrap_or_default().is_empty();
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &pairing_words::primary(EN),
-                save: Handler::Tag("pair:submit".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-                save_enabled: true,
-                dirty,
-                drafted: false,
-            },
-        );
-        let form_block = form::form(vec![payload], Vec::new(), Save::Explicit(save));
-        room(wire::RoomKind::SystemPlace, BACKUP_PAIR)
-            .title(&pairing_words::title(EN))
-            .back(&mut b.sel, &words::backup_title(EN))
-            .ready(vec![form_block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "pair:submit" {
-            let payload =
-                e.ui.fields
-                    .value("payload")
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned();
-            if payload.is_empty() {
-                return Outcome::refuse(&words::backup_refused(EN));
-            }
-            let req = wire::Request {
-                kind: Some(wire::request::Kind::PairPhone(wire::PairRequest {
-                    payload,
-                })),
-            };
-            return match e.door.call(&req) {
-                Ok(_) => Outcome::pop(),
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
         }
         Outcome::default()
     }

@@ -509,6 +509,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
         &[
             ("", sel(&row.selector_id)),
             ("", q(&row.title)),
+            ("snippet", q(&row.snippet)),
             ("meta", q(&row.meta)),
             ("trailing", trailing),
             ("chips", chips_of(&row.chips)),
@@ -842,6 +843,61 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ("", sel(&earlier.selector_id)),
             ],
         ),
+        B::ChatThread(thread) => {
+            out.line(depth, "chat_thread", &[]);
+            for message in &thread.messages {
+                out.line(
+                    depth + 1,
+                    if message.mine { "mine" } else { "answer" },
+                    &[("", q(&message.text)), ("chips", chips_of(&message.chips))],
+                );
+                for item in &message.items {
+                    out.line(
+                        depth + 2,
+                        "item",
+                        &[
+                            ("", q(&item.title)),
+                            ("meta", q(&item.meta)),
+                            ("app", q(&item.app_key)),
+                            ("label", q(&item.app_label)),
+                            ("gone", flag(item.gone)),
+                            (
+                                "secret",
+                                item.secret
+                                    .as_ref()
+                                    .map(|fact| q(&fact.label))
+                                    .unwrap_or_default(),
+                            ),
+                            ("", sel(&item.selector_id)),
+                        ],
+                    );
+                }
+            }
+            if let Some(composer) = &thread.composer {
+                out.line(
+                    depth + 1,
+                    "composer",
+                    &[
+                        ("", q(&composer.placeholder)),
+                        ("scope", q(&composer.scope_label)),
+                        ("enabled", flag(composer.enabled)),
+                        ("note", q(&composer.note)),
+                    ],
+                );
+            }
+        }
+        B::LockerCode(code) => out.line(
+            depth,
+            "locker_code",
+            &[
+                ("", q(&code.label)),
+                ("code", q(&code.code)),
+                ("left", num(code.seconds_left)),
+                ("copy", q(&code.copy_label)),
+                ("", sel(&code.copy_selector_id)),
+                ("refresh", sel(&code.refresh_selector_id)),
+            ],
+        ),
         B::Origin(origin) => out.line(
             depth,
             "origin",
@@ -944,7 +1000,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::CategoryGrid(smart) => {
-            out.line(depth, "category_grid", &[]);
+            out.line(depth, "category_grid", &[("card", flag(smart.card))]);
             for list in smart.tiles.iter().chain(smart.bar.as_ref()) {
                 let glyph = list.glyph.clone().unwrap_or_default();
                 out.line(

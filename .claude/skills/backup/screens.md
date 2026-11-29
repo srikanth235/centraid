@@ -47,7 +47,7 @@ What the Rust screens draw, and the code that keeps them honest. The wording rul
 
 ## Home (`room/shell.rs`, `backup/home.rs`)
 
-- The room-based Backup screen (`backup` in [`crates/screens/src/room/shell.rs`](../../../crates/screens/src/room/shell.rs)) is a `SYSTEM_PLACE` room of `section` and `row` blocks: status line, waiting rows, paired devices, "Back up now" (`DrainRequest`) when paired and not frozen, and "Add backup device" opening `backup/pair` (`BackupPair`, `PairPhone`).
+- The room-based Backup screen (`backup` in [`crates/screens/src/room/shell.rs`](../../../crates/screens/src/room/shell.rs)) is a `SYSTEM_PLACE` room of `section` and `row` blocks: status line, waiting rows, paired devices, "Back up now" (`DrainRequest`) when paired and not frozen, and "Add backup device" opening the `pair.laptop` screen (`backup::routes::add_destination`: paste or scan, then the safety-number check). It wears the shell band (Home · Chat · Backup), so it is never a dead end.
 - In `backup/home.rs`, rows per gateway lead with how it stands. "Back up now" asks the pass conductor, which runs every pass. The control is enabled only with a gateway paired, a vault that has not moved and no run going. While it runs the reading is re-read every 2 seconds.
 - Forget runs off-thread, drops the pairing and revokes this phone's token there. It is refused on a vault that moved.
 
