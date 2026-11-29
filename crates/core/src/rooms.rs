@@ -7,6 +7,37 @@ use centraid_api_proto::core_v1 as wire;
 
 use crate::error::Result;
 
+/// Safe historical Locker metadata projected by Core. Sealed values never appear here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LockerEarlierPreview {
+    pub title: String,
+    pub item_type: String,
+    pub fields: Vec<LockerEarlierFieldPreview>,
+    pub passkeys: Vec<LockerEarlierPasskeyPreview>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LockerEarlierFieldPreview {
+    pub id: String,
+    pub field_key: Option<String>,
+    pub section: String,
+    pub label: String,
+    pub kind: String,
+    pub position: f64,
+    /// Plain value only; sealed, OTP and file fields are always absent.
+    pub value: Option<String>,
+    /// Whether this historical sealed/OTP cell has ciphertext and a key id to reveal.
+    pub revealable: bool,
+    /// Whether this historical field differs from the current live field.
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockerEarlierPasskeyPreview {
+    pub rp_id: String,
+    pub display_name: Option<String>,
+}
+
 pub trait RoomCtx {
     /// The mounted vault's clock, in milliseconds.
     fn now_ms(&self) -> i64;
@@ -106,6 +137,19 @@ pub trait RoomCtx {
         item_id: &str,
         field_id: &str,
     ) -> Result<zeroize::Zeroizing<String>>;
+
+    /// Reveal one sealed field from an earlier Locker item revision, after the shell's
+    /// owner check and current Locker unlock. The value is transient and must not be stored.
+    fn locker_reveal_earlier_field(
+        &self,
+        item_id: &str,
+        seq: i64,
+        field_id: &str,
+    ) -> Result<zeroize::Zeroizing<String>>;
+
+    /// A masked, typed preview of a historical Locker item. It contains no sealed ciphertext,
+    /// OTP seed or passkey private key and grants no reveal capability.
+    fn locker_earlier_preview(&self, item_id: &str, seq: i64) -> Result<LockerEarlierPreview>;
 
     fn locker_seal_field(&self, field_id: &str, plaintext: &str) -> Result<(String, String)>;
 

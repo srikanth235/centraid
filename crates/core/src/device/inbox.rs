@@ -187,7 +187,7 @@ pub fn route(manifest: &Manifest, head: &[u8]) -> Route {
         return if names_people {
             Route::CsvPeople
         } else {
-            Route::Later("a spreadsheet of money or Locker items needs its column mapping")
+            Route::Later(crate::words::share_in_needs_mapping())
         };
     }
     if mime.starts_with("image/")
@@ -241,7 +241,7 @@ fn title_of(text: &str, name: &str) -> String {
         .unwrap_or(name);
     let cut: String = first.chars().take(TITLE_MOST).collect();
     if cut.is_empty() {
-        "Shared".to_owned()
+        crate::words::share_in_title_shared().to_owned()
     } else {
         cut
     }
@@ -294,7 +294,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
         Route::Note => {
             let raw = std::fs::read_to_string(&payload).map_err(|e| e.to_string())?;
             let body = raw.trim();
-            let title = title_of(body, "Shared");
+            let title = title_of(body, crate::words::share_in_title_shared());
             let text = if body.starts_with('#') || manifest.kind == Type::Url {
                 body.to_owned()
             } else {
@@ -335,7 +335,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                     Path::new(&named)
                         .file_stem()
                         .and_then(|stem| stem.to_str())
-                        .unwrap_or("Shared")
+                        .unwrap_or(crate::words::share_in_title_shared())
                         .to_owned(),
                 );
                 filer.command("document.add", &input, &key)?;
@@ -562,7 +562,7 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
                 if let Some((start_val, timing, zone)) = starts.take() {
                     let mut obj = serde_json::Map::new();
                     let clean_title = if title.trim().is_empty() {
-                        "Untitled".to_owned()
+                        crate::words::share_in_title_untitled().to_owned()
                     } else {
                         title.trim().to_owned()
                     };

@@ -13,6 +13,6 @@ transaction: name, date (posted), amount (USD), account, category, transfer, sta
 daily figure: name, date (day), metric (steps|active_energy_kcal|exercise_min|sleep_min|resting_hr_bpm|weight_kg), value · verbs: create delete
 workout: name, date (start), moving (s), distance (m), energy (kcal), heart_rate (bpm), climb (m) · verbs: create edit delete restore tag untag link unlink
 account: name, type (checking|savings|credit_card|cash|loan|investment|asset), currency, opening (USD), opening_on, on_budget (yes|no) · verbs: create edit delete restore log tag untag archive unarchive
-category: name, key, group · verbs: create archive unarchive
+category: name, key, group · verbs: create delete archive unarchive
 budget: name, date (month), amount (USD), carry (yes|no) · verbs: edit
 rule: name, date (created), category, position · verbs: create edit delete

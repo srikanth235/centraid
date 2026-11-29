@@ -23,6 +23,7 @@ centraid-ontology = { path = "../ontology" }
 centraid-search = { path = "../search" }
 centraid-vault = { path = "../vault" }
 base64.workspace = true
+blake3.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true

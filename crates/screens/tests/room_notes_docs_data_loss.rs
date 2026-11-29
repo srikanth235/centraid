@@ -187,6 +187,40 @@ fn doc_detail(handle: &Handle, id: &str) -> doc_reads::DocDetail {
         .expect("document exists")
 }
 
+fn document_rows_and_more(shown: &wire::RoomShown) -> (Vec<(String, String)>, String) {
+    let blocks = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.state.as_ref())
+        .and_then(|state| match state {
+            wire::room::State::Ready(ready) => Some(ready.blocks.as_slice()),
+            _ => None,
+        })
+        .expect("Docs list is ready");
+    let section = blocks
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section))
+                if section.selector_id == "section/documents" =>
+            {
+                Some(section)
+            }
+            _ => None,
+        })
+        .expect("documents section is rendered");
+    let rows = section
+        .blocks
+        .iter()
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Row(row)) if row.selector_id.starts_with("doc/") => {
+                Some((row.selector_id.clone(), row.title.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    (rows, section.next_page_selector_id.clone())
+}
+
 #[test]
 fn note_autosave_refuses_a_stale_editor_without_overwriting_newer_words() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -527,6 +561,94 @@ fn notes_show_more_reaches_past_five_hundred_rows() {
     }
     let rendered = snapshot::render(shown.room.as_ref().expect("notes list"));
     assert!(rendered.contains("Page note 599"), "{rendered}");
+}
+
+#[test]
+fn docs_title_sort_pages_all_six_hundred_documents_without_gaps_or_duplicates() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    const DOCS: usize = 600;
+    let mut id_by_title = std::collections::BTreeMap::new();
+
+    for index in 0..DOCS {
+        let title = format!("Document {:03}", DOCS - index - 1);
+        let body = format!("Body for {title}");
+        let created = command(
+            &handle,
+            "document.create_text",
+            json!({
+                "title": title.clone(),
+                "body_text": body,
+                "media_type": "text/plain"
+            }),
+            &format!("seed-doc-{index:03}"),
+        );
+        let id = created["id"]
+            .as_str()
+            .expect("created document id")
+            .to_owned();
+        assert!(id_by_title.insert(title, id).is_none());
+    }
+
+    let list = open(&handle, "docs".to_owned());
+    let sorted = send(
+        &handle,
+        &list,
+        wire::room_event::Kind::Tap(wire::RoomTap {
+            selector_id: "sort/title".to_owned(),
+        }),
+    )
+    .shown
+    .into_iter()
+    .last()
+    .expect("title-sorted Docs list");
+    let (first_page, first_more) = document_rows_and_more(&sorted);
+    assert_eq!(first_page.len(), 50);
+    assert_eq!(first_more, "section/documents/more");
+    assert_eq!(first_page[0].1, "Document 000");
+    assert_eq!(first_page[49].1, "Document 049");
+
+    let mut shown = sorted;
+    let mut loaded = first_page;
+    for page in 1..12 {
+        let (_, more) = document_rows_and_more(&shown);
+        assert_eq!(
+            more, "section/documents/more",
+            "page {page} has a next page"
+        );
+        shown = send(
+            &handle,
+            &shown,
+            wire::room_event::Kind::Tap(wire::RoomTap { selector_id: more }),
+        )
+        .shown
+        .into_iter()
+        .last()
+        .expect("next Docs page");
+        let (rows, _) = document_rows_and_more(&shown);
+        assert!(rows.len() > loaded.len(), "page {page} adds documents");
+        assert_eq!(
+            &rows[..loaded.len()],
+            loaded.as_slice(),
+            "page {page} retains the prior ordered rows"
+        );
+        loaded = rows;
+    }
+
+    let expected = (0..DOCS)
+        .map(|index| {
+            let title = format!("Document {index:03}");
+            (format!("doc/{}", id_by_title[&title]), title)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(loaded, expected, "all documents appear once in title order");
+    assert!(
+        document_rows_and_more(&shown).1.is_empty(),
+        "the end of the registered read has no More selector"
+    );
+    let rendered = snapshot::render(shown.room.as_ref().expect("Docs list room"));
+    assert!(rendered.contains("Document 000"), "{rendered}");
+    assert!(rendered.contains("Document 599"), "{rendered}");
 }
 
 #[test]

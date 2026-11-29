@@ -393,15 +393,16 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 /// # Errors
 /// SQLite's refusal.
 pub fn people_with(connection: &Connection, kind: &str, value: &str) -> Result<Vec<String>> {
-    let mut statement = connection.prepare_cached(
-        "SELECT c.person_id FROM contact_point c JOIN entity e ON e.id = c.person_id
-          WHERE c.kind = ?1 AND c.normalized = ?2 AND e.deleted_at IS NULL
-          ORDER BY e.created_at, e.id",
-    )?;
+    let mut statement = connection.prepare_cached(PEOPLE_WITH_SQL)?;
     Ok(statement
         .query_map([kind, reach_key(kind, value).as_str()], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
+
+const PEOPLE_WITH_SQL: &str =
+    "SELECT c.person_id FROM contact_point c JOIN entity e ON e.id = c.person_id
+          WHERE c.kind = ?1 AND c.normalized = ?2 AND e.deleted_at IS NULL
+          ORDER BY e.created_at, e.id";
 
 /// The first person reached at an email address.
 ///
@@ -576,4 +577,30 @@ pub fn definitions() -> Vec<CommandDefinition> {
             reorder,
         ),
     ]
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::PEOPLE_WITH_SQL;
+
+    #[test]
+    fn the_contact_lookup_uses_its_production_indexed_query() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let vault =
+            crate::Vault::create(directory.path().join("vault.db")).expect("a founded schema");
+        let plan = vault
+            .read(|connection| {
+                let mut statement =
+                    connection.prepare(&format!("EXPLAIN QUERY PLAN {PEOPLE_WITH_SQL}"))?;
+                let rows = statement
+                    .query_map(rusqlite::params!["email", "ada@example.com"], |row| {
+                        row.get::<_, String>(3)
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows.join("\n"))
+            })
+            .expect("the production query has a plan");
+        assert!(plan.contains("contact_point_by_value"), "{plan}");
+        assert!(!plan.contains("SCAN contact_point"), "{plan}");
+    }
 }

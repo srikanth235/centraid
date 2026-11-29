@@ -433,7 +433,7 @@ fn parked_rule_create_and_edit_match_typed_vault_reads() {
         })
         .expect("created rule id is in diff");
 
-    let next = session.user("Move the rule to Tea and set its position to 7.");
+    let next = session.user("Move the rule to Tea and set its position to 2.5.");
     assert!(!next["ends_turn"].as_bool().unwrap_or(false), "{next}");
     let found = session.call("find", &json!({"kind":"rule","text":"blue bottle"}));
     assert!(
@@ -444,7 +444,7 @@ fn parked_rule_create_and_edit_match_typed_vault_reads() {
     );
     let edited = session.call(
         "edit",
-        &json!({"rows":"@1","args":{"category":"Tea","position":"7"}}),
+        &json!({"rows":"@1","args":{"category":"Tea","position":"2.5"}}),
     );
     assert!(
         edited["effect"].get("error").is_none(),
@@ -452,6 +452,25 @@ fn parked_rule_create_and_edit_match_typed_vault_reads() {
     );
     let edit_drift = session.take_drift();
     assert!(edit_drift.is_empty(), "rule edit drift: {edit_drift:#?}");
+    let next = session.user("Add up that rule's position.");
+    assert!(!next["ends_turn"].as_bool().unwrap_or(false), "{next}");
+    let found = session.call("find", &json!({"kind":"rule","text":"blue bottle"}));
+    assert!(
+        found["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("blue bottle")),
+        "{found}"
+    );
+    let position_sum = session.call(
+        "compute",
+        &json!({"op":"sum","field":"position","rows":"@1"}),
+    );
+    assert!(
+        position_sum["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("2.5")),
+        "the Session must retain a fractional rule position through aggregation: {position_sum}"
+    );
 
     let rules = Reader::open(&path)
         .expect("reader opens")
@@ -468,9 +487,13 @@ fn parked_rule_create_and_edit_match_typed_vault_reads() {
     let pattern: serde_json::Value =
         serde_json::from_str(&rule.pattern).expect("stored pattern is valid JSON");
     assert_eq!(pattern["match"], "contains");
+    assert_eq!(
+        rule.position, 2.5,
+        "fractional position survives typed readback"
+    );
     assert_eq!(pattern["text"], "blue bottle");
     assert_eq!(rule.category_title, "Tea");
-    assert_eq!(rule.position, 7.0);
+    assert_eq!(rule.position, 2.5);
 
     let next = session.user("Delete that rule.");
     assert!(!next["ends_turn"].as_bool().unwrap_or(false), "{next}");
@@ -515,7 +538,7 @@ fn parked_rule_create_and_edit_match_typed_vault_reads() {
         .iter()
         .find(|rule| rule.id == rule_id)
         .expect("Undo restores the deleted rule");
-    assert_eq!(restored.position, 7.0);
+    assert_eq!(restored.position, 2.5);
 }
 
 #[test]

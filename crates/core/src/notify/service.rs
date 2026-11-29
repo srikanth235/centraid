@@ -240,7 +240,7 @@ impl HandleState {
             }
         }
         let zone = service.scheduler.zone();
-        let _ = self.with_vault(|vault| {
+        let refresh = self.with_vault(|vault| {
             vault
                 .read(|connection| {
                     Ok(crate::device::widget::refresh(
@@ -254,6 +254,15 @@ impl HandleState {
                 })
                 .map_err(Into::into)
         });
+        match refresh {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "widget snapshot refresh failed");
+            }
+            Err(error) => {
+                tracing::warn!(%error, "widget snapshot refresh could not read the vault");
+            }
+        }
     }
 
     /// The scheduler, for a producer that offers notices of its own (the backup's).

@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use crate::rules::RuleReport;
 
 const CATALOG_DIR: &str = "crates/screens/src/strings";
+const CORE_CATALOG: &str = "crates/core/src/words.rs";
 const COPY_DIR: &str = "copy";
 pub const BUDGET_PATH: &str = "crates/xtask/copy-budget.toml";
 
@@ -621,6 +622,14 @@ pub fn measure(root: &Path) -> Result<CopyMeasure> {
         missing.push(CATALOG_DIR.to_owned());
     }
 
+    let core_catalog = root.join(CORE_CATALOG);
+    if core_catalog.is_file() {
+        let source =
+            fs::read_to_string(&core_catalog).with_context(|| format!("read {CORE_CATALOG}"))?;
+        scanned += 1;
+        record(scan_catalog(CORE_CATALOG, &source));
+    }
+
     let copy_dir = root.join(COPY_DIR);
     if copy_dir.is_dir() {
         let mut names: Vec<String> = fs::read_dir(&copy_dir)?
@@ -1100,5 +1109,30 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["crates/screens/src/strings/a.rs"]
         );
+    }
+
+    #[test]
+    fn lint_copy_scans_core_owned_member_words() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("copy")).expect("mkdir copy");
+        fs::create_dir_all(root.join(CATALOG_DIR)).expect("mkdir screen catalog");
+        fs::create_dir_all(root.join("crates/core/src")).expect("mkdir core");
+        fs::write(
+            root.join(CORE_CATALOG),
+            "catalog! {\n    plain core_notice = (\"Please wait\", \"Please wait\");\n}\n",
+        )
+        .expect("write Core catalogue");
+
+        let found = lint_copy(root, &BudgetMap::new()).expect("lint");
+        assert_eq!(
+            found
+                .over
+                .iter()
+                .map(|finding| finding.file.as_str())
+                .collect::<Vec<_>>(),
+            vec![CORE_CATALOG]
+        );
+        assert_eq!(found.over[0].rule, "copy-banned-word");
     }
 }

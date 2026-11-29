@@ -145,7 +145,9 @@ pub fn replay(
                     runner.run("alert.snooze", &input, key)
                 }
                 Ok(wire::NotificationVerb::Open) => Ok(Ran::Done),
-                _ => Ok(Ran::Declined("That button does nothing.".to_owned())),
+                _ => Ok(Ran::Declined(
+                    crate::words::notify_invalid_button().to_owned(),
+                )),
             };
             match ran {
                 Ok(Ran::Done) => {

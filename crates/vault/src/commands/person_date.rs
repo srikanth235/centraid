@@ -140,12 +140,7 @@ pub struct DateOn {
 
 fn dates_between(connection: &Connection, from: &str, to: &str) -> Result<Vec<DateOn>> {
     // `person_date_by_day` is (substr(date, -5), person_id): a day or a month is one range of it.
-    let mut statement = connection.prepare_cached(
-        "SELECT d.id, d.person_id, e.title, d.kind, d.label, d.date
-           FROM person_date d CROSS JOIN entity e ON e.id = d.person_id
-          WHERE substr(d.date, -5) BETWEEN ?1 AND ?2 AND e.deleted_at IS NULL
-          ORDER BY substr(d.date, -5), e.title COLLATE NOCASE, d.id",
-    )?;
+    let mut statement = connection.prepare_cached(DATES_BETWEEN_SQL)?;
     Ok(statement
         .query_map([from, to], |row| {
             let date: String = row.get(5)?;
@@ -161,6 +156,11 @@ fn dates_between(connection: &Connection, from: &str, to: &str) -> Result<Vec<Da
         })?
         .collect::<rusqlite::Result<_>>()?)
 }
+
+const DATES_BETWEEN_SQL: &str = "SELECT d.id, d.person_id, e.title, d.kind, d.label, d.date
+           FROM person_date d CROSS JOIN entity e ON e.id = d.person_id
+          WHERE substr(d.date, -5) BETWEEN ?1 AND ?2 AND e.deleted_at IS NULL
+          ORDER BY substr(d.date, -5), e.title COLLATE NOCASE, d.id";
 
 /// WHOSE DATES FALL ON THIS DAY (`MM-DD`), whatever year each was set in, the people in the trash
 /// left out. The one read Calendar takes for People's dates.
@@ -745,4 +745,33 @@ pub fn definitions() -> Vec<CommandDefinition> {
             remove,
         ),
     ]
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::DATES_BETWEEN_SQL;
+
+    #[test]
+    fn calendar_date_helper_uses_its_production_day_indexed_query() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let vault =
+            crate::Vault::create(directory.path().join("vault.db")).expect("a founded schema");
+        let plan = vault
+            .read(|connection| {
+                let mut statement =
+                    connection.prepare(&format!("EXPLAIN QUERY PLAN {DATES_BETWEEN_SQL}"))?;
+                let rows = statement
+                    .query_map(rusqlite::params!["03-01", "03-31"], |row| {
+                        row.get::<_, String>(3)
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows.join("\n"))
+            })
+            .expect("the production query has a plan");
+        assert!(plan.contains("person_date_by_day"), "{plan}");
+        assert!(
+            !plan.contains("SCAN d") && !plan.contains("SCAN person_date"),
+            "{plan}"
+        );
+    }
 }

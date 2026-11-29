@@ -468,21 +468,31 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
     }
 }
 
-fn ty_of(schema: &Value) -> Ty {
+fn ty_of(schema: &Value, _required: bool) -> Ty {
+    let nullable = schema
+        .get("type")
+        .and_then(Value::as_array)
+        .is_some_and(|kinds| kinds.iter().any(|kind| kind == "null"));
     if let Some(word) = schema.get("const").and_then(Value::as_str) {
         let word: &'static str = &*Box::leak(word.to_owned().into_boxed_str());
         return Ty::OneOf(Box::leak(vec![word].into_boxed_slice()));
     }
     if let Some(words) = schema.get("enum").and_then(Value::as_array) {
         let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
-        return Ty::OneOf(Box::leak(
+        let words: &'static [&'static str] = Box::leak(
             words
                 .into_iter()
                 .map(|word| &*Box::leak(word.to_owned().into_boxed_str()))
                 .collect::<Vec<&'static str>>()
                 .into_boxed_slice(),
-        ));
+        );
+        return if nullable {
+            Ty::NullableOneOf(words)
+        } else {
+            Ty::OneOf(words)
+        };
     }
+    // `Ty` carries explicit nullability independently of field requiredness.
     let kind = match schema.get("type") {
         Some(Value::String(kind)) => kind.clone(),
         Some(Value::Array(kinds)) => kinds
@@ -494,6 +504,7 @@ fn ty_of(schema: &Value) -> Ty {
         _ => panic!("untyped field {schema}"),
     };
     match kind.as_str() {
+        "string" if nullable => Ty::NullableText,
         "string" => Ty::Text,
         "integer" => Ty::Int,
         "number" => Ty::Num,
@@ -508,6 +519,7 @@ fn ty_of(schema: &Value) -> Ty {
 fn every_actions_input_is_its_commands_own_input_type() {
     let world = World::new("registry-inputs");
     let schemas = schemas(&world);
+    let mut type_mismatches = Vec::new();
     for action in ACTIONS {
         let schema = &schemas[action.command];
         let properties = schema["properties"]
@@ -529,13 +541,16 @@ fn every_actions_input_is_its_commands_own_input_type() {
             action.name()
         );
         for field in action.input {
-            assert_eq!(
-                field.ty,
-                ty_of(&properties[field.name]),
-                "{}.{}",
-                action.name(),
-                field.name
-            );
+            let actual = ty_of(&properties[field.name], required.contains(field.name));
+            if field.ty != actual {
+                type_mismatches.push(format!(
+                    "{}.{}: catalogue {:?}, schema {:?}",
+                    action.name(),
+                    field.name,
+                    field.ty,
+                    actual
+                ));
+            }
             if field.minted {
                 assert!(
                     matches!(field.name, "id" | "item_id" | "new_item_id"),
@@ -561,6 +576,11 @@ fn every_actions_input_is_its_commands_own_input_type() {
             );
         }
     }
+    assert!(
+        type_mismatches.is_empty(),
+        "action input type mismatches:\n{}",
+        type_mismatches.join("\n")
+    );
     assert_eq!(MAX_TARGETS, 500);
 }
 

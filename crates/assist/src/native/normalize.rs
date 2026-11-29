@@ -741,7 +741,10 @@ impl Session {
         else {
             return;
         };
-        let allowed = create_args(kind);
+        let mut allowed = create_args(kind);
+        if kind == Kind::Note && args.has("person") {
+            allowed.extend(["person", "text"]);
+        }
         let mut changed = false;
 
         // an arg under another spelling of a field is that field, as `create` reads it

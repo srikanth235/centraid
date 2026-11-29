@@ -1185,6 +1185,11 @@ fn holds(world: &World, row: &Row, cond: &Cond) -> bool {
             currency,
         } => match row.field(field) {
             Some(Val::Num(number)) => op.holds(number.cmp(&(value.round() as i64))),
+            Some(Val::Real(number)) => number
+                .parse::<f64>()
+                .ok()
+                .and_then(|number| number.partial_cmp(value))
+                .is_some_and(|ordering| op.holds(ordering)),
             Some(Val::Money(minor, row_currency)) => {
                 let wanted = currency.clone().unwrap_or_else(|| world.currency.clone());
                 if *row_currency != wanted {
@@ -1228,6 +1233,10 @@ fn holds(world: &World, row: &Row, cond: &Cond) -> bool {
                 )
             }),
             Some(Val::Num(value)) => values.iter().any(|want| want.parse() == Ok(*value)),
+            Some(Val::Real(value)) => value
+                .parse::<f64>()
+                .ok()
+                .is_some_and(|actual| values.iter().any(|want| want.parse::<f64>() == Ok(actual))),
             _ => false,
         },
         Cond::Presence { field, set } => {
@@ -1247,5 +1256,35 @@ fn holds(world: &World, row: &Row, cond: &Cond) -> bool {
             });
             op.holds(i64::try_from(linked).unwrap_or(i64::MAX).cmp(count))
         }
+    }
+}
+
+#[cfg(test)]
+mod real_number_tests {
+    use super::*;
+
+    #[test]
+    fn fractional_rule_positions_compare_without_integer_truncation() {
+        let row = Row {
+            kind: Kind::Rule,
+            id: "rule-2.5".to_owned(),
+            name: "example".to_owned(),
+            date: None,
+            fields: std::collections::BTreeMap::from([("position", Val::Real("2.5".to_owned()))]),
+            trashed: false,
+            created: String::new(),
+            updated: String::new(),
+            extra: std::collections::BTreeMap::new(),
+        };
+        let world = World::default();
+        let cond = |op, value| Cond::Number {
+            field: "position",
+            op,
+            value,
+            currency: None,
+        };
+        assert!(holds(&world, &row, &cond(Op::Gt, 2.4)));
+        assert!(!holds(&world, &row, &cond(Op::Gt, 2.5)));
+        assert!(holds(&world, &row, &cond(Op::Lt, 2.6)));
     }
 }

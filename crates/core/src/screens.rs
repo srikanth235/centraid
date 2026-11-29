@@ -1212,6 +1212,289 @@ impl crate::rooms::RoomCtx for HandleState {
         Ok(plaintext)
     }
 
+    fn locker_reveal_earlier_field(
+        &self,
+        item_id: &str,
+        seq: i64,
+        field_id: &str,
+    ) -> Result<zeroize::Zeroizing<String>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_reveal_earlier_field(
+                &*front, item_id, seq, field_id,
+            );
+        }
+        use std::sync::atomic::Ordering;
+        let (key, expected_key_id, epoch) = {
+            let session = self
+                .locker_session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let session =
+                session
+                    .as_ref()
+                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                        detail: "Locker is locked".to_owned(),
+                    })?;
+            (session.key.clone(), session.key_id.clone(), session.epoch)
+        };
+        let invoke_key = format!(
+            "locker-used-{}-{}",
+            self.locker_command_nonce,
+            crate::handle::NEXT_LOCKER_COMMAND_ID.fetch_add(1, Ordering::Relaxed),
+        );
+        let outcome = HandleState::command(
+            self,
+            "locker.mark_used",
+            &serde_json::json!({ "item_id": item_id }),
+            &invoke_key,
+        )?;
+        if outcome.status != centraid_vault::CommandStatus::Executed {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: outcome
+                    .reason
+                    .unwrap_or_else(|| "Locker could not record this use".to_owned()),
+            });
+        }
+        let cell = {
+            let vault = self
+                .vault
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            vault
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "there is no vault to open Locker".to_owned(),
+                })?
+                .locker_sealed_earlier_cell(item_id, seq, field_id)
+                .map_err(|error| crate::error::CoreError::InvalidRequest {
+                    detail: error.to_string(),
+                })?
+        }
+        .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+            detail: "that earlier sealed field is unavailable".to_owned(),
+        })?;
+        let ciphertext =
+            cell.ciphertext
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "that earlier sealed field has no value".to_owned(),
+                })?;
+        let key_id = cell
+            .key_id
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that earlier sealed field has no key id".to_owned(),
+            })?;
+        if key_id != expected_key_id {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "that earlier sealed field belongs to a different Locker key".to_owned(),
+            });
+        }
+        let plaintext = centraid_vault::custody::locker_key::decrypt_under_locker_key(
+            key.as_bytes(),
+            &key_id,
+            field_id,
+            &ciphertext,
+        )
+        .map_err(|error| crate::error::CoreError::InvalidRequest {
+            detail: error.to_string(),
+        })?;
+        let plaintext = zeroize::Zeroizing::new(plaintext);
+        if self.locker_epoch.load(Ordering::SeqCst) != epoch || !self.locker_unlocked() {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker locked before the earlier value could be shown".to_owned(),
+            });
+        }
+        Ok(plaintext)
+    }
+
+    fn locker_earlier_preview(
+        &self,
+        item_id: &str,
+        seq: i64,
+    ) -> Result<crate::rooms::LockerEarlierPreview> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_earlier_preview(&*front, item_id, seq);
+        }
+        use centraid_domain::read::Args;
+        use serde_json::Value;
+        use std::sync::atomic::Ordering;
+
+        let preview_epoch = {
+            let session = self
+                .locker_session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let session =
+                session
+                    .as_ref()
+                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                        detail: "Locker is locked".to_owned(),
+                    })?;
+            session.epoch
+        };
+
+        let reader = crate::rooms::RoomCtx::reader(self)?;
+        let _current_item = reader
+            .run(
+                &centraid_domain::apps::locker::ITEM_BY_ID,
+                &Args::new().text("id", item_id),
+            )
+            .map_err(|error| crate::error::CoreError::InvalidRequest {
+                detail: error.to_string(),
+            })?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that Locker item is unavailable".to_owned(),
+            })?;
+        let vault_guard = self
+            .vault
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let vault =
+            vault_guard
+                .as_ref()
+                .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "there is no vault to open Locker".to_owned(),
+                })?;
+        let (historical, current) = vault
+            .read(|connection| {
+                Ok((
+                    centraid_vault::history::version_state(connection, item_id, seq)?,
+                    centraid_vault::history::current_state(connection, item_id)?,
+                ))
+            })
+            .map_err(|error| crate::error::CoreError::InvalidRequest {
+                detail: error.to_string(),
+            })?;
+        let historical = historical.ok_or_else(|| crate::error::CoreError::InvalidRequest {
+            detail: "that earlier Locker version is unavailable".to_owned(),
+        })?;
+        let current = current.ok_or_else(|| crate::error::CoreError::InvalidRequest {
+            detail: "that Locker item is unavailable".to_owned(),
+        })?;
+        // Do not hold the vault lock while checking the session: lock order is session then vault.
+        drop(vault_guard);
+        let text = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
+        let title = historical
+            .get("entity")
+            .and_then(|entity| entity.get("title"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that earlier Locker version has no title".to_owned(),
+            })?;
+        let item_type = historical
+            .get("locker_item")
+            .and_then(|item| item.get("type"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that earlier Locker version has no item type".to_owned(),
+            })?;
+        let historical_fields = historical
+            .get("locker_item_field")
+            .and_then(Value::as_array)
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "that earlier Locker version has invalid field metadata".to_owned(),
+            })?;
+        let current_fields = current
+            .get("locker_item_field")
+            .and_then(Value::as_array)
+            .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "the current Locker item has invalid field metadata".to_owned(),
+            })?;
+
+        let mut fields = Vec::new();
+        let mut passkeys = Vec::new();
+        for value in historical_fields {
+            let id = text(value, "id").ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                detail: "a historical Locker field has no id".to_owned(),
+            })?;
+            let kind = text(value, "kind").unwrap_or_default();
+            let sealed_or_otp = matches!(kind.as_str(), "sealed" | "otp");
+            let changed = match current_fields
+                .iter()
+                .find(|current| text(current, "id").as_deref() == Some(id.as_str()))
+            {
+                None => true,
+                Some(current) => {
+                    let metadata_changed = text(value, "field_key") != text(current, "field_key")
+                        || text(value, "section").unwrap_or_default()
+                            != text(current, "section").unwrap_or_default()
+                        || text(value, "label").unwrap_or_default()
+                            != text(current, "label").unwrap_or_default()
+                        || kind != text(current, "kind").unwrap_or_default()
+                        || value.get("position").and_then(Value::as_f64)
+                            != current.get("position").and_then(Value::as_f64)
+                        || (!sealed_or_otp
+                            && kind != "file"
+                            && text(value, "value_text") != text(current, "value_text"));
+                    // Ciphertext equality is inspected only in Core and is never part of the
+                    // typed preview. This is one in-memory comparison over the two loaded states.
+                    let sealed_changed = if sealed_or_otp {
+                        value.get("value_sealed") != current.get("value_sealed")
+                            || value.get("key_id") != current.get("key_id")
+                    } else if kind == "file" {
+                        value.get("value_blob") != current.get("value_blob")
+                            || value.get("value_sealed") != current.get("value_sealed")
+                            || value.get("key_id") != current.get("key_id")
+                    } else {
+                        false
+                    };
+                    metadata_changed || sealed_changed
+                }
+            };
+            fields.push(crate::rooms::LockerEarlierFieldPreview {
+                id,
+                field_key: text(value, "field_key"),
+                section: text(value, "section").unwrap_or_default(),
+                label: text(value, "label").unwrap_or_default(),
+                kind: kind.clone(),
+                position: value
+                    .get("position")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                        detail: "a historical Locker field has an invalid position".to_owned(),
+                    })?,
+                value: if matches!(kind.as_str(), "sealed" | "otp" | "file") {
+                    None
+                } else {
+                    text(value, "value_text")
+                },
+                revealable: sealed_or_otp
+                    && value.get("value_sealed").and_then(Value::as_str).is_some()
+                    && value.get("key_id").and_then(Value::as_str).is_some(),
+                changed,
+            });
+        }
+        // The private_key column is deliberately never copied to the preview type.
+        for value in historical
+            .get("locker_item_passkey")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let rp_id =
+                text(value, "rp_id").ok_or_else(|| crate::error::CoreError::InvalidRequest {
+                    detail: "a historical passkey has no relying party".to_owned(),
+                })?;
+            passkeys.push(crate::rooms::LockerEarlierPasskeyPreview {
+                rp_id,
+                display_name: text(value, "display_name"),
+            });
+        }
+        if self.locker_epoch.load(Ordering::SeqCst) != preview_epoch || !self.locker_unlocked() {
+            return Err(crate::error::CoreError::InvalidRequest {
+                detail: "Locker locked before the earlier version could be shown".to_owned(),
+            });
+        }
+        Ok(crate::rooms::LockerEarlierPreview {
+            title: title.to_owned(),
+            item_type: item_type.to_owned(),
+            fields,
+            passkeys,
+        })
+    }
+
     fn locker_seal_field(&self, field_id: &str, plaintext: &str) -> Result<(String, String)> {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_seal_field(&*front, field_id, plaintext);

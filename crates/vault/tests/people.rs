@@ -434,26 +434,6 @@ fn contact_points_are_one_per_spelling_and_one_preferred_per_kind_and_found_by_t
     );
 }
 
-#[test]
-fn the_contact_point_lookup_plan_names_its_index() {
-    let w = World::new("people_points_plan");
-    let detail = w
-        .vault()
-        .read(|c| {
-            let mut statement = c.prepare(
-                "EXPLAIN QUERY PLAN SELECT c.person_id FROM contact_point c JOIN entity e ON e.id = c.person_id
-                  WHERE c.kind = 'email' AND c.normalized = 'a@b.c' AND e.deleted_at IS NULL",
-            )?;
-            let rows = statement
-                .query_map([], |row| row.get::<_, String>(3))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows.join("\n"))
-        })
-        .expect("a plan");
-    assert!(detail.contains("contact_point_by_value"), "{detail}");
-    assert!(!detail.contains("SCAN contact_point"), "{detail}");
-}
-
 // ---------------------------------------------------------------------------------------------
 // 3. Dates
 // ---------------------------------------------------------------------------------------------
@@ -535,7 +515,15 @@ fn a_person_has_one_birthday_and_any_number_of_other_dates_with_or_without_a_yea
     );
     assert_eq!(dates(&w, &ada)[2], "anniversary:--12-25:Christmas");
     // The sentences.
-    for bad in ["soon", "02-30", "2023-02-29", "13-01", "--02-30"] {
+    for bad in [
+        "soon",
+        "02-30",
+        "2023-02-29",
+        "13-01",
+        "--02-30",
+        "--é3-14",
+        "é-03-14",
+    ] {
         assert!(
             w.refused(
                 "person.add_date",
@@ -686,25 +674,8 @@ fn calendar_reads_whose_dates_fall_on_a_day_or_in_a_month_whatever_the_year() {
             .len(),
         1
     );
-    // The plan is the index built for it.
-    let detail = w
-        .vault()
-        .read(|c| {
-            let mut statement = c.prepare(
-                "EXPLAIN QUERY PLAN SELECT d.id FROM person_date d CROSS JOIN entity e ON e.id = d.person_id
-                  WHERE substr(d.date, -5) BETWEEN '03-01' AND '03-31' AND e.deleted_at IS NULL",
-            )?;
-            let rows = statement
-                .query_map([], |row| row.get::<_, String>(3))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows.join("\n"))
-        })
-        .expect("a plan");
-    assert!(detail.contains("person_date_by_day"), "{detail}");
-    assert!(
-        !detail.contains("SCAN d") && !detail.contains("SCAN person_date"),
-        "{detail}"
-    );
+    // Calendar's registered person-date ReadDecl is planned by the actual production SQL in
+    // `centraid-domain/tests/read_registry.rs`; this test checks the direct helper's results.
 }
 
 // ---------------------------------------------------------------------------------------------

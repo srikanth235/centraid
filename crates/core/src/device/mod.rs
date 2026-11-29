@@ -1,7 +1,8 @@
 //! THE DEVICE STORE (app-plane §10, D1–D12): what the core keeps outside the vault, and the
 //! registry that lists every key a shell or the core writes.
 
-/// The setting the notification service reads: details on the lock screen, `"on"` or `"off"`.
+/// The setting the notification service reads: a versioned JSON object whose `value` is `"on"`
+/// or `"off"`.
 pub const DETAILS_KEY: &str = "settings.details";
 
 pub mod inbox;
@@ -167,13 +168,10 @@ impl crate::handle::HandleState {
                         Fate::Already => (wire::ShareInFate::Already, String::new()),
                         Fate::Kept(why) => (
                             wire::ShareInFate::Kept,
-                            if why
-                                == "a spreadsheet of money or Locker items needs its column mapping"
-                            {
+                            if why == crate::words::share_in_needs_mapping() {
                                 why
                             } else {
-                                "This item stayed in Share-in because Centraid could not file it."
-                                    .to_owned()
+                                crate::words::share_in_kept().to_owned()
                             },
                         ),
                     };

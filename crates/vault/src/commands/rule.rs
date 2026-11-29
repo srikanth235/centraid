@@ -28,6 +28,7 @@
 //! `apply` and `centraid_apps_money::rules` implement ONE spec, independently,
 //! and a test in the app crate runs both against the same fixture.
 
+use rusqlite::OptionalExtension;
 use serde_json::{Value as Json, json};
 
 use crate::commands::money::{fileable, is_live};
@@ -333,6 +334,38 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some((rule, pattern)) = stored(ctx, ctx.required_str("id")?)? else {
         return Ok(Some("There is no such rule.".to_owned()));
     };
+    if let Some(expected) = ctx.input.get("expected_current") {
+        let expected_pattern = expected.get("pattern").and_then(Json::as_str);
+        let expected_category = expected.get("category_id").and_then(Json::as_str);
+        let expected_name = expected.get("display_name").and_then(|value| {
+            if value.is_null() {
+                Some(None)
+            } else {
+                value.as_str().map(Some)
+            }
+        });
+        let expected_position = expected.get("position").and_then(Json::as_f64);
+        let held: Option<(String, String, Option<String>, f64)> = ctx
+            .connection()
+            .query_row(
+                "SELECT pattern, category_id, display_name, position FROM rule WHERE id = ?1",
+                [rule.id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        let matches = held.is_some_and(|(pattern, category, name, position)| {
+            expected_pattern == Some(pattern.as_str())
+                && expected_category == Some(category.as_str())
+                && expected_name.is_some_and(|expected| expected == name.as_deref())
+                && expected_position
+                    .is_some_and(|expected| expected.to_bits() == position.to_bits())
+        });
+        if !matches {
+            return Ok(Some(
+                "It changed somewhere else since you opened it".to_owned(),
+            ));
+        }
+    }
     let moved = ctx.input.get("category_id").is_some();
     judge(ctx, &draft(ctx, Some(&rule), Some(&pattern)), moved)
 }
@@ -404,15 +437,18 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .unwrap_or_else(|| rule.display_name.clone()),
     };
     let position = input.position.unwrap_or(rule.position);
+    let current_pattern = draft.pattern();
+    let current_category = draft.category.clone();
+    let current_display_name = draft.display_name.clone();
     let changed = ctx.connection().execute(
         "UPDATE rule SET pattern = ?2, category_id = ?3, display_name = ?5, position = ?4
           WHERE id = ?1 AND (pattern, category_id, display_name, position) IS NOT (?2, ?3, ?5, ?4)",
         rusqlite::params![
-            input.id,
-            draft.pattern(),
-            draft.category,
+            &input.id,
+            &current_pattern,
+            &current_category,
             position,
-            draft.display_name
+            &current_display_name
         ],
     )? > 0;
     // A rule is no record, so the history keeps none: the answer names what each field the
@@ -446,6 +482,15 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         if input.position.is_some() {
             map.insert("position".to_owned(), json!(rule.position));
         }
+        map.insert(
+            "expected_current".to_owned(),
+            json!({
+                "pattern": current_pattern,
+                "category_id": current_category,
+                "display_name": current_display_name,
+                "position": position
+            }),
+        );
         Json::Object(map)
     });
     Ok(json!({ "id": input.id, "changed": changed, "replaced": replaced }))
@@ -616,6 +661,16 @@ const EDIT_SCHEMA: &str = concat!(
     r#"{ "type": "object", "required": ["id"], "additionalProperties": false,
         "properties": { "id": { "type": "string", "minLength": 1 }, "#,
     rule_properties!(),
+    r#", "expected_current": {
+          "type": "object", "required": ["pattern", "category_id", "display_name", "position"],
+          "additionalProperties": false,
+          "properties": {
+            "pattern": { "type": "string", "minLength": 1 },
+            "category_id": { "type": "string", "minLength": 1 },
+            "display_name": { "type": ["string", "null"] },
+            "position": { "type": "number", "minimum": 0 }
+          }
+        }"#,
     " } }"
 );
 

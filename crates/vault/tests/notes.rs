@@ -210,18 +210,6 @@ fn versions(w: &World, id: &str) -> i64 {
     w.one("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[id])
 }
 
-fn plan(w: &World, sql: &str) -> String {
-    w.vault()
-        .read(|c| {
-            let mut statement = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
-            let rows = statement
-                .query_map([], |row| row.get::<_, String>(3))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows.join(" | "))
-        })
-        .expect("a plan")
-}
-
 // ---------------------------------------------------------------------------------------------
 // 1. Create, edit, move
 // ---------------------------------------------------------------------------------------------
@@ -353,36 +341,6 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
         w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&a_note]),
         "x"
     );
-}
-
-#[test]
-fn a_notebooks_notes_by_last_edited_is_one_seek_on_entity_with_no_join() {
-    let w = world("note_plan");
-    let book = w.container("notebook", "Book");
-    for n in 0..3 {
-        w.ok(
-            "note.create",
-            json!({ "title": format!("n{n}"), "notebook_id": book }),
-        );
-    }
-    // The notebook's notes, newest edit first: the home index answers in order.
-    let in_notebook = plan(
-        &w,
-        "SELECT id FROM entity WHERE parent_id = 'x' AND kind = 'note' AND deleted_at IS NULL
-          ORDER BY updated_at DESC, id DESC LIMIT 50",
-    );
-    assert!(in_notebook.contains("entity_by_home"), "{in_notebook}");
-    assert!(!in_notebook.contains("TEMP B-TREE"), "{in_notebook}");
-    assert!(!in_notebook.contains("SCAN"), "{in_notebook}");
-    assert_eq!(in_notebook.matches("entity").count(), 2, "{in_notebook}");
-    // The top level has no home to seek, and has its own index.
-    let at_top = plan(
-        &w,
-        "SELECT id FROM entity WHERE parent_id IS NULL AND kind = 'note' AND deleted_at IS NULL
-          ORDER BY updated_at DESC, id DESC LIMIT 50",
-    );
-    assert!(at_top.contains("entity_by_updated"), "{at_top}");
-    assert!(!at_top.contains("TEMP B-TREE"), "{at_top}");
 }
 
 #[test]
@@ -649,26 +607,6 @@ fn a_rename_of_the_target_does_not_rewrite_the_note_and_a_purge_makes_its_mentio
 }
 
 #[test]
-fn the_resolving_reads_are_index_seeks() {
-    let w = world("mentions_plans");
-    note(&w, "Alex", "");
-    let by_title = plan(
-        &w,
-        "SELECT e.id FROM entity_kind k CROSS JOIN entity e ON e.kind = k.code
-          WHERE k.linkable = 1 AND e.title = 'x' COLLATE NOCASE AND e.deleted_at IS NULL
-          ORDER BY e.created_at, e.id",
-    );
-    assert!(by_title.contains("entity_by_title_nocase"), "{by_title}");
-    let waiting = plan(
-        &w,
-        "UPDATE mention SET to_id = 'x' WHERE to_id IS NULL AND wikilink = 'y' COLLATE NOCASE",
-    );
-    assert!(waiting.contains("mention_by_words"), "{waiting}");
-    let backlinks = plan(&w, "SELECT note_id FROM mention WHERE to_id = 'x'");
-    assert!(backlinks.contains("mention_by_target"), "{backlinks}");
-}
-
-#[test]
 fn mentioned_in_for_any_item_reads_the_mention_rows() {
     let w = world("mentions_backlinks");
     let item = note(&w, "Ada", "");
@@ -796,15 +734,8 @@ fn a_journal_day_is_set_changed_and_cleared_and_being_about_the_owner_is_not_one
     );
     assert_eq!(newest_first, [later, entry.clone()]);
     assert!(!newest_first.contains(&about_me));
-    // The day's read and the newest-first read are the journal index.
-    for sql in [
-        "SELECT id FROM note WHERE journal_on = '2026-02-25'",
-        "SELECT id FROM note WHERE journal_on IS NOT NULL ORDER BY journal_on DESC, id DESC LIMIT 20",
-    ] {
-        let p = plan(&w, sql);
-        assert!(p.contains("note_by_journal"), "{p}");
-        assert!(!p.contains("TEMP B-TREE"), "{p}");
-    }
+    // The registered journal reads are planned from their production ReadDecls in
+    // `centraid-domain/tests/read_registry.rs`; this integration test checks returned behavior.
     // Clearing the day makes it an ordinary note again.
     w.ok("note.edit", json!({ "id": entry, "journal_on": null }));
     assert_eq!(

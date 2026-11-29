@@ -129,7 +129,7 @@ fn target_ids(input: &serde_json::Value, output: &serde_json::Value) -> Vec<Stri
         }
     };
     for source in [input, output] {
-        for field in ["id", "entity_id"] {
+        for field in ["id", "entity_id", "item_id"] {
             if let Some(id) = source.get(field).and_then(serde_json::Value::as_str) {
                 push(id);
             }
@@ -423,6 +423,54 @@ impl Door for CtxDoor<'_> {
     ) -> std::result::Result<zeroize::Zeroizing<String>, Refused> {
         self.ctx
             .locker_reveal_field(item_id, field_id)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn locker_reveal_earlier_field(
+        &self,
+        item_id: &str,
+        seq: i64,
+        field_id: &str,
+    ) -> std::result::Result<zeroize::Zeroizing<String>, Refused> {
+        self.ctx
+            .locker_reveal_earlier_field(item_id, seq, field_id)
+            .map_err(|error| Refused(error.to_string()))
+    }
+
+    fn locker_earlier_preview(
+        &self,
+        item_id: &str,
+        seq: i64,
+    ) -> std::result::Result<super::door::LockerEarlierPreview, Refused> {
+        self.ctx
+            .locker_earlier_preview(item_id, seq)
+            .map(|preview| super::door::LockerEarlierPreview {
+                title: preview.title,
+                item_type: preview.item_type,
+                fields: preview
+                    .fields
+                    .into_iter()
+                    .map(|field| super::door::LockerEarlierFieldPreview {
+                        id: field.id,
+                        field_key: field.field_key,
+                        section: field.section,
+                        label: field.label,
+                        kind: field.kind,
+                        position: field.position,
+                        value: field.value,
+                        revealable: field.revealable,
+                        changed: field.changed,
+                    })
+                    .collect(),
+                passkeys: preview
+                    .passkeys
+                    .into_iter()
+                    .map(|passkey| super::door::LockerEarlierPasskeyPreview {
+                        rp_id: passkey.rp_id,
+                        display_name: passkey.display_name,
+                    })
+                    .collect(),
+            })
             .map_err(|error| Refused(error.to_string()))
     }
 

@@ -1,29 +1,13 @@
-// THE CHAT SCREEN (#1135, lane I): the on-device assistant as a Rust screen. The
-// thread, the composer, the scope, the confirm cards and the drawer of past chats
-// are decided in `crates/screens/src/chat`; SwiftUI and Compose draw `ChatState`
-// and send `ChatEvent`s. The turn itself is the core's (`assist.proto`): this
-// screen never re-implements a decision the assistant makes.
-//
-// `chat` is a tab on the bottom bar, not an app, and a chat opened from an app is
-// the same screen with `scope_app` set.
-//
-// THE ANSWER IS CARDS. A reply is one short line of model text and the rows it
-// found, each a reference (`ChatCard`) that the app's own tile draws. A tap on a
-// card is a `CardTapped` event: Rust asks whether the row is still there and
-// answers with an `OpenRoute` effect (the page) or `card_gone_line`.
-//
-// THE MODEL FILE IS A STEP, NOT A SCREEN. Until a model is on the phone the phase is
-// `PHASE_NEEDS_MODEL` and `model_step` carries the sentence, the size and the
-// action; the shell owns the download (the only thing Centraid ever fetches) and
-// reports its progress as events.
+// Chat-related transfer and card types used by the Core app-query and shell-effect APIs.
+// Conversation requests and streamed turns are defined in `assist.proto`; this file does not
+// define a ChatState or ChatEvent screen protocol.
 
 syntax = "proto3";
 
 package centraid.core.v1;
 
 
-// WHAT A TAP ON A STEP'S ACTION ASKS (#1188 download rules): the shell sends it back as
-// `DownloadTapped.choice` and Rust decides what follows.
+// The available choices for a chat step that needs a model or vision-projector download.
 enum ChatStepAction {
   CHAT_STEP_ACTION_UNSPECIFIED = 0;
   // Fetch it, over Wi-Fi (waiting for Wi-Fi when the phone is on mobile data).
@@ -34,7 +18,7 @@ enum ChatStepAction {
   CHAT_STEP_ACTION_WAIT_WIFI = 3;
   // Look at the phone's space and network again.
   CHAT_STEP_ACTION_CHECK_AGAIN = 4;
-  // Leave it for now: the photo that asked for the reader is taken off the composer.
+  // Leave the download for another time.
   CHAT_STEP_ACTION_NOT_NOW = 5;
 }
 
@@ -46,10 +30,7 @@ message ChatCard {
   string title = 5;
   string subtitle = 6;
   string meta = 7;
-  // A Locker card that offers a reveal or a code (`qualifier` `reveal:<column>`, `code:<column>`):
-  // the sealed row the card shows under its title, shut with Reveal, or revealed with Copy and
-  // Conceal (#1188). The core read the value; the model never did. Absent on every other card.
-  // A sentence under the row: a refusal, a copy, "This item is gone." (then there is no row).
+  // Optional app-specific qualifier. `note` carries a short member-facing status when present.
   string note = 9;
 }
 
@@ -57,17 +38,14 @@ message ChatCard {
 // The chat's platform work (effects)
 // ---------------------------------------------------------------------------
 
-// START (OR RESUME) THE SHELL'S DOWNLOAD of the assistant's model, or with `vision`
-// of the photo reader's projector, to the directory `ChatEvent.Opened` named. The
-// shell owns the transfer, the only thing Centraid ever fetches. It answers
-// `EffectDone` at once and reports the transfer as `ChatEvent.DownloadProgress`
-// and `DownloadFinished` events to the chat instance.
+// Start or resume a shell-owned model or vision-projector download. The shell performs the
+// transfer and reports its progress through the model-download effect result.
 message ModelDownload {
   bool vision = 1;
   // The file to fetch and how to know it arrived whole: the shell downloads `url`
   // into `models_dir/file_name`, hashes what arrived and keeps it only when the
   // digest is `sha256` (lowercase hex); anything else is deleted and reported as
-  // `DownloadFinished{ok: false}`.
+  // a failed transfer through the model-download effect result.
   string url = 2;
   string file_name = 3;
   string sha256 = 4;

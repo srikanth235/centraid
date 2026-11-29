@@ -29,6 +29,37 @@ pub struct ResolvedRoomMoment {
     pub overlap: bool,
 }
 
+/// Safe projection of one earlier Locker version. Sealed values are never present here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LockerEarlierPreview {
+    pub title: String,
+    pub item_type: String,
+    pub fields: Vec<LockerEarlierFieldPreview>,
+    pub passkeys: Vec<LockerEarlierPasskeyPreview>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LockerEarlierFieldPreview {
+    pub id: String,
+    pub field_key: Option<String>,
+    pub section: String,
+    pub label: String,
+    pub kind: String,
+    pub position: f64,
+    /// Plain value only; sealed, OTP and file fields are always `None`.
+    pub value: Option<String>,
+    /// Whether this historical field differs from the current live field.
+    pub changed: bool,
+    /// A sealed/OTP cell has ciphertext and a key id and can be offered for Reveal.
+    pub revealable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockerEarlierPasskeyPreview {
+    pub rp_id: String,
+    pub display_name: Option<String>,
+}
+
 pub trait Door {
     /// Monotonically advances after each committed, nonreplayed content action.
     /// Rooms use this signal to invalidate stale Undo affordances even when a screen
@@ -104,6 +135,24 @@ pub trait Door {
         field_id: &str,
     ) -> Result<zeroize::Zeroizing<String>, Refused> {
         let _ = (item_id, field_id);
+        Err(Refused("Locker is unavailable.".to_owned()))
+    }
+    fn locker_reveal_earlier_field(
+        &self,
+        item_id: &str,
+        seq: i64,
+        field_id: &str,
+    ) -> Result<zeroize::Zeroizing<String>, Refused> {
+        let _ = (item_id, seq, field_id);
+        Err(Refused("Locker is unavailable.".to_owned()))
+    }
+
+    fn locker_earlier_preview(
+        &self,
+        item_id: &str,
+        seq: i64,
+    ) -> Result<LockerEarlierPreview, Refused> {
+        let _ = (item_id, seq);
         Err(Refused("Locker is unavailable.".to_owned()))
     }
     fn locker_seal_field(

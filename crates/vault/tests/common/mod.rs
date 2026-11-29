@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 pub mod edge_shapes;
+pub mod event_schema_fault;
 pub mod follow;
 pub mod index;
 pub mod locker;

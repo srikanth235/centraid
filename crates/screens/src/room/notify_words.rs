@@ -83,6 +83,10 @@ impl centraid_core::device::widget::Words for Catalogue {
         .collect::<Vec<_>>()
         .join(" · ")
     }
+
+    fn health_nothing_yet(&self) -> String {
+        crate::strings::health::summary_today_nothing(self.locale)
+    }
 }
 
 impl Words for Catalogue {

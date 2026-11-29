@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
+use centraid_domain::apps::money as money_reads;
+use centraid_domain::read::{Args, Reader};
 use centraid_screens::room::snapshot;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use prost::Message;
@@ -16,13 +18,18 @@ const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon aba
 const NOW: i64 = 1_795_687_200_000;
 const PERSON: &str = "01900000-0000-7000-8000-000000009101";
 const PERSON_OTHER: &str = "01900000-0000-7000-8000-000000009110";
+const PEOPLE_MATCH_EXISTING: &str = "01900000-0000-7000-8000-000000009116";
 const ACCOUNT: &str = "01900000-0000-7000-8000-000000009102";
+const OFX_ACCOUNT_A: &str = "01900000-0000-7000-8000-000000009114";
+const OFX_ACCOUNT_B: &str = "01900000-0000-7000-8000-000000009115";
 const TXN: &str = "01900000-0000-7000-8000-000000009103";
+const TXN_SPLIT: &str = "01900000-0000-7000-8000-000000009113";
 const BULK_TXN: &str = "01900000-0000-7000-8000-000000009111";
 const SAVINGS: &str = "01900000-0000-7000-8000-000000009106";
 const GROCERIES: &str = "01900000-0000-7000-8000-000000009107";
 const DINING: &str = "01900000-0000-7000-8000-000000009108";
 const HAND: &str = "01900000-0000-7000-8000-000000009109";
+const RULE_EDIT: &str = "01900000-0000-7000-8000-000000009112";
 
 fn phone(dir: &std::path::Path) -> Handle {
     let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
@@ -37,6 +44,9 @@ fn phone(dir: &std::path::Path) -> Handle {
             ),
     )
     .expect("core opens");
+    handle
+        .open_own_bytes(dir.join("vault.bytes"))
+        .expect("review vault content store opens");
     handle
         .with_vault(|vault| Ok(vault.found("Review household", "Alex Review")?))
         .expect("vault is founded");
@@ -136,6 +146,184 @@ fn text_change(
         panic!("expected room response");
     };
     response.shown.into_iter().last().expect("room is shown")
+}
+
+fn stage_bytes(handle: &Handle, bytes: &[u8], media_type: &str) -> wire::StageHandle {
+    let frame = |kind| {
+        let answer = handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::Stage(wire::StageRequest {
+                    kind: Some(kind),
+                })),
+            })
+            .expect("staging request succeeds")
+            .kind
+            .expect("staging response has a kind");
+        let wire::response::Kind::Stage(response) = answer else {
+            panic!("expected Stage response")
+        };
+        response.kind.expect("staging result exists")
+    };
+    let wire::stage_response::Kind::Begun(begun) =
+        frame(wire::stage_request::Kind::Begin(wire::StageBegin {
+            media_type: media_type.to_owned(),
+            byte_size: bytes.len() as u64,
+            source: wire::StageSource::Owned as i32,
+            ..Default::default()
+        }))
+    else {
+        panic!("staging did not begin")
+    };
+    let wire::stage_response::Kind::Chunked(_) =
+        frame(wire::stage_request::Kind::Chunk(wire::StageChunk {
+            staging_id: begun.staging_id.clone(),
+            seq: 0,
+            payload: bytes.to_vec(),
+        }))
+    else {
+        panic!("staging did not accept bytes")
+    };
+    let wire::stage_response::Kind::Handle(staged) =
+        frame(wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: begun.staging_id,
+        }))
+    else {
+        panic!("staging did not return a handle")
+    };
+    staged
+}
+
+fn pick_file(
+    handle: &Handle,
+    shown: &wire::RoomShown,
+    selector: &str,
+    name: &str,
+    media_type: &str,
+    staged: wire::StageHandle,
+) -> wire::RoomShown {
+    let requested = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::Send(wire::RoomSend {
+                    instance: shown.instance,
+                    event: Some(wire::RoomEvent {
+                        kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                            selector_id: selector.to_owned(),
+                        })),
+                    }),
+                })),
+            })),
+        })
+        .expect("picker request succeeds")
+        .kind
+        .expect("room response exists");
+    let wire::response::Kind::Room(requested) = requested else {
+        panic!("expected room response")
+    };
+    let effect = requested
+        .effects
+        .iter()
+        .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PickFile(_))))
+        .expect("file button asks the native picker");
+    handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::Send(wire::RoomSend {
+                    instance: shown.instance,
+                    event: Some(wire::RoomEvent {
+                        kind: Some(wire::room_event::Kind::EffectResult(
+                            wire::ShellEffectResult {
+                                effect_id: effect.effect_id,
+                                outcome: Some(wire::shell_effect_result::Outcome::Picked(
+                                    wire::ShellPicked {
+                                        items: vec![wire::ShellPickedItem {
+                                            name: name.to_owned(),
+                                            media_type: media_type.to_owned(),
+                                            size: staged.byte_size,
+                                            stage_handle: Some(staged),
+                                            ..Default::default()
+                                        }],
+                                    },
+                                )),
+                            },
+                        )),
+                    }),
+                })),
+            })),
+        })
+        .expect("picked file result succeeds")
+        .kind
+        .and_then(|answer| match answer {
+            wire::response::Kind::Room(response) => response.shown.into_iter().last(),
+            _ => None,
+        })
+        .expect("picked file returns the current room")
+}
+
+fn pick_photo(
+    handle: &Handle,
+    shown: &wire::RoomShown,
+    selector: &str,
+    name: &str,
+    staged: wire::StageHandle,
+) -> wire::RoomShown {
+    let requested = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::Send(wire::RoomSend {
+                    instance: shown.instance,
+                    event: Some(wire::RoomEvent {
+                        kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                            selector_id: selector.to_owned(),
+                        })),
+                    }),
+                })),
+            })),
+        })
+        .expect("photo picker request succeeds")
+        .kind
+        .expect("room response exists");
+    let wire::response::Kind::Room(requested) = requested else {
+        panic!("expected room response")
+    };
+    let effect = requested
+        .effects
+        .iter()
+        .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PickPhoto(_))))
+        .expect("Attach photo asks the native picker");
+    handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::Send(wire::RoomSend {
+                    instance: shown.instance,
+                    event: Some(wire::RoomEvent {
+                        kind: Some(wire::room_event::Kind::EffectResult(
+                            wire::ShellEffectResult {
+                                effect_id: effect.effect_id,
+                                outcome: Some(wire::shell_effect_result::Outcome::Picked(
+                                    wire::ShellPicked {
+                                        items: vec![wire::ShellPickedItem {
+                                            name: name.to_owned(),
+                                            media_type: "image/png".to_owned(),
+                                            size: staged.byte_size,
+                                            stage_handle: Some(staged),
+                                            ..Default::default()
+                                        }],
+                                    },
+                                )),
+                            },
+                        )),
+                    }),
+                })),
+            })),
+        })
+        .expect("picked photo result succeeds")
+        .kind
+        .and_then(|answer| match answer {
+            wire::response::Kind::Room(response) => response.shown.into_iter().last(),
+            _ => None,
+        })
+        .expect("picked photo returns the current room")
 }
 
 fn option_change(
@@ -382,6 +570,45 @@ fn emit_review_room_artifacts_when_opted_in() {
         &mut fixtures,
     );
 
+    let match_dir = tempfile::tempdir().expect("shared-phone match vault directory");
+    let match_people = phone(match_dir.path());
+    command(
+        &match_people,
+        "person.add",
+        json!({"id": PEOPLE_MATCH_EXISTING, "title": "Bob Smith"}),
+        "review-shared-phone-bob",
+    );
+    command(
+        &match_people,
+        "person.save_contact_point",
+        json!({"id": PEOPLE_MATCH_EXISTING, "kind": "phone", "value": "555 0199"}),
+        "review-shared-phone-bob-phone",
+    );
+    let match_root = open(&match_people, "people", "home", true);
+    let imported_contact = b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna Smith\r\nORG:North Studio\r\nTEL:555-0199\r\nEMAIL:anna@example.com\r\nEND:VCARD\r\n";
+    let match_preview = pick_file(
+        &match_people,
+        &match_root,
+        "more/import",
+        "contacts.vcf",
+        "text/vcard",
+        stage_bytes(&match_people, imported_contact, "text/vcard"),
+    );
+    let match_text = snapshot::render(match_preview.room.as_ref().expect("match preview room"));
+    assert!(
+        match_text.contains("Anna Smith → Bob Smith"),
+        "shared-phone review names both people before any merge: {match_text}"
+    );
+    stage_fixture(
+        &root,
+        "people_shared_phone_match_preview.pb",
+        &match_preview,
+        "people",
+        "Real staged vCard import review naming the existing Bob Smith match for Anna Smith; no import confirmation has been accepted",
+        "room_people_shared_phone_proposal::shared_phone_match_is_named_in_preview_cancelled_without_writes_then_confirmed",
+        &mut fixtures,
+    );
+
     let money_dir = tempfile::tempdir().expect("money vault directory");
     let money = phone(money_dir.path());
     command(
@@ -396,6 +623,17 @@ fn emit_review_room_artifacts_when_opted_in() {
         json!({"id": SAVINGS, "title": "Savings", "type": "savings", "currency": "USD", "opening_minor": 50000, "opening_on": "2026-01-01"}),
         "review-savings",
     );
+    for (id, title, external_ref) in [
+        (OFX_ACCOUNT_A, "OFX checking A", "BANK-1144"),
+        (OFX_ACCOUNT_B, "OFX checking B", "BANK-1155"),
+    ] {
+        command(
+            &money,
+            "account.add",
+            json!({"id": id, "title": title, "type": "checking", "currency": "USD", "external_ref": external_ref}),
+            &format!("review-{id}"),
+        );
+    }
     command(
         &money,
         "txn.add",
@@ -419,6 +657,193 @@ fn emit_review_room_artifacts_when_opted_in() {
         "category.add",
         json!({"id": DINING, "title": "Dining"}),
         "review-dining",
+    );
+    command(
+        &money,
+        "txn.add",
+        json!({
+            "id": TXN_SPLIT,
+            "account_id": ACCOUNT,
+            "posted_on": "2026-11-23",
+            "amount_minor": -6400,
+            "title": "Dinner with friends",
+            "splits": [
+                {"category_id": GROCERIES, "amount_minor": -4000, "memo": "Market"},
+                {"category_id": DINING, "amount_minor": -2400, "memo": "Cafe"}
+            ]
+        }),
+        "review-split-transaction",
+    );
+    command(
+        &money,
+        "rule.add",
+        json!({
+            "id": RULE_EDIT,
+            "match": "contains",
+            "text": "MKT FRESH",
+            "display_name": "Market Fresh",
+            "category_id": GROCERIES,
+            "position": 2.5
+        }),
+        "review-rule-edit",
+    );
+    let category_list = open(&money, "money/categories", "money", true);
+    let category_edit = tap(&money, &category_list, &format!("cat/{GROCERIES}/edit"));
+    let category_edit_text =
+        snapshot::render(category_edit.room.as_ref().expect("category editor"));
+    assert!(
+        category_edit_text.contains("Edit category"),
+        "{category_edit_text}"
+    );
+    assert!(
+        category_edit_text.contains("Groceries"),
+        "{category_edit_text}"
+    );
+    stage_fixture(
+        &root,
+        "money_category_edit.pb",
+        &category_edit,
+        &format!("money/category/{GROCERIES}/edit"),
+        "Existing category editor opened from the category row menu",
+        "room_money::category_editor_refuses_a_stale_title_and_undoes_a_fresh_rename",
+        &mut fixtures,
+    );
+    let rules = open(&money, "money/rules", "money", true);
+    let rule_edit = tap(&money, &rules, &format!("rule/{RULE_EDIT}/edit"));
+    let rule_edit_text = snapshot::render(rule_edit.room.as_ref().expect("rule editor"));
+    assert!(rule_edit_text.contains("Edit rule"), "{rule_edit_text}");
+    assert!(rule_edit_text.contains("MKT FRESH"), "{rule_edit_text}");
+    assert!(rule_edit_text.contains("2.5"), "{rule_edit_text}");
+    stage_fixture(
+        &root,
+        "money_rule_edit.pb",
+        &rule_edit,
+        &format!("money/rule/{RULE_EDIT}/edit"),
+        "Rule editor with exact stored fractional order and member-visible matching fields",
+        "room_money::rule_editor_refuses_stale_save_and_preserves_hidden_filters_on_edit_and_undo",
+        &mut fixtures,
+    );
+    let split_detail = open(&money, &format!("money/txn/{TXN_SPLIT}"), "home", true);
+    assert_eq!(
+        split_detail.room.as_ref().expect("transaction detail").key,
+        format!("money/txn/{TXN_SPLIT}")
+    );
+    let split_editor = open(
+        &money,
+        &format!("money/txn/{TXN_SPLIT}/edit"),
+        "home",
+        false,
+    );
+    let split_text = snapshot::render(split_editor.room.as_ref().expect("split editor"));
+    assert!(split_text.contains("Groceries"), "{split_text}");
+    assert!(split_text.contains("Dining"), "{split_text}");
+    stage_fixture(
+        &root,
+        "money_split_edit.pb",
+        &split_editor,
+        &format!("money/txn/{TXN_SPLIT}/edit"),
+        "Existing transaction form opened with both exact persisted split parts ready to edit",
+        "room_money::transaction_split_editor_saves_exact_parts_and_one_undo_restores_them",
+        &mut fixtures,
+    );
+    let split_remove_last = tap(&money, &split_editor, "split/1/remove");
+    let split_remove_first = tap(&money, &split_remove_last, "split/0/remove");
+    let split_cleared = tap(&money, &split_remove_first, "form/save");
+    let cleared_splits = Reader::open(money.path())
+        .expect("Money reader opens after split clear")
+        .run(
+            &money_reads::TXN_SPLITS,
+            &Args::new().text("txn", TXN_SPLIT),
+        )
+        .expect("cleared split rows read")
+        .rows;
+    assert!(
+        cleared_splits.is_empty(),
+        "actual form removal and Save clear all persisted split rows"
+    );
+    let split_cleared_room = split_cleared
+        .room
+        .as_ref()
+        .expect("cleared transaction detail");
+    let clear_status = split_cleared_room
+        .status_line
+        .as_ref()
+        .expect("clearing split parts offers an Undo");
+    assert_eq!(clear_status.action_label, "Undo");
+    let split_detail_key = format!("money/txn/{TXN_SPLIT}");
+    stage_fixture(
+        &root,
+        "money_split_cleared.pb",
+        &split_cleared,
+        &split_detail_key,
+        "Transaction detail after the member removed both split parts in the editor and saved; persisted split query is empty and the real Undo is available",
+        "room_money::transaction_split_editor_clears_all_parts_and_one_undo_restores_them",
+        &mut fixtures,
+    );
+    let split_restored = tap(&money, &split_cleared, &clear_status.action_selector_id);
+    let restored_splits = Reader::open(money.path())
+        .expect("Money reader opens after split Undo")
+        .run(
+            &money_reads::TXN_SPLITS,
+            &Args::new().text("txn", TXN_SPLIT),
+        )
+        .expect("restored split rows read")
+        .rows;
+    assert_eq!(
+        restored_splits.len(),
+        2,
+        "one Undo restores both split parts"
+    );
+    assert_eq!(restored_splits[0].category_id, GROCERIES);
+    assert_eq!(restored_splits[0].amount_minor, -4000);
+    assert_eq!(restored_splits[0].memo.as_deref(), Some("Market"));
+    assert_eq!(restored_splits[1].category_id, DINING);
+    assert_eq!(restored_splits[1].amount_minor, -2400);
+    assert_eq!(restored_splits[1].memo.as_deref(), Some("Cafe"));
+    stage_fixture(
+        &root,
+        "money_split_cleared_undo.pb",
+        &split_restored,
+        &split_detail_key,
+        "Transaction detail after one Undo restored the exact original ordered split rows",
+        "room_money::transaction_split_editor_clears_all_parts_and_one_undo_restores_them",
+        &mut fixtures,
+    );
+    let ofx = br#"OFXHEADER:100
+DATA:OFXSGML
+VERSION:102
+SECURITY:NONE
+ENCODING:USASCII
+CHARSET:1252
+COMPRESSION:NONE
+OLDFILEUID:NONE
+NEWFILEUID:NONE
+
+<OFX><BANKMSGSRSV1>
+<STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><BANKID>0001<ACCTID>BANK-1144</BANKACCTFROM><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261120<TRNAMT>-12.50<FITID>review-ofx-a<NAME>First statement</STMTTRN></BANKTRANLIST><LEDGERBAL><BALAMT>100.00<DTASOF>20261120</LEDGERBAL></STMTRS></STMTTRNRS>
+<STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><BANKID>0001<ACCTID>BANK-1155</BANKACCTFROM><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261121<TRNAMT>-23.75<FITID>review-ofx-b<NAME>Second statement</STMTTRN></BANKTRANLIST><LEDGERBAL><BALAMT>200.00<DTASOF>20261121</LEDGERBAL></STMTRS></STMTTRNRS>
+</BANKMSGSRSV1></OFX>"#;
+    let import = open(&money, "money/import-csv", "home", true);
+    let ofx_choice = pick_file(
+        &money,
+        &import,
+        "csv/pick",
+        "two-accounts.ofx",
+        "application/x-ofx",
+        stage_bytes(&money, ofx, "application/x-ofx"),
+    );
+    let ofx_text = snapshot::render(ofx_choice.room.as_ref().expect("OFX account choices"));
+    assert!(ofx_text.contains("OFX checking A"), "{ofx_text}");
+    assert!(ofx_text.contains("OFX checking B"), "{ofx_text}");
+    assert!(ofx_text.contains("Choose an account"), "{ofx_text}");
+    stage_fixture(
+        &root,
+        "money_ofx_account_choice.pb",
+        &ofx_choice,
+        "money/import-csv",
+        "Real two-account OFX preview waiting for the member's account choice",
+        "room_money::ofx_account_choice_imports_rows_and_checkpoint_with_one_undo",
+        &mut fixtures,
     );
     let money_root = open(&money, "money", "home", true);
     stage_fixture(
@@ -619,6 +1044,36 @@ fn emit_review_room_artifacts_when_opted_in() {
         "review_room_artifacts::emit_review_room_artifacts_when_opted_in",
         &mut fixtures,
     );
+    const RECEIPT_PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60,
+        0x60, 0x60, 0xf8, 0x0f, 0x00, 0x01, 0x04, 0x01, 0x00, 0x5f, 0xe5, 0xc3, 0x4b, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let receipt_attached = pick_photo(
+        &money,
+        &money_detail,
+        "attachments/photo",
+        "receipt.png",
+        stage_bytes(&money, RECEIPT_PNG, "image/png"),
+    );
+    let receipt_text = snapshot::render(
+        receipt_attached
+            .room
+            .as_ref()
+            .expect("attached receipt detail"),
+    );
+    assert!(receipt_text.contains("receipt.png"), "{receipt_text}");
+    stage_fixture(
+        &root,
+        "money_receipt_attached.pb",
+        &receipt_attached,
+        &format!("money/txn/{TXN}"),
+        "Transaction detail after a real staged receipt attachment through the Room picker",
+        "room_money::transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment",
+        &mut fixtures,
+    );
 
     command(
         &money,
@@ -789,8 +1244,8 @@ fn emit_review_room_artifacts_when_opted_in() {
         "coverage_notes": [
             "These artifacts prove Rust Room output only; they are not native-device approval.",
             "Owner authentication, OS save sheets, clipboard behavior, and hardware picker behavior are not simulated.",
-            "This capture includes the unanswered ambiguous slash-date question with import blocked, the preview after explicit date order choice, CSV mapping, account currency confirmation, linked transfer, a second statement import reporting one unchanged row, and split statement-says detail.",
-            "People captures cover root/detail, populated editor, version list, link picker, selection mode, and a real registered Phone-stated title difference. The link picker capture does not commit a link; the selection capture does not commit a bulk action.",
+            "This capture includes category and rule edit forms, populated and cleared split editors with restored-after-Undo detail, a two-account OFX choice, the unanswered ambiguous slash-date question with import blocked, the preview after explicit date order choice, CSV mapping, account currency confirmation, linked transfer, a second statement import reporting one unchanged row, and split statement-says detail.",
+            "People captures cover root/detail, populated editor, version list, link picker, selection mode, a real registered Phone-stated title difference, and the named shared-phone import review. The link picker capture does not commit a link; the selection capture does not commit a bulk action; the shared-phone review remains before import confirmation.",
             "People import review/confirmation, successful vCard export, attachment staging, OS clipboard, and native share sheets are not captured here. Import and effect outcomes remain shell-owned; see room_people and room_link_picker behavior tests for supported interactions.",
             "Each fixture records its source behavior test or registered-command sequence in the fixture manifest; unsupported or native-owned work is stated here rather than drawn as completed."
         ]

@@ -40,6 +40,10 @@ impl centraid_core::device::widget::Words for English {
     fn counts(&self, events: u64, tasks: u64) -> String {
         format!("{events} events, {tasks} tasks")
     }
+
+    fn health_nothing_yet(&self) -> String {
+        "Nothing yet today".to_owned()
+    }
 }
 
 impl Words for English {
@@ -122,6 +126,59 @@ impl World {
             json!({ "id": e, "title": "Dentist", "starts": starts, "timing": "zoned", "zone": "UTC" }),
         );
         e
+    }
+
+    fn recurring_event(
+        &self,
+        n: u64,
+        title: &str,
+        starts: &str,
+        timing: &str,
+        zone: Option<&str>,
+        rule: &str,
+    ) -> String {
+        let e = id(n);
+        let mut input = json!({
+            "id": e,
+            "title": title,
+            "starts": starts,
+            "timing": timing,
+            "rule": rule,
+        });
+        if let Some(zone) = zone {
+            input["zone"] = json!(zone);
+        }
+        self.run("event.propose", input);
+        e
+    }
+
+    fn occurrence(&self, event: &str, original_start: &str, action: &str, changes: Value) {
+        let mut input = json!({
+            "id": event,
+            "original_start": original_start,
+            "action": action,
+            "expected_current": {
+                "exists": false,
+                "series_timing": null,
+                "cancelled": null,
+                "starts": null,
+                "ends": null,
+                "timing": null,
+                "zone": null,
+                "title": null,
+                "description": null,
+                "url": null,
+                "location": null,
+                "place_id": null,
+            }
+        });
+        for (key, value) in changes
+            .as_object()
+            .expect("occurrence changes are an object")
+        {
+            input[key] = value.clone();
+        }
+        self.run("event.edit_occurrence", input);
     }
 
     fn task(&self, n: u64, due: &str) -> String {
@@ -988,6 +1045,10 @@ fn widget(world: &World) -> serde_json::Value {
 }
 
 fn refresh_widget(world: &World) -> bool {
+    refresh_widget_at(world, NOW, "UTC")
+}
+
+fn refresh_widget_at(world: &World, now: i64, zone: &str) -> bool {
     let store = world.handle.device().unwrap();
     world
         .handle
@@ -998,8 +1059,8 @@ fn refresh_widget(world: &World) -> bool {
                     Ok(centraid_core::device::widget::refresh(
                         c,
                         &store,
-                        NOW,
-                        "UTC",
+                        now,
+                        zone,
                         &owner_vault_id,
                         &English,
                     ))
@@ -1008,6 +1069,287 @@ fn refresh_widget(world: &World) -> bool {
         })
         .unwrap()
         .unwrap()
+}
+
+#[test]
+fn the_today_widget_projects_recurrences_and_their_occurrence_exceptions() {
+    let world = World::new();
+    let daily = world.recurring_event(
+        700,
+        "Daily",
+        "2026-11-24T10:00:00.000Z",
+        "zoned",
+        Some("UTC"),
+        "FREQ=DAILY",
+    );
+    world.occurrence(
+        &daily,
+        "2026-11-26T10:00:00.000Z",
+        "override",
+        json!({ "title": "Daily title override" }),
+    );
+    let skipped = world.recurring_event(
+        701,
+        "Skipped",
+        "2026-11-24T12:00:00.000Z",
+        "zoned",
+        Some("UTC"),
+        "FREQ=DAILY",
+    );
+    world.occurrence(&skipped, "2026-11-26T12:00:00.000Z", "skip", json!({}));
+    let moved = world.recurring_event(
+        702,
+        "Moved",
+        "2026-11-20T14:00:00.000Z",
+        "zoned",
+        Some("UTC"),
+        "FREQ=WEEKLY",
+    );
+    world.occurrence(
+        &moved,
+        "2026-11-20T14:00:00.000Z",
+        "override",
+        json!({
+            "starts": "2026-11-26T15:00:00.000Z",
+            "ends": "2026-11-26T15:30:00.000Z",
+            "timing": "zoned",
+            "title": "Moved into today"
+        }),
+    );
+
+    assert!(refresh_widget(&world));
+    let snapshot = widget(&world);
+    assert_eq!(snapshot["summary"], "2 events, 0 tasks");
+    let titles: Vec<&str> = snapshot["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Daily title override", "Moved into today"]);
+    assert!(
+        snapshot["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|line| line["url"].as_str().unwrap().contains(&world.vault_id()))
+    );
+}
+
+#[test]
+fn the_today_widget_uses_member_day_dst_and_multiday_occurrence_ranges() {
+    let world = World::new();
+    let zoned = world.recurring_event(
+        710,
+        "Zoned after DST",
+        "2026-10-31T09:00",
+        "zoned",
+        Some("America/Los_Angeles"),
+        "FREQ=DAILY",
+    );
+    let floating = world.recurring_event(
+        711,
+        "Floating",
+        "2026-11-01T08:00",
+        "floating",
+        None,
+        "FREQ=DAILY",
+    );
+    let all_day = id(712);
+    world.run(
+        "event.propose",
+        json!({
+            "id": all_day,
+            "title": "Multi-day all day",
+            "starts": "2026-10-31",
+            "ends": "2026-11-02",
+            "timing": "all-day",
+            "rule": "FREQ=DAILY"
+        }),
+    );
+
+    let now =
+        centraid_vault::time::recurrence::parse_instant_ms("2026-11-01T16:30:00.000Z").unwrap();
+    assert!(refresh_widget_at(&world, now, "America/Los_Angeles"));
+    let snapshot = widget(&world);
+    assert_eq!(snapshot["day"], "2026-11-01");
+    assert_eq!(snapshot["summary"], "4 events, 0 tasks");
+    let titles: Vec<&str> = snapshot["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["text"].as_str().unwrap())
+        .collect();
+    assert!(titles.contains(&"Floating"));
+    assert!(titles.contains(&"Multi-day all day"));
+    let zone = centraid_vault::time::FireZone::named("America/Los_Angeles").unwrap();
+    let from = centraid_domain::civil::day_start(&zone, "2026-11-01").unwrap();
+    let to = centraid_domain::civil::day_start(&zone, "2026-11-02").unwrap();
+    let direct = world
+        .handle
+        .with_vault(|vault| {
+            vault
+                .read(|connection| {
+                    Ok(centraid_domain::glance::today(
+                        connection,
+                        &centraid_domain::glance::Day {
+                            day: "2026-11-01",
+                            from: &from,
+                            to: &to,
+                            floating_from: "2026-11-01T00:00",
+                            floating_to: "2026-11-01T23:59",
+                            zone: &zone,
+                        },
+                    )?)
+                })
+                .map_err(Into::into)
+        })
+        .unwrap();
+    assert_eq!(direct.events.len(), 4);
+    assert!(
+        direct
+            .events
+            .iter()
+            .any(|item| { item.id == zoned && item.at == "2026-11-01T17:00:00.000Z" })
+    );
+    assert!(direct.events.iter().any(|item| item.id == floating));
+    assert_eq!(
+        direct
+            .events
+            .iter()
+            .filter(|item| item.id == all_day)
+            .count(),
+        2,
+        "both overlapping occurrences of the multi-day all-day series are counted"
+    );
+}
+
+#[test]
+fn today_includes_late_member_day_floating_and_future_anchor_moved_occurrences() {
+    let world = World::new();
+    let late_floating = world.recurring_event(
+        720,
+        "Late floating occurrence",
+        "2026-11-27T23:59",
+        "floating",
+        None,
+        "FREQ=DAILY",
+    );
+    let future_anchor = world.recurring_event(
+        721,
+        "Future anchor",
+        "2026-11-30T09:00",
+        "floating",
+        None,
+        "FREQ=DAILY",
+    );
+    world.occurrence(
+        &future_anchor,
+        "2026-11-30T09:00",
+        "override",
+        json!({
+            "starts": "2026-11-27T23:59",
+            "ends": "2026-11-28T00:30",
+            "timing": "floating",
+            "title": "Moved from future anchor"
+        }),
+    );
+
+    let now =
+        centraid_vault::time::recurrence::parse_instant_ms("2026-11-26T12:00:00.000Z").unwrap();
+    assert!(refresh_widget_at(&world, now, "Pacific/Kiritimati"));
+    let snapshot = widget(&world);
+    assert_eq!(snapshot["day"], "2026-11-27");
+    assert_eq!(snapshot["summary"], "2 events, 0 tasks");
+    let titles: Vec<&str> = snapshot["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["text"].as_str().unwrap())
+        .collect();
+    assert!(titles.contains(&"Late floating occurrence"));
+    assert!(titles.contains(&"Moved from future anchor"));
+    let lines = snapshot["lines"].as_array().unwrap();
+    for (title, id) in [
+        ("Late floating occurrence", &late_floating),
+        ("Moved from future anchor", &future_anchor),
+    ] {
+        let line = lines
+            .iter()
+            .find(|line| line["text"] == title)
+            .expect("each occurrence has a titled widget line");
+        assert_eq!(
+            line["url"],
+            centraid_core::device::open_url::link_owned("event", id, &world.vault_id())
+        );
+    }
+}
+
+#[test]
+fn widget_orders_floating_and_zoned_events_by_member_instant_with_id_ties() {
+    let world = World::new();
+    let zoned_late = id(730);
+    let floating_early = id(731);
+    let zoned_tie = id(732);
+    world.run(
+        "event.propose",
+        json!({
+            "id": zoned_late,
+            "title": "Zoned 09Z",
+            "starts": "2026-11-01T09:00:00.000Z",
+            "timing": "zoned",
+            "zone": "UTC"
+        }),
+    );
+    world.run(
+        "event.propose",
+        json!({
+            "id": floating_early,
+            "title": "Floating 10",
+            "starts": "2026-11-01T10:00",
+            "timing": "floating"
+        }),
+    );
+    world.run(
+        "event.propose",
+        json!({
+            "id": zoned_tie,
+            "title": "Zoned 01Z",
+            "starts": "2026-11-01T01:00:00.000Z",
+            "timing": "zoned",
+            "zone": "UTC"
+        }),
+    );
+
+    let now =
+        centraid_vault::time::recurrence::parse_instant_ms("2026-11-01T04:00:00.000Z").unwrap();
+    assert!(refresh_widget_at(&world, now, "Asia/Tokyo"));
+    let snapshot = widget(&world);
+    let titles: Vec<&str> = snapshot["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Floating 10", "Zoned 01Z", "Zoned 09Z"]);
+    let urls: Vec<&str> = snapshot["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            centraid_core::device::open_url::link_owned(
+                "event",
+                &floating_early,
+                &world.vault_id()
+            ),
+            centraid_core::device::open_url::link_owned("event", &zoned_tie, &world.vault_id()),
+            centraid_core::device::open_url::link_owned("event", &zoned_late, &world.vault_id())
+        ]
+    );
 }
 
 #[test]

@@ -1,7 +1,9 @@
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::{chat as reads, entity as entity_reads};
+use centraid_domain::apps::{chat as reads, entity as entity_reads, locker as locker_reads};
 use centraid_domain::read::Args;
 use serde_json::json;
+use std::collections::BTreeMap;
+use zeroize::Zeroizing;
 
 use super::blocks::{self, Confirm, glyph};
 use super::form::{self, Explicit, Save};
@@ -47,6 +49,8 @@ pub fn registry() -> Registry {
             {
                 return Some(Box::new(ThreadDetailRoom {
                     id: thread_id.to_owned(),
+                    revealed: BTreeMap::new(),
+                    reveal_targets: BTreeMap::new(),
                 }));
             }
             None
@@ -316,6 +320,14 @@ impl RoomScreen for ThreadsListRoom {
 
 struct ThreadDetailRoom {
     id: String,
+    revealed: BTreeMap<String, Zeroizing<String>>,
+    reveal_targets: BTreeMap<String, (String, String)>,
+}
+
+impl ThreadDetailRoom {
+    fn card_key(ordinal: i64, position: f64, field_id: &str) -> String {
+        format!("{ordinal}:{}:{field_id}", position.to_bits())
+    }
 }
 
 impl RoomScreen for ThreadDetailRoom {
@@ -364,6 +376,7 @@ impl RoomScreen for ThreadDetailRoom {
             .unwrap_or_default();
 
         let mut msg_blocks = Vec::new();
+        self.reveal_targets.clear();
         for msg in &messages {
             let role_label = if msg.role == "user" {
                 words::role_you(EN)
@@ -459,6 +472,9 @@ impl RoomScreen for ThreadDetailRoom {
                         .unwrap_or("Untitled");
                     let kind = card.entity_kind.as_deref().unwrap_or_default();
                     let meta = match card.qualifier.as_deref() {
+                        Some(q) if kind == "locker_item" && q.starts_with("reveal_") => {
+                            crate::strings::locker::title(EN).to_owned()
+                        }
                         Some(q) if !kind.is_empty() => format!("{kind} · {q}"),
                         Some(q) => q.to_owned(),
                         None => kind.to_owned(),
@@ -477,6 +493,56 @@ impl RoomScreen for ThreadDetailRoom {
                                 .into_block(),
                         );
                     }
+                    if kind == "locker_item"
+                        && let Some(column) = card
+                            .qualifier
+                            .as_deref()
+                            .and_then(|qualifier| qualifier.strip_prefix("reveal_"))
+                    {
+                        let fields = b
+                            .run(
+                                &locker_reads::FIELDS_OF_ITEM,
+                                &Args::new().text("item_id", eid),
+                            )
+                            .map(|answer| answer.rows)
+                            .unwrap_or_default();
+                        if let Some(field) = fields.iter().find(|field| {
+                            field.field_key.as_deref() == Some(column)
+                                && matches!(field.kind.as_str(), "sealed" | "otp")
+                        }) {
+                            let card_key = Self::card_key(msg.ordinal, card.position, &field.id);
+                            let reveal_tag = format!("chat:reveal:{card_key}");
+                            let mut fact = if let Some(value) = self.revealed.get(&card_key) {
+                                let mut fact = blocks::fact(
+                                    &field.label,
+                                    value.as_str(),
+                                    wire::RoomFactKind::Secret,
+                                );
+                                fact.sealed = false;
+                                fact
+                            } else {
+                                blocks::sealed_fact(
+                                    &mut b.sel,
+                                    &field.label,
+                                    &format!("chat/card/{card_key}"),
+                                    Handler::Tag(reveal_tag.clone()),
+                                )
+                            };
+                            if self.revealed.contains_key(&card_key) {
+                                fact.copy_selector_id = b.sel.on(
+                                    format!("chat/card/{card_key}/copy"),
+                                    Handler::Tag(format!("chat:copy:{card_key}")),
+                                );
+                                fact.reveal_selector_id = b.sel.on(
+                                    format!("chat/card/{card_key}/hide"),
+                                    Handler::Tag(format!("chat:hide:{card_key}")),
+                                );
+                            }
+                            self.reveal_targets
+                                .insert(card_key.clone(), (eid.to_owned(), field.id.clone()));
+                            msg_blocks.push(blocks::facts(vec![fact]));
+                        }
+                    }
                 } else {
                     msg_blocks.push(
                         blocks::still_row(&mut b.sel, &card_id, &words::deleted_card(EN))
@@ -486,6 +552,9 @@ impl RoomScreen for ThreadDetailRoom {
                 }
             }
         }
+
+        self.revealed
+            .retain(|key, _| self.reveal_targets.contains_key(key));
 
         let mut blocks_out = Vec::new();
         blocks_out.push(blocks::empty(
@@ -522,10 +591,94 @@ impl RoomScreen for ThreadDetailRoom {
         if let Some(scope) = thread.scope.as_deref() {
             frame = frame.subtitle(scope);
         }
-        frame.ready(blocks_out).build()
+        let mut frame = frame.ready(blocks_out);
+        if !self.revealed.is_empty() {
+            frame = frame.secure();
+        }
+        frame.build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+    fn clear_ephemeral(&mut self) {
+        self.revealed.clear();
+        self.reveal_targets.clear();
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(card_key) = tag.strip_prefix("chat:reveal:") {
+            if let Input::Effect(result) = input {
+                let Some((item_id, field_id)) = self.reveal_targets.get(card_key) else {
+                    return Outcome::default();
+                };
+                return match &result.outcome {
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.cancelled => {
+                        Outcome::default()
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.no_passcode => {
+                        Outcome::refuse(&crate::strings::locker::wall_no_passcode(EN))
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.passed => {
+                        if e.door.locker_unlock().is_err() {
+                            return Outcome::refuse(&crate::strings::locker::wall_unlock_failed(
+                                EN,
+                            ));
+                        }
+                        match e.door.locker_reveal_field(item_id, field_id) {
+                            Ok(value) => {
+                                self.revealed.insert(card_key.to_owned(), value);
+                                Outcome::default()
+                            }
+                            Err(_) => {
+                                Outcome::refuse(&crate::strings::locker::wall_unlock_failed(EN))
+                            }
+                        }
+                    }
+                    Some(wire::shell_effect_result::Outcome::Failed(failed))
+                        if failed.cancelled =>
+                    {
+                        Outcome::default()
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(_)) => {
+                        let _ = e.door.locker_unlock_failed();
+                        Outcome::refuse(&crate::strings::locker::wall_unlock_failed(EN))
+                    }
+                    _ => Outcome::refuse(&crate::strings::locker::wall_unlock_failed(EN)),
+                };
+            }
+            if matches!(input, Input::Tap) {
+                if !self.reveal_targets.contains_key(card_key) {
+                    return Outcome::default();
+                }
+                return Outcome::effect(
+                    &format!("chat:reveal:{card_key}"),
+                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
+                        reason: crate::strings::locker::item_reveal_note(EN),
+                        ..wire::ShellOwnerCheck::default()
+                    }),
+                );
+            }
+        }
+        if let Some(card_key) = tag.strip_prefix("chat:hide:") {
+            self.revealed.remove(card_key);
+            return Outcome::default();
+        }
+        if let Some(card_key) = tag.strip_prefix("chat:copy:") {
+            if let Some(value) = self.revealed.get(card_key) {
+                let Some((item_id, _)) = self.reveal_targets.get(card_key) else {
+                    return Outcome::default();
+                };
+                if e.door
+                    .command_result("locker.mark_used", &json!({ "item_id": item_id }))
+                    .is_err()
+                {
+                    return Outcome::refuse(&crate::strings::locker::item_copy_failed(EN));
+                }
+                return Outcome::effect(
+                    "locker:copy",
+                    super::locker::clipboard_copy(e.door, value.as_str()),
+                );
+            }
+            return Outcome::default();
+        }
         match tag {
             "chat:send" => Outcome::refuse(&words::assistant_unavailable(EN)),
             _ => Outcome::default(),

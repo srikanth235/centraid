@@ -33,20 +33,14 @@ pub(crate) fn apply(
     }
 }
 
-fn measurement_log(world: &mut World, now: &str, input: &Value) -> Result<Ran, String> {
+fn measurement_log(world: &mut World, _now: &str, input: &Value) -> Result<Ran, String> {
     let (day, metric) = measurement_key(input)?;
-    let today = crate::native::world::local_stamp(&world.zone, now)
-        .ok_or_else(|| "error: park cannot determine the member's local day".to_owned())?
-        .date;
-    let floor = today
-        .checked_sub(jiff::Span::new().days(crate::native::world::HEALTH_DAYS))
-        .map_err(|error| format!("error: health window is out of range: {error}"))?;
     let day_date = day
         .parse::<jiff::civil::Date>()
         .map_err(|error| format!("error: invalid measurement day: {error}"))?;
-    if day_date < floor || day_date >= today {
+    if day_date.to_string() != day {
         return Err(format!(
-            "error: measurement day {day} is outside the completed Health rows in World"
+            "error: measurement day {day} must be canonical YYYY-MM-DD"
         ));
     }
     let person = input

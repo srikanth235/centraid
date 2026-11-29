@@ -522,6 +522,7 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "image",
+ "jiff",
  "jsonschema",
  "prost",
  "rand",
@@ -681,6 +682,7 @@ name = "centraid-nativetools"
 version = "1.0.0-alpha.0"
 dependencies = [
  "base64 0.22.1",
+ "blake3",
  "centraid-assist",
  "centraid-domain",
  "centraid-ontology",
@@ -727,6 +729,7 @@ dependencies = [
  "centraid-vault",
  "prost",
  "rand",
+ "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",

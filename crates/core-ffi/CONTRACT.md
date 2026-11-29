@@ -44,7 +44,7 @@ Test: `inputs_are_borrowed_for_the_call_and_never_retained`
 
 `centraid_call` may be entered from any number of threads on one handle. This layer takes **no lock of its own**.
 
-_Why, precisely:_ the honest version of this clause is that the FFI is never the bottleneck. The core's own serialisation is another matter — in wave 2 `crates/core` holds one mutex over the vault (D-1020-D2-9, with the three options and the reason in `crates/core/src/handle.rs`), so two concurrent reads of the vault do serialise _there_. When that becomes a reader pool inside `crates/vault`, no shell changes, because this clause never promised the vault was concurrent — only that this boundary adds nothing.
+_Why, precisely:_ the honest version of this clause is that the FFI is never the bottleneck. The core's own serialisation is another matter — it holds one mutex over the vault, so two concurrent reads of the vault do serialise _there_. The reason and the options for replacing that mutex are documented in [`crates/core/README.md`](../core/README.md#one-mutex-over-the-vault-d-1020-d2-9). When that becomes a reader pool inside `crates/vault`, no shell changes, because this clause never promised the vault was concurrent — only that this boundary adds nothing.
 
 Test: `call_is_reentrant_across_threads_and_the_ffi_adds_no_lock`
 

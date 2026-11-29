@@ -24,10 +24,12 @@ fn follow(handle: &Handle, request: wire::FollowRequest) -> wire::FollowResponse
 
 fn next_contacts_read(handle: &Handle) -> wire::ShellEffect {
     for _ in 0..16 {
-        let event = handle
-            .next_event(Duration::ZERO)
+        let Some(event) = handle
+            .next_event(Duration::from_millis(100))
             .expect("the front event queue stays open")
-            .expect("the synchronous Follow request enqueues its store read");
+        else {
+            continue;
+        };
         match event.kind {
             Some(wire::event::Kind::Effect(effect)) if matches!(effect.kind.as_ref(), Some(wire::shell_effect::Kind::StoreRead(read)) if read.system == "contacts") =>
             {

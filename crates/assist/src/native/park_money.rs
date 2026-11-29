@@ -1,9 +1,9 @@
 //! Faithful projections for Money writes whose complete visible state is in `World`.
 //!
-//! Transaction creation, filing, and visible line edits are projected from the bounded ledger in
-//! World. Rule changes use the exact pattern and category facts projected with each rule. Split
-//! replacement and applying rules across the ledger remain unsupported because World does not
-//! carry all split parts or every matching transaction.
+//! Transaction creation, filing, visible line edits, and exact split replacement are projected
+//! from the bounded ledger in World. Rule changes use the exact pattern and category facts
+//! projected with each rule. Applying rules across the ledger remains unsupported because World
+//! does not carry every matching transaction.
 
 use serde_json::{Value, json};
 
@@ -65,7 +65,8 @@ pub(crate) fn apply(
         "rule.add" => add_rule(world, now, input),
         "rule.edit" => edit_rule(world, now, input),
         "rule.delete" => delete_rule(world, input),
-        "txn.split" | "rule.apply" => Err(format!(
+        "txn.split" => split_transaction(world, input),
+        "rule.apply" => Err(format!(
             "error: park_money cannot faithfully project {command} from the current World fields"
         )),
         other => Err(format!("error: park_money has no patch for {other}")),
@@ -79,6 +80,139 @@ fn category_name(world: &World, id: &str) -> Result<String, String> {
         .filter(|row| !row.trashed)
         .map(|row| row.name.clone())
         .ok_or_else(|| format!("error: category {id} is outside the bounded World"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ProjectedSplit {
+    position: String,
+    category_id: String,
+    amount_minor: i64,
+    memo: Option<String>,
+}
+
+fn transaction_splits(row: &Row, id: &str) -> Result<Vec<ProjectedSplit>, String> {
+    if row.extra.get("txn_splits_complete").map(String::as_str) != Some("true") {
+        return Err(format!(
+            "error: transaction {id} split parts are incomplete in World"
+        ));
+    }
+    let split_count = row
+        .extra
+        .get("txn_split_count")
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|count| *count <= 50)
+        .ok_or_else(|| format!("error: transaction {id} lacks bounded split metadata"))?;
+    let raw = row
+        .extra
+        .get("txn_splits_json")
+        .ok_or_else(|| format!("error: transaction {id} lacks complete split parts"))?;
+    let parts = serde_json::from_str::<Vec<ProjectedSplit>>(raw)
+        .map_err(|_| format!("error: transaction {id} has malformed split parts"))?;
+    if parts.len() != split_count {
+        return Err(format!(
+            "error: transaction {id} split count does not match its parts"
+        ));
+    }
+    Ok(parts)
+}
+
+fn proposed_splits(
+    world: &World,
+    id: &str,
+    parts: &[Value],
+    amount_minor: i64,
+) -> Result<Vec<ProjectedSplit>, String> {
+    if parts.len() > 50 {
+        return Err("error: transaction split count exceeds the command bound".to_owned());
+    }
+    let mut total = 0_i64;
+    let mut projected = Vec::with_capacity(parts.len());
+    for (index, part) in parts.iter().enumerate() {
+        let object = part
+            .as_object()
+            .ok_or_else(|| "error: transaction split part is not an object".to_owned())?;
+        if let Some(field) = object
+            .keys()
+            .find(|field| !["category_id", "amount_minor", "memo"].contains(&field.as_str()))
+        {
+            return Err(format!(
+                "error: transaction split part has unknown field `{field}`"
+            ));
+        }
+        let category_id = part
+            .get("category_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "error: transaction split category_id is missing".to_owned())?;
+        let _ = category_name(world, category_id)?;
+        let part_amount = part
+            .get("amount_minor")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| "error: transaction split amount_minor must be an integer".to_owned())?;
+        total = total
+            .checked_add(part_amount)
+            .ok_or_else(|| "error: transaction split amounts overflow".to_owned())?;
+        let memo = match part.get("memo") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(memo)) if memo.len() <= 500 => Some(memo.clone()),
+            Some(_) => return Err("error: transaction split memo is invalid".to_owned()),
+        };
+        projected.push(ProjectedSplit {
+            position: (index + 1).to_string(),
+            category_id: category_id.to_owned(),
+            amount_minor: part_amount,
+            memo,
+        });
+    }
+    if total != amount_minor {
+        return Err(format!(
+            "error: transaction {id} split amounts do not match its amount"
+        ));
+    }
+    Ok(projected)
+}
+
+fn same_split_parts(left: &[ProjectedSplit], right: &[ProjectedSplit]) -> bool {
+    left.iter().zip(right).all(|(left, right)| {
+        left.category_id == right.category_id
+            && left.amount_minor == right.amount_minor
+            && left.memo == right.memo
+    }) && left.len() == right.len()
+}
+
+fn apply_split_projection(
+    row: &mut Row,
+    parts: &[ProjectedSplit],
+    first_category_title: Option<String>,
+) -> Result<(), String> {
+    row.extra.insert("txn_split_count", parts.len().to_string());
+    row.extra.insert("txn_splits_complete", "true".to_owned());
+    let json_parts = parts
+        .iter()
+        .map(|part| {
+            json!({
+                "position": part.position,
+                "category_id": part.category_id,
+                "amount_minor": part.amount_minor,
+                "memo": part.memo,
+            })
+        })
+        .collect::<Vec<_>>();
+    row.extra.insert(
+        "txn_splits_json",
+        serde_json::Value::Array(json_parts).to_string(),
+    );
+    if let Some(first) = parts.first() {
+        let title = first_category_title
+            .ok_or_else(|| "error: first split category title is absent".to_owned())?;
+        row.fields.insert("category", Val::Text(title));
+        row.extra
+            .insert("txn_category_id", first.category_id.clone());
+    } else {
+        row.fields.remove("category");
+        row.extra.insert("txn_category_id", String::new());
+    }
+    Ok(())
 }
 
 fn add_transaction(world: &mut World, now: &str, input: &Value) -> Result<Ran, String> {
@@ -152,38 +286,22 @@ fn add_transaction(world: &mut World, now: &str, input: &Value) -> Result<Ran, S
     if single_category.is_some() && splits.is_some() {
         return Err("error: txn.add cannot specify category_id and splits together".to_owned());
     }
-    let (category_id, split_count) = if let Some(category) = single_category {
+    let (category_id, split_parts) = if let Some(category) = single_category {
         let _ = category_name(world, category)?;
-        (Some(category.to_owned()), 1)
+        (
+            Some(category.to_owned()),
+            vec![ProjectedSplit {
+                position: "1".to_owned(),
+                category_id: category.to_owned(),
+                amount_minor: amount,
+                memo: None,
+            }],
+        )
     } else if let Some(splits) = splits {
-        if splits.len() > 50 {
-            return Err("error: txn.add split count exceeds the command bound".to_owned());
-        }
-        let mut total = 0_i64;
-        let mut first = None;
-        for part in splits {
-            let category = part
-                .get("category_id")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "error: txn.add split category_id is missing".to_owned())?;
-            let _ = category_name(world, category)?;
-            let part_amount = part
-                .get("amount_minor")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| "error: txn.add split amount_minor must be an integer".to_owned())?;
-            total = total
-                .checked_add(part_amount)
-                .ok_or_else(|| "error: txn.add split amounts overflow".to_owned())?;
-            first.get_or_insert_with(|| category.to_owned());
-        }
-        if total != amount {
-            return Err(
-                "error: txn.add split amounts do not match the transaction amount".to_owned(),
-            );
-        }
-        (first, splits.len())
+        let parts = proposed_splits(world, id, splits, amount)?;
+        (parts.first().map(|part| part.category_id.clone()), parts)
     } else {
-        (None, 0)
+        (None, Vec::new())
     };
     let mut fields = std::collections::BTreeMap::from([
         ("amount", Val::Money(amount, currency)),
@@ -195,8 +313,14 @@ fn add_transaction(world: &mut World, now: &str, input: &Value) -> Result<Ran, S
     }
     let mut extra = std::collections::BTreeMap::new();
     extra.insert("txn_account_id", account_id.to_owned());
-    extra.insert("txn_split_count", split_count.to_string());
+    extra.insert("txn_split_count", split_parts.len().to_string());
     extra.insert("txn_category_id", category_id.unwrap_or_default());
+    extra.insert("txn_splits_complete", "true".to_owned());
+    extra.insert(
+        "txn_splits_json",
+        serde_json::to_string(&split_parts)
+            .map_err(|_| "error: transaction split projection could not serialize".to_owned())?,
+    );
     world.rows.insert(
         (Kind::Transaction, id.to_owned()),
         Row {
@@ -224,6 +348,8 @@ fn edit_transaction(world: &mut World, now: &str, input: &Value) -> Result<Ran, 
             "amount_minor",
             "account_id",
             "status",
+            "memo",
+            "splits",
             "expected_rev",
         ],
         "txn.edit",
@@ -311,11 +437,29 @@ fn edit_transaction(world: &mut World, now: &str, input: &Value) -> Result<Ran, 
     };
 
     let amount_changed = amount.is_some_and(|amount| amount != current_amount);
-    if amount_changed && split_count > 1 {
-        return Err(format!(
-            "error: transaction {id} needs all split parts to edit its amount"
-        ));
-    }
+    let current_splits = transaction_splits(row, id)?;
+    let replacement_splits = match input.get("splits") {
+        Some(Value::Array(parts)) => Some(proposed_splits(
+            world,
+            id,
+            parts,
+            amount.unwrap_or(current_amount),
+        )?),
+        Some(_) => return Err("error: txn.edit splits must be a list".to_owned()),
+        None if amount_changed && split_count > 1 => {
+            return Err(format!(
+                "error: transaction {id} needs all split parts to edit its amount"
+            ));
+        }
+        None if amount_changed && split_count == 1 => {
+            let mut parts = current_splits.clone();
+            parts[0].amount_minor = amount.unwrap_or(current_amount);
+            Some(parts)
+        }
+        None => None,
+    };
+    let resulting_splits = replacement_splits.as_deref().unwrap_or(&current_splits);
+    let splits_changed = !same_split_parts(&current_splits, resulting_splits);
     if let Some(amount) = amount.filter(|amount| *amount != current_amount)
         && row.fields.contains_key("transfer")
         && (amount < 0) != (current_amount < 0)
@@ -348,9 +492,17 @@ fn edit_transaction(world: &mut World, now: &str, input: &Value) -> Result<Ran, 
     let date_changed = posted_on
         .as_ref()
         .is_some_and(|date| row.date.as_ref() != Some(date));
-    let changed =
-        amount_changed || status_changed || title_changed || date_changed || account_changed;
+    let changed = amount_changed
+        || status_changed
+        || title_changed
+        || date_changed
+        || account_changed
+        || splits_changed;
     if changed {
+        let first_category_title = resulting_splits
+            .first()
+            .map(|part| category_name(world, &part.category_id))
+            .transpose()?;
         let row = world
             .rows
             .get_mut(&key)
@@ -388,9 +540,54 @@ fn edit_transaction(world: &mut World, now: &str, input: &Value) -> Result<Ran, 
         if let Some(status) = status.filter(|_| status_changed) {
             row.fields.insert("status", Val::Enum(status));
         }
+        if splits_changed {
+            apply_split_projection(row, resulting_splits, first_category_title)?;
+        }
         row.updated = now.to_owned();
     }
     Ok(ok(json!({"id":id,"changed":changed})))
+}
+
+fn split_transaction(world: &mut World, input: &Value) -> Result<Ran, String> {
+    only(input, &["id", "parts"], "txn.split")?;
+    let id = text(input, "id")?;
+    let key = (Kind::Transaction, id.to_owned());
+    let row = world
+        .rows
+        .get(&key)
+        .filter(|row| !row.trashed)
+        .ok_or_else(|| format!("error: transaction {id} is outside the bounded World"))?
+        .clone();
+    let current_amount = match row.fields.get("amount") {
+        Some(Val::Money(amount, _)) => *amount,
+        _ => return Err(format!("error: transaction {id} lacks amount metadata")),
+    };
+    let before = transaction_splits(&row, id)?;
+    let raw_parts = input
+        .get("parts")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "error: txn.split parts must be a list".to_owned())?;
+    let after = proposed_splits(world, id, raw_parts, current_amount)?;
+    if same_split_parts(&before, &after) {
+        return Ok(ok(json!({"changed": false, "replaced": null})));
+    }
+    let title = after
+        .first()
+        .map(|part| category_name(world, &part.category_id))
+        .transpose()?;
+    let row = world
+        .rows
+        .get_mut(&key)
+        .expect("transaction was checked above");
+    apply_split_projection(row, &after, title)?;
+    Ok(ok(json!({
+        "changed": true,
+        "replaced": {"parts": before.iter().map(|part| json!({
+            "category_id": part.category_id,
+            "amount_minor": part.amount_minor,
+            "memo": part.memo,
+        })).collect::<Vec<_>>()}
+    })))
 }
 
 fn rule_pattern(input: &Value, current: Option<&Value>) -> Result<Value, String> {
@@ -466,11 +663,6 @@ fn rule_position(input: &Value, current: Option<&str>) -> Result<f64, String> {
             .map_err(|_| "error: rule position metadata is invalid".to_owned())?
             .ok_or_else(|| "error: rule position is outside the bounded World".to_owned()),
     }
-}
-
-fn projected_position(position: f64) -> Option<i64> {
-    (position.fract() == 0.0 && position >= 0.0 && position <= i64::MAX as f64)
-        .then_some(position as i64)
 }
 
 fn rule_display_name(input: &Value, current: Option<&str>) -> Result<Option<String>, String> {
@@ -553,9 +745,7 @@ fn add_rule(world: &mut World, now: &str, input: &Value) -> Result<Ran, String> 
     };
     let pattern_text = pattern.to_string();
     let mut fields = std::collections::BTreeMap::from([("category", Val::Text(category_title))]);
-    if let Some(position) = projected_position(position) {
-        fields.insert("position", Val::Num(position));
-    }
+    fields.insert("position", Val::Real(position.to_string()));
     if let Some(display) = &display {
         fields.insert("display_name", Val::Text(display.clone()));
     }
@@ -701,11 +891,8 @@ fn edit_rule(world: &mut World, now: &str, input: &Value) -> Result<Ran, String>
         let row = world.rows.get_mut(&key).expect("rule was checked above");
         row.name = pattern["text"].as_str().unwrap_or_default().to_owned();
         row.fields.insert("category", Val::Text(category_title));
-        if let Some(projected) = projected_position(position) {
-            row.fields.insert("position", Val::Num(projected));
-        } else {
-            row.fields.remove("position");
-        }
+        row.fields
+            .insert("position", Val::Real(position.to_string()));
         if let Some(display) = &display {
             row.fields
                 .insert("display_name", Val::Text(display.clone()));
@@ -794,10 +981,6 @@ fn categorize_transactions(world: &mut World, now: &str, input: &Value) -> Resul
         }
         Some(_) => return Err("error: txn.categorize category_id must be text or null".to_owned()),
     };
-    let target_title = target_id
-        .as_deref()
-        .map(|id| category_name(world, id))
-        .transpose()?;
     let mut seen = std::collections::BTreeSet::new();
     let mut changed_ids = Vec::new();
     let mut old_category: Option<Option<String>> = None;
@@ -815,29 +998,31 @@ fn categorize_transactions(world: &mut World, now: &str, input: &Value) -> Resul
             .get(&key)
             .filter(|row| !row.trashed)
             .ok_or_else(|| format!("error: transaction {id} is outside the bounded World"))?;
-        let count = row
-            .extra
-            .get("txn_split_count")
-            .and_then(|count| count.parse::<usize>().ok())
-            .ok_or_else(|| {
-                format!("error: transaction {id} lacks split metadata for categorization")
-            })?;
-        let current_category_id = row
-            .extra
-            .get("txn_category_id")
-            .filter(|value| !value.is_empty())
-            .cloned();
-        let changed = match (&target_id, count) {
-            (None, count) => count > 0,
-            (Some(_), 1) => current_category_id != target_id,
-            (Some(_), _) => true,
+        let before_parts = transaction_splits(row, id)?;
+        let amount_minor = match row.fields.get("amount") {
+            Some(Val::Money(amount, _)) => *amount,
+            _ => return Err(format!("error: transaction {id} lacks amount metadata")),
         };
+        let after_parts = target_id
+            .as_ref()
+            .map(|category_id| {
+                vec![ProjectedSplit {
+                    position: "1".to_owned(),
+                    category_id: category_id.clone(),
+                    amount_minor,
+                    memo: (before_parts.len() == 1)
+                        .then(|| before_parts[0].memo.clone())
+                        .flatten(),
+                }]
+            })
+            .unwrap_or_default();
+        let changed = !same_split_parts(&before_parts, &after_parts);
         if !changed {
             continue;
         }
-        let before = match count {
-            0 => Some(None),
-            1 => current_category_id.clone().map(Some),
+        let before = match before_parts.as_slice() {
+            [] => Some(None),
+            [only] => Some(Some(only.category_id.clone())),
             _ => None,
         };
         match (old_category.as_ref(), before) {
@@ -846,19 +1031,12 @@ fn categorize_transactions(world: &mut World, now: &str, input: &Value) -> Resul
             (None, Some(before)) => old_category = Some(before),
             _ => {}
         }
+        let title = after_parts
+            .first()
+            .map(|part| category_name(world, &part.category_id))
+            .transpose()?;
         let row = world.rows.get_mut(&key).expect("row was checked above");
-        match (&target_id, &target_title) {
-            (Some(id), Some(title)) => {
-                row.fields.insert("category", Val::Text(title.clone()));
-                row.extra.insert("txn_category_id", id.clone());
-                row.extra.insert("txn_split_count", "1".to_owned());
-            }
-            _ => {
-                row.fields.remove("category");
-                row.extra.insert("txn_category_id", String::new());
-                row.extra.insert("txn_split_count", "0".to_owned());
-            }
-        }
+        apply_split_projection(row, &after_parts, title)?;
         row.updated = now.to_owned();
         changed_ids.push(id.to_owned());
     }
@@ -1309,7 +1487,7 @@ mod tests {
     }
 
     #[test]
-    fn transaction_edit_projects_visible_fields_and_rejects_unknown_split_state() {
+    fn transaction_edit_and_split_project_exact_parts_and_reject_invalid_totals() {
         let mut world = World::default();
         world.rows.insert(
             (Kind::Account, "checking".to_owned()),
@@ -1344,6 +1522,20 @@ mod tests {
         txn.extra.insert("txn_split_count", "1".to_owned());
         txn.extra.insert("txn_account_id", "checking".to_owned());
         txn.extra.insert("txn_category_id", "food".to_owned());
+        txn.extra.insert("txn_splits_complete", "true".to_owned());
+        txn.extra.insert(
+            "txn_splits_json",
+            r#"[{"position":"1","category_id":"food","amount_minor":-1250,"memo":null}]"#
+                .to_owned(),
+        );
+        world.rows.insert(
+            (Kind::Category, "food".to_owned()),
+            row(Kind::Category, "food", "Food", BTreeMap::new()),
+        );
+        world.rows.insert(
+            (Kind::Category, "dining".to_owned()),
+            row(Kind::Category, "dining", "Dining", BTreeMap::new()),
+        );
         world
             .rows
             .insert((Kind::Transaction, "txn".to_owned()), txn);
@@ -1368,14 +1560,36 @@ mod tests {
         assert_eq!(txn.fields["category"], Val::Text("Food".to_owned()));
         assert_eq!(txn.updated, "2026-11-28T10:00:00.000Z");
 
-        let snapshot = txn.clone();
-        let unsupported = apply(
+        let split = apply(
             &mut world,
             "2026-11-28T10:01:00.000Z",
-            "txn.edit",
-            &json!({"id":"txn", "splits": [{"category_id":"food","amount_minor":-1500}]}),
+            "txn.split",
+            &json!({"id":"txn", "parts": [
+                {"category_id":"food","amount_minor":-1000,"memo":"main"},
+                {"category_id":"dining","amount_minor":-500}
+            ]}),
         );
-        assert!(unsupported.is_err());
+        assert!(split.is_ok());
+        let projected = &world.rows[&(Kind::Transaction, "txn".to_owned())];
+        assert_eq!(projected.extra["txn_split_count"], "2");
+        assert_eq!(projected.fields["category"], Val::Text("Food".to_owned()));
+        assert_eq!(projected.extra["txn_category_id"], "food");
+        let parts = transaction_splits(projected, "txn").unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].amount_minor, -1000);
+        assert_eq!(parts[0].memo.as_deref(), Some("main"));
+        assert_eq!(parts[1].category_id, "dining");
+
+        let snapshot = projected.clone();
+        assert!(
+            apply(
+                &mut world,
+                "2026-11-28T10:02:00.000Z",
+                "txn.split",
+                &json!({"id":"txn", "parts": [{"category_id":"food","amount_minor":-1499}]}),
+            )
+            .is_err()
+        );
         assert_eq!(world.rows[&(Kind::Transaction, "txn".to_owned())], snapshot);
     }
 

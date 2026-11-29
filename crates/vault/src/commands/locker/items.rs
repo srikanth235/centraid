@@ -105,7 +105,11 @@ pub(super) fn add_item() -> CommandDefinition {
             )?;
             let written = write_all(ctx, &input.item_id, &input.item_type, &fields)?;
             arrival::record(ctx, &input.item_id, Kind::LockerItem)?;
-            Ok(serde_json::json!({ "item_id": input.item_id, "fields": written }))
+            Ok(serde_json::json!({
+                "item_id": input.item_id.clone(),
+                "created_ids": [input.item_id.clone()],
+                "fields": written
+            }))
         },
     );
     definition.sealed_input = &["fields[].value"];
@@ -353,7 +357,8 @@ pub(super) fn duplicate_item() -> CommandDefinition {
                 rusqlite::params![input.item_id, input.new_item_id, ctx.now],
             )?;
             Ok(serde_json::json!({
-                "item_id": input.new_item_id,
+                "item_id": input.new_item_id.clone(),
+                "created_ids": [input.new_item_id.clone()],
                 "title": title,
                 "fields": copied,
             }))

@@ -49,7 +49,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::native::door::{
-    AtomicDone, AtomicFailure, AtomicPlan, AtomicStep, Inverse, Window, WindowQuery,
+    AtomicDone, AtomicFailure, AtomicPlan, AtomicStep, DocumentDetail, Inverse, Window, WindowQuery,
 };
 use centraid_assist::native::{Call, Door, Ran};
 use centraid_domain::page::PageRequest;
@@ -187,6 +187,47 @@ impl Door for CoreDoor {
                 return Err(format!("reading {table}: {failure}"));
             }
             rows.map_err(|error| format!("reading {table}: {error}"))
+        })
+    }
+
+    fn document_detail(&self, id: &str) -> Result<Option<DocumentDetail>, String> {
+        self.with(|vault| {
+            vault
+                .read(|connection| {
+                    let read = || -> Result<Option<DocumentDetail>, String> {
+                        let args = centraid_domain::read::Args::new().text("id", id);
+                        let docs = centraid_domain::read::door::run_on(
+                            connection,
+                            &centraid_domain::apps::docs::BY_ID,
+                            &args,
+                        )
+                        .map_err(|error| error.to_string())?;
+                        let Some(doc) = docs.rows.into_iter().next() else {
+                            return Ok(None);
+                        };
+                        let head = centraid_domain::read::door::run_on(
+                            connection,
+                            &centraid_domain::apps::entity::REVISION_HEAD,
+                            &centraid_domain::read::Args::new().text("id", id),
+                        )
+                        .map_err(|error| error.to_string())?
+                        .rows
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| "document revision head is unavailable".to_owned())?;
+                        Ok(Some(DocumentDetail {
+                            id: doc.id,
+                            title: doc.title,
+                            blob: doc.blob,
+                            media_type: doc.media_type,
+                            size: doc.size,
+                            body_text: doc.body_text,
+                            revision: head.seq,
+                        }))
+                    };
+                    Ok(read())
+                })
+                .map_err(|error| error.to_string())?
         })
     }
 

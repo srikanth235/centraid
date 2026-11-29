@@ -21,12 +21,16 @@ use centraid_vault::access::Principal;
 use centraid_vault::bytes::FsBlobStore;
 use centraid_vault::{Clock, Command, CommandStatus, Registry, SeededIds, Vault};
 
-pub use centraid_assist::native::door::{Call, Door, Ran, int, text};
+pub use centraid_assist::native::door::{
+    AtomicDone, AtomicFailure, AtomicPlan, AtomicStep, Call, DocumentDetail, Door, Inverse, Ran,
+    int, text,
+};
 
 /// The device every command is invoked from.
 pub const DEVICE: &str = "nativetools";
 
 const HARNESS_LOCKER_KEY: [u8; 32] = *b"centraid-nativetools-harness-key";
+const MAX_ATOMIC_STEPS: usize = 512;
 
 /// Commands run through [`Handle::run`] on a watched vault file, by `(command, outcome)` where the
 /// outcome is `executed`, `refused` or `failed`.
@@ -378,10 +382,15 @@ impl Handle {
         Ok((key_id, HARNESS_LOCKER_KEY.to_vec()))
     }
 
-    fn sealed(
+    fn sealed(&self, name: &str, input: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.sealed_with_key(name, input, None)
+    }
+
+    fn sealed_with_key(
         &self,
         name: &str,
         mut input: serde_json::Value,
+        prepared_key: Option<(String, Vec<u8>)>,
     ) -> Result<serde_json::Value, String> {
         use centraid_vault::commands::locker::schema::{
             SEALED_PLACEHOLDER, built_in, field_id_of, is_sealed_kind,
@@ -398,7 +407,7 @@ impl Handle {
         else {
             return Ok(input);
         };
-        let mut key_pair: Option<(String, Vec<u8>)> = None;
+        let mut key_pair = prepared_key;
         for field in fields.iter_mut() {
             let Some(obj) = field.as_object_mut() else {
                 continue;
@@ -484,6 +493,44 @@ impl Door for Handle {
         Self::table_where(self, table, columns, sort, pk, predicate, binds)
     }
 
+    fn document_detail(&self, id: &str) -> Result<Option<DocumentDetail>, String> {
+        self.vault
+            .read(|connection| {
+                let read = || -> Result<Option<DocumentDetail>, String> {
+                    let docs = centraid_domain::read::door::run_on(
+                        connection,
+                        &centraid_domain::apps::docs::BY_ID,
+                        &centraid_domain::read::Args::new().text("id", id),
+                    )
+                    .map_err(|error| error.to_string())?;
+                    let Some(doc) = docs.rows.into_iter().next() else {
+                        return Ok(None);
+                    };
+                    let head = centraid_domain::read::door::run_on(
+                        connection,
+                        &centraid_domain::apps::entity::REVISION_HEAD,
+                        &centraid_domain::read::Args::new().text("id", id),
+                    )
+                    .map_err(|error| error.to_string())?
+                    .rows
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| "document revision head is unavailable".to_owned())?;
+                    Ok(Some(DocumentDetail {
+                        id: doc.id,
+                        title: doc.title,
+                        blob: doc.blob,
+                        media_type: doc.media_type,
+                        size: doc.size,
+                        body_text: doc.body_text,
+                        revision: head.seq,
+                    }))
+                };
+                Ok(read())
+            })
+            .map_err(|error| error.to_string())?
+    }
+
     fn search(
         &self,
         entity: &str,
@@ -499,6 +546,158 @@ impl Door for Handle {
         Self::run(self, call.command, input)
     }
 
+    fn act_atomic(&self, plan: &mut dyn AtomicPlan) -> Result<AtomicDone, AtomicFailure> {
+        // Resolve the harness' Locker generation before taking the command transaction. Naming
+        // its generation may create the one metadata row and is forbidden reentrantly; sealing
+        // itself can then remain a pure operation while each keyed command executes atomically.
+        let prepared_locker_key = self.locker_key().map_err(|reason| AtomicFailure {
+            step: 0,
+            ran: None,
+            reason,
+            locked: false,
+        })?;
+        let mut failure = None;
+        let committed = self.vault.commit(|outer| {
+            outer.instant(|| self.vault.clock().now_text());
+            let mut completed = Vec::new();
+            let mut counted = Vec::new();
+            let mut index = 0usize;
+            loop {
+                let Some(AtomicStep { key, call, input }) = plan.next(&completed) else {
+                    break;
+                };
+                if index >= MAX_ATOMIC_STEPS {
+                    failure = Some(AtomicFailure {
+                        step: index,
+                        ran: None,
+                        reason: "the confirmed turn exceeds its bounded step limit".to_owned(),
+                        locked: false,
+                    });
+                    return Err(centraid_vault::VaultError::Invariant {
+                        context: "atomic confirmation exceeded its step limit".to_owned(),
+                    });
+                }
+                if !input.is_object() {
+                    failure = Some(AtomicFailure {
+                        step: index,
+                        ran: None,
+                        reason: format!("{}: the input is not an object", call.command),
+                        locked: false,
+                    });
+                    return Err(centraid_vault::VaultError::Invariant {
+                        context: "atomic command input is not an object".to_owned(),
+                    });
+                }
+                // Action-key identity must describe the semantic request. Locker sealing is
+                // randomized, so hashing the encrypted envelope would make an identical retry
+                // look like a different command.
+                let asked = command_asked_digest(call.command, &input);
+                let input = self
+                    .sealed_with_key(call.command, input, Some(prepared_locker_key.clone()))
+                    .map_err(|reason| {
+                        failure = Some(AtomicFailure {
+                            step: index,
+                            ran: None,
+                            reason: reason.clone(),
+                            locked: false,
+                        });
+                        centraid_vault::VaultError::Invariant { context: reason }
+                    })?;
+                let mut command = Command::new(call.command, input);
+                command.actor = centraid_vault::history::Actor::Assistant;
+                let mark = centraid_vault::action_key::KeyMark {
+                    key: &key,
+                    asked: &asked,
+                };
+                let outcome = match self.vault.execute_keyed(
+                    &self.registry,
+                    &Principal::owner(DEVICE),
+                    &command,
+                    Some(&mark),
+                ) {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        let reason = format!("{}: {error}", call.command);
+                        failure = Some(AtomicFailure {
+                            step: index,
+                            ran: None,
+                            reason: reason.clone(),
+                            locked: false,
+                        });
+                        return Err(centraid_vault::VaultError::Invariant { context: reason });
+                    }
+                };
+                if outcome.status != CommandStatus::Executed {
+                    let ran = Ran {
+                        ok: false,
+                        output: serde_json::Value::Null,
+                        reason: outcome.reason.clone(),
+                        predicate: outcome.predicate.clone(),
+                        inverse: None,
+                    };
+                    failure = Some(AtomicFailure {
+                        step: index,
+                        reason: ran
+                            .reason
+                            .clone()
+                            .unwrap_or_else(|| "the command did not execute".to_owned()),
+                        ran: Some(Box::new(ran)),
+                        locked: false,
+                    });
+                    return Err(centraid_vault::VaultError::Invariant {
+                        context: "an atomic command was refused or replayed".to_owned(),
+                    });
+                }
+                counted.push((call.command.to_owned(), !outcome.replayed));
+                completed.push(Ran {
+                    ok: true,
+                    output: outcome.output,
+                    reason: None,
+                    predicate: None,
+                    inverse: None,
+                });
+                index += 1;
+            }
+            if completed.is_empty() {
+                failure = Some(AtomicFailure {
+                    step: 0,
+                    ran: None,
+                    reason: "the confirmed turn has no writes".to_owned(),
+                    locked: false,
+                });
+                return Err(centraid_vault::VaultError::Invariant {
+                    context: "atomic confirmation has no writes".to_owned(),
+                });
+            }
+            // Nested command handlers may set their own producer and actor. The outer history
+            // record represents this one confirmed Assistant turn, matching CoreDoor.
+            outer.set_producer("assist.confirm");
+            outer.set_actor(centraid_vault::history::Actor::Assistant);
+            Ok((completed, counted))
+        });
+        match committed {
+            Ok(result) => {
+                let (runs, counted) = result.value;
+                for (command, did_run) in counted {
+                    if did_run {
+                        count_run(&self.path, &command, "executed");
+                    }
+                }
+                Ok(AtomicDone {
+                    runs,
+                    tables: result.tables,
+                    settled_entities: result.settled_entities,
+                })
+            }
+            Err(error) => Err(failure.unwrap_or(AtomicFailure {
+                step: 0,
+                ran: None,
+                reason: error.to_string(),
+                locked: false,
+            })),
+        }
+    }
+
     fn advance(&self) {
         self.clock.tick();
     }
@@ -510,6 +709,29 @@ impl Door for Handle {
     fn mint_id(&self) -> String {
         centraid_vault::Ids::next(self.vault.ids())
     }
+}
+
+fn command_asked_digest(command: &str, input: &serde_json::Value) -> String {
+    fn canonical(value: &serde_json::Value) -> String {
+        match value {
+            serde_json::Value::Object(object) => {
+                let sorted: BTreeMap<_, _> = object.iter().collect();
+                let fields = sorted
+                    .into_iter()
+                    .map(|(name, value)| format!("{name:?}:{}", canonical(value)))
+                    .collect::<Vec<_>>();
+                format!("{{{}}}", fields.join(","))
+            }
+            serde_json::Value::Array(items) => format!(
+                "[{}]",
+                items.iter().map(canonical).collect::<Vec<_>>().join(",")
+            ),
+            other => other.to_string(),
+        }
+    }
+    blake3::hash(format!("{command}\u{1f}{}", canonical(input)).as_bytes())
+        .to_hex()
+        .to_string()
 }
 
 /// Open a session over the vault FILE at `path`: the clock starts at `now`, and the id sequence

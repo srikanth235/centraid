@@ -72,13 +72,17 @@ pub struct EventDetail {
 pub struct OccurrenceOverride {
     pub series_id: String,
     pub original_start: String,
+    pub series_timing: String,
     pub cancelled: bool,
     pub starts: Option<String>,
     pub ends: Option<String>,
     pub timing: Option<String>,
     pub zone: Option<String>,
     pub title: Option<String>,
+    pub description: Option<String>,
+    pub url: Option<String>,
     pub location: Option<String>,
+    pub place_id: Option<String>,
 }
 
 impl OccurrenceOverride {
@@ -86,13 +90,17 @@ impl OccurrenceOverride {
         Ok(Self {
             series_id: row.get("series_id")?,
             original_start: row.get("original_start")?,
+            series_timing: row.get("series_timing")?,
             cancelled: row.get::<_, i64>("cancelled")? != 0,
             starts: row.get("starts")?,
             ends: row.get("ends")?,
             timing: row.get("timing")?,
             zone: row.get("zone")?,
             title: row.get("title")?,
+            description: row.get("description")?,
+            url: row.get("url")?,
             location: row.get("location")?,
+            place_id: row.get("place_id")?,
         })
     }
 }
@@ -374,7 +382,8 @@ pub const OCCURRENCES_BY_SERIES: Read<OccurrenceOverride> = read(
     ReadDecl {
         name: "calendar.occurrences_by_series",
         shape: Shape::PagedList,
-        sql: "SELECT series_id, original_start, cancelled, starts, ends, timing, zone, title, location \
+        sql: "SELECT series_id, original_start, series_timing, cancelled, starts, ends, timing, zone, \
+                    title, description, url, location, place_id \
               FROM occurrence INDEXED BY sqlite_autoindex_occurrence_1 \
               WHERE series_id = :series_id AND original_start >= :low AND original_start < :high \
                 AND original_start > :a \
@@ -392,13 +401,36 @@ pub const OCCURRENCES_BY_SERIES: Read<OccurrenceOverride> = read(
     OccurrenceOverride::of,
 );
 
+/// The exact saved exception (if any) for one occurrence key. The empty result is the
+/// authoritative snapshot for an occurrence that currently inherits all values from its series.
+pub const OCCURRENCE_BY_KEY: Read<OccurrenceOverride> = read(
+    ReadDecl {
+        name: "calendar.occurrence_by_key",
+        shape: Shape::ByKey,
+        sql: "SELECT series_id, original_start, series_timing, cancelled, starts, ends, timing, zone, \
+                    title, description, url, location, place_id \
+              FROM occurrence INDEXED BY sqlite_autoindex_occurrence_1 \
+              WHERE series_id = :series_id AND original_start = :original_start",
+        params: &[
+            param("series_id", ParamTy::Id),
+            param("original_start", ParamTy::Text),
+        ],
+        reads: &["occurrence"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    OccurrenceOverride::of,
+);
+
 /// Exceptions moved into a visible instant/wall window, irrespective of their original date.
 /// The final original-start key makes the page cursor unique when a series has same-start moves.
 pub const MOVED_OCCURRENCES: Read<OccurrenceOverride> = read(
     ReadDecl {
         name: "calendar.moved_occurrences",
         shape: Shape::PagedList,
-        sql: "SELECT series_id, original_start, cancelled, starts, ends, timing, zone, title, location \
+        sql: "SELECT series_id, original_start, series_timing, cancelled, starts, ends, timing, zone, \
+                    title, description, url, location, place_id \
               FROM occurrence INDEXED BY occurrence_by_moved \
               WHERE starts >= :low AND starts < :high AND cancelled = 0 \
                 AND (starts, series_id, original_start) > (:a, :b, :c) \
@@ -582,6 +614,7 @@ pub const READS: &[ReadDecl] = &[
     RANGE_LONG.decl,
     RECURRING.decl,
     OCCURRENCES_BY_SERIES.decl,
+    OCCURRENCE_BY_KEY.decl,
     MOVED_OCCURRENCES.decl,
     BY_ID.decl,
     GUESTS.decl,

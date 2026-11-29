@@ -146,6 +146,69 @@ fn matches_are_proposals_nothing_is_written_until_confirmed_and_a_second_import_
 }
 
 #[test]
+fn a_shared_phone_match_is_proposed_and_only_merges_after_confirmation() {
+    let w = World::new();
+    let existing = w.ok("person.add", json!({ "title": "Bob Smith" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    w.ok(
+        "person.save_contact_point",
+        json!({ "id": existing, "kind": "phone", "value": "555 0199" }),
+    );
+    let people_before = w.count("SELECT COUNT(*) FROM person");
+    let card = "BEGIN:VCARD\nVERSION:3.0\nFN:Anna Smith\nORG:North Studio\nTEL:555-0199\nEMAIL:anna@example.com\nEND:VCARD\n";
+
+    let preview = w.ok(
+        "person.import_vcf",
+        json!({ "cards": card, "dry_run": true, "merge": true }),
+    );
+    assert_eq!(preview["added"], 0);
+    assert_eq!(preview["merged"], 1);
+    assert_eq!(preview["proposals"][0], "Anna Smith → Bob Smith");
+    assert_eq!(w.count("SELECT COUNT(*) FROM person"), people_before);
+    assert_eq!(
+        w.count(&format!(
+            "SELECT COUNT(*) FROM contact_point WHERE person_id = '{existing}'"
+        )),
+        1,
+        "preview does not write the proposed email"
+    );
+
+    let declined = w.ok(
+        "person.import_vcf",
+        json!({ "cards": card, "merge": false }),
+    );
+    assert_eq!(declined["merged"], 0);
+    assert_eq!(declined["declined"], 1);
+    assert_eq!(w.count("SELECT COUNT(*) FROM person"), people_before);
+    assert_eq!(
+        w.count(&format!(
+            "SELECT COUNT(*) FROM person p JOIN entity e ON e.id = p.id WHERE p.id = '{existing}' AND e.title = 'Bob Smith' AND p.org IS NULL"
+        )),
+        1,
+        "declining leaves both people and their fields unchanged"
+    );
+
+    let confirmed = w.ok("person.import_vcf", json!({ "cards": card }));
+    assert_eq!(confirmed["merged"], 1);
+    assert_eq!(w.count("SELECT COUNT(*) FROM person"), people_before);
+    assert_eq!(
+        w.count(&format!(
+            "SELECT COUNT(*) FROM person p JOIN entity e ON e.id = p.id WHERE p.id = '{existing}' AND e.title = 'Bob Smith' AND p.org = 'North Studio'"
+        )),
+        1,
+        "confirmation fills the existing record without replacing its name"
+    );
+    assert_eq!(
+        w.count(&format!(
+            "SELECT COUNT(*) FROM contact_point WHERE person_id = '{existing}' AND kind = 'email' AND value = 'anna@example.com'"
+        )),
+        1
+    );
+}
+
+#[test]
 fn an_export_is_a_vcf_that_reads_back_and_a_list_is_its_own_file() {
     let w = World::new();
     w.ok("person.import_vcf", json!({ "cards": FILE }));

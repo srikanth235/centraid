@@ -43,5 +43,6 @@ centraid-vault = { path = "../vault" }
 # A REAL GATEWAY ON A REAL SOCKET for the backup-survives-a-restart test (#1202): the gateway crate's
 # own test harness, spawned on 127.0.0.1:0, as the core's tests do.
 centraid-gateway = { path = "../gateway", features = ["test-harness"] }
+rusqlite.workspace = true
 tokio.workspace = true
 tempfile.workspace = true

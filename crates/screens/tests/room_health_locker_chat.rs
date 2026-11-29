@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::{entity as entity_reads, health as health_reads};
+use centraid_domain::apps::{chat as chat_reads, entity as entity_reads, health as health_reads};
 use centraid_domain::read::{Args, Reader};
 use centraid_screens::room::selector::Act;
 use centraid_screens::room::shell::{self, UNITS_KEY};
@@ -27,6 +27,7 @@ struct TestDoor {
     locker_open: Mutex<bool>,
     health_enrolled: Mutex<bool>,
     undo_generation: AtomicU64,
+    fail_next_reader: AtomicBool,
     actions: Mutex<Vec<(String, Value)>>,
 }
 
@@ -54,6 +55,7 @@ impl TestDoor {
             locker_open: Mutex::new(false),
             health_enrolled: Mutex::new(false),
             undo_generation: AtomicU64::new(0),
+            fail_next_reader: AtomicBool::new(false),
             actions: Mutex::new(Vec::new()),
         }
     }
@@ -177,6 +179,9 @@ impl Door for TestDoor {
     }
 
     fn reader(&self) -> Result<Reader, Refused> {
+        if self.fail_next_reader.swap(false, Ordering::SeqCst) {
+            return Err(Refused("injected read failure".to_owned()));
+        }
         Reader::open(self.vault.path()).map_err(|e| Refused(e.to_string()))
     }
 
@@ -208,6 +213,22 @@ impl Door for TestDoor {
     fn locker_lock(&self) -> Result<(), Refused> {
         *self.locker_open.lock().unwrap() = false;
         Ok(())
+    }
+
+    fn locker_reveal_field(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<zeroize::Zeroizing<String>, Refused> {
+        if !*self.locker_open.lock().unwrap()
+            || field_id != centraid_vault::commands::locker::field_id_of(item_id, "password")
+        {
+            return Err(Refused("Locker is locked".to_owned()));
+        }
+        self.ok("locker.mark_used", json!({ "item_id": item_id }));
+        Ok(zeroize::Zeroizing::new(
+            "chat-card-secret-sentinel".to_owned(),
+        ))
     }
 }
 
@@ -889,6 +910,147 @@ fn tap(id: &str) -> wire::RoomEvent {
         kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
             selector_id: id.to_owned(),
         })),
+    }
+}
+
+#[test]
+fn locker_item_edit_retries_required_reads_before_accepting_a_save() {
+    let door = TestDoor::new("locker-item-edit-read-retry");
+    let item_id = "019a1111-1111-7111-8111-111111111121";
+    door.ok(
+        "locker.add_item",
+        json!({
+            "item_id": item_id,
+            "type": "login",
+            "title": "Original title",
+            "fields": [{
+                "field_key": "password",
+                "label": "Password",
+                "kind": "sealed",
+                "value": "lk1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "key_id": door.vault.locker_generation().expect("Locker key")
+            }]
+        }),
+    );
+    let item_id = item_id.to_owned();
+    let original_rev = door
+        .reader()
+        .expect("reader")
+        .run(
+            &entity_reads::REVISION_HEAD,
+            &Args::new().text("id", &item_id),
+        )
+        .expect("read original revision")
+        .rows
+        .first()
+        .expect("revision head")
+        .seq;
+    door.locker_unlock().expect("unlock Locker");
+
+    // The first required read fails, while the revision-head read can still succeed.
+    // A competing edit advances the head before the member retries.
+    door.fail_next_reader.store(true, Ordering::SeqCst);
+    let mut rooms = Rooms::new(shell::registry());
+    let failed = rooms
+        .open(
+            &door,
+            &format!("locker/item/{item_id}/edit"),
+            "locker",
+            true,
+        )
+        .expect("edit route opens fail-closed");
+    let retry_id = match failed.room.state.as_ref() {
+        Some(wire::room::State::Failed(state)) => state.retry_selector_id.clone(),
+        other => panic!("expected failed read state, got {other:?}"),
+    };
+    assert!(!retry_id.is_empty());
+
+    door.ok(
+        "locker.edit_item",
+        json!({
+            "item_id": item_id,
+            "expected_rev": original_rev,
+            "type": "login",
+            "title": "Concurrent title"
+        }),
+    );
+    let retried = rooms
+        .event(&door, failed.instance, &tap(&retry_id))
+        .expect("retry event")
+        .expect("retry rebuild");
+    let text = snapshot::render(&retried.room);
+    assert!(text.contains("Concurrent title"), "{text}");
+
+    rooms
+        .event(
+            &door,
+            retried.instance,
+            &text_change("field/title", 1, "Saved after retry"),
+        )
+        .expect("edit title after retry");
+    rooms
+        .event(&door, retried.instance, &tap("form/save"))
+        .expect("save after retry");
+    let saved = door
+        .reader()
+        .expect("reader")
+        .run(
+            &centraid_domain::apps::locker::ITEM_BY_ID,
+            &Args::new().text("id", &item_id),
+        )
+        .expect("read saved item")
+        .rows
+        .into_iter()
+        .next()
+        .expect("saved row");
+    assert_eq!(saved.title, "Saved after retry");
+}
+
+fn owner_result(effect_id: u64, passed: bool) -> wire::RoomEvent {
+    wire::RoomEvent {
+        kind: Some(wire::room_event::Kind::EffectResult(
+            wire::ShellEffectResult {
+                effect_id,
+                outcome: Some(wire::shell_effect_result::Outcome::Owner(
+                    wire::ShellOwner {
+                        passed,
+                        ..wire::ShellOwner::default()
+                    },
+                )),
+            },
+        )),
+    }
+}
+
+fn secret_fact(room: &wire::Room) -> Option<&wire::RoomFact> {
+    fn in_blocks(blocks: &[wire::RoomBlock]) -> Option<&wire::RoomFact> {
+        for block in blocks {
+            let Some(kind) = block.kind.as_ref() else {
+                continue;
+            };
+            match kind {
+                wire::room_block::Kind::Facts(facts) => {
+                    if let Some(fact) = facts
+                        .facts
+                        .iter()
+                        .find(|fact| fact.kind == wire::RoomFactKind::Secret as i32)
+                    {
+                        return Some(fact);
+                    }
+                }
+                wire::room_block::Kind::Section(section) => {
+                    if let Some(fact) = in_blocks(&section.blocks) {
+                        return Some(fact);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    match room.state.as_ref()? {
+        wire::room::State::Ready(ready) => in_blocks(&ready.blocks),
+        _ => None,
     }
 }
 
@@ -1969,6 +2131,217 @@ fn chat_live_cards_attachments_tombstones_clear_and_concepts() {
     let root_after_text = snapshot::render(&root_after.room);
     assert!(root_after_text.contains("The assistant isn’t available yet"));
     assert!(!root_after_text.contains("Who am I meeting?"));
+}
+
+#[test]
+fn chat_locker_reveal_is_owner_gated_and_wiped_on_cover_background_and_reopen() {
+    let door = TestDoor::new("chat-locker-reveal");
+    let item_id = door.ok(
+        "locker.add_item",
+        json!({
+            "item_id": "019a1111-1111-7111-8111-111111111111",
+            "type": "login",
+            "title": "Bank login",
+            "fields": [{
+                "field_key": "password",
+                "label": "Password",
+                "kind": "sealed",
+                "value": "lk1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "key_id": door.vault.locker_generation().expect("Locker key")
+            }]
+        }),
+    )["id"]
+        .as_str()
+        .unwrap_or("019a1111-1111-7111-8111-111111111111")
+        .to_owned();
+    let locker_fields = door
+        .reader()
+        .expect("reader")
+        .run(
+            &centraid_domain::apps::locker::FIELDS_OF_ITEM,
+            &Args::new().text("item_id", &item_id),
+        )
+        .expect("Locker metadata")
+        .rows;
+    let thread_id = door.ok(
+        "thread.save_turn",
+        json!({
+            "turn": {
+                "question": { "text": "Show my saved password." },
+                "answer": {
+                    "outcome": "answered",
+                    "text": "This stays in the member's Locker view.",
+                    "cards": [{ "entity_id": item_id, "qualifier": "reveal_password" }]
+                }
+            }
+        }),
+    )["thread_id"]
+        .as_str()
+        .expect("thread id")
+        .to_owned();
+
+    let mut rooms = Rooms::new(shell::registry());
+    let opened = rooms
+        .open(&door, &format!("chat/{thread_id}"), "chat", true)
+        .expect("thread opens");
+    let fact = secret_fact(&opened.room).unwrap_or_else(|| {
+        panic!(
+            "masked sealed card fact missing; fields={locker_fields:?}, room={}",
+            snapshot::render(&opened.room)
+        )
+    });
+    assert!(fact.sealed);
+    assert!(fact.value.is_empty());
+    assert!(!snapshot::render(&opened.room).contains("chat-card-secret-sentinel"));
+
+    let prompted = rooms
+        .event(&door, opened.instance, &tap(&fact.reveal_selector_id))
+        .expect("tap asks owner check")
+        .expect("prompt rebuild");
+    let request = rooms
+        .take_effects()
+        .into_iter()
+        .find(|effect| {
+            matches!(effect.kind.as_ref(), Some(wire::shell_effect::Kind::OwnerCheck(check)) if !check.cancel)
+        })
+        .expect("owner check request");
+
+    let covered = rooms
+        .open(&door, "chat/threads", "chat", false)
+        .expect("cover thread with another page");
+    assert_eq!(covered.depth, prompted.depth + 1);
+    assert!(rooms.take_effects().iter().any(|effect| {
+        matches!(effect.kind.as_ref(), Some(wire::shell_effect::Kind::OwnerCheck(check)) if check.cancel)
+    }));
+    assert!(
+        rooms
+            .event(
+                &door,
+                opened.instance,
+                &owner_result(request.effect_id, true)
+            )
+            .expect("late covered result is ignored")
+            .is_none()
+    );
+    let returned = rooms
+        .event(&door, covered.instance, &tap("back"))
+        .expect("return to thread")
+        .expect("thread is rebuilt");
+    let fact = secret_fact(&returned.room).expect("masked after return");
+    assert!(fact.sealed);
+    assert!(fact.value.is_empty());
+
+    let prompted = rooms
+        .event(&door, returned.instance, &tap(&fact.reveal_selector_id))
+        .expect("owner refusal prompt")
+        .expect("prompt shown");
+    let request = rooms
+        .take_effects()
+        .into_iter()
+        .find(|effect| {
+            matches!(effect.kind.as_ref(), Some(wire::shell_effect::Kind::OwnerCheck(check)) if !check.cancel)
+        })
+        .expect("owner check request");
+    let refused = rooms
+        .event(
+            &door,
+            prompted.instance,
+            &owner_result(request.effect_id, false),
+        )
+        .expect("owner refusal")
+        .expect("masked refusal room");
+    assert!(
+        refused
+            .room
+            .status_line
+            .as_ref()
+            .is_some_and(|status| status.refused)
+    );
+    assert!(!snapshot::render(&refused.room).contains("chat-card-secret-sentinel"));
+    assert!(secret_fact(&refused.room).is_some_and(|fact| fact.sealed && fact.value.is_empty()));
+
+    let prompted = rooms
+        .event(
+            &door,
+            refused.instance,
+            &tap(&secret_fact(&refused.room)
+                .expect("still masked")
+                .reveal_selector_id),
+        )
+        .expect("second owner prompt")
+        .expect("prompt shown");
+    let request = rooms
+        .take_effects()
+        .into_iter()
+        .find(|effect| {
+            matches!(effect.kind.as_ref(), Some(wire::shell_effect::Kind::OwnerCheck(check)) if !check.cancel)
+        })
+        .expect("second owner check request");
+    let revealed = rooms
+        .event(
+            &door,
+            prompted.instance,
+            &owner_result(request.effect_id, true),
+        )
+        .expect("owner approval")
+        .expect("revealed room");
+    assert!(revealed.room.secure);
+    let fact = secret_fact(&revealed.room).expect("revealed fact");
+    assert!(!fact.sealed);
+    assert_eq!(fact.value, "chat-card-secret-sentinel");
+    let stored_messages = Reader::open(door.vault.path())
+        .expect("thread reader")
+        .run(
+            &chat_reads::MESSAGES,
+            &Args::new().text("thread_id", &thread_id),
+        )
+        .expect("read saved transcript");
+    assert!(
+        stored_messages
+            .rows
+            .iter()
+            .all(|message| !message.text.contains("chat-card-secret-sentinel"))
+    );
+
+    // A successful reveal stamps last_used_at, but does not change sealed field contents.
+    assert!(rooms.changed(&door, ["locker_item"]).is_empty());
+    let after_use = rooms.top("chat").expect("revealed thread remains top");
+    assert_eq!(
+        secret_fact(&after_use.room).map(|fact| fact.value.as_str()),
+        Some("chat-card-secret-sentinel")
+    );
+
+    // A sealed-field source event clears the value and rebuilds the card masked.
+    let changed_field = rooms.changed(&door, ["locker_item_field"]);
+    assert_eq!(changed_field.len(), 1);
+    let fact = secret_fact(&changed_field[0].room).expect("field-change masks reveal");
+    assert!(fact.sealed && fact.value.is_empty());
+    assert!(!snapshot::render(&changed_field[0].room).contains("chat-card-secret-sentinel"));
+
+    rooms
+        .open(&door, "home", "home", true)
+        .expect("switch away to Home tab");
+    let tab_return = rooms
+        .open(&door, &format!("chat/{thread_id}"), "chat", false)
+        .expect("return to chat tab");
+    assert!(!snapshot::render(&tab_return.room).contains("chat-card-secret-sentinel"));
+    assert!(secret_fact(&tab_return.room).is_some_and(|fact| fact.sealed));
+
+    let background = rooms.background_lock_locker(&door, || door.locker_lock());
+    assert!(background.is_empty());
+    let foreground = rooms.foreground(&door);
+    let chat = foreground
+        .iter()
+        .find(|shown| shown.tab == "chat")
+        .expect("chat re-rendered after foreground");
+    assert!(!snapshot::render(&chat.room).contains("chat-card-secret-sentinel"));
+    assert!(secret_fact(&chat.room).is_some_and(|fact| fact.sealed && fact.value.is_empty()));
+    let reopened = rooms
+        .open(&door, &format!("chat/{thread_id}"), "chat", true)
+        .expect("stored thread reopens");
+    assert!(!reopened.room.secure);
+    assert!(!snapshot::render(&reopened.room).contains("chat-card-secret-sentinel"));
+    assert!(secret_fact(&reopened.room).is_some_and(|fact| fact.sealed));
 }
 
 #[test]

@@ -125,6 +125,20 @@ fn typed_locker_secret_is_redacted_from_later_prompt_transcript_and_logs() {
             &[("kind", "task"), ("text", "Pay the rates")],
         ),
         common::chat::step("plan: answer about the task", "answer", &[("rows", "@1")]),
+        common::chat::step(
+            "plan: locate the mailbox login for a member reveal",
+            "find",
+            &[("kind", "locker item"), ("text", "Test mailbox login")],
+        ),
+        common::chat::step(
+            "plan: offer the password to the member without reading it",
+            "do",
+            &[
+                ("verb", "reveal"),
+                ("rows", "@6"),
+                ("args", "field: password"),
+            ],
+        ),
     ]
     .into_iter()
     .flatten()
@@ -239,6 +253,49 @@ fn typed_locker_secret_is_redacted_from_later_prompt_transcript_and_logs() {
     assert!(
         matches!(later.outcome, Some(wire::assist_sent::Outcome::Answered(_))),
         "later Session turn completes: {later:?}"
+    );
+
+    let offered = sample.send(
+        session_id,
+        4,
+        "Show the saved password for Test mailbox login.",
+    );
+    let Some(wire::assist_sent::Outcome::Answered(answer)) = offered.outcome else {
+        panic!("Session returns a member action without reading the secret: {offered:?}");
+    };
+    let action = format!("{answer:?}");
+    assert!(
+        action.contains("reveal") && action.contains("password"),
+        "{action}; prompts={:#?}",
+        model.prompts()
+    );
+    assert!(
+        !action.contains(SECRET),
+        "the action contains plaintext: {action}"
+    );
+    let cards = Reader::open(sample.vault_path())
+        .expect("reader opens after the offer")
+        .run(
+            &centraid_domain::apps::chat::MESSAGE_CARDS,
+            &Args::new().text("thread_id", &offered.thread_id),
+        )
+        .expect("stored member action card reads")
+        .rows;
+    assert!(
+        cards.iter().any(|card| {
+            card.entity_id.as_deref() == Some(ITEM)
+                && card.qualifier.as_deref() == Some("reveal_password")
+        }),
+        "the transcript stores only the closed reveal code: {cards:#?}"
+    );
+    assert!(
+        !format!("{cards:?}").contains(SECRET),
+        "stored member action cards cannot contain plaintext"
+    );
+    let events = sample.drain_assist_events();
+    assert!(
+        !format!("{events:?}").contains(SECRET),
+        "Core events cannot carry the sealed value"
     );
 
     let prompts = model.prompts();

@@ -7,7 +7,7 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::READS;
-use centraid_domain::apps::{self, calendar, entity, money, people};
+use centraid_domain::apps::{self, calendar, entity, money, notes, people};
 use centraid_domain::read::door::run_on;
 use centraid_domain::read::plan::{Allowlist, Finding};
 use centraid_domain::read::{
@@ -92,6 +92,98 @@ fn every_declared_read_passes_its_authorizer_and_its_plan_gate() {
         allowlist.homes.len(),
         "the ledger counts its rows"
     );
+}
+
+#[test]
+fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
+    let world = World::new("app-read-plans");
+    let reader = world.reader();
+
+    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 9] = [
+        (
+            "notes.list",
+            &notes::LIST.decl,
+            &["entity_by_updated"],
+            &["SCAN e", "USE TEMP B-TREE"],
+        ),
+        (
+            "notes.in_notebook",
+            &notes::IN_NOTEBOOK.decl,
+            &["entity_by_home"],
+            &["SCAN e", "USE TEMP B-TREE"],
+        ),
+        (
+            "notes.journal",
+            &notes::JOURNAL.decl,
+            &["note_by_journal"],
+            &["SCAN n", "USE TEMP B-TREE"],
+        ),
+        (
+            "notes.journal_by_title",
+            &notes::JOURNAL_BY_TITLE.decl,
+            &["entity_note_by_title_nocase"],
+            &["SCAN e", "USE TEMP B-TREE"],
+        ),
+        (
+            "notes.journal_by_body_title",
+            &notes::JOURNAL_BY_BODY_TITLE.decl,
+            &["note_by_display_title"],
+            &["SCAN n", "USE TEMP B-TREE"],
+        ),
+        (
+            "entity.mentioned_in",
+            &entity::MENTIONED_IN.decl,
+            &["mention_by_target"],
+            &["SCAN m", "USE TEMP B-TREE"],
+        ),
+        (
+            "people.contact_points",
+            &people::CONTACT_POINTS.decl,
+            &["sqlite_autoindex_contact_point_2"],
+            &["SCAN contact_point", "USE TEMP B-TREE"],
+        ),
+        (
+            "people.dates",
+            &people::DATES.decl,
+            &["person_date_by_person"],
+            &["SCAN person_date", "USE TEMP B-TREE"],
+        ),
+        (
+            "calendar.person_dates_on_md",
+            &calendar::PERSON_DATES_ON_MD.decl,
+            &["person_date_by_day"],
+            &["SCAN d", "USE TEMP B-TREE"],
+        ),
+    ];
+
+    for (name, decl, required, forbidden) in checks {
+        let inspection = reader
+            .inspect(decl)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let details = inspection
+            .plan
+            .iter()
+            .map(|line| line.detail.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            inspection.findings.is_empty(),
+            "{name}: {:?}\n{details}",
+            inspection.findings
+        );
+        for index in required {
+            assert!(
+                details.contains(index),
+                "{name}: expected indexed plan {index:?}\n{details}"
+            );
+        }
+        for pattern in forbidden {
+            assert!(
+                !details.contains(pattern),
+                "{name}: forbidden plan operation {pattern:?}\n{details}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1478,6 +1570,7 @@ fn glance_reads_run_through_the_registered_reads() {
             "scheduled_on": "2026-06-15",
         }),
     );
+    let zone = centraid_vault::time::FireZone::named("UTC").unwrap();
     let today = world
         .vault
         .read(|conn| {
@@ -1489,6 +1582,7 @@ fn glance_reads_run_through_the_registered_reads() {
                     to: "2026-06-16T00:00:00.000Z",
                     floating_from: "2026-06-15T00:00",
                     floating_to: "2026-06-15T23:59",
+                    zone: &zone,
                 },
             )?)
         })

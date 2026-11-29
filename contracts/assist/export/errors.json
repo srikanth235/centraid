@@ -104,6 +104,16 @@
       "argument": "",
       "example": null,
       "family": "value",
+      "id": "act.more_than_one_live_account_matches",
+      "source": "act.rs",
+      "template": "error: more than one live account matches {account:?}; use its exact id.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
       "id": "act.no_live_money_category_matches_raw",
       "source": "act.rs",
       "template": "error: no live money category matches {raw:?}.",
@@ -114,9 +124,79 @@
       "argument": "",
       "example": null,
       "family": "value",
+      "id": "act.more_than_one_live_money_category",
+      "source": "act.rs",
+      "template": "error: more than one live money category matches {raw:?}; use its exact id or path.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
       "id": "act.create_rule_needs_category_name",
       "source": "act.rs",
       "template": "error: create rule needs category: <name>.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.transaction_category_history_is_unavailable_nothing",
+      "source": "act.rs",
+      "template": "error: transaction category history is unavailable; nothing was done.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.the_transaction_s_complete_split_state",
+      "source": "act.rs",
+      "template": "error: the transaction's complete split state is outside the bounded World; nothing was done.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.the_transaction_s_split_details_are",
+      "source": "act.rs",
+      "template": "error: the transaction's split details are unavailable; nothing was done.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.the_transaction_s_split_details_exceed",
+      "source": "act.rs",
+      "template": "error: the transaction's split details exceed the safe Undo bound; nothing was done.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.transaction_split_category_identity_is_unavailable",
+      "source": "act.rs",
+      "template": "error: transaction split category identity is unavailable.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.transaction_split_amount_is_unavailable",
+      "source": "act.rs",
+      "template": "error: transaction split amount is unavailable.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -334,6 +414,16 @@
       "argument": "",
       "example": null,
       "family": "value",
+      "id": "act.document_edit_returned_no_guarded_revision",
+      "source": "act.rs",
+      "template": "error: document.edit returned no guarded revision receipt",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
       "id": "act.task_complete_returned_an_incomplete_successor",
       "source": "act.rs",
       "template": "error: task.complete returned an incomplete successor receipt",
@@ -443,6 +533,46 @@
     {
       "argument": "",
       "example": null,
+      "family": "value",
+      "id": "act.reveal_applies_only_to_a_locker",
+      "source": "act.rs",
+      "template": "error: reveal applies only to a Locker item.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.reveal_takes_field_not_key",
+      "source": "act.rs",
+      "template": "error: reveal takes field, not {key:?}.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.reveal_needs_field_password_code_card_number",
+      "source": "act.rs",
+      "template": "error: reveal needs field: password | code | card_number | cvv | content.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.reveal_takes_field_one_of_available",
+      "source": "act.rs",
+      "template": "error: reveal takes field: one of {available}.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
       "family": "schema",
       "id": "act.x_takes_slot_n_not_key",
       "source": "act.rs",
@@ -484,6 +614,36 @@
       "argument": "",
       "example": null,
       "family": "value",
+      "id": "act.x_is_not_a_people_list",
+      "source": "act.rs",
+      "template": "error: {} is not a People list.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.x_is_not_a_task_list",
+      "source": "act.rs",
+      "template": "error: {} is not a task list.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.x_is_linked_to_more_than",
+      "source": "act.rs",
+      "template": "error: {} is linked to more than one People list; refusing an ambiguous move.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
       "id": "act.reschedule_takes_to_date_not_key",
       "source": "act.rs",
       "template": "error: reschedule takes to: <date>, not \"{key}\".",
@@ -497,6 +657,16 @@
       "id": "act.reschedule_needs_to_date_expression",
       "source": "act.rs",
       "template": "error: reschedule needs to: <date expression>.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.x_repeats_choose_its_date_in",
+      "source": "act.rs",
+      "template": "error: {} repeats. Choose its date in Calendar to change timing; nothing was changed.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -524,9 +694,79 @@
       "argument": "",
       "example": null,
       "family": "value",
+      "id": "act.expected_rev_is_supplied_by_the_document",
+      "source": "act.rs",
+      "template": "error: expected_rev is supplied by the document editor, not spoken.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.the_document_detail_is_unavailable_nothing",
+      "source": "act.rs",
+      "template": "error: the document detail is unavailable; nothing was changed.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.the_document_title_changed_since_it",
+      "source": "act.rs",
+      "template": "error: the document title changed since it was shown; nothing was changed.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.this_document_has_no_readable_text",
+      "source": "act.rs",
+      "template": "error: this document has no readable text body; nothing was changed.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.the_existing_document_body_exceeds_the",
+      "source": "act.rs",
+      "template": "error: the existing document body exceeds the safe Undo bound; nothing was changed.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
       "id": "act.pinned_takes_yes_or_no",
       "source": "act.rs",
       "template": "error: pinned takes yes or no.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.the_document_body_could_not_be",
+      "source": "act.rs",
+      "template": "error: the document body could not be read safely; nothing was changed.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.document_words_are_over_the_in",
+      "source": "act.rs",
+      "template": "error: document words are over the in-place text budget.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -754,6 +994,26 @@
       "argument": "",
       "example": null,
       "family": "value",
+      "id": "act.a_person_note_takes_person_name",
+      "source": "act.rs",
+      "template": "error: a person note takes person, name, body, or text.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.a_person_note_takes_either_text",
+      "source": "act.rs",
+      "template": "error: a person note takes either text or a name and body.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
       "id": "act.create_x_args_take_x_not",
       "source": "act.rs",
       "template": "error: create {} args take {}; not \"{key}\".{}",
@@ -824,6 +1084,36 @@
       "argument": "",
       "example": null,
       "family": "value",
+      "id": "act.a_person_note_needs_person_n",
+      "source": "act.rs",
+      "template": "error: a person note needs person: #n.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "cardinality",
+      "id": "act.person_is_exactly_one_n",
+      "source": "act.rs",
+      "template": "error: person is exactly one #n.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.person_takes_a_person_not_a",
+      "source": "act.rs",
+      "template": "error: person takes a person, not a {}.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
       "id": "act.create_account_needs_type_checking_savings",
       "source": "act.rs",
       "template": "error: create account needs type: checking | savings | credit card | cash.",
@@ -847,6 +1137,16 @@
       "id": "act.a_daily_figure_needs_one_calendar",
       "source": "act.rs",
       "template": "error: a daily figure needs one calendar day.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.daily_figures_can_be_created_only",
+      "source": "act.rs",
+      "template": "error: daily figures can be created only for your own Health record.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -887,6 +1187,26 @@
       "id": "act.create_x_was_refused_x",
       "source": "act.rs",
       "template": "error: create {} was refused: {}",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "applicability",
+      "id": "act.that_daily_figure_already_has_this",
+      "source": "act.rs",
+      "template": "already: that daily figure already has this value.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "act.measurement_log_returned_no_guarded_undo",
+      "source": "act.rs",
+      "template": "error: measurement.log returned no guarded Undo receipt.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },
@@ -1267,6 +1587,56 @@
       "id": "whr.field_has_no_value_value_x",
       "source": "whr.rs",
       "template": "error: {field} has no value \"{value}\". {} {field} values: {}.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "values.the_integer_sum_exceeds_its_supported",
+      "source": "values.rs",
+      "template": "error: the integer sum exceeds its supported range.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "values.the_numeric_sum_exceeds_its_supported",
+      "source": "values.rs",
+      "template": "error: the numeric sum exceeds its supported range.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "values.values_in_one_numeric_field_have",
+      "source": "values.rs",
+      "template": "error: values in one numeric field have inconsistent representations.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "values.the_numeric_average_exceeds_its_supported",
+      "source": "values.rs",
+      "template": "error: the numeric average exceeds its supported range.",
+      "tool": "",
+      "why_no_example": "no example written for this family"
+    },
+    {
+      "argument": "",
+      "example": null,
+      "family": "value",
+      "id": "values.the_integer_average_exceeds_its_supported",
+      "source": "values.rs",
+      "template": "error: the integer average exceeds its supported range.",
       "tool": "",
       "why_no_example": "no example written for this family"
     },

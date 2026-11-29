@@ -1174,19 +1174,26 @@ final class RoomStoreTests: XCTestCase {
 
     func testLockerReloadUsesCoreDepthAndRetainsNonLockerSuffix() {
         let store = RoomStore(core: RoomEffectTestCore())
-        let home = shown(instance: 1, depth: 1, key: "home", secure: false, transition: .push)
-        let locker = shown(instance: 2, depth: 2, key: "locker", secure: true, transition: .push)
-        let detail = shown(instance: 3, depth: 3, key: "locker/detail", secure: true, transition: .push)
-        let people = shown(instance: 4, depth: 4, key: "people/person", secure: false, transition: .push)
+        let home = shown(instance: 1, depth: 1, key: "home", secure: false, transition: .push, revision: 1)
+        let locker = shown(instance: 2, depth: 2, key: "locker", secure: true, transition: .push, revision: 1)
+        let detail = shown(instance: 3, depth: 3, key: "locker/detail", secure: true, transition: .push, revision: 1)
+        let people = shown(instance: 4, depth: 4, key: "people/person", secure: false, transition: .push, revision: 1)
         [home, locker, detail, people].forEach(store.apply)
 
-        let wall = shown(instance: 2, depth: 2, key: "locker", secure: true, transition: .reload)
-        store.apply(wall)
-        XCTAssertEqual(store.currentStack.map(\.room.key), ["home", "locker"])
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["home", "", "", "people/person"], "covered secure rooms are masked before reload")
+        XCTAssertTrue(store.currentStack[1].room.secure)
+        XCTAssertTrue(store.currentStack[2].room.secure)
+        guard case .loading? = store.currentStack[1].room.state else { return XCTFail("Expected covered Locker room to be masked") }
+        guard case .loading? = store.currentStack[2].room.state else { return XCTFail("Expected covered detail room to be masked") }
 
-        let returnedPeople = shown(instance: 4, depth: 3, key: "people/person", secure: false, transition: .reload)
+        let wall = shown(instance: 2, depth: 2, key: "locker", secure: true, transition: .reload, revision: 2)
+        store.apply(wall)
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["home", ""], "reload honors Core depth and retains only the masked Locker entry")
+        XCTAssertTrue(store.currentStack[1].room.secure)
+
+        let returnedPeople = shown(instance: 4, depth: 3, key: "people/person", secure: false, transition: .reload, revision: 2)
         store.apply(returnedPeople)
-        XCTAssertEqual(store.currentStack.map(\.room.key), ["home", "locker", "people/person"])
+        XCTAssertEqual(store.currentStack.map(\.room.key), ["home", "", "people/person"], "the non-Locker suffix remains while secure content stays masked")
         XCTAssertTrue(store.currentStack[1].room.secure)
     }
 

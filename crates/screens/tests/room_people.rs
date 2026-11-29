@@ -742,7 +742,7 @@ fn person_new_note_uses_the_menu_label_as_title_not_body() {
         .expect("new note linked to the person")
         .0;
     let note = reader
-        .run(&note_reads::BY_ID, &Args::new().text("id", note_id))
+        .run(&note_reads::BY_ID, &Args::new().text("id", &note_id))
         .expect("note detail")
         .rows
         .into_iter()
@@ -750,6 +750,39 @@ fn person_new_note_uses_the_menu_label_as_title_not_body() {
         .expect("note exists");
     assert_eq!(note.title, "New note");
     assert!(note.body.is_empty());
+
+    let undone = send(&handle, created.instance, tap("status/undo")).remove(0);
+    assert!(undone.room.as_ref().unwrap().status_line.is_some());
+    let after = Reader::open(
+        handle
+            .with_vault(|vault| Ok(vault.path().to_owned()))
+            .expect("vault path"),
+    )
+    .expect("reader opens");
+    assert!(
+        after
+            .run(&people_reads::NOTES, &Args::new().text("person", PRIYA_ID))
+            .expect("person notes after UI Undo")
+            .rows
+            .is_empty(),
+        "Undo removes the live note/About projection"
+    );
+    assert!(
+        after
+            .run(&people_reads::BY_ID, &Args::new().text("id", PRIYA_ID))
+            .expect("person remains readable after UI Undo")
+            .rows
+            .iter()
+            .any(|person| person.id == PRIYA_ID),
+        "Undo must not trash the Person"
+    );
+    assert!(
+        after
+            .run(&note_reads::BY_ID, &Args::new().text("id", &note_id))
+            .expect("note is not live after UI Undo")
+            .rows
+            .is_empty()
+    );
 }
 
 #[test]

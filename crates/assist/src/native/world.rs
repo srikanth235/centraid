@@ -6,27 +6,23 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::native::dates::Stamp;
-use crate::native::door::Door;
+use crate::native::door::{Door, WindowQuery};
 use crate::native::meta::{Field, FieldType, Kind, Via};
 use centraid_domain::row::Cell;
-
-/// The days before today the runtime reads events in, in the person's zone, with every repeating
-/// series expanded (R-1088-8). An event farther away is read as stored.
-pub const EVENT_DAYS_BACK: i64 = 31;
-/// The days after today (Agenda's own default horizon for an open-ended `upcoming`).
-pub const EVENT_DAYS_AHEAD: i64 = 120;
 
 /// The months of transactions the world holds, this month and the ones before it (#1099,
 /// R-1099-8): the chat answers about what the member just spent, and a world is re-read after
 /// every write, so the read is bounded by months and rows and never walks a ledger's years. A question
 /// about an older month finds nothing here and says so.
 pub const TRANSACTION_MONTHS: u32 = 3;
-/// The completed days of Health the world holds before today (#1135): the chat answers
+/// The recent days of Health the world holds through today (#1135): the chat answers
 /// about how the member slept and moved lately, and a world is re-read after every write, so the
 /// read is bounded by days and never walks the years the store backfilled. A figure's `value` is
 /// read to the nearest whole unit (a weight to the kilogram); Health's own Trends keep the
 /// decimals.
 pub const HEALTH_DAYS: i64 = 90;
+/// The registered money.txn_splits child read holds at most fifty parts for one transaction.
+const WORLD_TXN_SPLIT_MAX: usize = 50;
 /// The newest entities of each kind the world holds (#1188, C3). A world is read before a turn and
 /// after every write, so what it reads is bounded by this and by the days and months above, never
 /// by what the vault holds. A row older than the window is reached by name (`Session::reach`) and
@@ -51,6 +47,8 @@ pub struct Standing {
 pub enum Val {
     Text(String),
     Num(i64),
+    /// A finite SQLite REAL, kept in its shortest round-tripping decimal form.
+    Real(String),
     /// Minor units and the ISO currency.
     Money(i64, String),
     Enum(&'static str),
@@ -70,6 +68,7 @@ impl Val {
                 }
                 _ => value.to_string(),
             },
+            Self::Real(value) => value.clone(),
             Self::Money(minor, currency) => money(*minor, currency),
             Self::Enum(value) => (*value).to_owned(),
             Self::Bool(value) => if *value { "yes" } else { "no" }.to_owned(),
@@ -83,6 +82,11 @@ impl Val {
         match self {
             Self::Text(value) => serde_json::json!(value),
             Self::Num(value) => serde_json::json!(value),
+            Self::Real(value) => value
+                .parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+                .map_or(serde_json::Value::Null, serde_json::Value::Number),
             Self::Money(minor, currency) => {
                 serde_json::json!({"amount": units(*minor, currency), "unit": currency})
             }
@@ -207,7 +211,7 @@ impl World {
     /// A same-kind link (subtasks) reads one way: the target's children.
     #[must_use]
     pub fn linked(&self, row: &Key, target: &Key) -> bool {
-        if row.0.spec().link_to(target.0).is_none() {
+        if !self.link_allowed(row, target) {
             return false;
         }
         self.edges.iter().any(|edge| {
@@ -228,7 +232,7 @@ impl World {
             } else {
                 continue;
             };
-            if key.0.spec().link_to(other.0).is_none() {
+            if !self.link_allowed(key, other) {
                 continue;
             }
             out.entry(other.0).or_default().insert(other.clone());
@@ -236,6 +240,21 @@ impl World {
         out.into_iter()
             .map(|(kind, keys)| (kind, keys.into_iter().collect()))
             .collect()
+    }
+
+    fn link_allowed(&self, left: &Key, right: &Key) -> bool {
+        if matches!(
+            (left.0, right.0),
+            (Kind::Person, Kind::List) | (Kind::List, Kind::Person)
+        ) {
+            let list = if left.0 == Kind::List { left } else { right };
+            return self
+                .rows
+                .get(list)
+                .and_then(|row| row.extra.get("container_kind"))
+                .is_some_and(|kind| kind == "list");
+        }
+        left.0.spec().link_to(right.0).is_some()
     }
 
     /// The parent of a subtask.
@@ -267,10 +286,11 @@ impl World {
         Self::load_in(door, None)
     }
 
-    /// Load everything, the events of the days around `at.today` read in the zone `at.tz` with
-    /// every repeating series expanded (R-1088-8, [`Door::events`]). The transactions of the last
-    /// [`TRANSACTION_MONTHS`] months are read too. No sealed Locker column is ever read: a Locker
-    /// item is in the world by its plain rows, and each sealed cell it holds is a presence bit.
+    /// Load everything, including the bounded event rows and the transactions of the last
+    /// [`TRANSACTION_MONTHS`] months. Recurring events remain base series rows with their rule;
+    /// occurrence expansion is not part of this World yet. No sealed Locker column is ever read:
+    /// a Locker item is in the world by its plain rows, and each sealed cell it holds is a presence
+    /// bit.
     ///
     /// **The vault's tables, read as an app reads them** (#1135): an entity row (its title, its
     /// trash) beside its kind row, and the relations as edges or as the column that holds them.
@@ -339,6 +359,36 @@ impl World {
 
     fn insert(&mut self, row: Row) {
         self.rows.insert(row.key(), row);
+    }
+
+    /// Read a named People list from the registered container/entity tables even when it sits
+    /// outside the ordinary list window. Person AddTo records only its exact prior list ID in the
+    /// inverse; this supplies current row metadata for that destination during both preview and
+    /// Undo without retaining stale rows across turns.
+    pub(crate) fn hydrate_people_list(&mut self, door: &dyn Door, id: &str) -> Result<(), String> {
+        if self.rows.contains_key(&(Kind::List, id.to_owned())) {
+            return Ok(());
+        }
+        let Some(entity) = entities_by_id(door, &[id.to_owned()])?.remove(id) else {
+            return Err(format!("error: People list {id} is not available"));
+        };
+        if text(&entity, "kind").as_deref() != Some("list") || text(&entity, "deleted_at").is_some()
+        {
+            return Err(format!("error: {id} is not a live People list"));
+        }
+        let containers = by_ids(door, "container", "id, kind", &[id.to_owned()])?;
+        if !containers.iter().any(|container| {
+            text(container, "id").as_deref() == Some(id)
+                && text(container, "kind").as_deref() == Some("list")
+        }) {
+            return Err(format!("error: {id} is not a People list"));
+        }
+        let mut row = row_of(Kind::List, id, &entity, BTreeMap::new());
+        row.extra.insert("container_kind", "list".to_owned());
+        row.extra
+            .insert("people_list_outside_window", "true".to_owned());
+        self.insert(row);
+        Ok(())
     }
 
     fn edge(&mut self, from: Key, to: Key, via: Via) {
@@ -594,9 +644,10 @@ impl World {
             ("album", Kind::Album),
             ("folder", Kind::Folder),
             ("task_list", Kind::List),
+            ("list", Kind::List),
         ] {
             let entities = &scopes.of(vault_kind).entities;
-            let containers = by_ids(door, "container", "id", &scopes.of(vault_kind).ids())?;
+            let containers = by_ids(door, "container", "id, kind", &scopes.of(vault_kind).ids())?;
             for container in &containers {
                 let id = text(container, "id").unwrap_or_default();
                 let Some(entity) = entities.get(&id) else {
@@ -605,7 +656,72 @@ impl World {
                 if text(entity, "deleted_at").is_some() {
                     continue;
                 }
-                self.insert(row_of(kind, &id, entity, BTreeMap::new()));
+                let mut row = row_of(kind, &id, entity, BTreeMap::new());
+                row.extra.insert(
+                    "container_kind",
+                    text(container, "kind").unwrap_or_else(|| vault_kind.to_owned()),
+                );
+                self.insert(row);
+            }
+        }
+        let people: Vec<String> = self
+            .rows
+            .keys()
+            .filter(|(kind, _)| *kind == Kind::Person)
+            .map(|(_, id)| id.clone())
+            .collect();
+        let memberships = edges_to(door, "contains", &people)?;
+        let known_lists: BTreeSet<String> = self
+            .rows
+            .iter()
+            .filter(|((kind, _), row)| {
+                *kind == Kind::List
+                    && row
+                        .extra
+                        .get("container_kind")
+                        .is_some_and(|kind| kind == "list")
+            })
+            .map(|((_, id), _)| id.clone())
+            .collect();
+        let missing_parent_ids: Vec<String> = memberships
+            .iter()
+            .map(|(list, _)| list.clone())
+            .filter(|id| !known_lists.contains(id))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if !missing_parent_ids.is_empty() {
+            let entities = entities_by_id(door, &missing_parent_ids)?;
+            let containers = by_ids(door, "container", "id, kind", &missing_parent_ids)?;
+            let container_kinds: BTreeMap<String, String> = containers
+                .iter()
+                .filter_map(|container| Some((text(container, "id")?, text(container, "kind")?)))
+                .collect();
+            for id in missing_parent_ids {
+                let (Some(entity), Some(container_kind)) =
+                    (entities.get(&id), container_kinds.get(&id))
+                else {
+                    continue;
+                };
+                if text(entity, "kind").as_deref() != Some("list") || container_kind != "list" {
+                    continue;
+                }
+                let mut row = row_of(Kind::List, &id, entity, BTreeMap::new());
+                row.extra.insert("container_kind", "list".to_owned());
+                row.extra
+                    .insert("people_list_outside_window", "true".to_owned());
+                self.insert(row);
+            }
+        }
+        for (list, person) in memberships {
+            if self.rows.contains_key(&(Kind::List, list.clone()))
+                && self.rows.contains_key(&(Kind::Person, person.clone()))
+                && self.rows[&(Kind::List, list.clone())]
+                    .extra
+                    .get("container_kind")
+                    .is_some_and(|kind| kind == "list")
+            {
+                self.edge((Kind::List, list), (Kind::Person, person), Via::ListColumn);
             }
         }
         let album_ids = scopes.of("album").ids();
@@ -786,25 +902,69 @@ impl World {
             .collect();
         let mut splits: BTreeMap<String, String> = BTreeMap::new();
         let mut split_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut split_parts: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+        let mut split_complete: BTreeSet<String> = ids.iter().cloned().collect();
         for chunk in ids.chunks(IN_CHUNK) {
             let marks = vec!["?"; chunk.len()].join(", ");
-            for split in door.table_where(
-                "txn_split",
-                "txn_id, position, category_id",
-                "txn_id",
-                "position",
-                &format!("txn_id IN ({marks})"),
-                chunk,
-            )? {
-                if let (Some(txn_id), Some(category_id)) =
-                    (text(&split, "txn_id"), text(&split, "category_id"))
-                {
-                    splits.entry(txn_id).or_insert(category_id);
+            let window = door.window(&WindowQuery {
+                table: "txn_split",
+                columns: "txn_id, position, category_id, amount_minor, memo",
+                sort: "txn_id",
+                pk: "position",
+                predicate: &format!("txn_id IN ({marks})"),
+                binds: chunk,
+                limit: chunk.len().saturating_mul(WORLD_TXN_SPLIT_MAX + 1),
+                newest_first: false,
+            })?;
+            if window.more {
+                // If the bounded walk stopped early, none of its rows can claim a complete
+                // original split list. Park may still use the visible first category, but it
+                // must refuse an inverse that would need missing parts.
+                for id in chunk {
+                    split_complete.remove(id);
                 }
-                if let Some(txn_id) = text(&split, "txn_id") {
-                    let count = split_counts.entry(txn_id.to_owned()).or_default();
-                    *count = count.saturating_add(1);
+            }
+            for split in window.rows {
+                let Some(txn_id) = text(&split, "txn_id") else {
+                    for id in chunk {
+                        split_complete.remove(id);
+                    }
+                    continue;
+                };
+                let count = split_counts.entry(txn_id.clone()).or_default();
+                *count = count.saturating_add(1);
+                if *count > WORLD_TXN_SPLIT_MAX {
+                    split_complete.remove(&txn_id);
                 }
+                let Some(category_id) = text(&split, "category_id").filter(|id| !id.is_empty())
+                else {
+                    split_complete.remove(&txn_id);
+                    continue;
+                };
+                splits
+                    .entry(txn_id.clone())
+                    .or_insert_with(|| category_id.clone());
+                let position = match split.get("position") {
+                    Some(Cell::Real(position)) if position.is_finite() => position.to_string(),
+                    Some(Cell::Integer(position)) => position.to_string(),
+                    _ => {
+                        split_complete.remove(&txn_id);
+                        continue;
+                    }
+                };
+                let Some(amount_minor) = int(&split, "amount_minor") else {
+                    split_complete.remove(&txn_id);
+                    continue;
+                };
+                split_parts
+                    .entry(txn_id)
+                    .or_default()
+                    .push(serde_json::json!({
+                        "position": position,
+                        "category_id": category_id,
+                        "amount_minor": amount_minor,
+                        "memo": text(&split, "memo"),
+                    }));
             }
         }
         let mut transfers: BTreeMap<String, String> = BTreeMap::new();
@@ -868,6 +1028,17 @@ impl World {
                     .unwrap_or_default()
                     .to_string(),
             );
+            row.extra.insert(
+                "txn_splits_complete",
+                split_complete.contains(&id).to_string(),
+            );
+            if split_complete.contains(&id) {
+                let parts = split_parts.get(&id).cloned().unwrap_or_default();
+                row.extra.insert(
+                    "txn_splits_json",
+                    serde_json::Value::Array(parts).to_string(),
+                );
+            }
             row.date = text(txn, "posted_on")
                 .and_then(|posted| Stamp::parse(&posted))
                 .map(|posted| Stamp {
@@ -1021,8 +1192,12 @@ impl World {
                 "category",
                 titles.get(&category_id).cloned().map(Val::Text),
             );
-            if let Some(position) = int(&rule, "position") {
-                fields.insert("position", Val::Num(position));
+            if let Some(position) = rule.get("position").and_then(|cell| match cell {
+                Cell::Real(value) if value.is_finite() => Some(value.to_string()),
+                Cell::Integer(value) => Some((*value as f64).to_string()),
+                _ => None,
+            }) {
+                fields.insert("position", Val::Real(position));
             }
             let mut extra = BTreeMap::new();
             extra.insert("rule_pattern", pattern_text);
@@ -1088,56 +1263,13 @@ impl World {
             "day, metric, value, stated, origin_id",
             "day",
             "metric",
-            "person_id = ? AND day >= ? AND day < ?",
+            "person_id = ? AND day >= ? AND day <= ?",
             &[self.me.clone(), floor.clone(), today.to_string()],
         )?;
-        let spec = Kind::DailyFigure.spec();
         for figure in figures {
-            let day = text(&figure, "day").unwrap_or_default();
-            let metric = text(&figure, "metric").unwrap_or_default();
-            let Some(metric_val) = spec
-                .field("metric")
-                .and_then(|field| field.model_value(&metric))
-            else {
-                continue;
-            };
-            let value = match figure.get("value") {
-                Some(centraid_domain::row::Cell::Real(v)) => v.round() as i64,
-                Some(centraid_domain::row::Cell::Integer(v)) => *v,
-                _ => continue,
-            };
-            let mut fields = BTreeMap::new();
-            fields.insert("metric", Val::Enum(metric_val));
-            fields.insert("value", Val::Num(value));
-            let mut extra = BTreeMap::new();
-            if let Some(raw) = figure.get("value").and_then(|cell| match cell {
-                centraid_domain::row::Cell::Real(value) => Some(*value),
-                centraid_domain::row::Cell::Integer(value) => Some(*value as f64),
-                _ => None,
-            }) {
-                extra.insert("measurement_raw_value", raw.to_string());
+            if let Some(row) = daily_figure_row(&figure) {
+                self.insert(row);
             }
-            if let Some(stated) = figure.get("stated").and_then(|cell| match cell {
-                centraid_domain::row::Cell::Real(value) => Some(*value),
-                centraid_domain::row::Cell::Integer(value) => Some(*value as f64),
-                _ => None,
-            }) {
-                extra.insert("measurement_stated_value", stated.to_string());
-            }
-            if let Some(origin) = text(&figure, "origin_id") {
-                extra.insert("measurement_origin_id", origin);
-            }
-            self.insert(Row {
-                kind: Kind::DailyFigure,
-                id: format!("{day}:{metric}"),
-                name: metric_val.to_owned(),
-                date: Stamp::parse(&day),
-                fields,
-                trashed: false,
-                created: String::new(),
-                updated: String::new(),
-                extra,
-            });
         }
         let reading_floor = floor
             .parse::<jiff::civil::Date>()
@@ -1232,6 +1364,57 @@ impl World {
         Ok(())
     }
 
+    /// Hydrate one explicitly addressed daily total outside the ordinary Health window.
+    /// The table's `(person_id, day, metric)` key makes this an exact, bounded read: it can
+    /// recover the prior override without walking historical days or expanding the normal window.
+    pub(crate) fn hydrate_measurement_target(
+        &mut self,
+        door: &dyn Door,
+        day: &str,
+        metric: &str,
+    ) -> Result<(), String> {
+        let parsed_day = day
+            .parse::<jiff::civil::Date>()
+            .map_err(|error| format!("invalid measurement target day: {error}"))?;
+        if parsed_day.to_string() != day {
+            return Err("measurement target day must be canonical YYYY-MM-DD".to_owned());
+        }
+        if Kind::DailyFigure
+            .spec()
+            .field("metric")
+            .and_then(|field| field.model_value(metric))
+            .is_none()
+        {
+            return Err(format!("`{metric}` is not a daily metric"));
+        }
+        let binds = [self.me.clone(), day.to_owned(), metric.to_owned()];
+        let window = door.window(&WindowQuery {
+            table: "measurement",
+            columns: "day, metric, value, stated, origin_id",
+            sort: "day",
+            pk: "metric",
+            predicate: "person_id = ? AND day = ? AND metric = ?",
+            binds: &binds,
+            limit: 1,
+            newest_first: false,
+        })?;
+        if window.more {
+            return Err("measurement target key returned more than one row".to_owned());
+        }
+        for figure in window.rows {
+            if text(&figure, "day").as_deref() != Some(day)
+                || text(&figure, "metric").as_deref() != Some(metric)
+            {
+                return Err("measurement target read returned a different key".to_owned());
+            }
+            let row = daily_figure_row(&figure).ok_or_else(|| {
+                "measurement target row could not be represented exactly".to_owned()
+            })?;
+            self.insert(row);
+        }
+        Ok(())
+    }
+
     fn load_links(&mut self, door: &dyn Door) -> Result<(), String> {
         let kinds: BTreeMap<String, Kind> = self
             .rows
@@ -1289,7 +1472,7 @@ impl World {
     }
 }
 
-use crate::native::door::{WindowQuery, int, text};
+use crate::native::door::{int, text};
 use centraid_domain::row::Row as VaultRow;
 
 const ENTITY_COLUMNS: &str = "id, kind, title, parent_id, parent_kind, created_at, updated_at, deleted_at, purge_at, \
@@ -1310,6 +1493,7 @@ const WINDOWED: &[&str] = &[
     "album",
     "folder",
     "task_list",
+    "list",
     "account",
     "category",
 ];
@@ -1344,6 +1528,52 @@ fn row_of(kind: Kind, id: &str, entity: &VaultRow, fields: BTreeMap<&'static str
         updated: text(entity, "updated_at").unwrap_or_default(),
         extra,
     }
+}
+
+fn daily_figure_row(figure: &VaultRow) -> Option<Row> {
+    let day = text(figure, "day")?;
+    let metric = text(figure, "metric")?;
+    let metric_val = Kind::DailyFigure
+        .spec()
+        .field("metric")?
+        .model_value(&metric)?;
+    let value = match figure.get("value")? {
+        Cell::Real(value) if value.is_finite() => value.round() as i64,
+        Cell::Integer(value) => *value,
+        _ => return None,
+    };
+    let mut fields = BTreeMap::new();
+    fields.insert("metric", Val::Enum(metric_val));
+    fields.insert("value", Val::Num(value));
+    let mut extra = BTreeMap::new();
+    if let Some(raw) = figure.get("value").and_then(|cell| match cell {
+        Cell::Real(value) if value.is_finite() => Some(*value),
+        Cell::Integer(value) => Some(*value as f64),
+        _ => None,
+    }) {
+        extra.insert("measurement_raw_value", raw.to_string());
+    }
+    if let Some(stated) = figure.get("stated").and_then(|cell| match cell {
+        Cell::Real(value) if value.is_finite() => Some(*value),
+        Cell::Integer(value) => Some(*value as f64),
+        _ => None,
+    }) {
+        extra.insert("measurement_stated_value", stated.to_string());
+    }
+    if let Some(origin) = text(figure, "origin_id") {
+        extra.insert("measurement_origin_id", origin);
+    }
+    Some(Row {
+        kind: Kind::DailyFigure,
+        id: format!("{day}:{metric}"),
+        name: metric_val.to_owned(),
+        date: Stamp::parse(&day),
+        fields,
+        trashed: false,
+        created: String::new(),
+        updated: String::new(),
+        extra,
+    })
 }
 
 fn shape_event(row: &mut Row, starts: Option<Stamp>, ends: Option<Stamp>) {
@@ -1408,6 +1638,7 @@ fn model_kinds(vault_kind: &str) -> Vec<Kind> {
         "album" => vec![Kind::Album],
         "folder" => vec![Kind::Folder],
         "task_list" => vec![Kind::List],
+        "list" => vec![Kind::List],
         "account" => vec![Kind::Account],
         "category" => vec![Kind::Category],
         _ => Vec::new(),
@@ -1687,6 +1918,8 @@ mod bounded_reads_tests {
         table_reads: Vec<String>,
         filtered: Vec<(String, String, Vec<String>)>,
         windows: Vec<(String, usize)>,
+        window_queries: Vec<(String, String, Vec<String>, usize)>,
+        measurements: Vec<VaultRow>,
     }
 
     struct ReadDoor(Mutex<ReadLog>);
@@ -1714,20 +1947,40 @@ mod bounded_reads_tests {
             predicate: &str,
             binds: &[String],
         ) -> Result<Vec<VaultRow>, String> {
-            self.0.lock().unwrap().filtered.push((
-                table.to_owned(),
-                predicate.to_owned(),
-                binds.to_vec(),
-            ));
-            Ok(Vec::new())
+            let mut log = self.0.lock().unwrap();
+            log.filtered
+                .push((table.to_owned(), predicate.to_owned(), binds.to_vec()));
+            if table == "measurement" {
+                Ok(log.measurements.clone())
+            } else {
+                Ok(Vec::new())
+            }
         }
 
         fn window(&self, query: &WindowQuery<'_>) -> Result<Window, String> {
-            self.0
-                .lock()
-                .unwrap()
-                .windows
-                .push((query.table.to_owned(), query.limit));
+            let mut log = self.0.lock().unwrap();
+            log.windows.push((query.table.to_owned(), query.limit));
+            log.window_queries.push((
+                query.table.to_owned(),
+                query.predicate.to_owned(),
+                query.binds.to_vec(),
+                query.limit,
+            ));
+            if query.table == "measurement" {
+                let mut rows = log
+                    .measurements
+                    .iter()
+                    .filter(|row| {
+                        text(row, "day").as_deref() == query.binds.get(1).map(String::as_str)
+                            && text(row, "metric").as_deref()
+                                == query.binds.get(2).map(String::as_str)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let more = rows.len() > query.limit;
+                rows.truncate(query.limit);
+                return Ok(Window { rows, more });
+            }
             Ok(Window {
                 rows: Vec::new(),
                 more: query.table == "txn",
@@ -1794,8 +2047,18 @@ mod bounded_reads_tests {
     }
 
     #[test]
-    fn health_daily_figures_exclude_the_in_progress_local_day() {
+    fn health_daily_figures_include_today_so_written_values_survive_reload() {
         let door = ReadDoor(Mutex::new(ReadLog::default()));
+        door.0.lock().unwrap().measurements = [("2026-11-27", 8_100), ("2026-11-28", 9_000)]
+            .into_iter()
+            .map(|(day, value)| {
+                BTreeMap::from([
+                    ("day".to_owned(), Cell::Text(day.to_owned())),
+                    ("metric".to_owned(), Cell::Text("steps".to_owned())),
+                    ("value".to_owned(), Cell::Integer(value)),
+                ])
+            })
+            .collect();
         let mut world = World {
             me: "member".to_owned(),
             zone: "America/Los_Angeles".to_owned(),
@@ -1808,11 +2071,79 @@ mod bounded_reads_tests {
         world
             .load_health(&door, Some(&standing))
             .expect("health window loads");
+        assert_eq!(
+            world
+                .row(&(Kind::DailyFigure, "2026-11-28:steps".to_owned()))
+                .and_then(|row| row.fields.get("value")),
+            Some(&Val::Num(9_000)),
+            "today's just-written figure must be present after World reload"
+        );
+        assert_eq!(
+            world
+                .row(&(Kind::DailyFigure, "2026-11-27:steps".to_owned()))
+                .and_then(|row| row.fields.get("value")),
+            Some(&Val::Num(8_100)),
+            "an older figure inside the bounded Health window stays available"
+        );
         let log = door.0.lock().unwrap();
         assert!(log.filtered.iter().any(|(table, predicate, binds)| {
             table == "measurement"
-                && predicate == "person_id = ? AND day >= ? AND day < ?"
+                && predicate == "person_id = ? AND day >= ? AND day <= ?"
                 && binds.last().is_some_and(|day| day == "2026-11-28")
         }));
+    }
+
+    #[test]
+    fn explicit_older_measurement_target_hydrates_one_exact_override() {
+        let door = ReadDoor(Mutex::new(ReadLog::default()));
+        door.0.lock().unwrap().measurements = vec![BTreeMap::from([
+            ("day".to_owned(), Cell::Text("2019-04-07".to_owned())),
+            ("metric".to_owned(), Cell::Text("steps".to_owned())),
+            ("value".to_owned(), Cell::Real(4321.0)),
+            ("stated".to_owned(), Cell::Real(4000.0)),
+            (
+                "origin_id".to_owned(),
+                Cell::Text("phone-health".to_owned()),
+            ),
+        ])];
+        let mut world = World {
+            me: "member".to_owned(),
+            ..World::default()
+        };
+
+        world
+            .hydrate_measurement_target(&door, "2019-04-07", "steps")
+            .expect("target-key read hydrates the older override");
+
+        let row = world
+            .row(&(Kind::DailyFigure, "2019-04-07:steps".to_owned()))
+            .expect("target figure is present");
+        assert_eq!(row.fields.get("value"), Some(&Val::Num(4321)));
+        assert_eq!(
+            row.extra.get("measurement_raw_value").map(String::as_str),
+            Some("4321")
+        );
+        assert_eq!(
+            row.extra
+                .get("measurement_stated_value")
+                .map(String::as_str),
+            Some("4000")
+        );
+        assert_eq!(
+            row.extra.get("measurement_origin_id").map(String::as_str),
+            Some("phone-health")
+        );
+
+        let log = door.0.lock().unwrap();
+        assert!(log.window_queries.contains(&(
+            "measurement".to_owned(),
+            "person_id = ? AND day = ? AND metric = ?".to_owned(),
+            vec![
+                "member".to_owned(),
+                "2019-04-07".to_owned(),
+                "steps".to_owned()
+            ],
+            1,
+        )));
     }
 }

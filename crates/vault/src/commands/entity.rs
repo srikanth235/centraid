@@ -995,7 +995,11 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         Ok(found) => found,
         Err(sentence) => return Ok(Some(sentence)),
     };
-    let title = ctx.required_str("title")?.trim();
+    let title = if found.kind == Kind::Category {
+        crate::commands::money::category_retitle_title(ctx.required_str("title")?)
+    } else {
+        ctx.required_str("title")?.trim().to_owned()
+    };
     // A kind that carries no title (a reading's is empty: the screen formats the figure).
     let may_be_named: bool = ctx.connection().query_row(
         "SELECT may_be_named FROM entity_kind WHERE code = ?1",
@@ -1008,6 +1012,12 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     // A photograph may have no title at all; nothing else that is named may.
     if may_be_named && found.kind != Kind::Photo && title.is_empty() {
         return Ok(Some(format!("a {} needs a name", found.kind.noun())));
+    }
+    if found.kind == Kind::Category
+        && let Some(sentence) =
+            crate::commands::money::category_retitle_refusal(ctx.connection(), &found.id, &title)?
+    {
+        return Ok(Some(sentence));
     }
     Ok(None)
 }
@@ -1032,6 +1042,15 @@ pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<
         [id, title],
     )?;
     if changed > 0 {
+        let kind: Option<String> = ctx
+            .connection()
+            .query_row("SELECT kind FROM entity WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if kind.as_deref() == Some(Kind::Category.as_str()) {
+            crate::commands::money::retitle_category_keys(ctx.connection(), id, title)?;
+        }
         crate::commands::note::resolve_waiting(ctx, id)?;
         let note: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",
@@ -1047,8 +1066,13 @@ pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<
 
 fn retitle(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: RetitleInput = ctx.parse_input()?;
-    let title = input.title.trim();
-    rename(ctx, &input.id, title)?;
+    let kind = find(ctx.connection(), &input.id)?.map(|found| found.kind);
+    let title = if kind == Some(Kind::Category) {
+        crate::commands::money::category_retitle_title(&input.title)
+    } else {
+        input.title.trim().to_owned()
+    };
+    rename(ctx, &input.id, &title)?;
     with_rev(
         ctx,
         &input.id,

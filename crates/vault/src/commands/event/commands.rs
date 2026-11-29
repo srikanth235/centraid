@@ -1,5 +1,6 @@
 //! Preconditions, handlers, schemas, and definitions for `event.*` commands.
 
+use rusqlite::OptionalExtension;
 use serde_json::{Value as Json, json};
 
 use crate::commands::entity::{self, STALE_GUARD, lookup_live, with_rev};
@@ -202,6 +203,53 @@ fn pre_add_guest(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     guests::refusal(ctx.connection(), &[guest])
 }
 
+fn occurrence_matches_expected_current(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let exact = ctx
+        .input
+        .get("preserve_exact")
+        .and_then(Json::as_bool)
+        .unwrap_or(false);
+    if exact
+        && ctx
+            .input
+            .get("expected_rev")
+            .and_then(Json::as_i64)
+            .is_none()
+    {
+        return Ok(Some(
+            "an exact occurrence replay needs its expected revision".to_owned(),
+        ));
+    }
+    let Some(expected) = ctx.input.get("expected_current") else {
+        return Ok(
+            exact.then(|| "an exact occurrence replay needs its current snapshot".to_owned())
+        );
+    };
+    let actual = occurrence_state(
+        ctx.connection(),
+        ctx.required_str("id")?,
+        ctx.required_str("original_start")?,
+    )?;
+    Ok((actual != *expected)
+        .then(|| "That day changed somewhere else since you opened it.".to_owned()))
+}
+
+fn occurrence_times(
+    ctx: &CommandCtx<'_, '_>,
+    base: &Times,
+) -> std::result::Result<DayTimes, String> {
+    let mut stated = ctx.input.as_object().cloned().unwrap_or_default();
+    // For a one-day override, null means the series supplies that value. The general time
+    // resolver treats an explicit null zone as clearing the zone, which is not the same as
+    // inheriting a zoned series; remove null time fields before resolving this occurrence.
+    for field in ["starts", "ends", "timing", "zone"] {
+        if stated.get(field).is_some_and(Json::is_null) {
+            stated.remove(field);
+        }
+    }
+    day_times(&stated, base)
+}
+
 fn pre_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Err(sentence) = live_event(ctx, "id")? {
         return Ok(Some(sentence));
@@ -224,10 +272,7 @@ fn pre_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if action != "override" {
         return Ok(None);
     }
-    if let Err(sentence) = day_times(
-        ctx.input.as_object().unwrap_or(&serde_json::Map::new()),
-        &row.times,
-    ) {
+    if let Err(sentence) = occurrence_times(ctx, &row.times) {
         return Ok(Some(sentence));
     }
     if let Some(words) = ctx.optional_str("location")
@@ -458,7 +503,7 @@ fn cancel(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         "UPDATE event SET status = 'cancelled' WHERE id = ?1",
         [input.id.as_str()],
     )?;
-    Ok(json!({ "id": input.id }))
+    with_rev(ctx, &input.id, json!({ "id": input.id }))
 }
 
 #[derive(serde::Deserialize)]
@@ -499,11 +544,95 @@ struct EditOccurrenceInput {
     id: String,
     original_start: String,
     action: String,
+    preserve_exact: Option<bool>,
+    starts: Option<String>,
+    ends: Option<String>,
+    timing: Option<String>,
+    zone: Option<String>,
     title: Option<String>,
     description: Option<String>,
     url: Option<String>,
     location: Option<String>,
     place_id: Option<String>,
+}
+
+/// Exact stored state for the one day being edited. SQL NULLs mean the series supplies that
+/// value, and are kept as NULL here so stale saves and inverses distinguish inheritance from an
+/// explicit empty string.
+fn occurrence_state(connection: &rusqlite::Connection, id: &str, key: &str) -> Result<Json> {
+    let state: Option<Json> = connection
+        .query_row(
+            "SELECT series_timing, cancelled, starts, ends, timing, zone, title,
+                    description, url, location, place_id
+               FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
+            rusqlite::params![id, key],
+            |row| {
+                Ok(json!({
+                    "exists": true,
+                    "series_timing": row.get::<_, String>(0)?,
+                    "cancelled": row.get::<_, bool>(1)?,
+                    "starts": row.get::<_, Option<String>>(2)?,
+                    "ends": row.get::<_, Option<String>>(3)?,
+                    "timing": row.get::<_, Option<String>>(4)?,
+                    "zone": row.get::<_, Option<String>>(5)?,
+                    "title": row.get::<_, Option<String>>(6)?,
+                    "description": row.get::<_, Option<String>>(7)?,
+                    "url": row.get::<_, Option<String>>(8)?,
+                    "location": row.get::<_, Option<String>>(9)?,
+                    "place_id": row.get::<_, Option<String>>(10)?
+                }))
+            },
+        )
+        .optional()?;
+    Ok(state.unwrap_or_else(|| {
+        json!({
+            "exists": false,
+            "series_timing": null,
+            "cancelled": null,
+            "starts": null,
+            "ends": null,
+            "timing": null,
+            "zone": null,
+            "title": null,
+            "description": null,
+            "url": null,
+            "location": null,
+            "place_id": null
+        })
+    }))
+}
+
+fn inverse_occurrence(before: &Json, after: Json, id: &str, key: &str, expected_rev: i64) -> Json {
+    let mut inverse = json!({
+        "id": id,
+        "original_start": key,
+        "expected_rev": expected_rev,
+        "expected_current": after
+    });
+    inverse["action"] = if !before["exists"].as_bool().unwrap_or(false) {
+        json!("restore")
+    } else if before["cancelled"].as_bool().unwrap_or(false) {
+        json!("skip")
+    } else {
+        json!("override")
+    };
+    if inverse["action"] == "override" || inverse["action"] == "skip" {
+        inverse["preserve_exact"] = json!(true);
+        for field in [
+            "starts",
+            "ends",
+            "timing",
+            "zone",
+            "title",
+            "description",
+            "url",
+            "location",
+            "place_id",
+        ] {
+            inverse[field] = before[field].clone();
+        }
+    }
+    inverse
 }
 
 /// What happened to one day of a series: skipped, moved or renamed, or put back.
@@ -512,6 +641,7 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let id = input.id.as_str();
     let key = input.original_start.as_str();
     let connection = ctx.connection();
+    let before = occurrence_state(connection, id, key)?;
     if input.action == "restore" {
         connection.execute(
             "DELETE FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
@@ -519,19 +649,28 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?;
     } else {
         let skipped = input.action == "skip";
-        let mut day = DayTimes::default();
-        if !skipped {
+        let (starts, ends, timing, zone) = if skipped {
+            (input.starts, input.ends, input.timing, input.zone)
+        } else {
             let row = row_of(connection, id)?;
             // Only what was stated is the day's own; the rest is the series'.
-            day = day_times(
-                ctx.input.as_object().unwrap_or(&serde_json::Map::new()),
-                &row.times,
+            let day = occurrence_times(ctx, &row.times).map_err(|s| invalid("starts", s))?;
+            (
+                day.starts,
+                day.ends,
+                day.own
+                    .as_ref()
+                    .map(|(timing, _)| timing.as_str().to_owned()),
+                day.own.and_then(|(_, zone)| zone),
             )
-            .map_err(|s| invalid("starts", s))?;
-        }
-        fn said(skipped: bool, value: &Option<String>) -> Option<&str> {
-            (!skipped).then_some(value.as_deref()).flatten()
-        }
+        };
+        let location = input.location.as_deref().map(|location| {
+            if input.preserve_exact == Some(true) {
+                location
+            } else {
+                location.trim()
+            }
+        });
         connection.execute(
             "INSERT INTO occurrence (series_id, series_timing, original_start, cancelled, starts,
                                      ends, timing, zone, title, description, url, location,
@@ -545,20 +684,32 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 id,
                 key,
                 skipped,
-                day.starts,
-                day.ends,
-                day.own.as_ref().map(|(timing, _)| timing.as_str()),
-                day.own.as_ref().and_then(|(_, zone)| zone.as_deref()),
-                said(skipped, &input.title),
-                said(skipped, &input.description),
-                said(skipped, &input.url),
-                said(skipped, &input.location).map(str::trim),
-                said(skipped, &input.place_id),
+                starts,
+                ends,
+                timing,
+                zone,
+                input.title,
+                input.description,
+                input.url,
+                location,
+                input.place_id,
             ],
         )?;
     }
+    let after = occurrence_state(connection, id, key)?;
+    let changed = before != after;
     ctx.touch(id)?;
-    with_rev(ctx, id, json!({ "id": id, "original_start": key }))
+    let mut answer = with_rev(
+        ctx,
+        id,
+        json!({ "id": id, "original_start": key, "changed": changed }),
+    )?;
+    if changed {
+        let expected_rev =
+            crate::history::head_after(connection, id, &ctx.now, &ctx.settling_as())?;
+        answer["replaced"] = inverse_occurrence(&before, after, id, key, expected_rev);
+    }
+    Ok(answer)
 }
 
 // ---------------------------------------------------------------------------
@@ -676,17 +827,38 @@ const OCCURRENCE_SCHEMA: &str = r#"{
     "original_start": { "type": "string", "minLength": 1,
       "description": "The series-local wall clock the rule produced for the day." },
     "action": { "type": "string", "enum": ["skip", "override", "restore"] },
-    "title": { "type": "string" },
-    "description": { "type": "string" },
-    "starts": { "type": "string", "minLength": 1 },
+    "preserve_exact": { "type": "boolean",
+      "description": "Internal guarded history replay: keep stored text byte-for-byte when expected_current matches." },
+    "title": { "type": ["string", "null"] },
+    "description": { "type": ["string", "null"] },
+    "starts": { "type": ["string", "null"], "minLength": 1 },
     "ends": { "type": ["string", "null"] },
-    "timing": { "type": "string", "enum": ["zoned", "floating", "all-day"],
+    "timing": { "type": ["string", "null"], "enum": ["zoned", "floating", "all-day", null],
       "description": "How this one day reads, when not as its series does." },
     "zone": { "type": ["string", "null"] },
-    "url": { "type": "string", "description": "This day's own link; the series' when none." },
-    "location": { "type": "string", "description": "This day's own words for where; the series' when none." },
-    "place_id": { "type": "string", "description": "This day's own place; the series' when none." },
-    "expected_rev": { "type": "integer", "minimum": 0 }
+    "url": { "type": ["string", "null"], "description": "This day's own link; the series' when none." },
+    "location": { "type": ["string", "null"], "description": "This day's own words for where; the series' when none." },
+    "place_id": { "type": ["string", "null"], "description": "This day's own place; the series' when none." },
+    "expected_rev": { "type": "integer", "minimum": 0 },
+    "expected_current": {
+      "type": "object",
+      "required": ["exists", "series_timing", "cancelled", "starts", "ends", "timing", "zone", "title", "description", "url", "location", "place_id"],
+      "additionalProperties": false,
+      "properties": {
+        "exists": { "type": "boolean" },
+        "series_timing": { "type": ["string", "null"], "enum": ["zoned", "floating", "all-day", null] },
+        "cancelled": { "type": ["boolean", "null"] },
+        "starts": { "type": ["string", "null"] },
+        "ends": { "type": ["string", "null"] },
+        "timing": { "type": ["string", "null"], "enum": ["zoned", "floating", "all-day", null] },
+        "zone": { "type": ["string", "null"] },
+        "title": { "type": ["string", "null"] },
+        "description": { "type": ["string", "null"] },
+        "url": { "type": ["string", "null"] },
+        "location": { "type": ["string", "null"] },
+        "place_id": { "type": ["string", "null"] }
+      }
+    }
   }
 }"#;
 
@@ -712,10 +884,14 @@ pub fn definitions() -> Vec<CommandDefinition> {
             check: pre_split,
         },
     ];
-    const CANCEL: &[CommandCondition] = &[CommandCondition {
-        predicate: "event_is_live",
-        check: pre_cancel,
-    }];
+    const CANCEL: &[CommandCondition] = &[
+        STALE_GUARD[0],
+        STALE_GUARD[1],
+        CommandCondition {
+            predicate: "event_is_live",
+            check: pre_cancel,
+        },
+    ];
     const RESPOND: &[CommandCondition] = &[CommandCondition {
         predicate: "guest_is_invited_and_event_is_not_cancelled",
         check: pre_respond,
@@ -727,6 +903,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
     const OCCURRENCE: &[CommandCondition] = &[
         STALE_GUARD[0],
         STALE_GUARD[1],
+        CommandCondition {
+            predicate: "occurrence_matches_expected_current",
+            check: occurrence_matches_expected_current,
+        },
         CommandCondition {
             predicate: "day_is_one_the_series_lands_on",
             check: pre_occurrence,
@@ -767,7 +947,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
             "event.cancel",
             "event",
             r#"{ "type": "object", "required": ["id"], "additionalProperties": false,
-                 "properties": { "id": { "type": "string", "minLength": 1 } } }"#,
+                 "properties": {
+                   "id": { "type": "string", "minLength": 1 },
+                   "expected_rev": { "type": "integer", "minimum": 0 }
+                 } }"#,
             Idempotency::RetrySafe,
             CANCEL,
             cancel,

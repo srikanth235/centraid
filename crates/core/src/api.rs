@@ -386,12 +386,12 @@ pub(crate) struct Invocation {
 /// guard's `update_hook` says which tables moved, and this is where that
 /// answer becomes a change event on the queue a shell drains.
 ///
-/// **On this path `invoke_key` is the caller's correlation key, and nothing remembers it.**
-/// The call must carry one, but it stops here: the vault is handed a name and
-/// an input. The same key sent twice runs the command twice (`tests/replay.rs`
-/// pins it), so a write a caller may re-offer is idempotent by its own content
-/// or by an id the phone minted. The write that is remembered is `act`
-/// (`crate::act`), which hands the commit its key to record.
+/// **On this path `invoke_key` is the caller's correlation key, not a replay key.**
+/// The call must carry one, but this path does not retain it or use it to
+/// deduplicate commands. A caller that may offer a write again must make the
+/// write idempotent by its content or by an id the phone minted. The write
+/// remembered by a key is `act` (`crate::act`), which hands the commit its key
+/// to record.
 pub(crate) fn invoke(
     vault: &Vault,
     registry: &Registry,

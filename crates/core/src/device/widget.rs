@@ -3,8 +3,8 @@
 //! reads the file and draws it; it opens nothing, and a tap goes to `centraid://open/<kind>/<id>`.
 //! A trash or a purge of an item changes the next snapshot at once.
 //!
-//! Today is the member's own day in their zone: events that start, or run through it, and tasks
-//! due or scheduled on it. A repeating event is not expanded here (the calendar room does that).
+//! Today is the member's own day in their zone: events that start, or run through it, including
+//! read-time recurrence projection, and tasks due or scheduled on it.
 
 use centraid_vault::rusqlite::Connection;
 use centraid_vault::time::zone::FireZone;
@@ -34,6 +34,8 @@ pub trait Words {
     fn stale_sentence(&self) -> String;
     /// "3 events · 2 tasks".
     fn counts(&self, events: u64, tasks: u64) -> String;
+    /// Health is connected, but no steps have been recorded on the current day.
+    fn health_nothing_yet(&self) -> String;
 }
 
 fn day_parts(zone: &FireZone, now_ms: i64) -> (String, i64, i64) {
@@ -86,6 +88,7 @@ pub fn today(
             to: &to_text,
             floating_from: &floating_from,
             floating_to: &floating_to,
+            zone: &zone,
         },
     )
     .map_err(|error| CoreError::Invariant {
@@ -132,25 +135,60 @@ fn format_number(value: f64) -> String {
 
 fn format_metric_figure(metric: &str, value: f64, unit: &str) -> String {
     match metric {
-        "steps" => format!("{} steps", format_number(value)),
+        "steps" => crate::words::widget_steps(&format_number(value)),
         "sleep_min" => {
             let total = value.round().max(0.0) as i64;
             let h = total / 60;
             let m = total % 60;
             if h > 0 && m > 0 {
-                format!("{h} h {m} min sleep")
+                crate::words::widget_sleep_hours_minutes(&h.to_string(), &m.to_string())
             } else if h > 0 {
-                format!("{h} h sleep")
+                crate::words::widget_sleep_hours(&h.to_string())
             } else {
-                format!("{m} min sleep")
+                crate::words::widget_sleep_minutes(&m.to_string())
             }
         }
-        "resting_hr_bpm" => format!("{} bpm resting", format_number(value)),
-        "active_energy_kcal" => format!("{} kcal active", format_number(value)),
-        "exercise_min" => format!("{} min exercise", format_number(value)),
+        "resting_hr_bpm" => crate::words::widget_resting_hr(&format_number(value)),
+        "active_energy_kcal" => crate::words::widget_active_energy(&format_number(value)),
+        "exercise_min" => crate::words::widget_exercise(&format_number(value)),
         _ if unit == "count" => format_number(value),
-        _ => format!("{} {unit}", format_number(value)),
+        _ => crate::words::widget_generic_metric(&format_number(value), unit),
     }
+}
+
+fn invalidate_snapshot(store: &super::Checked<super::DirStore>, key: &str) {
+    if let Err(reason) = store.delete_core_owned(key) {
+        tracing::warn!(key, %reason, "could not invalidate a failed widget snapshot");
+    }
+}
+
+fn refresh_value(
+    store: &super::Checked<super::DirStore>,
+    key: &str,
+    snapshot: Result<Value>,
+) -> Result<bool> {
+    let snapshot = match snapshot {
+        Ok(snapshot) => snapshot.to_string(),
+        Err(error) => {
+            invalidate_snapshot(store, key);
+            return Err(error);
+        }
+    };
+    let current = match store.get(key) {
+        Ok(current) => current,
+        Err(reason) => {
+            invalidate_snapshot(store, key);
+            return Err(CoreError::Unavailable { reason });
+        }
+    };
+    if current.as_deref() == Some(snapshot.as_str()) {
+        return Ok(false);
+    }
+    if let Err(reason) = store.put(key, &snapshot) {
+        invalidate_snapshot(store, key);
+        return Err(CoreError::Unavailable { reason });
+    }
+    Ok(true)
 }
 
 /// Health's glance snapshot, as the JSON the Health widget reads (`widget.health`, D6).
@@ -162,6 +200,7 @@ pub fn health(
     now_ms: i64,
     zone_name: &str,
     owner_vault_id: &str,
+    health_enrolled: bool,
     words: &dyn Words,
 ) -> Result<Value> {
     use centraid_domain::apps::{entity, health as health_reads};
@@ -212,21 +251,25 @@ pub fn health(
         .collect();
 
     let mut summary_parts = Vec::new();
+    let steps = totals.iter().find(|row| row.metric == "steps");
+    let no_steps_yet = health_enrolled && steps.is_none_or(|row| row.value <= 0.0);
     for code in ["steps", "sleep_min", "exercise_min", "resting_hr_bpm"] {
+        if code == "steps" && no_steps_yet {
+            continue;
+        }
         if let Some(row) = totals.iter().find(|r| r.metric == code) {
             summary_parts.push(format_metric_figure(&row.metric, row.value, &row.unit));
         }
     }
+    if no_steps_yet {
+        summary_parts.push(words.health_nothing_yet());
+    }
     if !today_workouts.is_empty() {
         let count = today_workouts.len();
-        summary_parts.push(if count == 1 {
-            "1 workout".to_owned()
-        } else {
-            format!("{count} workouts")
-        });
+        summary_parts.push(crate::words::widget_workout_count(count));
     }
     let summary = if summary_parts.is_empty() {
-        "No health data today".to_owned()
+        crate::words::widget_no_health_data_today().to_owned()
     } else {
         summary_parts.join(" · ")
     };
@@ -254,7 +297,11 @@ pub fn health(
                 "metric": row.metric,
                 "value": row.value,
                 "unit": row.unit,
-                "label": format_metric_figure(&row.metric, row.value, &row.unit),
+                "label": if row.metric == "steps" && no_steps_yet {
+                    words.health_nothing_yet()
+                } else {
+                    format_metric_figure(&row.metric, row.value, &row.unit)
+                },
             })
         })
         .collect();
@@ -262,7 +309,7 @@ pub fn health(
     Ok(json!({
         "v": 1,
         "owner_vault_id": owner_vault_id,
-        "title": "Health",
+        "title": crate::words::widget_health_title(),
         "open": open_url::health_home_owned(owner_vault_id),
         "day": day,
         "refresh_after_ms": to,
@@ -285,14 +332,23 @@ pub fn refresh_health(
     owner_vault_id: &str,
     words: &dyn Words,
 ) -> Result<bool> {
-    let snapshot = health(connection, now_ms, zone, owner_vault_id, words)?.to_string();
-    if store.get(HEALTH_KEY).ok().flatten().as_deref() == Some(snapshot.as_str()) {
-        return Ok(false);
-    }
-    store
-        .put(HEALTH_KEY, &snapshot)
-        .map_err(|detail| CoreError::Unavailable { reason: detail })?;
-    Ok(true)
+    let snapshot = (|| {
+        let health_enrolled = store
+            .get("follow.health")
+            .map_err(|reason| CoreError::Unavailable { reason })?
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|value| value.get("on").and_then(Value::as_bool))
+            .unwrap_or(false);
+        health(
+            connection,
+            now_ms,
+            zone,
+            owner_vault_id,
+            health_enrolled,
+            words,
+        )
+    })();
+    refresh_value(store, HEALTH_KEY, snapshot)
 }
 
 /// Write the widget snapshots when they differ from what is kept. Returns whether any was written.
@@ -307,18 +363,22 @@ pub fn refresh(
     owner_vault_id: &str,
     words: &dyn Words,
 ) -> Result<bool> {
-    let mut wrote = false;
-    let snapshot = today(connection, now_ms, zone, owner_vault_id, words)?.to_string();
-    if store.get(KEY).ok().flatten().as_deref() != Some(snapshot.as_str()) {
-        store
-            .put(KEY, &snapshot)
-            .map_err(|detail| CoreError::Unavailable { reason: detail })?;
-        wrote = true;
+    let today_result = refresh_value(
+        store,
+        KEY,
+        today(connection, now_ms, zone, owner_vault_id, words),
+    );
+    // Evaluate Health even when Today failed; the snapshots have independent source reads.
+    let health_result = refresh_health(connection, store, now_ms, zone, owner_vault_id, words);
+    match (today_result, health_result) {
+        (Ok(today), Ok(health)) => Ok(today || health),
+        (Err(today), Ok(_)) => Err(today),
+        (Ok(_), Err(health)) => Err(health),
+        (Err(today), Err(health)) => {
+            tracing::warn!(%health, "Health widget refresh also failed after Today failed");
+            Err(today)
+        }
     }
-    if refresh_health(connection, store, now_ms, zone, owner_vault_id, words)? {
-        wrote = true;
-    }
-    Ok(wrote)
 }
 
 #[cfg(test)]
@@ -342,6 +402,10 @@ mod tests {
         }
         fn counts(&self, events: u64, tasks: u64) -> String {
             format!("{events} events, {tasks} tasks")
+        }
+
+        fn health_nothing_yet(&self) -> String {
+            "Nothing yet today".to_owned()
         }
     }
 
@@ -401,7 +465,36 @@ mod tests {
         assert_eq!(parsed["stale_sentence"], "Open Centraid to update.");
         assert!(parsed["refresh_after_ms"].as_i64().is_some());
 
+        store
+            .put_core_owned("follow.health", r#"{"v":1,"on":true}"#)
+            .expect("health follow enrollment is stored by Core");
         let day = parsed["day"].as_str().expect("day").to_owned();
+        commit(
+            &vault,
+            &registry,
+            "measurement.log",
+            json!({ "day": day, "metric": "steps", "value": 0 }),
+        );
+        vault
+            .read(|c| {
+                Ok(refresh_health(
+                    c,
+                    &store,
+                    now_ms,
+                    "UTC",
+                    "vault-test",
+                    &TestWords,
+                ))
+            })
+            .expect("read")
+            .expect("refresh");
+        let connected: Value =
+            serde_json::from_str(&store.get(HEALTH_KEY).expect("get").expect("present"))
+                .expect("json");
+        assert_eq!(connected["summary"], "Nothing yet today");
+        assert_eq!(connected["metrics"][0]["value"], 0.0);
+        assert_eq!(connected["metrics"][0]["label"], "Nothing yet today");
+
         commit(
             &vault,
             &registry,
@@ -445,6 +538,13 @@ mod tests {
                 .expect("summary")
                 .contains("8420 steps")
         );
+        assert_eq!(after["metrics"][0]["label"], "8420 steps");
+        assert!(
+            !after["summary"]
+                .as_str()
+                .expect("summary")
+                .contains("Nothing yet today")
+        );
         assert!(
             after["summary"]
                 .as_str()
@@ -482,5 +582,90 @@ mod tests {
         assert!(watches_health("measurement"));
         assert!(watches_health("workout"));
         assert!(watches_health("reading"));
+    }
+
+    #[test]
+    fn a_bounded_today_failure_clears_only_today_and_still_refreshes_health() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault = Vault::create(dir.path().join("vault.db")).expect("vault");
+        vault.found("Test", "Test Owner").expect("found");
+        let registry = Registry::with_system_commands().expect("registry");
+        let store = Checked::new(DirStore::open(dir.path().join("device")).expect("store"));
+        store
+            .put_core_owned(KEY, r#"{"v":1,"summary":"stale event count"}"#)
+            .expect("seed stale Today snapshot");
+        store
+            .put_core_owned(HEALTH_KEY, r#"{"v":1,"summary":"stale health"}"#)
+            .expect("seed stale Health snapshot");
+        store
+            .put_core_owned("follow.health", r#"{"v":1,"on":true}"#)
+            .expect("health is connected");
+
+        // Seed one past glance's bounded 500-series read.
+        for n in 0..=500 {
+            let result = commit(
+                &vault,
+                &registry,
+                "event.propose",
+                json!({
+                    "id": format!("01900000-0000-7000-8000-{n:012x}"),
+                    "title": "Daily series",
+                    "starts": "2026-11-20T09:00:00.000Z",
+                    "timing": "zoned",
+                    "zone": "UTC",
+                    "rule": "FREQ=DAILY"
+                }),
+            );
+            assert_eq!(result.status, centraid_vault::CommandStatus::Executed);
+        }
+        let health_write = commit(
+            &vault,
+            &registry,
+            "measurement.log",
+            json!({ "day": "2026-11-27", "metric": "steps", "value": 123 }),
+        );
+        assert_eq!(health_write.status, centraid_vault::CommandStatus::Executed);
+        let now_ms = centraid_vault::time::recurrence::parse_instant_ms("2026-11-27T10:00:00.000Z")
+            .expect("fixed widget day");
+
+        let result = vault
+            .read(|connection| {
+                Ok(refresh(
+                    connection,
+                    &store,
+                    now_ms,
+                    "UTC",
+                    "vault-test",
+                    &TestWords,
+                ))
+            })
+            .expect("the outer vault read completes");
+        assert!(
+            result.is_err(),
+            "more recurring series than the declared bound refuses the Today projection"
+        );
+        assert!(
+            store.get(KEY).expect("Today key read").is_none(),
+            "the stale event count is invalidated"
+        );
+        let health: Value = serde_json::from_str(
+            &store
+                .get(HEALTH_KEY)
+                .expect("Health key read")
+                .expect("independent Health snapshot is present"),
+        )
+        .expect("Health JSON");
+        assert!(
+            health["summary"]
+                .as_str()
+                .expect("Health summary")
+                .contains("123 steps")
+        );
+        assert!(
+            !health["summary"]
+                .as_str()
+                .expect("Health summary")
+                .contains("stale")
+        );
     }
 }

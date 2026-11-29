@@ -43,6 +43,15 @@ const ITEM_TYPES: [&str; 15] = [
 
 const FIELD_KINDS: [&str; 5] = ["text", "url", "date", "sealed", "otp"];
 
+fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
+    if !done.supersedes_undo {
+        return Outcome::pop();
+    }
+    let mut outcome = Outcome::done(sentence, done.undo);
+    outcome.nav = super::screen::Nav::Pop;
+    outcome
+}
+
 #[must_use]
 pub fn registry() -> Registry {
     Registry::new()
@@ -92,8 +101,16 @@ pub fn registry() -> Registry {
                         passkey_id.to_owned(),
                     )));
                 }
+                if let Some((id, seq)) = rest.rsplit_once("/versions/")
+                    && let Ok(seq) = seq.parse::<i64>()
+                {
+                    return Some(Box::new(LockerVersionPreviewRoom {
+                        id: id.to_owned(),
+                        seq,
+                    }));
+                }
                 if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(Box::new(EarlierVersionsRoom { id: id.to_owned() }));
+                    return Some(Box::new(EarlierVersionsRoom::new(id.to_owned())));
                 }
                 return Some(Box::new(LockerDetailRoom::new(rest.to_owned())));
             }
@@ -174,7 +191,7 @@ fn clipboard_clear(door: &dyn super::door::Door) -> wire::shell_effect::Kind {
     })
 }
 
-fn clipboard_copy(door: &dyn super::door::Door, text: &str) -> wire::shell_effect::Kind {
+pub(super) fn clipboard_copy(door: &dyn super::door::Door, text: &str) -> wire::shell_effect::Kind {
     wire::shell_effect::Kind::ClipboardCopy(wire::ShellClipboardCopy {
         text: text.to_owned(),
         sealed: true,
@@ -832,6 +849,10 @@ impl LockerDetailRoom {
 }
 
 impl RoomScreen for LockerDetailRoom {
+    fn clear_ephemeral(&mut self) {
+        self.revealed.clear();
+    }
+
     fn key(&self) -> String {
         format!("locker/item/{}", self.id)
     }
@@ -1469,19 +1490,23 @@ impl RoomScreen for LockerItemForm {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         if !self.loaded {
             if let Some(id) = &self.id {
-                if let Ok(ans) = b.run(&reads::ITEM_BY_ID, &Args::new().text("id", id))
-                    && let Some(item) = ans.rows.into_iter().next()
-                {
+                let item = b
+                    .run(&reads::ITEM_BY_ID, &Args::new().text("id", id))
+                    .ok()
+                    .and_then(|answer| answer.rows.into_iter().next());
+                let head = b
+                    .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
+                    .ok()
+                    .and_then(|answer| answer.rows.first().map(|row| row.seq));
+                if let (Some(item), Some(head)) = (item, head) {
                     self.item_type = item.item_type;
-                    b.ui.fields.get_or("title", &item.title);
+                    b.ui.fields.reset("title", &item.title);
+                    self.expected_rev = Some(head);
+                    self.loaded = true;
                 }
-                if let Ok(rev) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
-                    && let Some(head) = rev.rows.first()
-                {
-                    self.expected_rev = Some(head.seq);
-                }
+            } else {
+                self.loaded = true;
             }
-            self.loaded = true;
         }
 
         let type_options: Vec<wire::RoomOption> = ITEM_TYPES
@@ -1582,7 +1607,7 @@ impl RoomScreen for LockerItemForm {
             )
         };
         match e.door.act(&act) {
-            Ok(_) => Outcome::pop(),
+            Ok(done) => committed_pop(done, &words::item_saved(EN)),
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }
@@ -1651,7 +1676,7 @@ impl RoomScreen for ChangeTypeRoom {
             "locker.edit_item",
             json!({ "item_id": self.id, "type": new_type }),
         )) {
-            Ok(_) => Outcome::pop(),
+            Ok(done) => committed_pop(done, &words::item_type_changed(EN)),
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }
@@ -1960,7 +1985,7 @@ impl RoomScreen for AddFieldForm {
             input["value"] = Value::String(value.to_string());
         }
         match e.door.act(&Act::new("locker.set_field", input)) {
-            Ok(_) => Outcome::pop(),
+            Ok(done) => committed_pop(done, &words::item_field_saved(EN)),
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }
@@ -2056,11 +2081,30 @@ impl RoomScreen for ExpiryAlertsRoom {
 
 struct EarlierVersionsRoom {
     id: String,
+    live_revision_seq: Option<i64>,
+    revealed: BTreeMap<(i64, String), Zeroizing<String>>,
+    reveal_targets: std::collections::BTreeSet<(i64, String)>,
+}
+
+impl EarlierVersionsRoom {
+    fn new(id: String) -> Self {
+        Self {
+            id,
+            live_revision_seq: None,
+            revealed: BTreeMap::new(),
+            reveal_targets: std::collections::BTreeSet::new(),
+        }
+    }
 }
 
 impl RoomScreen for EarlierVersionsRoom {
     fn key(&self) -> String {
         format!("locker/item/{}/versions", self.id)
+    }
+
+    fn clear_ephemeral(&mut self) {
+        self.revealed.clear();
+        self.reveal_targets.clear();
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -2078,6 +2122,18 @@ impl RoomScreen for EarlierVersionsRoom {
                     .build();
             }
         };
+        let live_revision_seq = b
+            .run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            )
+            .ok()
+            .and_then(|answer| answer.rows.first().map(|row| row.seq));
+        if self.live_revision_seq != live_revision_seq {
+            self.revealed.clear();
+            self.live_revision_seq = live_revision_seq;
+        }
+        self.reveal_targets.clear();
         let blocks_out = if versions.is_empty() {
             vec![blocks::empty(
                 glyph("History", "app.locker"),
@@ -2086,24 +2142,84 @@ impl RoomScreen for EarlierVersionsRoom {
                 None,
             )]
         } else {
-            let rows: Vec<wire::RoomBlock> = versions
-                .iter()
-                .map(|v| {
-                    let meta = format!("{} · {}", &v.at[..10.min(v.at.len())], v.actor);
+            let mut rows = Vec::new();
+            for version in &versions {
+                let meta = format!(
+                    "{} · {}",
+                    &version.at[..10.min(version.at.len())],
+                    version.actor
+                );
+                let preview = match b.door.locker_earlier_preview(&self.id, version.seq) {
+                    Ok(preview) => preview,
+                    Err(refused) => {
+                        return room(wire::RoomKind::PushedPage, &self.key())
+                            .title(&words::versions_title(EN))
+                            .secure()
+                            .back(&mut b.sel, &words::title(EN))
+                            .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                };
+                let route = format!("locker/item/{}/versions/{}", self.id, version.seq);
+                let restore = blocks::menu_item(
+                    &mut b.sel,
+                    &format!("rev/{}/restore", version.seq),
+                    &words::version_restore(EN),
+                    Handler::Act(Act::new(
+                        "history.restore_version",
+                        json!({ "id": self.id, "seq": version.seq }),
+                    )),
+                );
+                let menu = blocks::menu(
+                    &format!("rev/{}/menu", version.seq),
+                    vec![blocks::menu_section("", vec![restore])],
+                    &mut b.sel,
+                );
+                rows.push(
                     blocks::row(
                         &mut b.sel,
-                        &format!("rev/{}", v.seq),
-                        &format!("v{}", v.seq),
-                        Handler::Act(Act::new(
-                            "history.restore_version",
-                            json!({ "id": self.id, "seq": v.seq }),
-                        )),
+                        &format!("rev/{}", version.seq),
+                        &format!("v{}", version.seq),
+                        Handler::Open(route),
                     )
                     .meta(&meta)
-                    .trailing(&words::version_restore(EN), wire::RoomTone::Neutral)
-                    .into_block()
-                })
-                .collect();
+                    .menu(menu)
+                    .into_block(),
+                );
+                for field in preview.fields.iter().filter(|field| {
+                    field.changed
+                        && field.revealable
+                        && matches!(field.kind.as_str(), "sealed" | "otp")
+                }) {
+                    let target = (version.seq, field.id.clone());
+                    self.reveal_targets.insert(target.clone());
+                    let label = format!("{} changed", field.label);
+                    let fact = if let Some(value) = self.revealed.get(&target) {
+                        let mut fact =
+                            blocks::fact(&label, value.as_str(), wire::RoomFactKind::Secret);
+                        fact.sealed = false;
+                        fact.reveal_selector_id = b.sel.on(
+                            format!("history/{}/{}/hide", version.seq, field.id),
+                            Handler::Tag(format!(
+                                "locker:history-hide:{}:{}",
+                                version.seq, field.id
+                            )),
+                        );
+                        fact
+                    } else {
+                        blocks::sealed_fact(
+                            &mut b.sel,
+                            &label,
+                            &format!("history/{}/{}", version.seq, field.id),
+                            Handler::Tag(format!(
+                                "locker:history-reveal:{}:{}",
+                                version.seq, field.id
+                            )),
+                        )
+                    };
+                    rows.push(blocks::facts(vec![fact]));
+                }
+            }
             vec![
                 blocks::section(&mut b.sel, "section/versions", &words::versions_title(EN))
                     .blocks(rows)
@@ -2116,6 +2232,181 @@ impl RoomScreen for EarlierVersionsRoom {
             .secure()
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(rest) = tag.strip_prefix("locker:history-reveal:") {
+            let Some((seq, field_id)) = rest.split_once(':') else {
+                return Outcome::default();
+            };
+            let Ok(seq) = seq.parse::<i64>() else {
+                return Outcome::default();
+            };
+            let target = (seq, field_id.to_owned());
+            if !self.reveal_targets.contains(&target) {
+                return Outcome::default();
+            }
+            if let Input::Effect(result) = input {
+                return match &result.outcome {
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.cancelled => {
+                        Outcome::default()
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.no_passcode => {
+                        Outcome::refuse(&words::wall_no_passcode(EN))
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(owner)) if owner.passed => {
+                        if e.door.locker_unlock().is_err() {
+                            return Outcome::refuse(&words::wall_unlock_failed(EN));
+                        }
+                        match e.door.locker_reveal_earlier_field(&self.id, seq, field_id) {
+                            Ok(value) => {
+                                self.revealed.insert(target, value);
+                                Outcome::default()
+                            }
+                            Err(_) => Outcome::refuse(&words::wall_unlock_failed(EN)),
+                        }
+                    }
+                    Some(wire::shell_effect_result::Outcome::Failed(failed))
+                        if failed.cancelled =>
+                    {
+                        Outcome::default()
+                    }
+                    Some(wire::shell_effect_result::Outcome::Owner(_)) => {
+                        let _ = e.door.locker_unlock_failed();
+                        Outcome::refuse(&words::wall_unlock_failed(EN))
+                    }
+                    _ => Outcome::refuse(&words::wall_unlock_failed(EN)),
+                };
+            }
+            if matches!(input, Input::Tap) {
+                return Outcome::effect(
+                    tag,
+                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
+                        reason: words::item_reveal_note(EN),
+                        ..wire::ShellOwnerCheck::default()
+                    }),
+                );
+            }
+        }
+        if let Some(rest) = tag.strip_prefix("locker:history-hide:")
+            && let Some((seq, field_id)) = rest.split_once(':')
+            && let Ok(seq) = seq.parse::<i64>()
+        {
+            self.revealed.remove(&(seq, field_id.to_owned()));
+        }
+        Outcome::default()
+    }
+}
+
+struct LockerVersionPreviewRoom {
+    id: String,
+    seq: i64,
+}
+
+impl RoomScreen for LockerVersionPreviewRoom {
+    fn key(&self) -> String {
+        format!("locker/item/{}/versions/{}", self.id, self.seq)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let preview = match b.door.locker_earlier_preview(&self.id, self.seq) {
+            Ok(preview) => preview,
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::versions_title(EN))
+                    .secure()
+                    .back(&mut b.sel, &words::versions_title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let mut content = vec![
+            blocks::hero(&preview.title)
+                .noun(&type_label(&preview.item_type))
+                .line(&format!("v{}", self.seq))
+                .block(),
+        ];
+        let mut fields = Vec::new();
+        let protected_file = words::item_file_hidden(EN);
+        for field in &preview.fields {
+            let sealed = matches!(field.kind.as_str(), "sealed" | "otp");
+            let has_secret = sealed && field.revealable;
+            let secret_file = field.kind == "file";
+            let mut fact = blocks::fact(
+                &field.label,
+                if has_secret {
+                    "••••••"
+                } else if secret_file {
+                    &protected_file
+                } else {
+                    field.value.as_deref().unwrap_or_default()
+                },
+                if has_secret || secret_file {
+                    wire::RoomFactKind::Secret
+                } else if field.kind == "date" {
+                    wire::RoomFactKind::Date
+                } else if field.kind == "url" {
+                    wire::RoomFactKind::Link
+                } else {
+                    wire::RoomFactKind::Text
+                },
+            );
+            fact.sealed = has_secret || secret_file;
+            fields.push(fact);
+        }
+        if !fields.is_empty() {
+            content.push(
+                blocks::section(
+                    &mut b.sel,
+                    "section/fields",
+                    &words::item_fields_heading(EN),
+                )
+                .block(blocks::facts(fields))
+                .into_block(),
+            );
+        }
+        if !preview.passkeys.is_empty() {
+            let rows = preview
+                .passkeys
+                .iter()
+                .map(|passkey| {
+                    blocks::still_row(
+                        &mut b.sel,
+                        &format!("passkey/{}", passkey.rp_id),
+                        &passkey.rp_id,
+                    )
+                    .meta(passkey.display_name.as_deref().unwrap_or_default())
+                    .into_block()
+                })
+                .collect::<Vec<_>>();
+            content.push(
+                blocks::section(
+                    &mut b.sel,
+                    "section/passkeys",
+                    &words::item_passkeys_heading(EN),
+                )
+                .blocks(rows)
+                .into_block(),
+            );
+        }
+        content.push(
+            blocks::row(
+                &mut b.sel,
+                "restore",
+                &words::version_restore(EN),
+                Handler::Act(Act::new(
+                    "history.restore_version",
+                    json!({ "id": self.id, "seq": self.seq }),
+                )),
+            )
+            .into_block(),
+        );
+        room(wire::RoomKind::PushedPage, &self.key())
+            .title(&words::versions_title(EN))
+            .secure()
+            .back(&mut b.sel, &words::versions_title(EN))
+            .ready(content)
             .build()
     }
 }

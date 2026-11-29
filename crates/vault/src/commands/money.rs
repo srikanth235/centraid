@@ -1034,6 +1034,153 @@ fn category_key(group: Option<&str>, title: &str) -> String {
     }
 }
 
+/// A rename changes the lookup key as well as the category title. Renaming a group also changes
+/// every child's derived key; those assignments are checked together before any are written.
+fn category_rename_keys(
+    connection: &Connection,
+    id: &str,
+    title: &str,
+) -> Result<Vec<(String, String)>> {
+    let held: Option<(Option<String>, String)> = connection
+        .query_row(
+            "SELECT e.parent_id, c.key FROM entity e JOIN concept c ON c.id = e.id
+              WHERE e.id = ?1 AND e.kind = 'category'",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((parent_id, _)) = held else {
+        return Ok(Vec::new());
+    };
+
+    if let Some(parent_id) = parent_id {
+        let group_key: String = connection.query_row(
+            "SELECT key FROM concept WHERE id = ?1 AND kind = 'category'",
+            [&parent_id],
+            |row| row.get(0),
+        )?;
+        return Ok(vec![(id.to_owned(), category_key(Some(&group_key), title))]);
+    }
+
+    let group_key = category_key(None, title);
+    let mut assignments = vec![(id.to_owned(), group_key.clone())];
+    let mut children = connection.prepare(
+        "SELECT e.id, e.title FROM entity e JOIN concept c ON c.id = e.id
+          WHERE e.kind = 'category' AND e.parent_id = ?1 ORDER BY e.id",
+    )?;
+    assignments.extend(
+        children
+            .query_map([id], |row| {
+                let child_id: String = row.get(0)?;
+                let child_title: String = row.get(1)?;
+                Ok((child_id, category_key(Some(&group_key), &child_title)))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?,
+    );
+    Ok(assignments)
+}
+
+/// The title a category stores and the key uses.
+pub(crate) fn category_retitle_title(title: &str) -> String {
+    squash(title)
+}
+
+/// Refuse category key collisions before a retitle or historical inverse writes anything.
+pub(crate) fn category_retitle_refusal(
+    connection: &Connection,
+    id: &str,
+    title: &str,
+) -> Result<Option<String>> {
+    let assignments = category_rename_keys(connection, id, title)?;
+    if assignments.is_empty() {
+        return Ok(None);
+    }
+    let affected: std::collections::BTreeSet<&str> =
+        assignments.iter().map(|(id, _)| id.as_str()).collect();
+    let wanted: std::collections::BTreeSet<&str> =
+        assignments.iter().map(|(_, key)| key.as_str()).collect();
+    if wanted.len() != assignments.len() {
+        return Ok(Some(
+            "There is already a category with that name there.".to_owned(),
+        ));
+    }
+    let mut statement =
+        connection.prepare("SELECT id FROM concept WHERE kind = 'category' AND key = ?1")?;
+    let mut conflicts = false;
+    for key in wanted {
+        if let Some(other_id) = statement
+            .query_row([key], |row| row.get::<_, String>(0))
+            .optional()?
+            && !affected.contains(other_id.as_str())
+        {
+            conflicts = true;
+            break;
+        }
+    }
+    Ok(conflicts.then(|| "There is already a category with that name there.".to_owned()))
+}
+
+/// Apply the derived category key assignments after the entity title changed in the same
+/// command transaction. The precondition has already checked collisions; this recheck keeps
+/// historical restore paths safe as well.
+pub(crate) fn retitle_category_keys(connection: &Connection, id: &str, title: &str) -> Result<()> {
+    let assignments = category_rename_keys(connection, id, title)?
+        .into_iter()
+        .map(|(entity_id, key)| {
+            let held: Option<String> = connection
+                .query_row(
+                    "SELECT key FROM concept WHERE id = ?1 AND kind = 'category'",
+                    [&entity_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok::<_, crate::error::VaultError>(
+                (held.as_deref() != Some(key.as_str())).then_some((entity_id, key)),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    if assignments.is_empty() {
+        return Ok(());
+    }
+    if category_retitle_refusal(connection, id, title)?.is_some() {
+        return Err(crate::error::VaultError::InvalidInput {
+            name: "title".to_owned(),
+            detail: "There is already a category with that name there.".to_owned(),
+        });
+    }
+    // A group key can become one of its own old child keys. Stage the complete affected set under
+    // unique temporary keys so those legitimate re-keys do not depend on row update order.
+    for (index, (entity_id, _)) in assignments.iter().enumerate() {
+        let mut suffix = 0;
+        let temporary = loop {
+            let candidate = format!("\u{001f}category:{entity_id}:{index}:{suffix}");
+            let exists: bool = connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM concept WHERE kind = 'category' AND key = ?1)",
+                [&candidate],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        connection.execute(
+            "UPDATE concept SET key = ?2 WHERE id = ?1 AND kind = 'category'",
+            rusqlite::params![entity_id, temporary],
+        )?;
+    }
+    for (entity_id, key) in assignments {
+        connection.execute(
+            "UPDATE concept SET key = ?2 WHERE id = ?1 AND kind = 'category'",
+            rusqlite::params![entity_id, key],
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 struct AddCategoryInput {
     id: Option<String>,

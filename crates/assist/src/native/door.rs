@@ -57,6 +57,20 @@ use centraid_domain::row::{Cell, Row};
 use centraid_search::Target;
 use serde_json::Value;
 
+/// A bounded registered detail used only to plan a guarded document body edit.
+/// Body bytes stay out of `World` and model-visible observations. They are returned only to the
+/// planner so it can build a private inverse.
+#[derive(Debug, Clone)]
+pub struct DocumentDetail {
+    pub id: String,
+    pub title: String,
+    pub blob: String,
+    pub media_type: String,
+    pub size: i64,
+    pub body_text: Option<String>,
+    pub revision: i64,
+}
+
 /// What running one command produced, reduced to what the runtime reads.
 ///
 /// A refusal is a value: `reason` is the vault's owner-facing sentence and
@@ -228,6 +242,13 @@ pub trait Door: Send {
     /// A full-text search over one searchable entity: the targets it found, best first. A text
     /// with no searchable word finds nothing and is not an error.
     fn search(&self, entity: &str, text: &str, limit: usize) -> Result<Vec<Target>, String>;
+
+    /// Read one bounded, registered document detail and its revision head for a guarded body edit.
+    /// Doors without this typed read fail closed; callers must not fall back to model-visible rows.
+    fn document_detail(&self, id: &str) -> Result<Option<DocumentDetail>, String> {
+        let _ = id;
+        Err("this door cannot read a document detail".to_owned())
+    }
 
     /// Run one action as the owner at the clock's current instant. A refusal is a value.
     fn act(&self, call: &Call, input: Value) -> Result<Ran, String>;

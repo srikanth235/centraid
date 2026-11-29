@@ -345,6 +345,11 @@ const NAMED_BY: &str = "SELECT e.id FROM entity_kind k
        CROSS JOIN entity e ON e.kind = k.code
       WHERE k.linkable = 1 AND e.title = ?2 COLLATE NOCASE AND e.deleted_at IS NULL AND e.id <> ?1
       ORDER BY e.created_at, e.id";
+const RESOLVE_WAITING_SQL: &str = "UPDATE mention SET to_id = ?1
+          WHERE to_id IS NULL AND note_id <> ?1
+            AND wikilink = (SELECT title FROM entity WHERE id = ?1) COLLATE NOCASE
+            AND EXISTS (SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
+                         WHERE e.id = ?1 AND k.linkable = 1 AND e.deleted_at IS NULL)";
 
 /// Rebuild the mentions a note's words compile to: all of them, from the words alone.
 fn rebuild_mentions(ctx: &CommandCtx<'_, '_>, note: &str, body: &str) -> Result<()> {
@@ -394,14 +399,7 @@ pub(crate) fn relink(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
 /// container or a label is never a target (`entity_kind.linkable`). Reads `mention_by_words`,
 /// the waiting rows by their words, and nothing else of the vault's notes.
 pub(crate) fn resolve_waiting(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
-    ctx.connection().execute(
-        "UPDATE mention SET to_id = ?1
-          WHERE to_id IS NULL AND note_id <> ?1
-            AND wikilink = (SELECT title FROM entity WHERE id = ?1) COLLATE NOCASE
-            AND EXISTS (SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
-                         WHERE e.id = ?1 AND k.linkable = 1 AND e.deleted_at IS NULL)",
-        [id],
-    )?;
+    ctx.connection().execute(RESOLVE_WAITING_SQL, [id])?;
     Ok(())
 }
 
@@ -1237,7 +1235,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
 
 #[cfg(test)]
 mod tests {
-    use super::wikilinks;
+    use super::{NAMED_BY, RESOLVE_WAITING_SQL, wikilinks};
 
     #[test]
     fn a_wikilink_is_two_brackets_on_one_line_with_something_between() {
@@ -1248,5 +1246,47 @@ mod tests {
         assert!(wikilinks("[[]] [[   ]] [[unclosed").is_empty());
         assert!(wikilinks("[[one\ntwo]]").is_empty());
         assert_eq!(wikilinks("[[a [[b]]"), ["b"]);
+    }
+
+    #[test]
+    fn mention_resolution_plans_the_production_title_lookup() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let vault =
+            crate::Vault::create(directory.path().join("vault.db")).expect("a founded schema");
+        let plan = vault
+            .read(|connection| {
+                let mut statement =
+                    connection.prepare(&format!("EXPLAIN QUERY PLAN {NAMED_BY}"))?;
+                let rows = statement
+                    .query_map(rusqlite::params!["note:source", "Target"], |row| {
+                        row.get::<_, String>(3)
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows.join("\n"))
+            })
+            .expect("the production query has a plan");
+        assert!(plan.contains("entity_by_title_nocase"), "{plan}");
+        assert!(!plan.contains("SCAN e"), "{plan}");
+    }
+
+    #[test]
+    fn waiting_mentions_use_the_production_word_indexed_update() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let vault =
+            crate::Vault::create(directory.path().join("vault.db")).expect("a founded schema");
+        let plan = vault
+            .read(|connection| {
+                let mut statement =
+                    connection.prepare(&format!("EXPLAIN QUERY PLAN {RESOLVE_WAITING_SQL}"))?;
+                let rows = statement
+                    .query_map(rusqlite::params!["person:target"], |row| {
+                        row.get::<_, String>(3)
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows.join("\n"))
+            })
+            .expect("the production update has a plan");
+        assert!(plan.contains("mention_by_words"), "{plan}");
+        assert!(!plan.contains("SCAN mention"), "{plan}");
     }
 }

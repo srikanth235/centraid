@@ -80,6 +80,9 @@ pub fn facts(row: &Row, today: Date) -> Vec<String> {
             _ => out.push(format!("{} {}", field.name, value.show(Some(field)))),
         }
     }
+    if row.kind == Kind::DailyFigure && row.date.is_some_and(|date| date.date == today) {
+        out.push("in progress".to_owned());
+    }
     if row.trashed {
         out.push("trashed".to_owned());
     }

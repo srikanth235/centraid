@@ -50,8 +50,8 @@ pub(crate) fn app(id: &str) -> Option<App> {
 }
 
 /// The manifest `load` answers from for an app id: one app's, or
-/// the shell's own catalogue ([`crate::shell`], no app: it has no actions, so
-/// [`app`] and `act` never see it).
+/// the shell's own catalogue ([`crate::shell`]). The shell catalogue is
+/// addressable by its own id; the app catalogue remains separate in [`APPS`].
 pub(crate) fn manifest_of(id: &str) -> Option<&'static Manifest> {
     if id == crate::shell::ID {
         return Some(crate::shell::manifest());

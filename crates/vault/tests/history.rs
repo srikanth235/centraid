@@ -633,7 +633,12 @@ fn setting_a_budget_writes_no_copy_of_the_categorys_other_budgets_or_rules() {
     assert_eq!(w.stamp(&category), stamp);
 
     // A rename keeps the category's own state and none of them.
-    w.ok("entity.retitle", json!({"id": category, "title": "Food"}));
+    // `Food` is a founded baseline category, so use a distinct name while isolating the history
+    // snapshot from the sibling-key collision guard.
+    w.ok(
+        "entity.retitle",
+        json!({"id": category, "title": "Groceries revised"}),
+    );
     let held = &w.revisions(&category)[0];
     assert_eq!(
         keys(&held.state),

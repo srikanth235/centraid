@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Edit rule (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button,input,select{font:inherit;color:inherit}</style>
+</helmet>
+<div data-theme="dark" style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);">
+  <div style="display:flex;align-items:flex-start;gap:12px;padding:56px 16px 14px;">
+    <button data-selector="form/cancel" aria-label="Cancel" style="width:44px;height:44px;border-radius:22px;background:var(--glass-bar);border:1px solid var(--surface-border);box-shadow:0 6px 20px var(--shadow-card);display:flex;align-items:center;justify-content:center;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>
+    </button>
+    <div style="flex:1;min-width:0"><h1 style="margin:4px 0 0;font-size:32px;font-weight:700;letter-spacing:-.5px">Edit rule</h1><div style="margin-top:4px;color:var(--text-meta);font-size:14px">Choose what this rule matches and files</div></div>
+  </div>
+  <div style="margin:0 16px;background:var(--surface-card);border-radius:16px;overflow:hidden;">
+    <div style="padding:13px 16px;border-bottom:1px solid var(--surface-line)"><label style="display:block;font-size:13px;color:var(--text-meta);margin-bottom:7px">Match</label><select data-selector="field/rule-match" style="width:100%;border:0;background:transparent;font-size:17px"><option>contains</option><option>is exactly</option><option>matches pattern</option></select></div>
+    <div style="padding:13px 16px;border-bottom:1px solid var(--surface-line)"><label style="display:block;font-size:13px;color:var(--text-meta);margin-bottom:7px">Bank text</label><input data-selector="field/rule-text" value="MKT FRESH" style="width:100%;border:0;background:transparent;font-family:'Geist Mono',monospace;font-size:16px"></div>
+    <div style="padding:13px 16px;border-bottom:1px solid var(--surface-line)"><label style="display:block;font-size:13px;color:var(--text-meta);margin-bottom:7px">Payee name</label><input data-selector="field/rule-display" value="Market Fresh" style="width:100%;border:0;background:transparent;font-size:17px"></div>
+    <div style="padding:13px 16px;border-bottom:1px solid var(--surface-line)"><label style="display:block;font-size:13px;color:var(--text-meta);margin-bottom:7px">Category</label><select data-selector="field/rule-category/choice" style="width:100%;border:0;background:transparent;font-size:17px"><option>Groceries</option><option>Dining</option></select></div>
+  </div>
+  <div style="margin:14px 16px;background:var(--surface-card);border-radius:16px;padding:13px 16px;display:flex;align-items:center;gap:12px;">
+    <div style="flex:1"><div style="font-size:13px;color:var(--text-meta)">Rule order</div><div style="font-size:15px;margin-top:3px">2.5 · Earlier rules can take priority</div></div>
+    <button data-selector="rule/position-up" aria-label="Move earlier" style="width:42px;height:42px;border-radius:21px;border:1px solid var(--surface-border);background:var(--surface-card);font-size:19px">↑</button>
+    <button data-selector="rule/position-down" aria-label="Move later" style="width:42px;height:42px;border-radius:21px;border:1px solid var(--surface-border);background:var(--surface-card);font-size:19px">↓</button>
+  </div>
+  <div style="position:absolute;left:16px;right:16px;bottom:24px;display:flex;gap:10px;">
+    <button data-selector="form/cancel" style="height:52px;flex:1;border-radius:26px;background:var(--surface-card);border:1px solid var(--surface-border);font-size:16px;font-weight:600">Cancel</button>
+    <button data-selector="form/save" style="height:52px;flex:1;border-radius:26px;background:var(--app-money-fill);border:0;color:var(--on-fill);font-size:16px;font-weight:600">Save</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

@@ -37,6 +37,40 @@ fn account_in(w: &World, title: &str, kind: &str, currency: &str) -> String {
         .to_owned()
 }
 
+fn category(w: &World, title: &str, parent_id: Option<&str>) -> String {
+    let mut input = json!({ "title": title });
+    if let Some(parent_id) = parent_id {
+        input["parent_id"] = json!(parent_id);
+    }
+    w.ok("category.add", input)["id"]
+        .as_str()
+        .expect("a category id")
+        .to_owned()
+}
+
+fn rule_current(w: &World, id: &str) -> Value {
+    w.vault()
+        .read(|connection| {
+            let (pattern, category_id, display_name, position): (
+                String,
+                String,
+                Option<String>,
+                f64,
+            ) = connection.query_row(
+                "SELECT pattern, category_id, display_name, position FROM rule WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
+            Ok(json!({
+                "pattern": pattern,
+                "category_id": category_id,
+                "display_name": display_name,
+                "position": position,
+            }))
+        })
+        .expect("the current rule state")
+}
+
 /// A hand line: the id.
 fn hand(w: &World, account: &str, day: &str, amount: i64, title: &str) -> String {
     w.ok(
@@ -1317,10 +1351,7 @@ fn every_path_that_writes_a_line_or_its_parts_is_held_to_the_sum_by_the_commit_g
             })
             .expect_err(what);
         let text = error.to_string();
-        assert!(
-            text.contains("add up") || text.contains("-1_001"),
-            "{what}: {text}"
-        );
+        assert!(text.contains("add up"), "{what}: {text}");
     }
     // Nothing of any attempt stayed.
     assert_eq!(parts(&w, &line).len(), 2);
@@ -2052,12 +2083,13 @@ fn what_a_month_balance_and_proposal_read_each_walk_an_index_and_sort_nothing() 
         of_category.iter().any(|line| line.contains("PRIMARY KEY")),
         "{of_category:?}"
     );
-    // Statements of a month count as one walk, whatever the month holds.
-    let before = w
-        .vault()
-        .read(|c| Ok(c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))?))
-        .expect("reads");
-    assert_eq!(before, 1);
+    // A real non-empty month aggregate comes back from the statement read: the one seeded line
+    // contributes its exact signed amount and currency/category group.
+    let month = read(&w, |c| money::spending_in_month(c, "2026-03"));
+    assert_eq!(month.len(), 1, "{month:?}");
+    assert_eq!(month[0].amount_minor, -1);
+    assert_eq!(month[0].currency, "USD");
+    assert_eq!(month[0].category_id, None);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2175,7 +2207,15 @@ fn a_hand_line_keeps_earlier_versions_and_a_confirmed_one_cannot_go_back_to_the_
         w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[&line]),
         -4_500
     );
-    // Its memo and categories are still the member's to put back.
+    w.ok("txn.edit", json!({ "id": line, "memo": "member memo" }));
+    w.ok(
+        "txn.split",
+        json!({ "id": line, "parts": [
+            { "category_id": "category:food.groceries", "amount_minor": -2_500 },
+            { "category_id": "category:shopping.general", "amount_minor": -2_000 }
+        ] }),
+    );
+    // A later memo edit has a prior version with the member's exact memo and split categories.
     w.ok("txn.edit", json!({ "id": line, "memo": "later words" }));
     let last = w.one::<i64>(
         "SELECT MAX(seq) FROM revision WHERE entity_id = ?1",
@@ -2185,10 +2225,19 @@ fn a_hand_line_keeps_earlier_versions_and_a_confirmed_one_cannot_go_back_to_the_
         "history.restore_version",
         json!({ "id": line, "seq": last }),
     );
-    assert_ne!(
+    assert_eq!(
         w.one::<Option<String>>("SELECT memo FROM txn WHERE id = ?1", &[&line])
             .as_deref(),
-        Some("later words")
+        Some("member memo"),
+        "restore returns the known memo, not merely any value other than the edited text"
+    );
+    assert_eq!(
+        parts(&w, &line),
+        [
+            ("category:food.groceries".to_owned(), -2_500),
+            ("category:shopping.general".to_owned(), -2_000),
+        ],
+        "the exact member split is restored"
     );
 }
 
@@ -2235,5 +2284,248 @@ fn currency_schema_accepts_only_three_ascii_letters() {
     assert_eq!(
         w.one::<String>("SELECT currency FROM account WHERE id = ?1", &[&account]),
         "GBP"
+    );
+}
+
+#[test]
+fn retitling_a_category_group_rekeys_its_children_and_undo_restores_the_live_tree() {
+    let w = world("category-retitle-tree");
+    let food = category(&w, "Review Group Alpha", None);
+    let groceries = category(&w, "Review Child Alpha", Some(&food));
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&groceries]),
+        "review group alpha.review child alpha"
+    );
+
+    let saved = w.ok(
+        "entity.retitle",
+        json!({ "id": food, "title": "Review Group Home", "expected_rev": 0 }),
+    );
+    assert_eq!(saved["title"], "Review Group Home");
+    assert_eq!(saved["rev"], 1);
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&food]),
+        "review group home"
+    );
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&groceries]),
+        "review group home.review child alpha"
+    );
+
+    let bills = category(&w, "Review Child Bills", Some(&food));
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&bills]),
+        "review group home.review child bills"
+    );
+
+    w.ok("history.undo", json!({ "id": food }));
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&food]),
+        "Review Group Alpha"
+    );
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&food]),
+        "review group alpha"
+    );
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&groceries]),
+        "review group alpha.review child alpha"
+    );
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&bills]),
+        "review group alpha.review child bills"
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM revision WHERE entity_id = ?1",
+            &[&food]
+        ),
+        2,
+        "rename and its inverse are each one revision of the stable group id"
+    );
+}
+
+#[test]
+fn category_retitle_refuses_sibling_key_collisions_and_stale_saves_without_writes() {
+    let w = world("category-retitle-guard");
+    let food = category(&w, "Review Group Alpha", None);
+    let home = category(&w, "Review Group Beta", None);
+    let groceries = category(&w, "Review Child Alpha", Some(&food));
+    let home_bills = category(&w, "Review Child Beta", Some(&home));
+    let stamp = w.stamp(&food);
+
+    assert!(
+        w.refused(
+            "entity.retitle",
+            json!({ "id": food, "title": "Review Group Beta", "expected_rev": 0 })
+        )
+        .contains("already a category"),
+        "a group cannot take another category's key"
+    );
+    assert_eq!(w.stamp(&food), stamp);
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&groceries]),
+        "review group alpha.review child alpha"
+    );
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&home_bills]),
+        "review group beta.review child beta"
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM revision WHERE entity_id = ?1",
+            &[&food]
+        ),
+        0
+    );
+
+    w.ok(
+        "entity.retitle",
+        json!({ "id": food, "title": "Review Group Market", "expected_rev": 0 }),
+    );
+    let held_stamp = w.stamp(&food);
+    assert!(
+        w.refused(
+            "entity.retitle",
+            json!({ "id": food, "title": "Review Group Shopping", "expected_rev": 0 })
+        )
+        .contains("changed somewhere else"),
+        "a stale editor cannot rename the group"
+    );
+    assert_eq!(w.stamp(&food), held_stamp);
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&food]),
+        "review group market"
+    );
+    assert_eq!(
+        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&groceries]),
+        "review group market.review child alpha"
+    );
+}
+
+#[test]
+fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatible() {
+    let w = world("rule-edit-current");
+    let category_id = category(&w, "Meals", None);
+    let account_id = account(&w, "Rule account");
+    let id = w.ok(
+        "rule.add",
+        json!({
+            "match": "contains",
+            "text": "COFFEE",
+            "min": 100,
+            "max": 1000,
+            "account_id": account_id,
+            "category_id": category_id,
+            "display_name": "Cafe"
+        }),
+    )["id"]
+        .as_str()
+        .expect("rule id")
+        .to_owned();
+    let opened = rule_current(&w, &id);
+
+    let edited = w.ok(
+        "rule.edit",
+        json!({
+            "id": id,
+            "text": "COFFEE SHOP",
+            "expected_current": opened,
+        }),
+    );
+    let current = rule_current(&w, &id);
+    assert_eq!(
+        edited["replaced"]["expected_current"], current,
+        "the inverse guard names the exact state written by this edit"
+    );
+    assert_ne!(current["pattern"], opened["pattern"]);
+    let pattern: Value = serde_json::from_str(current["pattern"].as_str().expect("pattern"))
+        .expect("the stored pattern is JSON");
+    assert_eq!(pattern["min"], 100, "an omitted limit stays stored");
+    assert_eq!(pattern["max"], 1000, "an omitted limit stays stored");
+    assert_eq!(
+        pattern["account"], account_id,
+        "an omitted account stays stored"
+    );
+    let stamp = w.one::<String>("SELECT created_at FROM rule WHERE id = ?1", &[&id]);
+    let other_category = category(&w, "Travel", None);
+    for field in ["pattern", "category_id", "display_name", "position"] {
+        let mut stale_snapshot = current.clone();
+        let object = stale_snapshot.as_object_mut().expect("snapshot object");
+        match field {
+            "pattern" => object.insert("pattern".to_owned(), json!("{}")),
+            "category_id" => object.insert("category_id".to_owned(), json!(other_category)),
+            "display_name" => object.insert("display_name".to_owned(), json!("Someone else")),
+            "position" => object.insert(
+                "position".to_owned(),
+                json!(current["position"].as_f64().expect("position") + 1.0),
+            ),
+            _ => unreachable!(),
+        };
+        let stale = w.refused(
+            "rule.edit",
+            json!({
+                "id": id,
+                "display_name": "Old editor",
+                "expected_current": stale_snapshot,
+            }),
+        );
+        assert!(stale.contains("changed somewhere else"), "{field}: {stale}");
+        assert_eq!(
+            rule_current(&w, &id),
+            current,
+            "{field} mismatch wrote data"
+        );
+    }
+    assert_eq!(
+        w.one::<String>("SELECT created_at FROM rule WHERE id = ?1", &[&id]),
+        stamp
+    );
+
+    let mut malformed = current.clone();
+    malformed
+        .as_object_mut()
+        .expect("snapshot object")
+        .remove("position");
+    let malformed_result = w.refused(
+        "rule.edit",
+        json!({ "id": id, "display_name": "Malformed", "expected_current": malformed }),
+    );
+    assert!(!malformed_result.is_empty());
+    assert_eq!(rule_current(&w, &id), current);
+
+    let current = rule_current(&w, &id);
+    w.ok(
+        "rule.edit",
+        json!({
+            "id": id,
+            "display_name": null,
+            "expected_current": current,
+        }),
+    );
+    assert!(rule_current(&w, &id)["display_name"].is_null());
+    w.ok("rule.edit", json!({ "id": id, "text": "COFFEE HOUSE" }));
+    assert!(
+        rule_current(&w, &id)["display_name"].is_null(),
+        "an omitted nullable field stays cleared"
+    );
+
+    let before_undo = rule_current(&w, &id);
+    let forward = w.ok(
+        "rule.edit",
+        json!({ "id": id, "text": "Undo probe", "expected_current": before_undo }),
+    );
+    let after_forward = rule_current(&w, &id);
+    assert_eq!(
+        forward["replaced"]["expected_current"], after_forward,
+        "the saved inverse receipt is the complete post-write snapshot"
+    );
+    let mut inverse = forward["replaced"].clone();
+    inverse["id"] = json!(id);
+    w.ok("rule.edit", inverse);
+    assert_eq!(
+        rule_current(&w, &id),
+        before_undo,
+        "the returned guarded inverse restores the prior rule exactly"
     );
 }

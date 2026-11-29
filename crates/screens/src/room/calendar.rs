@@ -53,6 +53,23 @@ pub fn registry() -> Registry {
                 return Some(Box::new(TrashCalendarConfirm { id: id.to_owned() }));
             }
             if let Some(rest) = key.strip_prefix("calendar/event/") {
+                if let Some(id) = rest.strip_suffix("/cancel-confirm") {
+                    return Some(Box::new(EventCancelConfirm {
+                        id: id.to_owned(),
+                        expected_rev: None,
+                        event_title: String::new(),
+                        recurring: false,
+                        loaded: false,
+                    }));
+                }
+                if let Some((id, occurrence)) = rest.split_once("/occurrence/")
+                    && let Some(original_start) = occurrence.strip_suffix("/edit")
+                {
+                    return Some(Box::new(OccurrenceTimeForm::new(
+                        id.to_owned(),
+                        original_start.to_owned(),
+                    )));
+                }
                 if let Some((id, occurrence)) = rest.split_once("/occurrence/") {
                     return Some(Box::new(EventDetailRoom {
                         id: id.to_owned(),
@@ -412,6 +429,39 @@ fn local_wall(door: &dyn Door, value: &str, timing: &str) -> Option<String> {
     }
 }
 
+fn wall_in_named_zone(value: &str, zone_name: &str) -> Option<String> {
+    let millis = centraid_vault::time::recurrence::parse_instant_ms(value)?;
+    let zone = centraid_vault::time::FireZone::named(zone_name).ok()?;
+    Some(centraid_domain::civil::civil_minute(
+        zone.zoned_parts(millis),
+    ))
+}
+
+fn local_wall_in_zone(
+    door: &dyn Door,
+    value: &str,
+    timing: &str,
+    zone: Option<&str>,
+) -> Option<String> {
+    if timing == "zoned" {
+        zone.and_then(|name| wall_in_named_zone(value, name))
+            .or_else(|| zone.is_none().then(|| door.wall_time(value)).flatten())
+    } else {
+        Some(value.to_owned())
+    }
+}
+
+fn inherited_occurrence_end(
+    start: &str,
+    series_start: &str,
+    series_end: Option<&str>,
+) -> Option<String> {
+    let duration = temporal_delta_ms(series_start, series_end?)?;
+    Some(centraid_vault::time::recurrence::shift_temporal(
+        start, duration,
+    ))
+}
+
 fn task_local_due(task: &task_reads::TaskSummary, door: &dyn Door) -> Option<String> {
     let due = task.due.as_deref()?;
     if task.due_timing.as_deref() == Some("zoned") {
@@ -520,6 +570,105 @@ fn recurrence_occurrence_key(
         "floating" => occurrence.wall_start.chars().take(16).collect(),
         _ => occurrence.wall_start.chars().take(10).collect(),
     }
+}
+
+fn occurrence_expected_current(exception: Option<&reads::OccurrenceOverride>) -> Value {
+    match exception {
+        Some(row) => json!({
+            "exists": true,
+            "series_timing": row.series_timing,
+            "cancelled": row.cancelled,
+            "starts": row.starts,
+            "ends": row.ends,
+            "timing": row.timing,
+            "zone": row.zone,
+            "title": row.title,
+            "description": row.description,
+            "url": row.url,
+            "location": row.location,
+            "place_id": row.place_id,
+        }),
+        None => json!({
+            "exists": false,
+            "series_timing": null,
+            "cancelled": null,
+            "starts": null,
+            "ends": null,
+            "timing": null,
+            "zone": null,
+            "title": null,
+            "description": null,
+            "url": null,
+            "location": null,
+            "place_id": null,
+        }),
+    }
+}
+
+fn occurrence_base_start(
+    door: &dyn Door,
+    event: &reads::EventDetail,
+    original_start: &str,
+) -> Result<centraid_vault::time::recurrence::Occurrence, Refused> {
+    use centraid_vault::time::recurrence::{ExpandInput, expand};
+
+    let rule = event
+        .rule
+        .as_deref()
+        .ok_or_else(|| Refused(words::occurrence_not_found(EN)))?;
+    let semantics = recurrence_semantics(&event.timing);
+    let high = match semantics {
+        centraid_vault::time::recurrence::Semantics::AllDay => shift_day(original_start, 1),
+        centraid_vault::time::recurrence::Semantics::Zoned
+        | centraid_vault::time::recurrence::Semantics::Floating => {
+            centraid_vault::time::recurrence::shift_temporal(original_start, 60_000)
+        }
+    };
+    let input = ExpandInput::new(rule, &event.starts, original_start, &high)
+        .with_semantics(semantics)
+        .at_most(2);
+    let occurrences = if event.timing == "zoned" {
+        let fallback_zone = door.time_zone();
+        let zone_name = event
+            .zone
+            .as_deref()
+            .or_else(|| fallback_zone.as_ref().map(|zone| zone.name()))
+            .ok_or_else(|| Refused(shared::read_failed(EN)))?;
+        let zone = centraid_vault::time::FireZone::named(zone_name)
+            .map_err(|_| Refused(shared::read_failed(EN)))?;
+        expand(&input.in_zone(&zone))
+    } else {
+        expand(&input)
+    };
+    occurrences
+        .into_iter()
+        .find(|occurrence| recurrence_occurrence_key(&event.timing, occurrence) == original_start)
+        .ok_or_else(|| Refused(words::occurrence_not_found(EN)))
+}
+
+fn effective_occurrence_time(
+    door: &dyn Door,
+    event: &reads::EventDetail,
+    original_start: &str,
+    exception: Option<&reads::OccurrenceOverride>,
+) -> Result<(String, Option<String>, String, Option<String>), Refused> {
+    if exception.is_some_and(|row| row.cancelled) {
+        return Err(Refused(words::occurrence_not_found(EN)));
+    }
+    let base = occurrence_base_start(door, event, original_start)?;
+    let timing = exception
+        .and_then(|row| row.timing.clone())
+        .unwrap_or_else(|| event.timing.clone());
+    let zone = exception
+        .and_then(|row| row.zone.clone())
+        .or_else(|| event.zone.clone());
+    let starts = exception
+        .and_then(|row| row.starts.clone())
+        .unwrap_or(base.start);
+    let ends = exception
+        .and_then(|row| row.ends.clone())
+        .or_else(|| inherited_occurrence_end(&starts, &event.starts, event.ends.as_deref()));
+    Ok((starts, ends, timing, zone))
 }
 
 fn recurrence_semantics(timing: &str) -> centraid_vault::time::recurrence::Semantics {
@@ -1648,7 +1797,10 @@ impl RoomScreen for CalendarsPage {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
         handle_band_tag(e, tag).unwrap_or_default()
     }
 }
@@ -1904,6 +2056,128 @@ impl RoomScreen for TrashCalendarConfirm {
     }
 }
 
+struct EventCancelConfirm {
+    id: String,
+    expected_rev: Option<i64>,
+    event_title: String,
+    recurring: bool,
+    loaded: bool,
+}
+
+impl RoomScreen for EventCancelConfirm {
+    fn key(&self) -> String {
+        format!("calendar/event/{}/cancel-confirm", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !self.loaded {
+            let revision = match b.run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            ) {
+                Ok(answer) => answer.rows.into_iter().next(),
+                Err(error) => {
+                    return room(wire::RoomKind::Sheet, &self.key())
+                        .title(&words::cancel_event_title(EN))
+                        .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
+            let Some(revision) = revision else {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::cancel_event_title(EN))
+                    .failed(
+                        &mut b.sel,
+                        &words::error_not_found(EN),
+                        &shared::kit_retry(EN),
+                    )
+                    .build();
+            };
+            let event = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
+                Ok(answer) => answer.rows.into_iter().next(),
+                Err(error) => {
+                    return room(wire::RoomKind::Sheet, &self.key())
+                        .title(&words::cancel_event_title(EN))
+                        .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
+            let Some(event) = event else {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::cancel_event_title(EN))
+                    .failed(
+                        &mut b.sel,
+                        &words::error_not_found(EN),
+                        &shared::kit_retry(EN),
+                    )
+                    .build();
+            };
+            self.expected_rev = Some(revision.seq);
+            self.event_title = event.title;
+            self.recurring = event.rule.as_deref().is_some_and(|rule| !rule.is_empty());
+            self.loaded = true;
+        }
+        let recurring = self.recurring;
+        let body = if recurring {
+            fill(
+                &words::cancel_series_body(EN),
+                &[("title", &self.event_title)],
+            )
+        } else {
+            fill(
+                &words::cancel_event_body(EN),
+                &[("title", &self.event_title)],
+            )
+        };
+        let confirm_label = if recurring {
+            words::action_cancel_series(EN)
+        } else {
+            words::action_cancel_event(EN)
+        };
+        let block = blocks::confirm(
+            &mut b.sel,
+            Confirm {
+                class: wire::RoomConfirmClass::Outlined,
+                title: &words::cancel_event_title(EN),
+                body: &body,
+                warning: "",
+                confirm_label: &confirm_label,
+                confirm: Handler::Tag("event:cancel:confirm".to_owned()),
+                cancel_label: &words::keep_event(EN),
+                cancel: Handler::Back,
+            },
+        );
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&words::cancel_event_title(EN))
+            .ready(vec![block])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag != "event:cancel:confirm" {
+            return Outcome::default();
+        }
+        let Some(expected_rev) = self.expected_rev else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        match e.door.act(&Act::new(
+            "event.cancel",
+            json!({ "id": self.id, "expected_rev": expected_rev }),
+        )) {
+            Ok(done) => Outcome {
+                nav: super::screen::Nav::Pop,
+                status: Some(super::screen::Status {
+                    sentence: done.sentence,
+                    undo: done.undo,
+                    refused: false,
+                }),
+                ..Outcome::default()
+            },
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
 struct EventDetailRoom {
     id: String,
     occurrence: Option<String>,
@@ -1912,11 +2186,16 @@ struct EventDetailRoom {
 
 impl RoomScreen for EventDetailRoom {
     fn key(&self) -> String {
-        format!("calendar/event/{}", self.id)
+        match self.occurrence.as_deref() {
+            Some(original_start) => {
+                format!("calendar/event/{}/occurrence/{original_start}", self.id)
+            }
+            None => format!("calendar/event/{}", self.id),
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let event = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
+        let mut event = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
             Ok(ans) => match ans.rows.into_iter().next() {
                 Some(ev) => ev,
                 None => {
@@ -1939,6 +2218,44 @@ impl RoomScreen for EventDetailRoom {
                     .build();
             }
         };
+        let series_starts = event.starts.clone();
+        let series_timing = event.timing.clone();
+        let series_zone = event.zone.clone();
+        if let Some(original_start) = self.occurrence.as_deref() {
+            let exception = match b.run(
+                &reads::OCCURRENCE_BY_KEY,
+                &Args::new()
+                    .text("series_id", &self.id)
+                    .text("original_start", original_start),
+            ) {
+                Ok(answer) => answer.rows.into_iter().next(),
+                Err(error) => return event_detail_failed(b, &self.key(), &error.0),
+            };
+            let effective =
+                match effective_occurrence_time(b.door, &event, original_start, exception.as_ref())
+                {
+                    Ok(values) => values,
+                    Err(error) => return event_detail_failed(b, &self.key(), &error.0),
+                };
+            event.starts = effective.0;
+            event.ends = effective.1;
+            event.timing = effective.2;
+            event.zone = effective.3;
+            if let Some(row) = exception {
+                if let Some(title) = row.title {
+                    event.title = title;
+                }
+                if let Some(location) = row.location {
+                    event.location = Some(location);
+                }
+                if let Some(url) = row.url {
+                    event.url = Some(url);
+                }
+                if let Some(description) = row.description {
+                    event.description = Some(description);
+                }
+            }
+        }
         let guests = match b.run(&reads::GUESTS, &Args::new().text("event_id", &self.id)) {
             Ok(answer) => answer.rows,
             Err(error) => return event_detail_failed(b, &self.key(), &error.0),
@@ -2008,12 +2325,23 @@ impl RoomScreen for EventDetailRoom {
         } else {
             words::action_star(EN)
         };
+        let cancel_label = if event.rule.as_deref().is_some_and(|rule| !rule.is_empty()) {
+            words::action_cancel_series(EN)
+        } else {
+            words::action_cancel_event(EN)
+        };
         let mut menu_items = vec![
             blocks::menu_item(
                 &mut b.sel,
                 "menu/edit",
                 &words::action_edit(EN),
-                Handler::Open(format!("calendar/event/{}/edit", self.id)),
+                Handler::Open(match self.occurrence.as_deref() {
+                    Some(original_start) => format!(
+                        "calendar/event/{}/occurrence/{original_start}/edit",
+                        self.id
+                    ),
+                    None => format!("calendar/event/{}/edit", self.id),
+                }),
             ),
             blocks::menu_item(&mut b.sel, "menu/star", &star_label, Handler::Act(star_act)),
             blocks::menu_item(
@@ -2026,9 +2354,8 @@ impl RoomScreen for EventDetailRoom {
                 )),
             ),
         ];
-        let first_occurrence = if event.timing == "zoned" {
-            event
-                .zone
+        let first_occurrence = if series_timing == "zoned" {
+            series_zone
                 .as_deref()
                 .and_then(|zone| centraid_vault::time::FireZone::named(zone).ok())
         } else {
@@ -2037,8 +2364,8 @@ impl RoomScreen for EventDetailRoom {
         let first_occurrence_key = recurrence_key(
             b.door,
             first_occurrence.as_ref(),
-            &event.starts,
-            &event.timing,
+            &series_starts,
+            &series_timing,
         );
         if event.rule.is_some()
             && self
@@ -2063,8 +2390,8 @@ impl RoomScreen for EventDetailRoom {
         menu_items.push(blocks::menu_item(
             &mut b.sel,
             "menu/cancel",
-            &words::action_cancel_event(EN),
-            Handler::Act(Act::new("event.cancel", json!({ "id": self.id }))),
+            &cancel_label,
+            Handler::Open(format!("calendar/event/{}/cancel-confirm", self.id)),
         ));
         let mut trash = blocks::menu_item(
             &mut b.sel,
@@ -2515,6 +2842,7 @@ fn alert_label(offset_min: i64) -> String {
 
 struct EventForm {
     editing_id: Option<String>,
+    recurring_edit: bool,
     expected_rev: Option<i64>,
     initial_day: Option<String>,
     loaded: bool,
@@ -2546,10 +2874,412 @@ struct EventForm {
     dirty: bool,
 }
 
+struct OccurrenceTimeForm {
+    id: String,
+    original_start: String,
+    loaded: bool,
+    expected_rev: Option<i64>,
+    expected_current: Value,
+    event_title: String,
+    timing: String,
+    series_timing: String,
+    zone: Option<String>,
+    all_day: bool,
+    dirty: bool,
+    starts_before: String,
+    ends_changed: bool,
+    starts_error: Option<String>,
+    ends_error: Option<String>,
+}
+
+impl OccurrenceTimeForm {
+    fn new(id: String, original_start: String) -> Self {
+        Self {
+            id,
+            original_start,
+            loaded: false,
+            expected_rev: None,
+            expected_current: Value::Null,
+            event_title: String::new(),
+            timing: "zoned".to_owned(),
+            series_timing: "zoned".to_owned(),
+            zone: None,
+            all_day: false,
+            dirty: false,
+            starts_before: String::new(),
+            ends_changed: false,
+            starts_error: None,
+            ends_error: None,
+        }
+    }
+}
+
+impl RoomScreen for OccurrenceTimeForm {
+    fn key(&self) -> String {
+        format!(
+            "calendar/event/{}/occurrence/{}/edit",
+            self.id, self.original_start
+        )
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !self.loaded {
+            let failed = |b: &mut Build<'_>, sentence: &str| {
+                room(wire::RoomKind::Editor, &self.key())
+                    .title(&words::edit_occurrence_day(EN))
+                    .failed(&mut b.sel, sentence, &shared::kit_retry(EN))
+                    .build()
+            };
+            let revision = match b.run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            ) {
+                Ok(answer) => answer.rows.into_iter().next(),
+                Err(error) => return failed(b, &error.0),
+            };
+            let Some(revision) = revision else {
+                return failed(b, &words::error_not_found(EN));
+            };
+            let event = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
+                Ok(answer) => answer.rows.into_iter().next(),
+                Err(error) => return failed(b, &error.0),
+            };
+            let Some(event) = event else {
+                return failed(b, &words::error_not_found(EN));
+            };
+            let exception = match b.run(
+                &reads::OCCURRENCE_BY_KEY,
+                &Args::new()
+                    .text("series_id", &self.id)
+                    .text("original_start", &self.original_start),
+            ) {
+                Ok(answer) => answer.rows.into_iter().next(),
+                Err(error) => return failed(b, &error.0),
+            };
+            let effective = match effective_occurrence_time(
+                b.door,
+                &event,
+                &self.original_start,
+                exception.as_ref(),
+            ) {
+                Ok(values) => values,
+                Err(error) => return failed(b, &error.0),
+            };
+            let starts =
+                local_wall_in_zone(b.door, &effective.0, &effective.2, effective.3.as_deref())
+                    .unwrap_or_else(|| effective.0.clone());
+            let ends = effective
+                .1
+                .as_deref()
+                .map(|value| {
+                    local_wall_in_zone(b.door, value, &effective.2, effective.3.as_deref())
+                        .unwrap_or_else(|| value.to_owned())
+                })
+                .unwrap_or_default();
+            self.expected_rev = Some(revision.seq);
+            self.expected_current = occurrence_expected_current(exception.as_ref());
+            self.event_title.clone_from(&event.title);
+            self.timing = effective.2;
+            self.series_timing = event.timing;
+            self.zone = effective.3;
+            self.all_day = self.timing == "all-day";
+            b.ui.fields.reset("starts", &starts);
+            b.ui.fields.reset("ends", &ends);
+            self.starts_before.clone_from(&starts);
+            self.loaded = true;
+        }
+
+        let all_day = form::toggle(
+            &mut b.sel,
+            "all_day",
+            &words::field_all_day(EN),
+            self.all_day,
+        );
+        let starts_value = b.ui.fields.value("starts").unwrap_or("");
+        let starts_day = starts_value.get(..10).unwrap_or(starts_value);
+        let starts_display = if self.all_day {
+            crate::kit::civil::short_day(EN, starts_day)
+        } else {
+            starts_value.to_owned()
+        };
+        let mut starts = form::moment(
+            &mut b.sel,
+            "starts",
+            &words::field_starts(EN),
+            wire::RoomMoment {
+                kind: if self.all_day {
+                    wire::RoomMomentKind::Day as i32
+                } else {
+                    wire::RoomMomentKind::DayTime as i32
+                },
+                value: if self.all_day {
+                    starts_day
+                } else {
+                    &starts_display
+                }
+                .to_owned(),
+                display: if self.all_day {
+                    crate::kit::civil::short_day(EN, starts_day)
+                } else {
+                    starts_display.clone()
+                },
+                ..wire::RoomMoment::default()
+            },
+        )
+        .required();
+        if let Some(error) = &self.starts_error {
+            starts = starts.error(error);
+        }
+        let ends_value = b.ui.fields.value("ends").unwrap_or("");
+        let ends_day = ends_value.get(..10).unwrap_or(ends_value);
+        let ends_display = if self.all_day {
+            crate::kit::civil::short_day(EN, ends_day)
+        } else {
+            ends_value.to_owned()
+        };
+        let mut ends = form::moment(
+            &mut b.sel,
+            "ends",
+            &words::field_ends(EN),
+            wire::RoomMoment {
+                kind: if self.all_day {
+                    wire::RoomMomentKind::Day as i32
+                } else {
+                    wire::RoomMomentKind::DayTime as i32
+                },
+                value: if self.all_day {
+                    ends_day
+                } else {
+                    &ends_display
+                }
+                .to_owned(),
+                display: ends_display,
+                ..wire::RoomMoment::default()
+            },
+        );
+        if let Some(error) = &self.ends_error {
+            ends = ends.error(error);
+        }
+        let dirty = self.dirty;
+        let save = form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &words::save_occurrence_day(EN),
+                save: Handler::Tag("occurrence:save".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Tag("occurrence:cancel".to_owned()),
+                save_enabled: true,
+                dirty,
+                drafted: false,
+            },
+        );
+        let block = form::form(
+            vec![all_day.build(), starts.build(), ends.build()],
+            Vec::new(),
+            Save::Explicit(save),
+        );
+        let selected_day = self
+            .original_start
+            .get(..10)
+            .map(day_label)
+            .unwrap_or_else(|| self.original_start.clone());
+        let context = format!("{} · {selected_day}", self.event_title);
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&words::edit_occurrence_day(EN))
+            .ready(vec![
+                blocks::prose(&context),
+                blocks::prose(&words::occurrence_timing_scope(EN)),
+                block,
+            ])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        match tag {
+            "starts" => {
+                if let Input::Moment(moment) = input {
+                    let raw = moment.trim();
+                    let value = if self.all_day {
+                        raw.get(..10).unwrap_or(raw).to_owned()
+                    } else {
+                        raw.to_owned()
+                    };
+                    let timing = if self.all_day {
+                        "all-day"
+                    } else {
+                        self.timing.as_str()
+                    };
+                    let valid = if self.all_day {
+                        crate::kit::civil::epoch_day_of(&value).is_some()
+                    } else if timing == "floating" {
+                        centraid_vault::time::zone::parse_wall_iso(&value).is_some()
+                    } else {
+                        resolve_wall_in_zone(e.door, &value, self.zone.as_deref()).is_ok()
+                    };
+                    if value.is_empty() || !valid {
+                        self.starts_error = Some(shared::date_invalid(EN));
+                        return Outcome::default();
+                    }
+                    if !self.ends_changed {
+                        let old_end = e.ui.fields.value("ends").unwrap_or("").to_owned();
+                        if let Some(delta) = temporal_delta_ms(&self.starts_before, &old_end)
+                            && let Some(field) = e.ui.fields.get_mut("ends")
+                        {
+                            field.set(centraid_vault::time::recurrence::shift_temporal(
+                                &value, delta,
+                            ));
+                        }
+                    }
+                    if let Some(field) = e.ui.fields.get_mut("starts") {
+                        field.set(&value);
+                    }
+                    self.starts_before.clone_from(&value);
+                    self.starts_error = None;
+                }
+                self.dirty = true;
+                Outcome::default()
+            }
+            "ends" => {
+                if let Input::Moment(moment) = input {
+                    let raw = moment.trim();
+                    let value = if self.all_day {
+                        raw.get(..10).unwrap_or(raw).to_owned()
+                    } else {
+                        raw.to_owned()
+                    };
+                    let timing = if self.all_day {
+                        "all-day"
+                    } else {
+                        self.timing.as_str()
+                    };
+                    let valid = if value.is_empty() {
+                        true
+                    } else if self.all_day {
+                        crate::kit::civil::epoch_day_of(&value).is_some()
+                    } else if timing == "floating" {
+                        centraid_vault::time::zone::parse_wall_iso(&value).is_some()
+                    } else {
+                        resolve_wall_in_zone(e.door, &value, self.zone.as_deref()).is_ok()
+                    };
+                    if !valid {
+                        self.ends_error = Some(shared::date_invalid(EN));
+                        return Outcome::default();
+                    }
+                    if let Some(field) = e.ui.fields.get_mut("ends") {
+                        field.set(&value);
+                    }
+                    self.ends_error = None;
+                }
+                self.ends_changed = true;
+                self.dirty = true;
+                Outcome::default()
+            }
+            "all_day" => {
+                if let Input::Flag(on) = input
+                    && self.all_day != *on
+                {
+                    for (name, default_time) in [("starts", "09:00"), ("ends", "10:00")] {
+                        let current = e.ui.fields.value(name).unwrap_or("").to_owned();
+                        if let Some(field) = e.ui.fields.get_mut(name) {
+                            if *on {
+                                field.set(current.get(..10).unwrap_or(&current));
+                            } else if current.len() == 10 {
+                                field.set(format!("{current}T{default_time}"));
+                            }
+                        }
+                    }
+                    self.all_day = *on;
+                    self.timing = if *on {
+                        "all-day".to_owned()
+                    } else if self.series_timing == "floating" {
+                        "floating".to_owned()
+                    } else {
+                        "zoned".to_owned()
+                    };
+                    self.starts_before = e.ui.fields.value("starts").unwrap_or("").to_owned();
+                    self.dirty = true;
+                }
+                Outcome::default()
+            }
+            "occurrence:cancel" => Outcome::pop(),
+            "occurrence:save" => {
+                let starts = e.ui.fields.value("starts").unwrap_or("").trim();
+                let ends = e.ui.fields.value("ends").unwrap_or("").trim();
+                if starts.is_empty() {
+                    self.starts_error = Some(words::error_starts_required(EN));
+                    return Outcome::default();
+                }
+                let target_timing = if self.all_day {
+                    "all-day"
+                } else {
+                    self.timing.as_str()
+                };
+                let valid = |value: &str| {
+                    if self.all_day {
+                        crate::kit::civil::epoch_day_of(value.get(..10).unwrap_or(value)).is_some()
+                    } else if target_timing == "floating" {
+                        centraid_vault::time::zone::parse_wall_iso(value).is_some()
+                    } else {
+                        resolve_wall_in_zone(e.door, value, self.zone.as_deref()).is_ok()
+                    }
+                };
+                if !valid(starts) {
+                    self.starts_error = Some(shared::date_invalid(EN));
+                    return Outcome::default();
+                }
+                if !ends.is_empty() && !valid(ends) {
+                    self.ends_error = Some(shared::date_invalid(EN));
+                    return Outcome::default();
+                }
+                self.starts_error = None;
+                self.ends_error = None;
+                let mut payload = json!({
+                    "id": self.id,
+                    "original_start": self.original_start,
+                    "action": "override",
+                    "expected_rev": self.expected_rev,
+                    "expected_current": self.expected_current,
+                    "preserve_exact": true,
+                    "timing": target_timing,
+                    "starts": if self.all_day { starts.get(..10).unwrap_or(starts).to_owned() } else if target_timing == "floating" { starts.to_owned() } else { match resolve_wall_in_zone(e.door, starts, self.zone.as_deref()) { Ok(value) => value, Err(error) => return Outcome::refuse(&error.0) } },
+                    "ends": if ends.is_empty() { Value::Null } else if self.all_day { json!(ends.get(..10).unwrap_or(ends)) } else if target_timing == "floating" { json!(ends) } else { match resolve_wall_in_zone(e.door, ends, self.zone.as_deref()) { Ok(value) => json!(value), Err(error) => return Outcome::refuse(&error.0) } },
+                    "zone": if target_timing == "zoned" { self.zone.clone().or_else(|| e.door.time_zone().map(|zone| zone.name().to_owned())) } else { None },
+                });
+                if payload["expected_rev"].is_null() || payload["expected_current"].is_null() {
+                    return Outcome::refuse(&shared::read_failed(EN));
+                }
+                for name in ["title", "description", "url", "location", "place_id"] {
+                    if let Some(value) = self.expected_current.get(name).filter(|v| !v.is_null()) {
+                        payload[name] = value.clone();
+                    }
+                }
+                match e
+                    .door
+                    .act(&Act::new("event.edit_occurrence", payload.take()))
+                {
+                    Ok(done) if done.supersedes_undo => Outcome {
+                        nav: super::screen::Nav::Pop,
+                        status: Some(super::screen::Status {
+                            sentence: words::status_event_saved(EN),
+                            undo: done.undo,
+                            refused: false,
+                        }),
+                        ..Outcome::default()
+                    },
+                    Ok(_) => Outcome::pop(),
+                    Err(error) => Outcome::refuse(&error.0),
+                }
+            }
+            _ => Outcome::default(),
+        }
+    }
+}
+
 impl EventForm {
     fn new_event(day: Option<String>) -> Self {
         Self {
             editing_id: None,
+            recurring_edit: false,
             expected_rev: None,
             initial_day: day,
             loaded: false,
@@ -2585,6 +3315,7 @@ impl EventForm {
     fn edit_event(id: String) -> Self {
         Self {
             editing_id: Some(id),
+            recurring_edit: false,
             expected_rev: None,
             initial_day: None,
             loaded: false,
@@ -2700,7 +3431,6 @@ impl RoomScreen for EventForm {
             }
         };
         if !self.loaded {
-            self.loaded = true;
             if let Some(id) = &self.editing_id {
                 let revision =
                     match b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id)) {
@@ -2732,40 +3462,51 @@ impl RoomScreen for EventForm {
                             .build();
                     }
                 };
-                if let Some(ev) = event {
+                let Some(ev) = event else {
+                    return room(wire::RoomKind::Editor, &self.key())
+                        .title(&words::edit_event(EN))
+                        .failed(
+                            &mut b.sel,
+                            &words::error_not_found(EN),
+                            &shared::kit_retry(EN),
+                        )
+                        .build();
+                };
+                let reminders = match b.run(&reads::REMINDERS, &Args::new().text("event_id", id)) {
+                    Ok(answer) => answer.rows,
+                    Err(error) => {
+                        return room(wire::RoomKind::Editor, &self.key())
+                            .title(&words::edit_event(EN))
+                            .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                };
+                {
                     self.original_timing = Some(ev.timing.clone());
                     self.original_zone = ev.zone.clone();
-                    b.ui.fields.get_or("title", &ev.title);
-                    let starts = local_wall(b.door, &ev.starts, &ev.timing)
-                        .unwrap_or_else(|| ev.starts.clone());
-                    b.ui.fields.get_or("starts", &starts);
+                    self.recurring_edit = ev.rule.is_some();
+                    b.ui.fields.reset("title", &ev.title);
+                    let starts =
+                        local_wall_in_zone(b.door, &ev.starts, &ev.timing, ev.zone.as_deref())
+                            .unwrap_or_else(|| ev.starts.clone());
+                    b.ui.fields.reset("starts", &starts);
                     let ends = ev
                         .ends
                         .as_deref()
                         .map(|value| {
-                            local_wall(b.door, value, &ev.timing)
+                            local_wall_in_zone(b.door, value, &ev.timing, ev.zone.as_deref())
                                 .unwrap_or_else(|| value.to_owned())
                         })
                         .unwrap_or_default();
-                    b.ui.fields.get_or("ends", &ends);
+                    b.ui.fields.reset("ends", &ends);
                     b.ui.fields
-                        .get_or("location", ev.location.as_deref().unwrap_or(""));
-                    b.ui.fields.get_or("url", ev.url.as_deref().unwrap_or(""));
+                        .reset("location", ev.location.as_deref().unwrap_or(""));
+                    b.ui.fields.reset("url", ev.url.as_deref().unwrap_or(""));
                     b.ui.fields
-                        .get_or("notes", ev.description.as_deref().unwrap_or(""));
+                        .reset("notes", ev.description.as_deref().unwrap_or(""));
                     self.all_day = ev.timing == "all-day";
                     self.calendar_id = ev.calendar_id.unwrap_or_default();
                     self.repeat = rule_to_choice(ev.rule.as_deref()).to_owned();
-                    let reminders =
-                        match b.run(&reads::REMINDERS, &Args::new().text("event_id", id)) {
-                            Ok(answer) => answer.rows,
-                            Err(error) => {
-                                return room(wire::RoomKind::Editor, &self.key())
-                                    .title(&words::edit_event(EN))
-                                    .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                                    .build();
-                            }
-                        };
                     self.original_reminders = reminders
                         .iter()
                         .map(|reminder| reminder.offset_min)
@@ -2778,6 +3519,7 @@ impl RoomScreen for EventForm {
                         [1440] => "1440".to_owned(),
                         _ => "custom".to_owned(),
                     };
+                    self.loaded = true;
                 }
             } else {
                 let default_day = self.initial_day.clone().unwrap_or_else(|| b.door.today());
@@ -2841,6 +3583,7 @@ impl RoomScreen for EventForm {
                 {
                     self.calendar_id.clone_from(&first.id);
                 }
+                self.loaded = true;
             }
         }
 
@@ -2930,7 +3673,10 @@ impl RoomScreen for EventForm {
         if let Some(err) = &self.ends_error {
             ends = ends.error(err);
         }
-        let mut fields = vec![title.build(), all_day.build(), starts.build(), ends.build()];
+        let mut fields = vec![title.build()];
+        if !self.recurring_edit {
+            fields.extend([all_day.build(), starts.build(), ends.build()]);
+        }
         let mut additional_blocks = Vec::new();
         if !calendars.is_empty() {
             let cal_opts = calendars
@@ -3144,6 +3890,9 @@ impl RoomScreen for EventForm {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if self.recurring_edit && matches!(tag, "all_day" | "starts" | "ends") {
+            return Outcome::refuse(&words::recurring_time_edit_blocked(EN));
+        }
         match tag {
             "all_day" => {
                 self.dirty = true;
@@ -3504,7 +4253,7 @@ impl RoomScreen for EventForm {
                 };
 
                 match e.door.act(&Act::new(action_name, Value::Object(payload))) {
-                    Ok(done) => {
+                    Ok(done) if done.supersedes_undo => {
                         self.clear_draft(e.door);
                         Outcome {
                             nav: super::screen::Nav::Pop,
@@ -3515,6 +4264,10 @@ impl RoomScreen for EventForm {
                             }),
                             ..Outcome::default()
                         }
+                    }
+                    Ok(_) => {
+                        self.clear_draft(e.door);
+                        Outcome::pop()
                     }
                     Err(refused) => Outcome::refuse(&refused.0),
                 }
@@ -3828,5 +4581,102 @@ impl RoomScreen for PurgeConfirm {
             };
         }
         Outcome::default()
+    }
+}
+
+#[cfg(test)]
+mod occurrence_time_tests {
+    use super::{Act, Door, Refused, event_segment, inherited_occurrence_end, wall_in_named_zone};
+    use crate::room::door::Done;
+    use centraid_domain::apps::calendar::EventSummary;
+
+    struct MemberUtcDoor;
+
+    impl Door for MemberUtcDoor {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _act: &Act) -> Result<Done, Refused> {
+            Err(Refused("unused in display test".to_owned()))
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            Err(Refused("unused in display test".to_owned()))
+        }
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+
+        fn time_zone(&self) -> Option<centraid_vault::time::FireZone> {
+            centraid_vault::time::FireZone::named("Etc/UTC").ok()
+        }
+    }
+
+    #[test]
+    fn inherited_duration_preserves_all_day_spans_and_floating_wall_time() {
+        assert_eq!(
+            inherited_occurrence_end("2026-06-22", "2026-06-01", Some("2026-06-04")).as_deref(),
+            Some("2026-06-25")
+        );
+        assert_eq!(
+            inherited_occurrence_end(
+                "2026-07-06T10:00",
+                "2026-06-01T09:15",
+                Some("2026-06-01T11:45")
+            )
+            .as_deref(),
+            Some("2026-07-06T12:30")
+        );
+    }
+
+    #[test]
+    fn inherited_zoned_duration_uses_elapsed_time_across_dst() {
+        assert_eq!(
+            inherited_occurrence_end(
+                "2026-03-15T06:30:00.000Z",
+                "2026-03-08T06:30:00.000Z",
+                Some("2026-03-08T07:30:00.000Z")
+            )
+            .as_deref(),
+            Some("2026-03-15T07:30:00.000Z")
+        );
+    }
+
+    #[test]
+    fn missing_series_end_stays_missing_and_zoned_display_uses_event_zone() {
+        assert_eq!(
+            inherited_occurrence_end("2026-07-06T10:00", "2026-06-01T09:15", None),
+            None
+        );
+        assert_eq!(
+            wall_in_named_zone("2026-11-01T05:30:00.000Z", "America/New_York").as_deref(),
+            Some("2026-11-01T01:30")
+        );
+    }
+
+    #[test]
+    fn calendar_grid_uses_member_zone_for_event_day_and_segment() {
+        let event = EventSummary {
+            id: "event-cross-zone".to_owned(),
+            title: "Member-zone event".to_owned(),
+            calendar_id: None,
+            starts: "2026-06-18T02:00:00.000Z".to_owned(),
+            ends: Some("2026-06-18T03:00:00.000Z".to_owned()),
+            timing: "zoned".to_owned(),
+            zone: Some("America/Los_Angeles".to_owned()),
+            rule: None,
+            status: "confirmed".to_owned(),
+            busy: true,
+            location: None,
+            starred_at: None,
+            needs_reply: false,
+        };
+
+        assert_eq!(
+            event_segment(&event, "2026-06-18", &MemberUtcDoor),
+            Some((120, 180, "02:00".to_owned(), false))
+        );
     }
 }

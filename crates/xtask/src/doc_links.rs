@@ -11,11 +11,13 @@
 //! is markdown, must be a heading's GitHub slug or an explicit `id`/`name`.
 //! Backticked repo-rooted and crate-relative paths (for example
 //! `crates/core/src/lib.rs` or `src/lib.rs` in a crate README) must also name a file or directory
-//! git knows about; trailing line-number citations are allowed. A `(target)` mark permits a
-//! not-yet-built path. Documents whose first lines identify them as historical are retained as
-//! records and their backticked path citations are not required to match today's tree.
-//! Backticked path examples inside security skills copied verbatim from upstream are interpreted
-//! using the generated security `INDEX.md` provenance; their Markdown links remain checked.
+//! git knows about; trailing line-number citations are allowed. Bare `reports/...` paths denote
+//! generated local or CI evidence and are not repository-file citations. Explicit Markdown links
+//! to report paths are still checked. A `(target)` mark permits a not-yet-built path. Documents
+//! whose first lines identify them as historical are retained as records and their backticked
+//! path citations are not required to match today's tree. Backticked path examples inside
+//! security skills copied verbatim from upstream are interpreted using the generated security
+//! `INDEX.md` provenance; their Markdown links remain checked.
 //! Files are taken from `git ls-files` (tracked, plus untracked and not
 //! ignored), not from the disk: a link to a file git ignores resolves on this
 //! machine and 404s everywhere else, and a case difference resolves on macOS

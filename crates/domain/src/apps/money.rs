@@ -1272,6 +1272,22 @@ pub const CATEGORIES: Read<CategoryRow> = read(
     CategoryRow::of,
 );
 
+pub const CATEGORY_BY_ID: Read<CategoryRow> = read(
+    ReadDecl {
+        name: "money.category_by_id",
+        shape: Shape::ByKey,
+        sql: "SELECT entity.id AS id, entity.title AS title, entity.parent_id AS parent_id, concept.color AS color \
+              FROM entity JOIN concept ON concept.id = entity.id \
+              WHERE entity.id = :id AND entity.kind = 'category' AND entity.deleted_at IS NULL",
+        params: BY_ID_PARAM,
+        reads: &[],
+        across: &["entity", "concept"],
+        bound: 1,
+        cursor: &[],
+    },
+    CategoryRow::of,
+);
+
 pub const RULES_BY_CATEGORY: Read<RuleRow> = read(
     ReadDecl {
         name: "money.rules_by_category",
@@ -1286,6 +1302,23 @@ pub const RULES_BY_CATEGORY: Read<RuleRow> = read(
         reads: &["rule"],
         across: &["entity"],
         bound: 100,
+        cursor: &[],
+    },
+    RuleRow::of,
+);
+
+pub const RULE_BY_ID: Read<RuleRow> = read(
+    ReadDecl {
+        name: "money.rule_by_id",
+        shape: Shape::ByKey,
+        sql: "SELECT rule.id AS id, rule.pattern AS pattern, rule.display_name AS display_name, \
+                     rule.category_id AS category_id, entity.title AS category_title, rule.position AS position \
+              FROM rule JOIN entity ON entity.id = rule.category_id \
+              WHERE rule.id = :id AND entity.deleted_at IS NULL",
+        params: BY_ID_PARAM,
+        reads: &["rule"],
+        across: &["entity"],
+        bound: 1,
         cursor: &[],
     },
     RuleRow::of,
@@ -1400,14 +1433,23 @@ pub const ATTACHMENTS: Read<EntityRef> = read(
     ReadDecl {
         name: "money.attachments",
         shape: Shape::BoundedChild,
-        sql: "SELECT e.id AS id, e.kind AS kind, e.title AS title \
-              FROM edge x JOIN entity e ON e.id = x.from_id \
-              WHERE x.to_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL \
-              ORDER BY x.from_id DESC LIMIT 21",
+        sql: "SELECT id, kind, title FROM (
+                SELECT e.id AS id, e.kind AS kind, e.title AS title
+                FROM entity e INDEXED BY entity_by_home
+                WHERE e.parent_id = :id AND e.kind IN ('photo', 'document')
+                  AND e.deleted_at IS NULL LIMIT 41
+              ) UNION ALL
+              SELECT id, kind, title FROM (
+                SELECT e.id AS id, e.kind AS kind, e.title AS title
+                FROM edge x INDEXED BY edge_key JOIN entity e ON e.id = x.to_id
+                WHERE x.from_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL
+                  AND (e.parent_id IS NOT :id OR e.kind NOT IN ('photo', 'document'))
+                LIMIT 41
+              ) LIMIT 41",
         params: BY_ID_PARAM,
         reads: &[],
         across: &["edge", "entity"],
-        bound: 20,
+        bound: 40,
         cursor: &[],
     },
     EntityRef::of,
@@ -1467,7 +1509,9 @@ pub const READS: &[ReadDecl] = &[
     BUDGETS_FOR_MONTH.decl,
     BUDGET_CONFLICTS.decl,
     CATEGORIES.decl,
+    CATEGORY_BY_ID.decl,
     RULES_BY_CATEGORY.decl,
+    RULE_BY_ID.decl,
     CHECKPOINTS.decl,
     TRANSFERS.decl,
     MATCH_PROPOSALS.decl,

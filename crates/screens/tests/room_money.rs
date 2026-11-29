@@ -24,6 +24,7 @@ const TXN_SPLIT_ID: &str = "01900000-0000-7000-8000-000000000303";
 const TXN_TR_OUT_ID: &str = "01900000-0000-7000-8000-000000000304";
 const TXN_TR_IN_ID: &str = "01900000-0000-7000-8000-000000000305";
 const RULE_ID: &str = "01900000-0000-7000-8000-000000000401";
+const RULE_EDIT_ID: &str = "01900000-0000-7000-8000-000000000402";
 
 fn phone(dir: &std::path::Path) -> Handle {
     phone_with_clock(dir).0
@@ -70,7 +71,7 @@ fn room_response(handle: &Handle, kind: wire::room_request::Kind) -> wire::RoomR
     }
 }
 
-fn stage_csv(handle: &Handle, bytes: &[u8]) -> wire::StageHandle {
+fn stage_bytes(handle: &Handle, bytes: &[u8], media_type: &str) -> wire::StageHandle {
     let frame = |kind| {
         let answer = handle
             .call(&wire::Request {
@@ -88,7 +89,7 @@ fn stage_csv(handle: &Handle, bytes: &[u8]) -> wire::StageHandle {
     };
     let wire::stage_response::Kind::Begun(begun) =
         frame(wire::stage_request::Kind::Begin(wire::StageBegin {
-            media_type: "text/csv".to_owned(),
+            media_type: media_type.to_owned(),
             byte_size: bytes.len() as u64,
             source: wire::StageSource::Owned as i32,
             ..Default::default()
@@ -115,13 +116,24 @@ fn stage_csv(handle: &Handle, bytes: &[u8]) -> wire::StageHandle {
     staged
 }
 
-fn pick_staged_csv(handle: &Handle, instance: u64, name: &str, bytes: &[u8]) -> wire::RoomShown {
+fn stage_csv(handle: &Handle, bytes: &[u8]) -> wire::StageHandle {
+    stage_bytes(handle, bytes, "text/csv")
+}
+
+fn pick_staged_file(
+    handle: &Handle,
+    instance: u64,
+    picker_selector: &str,
+    name: &str,
+    media_type: &str,
+    staged: wire::StageHandle,
+) -> wire::RoomShown {
     let requested = room_response(
         handle,
         wire::room_request::Kind::Send(wire::RoomSend {
             instance,
             event: Some(wire::RoomEvent {
-                kind: Some(tap("csv/pick")),
+                kind: Some(tap(picker_selector)),
             }),
         }),
     );
@@ -130,7 +142,6 @@ fn pick_staged_csv(handle: &Handle, instance: u64, name: &str, bytes: &[u8]) -> 
         .iter()
         .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PickFile(_))))
         .expect("the import row opens the native picker");
-    let staged = stage_csv(handle, bytes);
     room_response(
         handle,
         wire::room_request::Kind::Send(wire::RoomSend {
@@ -143,7 +154,7 @@ fn pick_staged_csv(handle: &Handle, instance: u64, name: &str, bytes: &[u8]) -> 
                             wire::ShellPicked {
                                 items: vec![wire::ShellPickedItem {
                                     name: name.to_owned(),
-                                    media_type: "text/csv".to_owned(),
+                                    media_type: media_type.to_owned(),
                                     size: staged.byte_size,
                                     stage_handle: Some(staged),
                                     ..Default::default()
@@ -157,6 +168,11 @@ fn pick_staged_csv(handle: &Handle, instance: u64, name: &str, bytes: &[u8]) -> 
     )
     .shown
     .remove(0)
+}
+
+fn pick_staged_csv(handle: &Handle, instance: u64, name: &str, bytes: &[u8]) -> wire::RoomShown {
+    let staged = stage_csv(handle, bytes);
+    pick_staged_file(handle, instance, "csv/pick", name, "text/csv", staged)
 }
 
 fn open(handle: &Handle, key: &str, tab: &str, root: bool) -> wire::RoomShown {
@@ -258,6 +274,35 @@ fn transaction_has_tag(handle: &Handle, id: &str, tag_id: &str) -> bool {
         .rows
         .iter()
         .any(|tag| tag.id == tag_id)
+}
+
+fn category_rows(handle: &Handle) -> Vec<money_reads::CategoryRow> {
+    Reader::open(handle.path())
+        .expect("reader")
+        .run(&money_reads::CATEGORIES, &Args::new())
+        .expect("categories read")
+        .rows
+}
+
+fn rule_row(handle: &Handle, id: &str) -> money_reads::RuleRow {
+    let reader = Reader::open(handle.path()).expect("reader");
+    let categories = reader
+        .run(&money_reads::CATEGORIES, &Args::new())
+        .expect("categories read")
+        .rows;
+    categories
+        .into_iter()
+        .flat_map(|category| {
+            reader
+                .run(
+                    &money_reads::RULES_BY_CATEGORY,
+                    &Args::new().text("category", &category.id),
+                )
+                .expect("rules read")
+                .rows
+        })
+        .find(|rule| rule.id == id)
+        .expect("rule exists")
 }
 
 fn budget_rows(handle: &Handle) -> Vec<money_reads::BudgetRow> {
@@ -1066,6 +1111,206 @@ fn txn_detail_shows_splits_statement_says_and_footers() {
 }
 
 #[test]
+fn transaction_split_editor_clears_all_parts_and_one_undo_restores_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let read_splits = || {
+        Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &money_reads::TXN_SPLITS,
+                &Args::new().text("txn", TXN_SPLIT_ID),
+            )
+            .unwrap()
+            .rows
+    };
+    let before = read_splits();
+    assert_eq!(before.len(), 2);
+
+    let untouched = open(
+        &handle,
+        &format!("money/txn/{TXN_SPLIT_ID}/edit"),
+        "home",
+        true,
+    );
+    let saved_untouched = send(&handle, untouched.instance, tap("form/save")).remove(0);
+    assert_eq!(
+        read_splits(),
+        before,
+        "an untouched split collection is omitted"
+    );
+    let untouched_status = saved_untouched
+        .room
+        .as_ref()
+        .unwrap()
+        .status_line
+        .as_ref()
+        .unwrap();
+    assert!(untouched_status.action_label.is_empty());
+    assert!(untouched_status.action_selector_id.is_empty());
+
+    let form = open(
+        &handle,
+        &format!("money/txn/{TXN_SPLIT_ID}/edit"),
+        "home",
+        true,
+    );
+    let removed_last = send(&handle, form.instance, tap("split/1/remove")).remove(0);
+    let removed_first = send(&handle, removed_last.instance, tap("split/0/remove")).remove(0);
+    let saved = send(&handle, removed_first.instance, tap("form/save")).remove(0);
+    assert!(
+        read_splits().is_empty(),
+        "an intentional empty collection clears all parts"
+    );
+    let status = saved.room.as_ref().unwrap().status_line.as_ref().unwrap();
+    assert_eq!(status.action_label, "Undo");
+
+    send(&handle, saved.instance, tap(&status.action_selector_id));
+    assert_eq!(
+        read_splits(),
+        before,
+        "one Undo restores the exact prior parts"
+    );
+}
+
+#[test]
+fn transaction_editor_preserves_i64_min_and_refuses_an_unrepresentable_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    const TXN_MIN_ID: &str = "01900000-0000-7000-8000-000000000399";
+    cmd(
+        &handle,
+        "txn.add",
+        json!({
+            "id": TXN_MIN_ID,
+            "account_id": CHECKING_ID,
+            "posted_on": "2026-11-23",
+            "amount_minor": i64::MIN,
+            "title": "Minimum amount",
+            "splits": [{
+                "category_id": CAT_GROCERIES_ID,
+                "amount_minor": i64::MIN
+            }]
+        }),
+        "seed-minimum-txn",
+    );
+    let before = txn_row(&handle, TXN_MIN_ID);
+    assert_eq!(before.amount_minor, i64::MIN);
+    let read_splits = || {
+        Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &money_reads::TXN_SPLITS,
+                &Args::new().text("txn", TXN_MIN_ID),
+            )
+            .unwrap()
+            .rows
+    };
+    let before_splits = read_splits();
+    assert_eq!(before_splits.len(), 1);
+    assert_eq!(before_splits[0].amount_minor, i64::MIN);
+
+    let edit = open(
+        &handle,
+        &format!("money/txn/{TXN_MIN_ID}/edit"),
+        "money",
+        true,
+    );
+    let edit_text = snapshot::render(edit.room.as_ref().unwrap());
+    assert!(edit_text.contains("Minimum amount"));
+    assert_eq!(
+        edit_text.matches("minor=-9223372036854775808").count(),
+        2,
+        "both the transaction and split money fields expose their actual signed minimum"
+    );
+    send(&handle, edit.instance, tap("form/save"));
+    assert_eq!(txn_row(&handle, TXN_MIN_ID).amount_minor, i64::MIN);
+    assert_eq!(
+        read_splits(),
+        before_splits,
+        "unchanged Save preserves both signed minima"
+    );
+
+    let edit = open(
+        &handle,
+        &format!("money/txn/{TXN_MIN_ID}/edit"),
+        "money",
+        true,
+    );
+    let changed = send(
+        &handle,
+        edit.instance,
+        int_change("field/amount", 1, i64::MIN),
+    )
+    .remove(0);
+    assert!(snapshot::render(changed.room.as_ref().unwrap()).contains("Enter a smaller amount."));
+    send(&handle, changed.instance, tap("form/save"));
+    assert_eq!(txn_row(&handle, TXN_MIN_ID).amount_minor, i64::MIN);
+    assert_eq!(
+        read_splits(),
+        before_splits,
+        "unrepresentable input writes nothing"
+    );
+}
+
+#[test]
+fn transaction_split_editor_saves_exact_parts_and_one_undo_restores_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let read_splits = || {
+        Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &money_reads::TXN_SPLITS,
+                &Args::new().text("txn", TXN_SPLIT_ID),
+            )
+            .unwrap()
+            .rows
+    };
+    let before = read_splits();
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[0].category_id, CAT_GROCERIES_ID);
+    assert_eq!(before[0].amount_minor, -4_000);
+    assert_eq!(before[1].category_id, CAT_DINING_ID);
+    assert_eq!(before[1].amount_minor, -2_000);
+
+    let form = open(
+        &handle,
+        &format!("money/txn/{TXN_SPLIT_ID}/edit"),
+        "home",
+        true,
+    );
+    let changed = send(
+        &handle,
+        form.instance,
+        option_change("field/split_cat_0/choice", 1, CAT_DUP_ID),
+    )
+    .remove(0);
+    let preview = snapshot::render(changed.room.as_ref().unwrap());
+    assert!(preview.contains("Food & Drink\" selected"), "{preview}");
+
+    let saved = send(&handle, changed.instance, tap("form/save")).remove(0);
+    let after = read_splits();
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[0].category_id, CAT_DUP_ID);
+    assert_eq!(after[0].amount_minor, -4_000);
+    assert_eq!(after[1].category_id, CAT_DINING_ID);
+    assert_eq!(after[1].amount_minor, -2_000);
+    let status = saved.room.as_ref().unwrap().status_line.as_ref().unwrap();
+    assert_eq!(status.action_label, "Undo");
+
+    send(&handle, saved.instance, tap(&status.action_selector_id));
+    let undone = read_splits();
+    assert_eq!(
+        undone, before,
+        "one Undo restores the exact prior ordered parts"
+    );
+}
+
+#[test]
 fn transaction_form_refuses_stale_save_and_commits_title_with_one_undo() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
@@ -1269,6 +1514,284 @@ fn rule_create_draft_survives_reopen_without_writing_a_rule() {
 }
 
 #[test]
+fn category_editor_refuses_a_stale_title_and_undoes_a_fresh_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+
+    let categories = open(&handle, "money/categories", "money", true);
+    let edit = send(
+        &handle,
+        categories.instance,
+        tap(&format!("cat/{CAT_GROCERIES_ID}/edit")),
+    )
+    .remove(0);
+    assert_eq!(
+        edit.room.as_ref().unwrap().key,
+        format!("money/category/{CAT_GROCERIES_ID}/edit")
+    );
+    assert!(snapshot::render(edit.room.as_ref().unwrap()).contains("Groceries"));
+    let local = send(
+        &handle,
+        edit.instance,
+        text_change("field/category-name", 1, "Local groceries"),
+    )
+    .remove(0);
+
+    cmd(
+        &handle,
+        "entity.retitle",
+        json!({"id": CAT_GROCERIES_ID, "title": "Remote groceries"}),
+        "concurrent-category-rename",
+    );
+    let refused = send(&handle, local.instance, tap("form/save")).remove(0);
+    let refused_room = refused.room.as_ref().unwrap();
+    let status = refused_room
+        .status_line
+        .as_ref()
+        .expect("stale save is visible");
+    assert!(status.refused);
+    assert!(status.sentence.contains("changed somewhere else"));
+    assert!(snapshot::render(refused_room).contains("Local groceries"));
+    assert_eq!(
+        category_rows(&handle)
+            .into_iter()
+            .find(|category| category.id == CAT_GROCERIES_ID)
+            .unwrap()
+            .title,
+        "Remote groceries",
+        "stale form does not overwrite the concurrent rename"
+    );
+
+    let fresh = open(
+        &handle,
+        &format!("money/category/{CAT_GROCERIES_ID}/edit"),
+        "money",
+        true,
+    );
+    let edited = send(
+        &handle,
+        fresh.instance,
+        text_change("field/category-name", 1, "Groceries renamed"),
+    )
+    .remove(0);
+    let saved = send(&handle, edited.instance, tap("form/save")).remove(0);
+    let status = saved.room.as_ref().unwrap().status_line.as_ref().unwrap();
+    assert_eq!(status.action_label, "Undo");
+    let undo = status.action_selector_id.clone();
+    assert_eq!(
+        category_rows(&handle)
+            .into_iter()
+            .find(|category| category.id == CAT_GROCERIES_ID)
+            .unwrap()
+            .title,
+        "Groceries renamed"
+    );
+    send(&handle, saved.instance, tap(&undo));
+    assert_eq!(
+        category_rows(&handle)
+            .into_iter()
+            .find(|category| category.id == CAT_GROCERIES_ID)
+            .unwrap()
+            .title,
+        "Remote groceries",
+        "one Undo restores the value observed when the fresh form opened"
+    );
+}
+
+#[test]
+fn rule_editor_refuses_stale_save_and_preserves_hidden_filters_on_edit_and_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    cmd(
+        &handle,
+        "rule.add",
+        json!({
+            "id": RULE_EDIT_ID,
+            "match": "contains",
+            "text": "SPECIAL MERCHANT",
+            "display_name": "Special store",
+            "category_id": CAT_DINING_ID,
+            "min": 125,
+            "max": 899,
+            "account_id": CHECKING_ID,
+            "position": 2.5
+        }),
+        "seed-rule-edit",
+    );
+
+    let list = open(&handle, "money/rules", "money", true);
+    let opened = send(
+        &handle,
+        list.instance,
+        tap(&format!("rule/{RULE_EDIT_ID}/edit")),
+    )
+    .remove(0);
+    assert_eq!(
+        opened.room.as_ref().unwrap().key,
+        format!("money/rule/{RULE_EDIT_ID}/edit")
+    );
+    assert!(snapshot::render(opened.room.as_ref().unwrap()).contains("2.5"));
+    let before_cancel = rule_row(&handle, RULE_EDIT_ID);
+    send(&handle, opened.instance, tap("form/cancel"));
+    assert_eq!(
+        rule_row(&handle, RULE_EDIT_ID),
+        before_cancel,
+        "Cancel writes nothing"
+    );
+    let opened = open(
+        &handle,
+        &format!("money/rule/{RULE_EDIT_ID}/edit"),
+        "money",
+        true,
+    );
+    assert_eq!(
+        opened.room.as_ref().unwrap().key,
+        format!("money/rule/{RULE_EDIT_ID}/edit")
+    );
+    let local = send(
+        &handle,
+        opened.instance,
+        text_change("field/rule-text", 1, "Local merchant"),
+    )
+    .remove(0);
+
+    cmd(
+        &handle,
+        "rule.edit",
+        json!({"id": RULE_EDIT_ID, "text": "Remote merchant"}),
+        "concurrent-rule-edit",
+    );
+    let refused = send(&handle, local.instance, tap("form/save")).remove(0);
+    let refused_room = refused.room.as_ref().unwrap();
+    let status = refused_room
+        .status_line
+        .as_ref()
+        .expect("stale rule save is visible");
+    assert!(status.refused);
+    assert!(status.sentence.contains("changed somewhere else"));
+    assert!(snapshot::render(refused_room).contains("Local merchant"));
+    let remote = rule_row(&handle, RULE_EDIT_ID);
+    let remote_pattern: serde_json::Value = serde_json::from_str(&remote.pattern).unwrap();
+    assert_eq!(remote_pattern["text"], "Remote merchant");
+    assert_eq!(remote.category_id, CAT_DINING_ID);
+    assert_eq!(remote.position, 2.5);
+    assert_eq!(remote_pattern["min"], 125);
+    assert_eq!(remote_pattern["max"], 899);
+    assert_eq!(remote_pattern["account"], CHECKING_ID);
+
+    let fresh = open(
+        &handle,
+        &format!("money/rule/{RULE_EDIT_ID}/edit"),
+        "money",
+        true,
+    );
+    let changed = send(
+        &handle,
+        fresh.instance,
+        text_change("field/rule-text", 1, "Fresh merchant"),
+    )
+    .remove(0);
+    let changed = send(
+        &handle,
+        changed.instance,
+        text_change("field/rule-display", 1, ""),
+    )
+    .remove(0);
+    let changed = send(
+        &handle,
+        changed.instance,
+        option_change("field/rule-category/choice", 1, CAT_GROCERIES_ID),
+    )
+    .remove(0);
+    let changed = send(&handle, changed.instance, tap("rule/position-up")).remove(0);
+    let saved = send(&handle, changed.instance, tap("form/save")).remove(0);
+    let after = rule_row(&handle, RULE_EDIT_ID);
+    let after_pattern: serde_json::Value = serde_json::from_str(&after.pattern).unwrap();
+    assert_eq!(after_pattern["text"], "Fresh merchant");
+    assert_eq!(after.category_id, CAT_GROCERIES_ID);
+    assert_eq!(
+        after.display_name, None,
+        "blank Payee name clears via explicit null"
+    );
+    assert_eq!(
+        after.position, 1.5,
+        "fractional ordering is preserved by move"
+    );
+    assert_eq!(after_pattern["min"], 125);
+    assert_eq!(after_pattern["max"], 899);
+    assert_eq!(after_pattern["account"], CHECKING_ID);
+    let status = saved.room.as_ref().unwrap().status_line.as_ref().unwrap();
+    assert_eq!(status.action_label, "Undo");
+    let undo = status.action_selector_id.clone();
+
+    send(&handle, saved.instance, tap(&undo));
+    let undone = rule_row(&handle, RULE_EDIT_ID);
+    let undone_pattern: serde_json::Value = serde_json::from_str(&undone.pattern).unwrap();
+    assert_eq!(undone_pattern["text"], "Remote merchant");
+    assert_eq!(undone.category_id, CAT_DINING_ID);
+    assert_eq!(undone.display_name.as_deref(), Some("Special store"));
+    assert_eq!(undone.position, 2.5);
+    assert_eq!(undone_pattern["min"], 125);
+    assert_eq!(undone_pattern["max"], 899);
+    assert_eq!(undone_pattern["account"], CHECKING_ID);
+}
+
+#[test]
+fn rules_after_the_first_read_page_still_open_their_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let mut target_id = String::new();
+    for index in 0..55_u32 {
+        let id = format!("01900000-0000-7000-8000-{:012}", 700 + index);
+        let text = if index == 54 {
+            "late-page-visible"
+        } else {
+            "page-rule"
+        };
+        cmd(
+            &handle,
+            "rule.add",
+            json!({
+                "id": id,
+                "match": "contains",
+                "text": format!("{text}-{index}"),
+                "category_id": CAT_GROCERIES_ID,
+                "position": index + 1
+            }),
+            &format!("seed-page-rule-{index}"),
+        );
+        if index == 54 {
+            target_id = id;
+        }
+    }
+
+    let list = open(&handle, "money/rules", "money", true);
+    let text = snapshot::render(list.room.as_ref().unwrap());
+    assert!(text.contains("late-page-visible-54"), "{text}");
+    let editor = send(
+        &handle,
+        list.instance,
+        tap(&format!("rule/{target_id}/edit")),
+    )
+    .remove(0);
+    assert_eq!(
+        editor.room.as_ref().unwrap().key,
+        format!("money/rule/{target_id}/edit")
+    );
+    assert!(snapshot::render(editor.room.as_ref().unwrap()).contains("late-page-visible-54"));
+    let before = rule_row(&handle, &target_id);
+    send(&handle, editor.instance, tap("form/cancel"));
+    assert_eq!(
+        rule_row(&handle, &target_id),
+        before,
+        "cancel writes nothing"
+    );
+}
+
+#[test]
 fn new_txn_form_uses_d3_last_account_and_d1_draft() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -1337,6 +1860,183 @@ fn csv_import_maps_columns_previews_three_rows_and_imports() {
 }
 
 #[test]
+fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60,
+        0x60, 0x60, 0xf8, 0x0f, 0x00, 0x01, 0x04, 0x01, 0x00, 0x5f, 0xe5, 0xc3, 0x4b, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+
+    let detail = open(
+        &handle,
+        &format!("money/txn/{TXN_GROCERY_ID}"),
+        "home",
+        true,
+    );
+    let requested = room_response(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: detail.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("attachments/photo")),
+            }),
+        }),
+    );
+    let picker = requested
+        .effects
+        .iter()
+        .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PickPhoto(_))))
+        .expect("transaction Attach photo asks the OS picker");
+    let staged = stage_bytes(&handle, PNG, "image/png");
+    let attached = room_response(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: detail.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::EffectResult(
+                    wire::ShellEffectResult {
+                        effect_id: picker.effect_id,
+                        outcome: Some(wire::shell_effect_result::Outcome::Picked(
+                            wire::ShellPicked {
+                                items: vec![wire::ShellPickedItem {
+                                    name: "receipt.png".to_owned(),
+                                    media_type: "image/png".to_owned(),
+                                    size: staged.byte_size,
+                                    stage_handle: Some(staged),
+                                    ..Default::default()
+                                }],
+                            },
+                        )),
+                    },
+                )),
+            }),
+        }),
+    )
+    .shown
+    .remove(0);
+    let status = attached
+        .room
+        .as_ref()
+        .unwrap()
+        .status_line
+        .as_ref()
+        .expect("the attachment command returns a success status");
+    assert_eq!(status.action_label, "Undo");
+    let undo = status.action_selector_id.clone();
+    let receipts = Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &money_reads::ATTACHMENTS,
+            &Args::new().text("id", TXN_GROCERY_ID),
+        )
+        .unwrap()
+        .rows;
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].title, "receipt.png");
+    let rendered = snapshot::render(attached.room.as_ref().unwrap());
+    assert!(rendered.contains("receipt.png"), "{rendered}");
+
+    // A separately-existing library photograph remains an explicit edge attachment. The
+    // reader returns both storage forms once; removing the edge is its inverse and keeps the
+    // library photo alive.
+    let library_bytes = stage_bytes(&handle, PNG, "image/png");
+    let library_photo = handle
+        .command(
+            "photo.add",
+            &json!({
+                "blob": library_bytes.content_hash,
+                "media_type": "image/png",
+                "size": library_bytes.byte_size as i64,
+                "arrived_label": "Library receipt",
+                "arrived_via": "picker",
+                "title": "Library receipt"
+            }),
+            "add-library-receipt",
+        )
+        .expect("library photo is added");
+    assert_eq!(
+        library_photo.status,
+        centraid_vault::CommandStatus::Executed
+    );
+    let library_photo_id = library_photo.output["id"].as_str().unwrap().to_owned();
+    let attached_edge = json!({
+        "from": TXN_GROCERY_ID,
+        "to": library_photo_id,
+        "rel": "attached"
+    });
+    cmd(
+        &handle,
+        "edge.add",
+        attached_edge.clone(),
+        "attach-library-photo",
+    );
+    let both = Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &money_reads::ATTACHMENTS,
+            &Args::new().text("id", TXN_GROCERY_ID),
+        )
+        .unwrap()
+        .rows;
+    assert_eq!(both.len(), 2);
+    assert_eq!(
+        both.iter()
+            .filter(|item| item.id == library_photo_id)
+            .count(),
+        1,
+        "parent-owned captures and explicit attachment edges are deduplicated"
+    );
+    cmd(
+        &handle,
+        "edge.remove",
+        attached_edge,
+        "undo-library-attachment",
+    );
+    let after_edge_undo = Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &money_reads::ATTACHMENTS,
+            &Args::new().text("id", TXN_GROCERY_ID),
+        )
+        .unwrap()
+        .rows;
+    assert_eq!(after_edge_undo.len(), 1);
+    assert_eq!(after_edge_undo[0].title, "receipt.png");
+    assert_eq!(
+        Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &money_reads::ENTITY_REF,
+                &Args::new().text("id", &library_photo_id),
+            )
+            .unwrap()
+            .rows
+            .len(),
+        1,
+        "removing the explicit relation does not trash the library photo"
+    );
+
+    send(&handle, attached.instance, tap(&undo));
+    assert!(
+        Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &money_reads::ATTACHMENTS,
+                &Args::new().text("id", TXN_GROCERY_ID)
+            )
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    assert_eq!(txn_row(&handle, TXN_GROCERY_ID).title, "Market Fresh");
+}
+
+#[test]
 fn staged_csv_picker_content_is_previewed_and_imported() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -1353,6 +2053,150 @@ fn staged_csv_picker_content_is_previewed_and_imported() {
     let activity = open(&handle, "money", "home", true);
     let activity_text = snapshot::render(activity.room.as_ref().unwrap());
     assert!(activity_text.contains("Picker Market"), "{activity_text}");
+}
+
+#[test]
+fn ofx_account_choice_imports_rows_and_checkpoint_with_one_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let account_a = "01900000-0000-7000-8000-000000000601";
+    let account_b = "01900000-0000-7000-8000-000000000602";
+    for (id, title, external_ref) in [
+        (account_a, "OFX checking A", "BANK-1111"),
+        (account_b, "OFX checking B", "BANK-2222"),
+    ] {
+        cmd(
+            &handle,
+            "account.add",
+            json!({
+                "id": id,
+                "title": title,
+                "type": "checking",
+                "currency": "USD",
+                "external_ref": external_ref
+            }),
+            &format!("seed-{id}"),
+        );
+    }
+    let ofx = br#"OFXHEADER:100
+DATA:OFXSGML
+VERSION:102
+SECURITY:NONE
+ENCODING:USASCII
+CHARSET:1252
+COMPRESSION:NONE
+OLDFILEUID:NONE
+NEWFILEUID:NONE
+
+<OFX><BANKMSGSRSV1>
+<STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><BANKID>0001<ACCTID>BANK-1111</BANKACCTFROM><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261120<TRNAMT>-12.50<FITID>ofx-a-1<NAME>First account purchase</STMTTRN></BANKTRANLIST><LEDGERBAL><BALAMT>100.00<DTASOF>20261120</LEDGERBAL></STMTRS></STMTTRNRS>
+<STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><BANKID>0001<ACCTID>BANK-2222</BANKACCTFROM><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261121<TRNAMT>-23.75<FITID>ofx-b-1<NAME>Second account purchase</STMTTRN></BANKTRANLIST><LEDGERBAL><BALAMT>200.00<DTASOF>20261121</LEDGERBAL></STMTRS></STMTTRNRS>
+</BANKMSGSRSV1></OFX>"#;
+
+    let form = open(&handle, "money/import-csv", "home", true);
+    let picked = pick_staged_file(
+        &handle,
+        form.instance,
+        "csv/pick",
+        "two-accounts.ofx",
+        "application/x-ofx",
+        stage_bytes(&handle, ofx, "application/x-ofx"),
+    );
+    let choices = snapshot::render(picked.room.as_ref().unwrap());
+    assert!(choices.contains("OFX checking A"), "{choices}");
+    assert!(choices.contains("OFX checking B"), "{choices}");
+    assert!(choices.contains("Choose an account"), "{choices}");
+    assert!(!choices.contains("First account purchase"), "{choices}");
+
+    let selected = send(
+        &handle,
+        picked.instance,
+        option_change("csv/ofx_statement", 1, "1"),
+    )
+    .remove(0);
+    let preview = snapshot::render(selected.room.as_ref().unwrap());
+    assert!(preview.contains("OFX checking B"), "{preview}");
+    assert!(preview.contains("Second account purchase"), "{preview}");
+    assert!(!preview.contains("First account purchase"), "{preview}");
+
+    let saved = send(&handle, selected.instance, tap("form/save")).remove(0);
+    let status = saved
+        .room
+        .as_ref()
+        .unwrap()
+        .status_line
+        .as_ref()
+        .expect("one import status carries the combined Undo");
+    assert_eq!(status.action_label, "Undo");
+    let undo = status.action_selector_id.clone();
+    let account_b_txns = Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &money_reads::TXN_BY_ACCOUNT,
+            &Args::new().text("account", account_b),
+        )
+        .unwrap()
+        .rows;
+    assert_eq!(account_b_txns.len(), 1);
+    assert_eq!(account_b_txns[0].title, "Second account purchase");
+    assert!(
+        Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &money_reads::TXN_BY_ACCOUNT,
+                &Args::new().text("account", account_a)
+            )
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    let checkpoints = Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &money_reads::CHECKPOINTS,
+            &Args::new().text("account", account_b),
+        )
+        .unwrap()
+        .rows;
+    assert_eq!(checkpoints.len(), 1);
+    assert_eq!(checkpoints[0].day, "2026-11-21");
+    assert_eq!(checkpoints[0].balance_minor, 20_000);
+    assert!(
+        Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &money_reads::CHECKPOINTS,
+                &Args::new().text("account", account_a)
+            )
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+
+    send(&handle, saved.instance, tap(&undo));
+    assert!(
+        Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &money_reads::TXN_BY_ACCOUNT,
+                &Args::new().text("account", account_b)
+            )
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    assert!(
+        Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &money_reads::CHECKPOINTS,
+                &Args::new().text("account", account_b)
+            )
+            .unwrap()
+            .rows
+            .is_empty()
+    );
 }
 
 #[test]

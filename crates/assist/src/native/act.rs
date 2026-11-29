@@ -29,7 +29,7 @@ use serde_json::{Map, Value, json};
 
 use crate::native::dates::{self, Stamp};
 use crate::native::door::{AtomicPlan, AtomicStep, Call, Ran};
-use crate::native::member::MemberAction;
+use crate::native::member::{ActionKind, MemberAction};
 use crate::native::meta::{self, ActionSpec, Kind, ROW_CAP, Verb, Via};
 use crate::native::park::{FieldChange, LinkChange, RowChange};
 use crate::native::render;
@@ -165,6 +165,7 @@ pub fn container_of(kind: Kind) -> Option<Kind> {
         Kind::Note => Some(Kind::Notebook),
         Kind::Document => Some(Kind::Folder),
         Kind::Task => Some(Kind::List),
+        Kind::Person => Some(Kind::List),
         _ => None,
     }
 }
@@ -190,19 +191,8 @@ fn create_money_minor(raw: Option<&str>, currency: &str) -> Result<i64, String> 
 /// Parse currency units with the shared strict decimal grammar and without a binary float round
 /// trip. The decimal must fit the currency's minor-unit exponent exactly.
 fn parse_minor_units(raw: &str, currency: &str) -> Option<i64> {
-    let raw = raw.trim();
-    let (negative, unsigned) = match raw.as_bytes().first()? {
-        b'-' => (true, &raw[1..]),
-        b'+' => (false, &raw[1..]),
-        _ => (false, raw),
-    };
     let exponent = u32::from(centraid_domain::money::minor_units(currency));
-    let minor = centraid_domain::money::parse(unsigned, exponent)?;
-    if negative {
-        minor.checked_neg()
-    } else {
-        Some(minor)
-    }
+    centraid_domain::money::parse_signed(raw, exponent)
 }
 
 fn live_account_id(world: &World, raw: Option<&str>) -> Result<String, String> {
@@ -210,12 +200,26 @@ fn live_account_id(world: &World, raw: Option<&str>) -> Result<String, String> {
         .map(str::trim)
         .filter(|account| !account.is_empty())
         .ok_or_else(|| "error: create transaction needs account: <name>.".to_owned())?;
+    if let Some(row) = world.rows.get(&(Kind::Account, account.to_owned())) {
+        return if row.trashed {
+            Err(format!("error: no live account matches {account:?}."))
+        } else {
+            Ok(row.id.clone())
+        };
+    }
     let low = account.to_lowercase();
-    world
+    let matches: Vec<_> = world
         .of_kind(Kind::Account)
-        .find(|row| !row.trashed && (row.name.to_lowercase() == low || row.id == account))
+        .filter(|row| !row.trashed && row.name.to_lowercase() == low)
         .map(|row| row.id.clone())
-        .ok_or_else(|| format!("error: no live account matches {account:?}."))
+        .collect();
+    match matches.as_slice() {
+        [id] => Ok(id.clone()),
+        [] => Err(format!("error: no live account matches {account:?}.")),
+        _ => Err(format!(
+            "error: more than one live account matches {account:?}; use its exact id."
+        )),
+    }
 }
 
 fn account_currency<'a>(world: &'a World, id: &str) -> Option<&'a str> {
@@ -266,19 +270,32 @@ fn rule_add_input(row: &Row) -> Option<Value> {
 }
 
 fn live_category_id(world: &World, raw: &str) -> Result<String, String> {
+    if let Some(row) = world.rows.get(&(Kind::Category, raw.to_owned())) {
+        return if row.trashed {
+            Err(format!("error: no live money category matches {raw:?}."))
+        } else {
+            Ok(row.id.clone())
+        };
+    }
     let lowered = raw.to_lowercase();
-    world
+    let matches: Vec<_> = world
         .of_kind(Kind::Category)
-        .find(|cat| {
+        .filter(|cat| {
             !cat.trashed
-                && (cat.id == raw
-                    || cat.name.to_lowercase() == lowered
+                && (cat.name.to_lowercase() == lowered
                     || cat
                         .field("key")
                         .is_some_and(|v| matches!(v, Val::Text(k) if k.to_lowercase() == lowered)))
         })
         .map(|cat| cat.id.clone())
-        .ok_or_else(|| format!("error: no live money category matches {raw:?}."))
+        .collect();
+    match matches.as_slice() {
+        [id] => Ok(id.clone()),
+        [] => Err(format!("error: no live money category matches {raw:?}.")),
+        _ => Err(format!(
+            "error: more than one live money category matches {raw:?}; use its exact id or path."
+        )),
+    }
 }
 
 fn live_rule_category(world: &World, raw: Option<&str>) -> Result<String, String> {
@@ -287,6 +304,84 @@ fn live_rule_category(world: &World, raw: Option<&str>) -> Result<String, String
         .filter(|category| !category.is_empty())
         .ok_or_else(|| "error: create rule needs category: <name>.".to_owned())?;
     live_category_id(world, raw)
+}
+
+fn transaction_categorize_inverse(row: &Row) -> Result<Step, String> {
+    let split_count = row
+        .extra
+        .get("txn_split_count")
+        .and_then(|count| count.parse::<usize>().ok())
+        .ok_or_else(|| {
+            "error: transaction category history is unavailable; nothing was done.".to_owned()
+        })?;
+    if row.extra.get("txn_splits_complete").map(String::as_str) != Some("true") {
+        return Err(
+            "error: the transaction's complete split state is outside the bounded World; nothing was done."
+                .to_owned(),
+        );
+    }
+    let parts: Vec<Value> = row
+        .extra
+        .get("txn_splits_json")
+        .and_then(|json| serde_json::from_str(json).ok())
+        .ok_or_else(|| {
+            "error: the transaction's split details are unavailable; nothing was done.".to_owned()
+        })?;
+    if parts.len() != split_count || split_count > 50 {
+        return Err(
+            "error: the transaction's split details exceed the safe Undo bound; nothing was done."
+                .to_owned(),
+        );
+    }
+    match parts.as_slice() {
+        [] => Ok(Step {
+            act: Call::bare("txn.categorize"),
+            input: json!({"ids":[row.id],"category_id":null}),
+        }),
+        [part] => {
+            let category_id = part
+                .get("category_id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    "error: transaction split category identity is unavailable.".to_owned()
+                })?;
+            Ok(Step {
+                act: Call::bare("txn.categorize"),
+                input: json!({"ids":[row.id],"category_id":category_id}),
+            })
+        }
+        _ => {
+            let parts = parts
+                .into_iter()
+                .map(|part| {
+                    let category_id = part
+                        .get("category_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .ok_or_else(|| {
+                            "error: transaction split category identity is unavailable.".to_owned()
+                        })?;
+                    let amount_minor = part
+                        .get("amount_minor")
+                        .and_then(Value::as_i64)
+                        .ok_or_else(|| {
+                            "error: transaction split amount is unavailable.".to_owned()
+                        })?;
+                    let memo = part.get("memo").cloned().unwrap_or(Value::Null);
+                    Ok(json!({
+                        "category_id":category_id,
+                        "amount_minor":amount_minor,
+                        "memo":memo,
+                    }))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(Step {
+                act: Call::bare("txn.split"),
+                input: json!({"id":row.id,"parts":parts}),
+            })
+        }
+    }
 }
 
 fn edit_text_value(row: &Row, base: &str, append: bool, value: &Value) -> Result<String, String> {
@@ -440,6 +535,8 @@ fn input_of(action: &ActionSpec, id: &str, stated: &[(&str, Value)]) -> Value {
 /// What one target will do.
 enum Plan {
     Already(String),
+    /// An owner-completed action offered on a chat card. The model never executes it.
+    Offer(MemberAction),
     Run {
         steps: Vec<Step>,
         inverse: Vec<Step>,
@@ -1465,10 +1562,15 @@ impl Session {
                     // Planning names rows (`named`), which would put them in
                     // the conversation's focus: the filter leaves no trace.
                     let acted = self.acted.clone();
-                    let planned = self.plan(verb, &row, extra);
+                    let planned = if verb == Verb::Reveal {
+                        self.plan_reveal(&row, extra)
+                    } else {
+                        self.plan(verb, &row, extra)
+                    };
                     self.acted = acted;
                     match planned {
                         Ok(Plan::Run { .. }) => Fit::Yes,
+                        Ok(Plan::Offer(_)) => Fit::Yes,
                         Ok(Plan::Already(_)) => Fit::No,
                         Err(_) => Fit::Unknown,
                     }
@@ -1527,6 +1629,7 @@ impl Session {
         let mut plans = Vec::new();
         for key in targets {
             let applicable = verb.command(key.0).is_some()
+                || (verb == Verb::Reveal && key.0 == Kind::LockerItem)
                 || (verb == Verb::Edit && !meta::edit_actions(key.0).is_empty());
             if !applicable {
                 let kinds: Vec<&str> = verb.kinds().iter().map(|kind| kind.name()).collect();
@@ -1553,8 +1656,8 @@ impl Session {
                 return Err(refusal);
             }
             let row = self.row_of(key)?;
-            // ONE OCCURRENCE OF A REPEATING EVENT (`World::read_event_window`): the vault changes a
-            // series, or an exception to it, and neither is a verb of this runtime yet
+            // A Door-provided occurrence row is not editable here: the current World keeps
+            // repeating events as base series rows, and occurrence-level actions are not implemented.
             if row.extra.contains_key("series") {
                 let name = self.named(key);
                 let refusal = format!(
@@ -1594,7 +1697,11 @@ impl Session {
             {
                 return guarded;
             }
-            let planned = self.plan(verb, &row, args);
+            let planned = if verb == Verb::Reveal {
+                self.plan_reveal(&row, args)
+            } else {
+                self.plan(verb, &row, args)
+            };
             if verb == Verb::Reveal
                 && let Err(refusal) = &planned
             {
@@ -1639,8 +1746,8 @@ impl Session {
         let notes = Vec::new();
         let mut failure = None;
         let mut touched: Vec<Key> = Vec::new();
-        let offered: Vec<MemberAction> = Vec::new();
-        let offered_rows: Vec<Key> = Vec::new();
+        let mut offered: Vec<MemberAction> = Vec::new();
+        let mut offered_rows: Vec<Key> = Vec::new();
         for (key, plan) in plans {
             match plan {
                 Plan::Already(state) => {
@@ -1648,6 +1755,10 @@ impl Session {
                     already_lines.push(format!("already: {name} {state}"));
                     already_keys.push(key.clone());
                     already.push(json!({"kind": key.0.name(), "id": key.1, "n": self.numbers.get(&key), "state": state}));
+                }
+                Plan::Offer(action) => {
+                    offered.push(action);
+                    offered_rows.push(key);
                 }
                 Plan::Run { steps, inverse } => {
                     let mut outputs = Vec::new();
@@ -1683,6 +1794,29 @@ impl Session {
                     // inverse now, in the shared Session path used by Run, Shadow, and Park.
                     // Static planning cannot safely guess a recurring task successor.
                     let mut inverse = inverse;
+                    if self.flags.writes != crate::native::park::Writes::Park
+                        && let Some((_, output)) = outputs
+                            .iter()
+                            .find(|(command, _)| *command == "document.edit")
+                        && inverse.iter().any(|step| {
+                            step.act.command == "document.edit"
+                                && step.input.get("body_text").is_some()
+                        })
+                    {
+                        let revision =
+                            output.get("rev").and_then(Value::as_i64).ok_or_else(|| {
+                                "error: document.edit returned no guarded revision receipt"
+                                    .to_owned()
+                            })?;
+                        let step = inverse
+                            .iter_mut()
+                            .find(|step| {
+                                step.act.command == "document.edit"
+                                    && step.input.get("body_text").is_some()
+                            })
+                            .expect("guarded document inverse was checked");
+                        step.input["expected_rev"] = json!(revision);
+                    }
                     if let Some((_, output)) = outputs
                         .iter()
                         .find(|(command, _)| *command == "task.complete")
@@ -1720,6 +1854,7 @@ impl Session {
         let mut shown_changes: Vec<RowChange> = Vec::new();
         self.mark_acted(&touched);
         self.mark_acted(&already_keys);
+        self.mark_acted(&offered_rows);
         for (shown, key) in touched.iter().enumerate() {
             let n = self.number(key);
             self.acted.insert(n);
@@ -1962,6 +2097,9 @@ impl Session {
 
     /// Plan one verb on one row.
     fn plan(&mut self, verb: Verb, row: &Row, args: &Map<String, Value>) -> Result<Plan, String> {
+        if verb == Verb::Reveal {
+            return self.plan_reveal(row, args);
+        }
         if verb == Verb::Edit {
             return self.plan_edit(row, args);
         }
@@ -2221,19 +2359,13 @@ impl Session {
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| "error: categorize needs category: <text>.".to_owned())?;
                 let cat_id = live_category_id(&self.world, &raw)?;
-                let old_cat = match row.field("category") {
-                    Some(Val::Text(c)) => Some(live_category_id(&self.world, c)?),
-                    _ => None,
-                };
-                let inv = old_cat
-                    .map(|c| vec![Step::of(action, json!({"ids": [id], "category_id": c}))])
-                    .unwrap_or_default();
+                let inverse = transaction_categorize_inverse(row)?;
                 run(
                     vec![Step::of(
                         action,
                         json!({"ids": [id], "category_id": cat_id}),
                     )],
-                    inv,
+                    vec![inverse],
                 )
             }
             Verb::Respond => {
@@ -2266,6 +2398,57 @@ impl Session {
             | Verb::Detach
             | Verb::Apply => return Err(not_applicable(verb, kind)),
         })
+    }
+
+    /// Offer an existing sealed Locker field to the member. This only carries the item and the
+    /// closed column name; it never reads or returns plaintext to the assistant.
+    fn plan_reveal(&self, row: &Row, args: &Map<String, Value>) -> Result<Plan, String> {
+        if row.kind != Kind::LockerItem {
+            return Err("error: reveal applies only to a Locker item.".to_owned());
+        }
+        for key in args.keys() {
+            if key != "field" {
+                return Err(format!("error: reveal takes field, not {key:?}."));
+            }
+        }
+        let asked_storage = arg_str(args, "field");
+        let asked = asked_storage
+            .as_deref()
+            .map(str::trim)
+            .filter(|field| !field.is_empty())
+            .ok_or_else(|| {
+                "error: reveal needs field: password | code | card_number | cvv | content."
+                    .to_owned()
+            })?;
+        let is_note = row.field("type") == Some(&Val::Enum("note"));
+        let lookup = if is_note && asked.eq_ignore_ascii_case("notes") {
+            "content"
+        } else {
+            meta::reveal_synonym(asked).unwrap_or(asked)
+        };
+        let held = Self::held_secrets(row);
+        let column = meta::REVEAL_FIELDS.iter().find_map(|(name, column)| {
+            (*name == lookup && row.extra.contains_key(*column)).then_some(*column)
+        });
+        let Some(column) = column else {
+            let available = held
+                .iter()
+                .map(|field| {
+                    if is_note && *field == "content" {
+                        "notes"
+                    } else {
+                        *field
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!("error: reveal takes field: one of {available}."));
+        };
+        Ok(Plan::Offer(MemberAction {
+            kind: ActionKind::Reveal,
+            item_id: row.id.clone(),
+            column: column.to_owned(),
+        }))
     }
 
     fn plan_membership(
@@ -2312,9 +2495,66 @@ impl Session {
                 container.0.name()
             ));
         }
+        if row.kind == Kind::Person
+            && self
+                .world
+                .rows
+                .get(container)
+                .and_then(|list| list.extra.get("container_kind"))
+                .is_none_or(|kind| kind != "list")
+        {
+            return Err(format!(
+                "error: {} is not a People list.",
+                self.named(container)
+            ));
+        }
+        if row.kind == Kind::Task
+            && self
+                .world
+                .rows
+                .get(container)
+                .and_then(|list| list.extra.get("container_kind"))
+                .is_none_or(|kind| kind != "task_list")
+        {
+            return Err(format!(
+                "error: {} is not a task list.",
+                self.named(container)
+            ));
+        }
         let key = row.key();
         let inside = self.world.linked(&key, container);
         let name = self.named(container);
+        let id = row.id.clone();
+        if row.kind == Kind::Person {
+            if verb != Verb::AddTo {
+                return Err(not_applicable(verb, row.kind));
+            }
+            let parents = self
+                .world
+                .neighbours(&key)
+                .remove(&expected)
+                .unwrap_or_default();
+            if parents.len() > 1 {
+                return Err(format!(
+                    "error: {} is linked to more than one People list; refusing an ambiguous move.",
+                    row.name
+                ));
+            }
+            if inside {
+                return Ok(Plan::Already(format!("is already in {name}")));
+            }
+            let previous = parents.first().map(|parent| parent.1.clone());
+            return Ok(Plan::Run {
+                steps: vec![Step {
+                    act: Call::bare("person.move"),
+                    input: json!({"id": id, "list_id": container.1}),
+                }],
+                inverse: vec![Step {
+                    act: Call::bare("person.move"),
+                    input: json!({"id": id, "list_id": previous}),
+                }],
+            });
+        }
         if verb == Verb::AddTo && inside {
             return Ok(Plan::Already(format!("is already in {name}")));
         }
@@ -2378,6 +2618,17 @@ impl Session {
             .ok_or_else(|| "error: reschedule needs to: <date expression>.".to_owned())?;
         let expr = dates::parse(&dates::lenient(raw).0)?;
         let resolved = dates::evaluate(&expr, self.now, row.date)?;
+        if row.kind == Kind::Event
+            && row
+                .extra
+                .get("rrule")
+                .is_some_and(|rule| !rule.trim().is_empty())
+        {
+            return Err(format!(
+                "error: {} repeats. Choose its date in Calendar to change timing; nothing was changed.",
+                row.name
+            ));
+        }
         match row.kind {
             Kind::Task => {
                 let point = resolved.point().ok_or_else(|| {
@@ -2494,8 +2745,99 @@ impl Session {
         if args.is_empty() {
             return Err("error: edit needs at least one field: value.".to_owned());
         }
+        if row.kind == Kind::Event
+            && row
+                .extra
+                .get("rrule")
+                .is_some_and(|rule| !rule.trim().is_empty())
+            && Verb::Edit.action(Kind::Event).is_some_and(|action| {
+                args.keys().any(|key| {
+                    let base = key.strip_suffix('+').unwrap_or(key).trim();
+                    action.property_named(base).is_some_and(|property| {
+                        matches!(property, "starts" | "ends" | "timing" | "zone")
+                    })
+                })
+            })
+        {
+            return Err(format!(
+                "error: {} repeats. Choose its date in Calendar to change timing; nothing was changed.",
+                row.name
+            ));
+        }
         let kind = row.kind;
         let id = row.id.clone();
+        if kind == Kind::Document && args.contains_key("expected_rev") {
+            return Err(
+                "error: expected_rev is supplied by the document editor, not spoken.".to_owned(),
+            );
+        }
+        let staged_document_body = self
+            .park
+            .steps
+            .iter()
+            .rev()
+            .find(|step| {
+                step.act.command == "document.edit"
+                    && step.input.get("id").and_then(Value::as_str) == Some(id.as_str())
+                    && step
+                        .input
+                        .get("body_text")
+                        .and_then(Value::as_str)
+                        .is_some()
+            })
+            .and_then(|step| step.input.get("body_text").and_then(Value::as_str))
+            .map(str::to_owned);
+        let document_detail = if kind == Kind::Document
+            && args.keys().any(|key| {
+                matches!(
+                    key.strip_suffix('+').unwrap_or(key).trim(),
+                    "body_text" | "text"
+                )
+            }) {
+            let detail = self
+                .door
+                .document_detail(&id)?
+                .filter(|detail| detail.id == id)
+                .ok_or_else(|| {
+                    "error: the document detail is unavailable; nothing was changed.".to_owned()
+                })?;
+            let document_key = (Kind::Document, id.clone());
+            let expected_title = self
+                .park
+                .before
+                .as_ref()
+                .and_then(|before| before.rows.get(&document_key))
+                .map_or(row.name.as_str(), |before| before.name.as_str());
+            if detail.title != expected_title {
+                return Err(
+                    "error: the document title changed since it was shown; nothing was changed."
+                        .to_owned(),
+                );
+            }
+            if !centraid_vault::blob::base_media_type(&detail.media_type).starts_with("text/")
+                || detail.body_text.as_ref().is_none_or(|body| {
+                    centraid_vault::blob::content_digest(body.as_bytes()) != detail.blob
+                })
+            {
+                return Err(
+                    "error: this document has no readable text body; nothing was changed."
+                        .to_owned(),
+                );
+            }
+            if detail.size < 0
+                || usize::try_from(detail.size)
+                    .ok()
+                    .is_none_or(|size| size > centraid_vault::commands::note::BODY_BUDGET_BYTES)
+                || detail.body_text.as_ref().is_some_and(|body| {
+                    body.len() > centraid_vault::commands::note::BODY_BUDGET_BYTES
+                })
+            {
+                return Err("error: the existing document body exceeds the safe Undo bound; nothing was changed.".to_owned());
+            }
+            Some(detail)
+        } else {
+            None
+        };
         let mut steps = Vec::new();
         let mut inverse = Vec::new();
         let mut main_fields: Vec<(&str, Value)> = Vec::new();
@@ -2522,7 +2864,37 @@ impl Session {
                 });
                 continue;
             }
-            let text_val = edit_text_value(row, base, append, value)?;
+            let mut text_val = edit_text_value(row, base, append, value)?;
+            let document_body = kind == Kind::Document
+                && meta::edit_action(kind, base)
+                    .is_some_and(|action| action.property_named(base) == Some("body_text"));
+            if document_body {
+                let detail = document_detail.as_ref().ok_or_else(|| {
+                    "error: the document body could not be read safely; nothing was changed."
+                        .to_owned()
+                })?;
+                let old_body = staged_document_body
+                    .as_deref()
+                    .or(detail.body_text.as_deref());
+                if append {
+                    let old = old_body.unwrap_or_default();
+                    let added = text_val;
+                    text_val = if old.is_empty() {
+                        added
+                    } else {
+                        format!("{old}\n{added}")
+                    };
+                }
+                if text_val.len() > centraid_vault::commands::note::BODY_BUDGET_BYTES {
+                    return Err(
+                        "error: document words are over the in-place text budget.".to_owned()
+                    );
+                }
+                if old_body != Some(text_val.as_str()) {
+                    main_fields.push(("body_text", json!(text_val)));
+                }
+                continue;
+            }
             match (kind, base) {
                 (Kind::Account, "opening") => {
                     if append {
@@ -2804,10 +3176,19 @@ impl Session {
             let action = Verb::Edit
                 .action(kind)
                 .ok_or_else(|| not_applicable(Verb::Edit, kind))?;
-            let input = input_of(action, &id, &main_fields);
+            let mut input = input_of(action, &id, &main_fields);
+            if let Some(detail) = &document_detail {
+                input["expected_rev"] = json!(detail.revision);
+            }
             let mut old_fields: Vec<(&str, Value)> = Vec::new();
             for (prop, _) in &main_fields {
                 let old = match (*prop, kind) {
+                    ("name" | "title", Kind::Document) => Some(
+                        document_detail
+                            .as_ref()
+                            .map_or_else(|| row.name.clone(), |detail| detail.title.clone())
+                            .into(),
+                    ),
                     ("name" | "title", _) => Some(json!(row.name)),
                     ("cadence_days", Kind::Person) => Some(match row.field("cadence") {
                         Some(Val::Num(n)) => json!(n),
@@ -2841,6 +3222,10 @@ impl Session {
                         .extra
                         .get("rule_position")
                         .and_then(|position| serde_json::from_str::<Value>(position).ok()),
+                    ("body_text", Kind::Document) => document_detail
+                        .as_ref()
+                        .and_then(|detail| detail.body_text.clone())
+                        .map(|body| json!(body)),
                     ("ends", Kind::Event) => row.date.and_then(|start| {
                         start.time?;
                         let mins = match row.field("duration") {
@@ -2888,6 +3273,11 @@ impl Session {
                 }
             }
             steps.push(Step::of(action, input));
+            if let Some(detail) = document_detail.as_ref()
+                && !old_fields.is_empty()
+            {
+                old_fields.push(("expected_rev", json!(detail.revision)));
+            }
             if !old_fields.is_empty() {
                 inverse.push(Step::of(action, input_of(action, &id, &old_fields)));
             }
@@ -3143,11 +3533,18 @@ impl Session {
                     creatable.join(", ")
                 )
             })?;
-        // THE ONE LOOKUP: the action that creates this kind, and the names its input says things as
-        let action = Verb::Create
-            .action(kind)
-            .ok_or_else(|| not_applicable(Verb::Create, kind))?;
+        // A person note is an explicit qualified route; never infer the About edge.
+        let person_note = kind == Kind::Note && args.contains_key("person");
+        let action = if person_note {
+            meta::lookup(Verb::Create, Kind::Note, Some("person"))
+        } else {
+            Verb::Create.action(kind)
+        }
+        .ok_or_else(|| not_applicable(Verb::Create, kind))?;
         let mut allowed = meta::create_args(kind);
+        if person_note {
+            allowed.extend(["person", "text"]);
+        }
         match kind {
             Kind::Rule => {
                 for extra in ["name", "category", "match"] {
@@ -3176,6 +3573,33 @@ impl Session {
             }
         }
         let args = &spelled;
+        if person_note
+            && args
+                .keys()
+                .any(|key| !matches!(key.as_str(), "person" | "text" | "name" | "body"))
+        {
+            return Err("error: a person note takes person, name, body, or text.".to_owned());
+        }
+        let person_text = if person_note && args.contains_key("text") {
+            Some(text_of(&args["text"]))
+        } else {
+            None
+        };
+        if person_note
+            && person_text.is_some()
+            && (args.contains_key("body") || args.contains_key("name"))
+        {
+            return Err("error: a person note takes either text or a name and body.".to_owned());
+        }
+        let derived_person_title = person_text.as_ref().map(|text| {
+            text.lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .chars()
+                .take(60)
+                .collect::<String>()
+        });
         for key in args.keys() {
             if !allowed.contains(&key.as_str()) {
                 return Err(format!(
@@ -3190,6 +3614,7 @@ impl Session {
             .get("name")
             .map(text_of)
             .filter(|name| !name.trim().is_empty())
+            .or_else(|| derived_person_title.clone())
             .ok_or_else(|| format!("error: create {} needs name: … in args.", kind.name()))?;
         let mint = || self.door.mint_id();
         let text = |field: &str| {
@@ -3325,12 +3750,35 @@ impl Session {
                 input
             }
             Kind::Note => {
-                let body = text("body").unwrap_or_else(|| name.clone());
-                let mut input = json!({"id": mint(), "title": name, "body": body});
-                if let Some(nb) = one_row(self, "notebook", Kind::Notebook)? {
-                    input["notebook_id"] = json!(nb.1);
+                if person_note {
+                    let person_value = args
+                        .get("person")
+                        .ok_or_else(|| "error: a person note needs person: #n.".to_owned())?;
+                    let people = self.resolve_rows(person_value)?;
+                    let [person] = people.as_slice() else {
+                        return Err("error: person is exactly one #n.".to_owned());
+                    };
+                    if person.0 != Kind::Person {
+                        return Err(format!(
+                            "error: person takes a person, not a {}.",
+                            person.0.name()
+                        ));
+                    }
+                    let note_id = mint();
+                    if let Some(text) = &person_text {
+                        json!({"id": person.1, "note_id": note_id, "text": text})
+                    } else {
+                        let body = text("body").unwrap_or_else(|| name.clone());
+                        json!({"id": person.1, "note_id": note_id, "title": name, "body": body})
+                    }
+                } else {
+                    let body = text("body").unwrap_or_else(|| name.clone());
+                    let mut input = json!({"id": mint(), "title": name, "body": body});
+                    if let Some(nb) = one_row(self, "notebook", Kind::Notebook)? {
+                        input["notebook_id"] = json!(nb.1);
+                    }
+                    input
                 }
-                input
             }
             Kind::Document => {
                 let body = text("text").unwrap_or_else(|| name.clone());
@@ -3428,6 +3876,24 @@ impl Session {
                     None => self.today().to_string(),
                 };
                 let metric = text("metric").unwrap_or_else(|| name.clone());
+                let person_id = text("person_id");
+                if person_id
+                    .as_deref()
+                    .is_some_and(|person_id| person_id != self.world.me)
+                {
+                    return Err(
+                        "error: daily figures can be created only for your own Health record."
+                            .to_owned(),
+                    );
+                }
+                // The ordinary Health projection is intentionally bounded to its recent
+                // window. A create for an exact older day can still replace an existing
+                // measurement, so hydrate that one primary key before capturing the inverse.
+                self.world
+                    .hydrate_measurement_target(&*self.door, &day, &metric)?;
+                if let Some(parked) = self.park.world.as_mut() {
+                    parked.hydrate_measurement_target(&*self.door, &day, &metric)?;
+                }
                 let value = args
                     .get("value")
                     .ok_or_else(|| "error: a daily figure needs value: … in args.".to_owned())?;
@@ -3436,7 +3902,7 @@ impl Session {
                     &metric,
                     &day,
                     value,
-                    text("person_id").as_deref(),
+                    person_id.as_deref(),
                 )?
             }
             Kind::Workout => {
@@ -3461,7 +3927,11 @@ impl Session {
             }
             _ => input_of(action, &mint(), &[("name", json!(name))]),
         };
-        let id_out = action.id_param;
+        let id_out = if action.command == "person.add_note" {
+            "id"
+        } else {
+            action.id_param
+        };
         let before = self.world.clone();
         let ran = self.write_step(&action.call(), &input)?;
         if !ran.ok {
@@ -3478,13 +3948,35 @@ impl Session {
             .unwrap_or_default()
             .to_owned();
         let key = (kind, id.clone());
-        let inverse = match Verb::Delete.action(kind) {
-            Some(delete) => vec![Inverse {
-                act: delete.call(),
-                input: json!({ delete.id_param: id }),
+        let inverse = if kind == Kind::DailyFigure {
+            if ran.output.get("changed") == Some(&Value::Bool(false)) {
+                self.world = before;
+                return Ok(Outcome::text(
+                    "already: that daily figure already has this value.",
+                ));
+            }
+            let receipt = ran
+                .output
+                .get("measurement_undo")
+                .cloned()
+                .filter(Value::is_object)
+                .ok_or_else(|| {
+                    "error: measurement.log returned no guarded Undo receipt.".to_owned()
+                })?;
+            vec![Inverse {
+                act: Call::bare("history.restore_many"),
+                input: json!({"measurements":[receipt]}),
                 key: key.clone(),
-            }],
-            None => Vec::new(),
+            }]
+        } else {
+            match Verb::Delete.action(kind) {
+                Some(delete) => vec![Inverse {
+                    act: delete.call(),
+                    input: json!({ delete.id_param: id }),
+                    key: key.clone(),
+                }],
+                None => Vec::new(),
+            }
         };
         let not_undoable = if inverse.is_empty() {
             vec![format!(
@@ -4178,6 +4670,7 @@ mod tests {
     use super::{
         create_money_minor, edit_text_value, event_day_reschedule, live_account_id,
         live_category_id, live_rule_category, says_yes, task_day_reschedule,
+        transaction_categorize_inverse,
     };
     use crate::native::door::{
         AtomicDone, AtomicFailure, AtomicPlan, Call, Door, Ran, Window, WindowQuery,
@@ -4365,6 +4858,10 @@ mod tests {
         assert_eq!(create_money_minor(Some("1.234"), "KWD"), Ok(1_234));
         assert_eq!(create_money_minor(Some("1.00"), "USD"), Ok(100));
         assert_eq!(create_money_minor(Some("-1.00"), "USD"), Ok(-100));
+        assert_eq!(
+            create_money_minor(Some("-92233720368547758.08"), "USD"),
+            Ok(i64::MIN)
+        );
         assert!(create_money_minor(Some("1.005"), "USD").is_err());
         assert_eq!(create_money_minor(Some("1,234.56"), "USD"), Ok(123_456));
         for invalid in ["NaN", "inf", "-inf", "92233720368547758.08", "1e40"] {
@@ -4373,6 +4870,7 @@ mod tests {
                 "{invalid}"
             );
         }
+        assert!(create_money_minor(Some("-92233720368547758.09"), "USD").is_err());
     }
 
     #[test]
@@ -4508,6 +5006,11 @@ mod tests {
             );
         }
         assert_eq!(create_money_minor(Some("12.50"), "USD"), Ok(1_250));
+        assert_eq!(
+            create_money_minor(Some("-92233720368547758.08"), "USD"),
+            Ok(i64::MIN)
+        );
+        assert!(create_money_minor(Some("92233720368547758.08"), "USD").is_err());
     }
 
     #[test]
@@ -4539,5 +5042,80 @@ mod tests {
             live_rule_category(&world, Some("Dining out")),
             Ok("category:food.dining".to_owned())
         );
+    }
+
+    #[test]
+    fn duplicate_account_and_category_titles_require_an_exact_identity() {
+        let mut world = crate::native::world::World::default();
+        for (id, title, currency) in [("account-a", "Cash", "USD"), ("account-b", "Cash", "JPY")] {
+            let mut account = row(Kind::Account, id, title, false);
+            account
+                .fields
+                .insert("currency", Val::Text(currency.to_owned()));
+            world.rows.insert((Kind::Account, id.to_owned()), account);
+        }
+        for (id, title, key) in [
+            ("category-a", "Other", "income.other"),
+            ("category-b", "Other", "shopping.other"),
+        ] {
+            let mut category = row(Kind::Category, id, title, false);
+            category.fields.insert("key", Val::Text(key.to_owned()));
+            world.rows.insert((Kind::Category, id.to_owned()), category);
+        }
+
+        assert!(live_account_id(&world, Some("Cash")).is_err());
+        assert_eq!(
+            live_account_id(&world, Some("account-b")),
+            Ok("account-b".to_owned())
+        );
+        assert!(live_category_id(&world, "Other").is_err());
+        assert_eq!(
+            live_category_id(&world, "shopping.other"),
+            Ok("category-b".to_owned())
+        );
+        assert_eq!(
+            live_category_id(&world, "category-a"),
+            Ok("category-a".to_owned())
+        );
+    }
+
+    #[test]
+    fn transaction_categorize_undo_uses_exact_bounded_split_projection() {
+        let mut txn = row(Kind::Transaction, "txn-1", "Dinner", false);
+        txn.extra.insert("txn_category_id", "category-b".to_owned());
+        txn.extra.insert("txn_split_count", "1".to_owned());
+        txn.extra.insert("txn_splits_complete", "true".to_owned());
+        txn.extra.insert(
+            "txn_splits_json",
+            r#"[{"category_id":"category-b","amount_minor":-1250,"memo":"lunch"}]"#.to_owned(),
+        );
+        let one = transaction_categorize_inverse(&txn).expect("single split inverse");
+        assert_eq!(one.act.command, "txn.categorize");
+        assert_eq!(one.input["category_id"], "category-b");
+
+        txn.extra.insert("txn_split_count", "2".to_owned());
+        txn.extra.insert(
+            "txn_splits_json",
+            r#"[{"category_id":"category-b","amount_minor":-700,"memo":"food"},{"category_id":"category-a","amount_minor":-550,"memo":null}]"#
+                .to_owned(),
+        );
+        let multi = transaction_categorize_inverse(&txn).expect("multi split inverse");
+        assert_eq!(multi.act.command, "txn.split");
+        assert_eq!(multi.input["parts"][0]["category_id"], "category-b");
+        assert_eq!(multi.input["parts"][0]["amount_minor"], -700);
+        assert_eq!(multi.input["parts"][0]["memo"], "food");
+        assert_eq!(multi.input["parts"][1]["category_id"], "category-a");
+        assert_eq!(multi.input["parts"][1]["amount_minor"], -550);
+        assert!(multi.input["parts"][1]["memo"].is_null());
+
+        txn.extra.insert("txn_split_count", "0".to_owned());
+        txn.extra.insert("txn_category_id", String::new());
+        txn.extra.insert("txn_splits_json", "[]".to_owned());
+        let uncat = transaction_categorize_inverse(&txn).expect("uncategorized inverse");
+        assert_eq!(uncat.act.command, "txn.categorize");
+        assert!(uncat.input["category_id"].is_null());
+
+        txn.extra.insert("txn_splits_complete", "false".to_owned());
+        assert!(transaction_categorize_inverse(&txn).is_err());
     }
 }

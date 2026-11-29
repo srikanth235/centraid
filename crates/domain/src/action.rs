@@ -129,6 +129,8 @@ pub const MAX_TARGETS: usize = 500;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty {
     Text,
+    /// Text field whose command schema permits explicit `null`, whether required or optional.
+    NullableText,
     Int,
     Num,
     Bool,
@@ -136,6 +138,8 @@ pub enum Ty {
     Object,
     /// One of these words.
     OneOf(&'static [&'static str]),
+    /// One of these words, or explicit `null` to inherit/clear the value.
+    NullableOneOf(&'static [&'static str]),
 }
 
 /// One field of an action's input.

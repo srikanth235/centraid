@@ -1,10 +1,16 @@
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
 use centraid_domain::apps::{calendar as calendar_reads, entity as entity_reads};
 use centraid_domain::read::{Args, Read, Reader};
+use centraid_screens::room::{Done, Door, Refused, Rooms};
 use centraid_vault::clock::{FixedClock, SeededIds};
+
+#[path = "../../vault/tests/common/event_schema_fault.rs"]
+mod event_schema_fault;
 
 const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon \
                      abandon abandon abandon abandon abandon abandon abandon abandon \
@@ -69,6 +75,23 @@ fn event_by_title(handle: &Handle, title: &str) -> calendar_reads::EventDetail {
         .into_iter()
         .next()
         .expect("event detail exists")
+}
+
+fn occurrence_snapshot(row: &calendar_reads::OccurrenceOverride) -> serde_json::Value {
+    serde_json::json!({
+        "exists": true,
+        "series_timing": row.series_timing,
+        "cancelled": row.cancelled,
+        "starts": row.starts,
+        "ends": row.ends,
+        "timing": row.timing,
+        "zone": row.zone,
+        "title": row.title,
+        "description": row.description,
+        "url": row.url,
+        "location": row.location,
+        "place_id": row.place_id,
+    })
 }
 
 fn recurring_named(handle: &Handle, title: &str) -> usize {
@@ -144,11 +167,70 @@ fn command(handle: &Handle, name: &str, input: serde_json::Value, key: &str) {
     );
 }
 
+struct CalendarRetryDoor {
+    handle: Handle,
+    path: PathBuf,
+    invokes: AtomicUsize,
+    undo_generation: AtomicU64,
+}
+
+impl Door for CalendarRetryDoor {
+    fn undo_generation(&self) -> u64 {
+        self.undo_generation.load(Ordering::SeqCst)
+    }
+
+    fn act(&self, act: &centraid_screens::room::Act) -> Result<Done, Refused> {
+        let sequence = self.invokes.fetch_add(1, Ordering::SeqCst);
+        let outcome = self
+            .handle
+            .command(&act.name, &act.input, &format!("calendar-retry-{sequence}"))
+            .map_err(|error| Refused(error.to_string()))?;
+        if outcome.status != centraid_vault::CommandStatus::Executed {
+            return Err(Refused(
+                outcome
+                    .reason
+                    .unwrap_or_else(|| "the command was not executed".to_owned()),
+            ));
+        }
+        self.undo_generation.fetch_add(1, Ordering::SeqCst);
+        Ok(Done {
+            sentence: "Event saved".to_owned(),
+            undo: false,
+            supersedes_undo: true,
+            output: Some(outcome.output),
+        })
+    }
+
+    fn undo(&self) -> Result<Done, Refused> {
+        Err(Refused("Undo is not part of this retry fixture".to_owned()))
+    }
+
+    fn now_ms(&self) -> i64 {
+        NOW
+    }
+
+    fn time_zone(&self) -> Option<centraid_vault::time::FireZone> {
+        centraid_vault::time::FireZone::named("Etc/UTC").ok()
+    }
+
+    fn reader(&self) -> Result<Reader, Refused> {
+        Reader::open(&self.path).map_err(|error| Refused(error.to_string()))
+    }
+}
+
 fn change_text(selector_id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
     wire::room_event::Kind::Change(wire::RoomChange {
         selector_id: selector_id.to_owned(),
         seq,
         value: Some(wire::room_change::Value::Text(value.to_owned())),
+    })
+}
+
+fn change_moment(selector_id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
+    wire::room_event::Kind::Change(wire::RoomChange {
+        selector_id: selector_id.to_owned(),
+        seq,
+        value: Some(wire::room_change::Value::Moment(value.to_owned())),
     })
 }
 
@@ -377,6 +459,428 @@ fn weekly_series_expands_each_occurrence_in_the_visible_month() {
             "series occurrence on {date}"
         );
     }
+}
+
+#[test]
+fn one_day_time_edit_preserves_occurrence_fields_and_undo_restores_exact_row() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    const EVENT: &str = "01900000-0000-7000-8000-000000000499";
+    const DAY: &str = "2026-06-22T09:00";
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": EVENT,
+            "title": "Weekly review",
+            "starts": "2026-06-01T09:00",
+            "ends": "2026-06-01T09:30",
+            "timing": "floating",
+            "rule": "FREQ=WEEKLY",
+            "reminders": [15]
+        }),
+        "seed-occurrence-edit",
+    );
+    command(
+        &handle,
+        "event.edit_occurrence",
+        serde_json::json!({
+            "id": EVENT,
+            "original_start": DAY,
+            "action": "override",
+            "starts": DAY,
+            "ends": "2026-06-22T09:30",
+            "timing": "floating",
+            "title": "",
+            "description": "",
+            "url": "",
+            "location": "Meeting room"
+        }),
+        "seed-occurrence-override",
+    );
+    let reader = reader(&handle);
+    let mut before = reader
+        .run(
+            &calendar_reads::OCCURRENCE_BY_KEY,
+            &Args::new()
+                .text("series_id", EVENT)
+                .text("original_start", DAY),
+        )
+        .expect("occurrence read")
+        .rows
+        .into_iter()
+        .next()
+        .expect("stored override");
+    let expected_rev = reader
+        .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", EVENT))
+        .expect("event revision read")
+        .rows
+        .first()
+        .expect("event revision exists")
+        .seq;
+    command(
+        &handle,
+        "event.edit_occurrence",
+        serde_json::json!({
+            "id": EVENT,
+            "original_start": DAY,
+            "action": "override",
+            "expected_rev": expected_rev,
+            "expected_current": occurrence_snapshot(&before),
+            "preserve_exact": true,
+            "starts": before.starts.clone(),
+            "ends": before.ends.clone(),
+            "timing": before.timing.clone(),
+            "zone": before.zone.clone(),
+            "title": before.title.clone(),
+            "description": before.description.clone(),
+            "url": before.url.clone(),
+            "location": "  Meeting room  ",
+            "place_id": before.place_id.clone(),
+        }),
+        "seed-occurrence-legacy-whitespace",
+    );
+    before.location = Some("  Meeting room  ".to_owned());
+
+    let detail = open_room(
+        &handle,
+        &format!("calendar/event/{EVENT}/occurrence/{DAY}"),
+        "Etc/UTC",
+    );
+    let editor = send(&handle, detail.instance, tap("menu/edit"));
+    let editor_text =
+        centraid_screens::room::snapshot::render(editor.room.as_ref().expect("editor room"));
+    assert!(editor_text.contains("Edit this day"), "{editor_text}");
+    assert!(editor_text.contains("Guests, reminders, links, and calendar stay with the series"));
+    let _ = send(
+        &handle,
+        editor.instance,
+        change_moment("field/starts", 1, "2026-06-22T10:00"),
+    );
+    let _ = send(
+        &handle,
+        editor.instance,
+        change_moment("field/ends", 1, "2026-06-22T10:30"),
+    );
+    let saved = send(&handle, editor.instance, tap("form/save"));
+    let status = saved
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("save status");
+    assert!(!status.refused, "{}", status.sentence);
+    assert_eq!(status.action_label, "Undo");
+    let changed = reader
+        .run(
+            &calendar_reads::OCCURRENCE_BY_KEY,
+            &Args::new()
+                .text("series_id", EVENT)
+                .text("original_start", DAY),
+        )
+        .expect("changed occurrence read")
+        .rows
+        .into_iter()
+        .next()
+        .expect("override remains");
+    assert_eq!(changed.starts.as_deref(), Some("2026-06-22T10:00"));
+    assert_eq!(changed.ends.as_deref(), Some("2026-06-22T10:30"));
+    assert_eq!(changed.title.as_deref(), Some(""));
+    assert_eq!(changed.description.as_deref(), Some(""));
+    assert_eq!(changed.url.as_deref(), Some(""));
+    assert_eq!(changed.location.as_deref(), Some("  Meeting room  "));
+    assert_eq!(changed.series_timing, "floating");
+    assert!(
+        reader
+            .run(
+                &calendar_reads::OCCURRENCE_BY_KEY,
+                &Args::new()
+                    .text("series_id", EVENT)
+                    .text("original_start", "2026-06-29T09:00"),
+            )
+            .expect("adjacent occurrence read")
+            .rows
+            .is_empty(),
+        "the edit does not alter another day"
+    );
+    let undone = send(&handle, saved.instance, tap("status/undo"));
+    let undo_status = undone
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("undo status");
+    assert!(!undo_status.refused, "{}", undo_status.sentence);
+    let restored = reader
+        .run(
+            &calendar_reads::OCCURRENCE_BY_KEY,
+            &Args::new()
+                .text("series_id", EVENT)
+                .text("original_start", DAY),
+        )
+        .expect("restored occurrence read")
+        .rows
+        .into_iter()
+        .next()
+        .expect("override restored");
+    assert_eq!(restored, before);
+    assert_eq!(
+        reader
+            .run(
+                &calendar_reads::REMINDERS,
+                &Args::new().text("event_id", EVENT)
+            )
+            .expect("series reminder remains")
+            .rows
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn one_day_edit_guards_same_occurrence_changes_and_undo_restores_the_external_override() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    const EVENT: &str = "01900000-0000-7000-8000-000000000498";
+    const DAY: &str = "2026-06-22T09:00";
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": EVENT,
+            "title": "Weekly review",
+            "starts": "2026-06-01T09:00",
+            "ends": "2026-06-01T09:30",
+            "timing": "floating",
+            "rule": "FREQ=WEEKLY"
+        }),
+        "seed-occurrence-stale",
+    );
+    let occurrence_read = || {
+        reader(&handle)
+            .run(
+                &calendar_reads::OCCURRENCE_BY_KEY,
+                &Args::new()
+                    .text("series_id", EVENT)
+                    .text("original_start", DAY),
+            )
+            .expect("occurrence read")
+            .rows
+    };
+    assert!(
+        occurrence_read().is_empty(),
+        "initial day inherits the series"
+    );
+
+    let detail = open_room(
+        &handle,
+        &format!("calendar/event/{EVENT}/occurrence/{DAY}"),
+        "Etc/UTC",
+    );
+    let editor = send(&handle, detail.instance, tap("menu/edit"));
+    let _ = send(
+        &handle,
+        editor.instance,
+        change_moment("field/starts", 1, "2026-06-22T10:00"),
+    );
+    command(
+        &handle,
+        "event.edit_occurrence",
+        serde_json::json!({
+            "id": EVENT,
+            "original_start": DAY,
+            "action": "override",
+            "starts": "2026-06-22T11:00",
+            "ends": "2026-06-22T11:30",
+            "timing": "floating"
+        }),
+        "external-occurrence-edit",
+    );
+    let refused = send(&handle, editor.instance, tap("form/save"));
+    let refused_line = refused
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("stale save status");
+    assert!(refused_line.refused, "{refused_line:?}");
+    assert!(
+        refused_line.sentence.contains("changed somewhere else"),
+        "{}",
+        refused_line.sentence
+    );
+    assert_eq!(
+        form_moment(&refused, "field/starts").value,
+        "2026-06-22T10:00",
+        "stale refusal keeps the local edit visible"
+    );
+    let external = occurrence_read().pop().expect("external row remains");
+    assert_eq!(external.starts.as_deref(), Some("2026-06-22T11:00"));
+
+    let fresh_detail = open_room(
+        &handle,
+        &format!("calendar/event/{EVENT}/occurrence/{DAY}"),
+        "Etc/UTC",
+    );
+    let fresh_editor = send(&handle, fresh_detail.instance, tap("menu/edit"));
+    let _ = send(
+        &handle,
+        fresh_editor.instance,
+        change_moment("field/starts", 1, "2026-06-22T10:00"),
+    );
+    let saved = send(&handle, fresh_editor.instance, tap("form/save"));
+    let status = saved
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("save status");
+    assert!(!status.refused, "{status:?}");
+    let undo = send(&handle, saved.instance, tap("status/undo"));
+    let undo_line = undo
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("undo status");
+    assert!(!undo_line.refused, "{undo_line:?}");
+    let restored = occurrence_read()
+        .pop()
+        .expect("Undo restores the external row");
+    assert_eq!(restored.starts.as_deref(), Some("2026-06-22T11:00"));
+    assert_eq!(restored.ends.as_deref(), Some("2026-06-22T11:30"));
+}
+
+#[test]
+fn event_editor_retries_after_by_id_read_failure_and_uses_fresh_revision_and_fields() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    const EVENT: &str = "01900000-0000-7000-8000-000000000497";
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": EVENT,
+            "title": "Before failure",
+            "starts": "2026-06-17T09:00",
+            "ends": "2026-06-17T09:30",
+            "timing": "floating"
+        }),
+        "seed-calendar-retry",
+    );
+
+    let path = handle.path().to_path_buf();
+    let door = CalendarRetryDoor {
+        handle: handle.clone(),
+        path: path.clone(),
+        invokes: AtomicUsize::new(0),
+        undo_generation: AtomicU64::new(0),
+    };
+    let mut rooms = Rooms::new(centraid_screens::room::calendar::registry());
+    let detail = rooms
+        .open(&door, &format!("calendar/event/{EVENT}"), "calendar", true)
+        .expect("event detail opens");
+    assert_eq!(detail.room.key, format!("calendar/event/{EVENT}"));
+
+    // Keep the database otherwise healthy: Calendars and REVISION_HEAD can read, while the
+    // editor's later BY_ID query fails because its required table is temporarily unavailable.
+    let hidden_event_table = event_schema_fault::HiddenEventTable::hide(&path)
+        .expect("temporarily hide only the event read table");
+    let reader_with_event_missing = Reader::open(&path).expect("reader opens despite event rename");
+    assert!(
+        !reader_with_event_missing
+            .run(&calendar_reads::CALENDARS, &Args::new())
+            .expect("calendar list remains readable")
+            .rows
+            .is_empty()
+    );
+    assert!(
+        !reader_with_event_missing
+            .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", EVENT))
+            .expect("revision head remains readable")
+            .rows
+            .is_empty()
+    );
+    let by_id_error = reader_with_event_missing
+        .run(&calendar_reads::BY_ID, &Args::new().text("id", EVENT))
+        .expect_err("BY_ID depends on the hidden event table");
+    assert!(
+        by_id_error
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("event")
+    );
+    drop(reader_with_event_missing);
+    let failed = rooms
+        .open(
+            &door,
+            &format!("calendar/event/{EVENT}/edit"),
+            "calendar",
+            false,
+        )
+        .expect("editor opens into retry state");
+    let Some(wire::room::State::Failed(failure)) = failed.room.state.as_ref() else {
+        panic!("the unavailable BY_ID table should fail the editor's required read")
+    };
+    let retry_selector = failure.retry_selector_id.clone();
+    assert_eq!(failure.sentence, "Couldn't read this. Try again.");
+    hidden_event_table
+        .restore()
+        .expect("restore the event table after the failed build");
+
+    // Advance the actual event after the failed form build. A retry must hydrate both its
+    // current field values and current revision before the next Save.
+    command(
+        &handle,
+        "event.edit",
+        serde_json::json!({ "id": EVENT, "title": "Between retries" }),
+        "event-changed-between-retries",
+    );
+    let retried = rooms
+        .event(
+            &door,
+            failed.instance,
+            &wire::RoomEvent {
+                kind: Some(tap(&retry_selector)),
+            },
+        )
+        .expect("retry event is accepted")
+        .expect("retry rebuilds the editor");
+    let form_text = centraid_screens::room::snapshot::render(&retried.room);
+    assert!(form_text.contains("Between retries"), "{form_text}");
+
+    let changed = rooms
+        .event(
+            &door,
+            retried.instance,
+            &wire::RoomEvent {
+                kind: Some(change_text("field/title", 1, "After retry")),
+            },
+        )
+        .expect("title edit event is accepted")
+        .expect("edited form rebuilds");
+    let saved = rooms
+        .event(
+            &door,
+            changed.instance,
+            &wire::RoomEvent {
+                kind: Some(tap("form/save")),
+            },
+        )
+        .expect("save event is accepted")
+        .expect("save returns the detail room");
+    assert!(
+        !saved
+            .room
+            .status_line
+            .as_ref()
+            .expect("saved status")
+            .refused,
+        "the refreshed revision should allow the save"
+    );
+    let persisted = reader(&handle)
+        .run(&calendar_reads::BY_ID, &Args::new().text("id", EVENT))
+        .expect("event remains readable")
+        .rows
+        .into_iter()
+        .next()
+        .expect("event remains present");
+    assert_eq!(persisted.title, "After retry");
 }
 
 #[test]
@@ -982,4 +1486,232 @@ fn overnight_multiday_and_midnight_events_are_clipped_per_civil_day() {
     let last = item("2026-06-14", "Three days").expect("last segment");
     assert_eq!((last.start_minute, last.end_minute), (0, 1080));
     assert!(item("2026-06-16", "Midnight finish").is_none());
+}
+
+#[test]
+fn one_off_event_cancel_requires_confirmation_and_undo_restores_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    const EVENT: &str = "01900000-0000-7000-8000-000000000460";
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": EVENT,
+            "title": "Planning check-in",
+            "starts": "2026-06-18T09:00",
+            "ends": "2026-06-18T09:30",
+            "timing": "floating"
+        }),
+        "seed-cancel-one-off",
+    );
+    let revision = || {
+        reader(&handle)
+            .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", EVENT))
+            .expect("event revision is readable")
+            .rows
+            .first()
+            .expect("event revision exists")
+            .seq
+    };
+    let revision_before = revision();
+    let detail = open_room(&handle, &format!("calendar/event/{EVENT}"), "Etc/UTC");
+    let review = send(&handle, detail.instance, tap("menu/cancel"));
+    let review_room = review.room.as_ref().expect("confirmation room is shown");
+    assert_eq!(
+        review_room.key,
+        format!("calendar/event/{EVENT}/cancel-confirm")
+    );
+    let text = centraid_screens::room::snapshot::render(review_room);
+    assert!(text.contains("Cancel event?"), "{text}");
+    assert!(text.contains("Planning check-in"), "{text}");
+    assert!(
+        text.contains("Cancel event"),
+        "confirm label is visible: {text}"
+    );
+    assert!(
+        text.contains("Keep event"),
+        "dismiss label is visible: {text}"
+    );
+    assert!(
+        event_by_title(&handle, "Planning check-in").status != "cancelled",
+        "opening the review does not cancel the event"
+    );
+    assert_eq!(revision(), revision_before, "opening review writes nothing");
+
+    let dismissed = send(&handle, review.instance, tap("confirm/no"));
+    assert_eq!(
+        dismissed.room.as_ref().expect("detail returns").key,
+        format!("calendar/event/{EVENT}")
+    );
+    assert!(event_by_title(&handle, "Planning check-in").status != "cancelled");
+    assert_eq!(
+        revision(),
+        revision_before,
+        "dismissing review writes nothing"
+    );
+
+    let review = send(&handle, dismissed.instance, tap("menu/cancel"));
+    let confirmed = send(&handle, review.instance, tap("confirm/yes"));
+    assert!(event_by_title(&handle, "Planning check-in").status == "cancelled");
+    let status = confirmed
+        .room
+        .as_ref()
+        .expect("event detail returns after confirm")
+        .status_line
+        .as_ref()
+        .expect("confirmation reports cancellation");
+    assert_eq!(status.action_label, "Undo");
+    let restored = send(&handle, confirmed.instance, tap(&status.action_selector_id));
+    assert!(event_by_title(&handle, "Planning check-in").status != "cancelled");
+    assert_eq!(
+        restored.room.as_ref().expect("restored detail").key,
+        format!("calendar/event/{EVENT}")
+    );
+}
+
+#[test]
+fn one_off_cancel_confirmation_refuses_when_event_becomes_recurring() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    const EVENT: &str = "01900000-0000-7000-8000-000000000462";
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": EVENT,
+            "title": "Single planning review",
+            "starts": "2026-06-18T09:00",
+            "ends": "2026-06-18T09:30",
+            "timing": "floating"
+        }),
+        "seed-cancel-scope-race",
+    );
+    let opened_rev = reader(&handle)
+        .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", EVENT))
+        .expect("opened revision reads")
+        .rows
+        .first()
+        .expect("event revision exists")
+        .seq;
+
+    let detail = open_room(&handle, &format!("calendar/event/{EVENT}"), "Etc/UTC");
+    let review = send(&handle, detail.instance, tap("menu/cancel"));
+    let review_room = review.room.as_ref().expect("cancel confirmation is shown");
+    assert_eq!(
+        review_room.key,
+        format!("calendar/event/{EVENT}/cancel-confirm")
+    );
+    let initial_copy = centraid_screens::room::snapshot::render(review_room);
+    assert!(
+        initial_copy.contains("Single planning review"),
+        "{initial_copy}"
+    );
+    assert!(initial_copy.contains("Cancel event"), "{initial_copy}");
+    assert!(!initial_copy.contains("entire"), "{initial_copy}");
+    assert!(!initial_copy.contains("series"), "{initial_copy}");
+
+    command(
+        &handle,
+        "event.edit",
+        serde_json::json!({
+            "id": EVENT,
+            "expected_rev": opened_rev,
+            "rule": "FREQ=WEEKLY"
+        }),
+        "external-change-cancel-scope",
+    );
+    let result = send(&handle, review.instance, tap("confirm/yes"));
+    let refused_room = result.room.as_ref().expect("confirmation remains visible");
+    assert_eq!(
+        refused_room.key,
+        format!("calendar/event/{EVENT}/cancel-confirm")
+    );
+    let refusal = refused_room
+        .status_line
+        .as_ref()
+        .expect("scope change is refused");
+    assert!(refusal.refused, "{refusal:?}");
+    assert!(
+        refusal.sentence.contains("changed somewhere else"),
+        "{refusal:?}"
+    );
+    let retained_copy = centraid_screens::room::snapshot::render(refused_room);
+    assert!(retained_copy.contains("Cancel event"), "{retained_copy}");
+    assert!(!retained_copy.contains("Cancel series"), "{retained_copy}");
+
+    let event = event_by_title(&handle, "Single planning review");
+    assert_eq!(event.rule.as_deref(), Some("FREQ=WEEKLY"));
+    assert_ne!(
+        event.status, "cancelled",
+        "a stale one-off prompt cannot cancel the series"
+    );
+}
+
+#[test]
+fn recurring_event_cancel_confirmation_names_the_entire_series_and_undoes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    const EVENT: &str = "01900000-0000-7000-8000-000000000461";
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": EVENT,
+            "title": "Weekly planning",
+            "starts": "2026-06-01T09:00",
+            "ends": "2026-06-01T09:30",
+            "timing": "floating",
+            "rule": "FREQ=WEEKLY"
+        }),
+        "seed-cancel-recurring",
+    );
+    let detail = open_room(&handle, &format!("calendar/event/{EVENT}"), "Etc/UTC");
+    let detail_text =
+        centraid_screens::room::snapshot::render(detail.room.as_ref().expect("series detail room"));
+    assert!(
+        detail_text.contains("Cancel series"),
+        "series menu label: {detail_text}"
+    );
+    let review = send(&handle, detail.instance, tap("menu/cancel"));
+    let text = centraid_screens::room::snapshot::render(
+        review.room.as_ref().expect("series confirmation is shown"),
+    );
+    assert!(text.contains("Weekly planning"), "{text}");
+    assert!(
+        text.contains("entire"),
+        "series scope must be explicit: {text}"
+    );
+    assert!(
+        text.contains("series"),
+        "series scope must be explicit: {text}"
+    );
+    assert!(
+        text.contains("Cancel series"),
+        "confirm label is visible: {text}"
+    );
+    assert!(
+        text.contains("Keep event"),
+        "dismiss label is visible: {text}"
+    );
+    assert!(
+        event_by_title(&handle, "Weekly planning").status != "cancelled",
+        "opening the review leaves the series unchanged"
+    );
+
+    let confirmed = send(&handle, review.instance, tap("confirm/yes"));
+    assert!(event_by_title(&handle, "Weekly planning").status == "cancelled");
+    let status = confirmed
+        .room
+        .as_ref()
+        .expect("series detail returns after confirm")
+        .status_line
+        .as_ref()
+        .expect("series cancellation reports completion");
+    assert_eq!(status.action_label, "Undo");
+    send(&handle, confirmed.instance, tap(&status.action_selector_id));
+    assert!(
+        event_by_title(&handle, "Weekly planning").status != "cancelled",
+        "Undo restores the series"
+    );
 }

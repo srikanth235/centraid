@@ -462,6 +462,16 @@
       "verb": "delete"
     },
     {
+      "action": "entity.trash",
+      "app": "money",
+      "command": "entity.trash",
+      "id_param": "id",
+      "kind": "category",
+      "names": [],
+      "qualifier": null,
+      "verb": "delete"
+    },
+    {
       "action": "entity.restore",
       "app": "calendar",
       "command": "entity.restore",
@@ -1859,7 +1869,10 @@
       "command": "document.edit",
       "id_param": "id",
       "kind": "document",
-      "names": [],
+      "names": [
+        "text",
+        "name"
+      ],
       "qualifier": null,
       "verb": "edit"
     },
@@ -2552,7 +2565,8 @@
             "notebook",
             "album",
             "list",
-            "account"
+            "account",
+            "category"
           ],
           "qualifier": null,
           "verb": "delete"
@@ -5615,7 +5629,7 @@
     },
     {
       "app": "money",
-      "card": "category: name, key, group · verbs: create archive unarchive",
+      "card": "category: name, key, group · verbs: create delete archive unarchive",
       "container": false,
       "date": null,
       "entity": "category",
@@ -5655,6 +5669,7 @@
       "trash": false,
       "verbs": [
         "create",
+        "delete",
         "archive",
         "unarchive"
       ],
@@ -6234,6 +6249,10 @@
         ],
         [
           "account",
+          "entity.trash"
+        ],
+        [
+          "category",
           "entity.trash"
         ],
         [

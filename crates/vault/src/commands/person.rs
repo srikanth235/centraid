@@ -897,6 +897,7 @@ fn pre_text_about_a_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 #[derive(serde::Deserialize)]
 struct PersonTextInput {
     id: String,
+    note_id: Option<String>,
     text: Option<String>,
     title: Option<String>,
     body: Option<String>,
@@ -922,6 +923,7 @@ fn add_note(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let words = note::found(
         ctx,
         &Founding {
+            id: input.note_id.as_deref(),
             title: &title,
             body,
             format: Some("plain"),
@@ -929,7 +931,7 @@ fn add_note(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         },
     )?;
     edge::put(ctx, &words, Rel::About, &input.id, None, &Extras::default())?;
-    Ok(json!({ "note_id": words }))
+    Ok(json!({ "id": words, "note_id": words, "created_ids": [words] }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1985,6 +1987,7 @@ const ADD_NOTE: &str = r#"{
   "additionalProperties": false,
   "properties": {
     "id": { "type": "string", "minLength": 1 },
+    "note_id": { "type": "string", "minLength": 1 },
     "text": { "type": "string", "minLength": 1 },
     "title": { "type": "string", "minLength": 1 },
     "body": { "type": "string" }

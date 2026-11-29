@@ -233,7 +233,12 @@ fn staged_vcard_is_previewed_before_confirmed_import() {
         .effects
         .iter()
         .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PickFile(_))))
-        .expect("import opens a native file picker");
+        .unwrap_or_else(|| {
+            panic!(
+                "import did not request a picker: {requested:?}; root={:?}",
+                root.room.as_ref().map(snapshot::render)
+            )
+        });
     let staged = stage(&handle, VCARD);
     let preview = call(
         &handle,
@@ -340,6 +345,142 @@ fn staged_vcard_is_previewed_before_confirmed_import() {
     assert!(
         !text.contains("Researcher"),
         "update-only Undo restores prior state: {text}"
+    );
+}
+
+#[test]
+fn lists_tab_import_uses_the_same_picker_preview_and_confirm_flow() {
+    let dir = tempfile::tempdir().expect("temp directory");
+    let handle = phone(dir.path());
+    let other = call(
+        &handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "photos".to_owned(),
+            tab: "photos".to_owned(),
+            root: true,
+            ..Default::default()
+        }),
+    );
+    let other_tab = other.shown.last().expect("Photos tab is open");
+    let opened = call(
+        &handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "people/lists".to_owned(),
+            tab: "people".to_owned(),
+            root: true,
+            ..Default::default()
+        }),
+    );
+    let lists = opened.shown.last().expect("Lists tab is open");
+    let requested = call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: lists.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("more/import")),
+            }),
+        }),
+    );
+    let picker = requested
+        .effects
+        .iter()
+        .find(|effect| matches!(effect.kind, Some(wire::shell_effect::Kind::PickFile(_))))
+        .expect("Lists import opens a picker");
+    let staged = stage(&handle, VCARD);
+    let picked = wire::ShellEffectResult {
+        effect_id: picker.effect_id,
+        outcome: Some(wire::shell_effect_result::Outcome::Picked(
+            wire::ShellPicked {
+                items: vec![wire::ShellPickedItem {
+                    name: "contacts.vcf".to_owned(),
+                    media_type: "text/vcard".to_owned(),
+                    size: staged.byte_size,
+                    stage_handle: Some(staged),
+                    ..Default::default()
+                }],
+            },
+        )),
+    };
+    let foreign = call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: other_tab.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::EffectResult(picked.clone())),
+            }),
+        }),
+    );
+    assert!(
+        foreign.effects.is_empty(),
+        "a different room cannot consume the result"
+    );
+    let preview = call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: lists.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::EffectResult(picked.clone())),
+            }),
+        }),
+    );
+    let review = preview
+        .shown
+        .last()
+        .unwrap_or_else(|| panic!("import result did not update Lists: {preview:?}"));
+    let stale = call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: lists.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::EffectResult(picked)),
+            }),
+        }),
+    );
+    assert!(
+        stale.effects.is_empty(),
+        "a consumed result cannot be replayed"
+    );
+    let review_text = snapshot::render(review.room.as_ref().expect("review room exists"));
+    assert!(review_text.contains("Import"), "{review_text}");
+    assert!(review_text.contains("2 new"), "{review_text}");
+    assert!(review_text.contains("#confirm/yes"), "{review_text}");
+    assert!(
+        preview.effects.is_empty(),
+        "file selection only prepares the dry-run preview"
+    );
+
+    let confirmed = call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: review.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("confirm/yes")),
+            }),
+        }),
+    );
+    let result = confirmed.shown.last().expect("Lists returns after import");
+    assert!(
+        result
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .is_some_and(|line| !line.action_label.is_empty()),
+        "successful import reports its Undo"
+    );
+    let people = call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: result.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(tap("tab/people")),
+            }),
+        }),
+    );
+    let people = people.shown.last().expect("People tab opens after import");
+    let text = snapshot::render(people.room.as_ref().expect("People room exists"));
+    assert!(
+        text.contains("Imported Contact"),
+        "confirmed import creates data: {text}"
     );
 }
 

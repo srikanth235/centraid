@@ -1100,7 +1100,7 @@ impl crate::handle::HandleState {
                         Err(error) => {
                             response.declined = true;
                             response.sentence =
-                                "Files could not be checked safely. Try again.".to_owned();
+                                crate::words::follow_files_check_failed().to_owned();
                             let mut inner = self.follower.lock();
                             inner.files_pending.remove(&request.ask_id);
                             inner.files_plans.clear();
@@ -1118,7 +1118,7 @@ impl crate::handle::HandleState {
                         .is_err()
                 {
                     response.declined = true;
-                    response.sentence = "The phone store could not be read. Try again.".to_owned();
+                    response.sentence = crate::words::follow_phone_store_read_failed().to_owned();
                     let mut inner = self.follower.lock();
                     if store == Store::Files {
                         inner.files_pending.remove(&request.ask_id);

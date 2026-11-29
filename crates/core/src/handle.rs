@@ -1579,9 +1579,9 @@ impl HandleState {
     /// that names a command no app's manifest declares — the vault shelf's
     /// `vault.rename`, a seeding tool, a test laying the rows it reads — and it
     /// takes the one write path `act` and the chat's confirmed card take
-    /// (`crate::api::command`): the change feed is told after the commit. `invoke_key` is
-    /// required and remembered by nothing: the same key twice runs twice
-    /// (`tests/replay.rs`).
+    /// (`crate::api::command`): the change feed is told after the commit.
+    /// `invoke_key` is required for correlation but is not retained or used to
+    /// deduplicate this command path.
     ///
     /// # Errors
     /// [`CoreError::InvalidRequest`] for an empty key or a refused seal; the

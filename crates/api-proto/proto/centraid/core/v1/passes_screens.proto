@@ -27,10 +27,6 @@ message ShellFact {
     // The member pressed a notification's button or tapped it (#1173,
     // `notify_screens.proto`).
     NotificationAnswered notification_answered = 8;
-    // The platform asked Agenda for something outside the app (Siri, a shortcut,
-    // a widget tap). The agenda glance service answers (`agenda_glance_screens.proto`).
-    // A widget tap on Health (`health_glance_screens.proto`). The health glance
-    // service answers.
   }
 }
 

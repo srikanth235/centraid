@@ -25,6 +25,11 @@ catalog! {
     plain add_event = ("New event", "New event");
     plain add_calendar = ("New calendar", "New calendar");
     plain edit_event = ("Edit event", "Edit event");
+    plain edit_occurrence_day = ("Edit this day", "Edit this day");
+    plain occurrence_timing_scope = ("Time changes for this day only. Guests, reminders, links, and calendar stay with the series.", "Time changes for this day only. Guests, reminders, links, and calendar stay with the series.");
+    plain save_occurrence_day = ("Save this day", "Save this day");
+    plain occurrence_not_found = ("That event day is no longer available.", "That event day is no longer available.");
+    plain recurring_time_edit_blocked = ("Choose an event day to change its time.", "Choose an event day to change its time.");
     plain more_following = ("Phone calendar", "Phone calendar");
     plain more_import_ics = ("Import .ics", "Import .ics");
     plain more_export = ("Export", "Export");
@@ -133,6 +138,11 @@ catalog! {
     plain action_snooze = ("Snooze", "Snooze");
     plain action_split = ("This and following", "This and following");
     plain action_cancel_event = ("Cancel event", "Cancel event");
+    plain action_cancel_series = ("Cancel series", "Cancel series");
+    plain keep_event = ("Keep event", "Keep event");
+    plain cancel_event_title = ("Cancel event?", "Cancel event?");
+    plain cancel_event_body = ("Cancel “{title}”? It will be marked cancelled. Undo brings it back.", "Cancel “{title}”? It will be marked cancelled. Undo brings it back.");
+    plain cancel_series_body = ("Cancel the entire “{title}” series? Every occurrence will be marked cancelled. Undo brings it back.", "Cancel the entire “{title}” series? Every occurrence will be marked cancelled. Undo brings it back.");
     plain action_accept = ("Accept", "Accept");
     plain action_decline = ("Decline", "Decline");
     plain action_tentative = ("Maybe", "Maybe");

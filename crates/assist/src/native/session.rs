@@ -1727,7 +1727,10 @@ impl Session {
                 let (Some(a), Some(b)) = (self.world.row(a), self.world.row(b)) else {
                     return std::cmp::Ordering::Equal;
                 };
-                let ordering = order_value(a, field).cmp(&order_value(b, field));
+                let ordering = compare_order_values(
+                    order_value(a, field).as_ref(),
+                    order_value(b, field).as_ref(),
+                );
                 // Rows without the field sort last either way.
                 let missing = order_value(a, field)
                     .is_none()
@@ -3581,6 +3584,24 @@ impl Session {
         let Some(kind) = kinds.first().copied() else {
             return Err(format!("error: {op} needs a kind."));
         };
+        // A today's figure is readable as an in-progress daily total, but it is not a completed
+        // day for count/sum/avg/min/max. Keep it visible to `find` and `answer`, while excluding
+        // it from every aggregate so a partial phone day cannot skew historical comparisons.
+        let include_today = selector
+            .as_ref()
+            .is_some_and(|selector| selector.when.is_some())
+            || selector.is_none();
+        let keys: Vec<Key> = keys
+            .into_iter()
+            .filter(|key| {
+                key.0 != Kind::DailyFigure
+                    || include_today
+                    || self
+                        .world
+                        .row(key)
+                        .is_none_or(|row| row.date.is_none_or(|date| date.date < self.today()))
+            })
+            .collect();
         let rows: Vec<Row> = keys
             .iter()
             .filter_map(|key| self.world.row(key).cloned())
@@ -3625,7 +3646,7 @@ impl Session {
                     group.as_deref(),
                     &rows,
                     &self.world,
-                ),
+                )?,
             }
         };
         let keys = if stored.is_some() { Vec::new() } else { keys };
@@ -3680,6 +3701,13 @@ impl Session {
         } else {
             format!("@{handle} = {} ({what})", text_value.0)
         };
+        if kind == Kind::DailyFigure
+            && rows
+                .iter()
+                .any(|row| row.date.is_some_and(|date| date.date == self.today()))
+        {
+            header.push_str(" · includes today's in-progress figures");
+        }
         if let Some(when) = selector.as_ref().and_then(|selector| selector.when) {
             header.push_str(&format!(" · when: {}", when.echo()));
         }
@@ -3776,6 +3804,17 @@ fn order_value(row: &Row, field: &str) -> Option<Val> {
         "name" => Some(Val::Text(row.name.to_lowercase())),
         "date" => row.date.map(Val::Date),
         _ => row.field(field).cloned(),
+    }
+}
+
+fn compare_order_values(left: Option<&Val>, right: Option<&Val>) -> std::cmp::Ordering {
+    match (left, right) {
+        (Some(Val::Real(left)), Some(Val::Real(right))) => {
+            let left = left.parse::<f64>().unwrap_or_default();
+            let right = right.parse::<f64>().unwrap_or_default();
+            left.total_cmp(&right)
+        }
+        _ => left.cmp(&right),
     }
 }
 

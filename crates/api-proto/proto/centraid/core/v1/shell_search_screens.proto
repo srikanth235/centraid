@@ -1,8 +1,4 @@
-// HOME'S SEARCH (#1135, lane H1): one term asked of the whole vault through the
-// shell's named query `search`, drawn as one group per app. The same search
-// Notes' link picker runs; there is no second engine behind it. Rust folds the
-// hits into groups, words every row and chooses where a tap goes; the shells
-// draw `HomeSearchState`.
+// Home search chrome: the shared placeholder and actions drawn around the grouped search results.
 
 syntax = "proto3";
 

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::read::ReadContext;
 use wire::room_event::Kind as E;
+use zeroize::Zeroize;
 
 use super::door::Door;
 use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen, Status};
@@ -252,6 +253,7 @@ pub struct Rooms {
     next: u64,
     transitions: Vec<Shown>,
     cold_home_draft_checked: bool,
+    active_tab: Option<String>,
 }
 
 /// What the rest of an event leaves to do after a handler ran.
@@ -271,6 +273,7 @@ impl Rooms {
             next: 1,
             transitions: Vec::new(),
             cold_home_draft_checked: false,
+            active_tab: None,
         }
     }
 
@@ -286,6 +289,22 @@ impl Rooms {
         tab: &str,
         root: bool,
     ) -> Result<Shown, Refusal> {
+        if self
+            .active_tab
+            .as_deref()
+            .is_some_and(|active| active != tab)
+        {
+            for stack in self.stacks.values_mut() {
+                for entry in stack {
+                    if entry.screen.key().starts_with("chat/") {
+                        clear_chat_entry(entry, None);
+                    } else if entry.screen.key().starts_with("locker") {
+                        clear_locker_entry(entry, None);
+                    }
+                }
+            }
+        }
+        self.active_tab = Some(tab.to_owned());
         let shown = self.open_with_question(door, key, tab, root, None)?;
         // Home may initially render the welcome stage. Do not consume the cold-start check until
         // the actual Home room is shown (the welcome action replaces the same stack entry).
@@ -352,13 +371,13 @@ impl Rooms {
         };
         rebuild(&mut entry, door)?;
         self.next += 1;
-        if !replace
-            && !key.starts_with("locker")
-            && let Some(stack) = self.stacks.get_mut(tab)
-        {
+        if !replace && let Some(stack) = self.stacks.get_mut(tab) {
             for old in stack {
-                let cancel = cancel_locker_prompt(old);
-                old.outbox.extend(cancel);
+                if old.screen.key().starts_with("chat/") {
+                    clear_chat_entry(old, None);
+                } else if old.screen.key().starts_with("locker") {
+                    clear_locker_entry(old, None);
+                }
             }
         }
         let stack = self.stacks.entry(tab.to_owned()).or_default();
@@ -366,12 +385,22 @@ impl Rooms {
             let locker_checks = stack
                 .iter()
                 .flat_map(|old| old.pending.values())
-                .filter(|tag| tag.as_str() == "locker:unlock")
+                .filter(|tag| is_owner_prompt(tag))
                 .count();
             for entry in stack.iter() {
                 for tag in entry.pending.values() {
                     super::export::cleanup_pending(door, tag);
                 }
+            }
+            for entry in stack.iter_mut() {
+                if entry.screen.key().starts_with("chat/") {
+                    clear_chat_entry(entry, None);
+                } else if entry.screen.key().starts_with("locker") {
+                    entry.screen.clear_ephemeral();
+                    scrub_locker_snapshot(entry);
+                }
+                entry.pending.clear();
+                entry.deferred_effect_results.clear();
             }
             for _ in 0..locker_checks {
                 entry.asked += 1;
@@ -453,7 +482,7 @@ impl Rooms {
             .values()
             .flatten()
             .flat_map(|entry| entry.pending.iter())
-            .filter(|(_, tag)| tag.as_str() == "locker:unlock")
+            .filter(|(_, tag)| is_owner_prompt(tag))
             .count();
 
         for entry in self.stacks.values().flatten() {
@@ -710,18 +739,27 @@ impl Rooms {
     fn pop(&mut self, door: &dyn Door, tab: &str) -> Result<Shown, Refusal> {
         let stack = self.stacks.get_mut(tab).expect("popped tab exists");
         if stack.len() > 1 {
-            let leaving_locker = stack.last().is_some_and(|entry| {
-                entry.screen.key().starts_with("locker")
-                    && !stack[stack.len() - 2].screen.key().starts_with("locker")
+            let cancel = stack.last_mut().map_or_else(Vec::new, |entry| {
+                if entry.screen.key().starts_with("chat/") {
+                    for tag in entry.pending.values() {
+                        super::export::cleanup_pending(door, tag);
+                    }
+                    entry.screen.clear_ephemeral();
+                    scrub_secret_snapshot(entry);
+                    entry.deferred_effect_results.clear();
+                    cancel_owner_prompts(entry)
+                } else if entry.screen.key().starts_with("locker") {
+                    for tag in entry.pending.values() {
+                        super::export::cleanup_pending(door, tag);
+                    }
+                    entry.screen.clear_ephemeral();
+                    scrub_locker_snapshot(entry);
+                    entry.deferred_effect_results.clear();
+                    cancel_owner_prompts(entry)
+                } else {
+                    Vec::new()
+                }
             });
-            let cancel = if leaving_locker {
-                stack
-                    .last_mut()
-                    .map(cancel_locker_prompt)
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
             if let Some(entry) = stack.last() {
                 for tag in entry.pending.values() {
                     super::export::cleanup_pending(door, tag);
@@ -815,8 +853,16 @@ impl Rooms {
             };
             let mut top_changed = false;
             for (index, entry) in stack.iter_mut().enumerate() {
+                let secret_source_changed = entry.screen.key().starts_with("chat/")
+                    && written
+                        .iter()
+                        .any(|table| matches!(*table, "locker_item_field" | "message_card"));
+                if secret_source_changed {
+                    clear_chat_entry(entry, Some(door));
+                }
                 if entry.reads.intersects(written.iter().copied())
                     || entry.watched.iter().any(|table| written.contains(table))
+                    || secret_source_changed
                 {
                     // A covered screen keeps its UI cache. Invalidate it too so returning
                     // to an open search cannot resurrect a row that another room changed.
@@ -846,10 +892,18 @@ impl Rooms {
             else {
                 continue;
             };
+            for entry in &mut stack[first_locker..] {
+                for tag in entry.pending.values() {
+                    super::export::cleanup_pending(door, tag);
+                }
+                entry.screen.clear_ephemeral();
+                scrub_locker_snapshot(entry);
+                entry.deferred_effect_results.clear();
+            }
             let owner_checks: usize = stack[first_locker..]
                 .iter()
                 .flat_map(|entry| entry.pending.iter())
-                .filter(|(_, tag)| tag.as_str() == "locker:unlock")
+                .filter(|(_, tag)| is_owner_prompt(tag))
                 .count();
             let mut suffix = stack.split_off(first_locker);
             let Some(mut entry) = suffix.drain(..1).next() else {
@@ -857,11 +911,7 @@ impl Rooms {
             };
             let mut preserved = Vec::new();
             for removed in suffix.drain(..) {
-                if removed.screen.key().starts_with("locker") {
-                    for tag in removed.pending.values() {
-                        super::export::cleanup_pending(door, tag);
-                    }
-                } else {
+                if !removed.screen.key().starts_with("locker") {
                     preserved.push(removed);
                 }
             }
@@ -930,6 +980,7 @@ impl Rooms {
     }
 
     pub fn lock_locker(&mut self, door: &dyn Door) -> Vec<Shown> {
+        self.clear_chat_ephemeral(door);
         let tabs = self.wipe_locker_rooms(door);
         self.rebuild_locker_rooms(door, &tabs, false)
     }
@@ -980,6 +1031,7 @@ impl Rooms {
         door: &dyn Door,
         lock: impl FnOnce() -> Result<(), E>,
     ) -> Vec<Shown> {
+        self.clear_chat_ephemeral(door);
         let tabs = self.wipe_locker_rooms(door);
         let failed = lock().is_err();
         let mut shown = self.rebuild_locker_rooms(door, &tabs, failed);
@@ -993,6 +1045,8 @@ impl Rooms {
 
     /// Rebuild each tab's authoritative top room after a shell returns to the foreground.
     pub fn foreground(&mut self, door: &dyn Door) -> Vec<Shown> {
+        self.clear_chat_ephemeral(door);
+        self.clear_locker_ephemeral(door);
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();
         for tab in &tabs {
             let Some(stack) = self.stacks.get_mut(tab) else {
@@ -1011,6 +1065,26 @@ impl Rooms {
                     .then(|| self.shown(&tab, Move::Reload))
             })
             .collect()
+    }
+
+    fn clear_chat_ephemeral(&mut self, door: &dyn Door) {
+        for stack in self.stacks.values_mut() {
+            for entry in stack {
+                if entry.screen.key().starts_with("chat/") {
+                    clear_chat_entry(entry, Some(door));
+                }
+            }
+        }
+    }
+
+    fn clear_locker_ephemeral(&mut self, door: &dyn Door) {
+        for stack in self.stacks.values_mut() {
+            for entry in stack {
+                if entry.screen.key().starts_with("locker") {
+                    clear_locker_entry(entry, Some(door));
+                }
+            }
+        }
     }
 }
 
@@ -1070,11 +1144,52 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
     }
 }
 
-fn cancel_locker_prompt(entry: &mut Entry) -> Vec<wire::ShellEffect> {
+fn is_owner_prompt(tag: &str) -> bool {
+    tag == "locker:unlock"
+        || tag.starts_with("locker:history-reveal:")
+        || tag.starts_with("chat:reveal:")
+}
+
+fn clear_chat_entry(entry: &mut Entry, door: Option<&dyn Door>) {
+    if !entry.screen.key().starts_with("chat/") {
+        return;
+    }
+    if let Some(door) = door {
+        for tag in entry.pending.values() {
+            super::export::cleanup_pending(door, tag);
+        }
+    }
+    cancel_owner_prompts_into_outbox(entry);
+    entry.screen.clear_ephemeral();
+    scrub_secret_snapshot(entry);
+    entry.deferred_effect_results.clear();
+}
+
+fn clear_locker_entry(entry: &mut Entry, door: Option<&dyn Door>) {
+    if !entry.screen.key().starts_with("locker") {
+        return;
+    }
+    if let Some(door) = door {
+        for tag in entry.pending.values() {
+            super::export::cleanup_pending(door, tag);
+        }
+    }
+    cancel_owner_prompts_into_outbox(entry);
+    entry.screen.clear_ephemeral();
+    scrub_locker_snapshot(entry);
+    entry.deferred_effect_results.clear();
+}
+
+fn cancel_owner_prompts_into_outbox(entry: &mut Entry) {
+    let cancel = cancel_owner_prompts(entry);
+    entry.outbox.extend(cancel);
+}
+
+fn cancel_owner_prompts(entry: &mut Entry) -> Vec<wire::ShellEffect> {
     let ids: Vec<u64> = entry
         .pending
         .iter()
-        .filter_map(|(id, tag)| (tag == "locker:unlock").then_some(*id))
+        .filter_map(|(id, tag)| is_owner_prompt(tag).then_some(*id))
         .collect();
     for id in &ids {
         entry.pending.remove(id);
@@ -1099,6 +1214,54 @@ fn cancel_locker_prompt(entry: &mut Entry) -> Vec<wire::ShellEffect> {
             }
         })
         .collect()
+}
+
+fn scrub_locker_snapshot(entry: &mut Entry) {
+    if !entry.screen.key().starts_with("locker") {
+        return;
+    }
+    let Some(room) = entry.last.as_mut() else {
+        return;
+    };
+    room.secure = true;
+    let Some(wire::room::State::Ready(ready)) = room.state.as_mut() else {
+        return;
+    };
+    for block in &mut ready.blocks {
+        scrub_secret_block(block);
+    }
+}
+
+fn scrub_secret_snapshot(entry: &mut Entry) {
+    let Some(room) = entry.last.as_mut() else {
+        return;
+    };
+    room.secure = false;
+    let Some(wire::room::State::Ready(ready)) = room.state.as_mut() else {
+        return;
+    };
+    for block in &mut ready.blocks {
+        scrub_secret_block(block);
+    }
+}
+
+fn scrub_secret_block(block: &mut wire::RoomBlock) {
+    match block.kind.as_mut() {
+        Some(wire::room_block::Kind::Facts(facts)) => {
+            for fact in &mut facts.facts {
+                if fact.kind == wire::RoomFactKind::Secret as i32 {
+                    fact.value.zeroize();
+                    fact.sealed = true;
+                }
+            }
+        }
+        Some(wire::room_block::Kind::Section(section)) => {
+            for nested in &mut section.blocks {
+                scrub_secret_block(nested);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -> Then {

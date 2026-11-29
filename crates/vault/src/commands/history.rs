@@ -85,7 +85,23 @@ fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Opti
     let fixed = STATEMENT_FIXED.iter().any(|column| {
         wanted["txn"].get(column) != now["txn"].get(column) && now["txn"].get(column).is_some()
     });
-    Ok((fixed && is_statement_line(connection, id)?).then(|| STATEMENT_LINE_SAYS.to_owned()))
+    if fixed && is_statement_line(connection, id)? {
+        return Ok(Some(STATEMENT_LINE_SAYS.to_owned()));
+    }
+    let category: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND kind = 'category')",
+        [id],
+        |row| row.get(0),
+    )?;
+    if category
+        && wanted.pointer("/entity/title") != now.pointer("/entity/title")
+        && let Some(title) = wanted
+            .pointer("/entity/title")
+            .and_then(serde_json::Value::as_str)
+    {
+        return crate::commands::money::category_retitle_refusal(connection, id, title);
+    }
+    Ok(None)
 }
 
 #[derive(serde::Deserialize)]
@@ -668,17 +684,34 @@ fn pre_undo(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some(STATEMENT_LINE_SAYS.to_owned()));
     }
-    if seq == newest || changed_back_since(ctx, seq)? {
-        return Ok(None);
+    if seq != newest && !changed_back_since(ctx, seq)? {
+        // A later change to OTHER fields (a star, a tag, another edit) does not stand in the way
+        // of taking this one back; one to the same field does, because undoing would lose it.
+        let held = history::changes_by(ctx.connection(), id, seq)?.is_some();
+        if !held || history::changed_since(ctx.connection(), id, seq)? {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
     }
-    // A later change to OTHER fields (a star, a tag, another edit) does not stand in the way of
-    // taking this one back; one to the same field does, because undoing would lose it.
-    let id = ctx.required_str("id")?;
-    let held = history::changes_by(ctx.connection(), id, seq)?.is_some();
-    Ok(
-        (!held || history::changed_since(ctx.connection(), id, seq)?)
-            .then(|| CHANGED_SINCE.to_owned()),
-    )
+    let Some(wanted) = history::version_state(ctx.connection(), id, seq)? else {
+        return Ok(Some(CHANGED_SINCE.to_owned()));
+    };
+    let category: bool = ctx.connection().query_row(
+        "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND kind = 'category')",
+        [id],
+        |row| row.get(0),
+    )?;
+    let Some(now) = history::current_state(ctx.connection(), id)? else {
+        return Ok(None);
+    };
+    if category
+        && wanted.pointer("/entity/title") != now.pointer("/entity/title")
+        && let Some(title) = wanted
+            .pointer("/entity/title")
+            .and_then(serde_json::Value::as_str)
+    {
+        return crate::commands::money::category_retitle_refusal(ctx.connection(), id, title);
+    }
+    Ok(None)
 }
 
 /// Whether the record is, now, what the change that made version `seq` left it as: later changes

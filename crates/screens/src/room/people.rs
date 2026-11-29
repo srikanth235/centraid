@@ -396,6 +396,127 @@ struct PendingPeopleImport {
     preview: String,
 }
 
+fn handle_people_import(
+    e: &mut Event<'_>,
+    tag: &str,
+    input: &Input,
+    pending_import: &mut Option<PendingPeopleImport>,
+) -> Option<Outcome> {
+    if tag == "import:people:result" {
+        let Input::Effect(result) = input else {
+            return Some(Outcome::default());
+        };
+        match result.outcome.as_ref() {
+            Some(wire::shell_effect_result::Outcome::Failed(failed)) if failed.cancelled => {
+                Some(Outcome::default())
+            }
+            Some(wire::shell_effect_result::Outcome::Picked(picked)) => {
+                let Some(file) = picked.items.first() else {
+                    return Some(Outcome::default());
+                };
+                let Some(staged) = file.stage_handle.as_ref() else {
+                    return Some(Outcome::refuse(&words::import_failed(EN)));
+                };
+                let bytes = match e.door.held_bytes(&staged.content_hash, 1_048_576) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return Some(Outcome::refuse(&words::import_failed(EN))),
+                };
+                let text = match String::from_utf8(bytes) {
+                    Ok(text) if !text.trim().is_empty() => text,
+                    _ => return Some(Outcome::refuse(&words::import_failed(EN))),
+                };
+                let name = import_file_name(&file.name);
+                let is_csv = file.media_type.eq_ignore_ascii_case("text/csv")
+                    || name.to_ascii_lowercase().ends_with(".csv");
+                let (command, arrived_via, payload_key) = if is_csv {
+                    ("person.import_csv", "csv", "csv")
+                } else {
+                    ("person.import_vcf", "vcard", "cards")
+                };
+                let mut command_input = json!({
+                    "arrived_label": name,
+                    "arrived_via": arrived_via,
+                    "dry_run": true,
+                    "merge": true,
+                });
+                command_input[payload_key] = json!(text);
+                Some(match e.door.command_result(command, &command_input) {
+                    Ok(preview_result) => {
+                        let count = |key: &str| {
+                            preview_result
+                                .get(key)
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or(0)
+                                .to_string()
+                        };
+                        let added = count("added");
+                        let merged = count("merged");
+                        let unchanged = count("unchanged");
+                        let declined = count("declined");
+                        let truncated = preview_result
+                            .get("truncated")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0);
+                        let mut preview = fill(
+                            &words::import_review_body(EN),
+                            &[
+                                ("added", &added),
+                                ("merged", &merged),
+                                ("unchanged", &unchanged),
+                                ("declined", &declined),
+                            ],
+                        );
+                        if truncated > 0 {
+                            let sentence = words::import_truncated(EN, truncated);
+                            preview.push(' ');
+                            preview.push_str(&sentence);
+                        }
+                        if let Some(proposals) = preview_result
+                            .get("proposals")
+                            .and_then(serde_json::Value::as_array)
+                        {
+                            for proposal in proposals.iter().filter_map(serde_json::Value::as_str) {
+                                preview.push('\n');
+                                preview.push_str(proposal);
+                            }
+                        }
+                        *pending_import = Some(PendingPeopleImport {
+                            command,
+                            input: command_input,
+                            preview: preview.clone(),
+                        });
+                        Outcome::say(&preview)
+                    }
+                    Err(_) => Outcome::refuse(&words::import_failed(EN)),
+                })
+            }
+            _ => Some(Outcome::refuse(&words::import_failed(EN))),
+        }
+    } else if tag == "import:cancel" {
+        *pending_import = None;
+        Some(Outcome::default())
+    } else if tag == "import:confirm" {
+        let Some(mut pending) = pending_import.take() else {
+            return Some(Outcome::refuse(&words::import_failed(EN)));
+        };
+        pending.input["dry_run"] = json!(false);
+        Some(
+            match e
+                .door
+                .act(&Act::new(pending.command, pending.input.clone()))
+            {
+                Ok(done) => Outcome::done(&done.sentence, done.undo),
+                Err(_) => {
+                    *pending_import = Some(pending);
+                    Outcome::refuse(&words::import_failed(EN))
+                }
+            },
+        )
+    } else {
+        None
+    }
+}
+
 impl Default for PeopleList {
     fn default() -> Self {
         Self {
@@ -653,107 +774,8 @@ impl RoomScreen for PeopleList {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if tag == "import:people:result" {
-            let Input::Effect(result) = input else {
-                return Outcome::default();
-            };
-            match result.outcome.as_ref() {
-                Some(wire::shell_effect_result::Outcome::Failed(failed)) if failed.cancelled => {
-                    return Outcome::default();
-                }
-                Some(wire::shell_effect_result::Outcome::Picked(picked)) => {
-                    let Some(file) = picked.items.first() else {
-                        return Outcome::default();
-                    };
-                    let Some(staged) = file.stage_handle.as_ref() else {
-                        return Outcome::refuse(&words::import_failed(EN));
-                    };
-                    let bytes = match e.door.held_bytes(&staged.content_hash, 1_048_576) {
-                        Ok(bytes) => bytes,
-                        Err(_) => return Outcome::refuse(&words::import_failed(EN)),
-                    };
-                    let text = match String::from_utf8(bytes) {
-                        Ok(text) if !text.trim().is_empty() => text,
-                        _ => return Outcome::refuse(&words::import_failed(EN)),
-                    };
-                    let name = import_file_name(&file.name);
-                    let is_csv = file.media_type.eq_ignore_ascii_case("text/csv")
-                        || name.to_ascii_lowercase().ends_with(".csv");
-                    let (command, arrived_via, payload_key) = if is_csv {
-                        ("person.import_csv", "csv", "csv")
-                    } else {
-                        ("person.import_vcf", "vcard", "cards")
-                    };
-                    let mut input = json!({
-                        "arrived_label": name,
-                        "arrived_via": arrived_via,
-                        "dry_run": true,
-                        "merge": true,
-                    });
-                    input[payload_key] = json!(text);
-                    return match e.door.command_result(command, &input) {
-                        Ok(preview) => {
-                            let count = |key: &str| {
-                                preview
-                                    .get(key)
-                                    .and_then(serde_json::Value::as_u64)
-                                    .unwrap_or(0)
-                                    .to_string()
-                            };
-                            let added = count("added");
-                            let merged = count("merged");
-                            let unchanged = count("unchanged");
-                            let declined = count("declined");
-                            let truncated = preview
-                                .get("truncated")
-                                .and_then(serde_json::Value::as_u64)
-                                .unwrap_or(0);
-                            let mut preview = fill(
-                                &words::import_review_body(EN),
-                                &[
-                                    ("added", &added),
-                                    ("merged", &merged),
-                                    ("unchanged", &unchanged),
-                                    ("declined", &declined),
-                                ],
-                            );
-                            if truncated > 0 {
-                                let truncated = words::import_truncated(EN, truncated);
-                                preview.push(' ');
-                                preview.push_str(&truncated);
-                            }
-                            self.pending_import = Some(PendingPeopleImport {
-                                command,
-                                input,
-                                preview: preview.clone(),
-                            });
-                            Outcome::say(&preview)
-                        }
-                        Err(_) => Outcome::refuse(&words::import_failed(EN)),
-                    };
-                }
-                _ => return Outcome::refuse(&words::import_failed(EN)),
-            }
-        }
-        if tag == "import:cancel" {
-            self.pending_import = None;
-            return Outcome::default();
-        }
-        if tag == "import:confirm" {
-            let Some(mut pending) = self.pending_import.take() else {
-                return Outcome::refuse(&words::import_failed(EN));
-            };
-            pending.input["dry_run"] = json!(false);
-            return match e
-                .door
-                .act(&Act::new(pending.command, pending.input.clone()))
-            {
-                Ok(done) => Outcome::done(&done.sentence, done.undo),
-                Err(_) => {
-                    self.pending_import = Some(pending);
-                    Outcome::refuse(&words::import_failed(EN))
-                }
-            };
+        if let Some(outcome) = handle_people_import(e, tag, input, &mut self.pending_import) {
+            return outcome;
         }
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
@@ -1337,22 +1359,10 @@ impl RoomScreen for PersonDetail {
             .run(&reads::ATTACHMENTS, &person_arg)
             .map(|a| a.rows)
             .unwrap_or_default();
-        let mut attach_by_id: std::collections::BTreeMap<String, (String, String)> = attach_rows
+        let attach_by_id: std::collections::BTreeMap<String, (String, String)> = attach_rows
             .into_iter()
             .map(|r| (r.id, (r.kind, r.title)))
             .collect();
-        for kind in ["document", "photo"] {
-            if let Ok(home) = b.run(
-                &centraid_domain::apps::entity::IN_HOME,
-                &Args::new().text("home", &self.id).text("kind", kind),
-            ) {
-                for item in home.rows {
-                    attach_by_id
-                        .entry(item.id)
-                        .or_insert_with(|| (kind.to_owned(), item.title));
-                }
-            }
-        }
         let attach_items: Vec<wire::RoomRow> = attach_by_id
             .into_iter()
             .map(|(id, (kind, title))| {
@@ -2798,11 +2808,15 @@ impl RoomScreen for TrashPersonConfirm {
 
 struct ListsPage {
     loaded: usize,
+    pending_import: Option<PendingPeopleImport>,
 }
 
 impl Default for ListsPage {
     fn default() -> Self {
-        Self { loaded: 50 }
+        Self {
+            loaded: 50,
+            pending_import: None,
+        }
     }
 }
 
@@ -2907,11 +2921,36 @@ impl RoomScreen for ListsPage {
             vec![sec.into_block()]
         };
 
+        let mut blocks_out = blocks_out;
+        if let Some(pending) = &self.pending_import {
+            blocks_out.insert(
+                0,
+                blocks::confirm(
+                    &mut b.sel,
+                    Confirm {
+                        class: wire::RoomConfirmClass::Outlined,
+                        title: &words::import_review_title(EN),
+                        body: &pending.preview,
+                        warning: "",
+                        confirm_label: &words::import_review_confirm(EN),
+                        confirm: Handler::Tag("import:confirm".to_owned()),
+                        cancel_label: &shared::kit_cancel(EN),
+                        cancel: Handler::Tag("import:cancel".to_owned()),
+                    },
+                ),
+            );
+        }
         frame = frame.ready(blocks_out);
         frame.build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = handle_people_import(e, tag, input, &mut self.pending_import) {
+            return outcome;
+        }
+        if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
         if let Some(outcome) = handle_more_or_nav(e, tag) {
             return outcome;
         }

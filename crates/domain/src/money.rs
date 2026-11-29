@@ -173,6 +173,32 @@ pub fn format_signed(amount: &Amount, locale: &str) -> String {
 /// grouping), no sign, never a float. `None` when it is not an amount.
 #[must_use]
 pub fn parse(text: &str, exponent: u32) -> Option<i64> {
+    i64::try_from(parse_magnitude(text, exponent)?).ok()
+}
+
+/// Parse a signed amount into minor units without a floating-point conversion. Unlike [`parse`],
+/// this accepts an optional leading sign and the full signed `i64` range, including `i64::MIN`.
+#[must_use]
+pub fn parse_signed(text: &str, exponent: u32) -> Option<i64> {
+    let text = text.trim();
+    let (negative, unsigned) = match text.as_bytes().first()? {
+        b'-' => (true, &text[1..]),
+        b'+' => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let magnitude = parse_magnitude(unsigned, exponent)?;
+    if negative {
+        if magnitude == (i64::MAX as u64) + 1 {
+            Some(i64::MIN)
+        } else {
+            i64::try_from(magnitude).ok()?.checked_neg()
+        }
+    } else {
+        i64::try_from(magnitude).ok()
+    }
+}
+
+fn parse_magnitude(text: &str, exponent: u32) -> Option<u64> {
     let cleaned: String = text
         .trim()
         .chars()
@@ -296,6 +322,17 @@ mod tests {
         assert_eq!(parse("abc", 2), None);
         assert_eq!(parse("", 2), None);
         assert_eq!(parse(".5", 2), Some(50));
+    }
+
+    #[test]
+    fn signed_parsing_covers_the_full_i64_range_without_float_rounding() {
+        assert_eq!(parse_signed("-92233720368547758.08", 2), Some(i64::MIN));
+        assert_eq!(parse_signed("92233720368547758.07", 2), Some(i64::MAX));
+        assert_eq!(parse_signed("-1.00", 2), Some(-100));
+        assert_eq!(parse_signed("+1,234.56", 2), Some(123_456));
+        assert_eq!(parse_signed("92233720368547758.08", 2), None);
+        assert_eq!(parse_signed("-92233720368547758.09", 2), None);
+        assert_eq!(parse_signed("-1.005", 2), None);
     }
 
     #[test]

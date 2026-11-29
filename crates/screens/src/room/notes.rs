@@ -1455,23 +1455,11 @@ impl RoomScreen for NoteEditor {
             }
 
             if let Ok(att) = b.run(&entity_reads::ATTACHMENTS, &Args::new().text("id", &id)) {
-                let mut attached: std::collections::BTreeMap<String, (String, String)> = att
+                let attached: std::collections::BTreeMap<String, (String, String)> = att
                     .rows
                     .into_iter()
                     .map(|item| (item.id, (item.kind, item.title)))
                     .collect();
-                for kind in ["document", "photo"] {
-                    if let Ok(home) = b.run(
-                        &entity_reads::IN_HOME,
-                        &Args::new().text("home", &id).text("kind", kind),
-                    ) {
-                        for item in home.rows {
-                            attached
-                                .entry(item.id)
-                                .or_insert_with(|| (kind.to_owned(), item.title));
-                        }
-                    }
-                }
                 let items: Vec<_> = attached
                     .into_iter()
                     .map(|(item_id, (kind, title))| {

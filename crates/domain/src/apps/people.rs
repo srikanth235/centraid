@@ -502,14 +502,23 @@ pub const ATTACHMENTS: Read<EntityRef> = read(
     ReadDecl {
         name: "people.attachments",
         shape: Shape::BoundedChild,
-        sql: "SELECT e.id AS id, e.kind AS kind, e.title AS title \
-              FROM edge x JOIN entity e ON e.id = x.from_id \
-              WHERE x.to_id = :person AND x.rel = 'attached' AND e.deleted_at IS NULL \
-              ORDER BY x.from_id DESC LIMIT 21",
+        sql: "SELECT id, kind, title FROM (
+                SELECT e.id AS id, e.kind AS kind, e.title AS title
+                FROM entity e INDEXED BY entity_by_home
+                WHERE e.parent_id = :person AND e.kind IN ('photo', 'document')
+                  AND e.deleted_at IS NULL LIMIT 41
+              ) UNION ALL
+              SELECT id, kind, title FROM (
+                SELECT e.id AS id, e.kind AS kind, e.title AS title
+                FROM edge x INDEXED BY edge_key JOIN entity e ON e.id = x.to_id
+                WHERE x.from_id = :person AND x.rel = 'attached' AND e.deleted_at IS NULL
+                  AND (e.parent_id IS NOT :person OR e.kind NOT IN ('photo', 'document'))
+                LIMIT 41
+              ) LIMIT 41",
         params: PERSON,
         reads: &["edge"],
         across: &["entity"],
-        bound: 20,
+        bound: 40,
         cursor: &[],
     },
     EntityRef::of,

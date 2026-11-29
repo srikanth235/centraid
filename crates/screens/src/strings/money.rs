@@ -112,6 +112,7 @@ catalog! {
     plain status_posted = ("Posted", "Posted");
     plain status_pending = ("Pending", "Pending");
     plain field_amount_required = ("Enter an amount", "Enter an amount");
+    plain field_amount_too_large = ("Enter a smaller amount.", "Enter a smaller amount.");
     plain field_account_required = ("Choose an account", "Choose an account");
     plain field_splits_mismatch = ("Split parts must sum to the amount.", "Split parts must sum to the amount.");
 
@@ -247,6 +248,7 @@ catalog! {
     plain rules_empty_title = ("No rules yet", "No rules yet");
     plain rules_empty_body = ("Rules name payees and file lines into categories.", "Rules name payees and file lines into categories.");
     plain rule_add_heading = ("New rule", "New rule");
+    plain rule_edit_title = ("Edit rule", "Edit rule");
     plain field_rule_match = ("Match", "Match");
     plain match_contains = ("Contains", "Contains");
     plain match_is = ("Is", "Is");
@@ -254,6 +256,10 @@ catalog! {
     plain field_rule_text = ("Bank text", "Bank text");
     plain field_rule_display = ("Payee name", "Payee name");
     plain rule_saved = ("Rule added", "Rule added");
+    plain rule_updated = ("Rule updated", "Rule updated");
+    plain field_rule_position = ("Rule order", "Rule order");
+    plain rule_move_earlier = ("Move earlier", "Move earlier");
+    plain rule_move_later = ("Move later", "Move later");
     plain rule_deleted = ("Rule deleted", "Rule deleted");
     plain rule_applied = ("Rules applied", "Rules applied");
     plain apply_rules = ("Apply rules", "Apply rules");
@@ -262,6 +268,7 @@ catalog! {
     plain categories_empty_title = ("No categories yet", "No categories yet");
     plain categories_empty_body = ("Add categories to group spending.", "Add categories to group spending.");
     plain category_add_heading = ("New category", "New category");
+    plain category_edit_title = ("Edit category", "Edit category");
     plain field_category_name = ("Category name", "Category name");
     plain category_saved = ("Category added", "Category added");
     plain category_renamed = ("Category renamed", "Category renamed");

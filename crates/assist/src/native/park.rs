@@ -388,7 +388,7 @@ pub(crate) struct Cx {
     pub now: String,
 }
 
-fn ok(output: Value) -> Ran {
+pub(super) fn ok(output: Value) -> Ran {
     Ran {
         ok: true,
         output,
@@ -398,7 +398,7 @@ fn ok(output: Value) -> Ran {
     }
 }
 
-fn refused(predicate: &str, reason: &str) -> Ran {
+pub(super) fn refused(predicate: &str, reason: &str) -> Ran {
     Ran {
         ok: false,
         output: Value::Null,
@@ -460,6 +460,11 @@ pub(crate) fn apply(
 ) -> Result<Ran, String> {
     match command {
         "note.create" => create_note(world, cx, input),
+        "person.add_note" => add_person_note(world, cx, input),
+        "document.create_text" => crate::native::park_document::create_text(world, cx, input),
+        "document.edit" => crate::native::park_document::edit(world, cx, input),
+        "txn.unlink_transfer" => crate::native::park_transfer::unlink(world, input),
+        "txn.link_transfer" => crate::native::park_transfer::link(world, input),
         "person.add" => add_person(world, cx, input),
         "container.create" => create_container(world, cx, input),
         "account.add" => add_account(world, cx, input),
@@ -468,6 +473,7 @@ pub(crate) fn apply(
         "measurement.log" | "measurement.clear" | "workout.log" => {
             crate::native::park_health::apply(world, &cx.now, command, input)
         }
+        "history.restore_many" => crate::native::park_history::apply(world, input),
         "task.edit" => edit_task(world, cx, input),
         "task.complete" => complete_task(world, cx, input),
         "task.cancel" => settle_task(world, cx, input, "cancelled"),
@@ -476,12 +482,14 @@ pub(crate) fn apply(
         "event.cancel" => cancel_event(world, input),
         "event.respond" => respond_event(world, input),
         "touch.log" => crate::native::park_people_log::apply(world, bin, &cx.now, command, input),
+        "person.move" => crate::native::park_person_list::apply(world, &cx.now, command, input),
         "account.set_opening"
         | "budget.set"
         | "budget.set_carry"
         | "category.add"
         | "txn.add"
         | "txn.edit"
+        | "txn.split"
         | "txn.categorize"
         | "rule.add"
         | "rule.edit"
@@ -584,6 +592,57 @@ fn create_note(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String>
     Ok(ok(json!({"id": id})))
 }
 
+fn add_person_note(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> {
+    let person_id = text(input, "id").unwrap_or_default();
+    let note_id = text(input, "note_id")
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| "error: Park needs the pre-minted note_id for person.add_note".to_owned())?;
+    let (title, body) = match (
+        text(input, "text"),
+        text(input, "title"),
+        text(input, "body"),
+    ) {
+        (Some(words), None, None) => {
+            let title = words
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .chars()
+                .take(60)
+                .collect::<String>();
+            (title, words.to_owned())
+        }
+        (None, Some(title), Some(body)) => (title.trim().to_owned(), body.to_owned()),
+        _ => return Err("error: person.add_note needs text or title and body".to_owned()),
+    };
+    if title.trim().is_empty() {
+        return Ok(refused(
+            "note_is_about_a_person",
+            "there is nothing written",
+        ));
+    }
+    let Some(person) = world.rows.get(&(Kind::Person, person_id.to_owned())) else {
+        return Ok(refused("note_is_about_a_person", "that person is not here"));
+    };
+    if person.trashed {
+        return Ok(refused("note_is_about_a_person", "that person is not here"));
+    }
+    let made = create_note(world, cx, &json!({"id":note_id,"title":title,"body":body}))?;
+    if !made.ok {
+        return Ok(made);
+    }
+    edge(
+        world,
+        (Kind::Note, note_id.to_owned()),
+        (Kind::Person, person_id.to_owned()),
+        Via::About,
+    );
+    Ok(ok(
+        json!({"id":note_id,"note_id":note_id,"created_ids":[note_id]}),
+    ))
+}
+
 fn add_person(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> {
     let (id, title) = create_identity(world, input, Kind::Person)?;
     if title.is_empty() {
@@ -616,13 +675,14 @@ fn add_person(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
 }
 
 fn create_container(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> {
-    let kind = match text(input, "kind") {
-        Some("notebook") => Kind::Notebook,
-        Some("folder") => Kind::Folder,
-        Some("album") => Kind::Album,
-        Some("task_list") | Some("list") => Kind::List,
-        Some(other) => return Err(format!("error: park does not model container kind {other}")),
-        None => return Err("error: container.create needs kind".to_owned()),
+    let container_kind =
+        text(input, "kind").ok_or_else(|| "error: container.create needs kind".to_owned())?;
+    let kind = match container_kind {
+        "notebook" => Kind::Notebook,
+        "folder" => Kind::Folder,
+        "album" => Kind::Album,
+        "task_list" | "list" => Kind::List,
+        other => return Err(format!("error: park does not model container kind {other}")),
     };
     let (id, title) = create_identity(world, input, kind)?;
     if title.is_empty() {
@@ -634,7 +694,9 @@ fn create_container(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, St
     if input.get("parent").is_some_and(|value| !value.is_null()) {
         return Err("error: park cannot model nested container placement".to_owned());
     }
-    let row = kind_key_row(kind, id, title, &cx.now);
+    let mut row = kind_key_row(kind, id, title, &cx.now);
+    row.extra
+        .insert("container_kind", container_kind.to_owned());
     world.rows.insert(row.key(), row);
     Ok(ok(json!({"id": id})))
 }
@@ -1962,12 +2024,15 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
         return Err("error: park needs both event start and end to project a time edit".to_owned());
     }
     let key = (Kind::Event, id.to_owned());
-    let Some(row) = world.rows.get_mut(&key) else {
+    let Some(existing) = world.rows.get(&key) else {
         return Ok(refused("event_is_live", &gone(world, id)));
     };
-    if row.trashed {
+    if existing.trashed {
         return Ok(refused("event_is_live", &gone(world, id)));
     }
+    // Stage the whole patch on a copy. A malformed time field must not leave title/status edits
+    // behind in the parked projection when the command is refused.
+    let mut row = existing.clone();
     let mut changed = false;
     if let Some(title) = title
         && row.name != title
@@ -1995,6 +2060,7 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
         if changed {
             row.updated.clone_from(&cx.now);
         }
+        world.rows.insert(key, row);
         return Ok(ok(json!({"id": id})));
     }
     let starts = text(input, "starts").expect("checked above");
@@ -2076,7 +2142,63 @@ fn edit_event(world: &mut World, cx: &Cx, input: &Value) -> Result<Ran, String> 
     if changed {
         row.updated.clone_from(&cx.now);
     }
+    world.rows.insert(key, row);
     Ok(ok(json!({"id": id})))
+}
+
+#[cfg(test)]
+mod event_edit_atomicity_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_time_does_not_leave_title_or_description_changes_in_world() {
+        let id = "event-1";
+        let mut world = World::default();
+        world.rows.insert(
+            (Kind::Event, id.to_owned()),
+            Row {
+                kind: Kind::Event,
+                id: id.to_owned(),
+                name: "Dentist".to_owned(),
+                date: Some(crate::native::dates::Stamp::parse("2026-06-15T09:00").unwrap()),
+                fields: BTreeMap::from([
+                    ("description", Val::Text("old note".to_owned())),
+                    ("duration", Val::Num(60)),
+                    ("status", Val::Enum("confirmed")),
+                ]),
+                trashed: false,
+                created: "2026-01-01T00:00:00.000Z".to_owned(),
+                updated: "2026-01-01T00:00:00.000Z".to_owned(),
+                extra: BTreeMap::from([
+                    ("starts_raw", "2026-06-15T09:00".to_owned()),
+                    ("ends_raw", "2026-06-15T10:00".to_owned()),
+                    ("timing", "floating".to_owned()),
+                ]),
+            },
+        );
+        let before = world.clone();
+        let result = apply(
+            &mut world,
+            &mut BTreeMap::new(),
+            &Cx {
+                now: "2026-06-01T00:00:00.000Z".to_owned(),
+            },
+            "event.edit",
+            &json!({
+                "id": id,
+                "title": "Changed title",
+                "description": "changed note",
+                "starts": "2026-06-15T11:00",
+                "ends": "not-a-time"
+            }),
+        );
+
+        assert!(result.is_err(), "invalid time must refuse the whole patch");
+        assert!(
+            drift(&world, &before).is_empty(),
+            "refusal must leave World unchanged"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -2777,6 +2899,11 @@ impl Session {
             .world
             .as_mut()
             .ok_or("error: a parking session has no patched world")?;
+        if command == "person.move"
+            && let Some(list_id) = input.get("list_id").and_then(Value::as_str)
+        {
+            world.hydrate_people_list(self.door.as_ref(), list_id)?;
+        }
         let ran = apply(world, &mut self.park.bin, &cx, command, input)?;
         if ran.ok
             && let Some(real) = real
@@ -3640,12 +3767,37 @@ impl Session {
                 };
             }
         };
-        let aliases = plan.aliases;
+        self.bind_pending_document_body_inverses(pending, &plan, &committed.settled_entities);
+        let settled_ids: std::collections::BTreeSet<&str> = committed
+            .settled_entities
+            .iter()
+            .map(|entity| entity.id.as_str())
+            .collect();
         let undo = committed
             .runs
             .into_iter()
-            .map(|ran| ran.inverse.unwrap_or_default())
+            .enumerate()
+            .map(|(execution_index, ran)| {
+                let body_edit_net_noop = plan
+                    .step_index(execution_index)
+                    .and_then(|step_index| pending.steps.get(step_index))
+                    .is_some_and(|step| {
+                        step.act.command == "document.edit"
+                            && step.input.get("body_text").is_some()
+                            && step
+                                .input
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .is_some_and(|id| !settled_ids.contains(id))
+                    });
+                if body_edit_net_noop {
+                    crate::native::door::Inverse::default()
+                } else {
+                    ran.inverse.unwrap_or_default()
+                }
+            })
             .collect();
+        let aliases = plan.aliases;
         let texts = pending
             .calls
             .iter()
@@ -3677,6 +3829,120 @@ impl Session {
             steps: pending.steps.len(),
             undo,
         }
+    }
+
+    /// Bind private body-edit Undo to the actual committed document heads. Park cannot predict a
+    /// revision. If a turn edits one document more than once, one inverse restores the original
+    /// body at the final revision; intermediate bodies never enter World or become separately
+    /// undoable states.
+    fn bind_pending_document_body_inverses(
+        &mut self,
+        pending: &PendingWrite,
+        plan: &PendingAtomicPlan<'_>,
+        settled: &[centraid_vault::SettledEntity],
+    ) {
+        let expected_ids: std::collections::BTreeSet<String> = pending
+            .steps
+            .iter()
+            .filter(|step| {
+                step.act.command == "document.edit" && step.input.get("body_text").is_some()
+            })
+            .filter_map(|step| {
+                step.input
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .collect();
+        if expected_ids.is_empty() {
+            return;
+        }
+        let mut last_step = BTreeMap::<String, usize>::new();
+        for execution_index in 0..pending.steps.len() {
+            let Some(step_index) = plan.step_index(execution_index) else {
+                continue;
+            };
+            let step = &pending.steps[step_index];
+            if step.act.command == "document.edit"
+                && step.input.get("body_text").is_some()
+                && let Some(id) = step.input.get("id").and_then(Value::as_str)
+            {
+                last_step.insert(id.to_owned(), execution_index);
+            }
+        }
+        let settled_revisions: BTreeMap<String, i64> = settled
+            .iter()
+            .map(|entity| (entity.id.clone(), entity.revision_head))
+            .collect();
+        let changed_ids: std::collections::BTreeSet<String> = expected_ids
+            .iter()
+            .filter(|id| settled_revisions.contains_key(*id))
+            .cloned()
+            .collect();
+        for (turn, inverses, not_undoable) in &mut self.writes {
+            if *turn != pending.turn {
+                continue;
+            }
+            let original = std::mem::take(inverses);
+            let mut first = BTreeMap::<String, crate::native::session::Inverse>::new();
+            let mut last_position = BTreeMap::<String, usize>::new();
+            for (position, inverse) in original.iter().enumerate() {
+                if inverse.act.command != "document.edit"
+                    || inverse.input.get("body_text").is_none()
+                {
+                    continue;
+                }
+                if let Some(id) = inverse.input.get("id").and_then(Value::as_str)
+                    && changed_ids.contains(id)
+                    && last_step.contains_key(id)
+                    && settled_revisions.contains_key(id)
+                {
+                    first
+                        .entry(id.to_owned())
+                        .or_insert_with(|| inverse.clone());
+                    last_position.insert(id.to_owned(), position);
+                }
+            }
+            for (position, inverse) in original.into_iter().enumerate() {
+                if inverse.act.command == "document.edit"
+                    && inverse.input.get("body_text").is_some()
+                    && let Some(id) = inverse.input.get("id").and_then(Value::as_str)
+                    && expected_ids.contains(id)
+                {
+                    if changed_ids.contains(id)
+                        && let (Some(revision), Some(last)) =
+                            (settled_revisions.get(id), last_position.get(id))
+                        && last == &position
+                        && let Some(mut canonical) = first.remove(id)
+                    {
+                        canonical.input["expected_rev"] = json!(revision);
+                        inverses.push(canonical);
+                    }
+                    continue;
+                }
+                inverses.push(inverse);
+            }
+            for id in &changed_ids {
+                let has_guarded = inverses.iter().any(|inverse| {
+                    inverse.act.command == "document.edit"
+                        && inverse.input.get("body_text").is_some()
+                        && inverse.input.get("id").and_then(Value::as_str) == Some(id.as_str())
+                        && inverse
+                            .input
+                            .get("expected_rev")
+                            .and_then(Value::as_i64)
+                            .is_some()
+                });
+                if !has_guarded {
+                    not_undoable.push(
+                        "a document body change has no committed revision receipt".to_owned(),
+                    );
+                }
+            }
+        }
+        self.writes.retain(|(turn, inverses, notes)| {
+            *turn != pending.turn || !inverses.is_empty() || !notes.is_empty()
+        });
     }
 
     /// A row the patch gave an id the vault replaced keeps its `#n` and its place in the undo

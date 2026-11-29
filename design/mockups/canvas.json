@@ -1761,6 +1761,22 @@
       "x": 0,
       "y": 18560
     },
+    "EventCancelConfirm.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "14 · Confirm cancelling an event or series",
+      "w": 390,
+      "x": 6030,
+      "y": 3480
+    },
+    "EventCancelConfirmDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "14 · Confirm cancelling an event or series · dark",
+      "w": 390,
+      "x": 6030,
+      "y": 3480
+    },
     "EventEditorRows.dc.html": {
       "h": 844,
       "page": "light",
@@ -1775,6 +1791,22 @@
       "title": "12 · Event editor, more rows · dark",
       "w": 390,
       "x": 5170,
+      "y": 3480
+    },
+    "EventOccurrenceEdit.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "13 · Edit one event day",
+      "w": 390,
+      "x": 5600,
+      "y": 3480
+    },
+    "EventOccurrenceEditDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "13 · Edit one event day · dark",
+      "w": 390,
+      "x": 5600,
       "y": 3480
     },
     "FilterMenu.dc.html": {
@@ -2561,6 +2593,22 @@
       "x": 470,
       "y": 4640
     },
+    "LockerVersionPreview.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "10 · Preview of an earlier Locker version",
+      "w": 390,
+      "x": 3680,
+      "y": 29520
+    },
+    "LockerVersionPreviewDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "10 · Preview of an earlier Locker version · dark",
+      "w": 390,
+      "x": 3680,
+      "y": 29520
+    },
     "Main.dc.html": {
       "h": 844,
       "page": "light",
@@ -2631,6 +2679,22 @@
       "title": "2 · Categories · dark",
       "w": 390,
       "x": 470,
+      "y": 10440
+    },
+    "MoneyCategoryEdit.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Money · Edit category",
+      "w": 390,
+      "x": 7520,
+      "y": 10440
+    },
+    "MoneyCategoryEditDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Money · Edit category · dark",
+      "w": 390,
+      "x": 7520,
       "y": 10440
     },
     "MoneyCategoryMergeConflict.dc.html": {
@@ -2847,6 +2911,22 @@
       "title": "4 · Recurring · dark",
       "w": 390,
       "x": 1410,
+      "y": 10440
+    },
+    "MoneyRuleEdit.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Money · Edit rule",
+      "w": 390,
+      "x": 7990,
+      "y": 10440
+    },
+    "MoneyRuleEditDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Money · Edit rule · dark",
+      "w": 390,
+      "x": 7990,
       "y": 10440
     },
     "MoneyRules.dc.html": {
@@ -5788,6 +5868,8 @@
     "CalendarStyleEdit.dc.html",
     "CustomRepeat.dc.html",
     "EventEditorRows.dc.html",
+    "EventOccurrenceEdit.dc.html",
+    "EventCancelConfirm.dc.html",
     "ImportReminders.dc.html",
     "Locker.dc.html",
     "LockerItem.dc.html",
@@ -6007,6 +6089,7 @@
     "VersionsPhoto.dc.html",
     "VersionsWorkout.dc.html",
     "VersionsLocker.dc.html",
+    "LockerVersionPreview.dc.html",
     "VersionPreview.dc.html",
     "NoteMenu.dc.html",
     "NoteLinks.dc.html",
@@ -6200,7 +6283,9 @@
     "HealthToday.dc.html",
     "MoneyCategoryMergeConflict.dc.html",
     "MoneyCategoryMergeConflictDark.dc.html",
-    "AndroidHealthRationale.dc.html"
+    "AndroidHealthRationale.dc.html",
+    "MoneyCategoryEdit.dc.html",
+    "MoneyRuleEdit.dc.html"
   ],
   "pages": [
     {

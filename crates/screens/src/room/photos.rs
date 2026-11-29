@@ -1763,7 +1763,10 @@ impl RoomScreen for AlbumsList {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
         handle_more_or_nav(e, tag).unwrap_or_default()
     }
 }
@@ -2284,7 +2287,10 @@ impl RoomScreen for PlacesList {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
         if let Some(out) = handle_more_or_nav(e, tag) {
             return out;
         }

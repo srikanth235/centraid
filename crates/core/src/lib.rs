@@ -82,6 +82,7 @@ pub mod stage;
 /// theirs, best-effort, declared as data. See `vault.proto`'s `FoundContent`.
 pub mod starters;
 pub mod vaults;
+pub(crate) mod words;
 
 /// Lane C's generated types, re-exported so a consumer needs one dependency.
 pub use centraid_api_proto::core_v1 as api_proto;

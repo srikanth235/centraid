@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Edit one event day (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button{font:inherit;color:inherit}</style>
+</helmet>
+<div data-theme="dark" style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--chip-stone);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);">
+  <div style="position:absolute;left:0;right:0;top:40px;bottom:0;background:var(--surface-page);border-radius:28px 28px 0 0;padding:10px 16px 0;box-sizing:border-box;overflow:hidden;">
+    <div style="display:flex;align-items:center;justify-content:space-between;height:48px;">
+      <button data-selector="form/cancel" aria-label="Cancel" style="width:44px;height:44px;border-radius:22px;border:1px solid var(--surface-border);background:var(--surface-card);display:flex;align-items:center;justify-content:center;color:var(--app-calendar);font-size:22px;">‹</button>
+      <span style="font-size:17px;font-weight:600;">Design review</span>
+      <button data-selector="form/save" style="height:44px;padding:0 18px;border-radius:22px;border:none;background:var(--app-calendar-fill);color:var(--on-fill);font-size:16px;font-weight:600;">Save this day</button>
+    </div>
+    <div style="font-size:22px;font-weight:700;margin:10px 4px 0;">Edit this day</div>
+    <div style="margin:6px 4px 0;font-size:15px;color:var(--text-meta);">Wednesday, November 4</div>
+    <div style="margin-top:14px;padding:13px 14px;border-radius:14px;background:var(--surface-card);border:1px solid var(--surface-line);font-size:14px;line-height:1.4;color:var(--text-meta);">
+      Time changes for this day only. Guests, reminders, links, and calendar stay with the series.
+    </div>
+    <div style="background:var(--surface-card);border-radius:16px;margin-top:14px;padding:0 14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;min-height:56px;border-bottom:1px solid var(--surface-line);">
+        <div><div style="font-size:16px;">All day</div><div style="font-size:13px;color:var(--text-meta);margin-top:2px;">No time set</div></div>
+        <span role="switch" aria-checked="false" data-selector="field/all_day" style="width:48px;height:28px;border-radius:16px;background:var(--surface-line);padding:3px;box-sizing:border-box;display:flex;align-items:center;"><span style="width:22px;height:22px;border-radius:50%;background:var(--surface-card);"></span></span>
+      </div>
+      <div data-selector="field/starts" style="display:flex;align-items:center;justify-content:space-between;min-height:58px;border-bottom:1px solid var(--surface-line);">
+        <span style="font-size:16px;">Starts</span><span style="font-size:16px;color:var(--app-calendar);font-weight:600;">Wed 4 Nov · 15:00</span>
+      </div>
+      <div data-selector="field/ends" style="display:flex;align-items:center;justify-content:space-between;min-height:58px;">
+        <span style="font-size:16px;">Ends</span><span style="font-size:16px;color:var(--app-calendar);font-weight:600;">Wed 4 Nov · 16:00</span>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic { renderVals(){return{};} }
+</script>
+</body>
+</html>

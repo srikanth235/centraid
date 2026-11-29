@@ -1,11 +1,15 @@
 //! Screen builders turn read results into rooms and handle their events without retaining rebuildable state.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::read::{ReadContext, ReadDecl};
+use centraid_domain::read::{Answer, Args, RELOAD_CAP, Read, ReadContext, ReadDecl};
+use std::collections::BTreeSet;
 
 use super::door::Door;
 use super::selector::Sel;
 use super::ui::Ui;
+use crate::strings::{Locale, shared};
+
+const EN: Locale = Locale::En;
 
 /// What an event carried, beside the selector it named.
 #[derive(Debug, Clone, PartialEq)]
@@ -197,25 +201,74 @@ impl<'a> Build<'a> {
         result.map_err(|error| super::door::Refused(error.to_string()))
     }
 
-    /// Reload a paged read up to `loaded` rows and record its tables for auto-reload.
+    /// Reload a paged read up to `loaded` rows using bounded cursor pages, and record its tables
+    /// for auto-reload. The initial page may use the registered reload cap; later pages use the
+    /// read's own bound so a More selector never repeats the capped prefix.
     ///
     /// # Errors
     /// The door's or reader's refusal.
     pub fn reload<R: 'static>(
         &mut self,
-        read: &centraid_domain::read::Read<R>,
-        args: &centraid_domain::read::Args,
+        read: &Read<R>,
+        args: &Args,
         loaded: usize,
-    ) -> Result<centraid_domain::read::Answer<R>, super::door::Refused> {
+    ) -> Result<Answer<R>, super::door::Refused> {
         self.reads.record(&read.decl);
-        let result = match self.reader() {
-            Ok(reader) => reader.reload(read, args, loaded),
-            Err(error) => return Err(error),
+        let target = loaded.max(read.decl.bound);
+        let initial_limit = target.min(RELOAD_CAP);
+        let first = match self.reader() {
+            Ok(reader) => reader.reload(read, args, initial_limit),
+            Err(error) => {
+                self.read_failed = true;
+                return Err(error);
+            }
         };
-        if result.is_err() {
+        let mut answer = match first {
+            Ok(answer) => answer,
+            Err(error) => {
+                self.read_failed = true;
+                return Err(super::door::Refused(error.to_string()));
+            }
+        };
+        if answer.rows.is_empty() && answer.next.is_some() {
             self.read_failed = true;
+            return Err(super::door::Refused(shared::read_failed(EN)));
         }
-        result.map_err(|error| super::door::Refused(error.to_string()))
+
+        let mut seen_cursors = BTreeSet::new();
+        let mut rows = std::mem::take(&mut answer.rows);
+        while rows.len() < target {
+            let Some(cursor) = answer.next.take() else {
+                break;
+            };
+            if !seen_cursors.insert(cursor.clone()) {
+                self.read_failed = true;
+                return Err(super::door::Refused(shared::read_failed(EN)));
+            }
+            let page = match self.reader() {
+                Ok(reader) => reader.run(read, &args.clone().after(cursor)),
+                Err(error) => {
+                    self.read_failed = true;
+                    return Err(error);
+                }
+            };
+            answer = match page {
+                Ok(page) => page,
+                Err(error) => {
+                    self.read_failed = true;
+                    return Err(super::door::Refused(error.to_string()));
+                }
+            };
+            if answer.rows.is_empty() && answer.next.is_some() {
+                self.read_failed = true;
+                return Err(super::door::Refused(shared::read_failed(EN)));
+            }
+            rows.append(&mut answer.rows);
+        }
+        Ok(Answer {
+            rows,
+            next: answer.next,
+        })
     }
 
     /// Reload when a commit writes any of `tables`, for what the room read through the core's own
@@ -251,6 +304,9 @@ pub trait RoomScreen: Send {
 
     /// Force sensitive screens to their closed state after a lifecycle relock failure.
     fn force_locked_wall(&mut self) {}
+
+    /// Drop transient, non-persisted values before this room is covered or left.
+    fn clear_ephemeral(&mut self) {}
 
     /// An event that is the screen's own: a `Handler::Tag`, a field's change, a canvas event.
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
