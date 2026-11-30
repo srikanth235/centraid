@@ -113,7 +113,7 @@ pub(super) fn kind_label(kind: &str) -> String {
         "notebook" => shared::search_kind_notebook(EN),
         "folder" => shared::search_kind_folder(EN),
         "album" => shared::search_kind_album(EN),
-        _ => kind.to_owned(),
+        _ => crate::strings::enum_words(kind),
     }
 }
 
@@ -1018,12 +1018,12 @@ impl RoomScreen for Home {
                                     route_for_entity(&r.entity, &r.id)
                                 }),
                             )
-                            .meta(if r.in_earlier_version {
-                                "In an earlier version"
+                            .meta(&if r.in_earlier_version {
+                                "In an earlier version".to_owned()
                             } else if r.snippet.is_empty() {
-                                heading.as_str()
+                                String::new()
                             } else {
-                                &r.snippet
+                                super::search_view::excerpt(&r.snippet)
                             })
                             .into_block()
                         })

@@ -428,7 +428,10 @@ impl RoomScreen for MatchHandsRoom {
                 .rows
                 .iter()
                 .map(|proposal| {
-                    let meta = fill(&words::match_hand_meta(EN), &[("day", &proposal.hand_day)]);
+                    let meta = fill(
+                        &words::match_hand_meta(EN),
+                        &[("day", &crate::kit::civil::day_month(EN, &proposal.hand_day))],
+                    );
                     blocks::row(
                         &mut b.sel,
                         &format!("hand/{}", proposal.hand_id),
@@ -522,7 +525,10 @@ impl RoomScreen for MatchCandidatesRoom {
                 None,
             )]
         } else {
-            let hand_meta = fill(&words::match_hand_meta(EN), &[("day", &hand.posted_on)]);
+            let hand_meta = fill(
+                &words::match_hand_meta(EN),
+                &[("day", &crate::kit::civil::day_month(EN, &hand.posted_on))],
+            );
             let mut rows = vec![
                 blocks::still_row(&mut b.sel, "hand/selected", &hand.title)
                     .meta(&hand_meta)
@@ -535,7 +541,10 @@ impl RoomScreen for MatchCandidatesRoom {
             rows.extend(candidates.rows.iter().map(|candidate| {
                 let meta = fill(
                     &words::match_statement_meta(EN),
-                    &[("day", &candidate.statement_day)],
+                    &[(
+                        "day",
+                        &crate::kit::civil::day_month(EN, &candidate.statement_day),
+                    )],
                 );
                 blocks::row(
                     &mut b.sel,
@@ -645,10 +654,16 @@ impl RoomScreen for MatchConfirmRoom {
                 );
             }
         };
-        let hand_meta = fill(&words::match_hand_meta(EN), &[("day", &hand.posted_on)]);
+        let hand_meta = fill(
+            &words::match_hand_meta(EN),
+            &[("day", &crate::kit::civil::day_month(EN, &hand.posted_on))],
+        );
         let statement_meta = fill(
             &words::match_statement_meta(EN),
-            &[("day", &statement.posted_on)],
+            &[(
+                "day",
+                &crate::kit::civil::day_month(EN, &statement.posted_on),
+            )],
         );
         let details = vec![
             blocks::still_row(&mut b.sel, "hand", &hand.title)

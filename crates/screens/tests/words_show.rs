@@ -68,7 +68,7 @@ fn a_failed_owner_check_keeps_the_words_hidden_and_says_so_with_a_way_to_try_aga
     assert_eq!(state.title, "Your recovery key");
     assert_eq!(
         state.notice,
-        "Couldn't confirm it's you, so your recovery key stays hidden."
+        "Couldn’t confirm it’s you, so your recovery key stays hidden."
     );
     assert_eq!(state.primary_label, "Show recovery key");
     assert_eq!(state.secondary_label, "Cancel");
@@ -93,7 +93,7 @@ fn verified_reads_the_store_the_words_show_on_a_secure_screen_and_saved_drops_th
     assert!(state.secure);
     assert_eq!(state.words.len(), 24);
     assert_eq!(state.words[23].word, "art");
-    assert_eq!(state.primary_label, "I've saved it");
+    assert_eq!(state.primary_label, "I’ve saved it");
     assert_eq!(state.save_label, "Save a copy");
     assert!(!phone.shell.device.contains_key(secrets::WORDS_SAVED));
     phone.send_show(K::SaveCopy(wire::WordsSaveCopy {}));

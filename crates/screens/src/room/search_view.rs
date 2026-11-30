@@ -93,12 +93,12 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
                         action,
                     )
                     .selected(selected)
-                    .meta(if target.in_earlier_version {
-                        "In an earlier version"
+                    .meta(&if target.in_earlier_version {
+                        "In an earlier version".to_owned()
                     } else if target.snippet.is_empty() {
-                        heading.as_str()
+                        String::new()
                     } else {
-                        &target.snippet
+                        excerpt(&target.snippet)
                     })
                     .into_block()
                 })
@@ -113,6 +113,30 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
             section.into_block()
         })
         .collect()
+}
+
+/// A search excerpt as a member reads it: the match markers `⟦…⟧` and a note link's `[[…]]`
+/// dropped, the words kept.
+#[must_use]
+pub fn excerpt(snippet: &str) -> String {
+    unlinked(&snippet.replace(['⟦', '⟧'], ""))
+}
+
+/// `[[Lisbon]]` as `Lisbon`; a `[[` with no `]]` after it is a word a member typed and stays.
+#[must_use]
+pub fn unlinked(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find("[[") {
+        let Some(close) = rest[open + 2..].find("]]") else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        out.push_str(&rest[open + 2..open + 2 + close]);
+        rest = &rest[open + 2 + close + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Add the Ask row and any correction to the shared search field.
@@ -239,4 +263,23 @@ fn is_container(kind: &str) -> bool {
 
 fn unavailable() -> String {
     "Search is unavailable right now. Try again.".to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{excerpt, unlinked};
+
+    #[test]
+    fn an_excerpt_shows_words_not_markers() {
+        assert_eq!(
+            excerpt("we drive to the ⟦cabin⟧ by the lake"),
+            "we drive to the cabin by the lake"
+        );
+        assert_eq!(excerpt("after ⟦[[Walks]]⟧ today"), "after Walks today");
+        assert_eq!(
+            unlinked("Type [[ in a note to link to another one."),
+            "Type [[ in a note to link to another one."
+        );
+        assert_eq!(unlinked("see [[A]] and [[B]]"), "see A and B");
+    }
 }

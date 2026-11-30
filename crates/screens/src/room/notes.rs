@@ -428,7 +428,7 @@ fn build_note_row(
 }
 
 /// The first line of the body that is not the title, as plain words: list, checklist, quote
-/// and heading marks and `[[` `]]` dropped.
+/// and heading marks dropped, a `[[link]]` as its words.
 fn snippet_of(head: &str, title: &str) -> String {
     head.lines()
         .map(|line| {
@@ -439,10 +439,7 @@ fn snippet_of(head: &str, title: &str) -> String {
                     break;
                 }
             }
-            line.trim_start_matches('#')
-                .trim()
-                .replace("[[", "")
-                .replace("]]", "")
+            super::search_view::unlinked(line.trim_start_matches('#').trim())
         })
         .filter(|line| !line.is_empty())
         .find(|line| line != title.trim())
@@ -2377,13 +2374,7 @@ impl RoomScreen for NotesTrash {
                     } else {
                         row.title.clone()
                     };
-                    let meta = format!(
-                        "{} {} · {} {}",
-                        shared::trash_deleted(EN),
-                        &short_day(b.door, &row.deleted_at),
-                        shared::trash_erased(EN),
-                        short_day(b.door, &row.purge_at)
-                    );
+                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
@@ -2415,7 +2406,7 @@ impl RoomScreen for NotesTrash {
             content.push(blocks::trash_block(trash));
         }
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(content)
             .build()

@@ -292,6 +292,22 @@ fn latest_revision(
     Ok(answer.rows.first().map(|row| row.seq))
 }
 
+/// The title a toast names one record by, while it is live; `None` for none or an untitled one.
+fn live_title(ctx: &dyn RoomCtx, entity_id: &str) -> Option<String> {
+    let reader = ctx.reader().ok()?;
+    reader
+        .run(
+            &centraid_domain::apps::entity::META_BY_ID,
+            &centraid_domain::read::Args::new().text("id", entity_id),
+        )
+        .ok()?
+        .rows
+        .into_iter()
+        .next()
+        .map(|row| row.title)
+        .filter(|title| !title.trim().is_empty())
+}
+
 impl CtxDoor<'_> {
     fn key(&self) -> String {
         format!(
@@ -502,6 +518,16 @@ impl Door for CtxDoor<'_> {
 
     fn act(&self, act: &Act) -> std::result::Result<Done, Refused> {
         let decl = decl_of(&act.name).ok_or_else(|| Refused(words::act_refused(Locale::En)))?;
+        let only_id = act
+            .input
+            .get("ids")
+            .and_then(serde_json::Value::as_array)
+            .filter(|ids| ids.len() == 1)
+            .and_then(|ids| ids[0].as_str())
+            .map(str::to_owned);
+        let trashed_title = (decl.verb == "trash")
+            .then(|| only_id.as_deref().and_then(|id| live_title(self.ctx, id)))
+            .flatten();
         let outcome = if act.quiet {
             Self::settle(
                 self.ctx
@@ -852,9 +878,22 @@ impl Door for CtxDoor<'_> {
                 |generation| Some(generation.saturating_add(1)),
             );
         }
+        let named = |template: String, title: Option<String>, generic: String| {
+            title.map_or(generic, |title| {
+                crate::strings::fill(&template, &[("title", &title)])
+            })
+        };
         let sentence = match decl.verb {
-            "trash" => words::act_trashed(Locale::En),
-            "restore" => words::act_restored(Locale::En),
+            "trash" => named(
+                crate::strings::shared::trash_moved(Locale::En),
+                trashed_title,
+                words::act_trashed(Locale::En),
+            ),
+            "restore" => named(
+                crate::strings::shared::trash_restored(Locale::En),
+                only_id.as_deref().and_then(|id| live_title(self.ctx, id)),
+                words::act_restored(Locale::En),
+            ),
             _ => words::act_done(Locale::En),
         };
         Ok(Done {

@@ -99,7 +99,6 @@ catalog! {
     plain discard_confirm = ("Discard", "Discard");
     plain discard_keep = ("Keep editing", "Keep editing");
     plain error_not_found = ("Reminder not found.", "Reminder not found.");
-    plain trash_title = ("Reminders trash", "Reminders trash");
     plain purge_title = ("Erase forever?", "Erase forever?");
     plain purge_body = ("This item leaves this vault for good.", "This item leaves this vault for good.");
     plain trash_list_title = ("Move list to trash?", "Move list to trash?");

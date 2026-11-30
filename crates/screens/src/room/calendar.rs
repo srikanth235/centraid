@@ -2688,8 +2688,8 @@ impl RoomScreen for EventDetailRoom {
         if let Some(sn) = &snooze {
             facts.push(blocks::fact(
                 &words::fact_snoozed(EN),
-                &sn.until,
-                wire::RoomFactKind::Date,
+                &super::said::moment(EN, b.door, &sn.until),
+                wire::RoomFactKind::Text,
             ));
         }
 
@@ -4654,7 +4654,7 @@ impl RoomScreen for CalendarTrash {
             Ok(rows) => rows,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&words::trash_title(EN))
+                    .title(&shared::trash_title(EN))
                     .back(&mut b.sel, &words::app_title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
@@ -4710,7 +4710,7 @@ impl RoomScreen for CalendarTrash {
             ))
         };
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&words::trash_title(EN))
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::app_title(EN))
             .ready(vec![block])
             .build()

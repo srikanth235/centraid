@@ -87,11 +87,6 @@ fn a_figure_comes_apart_into_its_number_and_its_unit_word() {
 #[test]
 fn a_size_reads_byte_for_byte_as_the_vaults_phrase_whatever_the_switch() {
     for count in [
-        -1,
-        0,
-        1,
-        2,
-        999,
         1_000,
         1_536,
         999_999,
@@ -111,6 +106,28 @@ fn a_size_reads_byte_for_byte_as_the_vaults_phrase_whatever_the_switch() {
             assert_eq!(format!("{number} {unit}"), format_byte_size(count));
         }
     }
+}
+
+#[test]
+fn a_size_under_a_kilobyte_is_said_in_kilobytes_never_bytes() {
+    for pref in [UnitsPref::Metric, UnitsPref::Imperial] {
+        for (count, want) in [
+            (-1_i64, "0 KB"),
+            (0, "0 KB"),
+            (1, "1 KB"),
+            (767, "1 KB"),
+            (999, "1 KB"),
+        ] {
+            assert_eq!(said(Quantity::bytes(count), pref), want, "{count}");
+            let (number, unit) = Quantity::bytes(count).figure(EN, pref);
+            assert_eq!(format!("{number} {unit}"), want, "{count}");
+        }
+    }
+    assert_eq!(said(Quantity::bytes(6_144), UnitsPref::Metric), "6 KB");
+    assert_eq!(
+        said(Quantity::bytes(2_100_000), UnitsPref::Metric),
+        "2.1 MB"
+    );
 }
 
 #[test]

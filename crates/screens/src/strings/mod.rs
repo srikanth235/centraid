@@ -159,6 +159,17 @@ pub fn fill(template: &str, holes: &[(&str, &str)]) -> String {
         })
 }
 
+/// A stored code a member may still meet (`credit_card`, `in_progress`) as words: `Credit card`.
+/// Only a fallback for a code no table names yet; never the code itself.
+#[must_use]
+pub fn enum_words(code: &str) -> String {
+    let spaced = code.replace(['_', '-'], " ");
+    let mut chars = spaced.trim().chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 // The proof screen's sentences (`proof.counter`), kept with the runtime's own
 // tests. A plain entry repeats its text in both slots so the table stays one
 // shape.
@@ -182,6 +193,13 @@ mod tests {
         assert_eq!(counter_count(Locale::En, 1), "1 upcoming event");
         assert_eq!(counter_count(Locale::En, 0), "0 upcoming events");
         assert_eq!(counter_count(Locale::En, 12), "12 upcoming events");
+    }
+
+    #[test]
+    fn a_code_reads_as_words() {
+        assert_eq!(enum_words("credit_card"), "Credit card");
+        assert_eq!(enum_words("in-progress"), "In progress");
+        assert_eq!(enum_words(""), "");
     }
 
     #[test]

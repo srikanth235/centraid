@@ -19,7 +19,7 @@ catalog! {
     );
     plain primary = ("Pair", "Pair");
     plain pairing = ("Pairing with your backup device…", "Pairing with your backup device…");
-    plain paired_title = ("Check it's your backup device", "Check it's your backup device");
+    plain paired_title = ("Check it’s your backup device", "Check it’s your backup device");
     plain failed_title = ("Not paired", "Not paired");
     plain needs_words_title = ("Enter your recovery key first", "Enter your recovery key first");
     plain needs_words = (
@@ -32,28 +32,28 @@ catalog! {
     );
     plain words_action = ("Enter your recovery key", "Enter your recovery key");
     plain unreachable = (
-        "No answer from your backup device. Check it's awake and on the same network.",
-        "No answer from your backup device. Check it's awake and on the same network."
+        "No answer from your backup device. Check it’s awake and on the same network.",
+        "No answer from your backup device. Check it’s awake and on the same network."
     );
     plain not_a_code = (
-        "That code didn't work. Run “centraid-gateway pair” again for a new one.",
-        "That code didn't work. Run “centraid-gateway pair” again for a new one."
+        "That code didn’t work. Run “centraid-gateway pair” again for a new one.",
+        "That code didn’t work. Run “centraid-gateway pair” again for a new one."
     );
     plain not_taken = (
-        "That code didn't work. Run “centraid-gateway pair” again for a new one.",
-        "That code didn't work. Run “centraid-gateway pair” again for a new one."
+        "That code didn’t work. Run “centraid-gateway pair” again for a new one.",
+        "That code didn’t work. Run “centraid-gateway pair” again for a new one."
     );
     plain moved = (
         "This vault moved to your other phone. Restore it with your recovery key to pair here.",
         "This vault moved to your other phone. Restore it with your recovery key to pair here."
     );
     plain nothing_to_compare = (
-        "Couldn't verify your backup device, so it didn't pair. Try again.",
-        "Couldn't verify your backup device, so it didn't pair. Try again."
+        "Couldn’t verify your backup device, so it didn’t pair. Try again.",
+        "Couldn’t verify your backup device, so it didn’t pair. Try again."
     );
     plain paired_line = (
-        "Paired with {where}. Check the number below matches the safety number “centraid-gateway pair” printed on {who}. If it doesn't, pair again on a network you trust.",
-        "Paired with {where}. Check the number below matches the safety number “centraid-gateway pair” printed on {who}. If it doesn't, pair again on a network you trust."
+        "Paired with {where}. Check the number below matches the safety number “centraid-gateway pair” printed on {who}. If it doesn’t, pair again on a network you trust.",
+        "Paired with {where}. Check the number below matches the safety number “centraid-gateway pair” printed on {who}. If it doesn’t, pair again on a network you trust."
     );
     plain paired_at = ("{who} at {address}", "{who} at {address}");
     plain safety_label = ("Safety number", "Safety number");

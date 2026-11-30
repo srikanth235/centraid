@@ -1581,7 +1581,7 @@ impl RoomScreen for PersonDetail {
         let noun = if is_self {
             words::my_card(EN)
         } else {
-            shared::trash_noun_person(EN)
+            String::new()
         };
         let mut hero = blocks::hero(&person.title)
             .mark(avatar(&person.title, &person.id))
@@ -1894,11 +1894,11 @@ impl RoomScreen for PersonDetail {
                     &title,
                     Handler::Tag(format!("open:{kind}:{}", other.0)),
                 )
-                .meta(&kind)
+                .meta(&super::home::kind_label(&kind))
                 .menu(super::link_picker::unlink_menu(&mut b.sel, &other.0))
             };
             if !kind.is_empty() {
-                row = row.meta(&kind);
+                row = row.meta(&super::home::kind_label(&kind));
             }
             linked_items.push(row.build());
         }
@@ -1945,7 +1945,7 @@ impl RoomScreen for PersonDetail {
                     &title,
                     Handler::Tag(format!("open:{kind}:{id}")),
                 )
-                .meta(&kind)
+                .meta(&super::home::kind_label(&kind))
                 .build()
             })
             .collect();
@@ -4034,13 +4034,7 @@ impl RoomScreen for PeopleTrash {
                 .rows
                 .iter()
                 .map(|row| {
-                    let meta = format!(
-                        "{} {} · {} {}",
-                        shared::trash_deleted(EN),
-                        day_words(&row.deleted_at),
-                        shared::trash_erased(EN),
-                        day_words(&row.purge_at),
-                    );
+                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
                     let title = if row.title.is_empty() {
                         shared::trash_untitled(EN)
                     } else {
@@ -4078,7 +4072,7 @@ impl RoomScreen for PeopleTrash {
         };
 
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
             .build()

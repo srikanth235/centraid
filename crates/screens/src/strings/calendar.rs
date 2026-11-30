@@ -182,7 +182,6 @@ catalog! {
     plain error_ics_empty = ("No events found in that file.", "No events found in that file.");
     plain error_ics_invalid = ("That calendar file contains events this app cannot import safely.", "That calendar file contains events this app cannot import safely.");
     plain error_not_found = ("Event not found.", "Event not found.");
-    plain trash_title = ("Calendar trash", "Calendar trash");
     plain purge_title = ("Erase forever?", "Erase forever?");
     plain purge_body = ("This item leaves this vault for good.", "This item leaves this vault for good.");
     plain trash_calendar_title = ("Move calendar to trash?", "Move calendar to trash?");

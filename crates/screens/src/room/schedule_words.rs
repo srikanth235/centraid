@@ -5,6 +5,12 @@
 use crate::kit::civil;
 use crate::strings::{Locale, reminders as words};
 
+/// A stored RRULE as the words a member reads (`Weekly`, `Monthly, on the 3rd`), never the rule.
+#[must_use]
+pub fn repeat(locale: Locale, rule: &str) -> String {
+    crate::strings::calendar::calendar_repeat_rule(locale, rule)
+}
+
 #[must_use]
 pub fn due_label(
     locale: Locale,
@@ -42,6 +48,12 @@ pub fn due_label(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repeat_reads_as_words_never_the_rule() {
+        assert_eq!(repeat(Locale::En, "FREQ=WEEKLY"), "Weekly");
+        assert!(!repeat(Locale::En, "FREQ=MONTHLY;BYMONTHDAY=3").contains("FREQ"));
+    }
 
     #[test]
     fn an_overdue_day_counts_back() {

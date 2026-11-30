@@ -853,7 +853,7 @@ impl RoomScreen for LibraryPage {
                 content.push(blocks::empty(
                     glyph("Image", "photos"),
                     &words::empty_filtered_photos(EN),
-                    &words::empty_filtered_photos(EN),
+                    "",
                     Some(clear_filters),
                 ));
             } else if term.is_empty() {
@@ -3398,13 +3398,7 @@ impl RoomScreen for PhotosTrash {
                     } else {
                         row.title.clone()
                     };
-                    let meta = format!(
-                        "{} {} · {} {}",
-                        shared::trash_deleted(EN),
-                        day_words(&row.deleted_at),
-                        shared::trash_erased(EN),
-                        day_words(&row.purge_at)
-                    );
+                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
@@ -3436,7 +3430,7 @@ impl RoomScreen for PhotosTrash {
             content.push(blocks::trash_block(trash));
         }
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(content)
             .build()

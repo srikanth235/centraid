@@ -2514,13 +2514,8 @@ impl RoomScreen for LockerTrash {
                     } else {
                         item.title.clone()
                     };
-                    let meta = format!(
-                        "{} {} · {} {}",
-                        shared::trash_deleted(EN),
-                        &item.deleted_at[..10.min(item.deleted_at.len())],
-                        shared::trash_erased(EN),
-                        &item.purge_at[..10.min(item.purge_at.len())],
-                    );
+                    let meta =
+                        super::said::trash_line(EN, b.door, &item.deleted_at, &item.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", item.id),
@@ -2549,7 +2544,7 @@ impl RoomScreen for LockerTrash {
         };
 
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .secure()
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)

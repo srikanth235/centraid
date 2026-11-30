@@ -71,7 +71,7 @@ fn the_words_of_a_vault_on_its_own_key_show_on_a_secure_screen() {
         format!("Word 1, {}", state.words[0].word)
     );
     assert_eq!(state.save_label, "Save a copy");
-    assert_eq!(state.primary_label, "I've saved it");
+    assert_eq!(state.primary_label, "I’ve saved it");
     assert_eq!(state.secondary_label, "Cancel");
     assert!(!state.finished);
 }
@@ -220,7 +220,7 @@ fn a_founding_that_is_refused_says_so_and_try_again_founds_on_the_same_words() {
     phone.primary_make();
     let state = phone.make();
     assert_eq!(state.phase, Phase::Failed as i32);
-    assert_eq!(state.notice, "Couldn't make the vault. Try again.");
+    assert_eq!(state.notice, "Couldn’t make the vault. Try again.");
     assert_eq!(state.primary_label, "Try again");
     assert_eq!(state.secondary_label, "Cancel");
     // The keep happened once; try again founds without keeping again.
@@ -256,7 +256,7 @@ fn a_store_that_took_nothing_refuses_the_keep_and_try_again_keeps_the_same_words
     assert_eq!(state.phase, Phase::Failed as i32);
     assert_eq!(
         state.notice,
-        "Couldn't keep your recovery key on this phone. Try again."
+        "Couldn’t keep your recovery key on this phone. Try again."
     );
     assert!(phone.keeper.log().is_empty(), "nothing is founded unkept");
     // THE WORDS ARE STILL HELD, so "Try again" keeps the same ones and founds.
@@ -285,7 +285,7 @@ fn a_vault_on_its_own_words_is_named_minted_shown_as_its_own_kept_under_its_entr
     assert!(state.own_on);
     assert_eq!(
         state.body,
-        "It gets its own recovery key, with a copy in your main vault's Locker. Your other key can't open it."
+        "It gets its own recovery key, with a copy in your main vault’s Locker. Your other key can’t open it."
     );
     // NO NAME, NO VAULT: the name is how a restore lists it.
     assert!(!state.primary_enabled);

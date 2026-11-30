@@ -334,7 +334,14 @@ fn home_tile_opens_people_and_list_flows_work() {
     )
     .remove(0);
     assert!(snapshot::render(searched.room.as_ref().unwrap()).contains("Priya Nair"));
-    assert!(!snapshot::render(searched.room.as_ref().unwrap()).contains("Rohan Patel"));
+    assert!(
+        !snapshot::render(&{
+            let mut room = searched.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Rohan Patel")
+    );
 
     let detail = send(
         &handle,
@@ -383,7 +390,15 @@ fn home_tile_opens_people_and_list_flows_work() {
     .remove(0);
     let status = trashed.room.as_ref().unwrap().status_line.as_ref().unwrap();
     assert_eq!(status.action_label, "Undo");
-    assert!(!snapshot::render(trashed.room.as_ref().unwrap()).contains("Rohan Patel"));
+    assert_eq!(status.sentence, "Rohan Patel moved to trash");
+    assert!(
+        !snapshot::render(&{
+            let mut room = trashed.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Rohan Patel")
+    );
 
     let undone = send(&handle, people.instance, tap("status/undo")).remove(0);
     assert!(snapshot::render(undone.room.as_ref().unwrap()).contains("Rohan Patel"));
@@ -1025,7 +1040,14 @@ fn list_members_can_be_added_removed_and_survive_list_deletion() {
         tap(&format!("row/{ROHAN_ID}/remove")),
     )
     .remove(0);
-    assert!(!snapshot::render(removed.room.as_ref().unwrap()).contains("Rohan Patel"));
+    assert!(
+        !snapshot::render(&{
+            let mut room = removed.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Rohan Patel")
+    );
     assert!(snapshot::render(removed.room.as_ref().unwrap()).contains("Priya Nair"));
     assert_eq!(
         removed
@@ -1134,7 +1156,14 @@ fn people_trash_restore_and_purge_have_observable_results() {
         tap(&format!("trash/{ROHAN_ID}/restore")),
     )
     .remove(0);
-    assert!(!snapshot::render(restored.room.as_ref().unwrap()).contains("Rohan Patel"));
+    assert!(
+        !snapshot::render(&{
+            let mut room = restored.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Rohan Patel")
+    );
     let people = open(&handle, "people", "home", true);
     assert!(snapshot::render(people.room.as_ref().unwrap()).contains("Rohan Patel"));
 

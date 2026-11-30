@@ -1632,7 +1632,7 @@ impl RoomScreen for TaskDetailRoom {
         if let Some(rule) = &task.rule {
             facts.push(blocks::fact(
                 &words::fact_repeat(EN),
-                rule,
+                &super::schedule_words::repeat(EN, rule),
                 wire::RoomFactKind::Text,
             ));
         }
@@ -1646,8 +1646,8 @@ impl RoomScreen for TaskDetailRoom {
         if let Some(sn) = &snooze {
             facts.push(blocks::fact(
                 &words::fact_snoozed(EN),
-                &sn.until,
-                wire::RoomFactKind::Date,
+                &super::said::moment(EN, b.door, &sn.until),
+                wire::RoomFactKind::Text,
             ));
         }
 
@@ -2919,7 +2919,7 @@ impl RoomScreen for RemindersTrash {
             Ok(ans) => ans,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&words::trash_title(EN))
+                    .title(&shared::trash_title(EN))
                     .back(&mut b.sel, &words::app_title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
@@ -2929,7 +2929,7 @@ impl RoomScreen for RemindersTrash {
             Ok(answer) => answer.rows.first().copied().unwrap_or_default(),
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&words::trash_title(EN))
+                    .title(&shared::trash_title(EN))
                     .back(&mut b.sel, &words::app_title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
@@ -2948,19 +2948,7 @@ impl RoomScreen for RemindersTrash {
                 .rows
                 .iter()
                 .map(|row| {
-                    let meta = format!(
-                        "{} {} · {} {}",
-                        shared::trash_deleted(EN),
-                        crate::kit::civil::day_month(
-                            EN,
-                            row.deleted_at.get(..10).unwrap_or(&row.deleted_at)
-                        ),
-                        shared::trash_erased(EN),
-                        crate::kit::civil::day_month(
-                            EN,
-                            row.purge_at.get(..10).unwrap_or(&row.purge_at)
-                        ),
-                    );
+                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
@@ -2992,7 +2980,7 @@ impl RoomScreen for RemindersTrash {
             blocks::trash_block(trash)
         };
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&words::trash_title(EN))
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::app_title(EN))
             .ready(vec![block])
             .build()

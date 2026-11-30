@@ -1,5 +1,5 @@
 room pushed_page key="people/trash"
-  header title="Trash · 1"
+  header title="Trash"
     back "People" #back
   ready
     trash "Trash · 1" retention="30 days, then erased"

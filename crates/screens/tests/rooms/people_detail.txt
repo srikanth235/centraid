@@ -11,7 +11,7 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
           item "Merge" #menu/merge
           item "Move to trash" destructive #menu/trash
   ready
-    hero "Priya Nair" noun="person" mark=initials:PN/rose/round chips="Starred"
+    hero "Priya Nair" mark=initials:PN/rose/round chips="Starred"
       line "Architect · Studio North"
       line "Pri"
       line "Design week 2024"
@@ -34,7 +34,7 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
     section #with/catch_ups "Touches"
       row #with/catch_ups/01900000-0000-7000-8000-000000000080 "Call"
     linked "Linked"
-      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="note"
+      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note"
         menu #linked/01900000-0000-7000-8000-000000000090/menu
           section
             item "Remove link" #linked/01900000-0000-7000-8000-000000000090/unlink

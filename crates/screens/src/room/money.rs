@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, money as reads};
-use centraid_domain::money::{self as fmt_money, Amount};
+use centraid_domain::money as fmt_money;
 use centraid_domain::read::{Args, Read};
 use centraid_vault::commands::txn_import::{
     self as statement_import, ImportRow, SignChoice, csv as statement_csv, date::DateOrder,
@@ -301,7 +301,10 @@ fn save_last_used_account(door: &dyn Door, account_id: &str) {
 
 pub(super) fn fmt_minor(minor: i64, currency: &str) -> String {
     let exp = u32::from(fmt_money::minor_units(currency));
-    fmt_money::format(&Amount::new(minor, currency, exp), LOCALE_TAG)
+    crate::kit::money::display(
+        &crate::kit::money::Amount::new(minor, currency, exp),
+        LOCALE_TAG,
+    )
 }
 
 fn activity_row(
@@ -532,7 +535,10 @@ fn day_words(day: &str) -> String {
 
 fn fmt_minor_signed(minor: i64, currency: &str) -> String {
     let exp = u32::from(fmt_money::minor_units(currency));
-    fmt_money::format_signed(&Amount::new(minor, currency, exp), LOCALE_TAG)
+    crate::kit::money::display_signed(
+        &crate::kit::money::Amount::new(minor, currency, exp),
+        LOCALE_TAG,
+    )
 }
 
 fn epoch_ms_to_ymd(ms: i64) -> (i32, u32, u32) {
@@ -610,7 +616,14 @@ pub(super) fn month_spend(
         return Ok(None);
     }
     Ok(Some((
-        format!("{currency} {}", fmt_minor(outflow, &currency)),
+        crate::kit::money::compact(
+            &crate::kit::money::Amount::new(
+                outflow,
+                &currency,
+                u32::from(fmt_money::minor_units(&currency)),
+            ),
+            LOCALE_TAG,
+        ),
         crate::kit::civil::month_name(EN, m),
     )))
 }
@@ -647,10 +660,10 @@ fn account_type_label(code: &str) -> String {
     match code {
         "checking" => words::type_checking(EN),
         "savings" => words::type_savings(EN),
-        "credit" => words::type_credit(EN),
+        "credit" | "credit_card" => words::type_credit(EN),
         "cash" => words::type_cash(EN),
         "investment" => words::type_investment(EN),
-        other => other.to_owned(),
+        other => crate::strings::enum_words(other),
     }
 }
 
@@ -6813,13 +6826,7 @@ impl RoomScreen for MoneyTrash {
                 .rows
                 .iter()
                 .map(|row| {
-                    let deleted = row.deleted_at.get(..10).unwrap_or(&row.deleted_at);
-                    let erased = row.purge_at.get(..10).unwrap_or(&row.purge_at);
-                    let meta = format!(
-                        "{} {deleted} · {} {erased}",
-                        shared::trash_deleted(EN),
-                        shared::trash_erased(EN)
-                    );
+                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
@@ -6851,7 +6858,7 @@ impl RoomScreen for MoneyTrash {
             vec![blocks::trash_block(trash)]
         };
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
             .build()

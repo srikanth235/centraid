@@ -510,7 +510,14 @@ fn home_tile_opens_money_activity_and_list_flows_work() {
             .action_label,
         "Undo"
     );
-    assert!(!snapshot::render(trashed.room.as_ref().unwrap()).contains("Payroll"));
+    assert!(
+        !snapshot::render(&{
+            let mut room = trashed.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Payroll")
+    );
     let undone = send(&handle, activity.instance, tap("status/undo")).remove(0);
     assert!(snapshot::render(undone.room.as_ref().unwrap()).contains("Payroll"));
 
@@ -1066,7 +1073,7 @@ fn spending_and_cashflow_keep_foreign_currencies_and_uncategorized_rows_separate
 
     let home = open(&handle, "home", "home", true);
     let home_text = snapshot::render(home.room.as_ref().unwrap());
-    assert!(home_text.contains("USD $"), "{home_text}");
+    assert!(!home_text.contains("USD $"), "{home_text}");
     assert!(!home_text.contains("EUR €"), "{home_text}");
 }
 
@@ -2869,7 +2876,14 @@ fn moving_a_transaction_to_the_trash_from_its_page_returns_to_the_list_with_undo
         .expect("a status line");
     assert!(!status.refused);
     assert_eq!(status.action_label, "Undo");
-    assert!(!snapshot::render(shown.room.as_ref().unwrap()).contains("Market Fresh"));
+    assert!(
+        !snapshot::render(&{
+            let mut room = shown.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Market Fresh")
+    );
 }
 
 #[test]

@@ -215,7 +215,7 @@ mod tests {
         // device-setup flow, so the sentence says when the key comes back and
         // what a member who skips that step needs.
         assert!(android.contains("while setting up a new one"));
-        assert!(android.contains("you'll need your recovery key"));
+        assert!(android.contains("you’ll need your recovery key"));
         assert!(!android.contains("automatically"));
     }
 

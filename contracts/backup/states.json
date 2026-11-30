@@ -282,7 +282,7 @@
       "name": "one_gateway_cannot_prove_it_holds_the_newest",
       "date": "Sunday 8 November",
       "label": "Home computer",
-      "sentence": "The newest backup found is from Sunday 8 November, on Home computer. A newer one may be on a backup device that didn't answer. Restore this one?"
+      "sentence": "The newest backup found is from Sunday 8 November, on Home computer. A newer one may be on a backup device that didn’t answer. Restore this one?"
     }
   ],
   "classes": [

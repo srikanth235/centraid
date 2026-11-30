@@ -325,7 +325,7 @@ fn the_code_is_trimmed_the_terminals_pair_label_is_dropped_and_nothing_else_is_j
     assert_eq!(failed.phase, Phase::Failed as i32);
     assert_eq!(
         failed.notice,
-        "That code didn't work. Run “centraid-gateway pair” again for a new one."
+        "That code didn’t work. Run “centraid-gateway pair” again for a new one."
     );
 }
 
@@ -374,7 +374,7 @@ fn paired_shows_the_safety_number_to_compare_and_names_the_gateway() {
             .contains("Paired with Home laptop at 192.168.1.20:7443.")
     );
     assert_eq!(paired.payload, "");
-    assert_eq!(paired.title, "Check it's your backup device");
+    assert_eq!(paired.title, "Check it’s your backup device");
     assert_eq!(paired.primary_label, "Done");
     // The Backup screen and the shell's pins are told once.
     assert!(announced(&driver, ANNOUNCE_PAIRED));
@@ -452,7 +452,7 @@ fn nothing_to_compare_is_a_failure_to_retry_never_a_pairing_shown() {
     assert_eq!(failed.phase, Phase::Failed as i32);
     assert_eq!(
         failed.notice,
-        "Couldn't verify your backup device, so it didn't pair. Try again."
+        "Couldn’t verify your backup device, so it didn’t pair. Try again."
     );
     assert_eq!(failed.safety_number, "");
     assert!(!announced(&driver, ANNOUNCE_PAIRED));
@@ -463,18 +463,18 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
  {
     // #1047 E5: a spent or unknown pairing code is not "your gateway did not
     // answer", which would send a member to wake a gateway that is awake.
-    let again = "That code didn't work. Run “centraid-gateway pair” again for a new one.";
+    let again = "That code didn’t work. Run “centraid-gateway pair” again for a new one.";
     for (code, sentence) in [
         (wire::ErrorCode::Unauthorized, again),
         (wire::ErrorCode::InvalidRequest, again),
         (
             wire::ErrorCode::PeerUnreachable,
-            "No answer from your backup device. Check it's awake and on the same network.",
+            "No answer from your backup device. Check it’s awake and on the same network.",
         ),
         // Anything this build does not name is read as silence.
         (
             wire::ErrorCode::Timeout,
-            "No answer from your backup device. Check it's awake and on the same network.",
+            "No answer from your backup device. Check it’s awake and on the same network.",
         ),
         (
             wire::ErrorCode::VaultMoved,
@@ -503,7 +503,7 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
     );
     assert_eq!(
         state(&driver, id).notice,
-        "No answer from your backup device. Check it's awake and on the same network."
+        "No answer from your backup device. Check it’s awake and on the same network."
     );
 
     // THE MEMBER CAN PASTE A NEW CODE straight into the failed screen.
