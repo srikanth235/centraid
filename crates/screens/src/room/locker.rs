@@ -929,9 +929,11 @@ impl RoomScreen for LockerDetailRoom {
                     if let Ok(code) = b.door.locker_otp_code(&self.id, &f.id) {
                         code_blocks.push(code_block(&mut b.sel, &f.id, &code));
                     } else {
-                        let mut fact = blocks::fact(&f.label, "", wire::RoomFactKind::Secret);
-                        fact.sealed = true;
-                        plain_and_sealed_facts.push(fact);
+                        plain_and_sealed_facts.push(blocks::fact(
+                            &f.label,
+                            &shared::read_failed(EN),
+                            wire::RoomFactKind::Text,
+                        ));
                     }
                 }
                 "sealed" => {
