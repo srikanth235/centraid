@@ -165,3 +165,55 @@ fn app_empty_trash_routes_use_valid_scopes_and_keep_foreign_trash() {
         "the Notes app's own multi-kind empty-trash route purges the note"
     );
 }
+
+fn trash_block(room: &wire::Room) -> wire::RoomTrash {
+    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
+        panic!("the trash is ready: {:?}", room.state);
+    };
+    ready
+        .blocks
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Trash(trash)) => Some(trash.clone()),
+            _ => None,
+        })
+        .expect("the trash block is drawn")
+}
+
+#[test]
+fn a_trash_row_draws_its_apps_tile_and_the_count_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    command(
+        &handle,
+        "note.create",
+        json!({"id": SENTINEL_NOTE, "title": "Plant care", "body": "Water on Sundays"}),
+        "seed-trash-tile",
+    );
+    command(
+        &handle,
+        "entity.trash",
+        json!({"ids": [SENTINEL_NOTE]}),
+        "trash-trash-tile",
+    );
+    let _root = open(&handle, "notes", true);
+    let shown = open(&handle, "notes/trash", false);
+    let room = shown.room.expect("the trash room");
+    let trash = trash_block(&room);
+    assert_eq!(trash.heading, "Trash · 1");
+    assert!(
+        trash.retention.is_empty(),
+        "the board draws no retention line"
+    );
+    let row = trash.rows.first().expect("one trashed note");
+    assert_eq!(row.title, "Plant care");
+    match row.mark.as_ref().and_then(|mark| mark.kind.as_ref()) {
+        Some(wire::room_mark::Kind::Glyph(glyph)) => {
+            assert_eq!(glyph.icon, "FileText");
+            assert_eq!(glyph.hue_key, "notes");
+        }
+        other => panic!("the row draws the app's tile, got {other:?}"),
+    }
+    assert!(!row.restore_selector_id.is_empty());
+    assert!(!row.purge_selector_id.is_empty());
+}

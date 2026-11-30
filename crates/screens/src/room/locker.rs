@@ -2534,7 +2534,7 @@ impl RoomScreen for LockerTrash {
                 Handler::Open("locker/trash/empty".to_owned()),
             ));
             let mut trash =
-                blocks::trash(&heading, &shared::trash_entry_meta(EN), rows, empty_action);
+                blocks::trash(&heading, blocks::glyph("Key", "locker"), rows, empty_action);
             if page.next.is_some() {
                 trash.next_page_selector_id = b
                     .sel

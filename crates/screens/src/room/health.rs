@@ -3472,7 +3472,7 @@ impl RoomScreen for HealthTrash {
                 Handler::Open("health/trash/empty".to_owned()),
             ));
             let mut trash =
-                blocks::trash(&heading, &shared::trash_entry_meta(EN), rows, empty_action);
+                blocks::trash(&heading, blocks::glyph("Gym", "health"), rows, empty_action);
             if page.next.is_some() {
                 trash.next_page_selector_id = b
                     .sel

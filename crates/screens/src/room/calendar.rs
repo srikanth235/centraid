@@ -4704,7 +4704,7 @@ impl RoomScreen for CalendarTrash {
             );
             blocks::trash_block(blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("CalendarBlank", "calendar"),
                 rows,
                 Some(empty_action),
             ))

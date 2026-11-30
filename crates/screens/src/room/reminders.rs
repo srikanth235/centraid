@@ -2968,7 +2968,7 @@ impl RoomScreen for RemindersTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("CheckCircle", "reminders"),
                 rows,
                 Some(empty_action),
             );

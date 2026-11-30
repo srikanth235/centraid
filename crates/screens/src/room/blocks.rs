@@ -644,13 +644,24 @@ pub fn trash_row(
 #[must_use]
 pub fn trash(
     heading: &str,
-    retention: &str,
+    tile: wire::RoomGlyph,
     rows: Vec<wire::RoomTrashRow>,
     empty_trash: Option<wire::RoomAction>,
 ) -> wire::RoomTrash {
+    let rows = rows
+        .into_iter()
+        .map(|mut row| {
+            if row.mark.is_none() {
+                row.mark = Some(wire::RoomMark {
+                    kind: Some(wire::room_mark::Kind::Glyph(tile.clone())),
+                });
+            }
+            row
+        })
+        .collect();
     wire::RoomTrash {
         heading: heading.to_owned(),
-        retention: retention.to_owned(),
+        retention: String::new(),
         rows,
         empty_trash,
         next_page_selector_id: String::new(),

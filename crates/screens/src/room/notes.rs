@@ -2394,7 +2394,7 @@ impl RoomScreen for NotesTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("FileText", "notes"),
                 rows,
                 Some(empty_btn),
             );

@@ -4060,7 +4060,7 @@ impl RoomScreen for PeopleTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("User", "people"),
                 rows,
                 Some(empty_action),
             );

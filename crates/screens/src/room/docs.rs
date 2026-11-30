@@ -1875,7 +1875,7 @@ impl RoomScreen for DocsTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("FileEdit", "docs"),
                 rows,
                 Some(empty_btn),
             );

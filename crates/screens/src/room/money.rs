@@ -6846,7 +6846,7 @@ impl RoomScreen for MoneyTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("Coin", "money"),
                 rows,
                 Some(empty_action),
             );
