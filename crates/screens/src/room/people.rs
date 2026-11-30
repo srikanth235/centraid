@@ -1315,7 +1315,10 @@ impl RoomScreen for PeopleList {
                     );
                 }
             }
-            out.push(blocks::prose(&circle.footer(counted_people(b, &circle))));
+            let counted = counted_people(b, &circle);
+            if counted > 0 {
+                out.push(blocks::prose(&circle.footer(counted)));
+            }
             out
         };
 

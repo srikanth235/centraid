@@ -33,5 +33,4 @@ room app_place key="people"
           item "Merge" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/merge
           item "Select" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/select
           item "Move to trash" destructive #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/trash
-    prose "1 person · 0 to reconnect · 0 starred"
   search placeholder="Search people" #search
