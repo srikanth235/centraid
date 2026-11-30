@@ -261,7 +261,6 @@ struct SheetRoom<Content: View>: View {
     let content: () -> Content
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.appAccent) private var accent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var natural: CGFloat = 0
     @State private var floor: CGFloat = 0
@@ -345,11 +344,11 @@ struct SheetRoom<Content: View>: View {
                     }
                     ForEach(Array(outlines.enumerated()), id: \.offset) { _, outline in
                         if outline.link {
-                            // THE APP'S BLUE, as the board's Cancel: a word, no outline.
+                            // A WORD IN INK, as the boards' Cancel: no outline, never an app's hue (O-1).
                             Button(action: outline.action) {
                                 Text(outline.label)
                                     .centraidType("sheetKey")
-                                    .foregroundStyle(outline.ink ? Surface.ink : accent.text)
+                                    .foregroundStyle(Surface.ink)
                                     .frame(maxWidth: .infinity, minHeight: sheetButtonHeight)
                                     .contentShape(Rectangle())
                             }
@@ -485,6 +484,8 @@ private struct SheetPageGround: ViewModifier {
 struct KitInkButton: View {
     let label: String
     var destructive: Bool = false
+    /// A destructive key drawn filled in the state's red (the stop-following confirm), not outlined.
+    var filled: Bool = false
     /// When non-empty, replaces the default `kit-primary` / `kit-destructive` id.
     var identifier: String = ""
     /// A glyph before the label (the lock wall's face or fingerprint); empty for none.
@@ -492,15 +493,17 @@ struct KitInkButton: View {
     let action: () -> Void
 
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.appAccent) private var accent
     @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 20
 
-    /// THE ONE FILLED ELEMENT (#1173): a full-width pill in the app's fill under a white label;
-    /// a destructive one is the outlined state-red pill at the same width. Disabled is still
-    /// drawn: the fill colour with meta ink, never hidden, never faded.
+    /// THE ONE FILLED ELEMENT (#1173): a full-width pill in ink under a light label in every app
+    /// (ruling O-1); a destructive one is the outlined state-red pill at the same width, or the
+    /// filled red one beside Cancel. Disabled is still drawn: meta ink, never hidden, never faded.
+    private var outlined: Bool { destructive && !filled }
+
     private var ink: Color {
         guard enabled else { return Surface.meta }
-        return destructive ? StateColor.red.text : accent.onFill
+        if outlined { return StateColor.red.text }
+        return destructive ? .white : AppAccent.shell.onFill
     }
 
     var body: some View {
@@ -521,12 +524,12 @@ struct KitInkButton: View {
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: sheetButtonHeight)
                 .background {
-                    if !destructive {
-                        KitPillShape().fill(enabled ? accent.fill : Surface.fill)
+                    if !outlined {
+                        KitPillShape().fill(enabled ? (destructive ? StateColor.red.fill : AppAccent.shell.fill) : Surface.fill)
                     }
                 }
                 .overlay {
-                    if destructive {
+                    if outlined {
                         KitPillShape().strokeBorder(enabled ? StateColor.red.text : Surface.border, lineWidth: 1.5)
                     }
                 }

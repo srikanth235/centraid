@@ -691,87 +691,99 @@ pub(super) fn money_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
             active_tab == CASHFLOW,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
+    use super::more::row;
     let more_items = vec![
-        blocks::menu_item(
-            sel,
-            "more/new-txn",
-            &words::add_txn(EN),
-            Handler::Open(NEW_TXN.to_owned()),
-        ),
-        blocks::menu_item(
+        row(
             sel,
             "more/accounts",
             &words::more_accounts(EN),
+            &words::more_accounts_meta(EN),
+            "Receipt",
             Handler::Open(ACCOUNTS.to_owned()),
         ),
-        blocks::menu_item(
-            sel,
-            "more/budgets",
-            &words::more_budgets(EN),
-            Handler::Open(BUDGETS.to_owned()),
-        ),
-        blocks::menu_item(
-            sel,
-            "more/rules",
-            &words::more_rules(EN),
-            Handler::Open(RULES.to_owned()),
-        ),
-        blocks::menu_item(
+        row(
             sel,
             "more/categories",
             &words::more_categories(EN),
+            &words::more_categories_meta(EN),
+            "Tag",
             Handler::Open(CATEGORIES.to_owned()),
         ),
-        blocks::menu_item(
+        row(
             sel,
-            "more/transfers",
-            &words::more_transfers(EN),
-            Handler::Open(TRANSFERS.to_owned()),
+            "more/rules",
+            &words::more_rules(EN),
+            &words::more_rules_meta(EN),
+            "Sliders",
+            Handler::Open(RULES.to_owned()),
         ),
-        blocks::menu_item(
+        row(
             sel,
-            "more/dismissals",
-            &words::more_dismissals(EN),
-            Handler::Open(DISMISSALS.to_owned()),
+            "more/budgets",
+            &words::more_budgets(EN),
+            &words::more_budgets_meta(EN),
+            "BarChart2",
+            Handler::Open(BUDGETS.to_owned()),
         ),
-        blocks::menu_item(
-            sel,
-            "more/match-lines",
-            &words::more_match_lines(EN),
-            Handler::Open(super::money_metrics::MATCH_ACCOUNTS.to_owned()),
-        ),
-        blocks::menu_item(
+        row(
             sel,
             "more/recurring",
             &words::more_recurring(EN),
+            &words::more_recurring_meta(EN),
+            "Repeat",
             Handler::Open(super::money_metrics::RECURRING.to_owned()),
         ),
-        blocks::menu_item(
+        row(
+            sel,
+            "more/transfers",
+            &words::more_transfers(EN),
+            &words::more_transfers_meta(EN),
+            "SwitchVert",
+            Handler::Open(TRANSFERS.to_owned()),
+        ),
+        row(
+            sel,
+            "more/new-txn",
+            &words::add_txn(EN),
+            &words::more_add_txn_meta(EN),
+            "Plus",
+            Handler::Open(NEW_TXN.to_owned()),
+        ),
+        row(
+            sel,
+            "more/match-lines",
+            &words::more_match_lines(EN),
+            &words::more_match_lines_meta(EN),
+            "List",
+            Handler::Open(super::money_metrics::MATCH_ACCOUNTS.to_owned()),
+        ),
+        row(
+            sel,
+            "more/dismissals",
+            &words::more_dismissals(EN),
+            &words::more_dismissals_meta(EN),
+            "X",
+            Handler::Open(DISMISSALS.to_owned()),
+        ),
+        row(
             sel,
             "more/import-csv",
             &words::more_import_csv(EN),
+            &words::more_import_meta(EN),
+            "Download",
             Handler::Open(IMPORT_CSV.to_owned()),
         ),
-        blocks::menu_item(
+        row(
             sel,
             "more/export",
             &words::more_export(EN),
+            &words::more_export_meta(EN),
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), Vec::new(), more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -841,12 +853,6 @@ fn txn_row_menu(sel: &mut Sel, txn: &reads::TxnSummary) -> wire::RoomMenu {
                 words::menu_star(EN)
             },
             Handler::Act(star_act),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/organize"),
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(id))),
         ),
         blocks::menu_item(
             sel,
@@ -2164,12 +2170,6 @@ impl RoomScreen for TxnDetailRoom {
             ));
         }
         menu_items.push(trash_item);
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
-            "menu/organize",
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
-        ));
         let page_menu = blocks::menu(
             "txn/menu",
             vec![blocks::menu_section("", menu_items)],
@@ -5489,16 +5489,22 @@ impl RoomScreen for RulesRoom {
                         )],
                         &mut b.sel,
                     );
-                    blocks::still_row(&mut b.sel, &format!("rule/{}", r.id), title)
-                        .meta(&format!("{text} → {}", r.category_title))
-                        .menu(menu)
-                        .swipe(
-                            &mut b.sel,
-                            &format!("rule/{}/delete", r.id),
-                            &shared::kit_delete(EN),
-                            Handler::Act(Act::new("rule.delete", json!({ "id": r.id }))),
-                        )
-                        .into_block()
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("rule/{}", r.id),
+                        title,
+                        Handler::Open(format!("money/rule/{}/edit", r.id)),
+                    )
+                    .meta(&format!("{text} → {}", r.category_title))
+                    .chevron()
+                    .menu(menu)
+                    .swipe(
+                        &mut b.sel,
+                        &format!("rule/{}/delete", r.id),
+                        &shared::kit_delete(EN),
+                        Handler::Act(Act::new("rule.delete", json!({ "id": r.id }))),
+                    )
+                    .into_block()
                 })
                 .collect();
             blocks_out.push(
@@ -5781,7 +5787,7 @@ impl RoomScreen for CategoriesRoom {
                         &mut b.sel,
                     );
                     blocks::still_row(&mut b.sel, &format!("cat/{}", c.id), &c.title)
-                        .menu(menu)
+                        .menu_key(menu)
                         .into_block()
                 })
                 .collect();

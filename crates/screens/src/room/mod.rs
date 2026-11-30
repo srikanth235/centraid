@@ -28,6 +28,7 @@ pub mod locker;
 pub mod locker_tiles;
 pub mod money;
 pub(crate) mod money_metrics;
+pub(crate) mod more;
 pub mod notes;
 pub mod notify_words;
 pub(crate) mod organize;

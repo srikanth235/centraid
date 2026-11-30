@@ -223,40 +223,34 @@ fn people_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             active_tab == TOUCH,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
-    let mut more_items = vec![
-        blocks::menu_item(
+    let more_items = vec![
+        super::more::row(
             sel,
             "more/lists",
             &words::more_lists(EN),
+            "",
+            "List",
             Handler::Open(LISTS.to_owned()),
         ),
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/import",
             &words::more_import(EN),
+            "",
+            "Download",
             Handler::Tag("more:import".to_owned()),
         ),
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            "",
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    more_items.splice(0..0, follow_rows);
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -340,12 +334,6 @@ fn person_row_menu(sel: &mut Sel, id: &str, starred: bool) -> wire::RoomMenu {
             &format!("row/{id}/menu/open"),
             &shared::kit_open(EN),
             Handler::Open(format!("person/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/organize"),
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(&[id.to_owned()])),
         ),
         blocks::menu_item(
             sel,
@@ -1533,50 +1521,54 @@ impl RoomScreen for PersonDetail {
             Handler::Tag("trash".to_owned()),
         );
         trash_item.destructive = true;
-        let overflow = blocks::menu(
+        trash_item.icon = "Trash".to_owned();
+        let icon = |mut item: wire::RoomMenuItem, icon: &str| {
+            item.icon = icon.to_owned();
+            item
+        };
+        let mut overflow = blocks::menu(
             "menu/more",
             vec![blocks::menu_section(
                 "",
                 vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/organize",
-                        &shared::organize(EN),
-                        Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
+                    icon(
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "menu/star",
+                            &if starred {
+                                words::menu_unstar(EN)
+                            } else {
+                                words::menu_star(EN)
+                            },
+                            Handler::Act(star_act),
+                        ),
+                        "Star",
                     ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/edit",
-                        &words::menu_edit(EN),
-                        Handler::Open(format!("person/{}/edit", self.id)),
+                    icon(
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "menu/share",
+                            &words::menu_share(EN),
+                            Handler::Tag("share".to_owned()),
+                        ),
+                        "Share",
                     ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/star",
-                        &if starred {
-                            words::menu_unstar(EN)
-                        } else {
-                            words::menu_star(EN)
-                        },
-                        Handler::Act(star_act),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/share",
-                        &words::menu_share(EN),
-                        Handler::Tag("share".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/merge",
-                        &words::menu_merge(EN),
-                        Handler::Open(format!("person/{}/merge", self.id)),
+                    icon(
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "menu/merge",
+                            &words::menu_merge(EN),
+                            Handler::Open(format!("person/{}/merge", self.id)),
+                        ),
+                        "Copy",
                     ),
                     trash_item,
                 ],
             )],
             &mut b.sel,
         );
+        overflow.title = words::menu_more(EN);
+        overflow.sheet = true;
 
         let noun = if is_self {
             words::my_card(EN)
@@ -2118,6 +2110,14 @@ impl RoomScreen for PersonDetail {
             .title(&person.title)
             .back(&mut b.sel, &words::title(EN))
             .menu_key(&mut b.sel, "key/more", &words::menu_more(EN), overflow)
+            .key(
+                &mut b.sel,
+                "key/edit",
+                wire::RoomKeyRole::Verb,
+                "",
+                &words::menu_edit(EN),
+                Handler::Open(format!("person/{}/edit", self.id)),
+            )
             .ready(blocks_out)
             .build()
     }

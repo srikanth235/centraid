@@ -12,7 +12,8 @@ catalog! {
     plain tab_journal = ("Journal", "Journal");
 
     plain more_tags = ("Tags", "Tags");
-    plain more_import = ("Import Markdown", "Import Markdown");
+    plain more_import = ("Import", "Import");
+    plain more_tags_meta = ("Every tag and its notes", "Every tag and its notes");
     plain more_export = ("Export", "Export");
 
     plain search_placeholder = ("Search notes", "Search notes");

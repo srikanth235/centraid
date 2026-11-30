@@ -12,7 +12,6 @@ room pushed_page key="reminders/smart/today"
             item "Star" #task/01900000-0000-7000-8000-000000000203/menu/star
             item "Snooze" #task/01900000-0000-7000-8000-000000000203/menu/snooze
             item "Select" #task/01900000-0000-7000-8000-000000000203/menu/select
-            item "Move or tag" #task/01900000-0000-7000-8000-000000000203/menu/organize
             item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000203/menu/trash
     section #section/part-0 "Today" count="1"
       row #task/01900000-0000-7000-8000-000000000202 "Send invoice" chips="Starred":accent mark=check:off#task/01900000-0000-7000-8000-000000000202/check swipe="Move to trash" #task/01900000-0000-7000-8000-000000000202/swipe
@@ -23,6 +22,5 @@ room pushed_page key="reminders/smart/today"
             item "Unstar" #task/01900000-0000-7000-8000-000000000202/menu/star
             item "Snooze" #task/01900000-0000-7000-8000-000000000202/menu/snooze
             item "Select" #task/01900000-0000-7000-8000-000000000202/menu/select
-            item "Move or tag" #task/01900000-0000-7000-8000-000000000202/menu/organize
             item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000202/menu/trash
   selection

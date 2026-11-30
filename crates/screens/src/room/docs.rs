@@ -184,34 +184,26 @@ fn docs_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             active_tab == FOLDERS,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
-    let mut more_items = vec![
-        blocks::menu_item(
+    let more_items = vec![
+        super::more::row(
             sel,
             "more/followed",
             &words::more_followed(EN),
+            &words::more_followed_meta(EN),
+            "Folder",
             Handler::Open(FOLLOWED.to_owned()),
         ),
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            &words::more_export_meta(EN),
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    more_items.splice(0..0, follow_rows);
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -271,12 +263,6 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
             &format!("{prefix}/{id}/menu/open"),
             &words::menu_open(EN),
             Handler::Open(format!("docs/doc/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/organize"),
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(id))),
         ),
         blocks::menu_item(
             sel,
@@ -1618,12 +1604,6 @@ impl RoomScreen for DocDetail {
             "header/menu/star",
             &star_label,
             Handler::Act(star_act),
-        ));
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
-            "header/menu/organize",
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
         ));
         menu_items.push(blocks::menu_item(
             &mut b.sel,

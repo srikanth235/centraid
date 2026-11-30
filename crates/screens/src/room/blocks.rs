@@ -142,6 +142,7 @@ pub fn menu(id: &str, sections: Vec<wire::RoomMenuSection>, sel: &mut Sel) -> wi
     wire::RoomMenu {
         selector_id: sel.anchor(id),
         sections,
+        ..wire::RoomMenu::default()
     }
 }
 
@@ -343,6 +344,14 @@ impl Row {
     #[must_use]
     pub fn menu(mut self, menu: wire::RoomMenu) -> Self {
         self.0.menu = Some(menu);
+        self
+    }
+
+    /// The row's menu behind a trailing "…" key as well as a long-press.
+    #[must_use]
+    pub fn menu_key(mut self, menu: wire::RoomMenu) -> Self {
+        self.0.menu = Some(menu);
+        self.0.menu_key = true;
         self
     }
 

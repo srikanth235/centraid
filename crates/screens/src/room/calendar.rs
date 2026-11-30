@@ -297,34 +297,26 @@ fn calendar_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             active_tab == CALENDARS,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
-    let mut more_items = vec![
-        blocks::menu_item(
+    let more_items = vec![
+        super::more::row(
             sel,
             "more/import-ics",
             &words::more_import_ics(EN),
+            &words::more_import_ics_meta(EN),
+            "CalendarPlus",
             Handler::Open(IMPORT_ICS.to_owned()),
         ),
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            "",
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    more_items.splice(0..0, follow_rows);
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::app_title(EN), follow_rows, more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -874,7 +866,6 @@ fn recurrence_span(
 
 struct SelectionRow<'a> {
     id: &'a str,
-    kind: &'a str,
     title: &'a str,
     meta: &'a str,
     open: String,
@@ -885,7 +876,6 @@ struct SelectionRow<'a> {
 fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire::RoomBlock {
     let SelectionRow {
         id,
-        kind,
         title,
         meta,
         open,
@@ -899,14 +889,6 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
         Handler::Open(open.clone()),
     )];
     if !selecting {
-        if super::organize::can_organize(kind) {
-            menu_items.push(blocks::menu_item(
-                sel,
-                &format!("row/{id}/menu/organize"),
-                &shared::organize(EN),
-                Handler::Open(super::organize::route(std::slice::from_ref(&id))),
-            ));
-        }
         menu_items.push(blocks::menu_item(
             sel,
             &format!("row/{id}/menu/select"),
@@ -1625,7 +1607,7 @@ impl RoomScreen for CalendarRoot {
         let selected_count = shared::selected_count(EN, picked.len() as u64);
         list_rows.sort_by(|a, b| (&a.0, &a.4).cmp(&(&b.0, &b.4)));
         let mut day_sections: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
-        for (date, id, kind, title, meta, open) in list_rows {
+        for (date, id, _kind, title, meta, open) in list_rows {
             if day_sections.last().is_none_or(|(day, _)| *day != date) {
                 day_sections.push((date.clone(), Vec::new()));
             }
@@ -1636,7 +1618,6 @@ impl RoomScreen for CalendarRoot {
                 &mut b.sel,
                 SelectionRow {
                     id: &id,
-                    kind,
                     title: &title,
                     meta: &meta,
                     open,

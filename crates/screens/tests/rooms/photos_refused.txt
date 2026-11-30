@@ -10,12 +10,12 @@ room app_place key="photos"
   band home=#band/home search=#band/search more=#band/more
     tab "Library" sym="Image" selected #tab/library
     tab "Collections" sym="Layers" #tab/collections
-    menu #band/more/menu
+    menu title="Photos" sheet #band/more/menu
       section
-        item "Camera roll is off" secondary="Photo access is off. Turn it on in Settings." #more/follow-camera-roll
-        item "Open Settings" #more/follow-camera-roll-settings
-        item "Export" #more/export
-        item "Trash" secondary="30 days, then erased" #more/trash
+        item "Camera roll is off" secondary="Photo access is off. Turn it on in Settings." sym="Refresh" chevron #more/follow-camera-roll
+        item "Open Settings" sym="Settings" chevron #more/follow-camera-roll-settings
+        item "Export" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     empty glyph="Image" "Photo access is off." body="Turn it on in Settings to import your camera roll."
       action "Open Settings" #first/photos/settings

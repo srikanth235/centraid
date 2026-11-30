@@ -44,7 +44,7 @@ catalog! {
     plain sort_recent = ("Recently updated", "Recently updated");
 
     plain more_following = ("Phone contacts", "Phone contacts");
-    plain more_import = ("Import vCard or CSV", "Import vCard or CSV");
+    plain more_import = ("Import", "Import");
     plain more_export = ("Export", "Export");
 
     plain empty_title = ("No people yet", "No people yet");

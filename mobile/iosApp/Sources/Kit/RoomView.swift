@@ -32,7 +32,7 @@ struct RoomHostView: View {
             if let shown = store.sheet {
                 RoomView(shown: shown, store: store)
                     .id(shown.instance)
-                    .presentationDetents([.medium, .large])
+                    .modifier(RoutedSheetDetents(fits: shown.room.isStandaloneConfirm))
                     .presentationDragIndicator(.visible)
                     .sheetPageGround()
                     .kitRootTint()
@@ -192,7 +192,7 @@ struct RoomView: View {
         }
         .sheet(isPresented: $moreMenuPresented) {
             if room.hasBand, room.band.hasMore {
-                OptionSheet(title: KitWords.BAND_MORE) {
+                OptionSheet(title: room.band.more.title.isEmpty ? KitWords.BAND_MORE : room.band.more.title) {
                     RoomMenuBlock(menu: room.band.more) { selector in
                         moreMenuPresented = false
                         callbacks.tap(selector)
@@ -281,13 +281,7 @@ struct RoomView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private var hasStandaloneConfirm: Bool {
-        guard case .ready(let ready)? = room.state, ready.blocks.count == 1,
-              case .confirm? = ready.blocks[0].kind else {
-            return false
-        }
-        return true
-    }
+    private var hasStandaloneConfirm: Bool { room.isStandaloneConfirm }
 
     private var stageRoom: some View {
         ZStack(alignment: .topTrailing) {
@@ -598,9 +592,7 @@ struct RoomHeaderKeyView: View {
             )
         case .menu:
             if key.hasMenu, !key.menu.sections.isEmpty {
-                Menu {
-                    RoomMenuContent(menu: key.menu, onTap: onTap)
-                } label: {
+                RoomMenuKey(menu: key.menu, onTap: onTap) {
                     ToolbarIconFace(iconKey: key.icon.isEmpty ? "MoreHoriz" : key.icon)
                 }
                 .disabled(!key.enabled)
@@ -977,6 +969,31 @@ private struct RoomBackItem: ToolbarContent {
                 .accessibilityLabel(KitWords.backTo(parent: back.label))
                 .accessibilityIdentifier(back.selectorID)
             }
+        }
+    }
+}
+
+extension Centraid_Core_V1_Room {
+    /// A sheet that is one confirm and nothing else: it takes the height of its words (L-11).
+    var isStandaloneConfirm: Bool {
+        guard case .ready(let ready)? = state, ready.blocks.count == 1,
+              case .confirm? = ready.blocks[0].kind else {
+            return false
+        }
+        return true
+    }
+}
+
+/// A ROUTED SHEET'S DETENTS: half and full for a page in a sheet; none for a confirm, whose
+/// `SheetRoom` fits its own height so no empty half sheet hangs under the buttons (L-11).
+private struct RoutedSheetDetents: ViewModifier {
+    let fits: Bool
+
+    func body(content: Content) -> some View {
+        if fits {
+            content
+        } else {
+            content.presentationDetents([.medium, .large])
         }
     }
 }

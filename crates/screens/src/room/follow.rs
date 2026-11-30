@@ -371,7 +371,7 @@ impl RoomScreen for StopConfirm {
         let confirm = blocks::confirm(
             &mut b.sel,
             Confirm {
-                class: wire::RoomConfirmClass::Outlined,
+                class: wire::RoomConfirmClass::Filled,
                 title: &title,
                 body: &body,
                 warning: "",

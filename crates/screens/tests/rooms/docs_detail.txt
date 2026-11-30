@@ -6,7 +6,6 @@ room pushed_page key="docs/doc/01900000-0000-7000-8000-000000002030"
         section
           item "Edit" #header/menu/edit
           item "Star" #header/menu/star
-          item "Move or tag" #header/menu/organize
           item "Download original" #header/menu/download
           item "Earlier versions" #header/menu/versions
           item "Share" #header/menu/share

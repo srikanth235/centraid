@@ -12,13 +12,13 @@ room app_place key="people"
   band home=#band/home search=#band/search more=#band/more
     tab "People" sym="Users" selected #tab/people
     tab "Touch" sym="Activity" #tab/touch
-    menu #band/more/menu
+    menu title="People" sheet #band/more/menu
       section
-        item "Follow Contacts" #more/follow-contacts
-        item "Lists" #more/lists
-        item "Import vCard or CSV" #more/import
-        item "Export" #more/export
-        item "Trash" secondary="30 days, then erased" #more/trash
+        item "Follow Contacts" sym="Refresh" chevron #more/follow-contacts
+        item "Lists" sym="List" chevron #more/lists
+        item "Import" sym="Download" chevron #more/import
+        item "Export" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     empty glyph="Users" body="The people you know, and what you write about them. Or tap + to add one."
       action "Import contacts" #first/people/action
@@ -26,7 +26,6 @@ room app_place key="people"
       menu #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu
         section
           item "Open" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/open
-          item "Move or tag" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/organize
           item "Edit" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/edit
           item "Star" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/star
           item "Share" #row/cbbd12a1-7305-7785-8c87-e0b266764281/menu/share
