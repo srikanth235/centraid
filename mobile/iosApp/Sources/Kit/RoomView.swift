@@ -179,6 +179,13 @@ struct RoomView: View {
             if !lockedUp && !ownsChrome { roomToolbar(largeLeadingTitle: largeLeadingTitle) }
         }
         .toolbar(lockedUp || ownsChrome ? .hidden : .automatic, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            // Home has no bar, and its lockup scrolls away: the page's colour stands under the
+            // status bar so the widgets never run beneath the clock.
+            if lockedUp {
+                Color.clear.frame(height: 0).background(Surface.page.ignoresSafeArea(edges: .top))
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             roomBottomChrome
                 .readableColumn()

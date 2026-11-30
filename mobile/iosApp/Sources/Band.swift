@@ -493,7 +493,7 @@ private struct BandPress: ButtonStyle {
 /// band's plate, its round keys, the search field and its ✕, and the Photos selection bars.
 /// Content (lists, cards, sheets) stays paper. A control that is a key says `interactive` so the
 /// glass answers the finger itself; a plate holding several tabs does not, because the press is
-/// each tab's. The glass is tinted with the card at the boards' `glass-bar` strength (0.72), so
+/// each tab's. The glass is tinted with the card at the boards' `glass-card` strength (0.85), so
 /// rows scrolling under the band blur to colour and never read through it; it draws its own edge
 /// and depth, so no hairline or shadow is added.
 ///
@@ -585,8 +585,9 @@ extension View {
 /// The plate's geometry, the same measures Compose draws (`BandPolicy` in `BandGeometry.kt`), so
 /// the two shells draw one band.
 enum BandMetrics {
-    /// The card over the glass at the boards' `glass-bar` opacity: what keeps rows from ghosting through.
-    static let glassTint = Surface.card.opacity(0.72)
+    /// The card over the glass at the boards' `glass-card` opacity: Liquid Glass refracts more than the
+    /// boards' blur, so this is what keeps rows, even at the largest text, from reading through it.
+    static let glassTint = Surface.card.opacity(0.85)
 
     /// Glass unless the member asked not to read through a blur, by either of
     /// the two settings that say so: Reduce Transparency, or Increase Contrast.
