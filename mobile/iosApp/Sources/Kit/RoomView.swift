@@ -411,7 +411,10 @@ private struct RoomReadyContent: View {
     private var canvasIndex: Int? {
         blocks.firstIndex { block in
             switch block.kind {
-            case .calendarGrid?, .photoGrid?, .noteEditor?, .chart?:
+            case .calendarGrid(let grid)?:
+                // List view draws its days as the room's own sections, which must scroll with it.
+                return grid.view != .list
+            case .photoGrid?, .noteEditor?, .chart?:
                 return true
             default:
                 return false
