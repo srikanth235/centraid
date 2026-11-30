@@ -765,7 +765,13 @@ impl RoomScreen for Home {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         b.watch(&BACKUP_TABLES);
-        b.watch(&["entity", centraid_core::vaults::SHELF_TABLE]);
+        // A follow pass announces itself as `follow`, not by the tables it filled, and the
+        // store tiles must redraw when one lands.
+        b.watch(&[
+            "entity",
+            super::follow::WATCH,
+            centraid_core::vaults::SHELF_TABLE,
+        ]);
         if !b.door.founded() {
             return first::welcome(b);
         }

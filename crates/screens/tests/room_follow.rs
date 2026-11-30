@@ -873,3 +873,34 @@ fn a_followed_store_with_nothing_yet_opens_its_app_from_home() {
         "the tile opens Health"
     );
 }
+
+#[test]
+fn home_redraws_when_a_pass_lands_while_it_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    handle
+        .command(
+            "task.add",
+            &json!({ "title": "Past day one" }),
+            "past-day-one",
+        )
+        .expect("a reminder ends day one");
+    let mut shell = Shell::new(&handle);
+    shell.open("home");
+    let opened = shell.room.as_ref().unwrap().instance;
+    shell.tap_id("tile/health");
+    let ask = shell.pump().remove(0);
+    let empty = json!({ "workouts": {
+        "origin": { "ref": "store:apple-health", "label": "Apple Health", "cursor": "a-1" },
+        "records": [], "complete": true } });
+    shell.answer(&ask, wire::FollowGrant::Granted, empty);
+    shell.pump();
+
+    let shown = shell.room.as_ref().unwrap();
+    assert_eq!(shown.instance, opened, "Home stays the open room");
+    let home = shell.rendered();
+    assert!(
+        !home.contains("Connect Apple Health"),
+        "the open Home redraws once the pass lands: {home}"
+    );
+}
