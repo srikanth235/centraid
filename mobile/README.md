@@ -20,7 +20,7 @@ The Linux `cargo xtask gate` proves Rust and JVM behavior. The separate `ios` jo
 | the **real ABI round trip**: `open → call → next_event → free → close` from Kotlin over JNA against `libcentraid_core_ffi.so`, on a vault the Rust fixture binary founded (`:core:jvmTest`) | the same round trip through cinterop on iOS, and through JNA on a device |
 | the UI-thread assertion, the buffer accounting, the poison handling, the bounded-queue behaviour | a panic injected by the real library (it has no fault-injection point — see `contracts/handoff/E/proposed-patches.md`) |
 | every screen's behaviour: `centraid_screens::testing::Driver` over the real core (`cargo test -p centraid-screens`) | the Compose screens and the SwiftUI views rendering |
-| the emitted token table, catalogue and kit words match `design/tokens.toml` (`cargo xtask design --check`: the gate's `design` step, also run by the `mobile-jvm` step) | Roborazzi and swift-snapshot-testing snapshots (`IconSilhouetteTests` now runs in the iOS CI job) |
+| the emitted token table, catalogue and kit words match `design/tokens.toml` (`cargo xtask design --check`: the gate's `design` step, also run by the `mobile-jvm` step) | screenshot snapshots (none are committed; the boards in `design/mockups/` are the visual reference) |
 | the pass service, the phone imports and the vault shelf's decisions (Rust tests in `crates/screens`) | the windows firing, the background `URLSession` carrying parts with the app suspended, the PhotoKit and MediaStore walkers, the derivatives, the deletions — `maestro/backup-measurement.md` |
 | `cargo xtask rules` over the shells' sources (no copy in a view, controls from the kit) | the device numbers that promote `../tests/journeys.json`'s parked ceilings |
 

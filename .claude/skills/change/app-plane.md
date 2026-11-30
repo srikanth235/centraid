@@ -257,7 +257,7 @@ Each platform keeps its own type scale, its haptics as `behaviour.md` rules them
 
 3. **No lowest common denominator.** A block that cannot feel right on one platform grows a platform variant, or the screen becomes a canvas. Never a per-app native screen; never a fifth canvas.
 4. **Hand-written native, outside the spec:** the four canvases; widgets, the share extension and the Android receiver; system pickers (photos, files, contacts permission); notifications and their actions; the Locker wall's biometric prompt.
-5. **Proof:** each block is built to its part board and, where Android draws differently, its Android board; a golden per block state (Roborazzi, committed, cropped); iOS simulator screenshots at the hand-offs.
+5. **Proof:** each block is built to its part board and, where Android draws differently, its Android board; the board is the visual reference and no screenshot is committed; iOS simulator screenshots at the hand-offs.
 
 ### 5.5 The four canvases
 
@@ -451,7 +451,7 @@ Requests, answered inside `centraid_call`; no symbol was added. `RoomRequest` (`
 | A followed store | [following](following.md), section 16 |
 | The C ABI or a wire message | [ffi](ffi.md) |
 
-Proof is in [land](../land/SKILL.md): room-tree text snapshots, the registry test, Android block goldens, iOS simulator screenshots at the hand-offs.
+Proof is in [land](../land/SKILL.md): room-tree text snapshots, the registry test, the boards as the visual reference, iOS simulator screenshots at the hand-offs.
 
 ## 16. Following a phone store (D13)
 

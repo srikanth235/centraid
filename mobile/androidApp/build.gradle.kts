@@ -169,9 +169,8 @@ dependencies {
     // VIRTUAL TIME for the gateway browse's window and cadence (`GatewayBrowseTest`).
     testImplementation(libs.kotlinx.coroutines.test)
 
-    // ROBORAZZI FOR COMPOSE SNAPSHOTS (D-1020-E7). Compile-gated with the rest
-    // of this module: a snapshot suite needs an Android runtime, and Robolectric
-    // needs an SDK jar to download.
+    // ROBOLECTRIC AND ROBORAZZI for the Compose unit tests and the opt-in review capture
+    // (`RustRoomReviewCaptureTest`). Robolectric needs an SDK jar to download.
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
@@ -192,25 +191,4 @@ tasks.withType<Test>().configureEach {
     System.getProperties().stringPropertyNames()
         .filter { it.startsWith("roborazzi.") }
         .forEach { key -> systemProperty(key, System.getProperty(key)) }
-}
-
-val roboRecordRequested = gradle.startParameter.taskNames.any { it.endsWith("recordRoborazziDebug") }
-val roboVerifyRequested = gradle.startParameter.taskNames.any { it.endsWith("verifyRoborazziDebug") }
-if (roboRecordRequested || roboVerifyRequested) {
-    tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach {
-        if (roboRecordRequested) systemProperty("roborazzi.test.record", "true")
-        if (roboVerifyRequested) systemProperty("roborazzi.test.verify", "true")
-    }
-}
-
-tasks.register("recordRoborazziDebug") {
-    group = "verification"
-    description = "Record Roborazzi cropped block goldens for :androidApp debug unit tests."
-    dependsOn("testDebugUnitTest")
-}
-
-tasks.register("verifyRoborazziDebug") {
-    group = "verification"
-    description = "Verify Roborazzi cropped block goldens for :androidApp debug unit tests."
-    dependsOn("testDebugUnitTest")
 }
