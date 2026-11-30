@@ -1681,6 +1681,22 @@
       "x": 2820,
       "y": 15080
     },
+    "DocVersionsEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "7 · Earlier versions of a document, none yet",
+      "w": 390,
+      "x": 3290,
+      "y": 15080
+    },
+    "DocVersionsEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Earlier versions of a document, none yet · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 15080
+    },
     "DocViewer.dc.html": {
       "h": 844,
       "page": "light",
@@ -4225,6 +4241,22 @@
       "x": 3810,
       "y": 24000
     },
+    "PeopleListsEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "8 · People lists, none yet",
+      "w": 390,
+      "x": 5240,
+      "y": 24000
+    },
+    "PeopleListsEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "8 · People lists, none yet · dark",
+      "w": 390,
+      "x": 5240,
+      "y": 24000
+    },
     "PeopleMoreContacts.dc.html": {
       "h": 844,
       "page": "light",
@@ -4384,6 +4416,22 @@
       "w": 390,
       "x": 940,
       "y": 5800
+    },
+    "PersonTrashConfirm.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "8 · Move a person to trash, with catch-ups",
+      "w": 390,
+      "x": 5710,
+      "y": 24000
+    },
+    "PersonTrashConfirmDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "8 · Move a person to trash, with catch-ups · dark",
+      "w": 390,
+      "x": 5710,
+      "y": 24000
     },
     "PhotoEditedCopy.dc.html": {
       "h": 844,
@@ -4697,6 +4745,22 @@
       "x": 7520,
       "y": 6580
     },
+    "RecoveryKeyRefused.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Recovery key, not confirmed",
+      "w": 390,
+      "x": 2350,
+      "y": 1160
+    },
+    "RecoveryKeyRefusedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Recovery key, not confirmed · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 1160
+    },
     "RemindersFilterMenu.dc.html": {
       "h": 844,
       "page": "light",
@@ -4937,6 +5001,22 @@
       "x": 7520,
       "y": 18800
     },
+    "RestoreUnreachable.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Restore: backup device not reached",
+      "w": 390,
+      "x": 2820,
+      "y": 1160
+    },
+    "RestoreUnreachableDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Restore: backup device not reached · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 1160
+    },
     "RestoreWords.dc.html": {
       "h": 844,
       "page": "light",
@@ -5175,6 +5255,22 @@
       "title": "7 · Health trash · dark",
       "w": 390,
       "x": 2820,
+      "y": 27200
+    },
+    "TrashHealthEmpty.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "7 · Health trash, empty",
+      "w": 390,
+      "x": 6024,
+      "y": 27200
+    },
+    "TrashHealthEmptyDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "7 · Health trash, empty · dark",
+      "w": 390,
+      "x": 6024,
       "y": 27200
     },
     "TrashMoney.dc.html": {
@@ -6066,7 +6162,9 @@
     "BackupSettings.dc.html",
     "Chat.dc.html",
     "RecoveryKey.dc.html",
+    "RecoveryKeyRefused.dc.html",
     "RestoreWords.dc.html",
+    "RestoreUnreachable.dc.html",
     "RestoreHeld.dc.html",
     "FirstImports.dc.html",
     "BackupSettingsEnd.dc.html",
@@ -6137,6 +6235,7 @@
     "ChatList.dc.html",
     "NoteHistory.dc.html",
     "DocVersions.dc.html",
+    "DocVersionsEmpty.dc.html",
     "HealthWorkout.dc.html",
     "PhotosPlaces.dc.html",
     "PhotosPicker.dc.html",
@@ -6297,6 +6396,7 @@
     "TrashPhotos.dc.html",
     "TrashCalendar.dc.html",
     "TrashHealth.dc.html",
+    "TrashHealthEmpty.dc.html",
     "TrashMoney.dc.html",
     "TrashEmpty.dc.html",
     "MoreCalendar.dc.html",
