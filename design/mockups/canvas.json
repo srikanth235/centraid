@@ -3777,6 +3777,22 @@
       "x": 1880,
       "y": 5107
     },
+    "PartHealthMetrics.dc.html": {
+      "h": 900,
+      "page": "parts",
+      "title": "Part · HealthMetrics",
+      "w": 390,
+      "x": 940,
+      "y": 6100
+    },
+    "PartHealthMetricsDark.dc.html": {
+      "h": 900,
+      "page": "dark",
+      "title": "Part · HealthMetrics · dark",
+      "w": 390,
+      "x": 940,
+      "y": 6100
+    },
     "PartHero.dc.html": {
       "h": 800,
       "page": "parts",

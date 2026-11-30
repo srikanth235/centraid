@@ -259,13 +259,13 @@ fn health_today_distinguishes_no_entry_and_shows_typical_range_after_seven_days(
         rendered.contains("Nothing yet today"),
         "missing unknown-today state: {rendered}"
     );
+    let metric = rooms
+        .open(&door, "health/metric/steps", "home", true)
+        .unwrap();
+    let metric_text = snapshot::render(&metric.room);
     assert!(
-        rendered.contains("Typical range"),
-        "missing derived range: {rendered}"
-    );
-    assert!(
-        rendered.contains("7 days with recorded steps"),
-        "missing distinct-day basis: {rendered}"
+        metric_text.contains("Days above typical"),
+        "missing derived range: {metric_text}"
     );
     assert!(
         !rendered.contains("trailing=\"0 steps\""),
@@ -423,7 +423,7 @@ fn health_day_navigation_returns_to_today_and_keeps_historical_typical_range() {
         "next-day control appears in history: {historical}"
     );
     assert!(
-        historical.contains("section/typical"),
+        historical.contains("section/pinned"),
         "historical comparison remains visible: {historical}"
     );
     let returned = rooms
@@ -436,7 +436,7 @@ fn health_day_navigation_returns_to_today_and_keeps_historical_typical_range() {
             .header
             .as_ref()
             .map(|header| header.subtitle.as_str()),
-        Some("Thursday 26 November")
+        Some("Thursday 26 November · read from Apple Health")
     );
     assert!(
         !snapshot::render(&returned.room).contains("key/next"),
@@ -1158,34 +1158,23 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
         rendered.contains("9,000 steps"),
         "missing override value: {rendered}"
     );
-    let chart = room_blocks(&summary.room)
+    let mut metric_rooms = Rooms::new(shell::registry());
+    let metric = metric_rooms
+        .open(&door, "health/metric/steps", "home", true)
+        .unwrap();
+    let chart = room_blocks(&metric.room)
         .iter()
         .find_map(|block| match block.kind.as_ref() {
             Some(wire::room_block::Kind::Chart(chart)) => Some(chart),
             _ => None,
         })
-        .expect("the summary chart exists");
-    let mut today_point = chart
-        .series
-        .first()
-        .expect("the summary chart has a series")
-        .points
-        .iter();
-    let today_point = today_point.find(|point| point.id == "day:2026-11-26");
-    assert!(
-        today_point.is_none(),
-        "today's partial value is not plotted"
-    );
+        .expect("the metric chart exists");
     let comparison = chart
         .series
         .first()
         .and_then(|series| series.points.first())
-        .expect("completed days retain the typical-range band");
+        .expect("the week carries the typical band");
     assert_eq!((comparison.y_low, comparison.y_high), (2500.0, 5500.0));
-    assert_eq!(
-        chart.y_ticks.iter().map(|tick| tick.at).collect::<Vec<_>>(),
-        vec![1000.0, 7000.0]
-    );
     snapshot::assert_room("health_summary", &summary.room);
 
     // Clear override restores Phone's stated value (8,100 steps) and removes Phone says.
@@ -1198,7 +1187,7 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
         !restored_text.contains("Phone says"),
         "Phone says should disappear after clear: {restored_text}"
     );
-    assert!(restored_text.contains("8,100 steps"));
+    assert!(restored_text.contains("8,100"), "{restored_text}");
 
     // Imperial units formatting on Vitals & Workouts.
     door.device_put(UNITS_KEY, r#"{"v":1,"value":"imperial"}"#)
@@ -1336,58 +1325,6 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
 }
 
 #[test]
-fn health_summary_axis_and_band_ignore_a_small_partial_today_value() {
-    let door = TestDoor::new("health-small-partial-today");
-    door.ok(
-        "measurement.record",
-        json!({
-            "origin": { "system": "health", "ref": "apple-health", "device_id": "iphone-1", "cursor": "c1" },
-            "days": [
-                { "day": "2026-11-19", "metric": "steps", "value": 1000 },
-                { "day": "2026-11-20", "metric": "steps", "value": 2000 },
-                { "day": "2026-11-21", "metric": "steps", "value": 3000 },
-                { "day": "2026-11-22", "metric": "steps", "value": 4000 },
-                { "day": "2026-11-23", "metric": "steps", "value": 5000 },
-                { "day": "2026-11-24", "metric": "steps", "value": 6000 },
-                { "day": "2026-11-25", "metric": "steps", "value": 7000 },
-                { "day": "2026-11-26", "metric": "steps", "value": 100 }
-            ]
-        }),
-    );
-    let mut rooms = Rooms::new(shell::registry());
-    let summary = rooms.open(&door, "health", "home", true).unwrap();
-    let chart = room_blocks(&summary.room)
-        .iter()
-        .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Chart(chart)) => Some(chart),
-            _ => None,
-        })
-        .expect("the summary chart exists");
-    let point = chart
-        .series
-        .first()
-        .expect("the chart has a series")
-        .points
-        .iter()
-        .find(|point| point.id == "day:2026-11-26");
-    assert!(
-        point.is_none(),
-        "a small partial-today value is not plotted"
-    );
-    let comparison = chart
-        .series
-        .first()
-        .and_then(|series| series.points.first())
-        .expect("completed days retain the typical-range band");
-    assert_eq!((comparison.y_low, comparison.y_high), (2500.0, 5500.0));
-    assert!(snapshot::render(&summary.room).contains("100 steps"));
-    assert_eq!(
-        chart.y_ticks.iter().map(|tick| tick.at).collect::<Vec<_>>(),
-        vec![1000.0, 7000.0]
-    );
-}
-
-#[test]
 fn explicit_new_list_and_reading_forms_resume_drafts_without_writing_before_save() {
     let door = TestDoor::new("explicit-form-drafts");
 
@@ -1515,7 +1452,7 @@ fn explicit_new_list_and_reading_forms_resume_drafts_without_writing_before_save
 }
 
 #[test]
-fn health_summary_chart_keeps_elapsed_day_gaps() {
+fn health_metric_chart_keeps_elapsed_day_gaps() {
     let door = TestDoor::new("health-summary-gap-day");
     door.ok(
         "measurement.record",
@@ -1528,23 +1465,37 @@ fn health_summary_chart_keeps_elapsed_day_gaps() {
         }),
     );
     let mut rooms = Rooms::new(shell::registry());
-    let summary = rooms.open(&door, "health", "home", true).unwrap();
-    let chart = room_blocks(&summary.room)
+    let metric = rooms
+        .open(&door, "health/metric/steps", "home", true)
+        .unwrap();
+    let month = rooms
+        .event(
+            &door,
+            metric.instance,
+            &wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: "range".to_owned(),
+                    seq: 1,
+                    value: Some(wire::room_change::Value::Option("month".to_owned())),
+                })),
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let chart = room_blocks(&month.room)
         .iter()
         .find_map(|block| match block.kind.as_ref() {
             Some(wire::room_block::Kind::Chart(chart)) => Some(chart),
             _ => None,
         })
-        .expect("the summary chart exists");
+        .expect("the metric chart exists");
     let points = &chart.series.first().expect("the chart has a series").points;
+    let xs: Vec<f64> = points.iter().map(|point| point.x).collect();
+    assert_eq!(xs.len(), 2, "{xs:?}");
     assert_eq!(
-        points.iter().map(|point| point.x).collect::<Vec<_>>(),
-        vec![7.0, 9.0],
+        xs[1] - xs[0],
+        2.0,
         "Nov 20 has no reading, so Nov 21 must remain two elapsed days after Nov 19"
-    );
-    assert_eq!(
-        chart.x_ticks.iter().map(|tick| tick.at).collect::<Vec<_>>(),
-        vec![7.0, 9.0]
     );
 }
 

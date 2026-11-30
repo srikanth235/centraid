@@ -732,6 +732,34 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Widgets(board) => widgets_of(out, depth, board),
+        B::HealthMetrics(cards) => {
+            out.line(depth, "health_metrics", &[]);
+            for card in &cards.metrics {
+                let mark = card.icon.clone();
+                let spark = card
+                    .spark_bp
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                out.line(
+                    depth + 1,
+                    "metric",
+                    &[
+                        ("", q(&card.label)),
+                        ("when", q(&card.when)),
+                        ("value", q(&card.value)),
+                        ("unit", q(&card.unit)),
+                        ("typical", q(&card.typical)),
+                        ("good", flag(card.good)),
+                        ("wide", flag(card.wide)),
+                        ("spark", spark),
+                        ("sym", q(&mark)),
+                        ("", sel(&card.selector_id)),
+                    ],
+                );
+            }
+        }
         B::PhotoShelves(strip) => {
             out.line(depth, "photo_shelves", &[]);
             for shelf in &strip.shelves {

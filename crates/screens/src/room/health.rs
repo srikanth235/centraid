@@ -23,6 +23,7 @@ pub const HEALTH: &str = "health";
 pub const WORKOUTS: &str = "health/workouts";
 pub const NEW_WORKOUT: &str = "health/workouts/new";
 pub const VITALS: &str = "health/vitals";
+pub const TRENDS: &str = "health/trends";
 pub const NEW_READING: &str = "health/reading/new";
 pub const KINDS: &str = "health/kinds";
 pub const EXPORT: &str = "health/export";
@@ -45,6 +46,12 @@ const VITAL_METRICS: [&str; 4] = ["weight_kg", "blood_pressure", "glucose_mmol",
 #[must_use]
 pub fn registry() -> Registry {
     Registry::new()
+        .exact(TRENDS, || Box::new(TrendsRoom))
+        .with(Box::new(|key| {
+            key.strip_prefix("health/metric/")
+                .filter(|code| SUMMARY_METRICS.contains(code))
+                .map(|code| Box::new(MetricRoom::new(code)) as Box<dyn RoomScreen>)
+        }))
         .exact(HEALTH, || Box::new(SummaryRoom::default()))
         .exact(WORKOUTS, || Box::new(WorkoutsRoom::default()))
         .exact(NEW_WORKOUT, || Box::new(WorkoutForm::new_workout()))
@@ -257,17 +264,17 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         ),
         frame::tab(
             sel,
+            "tab/trends",
+            &words::tab_trends(EN),
+            "BarChart2",
+            active_tab == TRENDS,
+        ),
+        frame::tab(
+            sel,
             "tab/workouts",
             &words::tab_workouts(EN),
             "Activity",
             active_tab == WORKOUTS,
-        ),
-        frame::tab(
-            sel,
-            "tab/vitals",
-            &words::tab_vitals(EN),
-            "Activity",
-            active_tab == VITALS,
         ),
     ];
     let mut more_trash = blocks::menu_item(
@@ -278,6 +285,12 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
     );
     more_trash.secondary = shared::trash_entry_meta(EN);
     let mut more_items = vec![
+        blocks::menu_item(
+            sel,
+            "more/vitals",
+            &words::tab_vitals(EN),
+            Handler::Open(VITALS.to_owned()),
+        ),
         blocks::menu_item(
             sel,
             "more/kinds",
@@ -312,7 +325,7 @@ fn handle_band_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
         "nav:home" => Some(Outcome::replace(super::shell::HOME)),
         "tab:tab/summary" => Some(Outcome::replace(HEALTH)),
         "tab:tab/workouts" => Some(Outcome::replace(WORKOUTS)),
-        "tab:tab/vitals" => Some(Outcome::replace(VITALS)),
+        "tab:tab/trends" => Some(Outcome::replace(TRENDS)),
         "more:export" => Some(Outcome::push(EXPORT)),
         _ => None,
     }
@@ -375,17 +388,11 @@ impl RoomScreen for ExportChoiceRoom {
 #[derive(Default)]
 struct SummaryRoom {
     day: Option<String>,
-    selected_metric: Option<String>,
-    readout_point_id: String,
 }
 
 impl SummaryRoom {
     fn active_day(&mut self, door: &dyn Door) -> String {
         self.day.get_or_insert_with(|| door.today()).clone()
-    }
-
-    fn metric(&self) -> &str {
-        self.selected_metric.as_deref().unwrap_or("steps")
     }
 }
 
@@ -421,136 +428,27 @@ impl RoomScreen for SummaryRoom {
             }
         };
 
-        let metric = self.metric().to_owned();
-        let from_day = shift_day(&day, -28);
-        let trend = match b.run(
-            &reads::METRIC_TREND,
-            &Args::new()
-                .text("metric", &metric)
-                .text("person", &owner)
-                .day("from_day", &from_day)
-                .day("to_day", &day),
-        ) {
-            Ok(answer) => answer.rows,
-            Err(refused) => {
-                return room(wire::RoomKind::AppPlace, HEALTH)
-                    .title(&words::title(EN))
-                    .band(health_band(b, HEALTH))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
+        let mut series = BTreeMap::new();
+        for metric in SUMMARY_METRICS {
+            match metric_days(b, &owner, metric, &shift_day(&day, -59), &day) {
+                Ok(rows) => {
+                    series.insert(metric, rows);
+                }
+                Err(refused) => {
+                    return room(wire::RoomKind::AppPlace, HEALTH)
+                        .title(&words::title(EN))
+                        .band(health_band(b, HEALTH))
+                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                        .build();
+                }
             }
-        };
-        let typical = reads::typical_range(
-            &day,
-            &trend
-                .iter()
-                .map(|row| (row.day.clone(), row.value))
-                .collect::<Vec<_>>(),
-        );
+        }
         let phone_health_enrolled =
             super::follow::status(b.door, "health").is_some_and(|status| status.enrolled);
 
         let mut blocks_out = Vec::new();
-        let metric_options: Vec<wire::RoomOption> = SUMMARY_METRICS
-            .iter()
-            .map(|code| blocks::option(code, &metric_label(code), *code == metric))
-            .collect();
-        blocks_out.push(blocks::choice_block(blocks::choice(
-            &mut b.sel,
-            "choice/metric",
-            &words::tab_summary(EN),
-            wire::RoomChoiceStyle::Chips,
-            false,
-            metric_options,
-            "metric:pick",
-        )));
-
-        // Plot the prior 14 completed days. Today's partial reading remains in
-        // the Today section below, where it cannot compress the history chart.
-        let chart_from = shift_day(&day, -14);
-        let chart_rows = trend
-            .iter()
-            .filter(|row| row.day >= chart_from && row.day < day)
-            .collect::<Vec<_>>();
-        let chart_min = chart_rows
-            .iter()
-            .map(|row| row.value)
-            .fold(f64::INFINITY, f64::min);
-        let chart_max = chart_rows
-            .iter()
-            .map(|row| row.value)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let points: Vec<wire::RoomChartPoint> = chart_rows
-            .iter()
-            .enumerate()
-            .map(|(idx, row)| {
-                let formatted = fmt_metric_value(units, &row.metric, &row.unit, row.value, None);
-                let x = crate::kit::civil::epoch_day_of(&row.day)
-                    .zip(crate::kit::civil::epoch_day_of(&chart_from))
-                    .map_or(idx as f64, |(epoch, start)| (epoch - start) as f64);
-                wire::RoomChartPoint {
-                    id: format!("day:{}", row.day),
-                    x,
-                    y: row.value,
-                    // The band is the member's typical range over prior completed local days.
-                    // Do not derive it from the plotted window: that includes today's partial
-                    // reading and would make an outlier redefine the comparison.
-                    y_low: typical.map_or(0.0, |range| range.lower),
-                    y_high: typical.map_or(0.0, |range| range.upper),
-                    x_label: row.day.get(5..).unwrap_or(&row.day).to_owned(),
-                    y_label: formatted.clone(),
-                    a11y_label: format!("{}: {formatted}", row.day),
-                }
-            })
-            .collect();
-        let y_ticks = if chart_rows.is_empty() {
-            Vec::new()
-        } else {
-            let unit = chart_rows[0].unit.as_str();
-            vec![
-                wire::RoomChartTick {
-                    at: chart_min,
-                    label: fmt_metric_value(units, &metric, unit, chart_min, None),
-                },
-                wire::RoomChartTick {
-                    at: chart_max,
-                    label: fmt_metric_value(units, &metric, unit, chart_max, None),
-                },
-            ]
-        };
-        let chart_sel = blocks::canvas(&mut b.sel, "chart/summary", "chart:summary");
-        let mlabel = metric_label(&metric);
-        let series = if points.is_empty() {
-            Vec::new()
-        } else {
-            vec![wire::RoomChartSeries {
-                id: metric.clone(),
-                label: mlabel.clone(),
-                hue_key: "app.health".to_owned(),
-                mark: wire::RoomChartMark::Line as i32,
-                stack: String::new(),
-                points: points.clone(),
-            }]
-        };
-        blocks_out.push(blocks::chart(wire::RoomChart {
-            selector_id: chart_sel,
-            summary: fill(&words::summary_chart_summary(EN), &[("metric", &mlabel)]),
-            series,
-            x_ticks: points
-                .iter()
-                .map(|p| wire::RoomChartTick {
-                    at: p.x,
-                    label: p.x_label.clone(),
-                })
-                .collect(),
-            y_ticks,
-            rules: Vec::new(),
-            readout_point_id: self.readout_point_id.clone(),
-            empty_sentence: fill(&words::summary_chart_empty(EN), &[("metric", &mlabel)]),
-        }));
-
         if totals.is_empty()
-            && trend.is_empty()
+            && series.values().all(Vec::is_empty)
             && !first::holds(b, "workout")
             && !phone_health_enrolled
         {
@@ -579,23 +477,14 @@ impl RoomScreen for SummaryRoom {
             );
             blocks_out.push(card);
         } else {
-            let mut rows = Vec::new();
             let mut says_fields = Vec::new();
             for row in &totals {
-                let value_text = fmt_metric_value(units, &row.metric, &row.unit, row.value, None);
-                rows.push(
-                    blocks::still_row(
-                        &mut b.sel,
-                        &format!("total/{}", row.metric),
-                        &metric_label(&row.metric),
-                    )
-                    .trailing(&value_text, wire::RoomTone::Neutral)
-                    .into_block(),
-                );
                 if row.origin_id.is_some()
                     && let Some(stated) = row.stated
                     && (row.value - stated).abs() > f64::EPSILON
                 {
+                    let value_text =
+                        fmt_metric_value(units, &row.metric, &row.unit, row.value, None);
                     let stated_text = fmt_metric_value(units, &row.metric, &row.unit, stated, None);
                     says_fields.push(blocks::says_field(
                         &mut b.sel,
@@ -610,21 +499,29 @@ impl RoomScreen for SummaryRoom {
                     ));
                 }
             }
-            if phone_health_enrolled
-                && day == b.door.today()
-                && !totals.iter().any(|row| row.metric == "steps")
-            {
-                rows.push(
-                    blocks::still_row(&mut b.sel, "total/steps", &metric_label("steps"))
-                        .trailing(&words::summary_today_nothing(EN), wire::RoomTone::Neutral)
+            let weight = latest_weight(b, &owner, &day);
+            let cards = summary_cards(&mut b.sel, units, &day, &series, weight);
+            blocks_out.push(
+                blocks::section(&mut b.sel, "section/pinned", &words::pinned(EN))
+                    .style(wire::RoomSectionStyle::Title)
+                    .count_label(&words::pinned_note(EN))
+                    .block(blocks::health_metrics(cards))
+                    .into_block(),
+            );
+            let highlights = highlight_sentences(&day, &series);
+            if !highlights.is_empty() {
+                blocks_out.push(
+                    blocks::section(&mut b.sel, "section/highlights", &words::highlights(EN))
+                        .style(wire::RoomSectionStyle::Title)
+                        .blocks(
+                            highlights
+                                .iter()
+                                .map(|line| blocks::prose(line))
+                                .collect::<Vec<_>>(),
+                        )
                         .into_block(),
                 );
             }
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/totals", &words::summary_heading(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
             if !says_fields.is_empty() {
                 blocks_out.push(blocks::says(
                     wire::RoomSaysSource::Phone,
@@ -635,59 +532,22 @@ impl RoomScreen for SummaryRoom {
             }
         }
 
-        let range_heading = words::summary_typical_heading(EN);
-        let range_period = fill(
-            &words::summary_typical_period(EN),
-            &[("metric", &metric_label(&metric))],
-        );
-        let range_row = if let Some(range) = typical {
-            let lower = fmt_metric_value(
-                units,
-                &metric,
-                trend.first().map_or("", |row| row.unit.as_str()),
-                range.lower,
-                None,
-            );
-            let upper = fmt_metric_value(
-                units,
-                &metric,
-                trend.first().map_or("", |row| row.unit.as_str()),
-                range.upper,
-                None,
-            );
-            let value = fill(
-                &words::summary_typical_value(EN),
-                &[("lower", &lower), ("upper", &upper)],
-            );
-            let detail = fill(
-                &words::summary_typical_days(EN),
-                &[
-                    ("count", &range.observed_days.to_string()),
-                    ("metric", &metric_label(&metric).to_lowercase()),
-                ],
-            );
-            blocks::still_row(&mut b.sel, "typical/range", &range_period)
-                .meta(&detail)
-                .trailing(&value, wire::RoomTone::Neutral)
-                .into_block()
-        } else if day == b.door.today() {
-            blocks::still_row(&mut b.sel, "typical/range", &range_period)
-                .meta(&words::summary_typical_wait(EN))
-                .into_block()
-        } else {
-            wire::RoomBlock::default()
-        };
-        if range_row.kind.is_some() {
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/typical", &range_heading)
-                    .block(range_row)
-                    .into_block(),
-            );
-        }
-
         let mut builder = room(wire::RoomKind::AppPlace, HEALTH)
             .title(&words::title(EN))
-            .subtitle(&crate::kit::civil::long_day(EN, &day))
+            .subtitle(&fill(
+                &words::read_from(EN),
+                &[
+                    ("day", &crate::kit::civil::long_day(EN, &day)),
+                    (
+                        "store",
+                        &if b.door.reminders_source() {
+                            words::store_apple(EN)
+                        } else {
+                            words::store_connect(EN)
+                        },
+                    ),
+                ],
+            ))
             .key(
                 &mut b.sel,
                 "key/prev",
@@ -720,7 +580,7 @@ impl RoomScreen for SummaryRoom {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if let Some(outcome) = handle_band_nav(e, tag) {
             return outcome;
         }
@@ -733,16 +593,635 @@ impl RoomScreen for SummaryRoom {
                 let current = self.active_day(e.door);
                 self.day = Some(shift_day(&current, 1));
             }
-            "metric:pick" => {
-                if let Input::Option(code) = input {
-                    self.selected_metric = Some(code.clone());
-                    self.readout_point_id.clear();
-                }
+            _ => {}
+        }
+        Outcome::default()
+    }
+}
+
+/// One metric's whole days from `from` to `to` (inclusive), oldest first; at most 90 days.
+fn metric_days(
+    b: &mut Build<'_>,
+    owner: &str,
+    metric: &str,
+    from: &str,
+    to: &str,
+) -> Result<Vec<(String, f64, String)>, super::door::Refused> {
+    let answer = b.run(
+        &reads::METRIC_TREND,
+        &Args::new()
+            .text("metric", metric)
+            .text("person", owner)
+            .day("from_day", from)
+            .day("to_day", to),
+    )?;
+    Ok(answer
+        .rows
+        .into_iter()
+        .map(|row| (row.day, row.value, row.unit))
+        .collect())
+}
+
+/// The newest weight within 30 days, with the local day it was read.
+fn latest_weight(b: &mut Build<'_>, owner: &str, today: &str) -> Option<(f64, String, String)> {
+    let answer = b
+        .run(
+            &reads::READINGS_BY_METRIC,
+            &Args::new()
+                .text("person", owner)
+                .text("metric", "weight_kg"),
+        )
+        .ok()?;
+    let row = answer.rows.into_iter().next()?;
+    let local = b.door.wall_time(&row.at).unwrap_or_else(|| row.at.clone());
+    let day = local.get(..10).unwrap_or(&local).to_owned();
+    (day.as_str() >= shift_day(today, -30).as_str()).then_some((row.value, row.unit, day))
+}
+
+/// A metric's figure as a number and its unit ("9,108" and "steps", "7 h 12 min" and "").
+fn figure_parts(units: Units, metric: &str, unit: &str, value: f64) -> (String, String) {
+    if metric == "sleep_min" {
+        return (
+            fmt_metric_value(units, metric, unit, value, None),
+            String::new(),
+        );
+    }
+    let full = fmt_metric_value(units, metric, unit, value, None);
+    match full.rsplit_once(' ') {
+        Some((number, label)) if number.chars().next().is_some_and(|c| c.is_ascii_digit()) => {
+            (number.to_owned(), label.to_owned())
+        }
+        _ => (full, String::new()),
+    }
+}
+
+/// "6,900–8,100", or "6 h 50 min – 7 h 40 min" when either side has a space.
+fn range_words(units: Units, metric: &str, unit: &str, low: f64, high: f64) -> String {
+    let (low, _) = figure_parts(units, metric, unit, low);
+    let (high, _) = figure_parts(units, metric, unit, high);
+    if low.contains(' ') || high.contains(' ') {
+        format!("{low} – {high}")
+    } else {
+        format!("{low}–{high}")
+    }
+}
+
+fn metric_icon(metric: &str) -> &'static str {
+    match metric {
+        "steps" => "Footprints",
+        "sleep_min" => "Moon",
+        "active_energy_kcal" => "Bolt",
+        "exercise_min" => "Activity",
+        "resting_hr_bpm" => "Heart",
+        _ => "Gauge",
+    }
+}
+
+/// Higher is better for every pinned metric but the resting heart rate.
+fn higher_is_better(metric: &str) -> bool {
+    metric != "resting_hr_bpm"
+}
+
+/// The week's bars: the last seven days up to `today`, in basis points of the tallest; -1 for a day
+/// with nothing.
+fn spark(rows: &[(String, f64, String)], today: &str) -> Vec<i32> {
+    let days: Vec<Option<f64>> = (0..7)
+        .rev()
+        .map(|back| {
+            let day = shift_day(today, -back);
+            rows.iter().find(|(d, _, _)| *d == day).map(|(_, v, _)| *v)
+        })
+        .collect();
+    let max = days.iter().flatten().copied().fold(0.0_f64, f64::max);
+    days.into_iter()
+        .map(|value| match value {
+            Some(v) if max > 0.0 => ((v / max) * 10_000.0).round() as i32,
+            Some(_) => 0,
+            None => -1,
+        })
+        .collect()
+}
+
+/// Summary's pinned cards: Steps and Sleep wide with the week's bars and the day against the
+/// member's own typical; Active energy, Exercise, Resting heart rate and Weight as small tiles.
+fn summary_cards(
+    sel: &mut super::selector::Sel,
+    units: Units,
+    today: &str,
+    series: &BTreeMap<&str, Vec<(String, f64, String)>>,
+    weight: Option<(f64, String, String)>,
+) -> Vec<wire::RoomHealthMetric> {
+    let mut cards = Vec::new();
+    for metric in SUMMARY_METRICS {
+        let rows = series.get(metric).cloned().unwrap_or_default();
+        let wide = matches!(metric, "steps" | "sleep_min");
+        let unit = rows.first().map(|(_, _, u)| u.clone()).unwrap_or_default();
+        let value = rows.iter().find(|(d, _, _)| d == today).map(|(_, v, _)| *v);
+        let typical = reads::typical_range(
+            today,
+            &rows
+                .iter()
+                .map(|(d, v, _)| (d.clone(), *v))
+                .collect::<Vec<_>>(),
+        );
+        let when = if value.is_none() {
+            words::summary_today_nothing(EN)
+        } else if metric == "sleep_min" {
+            words::when_last_night(EN)
+        } else if matches!(metric, "steps" | "active_energy_kcal" | "exercise_min") {
+            words::when_so_far(EN)
+        } else {
+            words::when_today(EN)
+        };
+        let (figure, label) = value.map_or_else(
+            || ("—".to_owned(), String::new()),
+            |v| figure_parts(units, metric, &unit, v),
+        );
+        let mut good = false;
+        let typical_line = match (typical, value) {
+            (Some(range), Some(v)) if wide => {
+                let range_text = range_words(units, metric, &unit, range.lower, range.upper);
+                let template = if v > range.upper {
+                    good = higher_is_better(metric);
+                    words::typical_above(EN)
+                } else if v < range.lower {
+                    good = !higher_is_better(metric);
+                    words::typical_below(EN)
+                } else {
+                    words::typical_within(EN)
+                };
+                fill(&template, &[("range", &range_text)])
             }
-            "chart:summary" => {
-                if let Input::Canvas(wire::room_canvas_event::Kind::ChartScrub(scrub)) = input {
-                    self.readout_point_id.clone_from(&scrub.point_id);
+            (Some(range), _) if metric == "resting_hr_bpm" => fill(
+                &words::typical_one(EN),
+                &[(
+                    "value",
+                    &range_words(units, metric, &unit, range.lower, range.upper),
+                )],
+            ),
+            (Some(range), _) => fill(
+                &words::typical_one(EN),
+                &[("value", &figure_parts(units, metric, &unit, range.median).0)],
+            ),
+            _ => String::new(),
+        };
+        let label_words = metric_label(metric);
+        cards.push(wire::RoomHealthMetric {
+            selector_id: sel.on(
+                format!("metric/{metric}"),
+                Handler::Open(format!("health/metric/{metric}")),
+            ),
+            a11y_label: format!("{label_words}, {figure} {label}").trim().to_owned(),
+            label: label_words,
+            icon: metric_icon(metric).to_owned(),
+            when,
+            value: figure,
+            unit: label,
+            typical: typical_line,
+            good,
+            spark_bp: if wide {
+                spark(&rows, today)
+            } else {
+                Vec::new()
+            },
+            wide,
+        });
+    }
+    if let Some((value, unit, day)) = weight {
+        let (figure, label) = figure_parts(units, "weight_kg", &unit, value);
+        let label_words = metric_label("weight_kg");
+        cards.push(wire::RoomHealthMetric {
+            selector_id: sel.on("metric/weight_kg", Handler::Open(VITALS.to_owned())),
+            a11y_label: format!("{label_words}, {figure} {label}"),
+            label: label_words,
+            icon: metric_icon("weight_kg").to_owned(),
+            when: crate::kit::civil::relative_day(EN, &day, today),
+            value: figure,
+            unit: label,
+            ..Default::default()
+        });
+    }
+    cards
+}
+
+/// The average of the days in `[from, to]`, and how many there were.
+fn mean_between(rows: &[(String, f64, String)], from: &str, to: &str) -> Option<(f64, usize)> {
+    let values: Vec<f64> = rows
+        .iter()
+        .filter(|(d, _, _)| d.as_str() >= from && d.as_str() <= to)
+        .map(|(_, v, _)| *v)
+        .collect();
+    (!values.is_empty()).then(|| {
+        (
+            values.iter().sum::<f64>() / values.len() as f64,
+            values.len(),
+        )
+    })
+}
+
+/// The last 30 days against the 30 before, per metric, as a signed percentage.
+fn month_change(rows: &[(String, f64, String)], today: &str) -> Option<f64> {
+    let (now, _) = mean_between(rows, &shift_day(today, -29), today)?;
+    let (before, _) = mean_between(rows, &shift_day(today, -59), &shift_day(today, -30))?;
+    (before > 0.0).then(|| (now - before) / before * 100.0)
+}
+
+/// Main's Highlights: a move of 5% or more over the last 30 days, at most two, largest first.
+fn highlight_sentences(
+    today: &str,
+    series: &BTreeMap<&str, Vec<(String, f64, String)>>,
+) -> Vec<String> {
+    let mut moves: Vec<(&str, f64)> = SUMMARY_METRICS
+        .iter()
+        .filter_map(|metric| {
+            let change = month_change(series.get(metric)?, today)?;
+            (change.abs() >= 5.0).then_some((*metric, change))
+        })
+        .collect();
+    moves.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+    moves
+        .into_iter()
+        .take(2)
+        .map(|(metric, change)| {
+            let more = change > 0.0;
+            let template = match (metric, more) {
+                ("steps", true) => words::highlight_steps_more(EN),
+                ("steps", false) => words::highlight_steps_less(EN),
+                ("sleep_min", true) => words::highlight_sleep_more(EN),
+                ("sleep_min", false) => words::highlight_sleep_less(EN),
+                ("active_energy_kcal", true) => words::highlight_energy_more(EN),
+                ("active_energy_kcal", false) => words::highlight_energy_less(EN),
+                ("exercise_min", true) => words::highlight_exercise_more(EN),
+                ("exercise_min", false) => words::highlight_exercise_less(EN),
+                (_, true) => words::highlight_hr_more(EN),
+                (_, false) => words::highlight_hr_less(EN),
+            };
+            fill(&template, &[("pct", &format!("{:.0}%", change.abs()))])
+        })
+        .collect()
+}
+
+/// Trends: each metric's last 30 days against the 30 before.
+struct TrendsRoom;
+
+impl RoomScreen for TrendsRoom {
+    fn key(&self) -> String {
+        TRENDS.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let frame = room(wire::RoomKind::AppPlace, TRENDS).title(&words::tab_trends(EN));
+        let today = b.door.today();
+        let units = member_units(b.door);
+        let owner = match owner_id(b) {
+            Ok(id) => id,
+            Err(refused) => {
+                return frame
+                    .band(health_band(b, TRENDS))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let mut cards = Vec::new();
+        for metric in SUMMARY_METRICS {
+            let Ok(rows) = metric_days(b, &owner, metric, &shift_day(&today, -59), &today) else {
+                continue;
+            };
+            let Some((now, _)) = mean_between(&rows, &shift_day(&today, -29), &today) else {
+                continue;
+            };
+            let unit = rows.first().map(|(_, _, u)| u.clone()).unwrap_or_default();
+            let (figure, label) = figure_parts(units, metric, &unit, now);
+            let delta = match (
+                metric,
+                mean_between(&rows, &shift_day(&today, -59), &shift_day(&today, -30)),
+            ) {
+                ("steps" | "active_energy_kcal", Some((before, _))) if before > 0.0 => {
+                    let pct = (now - before) / before * 100.0;
+                    format!(
+                        "{}{:.0}%",
+                        if pct >= 0.0 { "+" } else { "\u{2212}" },
+                        pct.abs()
+                    )
                 }
+                (_, Some((before, _))) => {
+                    let diff = now - before;
+                    let (number, unit_label) = figure_parts(units, metric, &unit, diff.abs());
+                    let sign = if diff >= 0.0 { "+" } else { "\u{2212}" };
+                    format!("{sign}{number} {unit_label}").trim().to_owned()
+                }
+                _ => String::new(),
+            };
+            let label_words = metric_label(metric);
+            let buckets: Vec<f64> = (0..10)
+                .rev()
+                .filter_map(|bucket| {
+                    let to = shift_day(&today, -(bucket * 3));
+                    let from = shift_day(&today, -(bucket * 3 + 2));
+                    mean_between(&rows, &from, &to).map(|(v, _)| v)
+                })
+                .collect();
+            let max = buckets.iter().copied().fold(0.0_f64, f64::max);
+            cards.push(wire::RoomHealthMetric {
+                selector_id: b.sel.on(
+                    format!("trend/{metric}"),
+                    Handler::Open(format!("health/metric/{metric}")),
+                ),
+                a11y_label: format!("{label_words}, {figure} {label}, {delta}"),
+                label: label_words,
+                icon: metric_icon(metric).to_owned(),
+                when: String::new(),
+                value: figure,
+                unit: label,
+                typical: if delta.is_empty() {
+                    String::new()
+                } else {
+                    fill(&words::trends_delta(EN), &[("delta", &delta)])
+                },
+                good: false,
+                spark_bp: buckets
+                    .iter()
+                    .map(|v| {
+                        if max > 0.0 {
+                            ((v / max) * 10_000.0).round() as i32
+                        } else {
+                            0
+                        }
+                    })
+                    .collect(),
+                wide: true,
+            });
+        }
+        let content = if cards.is_empty() {
+            vec![blocks::empty(
+                glyph("BarChart2", "app.health"),
+                &words::trends_empty(EN),
+                "",
+                None,
+            )]
+        } else {
+            vec![
+                blocks::prose(&words::trends_compare(EN)),
+                blocks::health_metrics(cards),
+            ]
+        };
+        frame.band(health_band(b, TRENDS)).ready(content).build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        handle_band_nav(e, tag).unwrap_or_default()
+    }
+}
+
+/// One metric's page: the week or the month as bars against the member's typical, its daily
+/// average, best day, total and days above typical.
+struct MetricRoom {
+    metric: String,
+    month: bool,
+    readout_point_id: String,
+}
+
+impl MetricRoom {
+    fn new(metric: &str) -> Self {
+        Self {
+            metric: metric.to_owned(),
+            month: false,
+            readout_point_id: String::new(),
+        }
+    }
+}
+
+impl RoomScreen for MetricRoom {
+    fn key(&self) -> String {
+        format!("health/metric/{}", self.metric)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let metric = self.metric.clone();
+        let label_words = metric_label(&metric);
+        let frame = room(wire::RoomKind::PushedPage, &self.key())
+            .title(&label_words)
+            .back(&mut b.sel, &words::tab_summary(EN));
+        let today = b.door.today();
+        let units = member_units(b.door);
+        let owner = match owner_id(b) {
+            Ok(id) => id,
+            Err(refused) => {
+                return frame
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let rows = match metric_days(b, &owner, &metric, &shift_day(&today, -59), &today) {
+            Ok(rows) => rows,
+            Err(refused) => {
+                return frame
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let span = if self.month { 30 } else { 7 };
+        let first = shift_day(&today, -(span - 1));
+        let unit = rows.first().map(|(_, _, u)| u.clone()).unwrap_or_default();
+        let typical = reads::typical_range(
+            &today,
+            &rows
+                .iter()
+                .map(|(d, v, _)| (d.clone(), *v))
+                .collect::<Vec<_>>(),
+        );
+        let period: Vec<&(String, f64, String)> = rows
+            .iter()
+            .filter(|(d, _, _)| d.as_str() >= first.as_str())
+            .collect();
+        let range_choice = blocks::choice_block(blocks::choice(
+            &mut b.sel,
+            "range",
+            &words::range_choice(EN),
+            wire::RoomChoiceStyle::Segmented,
+            false,
+            vec![
+                blocks::option("week", &words::range_week(EN), !self.month),
+                blocks::option("month", &words::range_month(EN), self.month),
+            ],
+            "range",
+        ));
+        let caption = format!(
+            "{} – {}",
+            crate::kit::civil::dated(EN, &first),
+            crate::kit::civil::day_month(EN, &today)
+        );
+        let mut content = vec![range_choice];
+        if period.is_empty() {
+            content.push(blocks::empty(
+                glyph(metric_icon(&metric), "app.health"),
+                &words::period_empty(EN),
+                &caption,
+                None,
+            ));
+            return frame.ready(content).build();
+        }
+        let average = period.iter().map(|(_, v, _)| v).sum::<f64>() / period.len() as f64;
+        let (figure, figure_unit) = figure_parts(units, &metric, &unit, average);
+        let versus = typical.map(|range| {
+            let diff = average - range.median;
+            if diff.abs() <= (range.upper - range.lower).abs() * 0.1 {
+                (words::versus_about(EN), false)
+            } else {
+                let (number, unit_label) = figure_parts(units, &metric, &unit, diff.abs());
+                let text = format!("{number} {unit_label}").trim().to_owned();
+                let above = diff > 0.0;
+                let template = if above {
+                    words::versus_above(EN)
+                } else {
+                    words::versus_below(EN)
+                };
+                (
+                    fill(&template, &[("diff", &text)]),
+                    above == higher_is_better(&metric),
+                )
+            }
+        });
+        let mut figure_block = wire::RoomFigure {
+            label: if metric == "sleep_min" {
+                words::nightly_average(EN)
+            } else {
+                words::daily_average(EN)
+            },
+            value: format!("{figure} {figure_unit}").trim().to_owned(),
+            caption: caption.clone(),
+            ..Default::default()
+        };
+        if let Some((line, good)) = &versus {
+            figure_block.trailing.clone_from(line);
+            figure_block.tone = if *good {
+                wire::RoomTone::Net as i32
+            } else {
+                wire::RoomTone::Neutral as i32
+            };
+        }
+        content.push(blocks::figure_block(figure_block));
+
+        let points: Vec<wire::RoomChartPoint> = period
+            .iter()
+            .map(|(day, value, row_unit)| {
+                let formatted = fmt_metric_value(units, &metric, row_unit, *value, None);
+                let when = crate::kit::civil::dated(EN, day);
+                let x = crate::kit::civil::epoch_day_of(day)
+                    .zip(crate::kit::civil::epoch_day_of(&first))
+                    .map_or(0.0, |(d, f)| (d - f) as f64);
+                wire::RoomChartPoint {
+                    id: format!("day:{day}"),
+                    x,
+                    y: *value,
+                    y_low: typical.map_or(0.0, |range| range.lower),
+                    y_high: typical.map_or(0.0, |range| range.upper),
+                    x_label: crate::kit::civil::weekday_short(EN, day),
+                    y_label: formatted.clone(),
+                    a11y_label: format!("{when} · {formatted}"),
+                }
+            })
+            .collect();
+        let chart_sel = blocks::canvas(&mut b.sel, "chart/metric", "chart:metric");
+        content.push(blocks::chart(wire::RoomChart {
+            selector_id: chart_sel,
+            summary: caption.clone(),
+            series: vec![wire::RoomChartSeries {
+                id: metric.clone(),
+                label: label_words.clone(),
+                hue_key: "app.health".to_owned(),
+                mark: wire::RoomChartMark::Bar as i32,
+                stack: String::new(),
+                points: points.clone(),
+            }],
+            x_ticks: if self.month {
+                Vec::new()
+            } else {
+                points
+                    .iter()
+                    .map(|p| wire::RoomChartTick {
+                        at: p.x,
+                        label: p
+                            .x_label
+                            .chars()
+                            .next()
+                            .map(String::from)
+                            .unwrap_or_default(),
+                    })
+                    .collect()
+            },
+            y_ticks: Vec::new(),
+            rules: typical
+                .map(|range| {
+                    vec![wire::RoomChartRule {
+                        at: range.median,
+                        label: words::chart_typical(EN),
+                        tone: wire::RoomTone::Neutral as i32,
+                    }]
+                })
+                .unwrap_or_default(),
+            readout_point_id: self.readout_point_id.clone(),
+            empty_sentence: words::period_empty(EN),
+        }));
+
+        let lower_better = !higher_is_better(&metric);
+        let best = period.iter().copied().max_by(|a, b| {
+            if lower_better {
+                b.1.total_cmp(&a.1)
+            } else {
+                a.1.total_cmp(&b.1)
+            }
+        });
+        let mut facts = Vec::new();
+        if let Some((day, value, row_unit)) = best {
+            facts.push(blocks::fact(
+                &if lower_better {
+                    words::fact_lowest_day(EN)
+                } else {
+                    words::fact_best_day(EN)
+                },
+                &format!(
+                    "{} · {}",
+                    crate::kit::civil::dated(EN, day),
+                    fmt_metric_value(units, &metric, row_unit, *value, None)
+                ),
+                wire::RoomFactKind::Text,
+            ));
+        }
+        if matches!(
+            metric.as_str(),
+            "steps" | "active_energy_kcal" | "exercise_min"
+        ) {
+            let total = period.iter().map(|(_, v, _)| v).sum::<f64>();
+            facts.push(blocks::fact(
+                &words::fact_total(EN),
+                &fmt_metric_value(units, &metric, &unit, total, None),
+                wire::RoomFactKind::Text,
+            ));
+        }
+        if let Some(range) = typical {
+            let above = period.iter().filter(|(_, v, _)| *v > range.upper).count();
+            facts.push(blocks::fact(
+                &words::fact_days_above(EN),
+                &fill(
+                    &words::days_above_value(EN),
+                    &[("n", &above.to_string()), ("m", &period.len().to_string())],
+                ),
+                wire::RoomFactKind::Text,
+            ));
+        }
+        content.push(blocks::facts(facts));
+        frame.ready(content).build()
+    }
+
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        match (tag, input) {
+            ("range", Input::Option(value)) => {
+                self.month = value == "month";
+                self.readout_point_id.clear();
+            }
+            ("chart:metric", Input::Canvas(wire::room_canvas_event::Kind::ChartScrub(scrub))) => {
+                self.readout_point_id.clone_from(&scrub.point_id);
             }
             _ => {}
         }
