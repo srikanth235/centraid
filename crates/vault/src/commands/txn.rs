@@ -862,7 +862,8 @@ pub const PROPOSAL_HANDS: &str = concat!(
 /// All non-dismissed statement partners for the selected hand line, in the
 /// account/day index order. The statement is paged so dense dates remain bounded.
 pub const PROPOSAL_CANDIDATES: &str = concat!(
-    "SELECT s.id AS statement_id, es.title AS statement_title, s.posted_on AS statement_day \
+    "SELECT s.id AS statement_id, es.title AS statement_title, s.posted_on AS statement_day, \
+            s.amount_minor AS statement_amount_minor \
        FROM txn h CROSS JOIN txn s INDEXED BY txn_by_account_day \
          ON s.account_id = h.account_id \
        CROSS JOIN entity eh ON eh.id = h.id \

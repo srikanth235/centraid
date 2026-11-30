@@ -67,6 +67,7 @@ pub struct MatchCandidate {
     pub statement_id: String,
     pub statement_title: String,
     pub statement_day: String,
+    pub statement_amount_minor: i64,
 }
 
 impl MatchProposalRow {
@@ -87,6 +88,7 @@ impl MatchCandidate {
             statement_id: row.get("statement_id")?,
             statement_title: row.get("statement_title")?,
             statement_day: row.get("statement_day")?,
+            statement_amount_minor: row.get("statement_amount_minor")?,
         })
     }
 }

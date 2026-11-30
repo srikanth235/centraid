@@ -547,6 +547,10 @@ impl RoomScreen for MatchCandidatesRoom {
                     )),
                 )
                 .meta(&meta)
+                .trailing(
+                    &money::fmt_minor(candidate.statement_amount_minor, &hand.currency),
+                    wire::RoomTone::Neutral,
+                )
                 .into_block()
             }));
             let section = blocks::section(

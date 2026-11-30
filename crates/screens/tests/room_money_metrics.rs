@@ -219,6 +219,11 @@ fn matching_pages_candidates_and_waits_for_explicit_member_confirmation() {
 
     // Merely opening suggestions leaves the hand-entered item available for explicit review.
     let candidates = tap(&handle, &hand_list, &format!("hand/{HAND}"));
+    let candidate_text = snapshot::render(candidates.room.as_ref().unwrap());
+    assert!(
+        candidate_text.matches("$12.50").count() > 1,
+        "each statement candidate shows its amount: {candidate_text}"
+    );
     let first_page = rows(candidates.room.as_ref().unwrap());
     assert_eq!(
         first_page
