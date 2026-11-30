@@ -140,6 +140,16 @@ impl Fields {
         self.by_name.get(name).map(TextField::value)
     }
 
+    /// The values of `names`, `""` for one not asked for yet: what an editor compares with what
+    /// it loaded to know whether the member changed anything.
+    #[must_use]
+    pub fn values(&self, names: &[&str]) -> Vec<String> {
+        names
+            .iter()
+            .map(|name| self.value(name).unwrap_or("").to_owned())
+            .collect()
+    }
+
     pub fn clear(&mut self) {
         self.by_name.clear();
     }
@@ -224,5 +234,12 @@ mod tests {
         assert_eq!(fields.value("value"), Some(""));
         assert_eq!(fields.change("value", 1, "new value"), Taken::Applied);
         assert_eq!(fields.value("value"), Some("new value"));
+    }
+
+    #[test]
+    fn values_name_each_field_and_an_unasked_one_is_empty() {
+        let mut fields = Fields::default();
+        fields.get_or("title", "Planning");
+        assert_eq!(fields.values(&["title", "notes"]), ["Planning", ""]);
     }
 }

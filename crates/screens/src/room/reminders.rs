@@ -2181,7 +2181,7 @@ struct TaskForm {
     title_error: Option<String>,
     date_error: Option<String>,
     confirm_discard: bool,
-    dirty: bool,
+    loaded_values: Vec<String>,
     date_needs_review: bool,
     preview_confirm: bool,
     original_due: Option<String>,
@@ -2206,7 +2206,7 @@ impl TaskForm {
             title_error: None,
             date_error: None,
             confirm_discard: false,
-            dirty: false,
+            loaded_values: Vec::new(),
             date_needs_review: false,
             preview_confirm: false,
             original_due: None,
@@ -2231,7 +2231,7 @@ impl TaskForm {
             title_error: None,
             date_error: None,
             confirm_discard: false,
-            dirty: false,
+            loaded_values: Vec::new(),
             date_needs_review: false,
             preview_confirm: false,
             original_due: None,
@@ -2271,6 +2271,19 @@ impl TaskForm {
             "saved_at": e.door.now_ms(),
         });
         let _ = e.door.device_put(&key, &payload.to_string());
+    }
+
+    fn values(&self, fields: &super::field::Fields) -> Vec<String> {
+        let mut values = fields.values(&["title", "due", "scheduled_on", "url", "notes"]);
+        values.extend([
+            self.priority.clone(),
+            self.parent_id.clone().unwrap_or_default(),
+        ]);
+        values
+    }
+
+    fn is_dirty(&self, fields: &super::field::Fields) -> bool {
+        self.drafted || self.values(fields) != self.loaded_values
     }
 
     fn clear_draft(&self, door: &dyn Door) {
@@ -2434,6 +2447,7 @@ impl RoomScreen for TaskForm {
                         .map(str::to_owned);
                 }
             }
+            self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
         }
 
@@ -2594,7 +2608,7 @@ impl RoomScreen for TaskForm {
             .build(),
         );
 
-        let dirty = self.dirty || !b.ui.fields.value("title").unwrap_or("").trim().is_empty();
+        let dirty = self.is_dirty(&b.ui.fields);
         let save_label = if self.preview_confirm {
             words::quick_add_confirm(EN)
         } else {
@@ -2668,7 +2682,6 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "title" => {
-                self.dirty = true;
                 if let Input::Text(text) = input {
                     if let Some((clean, label, iso)) = extract_typed_date(
                         text,
@@ -2707,7 +2720,6 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "chip:remove-date" => {
-                self.dirty = true;
                 self.date_chip = None;
                 self.date_needs_review = false;
                 if let Some(f) = e.ui.fields.get_mut("due") {
@@ -2731,7 +2743,6 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "due" | "scheduled_on" => {
-                self.dirty = true;
                 let text = match input {
                     Input::Moment(s) | Input::Text(s) => s.as_str(),
                     _ => "",
@@ -2768,12 +2779,11 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "url" | "notes" => {
-                self.dirty = true;
                 self.save_draft(e);
                 Outcome::default()
             }
             "form:cancel" => {
-                if self.dirty || self.drafted {
+                if self.is_dirty(&e.ui.fields) {
                     self.confirm_discard = true;
                     Outcome::default()
                 } else {

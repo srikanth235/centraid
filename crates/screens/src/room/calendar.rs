@@ -2965,7 +2965,7 @@ struct EventForm {
     starts_error: Option<String>,
     ends_error: Option<String>,
     confirm_discard: bool,
-    dirty: bool,
+    loaded_values: Vec<String>,
 }
 
 struct OccurrenceTimeForm {
@@ -2979,7 +2979,7 @@ struct OccurrenceTimeForm {
     series_timing: String,
     zone: Option<String>,
     all_day: bool,
-    dirty: bool,
+    loaded_values: Vec<String>,
     starts_before: String,
     ends_changed: bool,
     starts_error: Option<String>,
@@ -2999,12 +2999,20 @@ impl OccurrenceTimeForm {
             series_timing: "zoned".to_owned(),
             zone: None,
             all_day: false,
-            dirty: false,
+            loaded_values: Vec::new(),
             starts_before: String::new(),
             ends_changed: false,
             starts_error: None,
             ends_error: None,
         }
+    }
+}
+
+impl OccurrenceTimeForm {
+    fn values(&self, fields: &super::field::Fields) -> Vec<String> {
+        let mut values = fields.values(&["starts", "ends"]);
+        values.push(self.all_day.to_string());
+        values
     }
 }
 
@@ -3088,6 +3096,7 @@ impl RoomScreen for OccurrenceTimeForm {
             b.ui.fields.reset("starts", &starts);
             b.ui.fields.reset("ends", &ends);
             self.starts_before.clone_from(&starts);
+            self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
         }
 
@@ -3162,7 +3171,7 @@ impl RoomScreen for OccurrenceTimeForm {
         if let Some(error) = &self.ends_error {
             ends = ends.error(error);
         }
-        let dirty = self.dirty;
+        let dirty = self.values(&b.ui.fields) != self.loaded_values;
         let save = form::explicit(
             &mut b.sel,
             Explicit {
@@ -3239,7 +3248,6 @@ impl RoomScreen for OccurrenceTimeForm {
                     self.starts_before.clone_from(&value);
                     self.starts_error = None;
                 }
-                self.dirty = true;
                 Outcome::default()
             }
             "ends" => {
@@ -3275,7 +3283,6 @@ impl RoomScreen for OccurrenceTimeForm {
                     self.ends_error = None;
                 }
                 self.ends_changed = true;
-                self.dirty = true;
                 Outcome::default()
             }
             "all_day" => {
@@ -3301,7 +3308,6 @@ impl RoomScreen for OccurrenceTimeForm {
                         "zoned".to_owned()
                     };
                     self.starts_before = e.ui.fields.value("starts").unwrap_or("").to_owned();
-                    self.dirty = true;
                 }
                 Outcome::default()
             }
@@ -3413,7 +3419,7 @@ impl EventForm {
             starts_error: None,
             ends_error: None,
             confirm_discard: false,
-            dirty: false,
+            loaded_values: Vec::new(),
         }
     }
 
@@ -3449,7 +3455,7 @@ impl EventForm {
             starts_error: None,
             ends_error: None,
             confirm_discard: false,
-            dirty: false,
+            loaded_values: Vec::new(),
         }
     }
 
@@ -3487,6 +3493,24 @@ impl EventForm {
             "saved_at": e.door.now_ms(),
         });
         let _ = e.door.device_put(&key, &payload.to_string());
+    }
+
+    fn values(&self, fields: &super::field::Fields) -> Vec<String> {
+        let mut values = fields.values(&[
+            "title", "starts", "ends", "location", "url", "guest", "notes",
+        ]);
+        values.extend([
+            self.all_day.to_string(),
+            self.calendar_id.clone(),
+            self.repeat.clone(),
+            self.alert.clone(),
+            self.guest_person_id.clone().unwrap_or_default(),
+        ]);
+        values
+    }
+
+    fn is_dirty(&self, fields: &super::field::Fields) -> bool {
+        self.drafted || self.values(fields) != self.loaded_values
     }
 
     fn clear_draft(&self, door: &dyn Door) {
@@ -3630,6 +3654,7 @@ impl RoomScreen for EventForm {
                         [1440] => "1440".to_owned(),
                         _ => "custom".to_owned(),
                     };
+                    self.loaded_values = self.values(&b.ui.fields);
                     self.loaded = true;
                 }
             } else {
@@ -3694,6 +3719,7 @@ impl RoomScreen for EventForm {
                 {
                     self.calendar_id.clone_from(&first.id);
                 }
+                self.loaded_values = self.values(&b.ui.fields);
                 self.loaded = true;
             }
         }
@@ -3970,7 +3996,7 @@ impl RoomScreen for EventForm {
             .build(),
         );
 
-        let dirty = self.dirty || self.drafted;
+        let dirty = self.is_dirty(&b.ui.fields);
         let save_spec = form::explicit(
             &mut b.sel,
             Explicit {
@@ -4002,7 +4028,6 @@ impl RoomScreen for EventForm {
         }
         match tag {
             "all_day" => {
-                self.dirty = true;
                 if let Input::Flag(on) = input {
                     if *on != self.all_day {
                         for (name, default_time) in [("starts", "09:00"), ("ends", "10:00")] {
@@ -4024,7 +4049,6 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "calendar_id" => {
-                self.dirty = true;
                 if let Input::Option(opt) = input {
                     opt.clone_into(&mut self.calendar_id);
                 }
@@ -4032,7 +4056,6 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "repeat" => {
-                self.dirty = true;
                 if let Input::Option(opt) = input {
                     self.repeat_changed = true;
                     opt.clone_into(&mut self.repeat);
@@ -4041,7 +4064,6 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "alert" => {
-                self.dirty = true;
                 if let Input::Option(opt) = input {
                     self.alert_changed = true;
                     opt.clone_into(&mut self.alert);
@@ -4077,13 +4099,11 @@ impl RoomScreen for EventForm {
                     if let Some(address) = e.ui.fields.get_mut("guest") {
                         address.set("");
                     }
-                    self.dirty = true;
                     self.save_draft(e);
                 }
                 Outcome::default()
             }
             "starts" | "ends" => {
-                self.dirty = true;
                 if let Input::Moment(moment) = input {
                     let raw = moment.trim();
                     let value = if self.all_day {
@@ -4137,7 +4157,6 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "title" | "location" | "url" | "guest" | "notes" => {
-                self.dirty = true;
                 match tag {
                     "location" => self.location_changed = true,
                     "url" => self.url_changed = true,
@@ -4152,8 +4171,7 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "form:cancel" => {
-                let dirty = self.dirty || self.drafted;
-                if dirty {
+                if self.is_dirty(&e.ui.fields) {
                     self.confirm_discard = true;
                     Outcome::default()
                 } else {
