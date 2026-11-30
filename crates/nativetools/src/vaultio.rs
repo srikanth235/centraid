@@ -339,7 +339,7 @@ impl Handle {
                 columns,
                 sort,
                 pk,
-                predicate: Some(predicate),
+                predicate: (!predicate.is_empty()).then_some(predicate),
                 binds: &values,
                 limit: 100_000,
                 descending: false,
