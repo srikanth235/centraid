@@ -408,7 +408,7 @@ impl RoomScreen for SummaryRoom {
             Ok(id) => id,
             Err(refused) => {
                 return room(wire::RoomKind::AppPlace, HEALTH)
-                    .title(&words::title(EN))
+                    .title(&words::tab_summary(EN))
                     .band(health_band(b, HEALTH))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
@@ -421,7 +421,7 @@ impl RoomScreen for SummaryRoom {
             Ok(ans) => ans.rows,
             Err(refused) => {
                 return room(wire::RoomKind::AppPlace, HEALTH)
-                    .title(&words::title(EN))
+                    .title(&words::tab_summary(EN))
                     .band(health_band(b, HEALTH))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
@@ -436,7 +436,7 @@ impl RoomScreen for SummaryRoom {
                 }
                 Err(refused) => {
                     return room(wire::RoomKind::AppPlace, HEALTH)
-                        .title(&words::title(EN))
+                        .title(&words::tab_summary(EN))
                         .band(health_band(b, HEALTH))
                         .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                         .build();
@@ -533,7 +533,7 @@ impl RoomScreen for SummaryRoom {
         }
 
         let mut builder = room(wire::RoomKind::AppPlace, HEALTH)
-            .title(&words::title(EN))
+            .title(&words::tab_summary(EN))
             .subtitle(&fill(
                 &words::read_from(EN),
                 &[
