@@ -723,8 +723,10 @@ struct WordsHead: View {
     var body: some View {
         VStack(alignment: centered ? .center : .leading, spacing: 8) {
             if !title.isEmpty {
+                // A BADGE PAGE'S TITLE IS THE HERO RUNG (PairDevice, PairCheck): under its badge the
+                // page title's size broke "Pair with your backup device" into three lines.
                 Text(title)
-                    .kitType(.title)
+                    .kitType(centered ? .hero : .title)
                     .foregroundStyle(Surface.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(centered ? .center : .leading)

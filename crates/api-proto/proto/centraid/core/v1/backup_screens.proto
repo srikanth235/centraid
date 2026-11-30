@@ -264,15 +264,12 @@ message BackupHomeData {
   // NOT_REACHED: "Last good backup 5 days ago" and what to check, in the member's words.
   string last_good = 31;
   string reason = 32;
-  // DEPRECATED (#1209): what waits is inside each class row of `apps`, so these two are always
-  // empty. Proto changes are additive only, so they stay.
-  string waiting_heading = 33;
-  repeated BackupAppRow apps_waiting = 34;
-  // "What travels when" with its first row, "Back up over", worth the picked
-  // rule's short word. `rule_choices` are what that row opens.
+  // 33 and 34 were the per-app "Not backed up yet" list (O-17: what waits is inside each class
+  // row of `apps`); 36 and 37 the "Back up over" row the inline rules replaced.
+  reserved 33, 34, 36, 37;
+  reserved "waiting_heading", "apps_waiting", "over_label", "over_value";
+  // "Wi-Fi and cellular": the heading over `rule_choices`, drawn inline (BackupSettingsEnd).
   string travel_heading = 35;
-  string over_label = 36;
-  string over_value = 37;
   // "Saved elsewhere", "Saved in iCloud Keychain", "Only on this phone": the
   // recovery key row's second line, empty with no key section.
   string key_summary = 38;
@@ -296,7 +293,7 @@ message BackupHomeData {
   // HOW BACKUP RUNS ON THIS PLATFORM, in the sentences the member is owed: never continuous, and
   // what a force-quit does. Drawn under "What travels when" (#1188).
   string posture = 48;
-  // "Checked 2 days ago" or "Never checked": the second line of the "Check my backup" row,
+  // "Checked 2 days ago" or, never run, "Opens a copy to prove it restores": the second line of the "Check my backup" row,
   // from the verdict this phone kept (#1188). Empty when the row is not drawn.
   string check_status = 49;
   // Whether that verdict found something wrong, so the row's line is drawn as a warning.
@@ -323,6 +320,10 @@ message BackupHomeData {
   // member has tapped the keychain link and not yet answered. "Move" sends `KeyMoveConfirmed`,
   // Cancel or a swipe away `KeyMoveCancelled`.
   optional Confirm key_move = 55;
+  // "Recovery": the group under the devices holding the key's summary row and "Check my backup"
+  // (BackupChecked). The key's own words and links sit lower, under `key_heading`
+  // (BackupSettingsEnd). Empty on a moved vault.
+  string recovery_heading = 56;
 }
 
 // "Not backed up yet", what it means, and how to pair.

@@ -33,10 +33,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import centraid.core.v1.BackupCondition
@@ -220,7 +216,6 @@ private fun BackupPage(
         if (needsNotificationGrant(context)) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else backUpNow()
     }
     val line = model.line
-    var ruleOpen by remember { mutableStateOf(false) }
     // WHETHER THE SYSTEM IS HOLDING CENTRAID BACK is the platform's to say; WHEN it
     // matters (a backlog that stood a day) is the screen's.
     val batteryHeld = model.battery_sentence.isNotEmpty() && !ignoresBatteryOptimizations(context)
@@ -398,7 +393,6 @@ private fun BackupPage(
             }
         }
         if (model.apps.isNotEmpty()) Group(model.apps_heading) { Apps(model.apps) }
-        if (model.apps_waiting.isNotEmpty()) Group(model.waiting_heading) { Apps(model.apps_waiting) }
         if (model.destinations.isNotEmpty()) {
             Group(model.devices_heading) { Destinations(model, onEvent, onAddDestination) }
         } else if (model.add_destination_label.isNotEmpty()) {
@@ -406,23 +400,8 @@ private fun BackupPage(
         }
         if (model.rule_choices.isNotEmpty()) {
             Group(model.travel_heading) {
-                // "BACK UP OVER": the picked rule's short word, opening the sentences it can be.
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .clickable { ruleOpen = !ruleOpen }
-                        .padding(horizontal = 16.dp)
-                        .testTag("backup-over")
-                        .semantics(mergeDescendants = true) { contentDescription = model.over_label + ", " + model.over_value },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(model.over_label, style = centraidType("body"), color = Surface.ink, modifier = Modifier.weight(1f))
-                    Text(model.over_value, style = centraidType("body"), color = Surface.meta)
-                    CentraidIcon(iconKey = if (ruleOpen) "ChevronDown" else "ChevronRight", tint = Surface.meta, size = 16.dp)
-                }
-                if (ruleOpen) {
+                // THE THREE RULES, INLINE (BackupSettingsEnd): each its sentence beside its mark.
+                run {
                     model.rule_choices.forEach { choice ->
                         Row(
                             Modifier
@@ -441,7 +420,7 @@ private fun BackupPage(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             RuleMark(choice.picked)
-                            Text(choice.sentence, style = centraidType("annotLabel"), color = if (choice.picked) Surface.ink else Surface.meta)
+                            Text(choice.sentence, style = centraidType("body"), color = Surface.ink)
                         }
                     }
                 }
@@ -473,7 +452,7 @@ private fun BackupPage(
             }
         }
         if (model.key_heading.isNotEmpty() || model.restore_label.isNotEmpty() || model.check_label.isNotEmpty()) {
-            Group(model.key_heading) {
+            Group(model.recovery_heading.ifEmpty { model.key_heading }) {
                 if (model.key_heading.isNotEmpty()) {
                     val open = model.key_show_label.isNotEmpty()
                     Row(

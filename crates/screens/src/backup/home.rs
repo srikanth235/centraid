@@ -680,16 +680,16 @@ impl Backup {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-        // HOW IT STANDS LEADS, then what it holds (#1144): a row that said nothing would read as
-        // health by absence, so every device says its state, "Up to date" included (#1188, NB1).
+        // WHAT IT HOLDS, THEN HOW IT STANDS ("Holds 5.1 GB · Up to date", BA-3): a row that said
+        // nothing would read as health by absence, so every device says its state (#1188, NB1).
         let held = [
-            Some(states::standing_words(locale, destination)).filter(|said| !said.is_empty()),
             (destination.held_bytes != 0).then(|| {
                 fill(
                     &words::backup_held(locale),
                     &[("size", &bytes(destination.held_bytes))],
                 )
             }),
+            Some(states::standing_words(locale, destination)).filter(|said| !said.is_empty()),
         ]
         .into_iter()
         .flatten()
@@ -702,17 +702,13 @@ impl Backup {
         } else {
             String::new()
         };
-        // WHEN THIS GATEWAY LAST ACKNOWLEDGED A BACKUP, apart from when it was reached: a device
-        // can answer every hour and hold nothing newer than last week (#1188).
-        let backed_up = destination.last_ack_ms.map_or_else(
-            || words::backup_dest_acked_never(locale),
-            |at| {
-                fill(
-                    &words::backup_dest_acked(locale),
-                    &[("when", &line::ago(locale, at, self.now_ms()))],
-                )
-            },
-        );
+        // ONE LINE SAYS HOW IT STANDS (BA-3): the card says when the backup was last made, so the
+        // row adds a second line only for a device that never acknowledged one.
+        let backed_up = if destination.last_ack_ms.is_none() {
+            words::backup_dest_acked_never(locale)
+        } else {
+            String::new()
+        };
         let notes = states::notes(locale, zone, destination);
         let accessibility_label = [label.as_str(), &held, &backed_up, &detail]
             .into_iter()
@@ -1073,12 +1069,12 @@ impl Backup {
                 .then(|| Self::unpaired(locale)),
             last_good,
             reason,
-            // DEPRECATED (#1209): what waits is inside each class row now.
-            waiting_heading: String::new(),
-            apps_waiting: Vec::new(),
             travel_heading: words::backup_travel_heading(locale),
-            over_label: words::backup_over(locale),
-            over_value: self.rule.short(locale),
+            recovery_heading: if frozen {
+                String::new()
+            } else {
+                words::backup_recovery_heading(locale)
+            },
             key_summary,
             restore_label: if frozen {
                 String::new()
@@ -1133,7 +1129,7 @@ impl Backup {
         }
     }
 
-    /// "Checked 2 days ago", "Found a problem 2 days ago" or "Never checked", from the verdict
+    /// "Checked 2 days ago", "Found a problem 2 days ago" or "Opens a copy to prove it restores", from the verdict
     /// this phone kept.
     fn check_status(&self, locale: Locale, now_ms: i64) -> String {
         use crate::strings::backup_check as check;
