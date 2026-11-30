@@ -198,7 +198,12 @@ pub fn read_check() -> wire::SecretOp {
 #[must_use]
 pub fn kept_check(answer: Option<&wire::SecretAnswer>) -> Option<KeptCheck> {
     let answer = answer.filter(|answer| answer.ok && answer.found)?;
-    let text = String::from_utf8_lossy(&answer.value);
+    kept_check_of(&String::from_utf8_lossy(&answer.value))
+}
+
+/// The kept check from the stored text; a value this build cannot read is no verdict.
+#[must_use]
+pub fn kept_check_of(text: &str) -> Option<KeptCheck> {
     let (word, at) = text.split_once(':')?;
     let kind = match word {
         "opens" => CheckKind::Opens,

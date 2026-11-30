@@ -14,6 +14,13 @@
       "undo": false
     },
     {
+      "name": "does_not_know_this_phone",
+      "device": {"label": "Office Mac", "last_ack_ms": 1794560000000, "pair_again": true},
+      "standing": "",
+      "notes": [],
+      "undo": false
+    },
+    {
       "name": "paired_but_never_acknowledged",
       "device": {
         "label": "Home computer"
@@ -184,6 +191,13 @@
       },
       "sentence": "Home computer is paused",
       "reason": "Home computer is paused by whoever runs it. Centraid asks again at the next backup.",
+      "tone": "attention"
+    },
+    {
+      "name": "a_device_that_does_not_know_this_phone_is_named",
+      "reading": {"last_ack_ms": 1794560280000, "content_total": 10, "content_confirmed": 10, "devices": [{"label": "Mac mini", "last_ack_ms": 1794560280000}, {"label": "Office Mac", "last_ack_ms": 1794560280000, "pair_again": true}]},
+      "sentence": "Office Mac doesn't know this phone",
+      "reason": "Your backup device doesn't know this phone. Pair it again.",
       "tone": "attention"
     },
     {
