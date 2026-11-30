@@ -828,7 +828,7 @@ fn a_read_draws_the_line_the_gateways_and_the_controls_every_word_finished() {
     );
     assert_eq!(
         data.destinations[0].accessibility_label,
-        "Home laptop. Up to date. Last backup just now. 192.168.1.20:7443 · Reached 2 minutes ago"
+        "Home laptop. Up to date. 192.168.1.20:7443 · Reached 2 minutes ago"
     );
     assert_eq!(data.devices_heading, words::backup_devices_heading(EN));
     assert_eq!(
@@ -1953,7 +1953,7 @@ fn in_this_backup_has_one_row_per_class_in_the_order_records_previews_originals(
     // NO SECOND LIST of what is not backed up, and none of it per app.
     assert!(data.apps_waiting.is_empty() && data.waiting_heading.is_empty());
     // EACH BACKUP DEVICE SAYS WHAT IT HOLDS.
-    assert_eq!(data.destinations[0].held, "Up to date \u{b7} Holds 5.1 GB");
+    assert_eq!(data.destinations[0].held, "Holds 5.1 GB \u{b7} Up to date");
 }
 
 #[test]
@@ -2227,7 +2227,8 @@ fn a_backup_device_that_has_not_answered_says_when_it_last_did_and_what_to_check
 fn what_travels_when_has_one_row_worth_the_rules_short_word_and_the_sentences_behind_it() {
     let mut page = Page::open(both());
     let data = page.data();
-    assert_eq!(data.travel_heading, "What travels when");
+    assert_eq!(data.travel_heading, "Wi-Fi and cellular");
+    assert_eq!(data.recovery_heading, "Recovery");
     assert_eq!(data.over_label, "Back up over");
     assert_eq!(data.over_value, "Wi-Fi only");
     // The three short words are the rule's, one for each sentence a member can pick.
@@ -2447,14 +2448,14 @@ mod one_device_behind {
             status.waiting = waiting(&[(wire::WaitReason::NoRoom, 212)]);
             let data = Page::open(status).data();
             let behind = &data.destinations[1].held;
-            assert!(!behind.starts_with("Up to date"), "{behind}");
+            assert!(!behind.ends_with("Up to date"), "{behind}");
             if lagging > 0 {
                 assert!(
-                    behind.starts_with("212 files behind \u{b7} Holds"),
+                    behind.starts_with("Holds") && behind.ends_with("212 files behind"),
                     "{behind}"
                 );
             } else {
-                assert!(behind.starts_with("Catching up"), "{behind}");
+                assert!(behind.ends_with("Catching up"), "{behind}");
             }
         }
     }
@@ -2466,7 +2467,7 @@ mod one_device_behind {
         let data = Page::open(office(|d| d.last_ack_ms = 0)).data();
         let row = &data.destinations[1];
         assert_eq!(row.backed_up, "Not backed up yet");
-        assert!(row.held.starts_with("Catching up"), "{}", row.held);
+        assert!(row.held.ends_with("Catching up"), "{}", row.held);
     }
 
     #[test]
@@ -2497,12 +2498,12 @@ mod one_device_behind {
                 .ends_with("Check it's awake and on the same network as this phone.")
         );
         let row = &data.destinations[1];
-        assert!(row.held.starts_with("184 files behind"), "{}", row.held);
+        assert!(row.held.ends_with("184 files behind"), "{}", row.held);
         assert!(data.apps_waiting.is_empty() && data.waiting_heading.is_empty());
         assert_eq!(data.apps[1].note, "184 waiting for Office Mac");
         assert_eq!(data.apps[1].status, "1 of 2 devices");
         assert!(
-            data.destinations[0].held.starts_with("Up to date"),
+            data.destinations[0].held.ends_with("Up to date"),
             "{}",
             data.destinations[0].held
         );
@@ -2528,7 +2529,7 @@ mod one_device_behind {
             "Office Mac refused a file as over its 83.8 MB limit. Update Centraid on this phone and on Office Mac, then back up again."
         );
         assert_eq!(
-            too_large.destinations[1].held.split(" \u{b7} ").next(),
+            too_large.destinations[1].held.split(" \u{b7} ").last(),
             Some("Refused a file as too large")
         );
 
@@ -2558,7 +2559,7 @@ mod one_device_behind {
             "Office Mac has no room left. Free some space on it, then back up again."
         );
         assert_eq!(
-            data.destinations[1].held.split(" \u{b7} ").next(),
+            data.destinations[1].held.split(" \u{b7} ").last(),
             Some("Full")
         );
     }
@@ -2575,7 +2576,7 @@ mod one_device_behind {
             "It holds an older backup than this phone sent. Back up now to bring it up to date."
         );
         assert_eq!(
-            data.destinations[1].held.split(" \u{b7} ").next(),
+            data.destinations[1].held.split(" \u{b7} ").last(),
             Some("Older backup than this phone sent")
         );
     }
@@ -3147,12 +3148,21 @@ mod what_a_member_reads {
                 .push(gateway("gw-2", "NAS", None, NOW - MINUTE, 0));
         }))
         .data();
-        assert_eq!(data.destinations[0].backed_up, "Last backup 2 minutes ago");
+        assert_eq!(data.destinations[0].held, "Up to date");
+        assert_eq!(data.destinations[0].backed_up, "");
         assert_eq!(data.destinations[1].backed_up, "Not backed up yet");
-        assert!(
-            data.destinations[0]
-                .accessibility_label
-                .contains("Last backup 2 minutes ago")
+    }
+
+    #[test]
+    fn a_device_row_reads_what_it_holds_then_how_it_stands() {
+        let data = Page::open(one(|r| {
+            r.destinations[0].held_bytes = 5_100_000_000;
+        }))
+        .data();
+        assert_eq!(data.destinations[0].held, "Holds 5.1 GB \u{b7} Up to date");
+        assert_eq!(
+            data.destinations[0].detail,
+            "192.168.1.20:7443 \u{b7} Reached 1 minute ago"
         );
     }
 
@@ -3181,7 +3191,7 @@ mod what_a_member_reads {
     #[test]
     fn check_my_backup_says_what_it_last_found_or_that_it_never_ran() {
         let paired = Page::open(steady()).data();
-        assert_eq!(paired.check_status, "Never checked");
+        assert_eq!(paired.check_status, "Opens a copy to prove it restores");
         assert!(!paired.check_warning);
         let mut kept = Page::over(steady());
         kept.shell.device.insert(
@@ -3209,7 +3219,7 @@ mod what_a_member_reads {
             .insert("backup.check".to_owned(), "later-build".to_owned());
         odd.send(E::Appeared(wire::Appeared {}));
         odd.serve();
-        assert_eq!(odd.data().check_status, "Never checked");
+        assert_eq!(odd.data().check_status, "Opens a copy to prove it restores");
     }
 
     #[test]
@@ -3329,6 +3339,38 @@ mod what_a_member_reads {
             );
             assert!(effects.is_empty());
         }
+    }
+
+    #[test]
+    fn a_device_holding_every_file_is_backed_up_even_when_its_own_total_lags() {
+        let status = one(|r| {
+            r.classes = vec![wire::ClassStatus {
+                class: wire::BackupClass::Originals as i32,
+                total: 67,
+                held: 67,
+                backed_up: false,
+                waiting: vec![wire::Waiting {
+                    reason: wire::WaitReason::Gateway as i32,
+                    count: 67,
+                }],
+                ..Default::default()
+            }];
+            r.destinations[0].classes = vec![wire::ClassStatus {
+                class: wire::BackupClass::Originals as i32,
+                total: 0,
+                held: 67,
+                backed_up: false,
+                ..Default::default()
+            }];
+        });
+        let rows = crate::backup::classes::rows(EN, &reading(&status), NOW);
+        let originals = rows
+            .iter()
+            .find(|r| r.app_id == "originals")
+            .expect("originals row");
+        assert_eq!(originals.status, "Backed up");
+        assert!(!originals.waiting);
+        assert_eq!(originals.note, "");
     }
 
     #[test]
@@ -3494,7 +3536,7 @@ mod one_state_one_sentence {
         for row in &data.destinations {
             assert!(!row.held.contains("can't open"), "{}", row.held);
         }
-        assert_eq!(data.destinations[0].held, "Up to date \u{b7} Holds 5.1 GB");
+        assert_eq!(data.destinations[0].held, "Holds 5.1 GB \u{b7} Up to date");
     }
 
     #[test]
@@ -3603,7 +3645,10 @@ mod one_state_one_sentence {
     #[test]
     fn a_verdict_the_check_page_keeps_is_the_rows_without_another_read() {
         let mut page = Page::open(two(office(|_| {})));
-        assert_eq!(page.data().check_status, "Never checked");
+        assert_eq!(
+            page.data().check_status,
+            "Opens a copy to prove it restores"
+        );
         let write = rule::write_check(KeptCheck {
             kind: CheckKind::Opens,
             at_ms: NOW - MINUTE,
@@ -3629,7 +3674,10 @@ mod one_state_one_sentence {
         );
         page.send(E::Appeared(wire::Appeared {}));
         page.serve();
-        assert_eq!(page.data().check_status, "Never checked");
+        assert_eq!(
+            page.data().check_status,
+            "Opens a copy to prove it restores"
+        );
     }
 
     #[test]
@@ -3680,9 +3728,12 @@ mod one_state_one_sentence {
         let kept = shared
             .device_value(rule::CHECK_KEY)
             .expect("the verdict is in the shared cache");
-        assert!(kept.starts_with("opens:"), "{kept}");
+        assert!(
+            rule::kept_check_of(&kept).is_some_and(|kept| kept.kind == rule::CheckKind::Opens),
+            "{kept}"
+        );
         // THE PAGE BENEATH HEARS IT: a pop alone sends Backup nothing, so it would keep drawing
-        // "Never checked" until something else made it read again.
+        // the never-checked line until something else made it read again.
         let posts = ctx.finish().posts;
         assert!(
             posts.iter().any(|(screen, event)| screen == super::super::HOME

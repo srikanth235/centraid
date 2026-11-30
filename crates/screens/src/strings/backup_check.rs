@@ -44,7 +44,7 @@ catalog! {
     plain check_failed = ("The check didn't finish. Try again.", "The check didn't finish. Try again.");
     plain check_retry = ("Try again", "Try again");
     plain check_foot_problem = ("Found a problem {when}", "Found a problem {when}");
-    plain check_row_never = ("Never checked", "Never checked");
+    plain check_row_never = ("Opens a copy to prove it restores", "Opens a copy to prove it restores");
     plain check_start = ("Check my backup", "Check my backup");
     plain check_again = ("Check again", "Check again");
     plain check_stop = ("Stop", "Stop");

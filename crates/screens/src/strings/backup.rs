@@ -56,7 +56,8 @@ catalog! {
     plain backup_last_good = ("Last good backup {when}", "Last good backup {when}");
     plain backup_over = ("Back up over", "Back up over");
     plain backup_unreachable = ("{name} hasn't answered. Check it's awake and on the same network as this phone.", "{name} hasn't answered. Check it's awake and on the same network as this phone.");
-    plain backup_travel_heading = ("What travels when", "What travels when");
+    plain backup_travel_heading = ("Wi-Fi and cellular", "Wi-Fi and cellular");
+    plain backup_recovery_heading = ("Recovery", "Recovery");
     plain backup_forget = ("Forget", "Forget");
     plain backup_forget_failed = ("Couldn't forget {name}. Try again.", "Couldn't forget {name}. Try again.");
     plain backup_forgotten_not_revoked = ("Forgot {name}, but couldn't tell it. It may still accept this phone until you remove this phone on {name}.", "Forgot {name}, but couldn't tell it. It may still accept this phone until you remove this phone on {name}.");
