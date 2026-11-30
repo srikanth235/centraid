@@ -2394,6 +2394,7 @@ struct PersonForm {
     editing: Option<String>,
     expected_rev: Option<i64>,
     initialized: bool,
+    has_org: bool,
     loaded_values: Vec<String>,
     drafted: bool,
     confirm_discard: bool,
@@ -2412,6 +2413,7 @@ impl PersonForm {
             editing: None,
             expected_rev: None,
             initialized: false,
+            has_org: false,
             loaded_values: Vec::new(),
             drafted: false,
             confirm_discard: false,
@@ -2430,6 +2432,7 @@ impl PersonForm {
             editing: Some(id),
             expected_rev: None,
             initialized: false,
+            has_org: false,
             loaded_values: Vec::new(),
             drafted: false,
             confirm_discard: false,
@@ -2474,6 +2477,7 @@ impl PersonForm {
                 b.ui.fields.get_or("name", &p.title);
                 b.ui.fields.get_or("role", p.role.as_deref().unwrap_or(""));
                 b.ui.fields.get_or("org", p.org.as_deref().unwrap_or(""));
+                self.has_org = p.org.as_deref().is_some_and(|org| !org.is_empty());
                 b.ui.fields
                     .get_or("nickname", p.nickname.as_deref().unwrap_or(""));
                 b.ui.fields.get_or("met", p.met.as_deref().unwrap_or(""));
@@ -2551,6 +2555,7 @@ impl PersonForm {
                     b.ui.fields.get_or(name, val);
                     if !val.is_empty() {
                         self.drafted = true;
+                        self.has_org |= name == "org";
                     }
                 }
             }
@@ -2681,7 +2686,7 @@ impl RoomScreen for PersonForm {
             name_field = name_field.error(&self.name_error);
         }
 
-        let fields = vec![
+        let mut fields = vec![
             name_field.build(),
             form::text(
                 &mut b.sel,
@@ -2693,16 +2698,22 @@ impl RoomScreen for PersonForm {
                 MAX_META_CHARS,
             )
             .build(),
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
-                "org",
-                &words::field_org(EN),
-                wire::RoomTextKind::Line,
-                "",
-                MAX_META_CHARS,
-            )
-            .build(),
+        ];
+        if self.has_org {
+            fields.push(
+                form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "org",
+                    &words::field_org(EN),
+                    wire::RoomTextKind::Line,
+                    "",
+                    MAX_META_CHARS,
+                )
+                .build(),
+            );
+        }
+        fields.extend([
             form::text(
                 &mut b.sel,
                 &mut b.ui.fields,
@@ -2740,7 +2751,7 @@ impl RoomScreen for PersonForm {
                 }
                 .build()
             },
-        ];
+        ]);
 
         let mut contact_groups = Vec::new();
         for cp in &self.contacts {
