@@ -962,3 +962,55 @@ fn a_timed_due_keeps_its_time_through_edit_and_a_day_change() {
         assert_eq!(task.zone.as_deref(), expected_zone);
     }
 }
+
+#[test]
+fn a_reminder_added_from_the_inbox_is_filed_in_the_inbox() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    cmd(
+        &handle,
+        "container.create",
+        json!({ "id": LIST_WORK, "kind": "task_list", "title": "Work" }),
+        "seed-list",
+    );
+    let abandoned = open(
+        &handle,
+        &format!("reminders/new/list/{LIST_WORK}"),
+        "reminders",
+        false,
+    );
+    let _ = send(
+        &handle,
+        abandoned.instance,
+        text_change("field/title", 1, "Half-typed for Work"),
+    );
+
+    let inbox = open(&handle, "reminders/inbox", "reminders", true);
+    let form = send(&handle, inbox.instance, tap("key/add")).remove(0);
+    let form_text = snapshot::render(room_of(&form));
+    assert!(
+        form_text.contains("option \"Inbox\" selected"),
+        "{form_text}"
+    );
+    let _ = send(
+        &handle,
+        form.instance,
+        text_change("field/title", 2, "Buy stamps"),
+    );
+    let saved = send(&handle, form.instance, tap("form/save")).remove(0);
+    let status = room_of(&saved).status_line.as_ref().expect("status");
+    assert!(!status.refused, "{}", status.sentence);
+
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    let inbox = Reader::open(path)
+        .expect("reader")
+        .run(&reminder_reads::INBOX, &Args::new())
+        .expect("inbox read");
+    assert!(
+        inbox.rows.iter().any(|task| task.title == "Buy stamps"),
+        "{:?}",
+        inbox.rows
+    );
+}

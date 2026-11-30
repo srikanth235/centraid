@@ -2440,12 +2440,6 @@ impl RoomScreen for TaskForm {
                 if let Some(p) = fields.get("priority").and_then(Value::as_str) {
                     self.priority = p.to_owned();
                 }
-                if self.parent_id.is_none() {
-                    self.parent_id = fields
-                        .get("parent_id")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
-                }
             }
             self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
@@ -2538,7 +2532,7 @@ impl RoomScreen for TaskForm {
         if !self.is_subtask && self.editing_id.is_none() {
             let mut opts = vec![blocks::option(
                 "",
-                &words::field_list_none(EN),
+                &words::inbox_title(EN),
                 self.parent_id.is_none(),
             )];
             // Keep a previously selected parent visible while paging through other lists.
