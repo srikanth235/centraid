@@ -1123,11 +1123,7 @@ impl RoomScreen for PhotoViewer {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            details_blocks.push(blocks::linked(
-                &words::footer_linked(EN),
-                linked_rows,
-                Some(add),
-            ));
+            details_blocks.push(blocks::linked(linked_rows, Some(add)));
         }
 
         if let Ok(backlinks) = b.run(
@@ -3391,14 +3387,16 @@ impl RoomScreen for PhotosTrash {
                         row.title.clone()
                     };
                     let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
-                    blocks::trash_row(
+                    let mut trashed = blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
                         &title,
                         &meta,
                         Handler::Act(Act::new("entity.restore", json!({ "ids": [&row.id] }))),
                         Handler::Open(format!("photos/trash/purge/{}", row.id)),
-                    )
+                    );
+                    trashed.mark = Some(blocks::thumb_mark(&row.id, &title, "photos"));
+                    trashed
                 })
                 .collect();
             let empty_btn = blocks::destructive(
@@ -3410,7 +3408,7 @@ impl RoomScreen for PhotosTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("Image", "photos"),
                 rows,
                 Some(empty_btn),
             );

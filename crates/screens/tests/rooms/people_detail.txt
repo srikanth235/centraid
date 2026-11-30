@@ -32,7 +32,7 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
       row #with/notes/01900000-0000-7000-8000-000000000060 "Kitchen plans"
     section #with/catch_ups "Touches"
       row #with/catch_ups/01900000-0000-7000-8000-000000000080 "Call"
-    linked "Linked"
+    linked "Linked to"
       row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note"
         menu #linked/01900000-0000-7000-8000-000000000090/menu
           section
@@ -40,10 +40,11 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
       add "Add link" sym="Link" #footer/linked/add
     mentioned_in "Mentioned in"
       row #mentioned/01900000-0000-7000-8000-000000000060 "Kitchen plans"
-    attachments "Attachments"
-      menu #footer/attach/menu
+    attachments
+      menu #attach/add
         section
-          item "Scan" #attach/scan
-          item "Choose file" #attach/file
-          item "Photo" #attach/photo
+          item "Add photo" sym="Image" #attach/add/photo
+          item "Add file" sym="Paperclip" #attach/add/file
+        section
+          item "Scan" sym="Camera" #attach/add/scan
     earlier_versions "4 earlier versions" count=4 #earlier

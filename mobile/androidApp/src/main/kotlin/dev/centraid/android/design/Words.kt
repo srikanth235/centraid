@@ -75,6 +75,7 @@ public object KitWords {
     public const val SHOW_MORE: String = "Show more"
     public const val SNOOZE: String = "Snooze"
     public const val TODAY: String = "Today"
+    public const val TRASH_PURGE: String = "Delete forever"
     public const val TRASH_RESTORE: String = "Restore"
     public const val UNFLAG: String = "Unflag"
     public const val WHATS_NEXT_INTENT_TITLE: String = "What's next"

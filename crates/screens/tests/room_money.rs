@@ -2011,7 +2011,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
         wire::room_request::Kind::Send(wire::RoomSend {
             instance: detail.instance,
             event: Some(wire::RoomEvent {
-                kind: Some(tap("attachments/photo")),
+                kind: Some(tap("attach/add/photo")),
             }),
         }),
     );
@@ -2059,7 +2059,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
     let receipts = Reader::open(handle.path())
         .unwrap()
         .run(
-            &money_reads::ATTACHMENTS,
+            &centraid_domain::apps::entity::ATTACHMENTS,
             &Args::new().text("id", TXN_GROCERY_ID),
         )
         .unwrap()
@@ -2106,7 +2106,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
     let both = Reader::open(handle.path())
         .unwrap()
         .run(
-            &money_reads::ATTACHMENTS,
+            &centraid_domain::apps::entity::ATTACHMENTS,
             &Args::new().text("id", TXN_GROCERY_ID),
         )
         .unwrap()
@@ -2128,7 +2128,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
     let after_edge_undo = Reader::open(handle.path())
         .unwrap()
         .run(
-            &money_reads::ATTACHMENTS,
+            &centraid_domain::apps::entity::ATTACHMENTS,
             &Args::new().text("id", TXN_GROCERY_ID),
         )
         .unwrap()
@@ -2154,7 +2154,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
         Reader::open(handle.path())
             .unwrap()
             .run(
-                &money_reads::ATTACHMENTS,
+                &centraid_domain::apps::entity::ATTACHMENTS,
                 &Args::new().text("id", TXN_GROCERY_ID)
             )
             .unwrap()

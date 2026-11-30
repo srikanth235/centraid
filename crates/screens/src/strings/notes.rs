@@ -75,13 +75,8 @@ catalog! {
     plain menu_select = ("Select", "Select");
     plain menu_versions = ("Earlier versions", "Earlier versions");
 
-    plain footer_attachments = ("Attachments", "Attachments");
-    plain footer_linked = ("Linked", "Linked");
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
-    plain attach_scan = ("Scan", "Scan");
-    plain attach_file = ("Choose file", "Choose file");
-    plain attach_photo = ("Photo", "Photo");
 
     plain field_title = ("Title", "Title");
     plain field_title_required = ("Enter a title", "Enter a title");

@@ -75,6 +75,7 @@ public enum KitWords {
     public static let SHOW_MORE = "Show more"
     public static let SNOOZE = "Snooze"
     public static let TODAY = "Today"
+    public static let TRASH_PURGE = "Delete forever"
     public static let TRASH_RESTORE = "Restore"
     public static let UNFLAG = "Unflag"
     public static let WIDGET_HEALTH = "Health"

@@ -1,11 +1,13 @@
 //! Attach a shell-picked, core-staged file to the item whose detail page opened the picker.
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::entity::AttachmentRow;
 use serde_json::json;
 
+use super::blocks;
 use super::screen::{Event, Input, Outcome};
-use super::selector::Act;
-use crate::strings::{Locale, shared};
+use super::selector::{Act, Handler, Sel};
+use crate::strings::{Locale, fill, shared};
 
 const EN: Locale = Locale::En;
 const PREFIX: &str = "attachment:pick:";
@@ -119,6 +121,56 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     }
 }
 
+#[must_use]
+pub fn item(sel: &mut Sel, att: &AttachmentRow, handler: Handler, hue: &str) -> wire::RoomRow {
+    let photo = att.kind == "photo";
+    let kind = if photo {
+        shared::footer_photo(EN)
+    } else {
+        super::doc_kind::kind_of(&att.media_type, &att.title).name(EN)
+    };
+    let meta = match att.size {
+        Some(size) => fill(
+            &shared::footer_kind_size(EN),
+            &[("kind", &kind), ("size", &super::docs::format_bytes(size))],
+        ),
+        None => kind,
+    };
+    let mark = if photo {
+        blocks::thumb_mark(&att.id, &att.title, hue)
+    } else {
+        blocks::glyph_mark("FileText", hue)
+    };
+    blocks::row(sel, &format!("att/{}", att.id), &att.title, handler)
+        .meta(&meta)
+        .mark(mark)
+        .build()
+}
+
+#[must_use]
+pub fn add_menu(sel: &mut Sel) -> wire::RoomMenu {
+    let item = |sel: &mut Sel, kind: &str, label: String, icon: &str| wire::RoomMenuItem {
+        icon: icon.to_owned(),
+        ..blocks::menu_item(
+            sel,
+            &format!("attach/add/{kind}"),
+            &label,
+            Handler::Tag(format!("attach:{kind}")),
+        )
+    };
+    let photo = item(sel, "photo", shared::footer_add_photo(EN), "Image");
+    let file = item(sel, "file", shared::footer_add_file(EN), "Paperclip");
+    let scan = item(sel, "scan", shared::footer_scan(EN), "Camera");
+    blocks::menu(
+        "attach/add",
+        vec![
+            blocks::menu_section("", vec![photo, file]),
+            blocks::menu_section("", vec![scan]),
+        ],
+        sel,
+    )
+}
+
 fn valid_hash(hash: &str) -> bool {
     hash.len() == 64
         && hash
@@ -137,7 +189,60 @@ fn display_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{display_name, valid_hash};
+    use centraid_api_proto::core_v1 as wire;
+    use centraid_domain::apps::entity::AttachmentRow;
+
+    use super::super::selector::{Handler, Sel};
+    use super::{add_menu, display_name, item, valid_hash};
+
+    fn attached(kind: &str, media_type: &str, size: Option<i64>) -> AttachmentRow {
+        AttachmentRow {
+            id: "a1".to_owned(),
+            kind: kind.to_owned(),
+            title: "Design review deck".to_owned(),
+            media_type: media_type.to_owned(),
+            size,
+        }
+    }
+
+    #[test]
+    fn an_attachment_says_its_kind_and_size_over_its_tile() {
+        let mut sel = Sel::new();
+        let pdf = item(
+            &mut sel,
+            &attached("document", "application/pdf", Some(212_000)),
+            Handler::Back,
+            "notes",
+        );
+        assert_eq!(pdf.meta, "PDF · 212 KB");
+        assert!(matches!(
+            pdf.mark.and_then(|mark| mark.kind),
+            Some(wire::room_mark::Kind::Glyph(_))
+        ));
+        let photo = item(
+            &mut sel,
+            &attached("photo", "", Some(1_400_000)),
+            Handler::Back,
+            "notes",
+        );
+        assert_eq!(photo.meta, "Photo · 1.4 MB");
+        assert!(matches!(
+            photo.mark.and_then(|mark| mark.kind),
+            Some(wire::room_mark::Kind::Thumb(_))
+        ));
+    }
+
+    #[test]
+    fn the_add_menu_leads_with_add_photo_and_add_file() {
+        let menu = add_menu(&mut Sel::new());
+        let first: Vec<&str> = menu.sections[0]
+            .items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect();
+        assert_eq!(first, ["Add photo", "Add file"]);
+        assert_eq!(menu.sections[1].items[0].label, "Scan");
+    }
 
     #[test]
     fn staged_content_hash_and_filename_are_checked_before_command() {

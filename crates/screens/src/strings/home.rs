@@ -37,6 +37,7 @@ catalog! {
     plain search_kind_task = ("Task", "Task");
 
     // ---- the apps' names ----
+    plain search_scope_all = ("All apps", "All apps");
     plain app_calendar = ("Calendar", "Calendar");
     plain app_docs = ("Docs", "Docs");
     plain app_health = ("Health", "Health");

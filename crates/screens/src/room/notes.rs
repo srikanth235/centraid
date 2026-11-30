@@ -1577,56 +1577,20 @@ impl RoomScreen for NoteEditor {
             }
 
             if let Ok(att) = b.run(&entity_reads::ATTACHMENTS, &Args::new().text("id", &id)) {
-                let attached: std::collections::BTreeMap<String, (String, String)> = att
+                let items: Vec<_> = att
                     .rows
-                    .into_iter()
-                    .map(|item| (item.id, (item.kind, item.title)))
-                    .collect();
-                let items: Vec<_> = attached
-                    .into_iter()
-                    .map(|(item_id, (kind, title))| {
-                        blocks::row(
+                    .iter()
+                    .map(|item| {
+                        super::attachments::item(
                             &mut b.sel,
-                            &format!("attach/{item_id}"),
-                            &title,
-                            Handler::Open(super::home::route_for_entity(&kind, &item_id)),
+                            item,
+                            Handler::Open(super::home::route_for_entity(&item.kind, &item.id)),
+                            "notes",
                         )
-                        .meta(&kind_noun(&kind))
-                        .build()
                     })
                     .collect();
-                let add_menu = blocks::menu(
-                    "attach/add",
-                    vec![blocks::menu_section(
-                        "",
-                        vec![
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "attach/add/scan",
-                                &words::attach_scan(EN),
-                                Handler::Tag("attach:scan".to_owned()),
-                            ),
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "attach/add/file",
-                                &words::attach_file(EN),
-                                Handler::Tag("attach:file".to_owned()),
-                            ),
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "attach/add/photo",
-                                &words::attach_photo(EN),
-                                Handler::Tag("attach:photo".to_owned()),
-                            ),
-                        ],
-                    )],
-                    &mut b.sel,
-                );
-                footer_blocks.push(blocks::attachments(
-                    &words::footer_attachments(EN),
-                    items,
-                    Some(add_menu),
-                ));
+                let add_menu = super::attachments::add_menu(&mut b.sel);
+                footer_blocks.push(blocks::attachments(items, Some(add_menu)));
             }
 
             if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &id)) {
@@ -1660,11 +1624,7 @@ impl RoomScreen for NoteEditor {
                     "",
                     Handler::Tag("footer:add_link".to_owned()),
                 );
-                footer_blocks.push(blocks::linked(
-                    &words::footer_linked(EN),
-                    linked_rows,
-                    Some(add_link),
-                ));
+                footer_blocks.push(blocks::linked(linked_rows, Some(add_link)));
             }
 
             if let Ok(backlinks) = b.run(&entity_reads::MENTIONED_IN, &Args::new().text("id", &id))
@@ -2472,7 +2432,7 @@ impl RoomScreen for NotesTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("FileText", "notes"),
                 rows,
                 Some(empty_btn),
             );

@@ -2105,7 +2105,7 @@ impl RoomScreen for TxnDetailRoom {
         let transfers = required_rows!(&reads::TXN_TRANSFER, Args::new().text("txn", &self.id));
         let linked_ids = required_rows!(&reads::LINKED, Args::new().text("id", &self.id));
         let mentioned = required_rows!(&reads::MENTIONED_IN, Args::new().text("id", &self.id));
-        let attached = required_rows!(&reads::ATTACHMENTS, Args::new().text("id", &self.id));
+        let attached = required_rows!(&entity_reads::ATTACHMENTS, Args::new().text("id", &self.id));
         let rev_count = match b.run(&reads::REVISIONS_COUNT, &Args::new().text("id", &self.id)) {
             Ok(answer) => answer.rows.into_iter().next().map_or(0, |count| count.0),
             Err(_) => {
@@ -2364,41 +2364,16 @@ impl RoomScreen for TxnDetailRoom {
         let att_rows: Vec<wire::RoomRow> = attached
             .iter()
             .map(|item| {
-                blocks::still_row(&mut b.sel, &format!("attached/{}", item.id), &item.title).build()
+                super::attachments::item(
+                    &mut b.sel,
+                    item,
+                    Handler::Open(super::home::route_for_entity(&item.kind, &item.id)),
+                    "money",
+                )
             })
             .collect();
-        let attach_menu = blocks::menu(
-            "attachments/add",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "attachments/scan",
-                        &words::attach_scan(EN),
-                        Handler::Tag("attach:scan".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "attachments/file",
-                        &words::attach_file(EN),
-                        Handler::Tag("attach:file".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "attachments/photo",
-                        &words::attach_photo(EN),
-                        Handler::Tag("attach:photo".to_owned()),
-                    ),
-                ],
-            )],
-            &mut b.sel,
-        );
-        blocks_out.push(blocks::attachments(
-            &words::footer_attachments(EN),
-            att_rows,
-            Some(attach_menu),
-        ));
+        let attach_menu = super::attachments::add_menu(&mut b.sel);
+        blocks_out.push(blocks::attachments(att_rows, Some(attach_menu)));
 
         let mut linked_rows = Vec::new();
         for link in &linked_ids {
@@ -2419,7 +2394,6 @@ impl RoomScreen for TxnDetailRoom {
             }
         }
         blocks_out.push(blocks::linked(
-            &words::footer_linked(EN),
             linked_rows,
             Some(blocks::action(
                 &mut b.sel,
@@ -6852,7 +6826,7 @@ impl RoomScreen for MoneyTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("Coin", "money"),
                 rows,
                 Some(empty_action),
             );

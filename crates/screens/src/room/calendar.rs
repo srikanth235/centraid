@@ -2770,16 +2770,15 @@ impl RoomScreen for EventDetailRoom {
             let rows: Vec<wire::RoomRow> = attachments
                 .iter()
                 .map(|att| {
-                    blocks::still_row(&mut b.sel, &format!("att/{}", att.id), &att.title)
-                        .meta(&att.kind)
-                        .build()
+                    super::attachments::item(
+                        &mut b.sel,
+                        att,
+                        Handler::Open(super::home::route_for_entity(&att.kind, &att.id)),
+                        "calendar",
+                    )
                 })
                 .collect();
-            content.push(blocks::attachments(
-                &words::section_attachments(EN),
-                rows,
-                None,
-            ));
+            content.push(blocks::attachments(rows, None));
         }
 
         {
@@ -2810,7 +2809,7 @@ impl RoomScreen for EventDetailRoom {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            content.push(blocks::linked(&words::section_linked(EN), rows, Some(add)));
+            content.push(blocks::linked(rows, Some(add)));
         }
 
         if !mentioned.is_empty() {
@@ -4685,7 +4684,7 @@ impl RoomScreen for CalendarTrash {
             );
             blocks::trash_block(blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("CalendarBlank", "calendar"),
                 rows,
                 Some(empty_action),
             ))

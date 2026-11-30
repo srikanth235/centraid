@@ -116,6 +116,7 @@ catalog! {
     plain short_date = ("{day} {month}", "{day} {month}");
     plain search_ask_about = ("Ask about “{term}”", "Ask about “{term}”");
     plain search_ask_question = ("Find {term}", "Find {term}");
+    plain search_kind_earlier = ("{kind} · In an earlier version", "{kind} · In an earlier version");
     plain search_in_earlier_version = ("In an earlier version", "In an earlier version");
     plain search_corrected = ("Including results for “{corrected}”", "Including results for “{corrected}”");
     plain search_kind_album = ("Album", "Album");
@@ -212,6 +213,13 @@ catalog! {
     counted export_more = ("and {n} more", "and {n} more");
     plain export_entry = ("Export", "Export");
     plain export_failed = ("Could not export", "Could not export");
+    counted footer_attachments_count = ("Attachments · 1", "Attachments · {n}");
+    plain footer_linked_to = ("Linked to", "Linked to");
+    plain footer_add_photo = ("Add photo", "Add photo");
+    plain footer_add_file = ("Add file", "Add file");
+    plain footer_scan = ("Scan", "Scan");
+    plain footer_photo = ("Photo", "Photo");
+    plain footer_kind_size = ("{kind} · {size}", "{kind} · {size}");
     plain attachment_unavailable = ("The attachment could not be added.", "The attachment could not be added.");
     plain link_picker_title = ("Add a link", "Add a link");
     plain link_add = ("Add link", "Add link");

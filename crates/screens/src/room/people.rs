@@ -1901,11 +1901,7 @@ impl RoomScreen for PersonDetail {
             "Link",
             Handler::Tag("footer:add_link".to_owned()),
         );
-        blocks_out.push(blocks::linked(
-            &words::footer_linked(EN),
-            linked_items,
-            Some(add_link),
-        ));
+        blocks_out.push(blocks::linked(linked_items, Some(add_link)));
 
         if let Ok(mentioned) = b.run(&reads::MENTIONED_IN, &person_arg)
             && !mentioned.rows.is_empty()
@@ -1920,59 +1916,25 @@ impl RoomScreen for PersonDetail {
             blocks_out.push(blocks::mentioned_in(&words::footer_mentioned(EN), rows));
         }
 
-        let attach_rows = b
-            .run(&reads::ATTACHMENTS, &person_arg)
+        let attach_items: Vec<wire::RoomRow> = b
+            .run(
+                &entity_reads::ATTACHMENTS,
+                &Args::new().text("id", &self.id),
+            )
             .map(|a| a.rows)
-            .unwrap_or_default();
-        let attach_by_id: std::collections::BTreeMap<String, (String, String)> = attach_rows
-            .into_iter()
-            .map(|r| (r.id, (r.kind, r.title)))
-            .collect();
-        let attach_items: Vec<wire::RoomRow> = attach_by_id
-            .into_iter()
-            .map(|(id, (kind, title))| {
-                blocks::row(
+            .unwrap_or_default()
+            .iter()
+            .map(|att| {
+                super::attachments::item(
                     &mut b.sel,
-                    &format!("attach/{id}"),
-                    &title,
-                    Handler::Tag(format!("open:{kind}:{id}")),
+                    att,
+                    Handler::Tag(format!("open:{}:{}", att.kind, att.id)),
+                    "people",
                 )
-                .meta(&super::home::kind_label(&kind))
-                .build()
             })
             .collect();
-        let attach_menu = blocks::menu(
-            "footer/attach/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "attach/scan",
-                        &words::attach_scan(EN),
-                        Handler::Tag("attach:scan".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "attach/file",
-                        &words::attach_file(EN),
-                        Handler::Tag("attach:file".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "attach/photo",
-                        &words::attach_photo(EN),
-                        Handler::Tag("attach:photo".to_owned()),
-                    ),
-                ],
-            )],
-            &mut b.sel,
-        );
-        blocks_out.push(blocks::attachments(
-            &words::footer_attachments(EN),
-            attach_items,
-            Some(attach_menu),
-        ));
+        let attach_menu = super::attachments::add_menu(&mut b.sel);
+        blocks_out.push(blocks::attachments(attach_items, Some(attach_menu)));
 
         if let Ok(rev) = b.run(&reads::REVISIONS_COUNT, &person_arg)
             && let Some(count) = rev.rows.first().map(|c| c.0).filter(|&n| n > 0)
@@ -4060,7 +4022,7 @@ impl RoomScreen for PeopleTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("User", "people"),
                 rows,
                 Some(empty_action),
             );

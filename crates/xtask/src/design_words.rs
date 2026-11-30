@@ -40,7 +40,7 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 79] = [
+const CONSTANTS: [(&str, &str); 80] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -119,6 +119,7 @@ const CONSTANTS: [(&str, &str); 79] = [
     ("SHOW_MORE", "kit_show_more"),
     ("SNOOZE", "room::notify_snooze"),
     ("TODAY", "today"),
+    ("TRASH_PURGE", "trash_purge"),
     ("TRASH_RESTORE", "trash_restore"),
     ("UNFLAG", "kit_unflag"),
     ("WHATS_NEXT_INTENT_TITLE", "room::whats_next_intent_title"),

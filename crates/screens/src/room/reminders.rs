@@ -1709,16 +1709,15 @@ impl RoomScreen for TaskDetailRoom {
             let rows: Vec<wire::RoomRow> = attachments
                 .iter()
                 .map(|att| {
-                    blocks::still_row(&mut b.sel, &format!("att/{}", att.id), &att.title)
-                        .meta(&att.kind)
-                        .build()
+                    super::attachments::item(
+                        &mut b.sel,
+                        att,
+                        Handler::Open(super::home::route_for_entity(&att.kind, &att.id)),
+                        "reminders",
+                    )
                 })
                 .collect();
-            content.push(blocks::attachments(
-                &words::section_attachments(EN),
-                rows,
-                None,
-            ));
+            content.push(blocks::attachments(rows, None));
         }
 
         {
@@ -1747,7 +1746,7 @@ impl RoomScreen for TaskDetailRoom {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            content.push(blocks::linked(&words::section_linked(EN), rows, Some(add)));
+            content.push(blocks::linked(rows, Some(add)));
         }
 
         if !mentioned.is_empty() {
@@ -2944,7 +2943,7 @@ impl RoomScreen for RemindersTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("CheckCircle", "reminders"),
                 rows,
                 Some(empty_action),
             );

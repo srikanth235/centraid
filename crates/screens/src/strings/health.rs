@@ -148,7 +148,5 @@ catalog! {
     plain discard_confirm = ("Discard", "Discard");
     plain discard_keep = ("Keep editing", "Keep editing");
     plain earlier_versions_summary = ("Earlier versions", "Earlier versions");
-    plain linked_heading = ("Linked", "Linked");
-    plain attachments_heading = ("Attachments", "Attachments");
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
 }

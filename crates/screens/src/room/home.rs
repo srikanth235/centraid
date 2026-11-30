@@ -969,17 +969,7 @@ impl RoomScreen for Home {
                     &[("corrected", b.ui.search_corrected())],
                 );
             }
-            search_slot.ask = Some(
-                blocks::row(
-                    &mut b.sel,
-                    "search/ask",
-                    &fill(&shared::search_ask_about(EN), &[("term", &term)]),
-                    Handler::Ask(term.clone()),
-                )
-                .mark(blocks::glyph_mark("NewChat", ""))
-                .build(),
-            );
-
+            search_slot.ask = super::search_view::ask_row(&mut b.sel, &term);
             if b.ui.search_hits().is_empty() && search_slot.containers.is_empty() {
                 vec![blocks::empty(
                     glyph("Search", ""),
@@ -991,80 +981,38 @@ impl RoomScreen for Home {
                     None,
                 )]
             } else {
-                let mut by_kind: BTreeMap<String, Vec<centraid_search::Target>> = BTreeMap::new();
-                for row in b.ui.search_hits().iter().cloned() {
-                    if matches!(
-                        row.entity.as_str(),
-                        "notebook" | "folder" | "album" | "calendar" | "task_list" | "list"
-                    ) {
-                        continue;
-                    }
-                    by_kind.entry(row.entity.clone()).or_default().push(row);
-                }
-                let mut sections = Vec::new();
-                let kinds: Vec<String> = by_kind.keys().cloned().collect();
-                for (section_index, (kind, rows)) in by_kind.into_iter().enumerate() {
-                    let heading = kind_label(&kind);
-                    let row_blocks: Vec<wire::RoomBlock> = rows
-                        .into_iter()
-                        .map(|r| {
-                            blocks::row(
-                                &mut b.sel,
-                                &format!("search/hit/{}", r.id),
-                                &r.title,
-                                Handler::Open(if r.in_earlier_version {
-                                    route_for_versions(&r.entity, &r.id)
-                                } else {
-                                    route_for_entity(&r.entity, &r.id)
-                                }),
-                            )
-                            .meta(&if r.in_earlier_version {
-                                "In an earlier version".to_owned()
-                            } else if r.snippet.is_empty() {
-                                String::new()
-                            } else {
-                                super::search_view::excerpt(&r.snippet)
-                            })
-                            .into_block()
-                        })
-                        .collect();
-                    let section =
-                        blocks::section(&mut b.sel, &format!("search/section/{kind}"), &heading)
-                            .blocks(row_blocks);
-                    let section =
-                        if section_index + 1 == kinds.len() && b.ui.search_next().is_some() {
-                            section.next_page(&mut b.sel, "search/more")
-                        } else {
-                            section
-                        };
-                    sections.push(section.into_block());
-                }
-                sections
+                super::search_view::everywhere(&mut b.sel, b.ui)
             }
         } else {
             self.widgets(b, live_counts.as_ref())
         };
 
-        let builder = room(wire::RoomKind::Home, HOME)
-            .title(&vault_title)
-            .lockup(lockup)
-            .key(
-                &mut b.sel,
-                "home/search",
-                wire::RoomKeyRole::Tool,
-                "Search",
-                &home_words::home_search_placeholder(EN),
-                Handler::SearchOpen,
-            )
-            .key(
-                &mut b.sel,
-                "tile/settings",
-                wire::RoomKeyRole::Tool,
-                "Settings",
-                &settings_words::settings_title(EN),
-                Handler::Open(SETTINGS.to_owned()),
-            )
-            .band(band);
+        let builder = if b.ui.search_open() {
+            room(wire::RoomKind::Home, HOME)
+                .title(&shared::kit_search(EN))
+                .subtitle(&home_words::search_scope_all(EN))
+        } else {
+            room(wire::RoomKind::Home, HOME)
+                .title(&vault_title)
+                .lockup(lockup)
+                .key(
+                    &mut b.sel,
+                    "home/search",
+                    wire::RoomKeyRole::Tool,
+                    "Search",
+                    &home_words::home_search_placeholder(EN),
+                    Handler::SearchOpen,
+                )
+                .key(
+                    &mut b.sel,
+                    "tile/settings",
+                    wire::RoomKeyRole::Tool,
+                    "Settings",
+                    &settings_words::settings_title(EN),
+                    Handler::Open(SETTINGS.to_owned()),
+                )
+        };
+        let builder = builder.band(band);
         let mut built = if let Some(sentence) = search_failure.as_deref() {
             builder
                 .failed(&mut b.sel, sentence, &shared::kit_retry(EN))

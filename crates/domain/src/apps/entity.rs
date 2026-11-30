@@ -84,18 +84,22 @@ impl EntityMeta {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EntityRef {
+pub struct AttachmentRow {
     pub id: String,
     pub kind: String,
     pub title: String,
+    pub media_type: String,
+    pub size: Option<i64>,
 }
 
-impl EntityRef {
+impl AttachmentRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get("id")?,
             kind: row.get("kind")?,
             title: row.get("title")?,
+            media_type: row.get("media_type")?,
+            size: row.get("size")?,
         })
     }
 }
@@ -329,30 +333,36 @@ pub const META_BY_ID: Read<EntityMeta> = read(
     EntityMeta::of,
 );
 
-pub const ATTACHMENTS: Read<EntityRef> = read(
+pub const ATTACHMENTS: Read<AttachmentRow> = read(
     ReadDecl {
         name: "entity.attachments",
         shape: Shape::BoundedChild,
-        sql: "SELECT id, kind, title FROM (
-                SELECT e.id AS id, e.kind AS kind, e.title AS title
+        sql: "SELECT id, kind, title, media_type, size FROM (
+                SELECT e.id AS id, e.kind AS kind, e.title AS title,
+                       COALESCE(d.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
                 FROM entity e INDEXED BY entity_by_home
+                LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
+                LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
                 WHERE e.parent_id = :id AND e.kind IN ('photo', 'document')
                   AND e.deleted_at IS NULL LIMIT 41
               ) UNION ALL
-              SELECT id, kind, title FROM (
-                SELECT e.id AS id, e.kind AS kind, e.title AS title
+              SELECT id, kind, title, media_type, size FROM (
+                SELECT e.id AS id, e.kind AS kind, e.title AS title,
+                       COALESCE(d.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
                 FROM edge x INDEXED BY edge_key JOIN entity e ON e.id = x.to_id
+                LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
+                LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
                 WHERE x.from_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL
                   AND (e.parent_id IS NOT :id OR e.kind NOT IN ('photo', 'document'))
                 LIMIT 41
               ) LIMIT 41",
         params: &[param("id", ParamTy::Id)],
         reads: &["edge"],
-        across: &["entity"],
+        across: &["entity", "document", "photo", "blob"],
         bound: 40,
         cursor: &[],
     },
-    EntityRef::of,
+    AttachmentRow::of,
 );
 
 pub const LINKED: Read<String> = read(

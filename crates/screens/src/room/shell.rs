@@ -47,9 +47,11 @@ pub fn registry() -> Registry {
 }
 
 fn stored(build: &Build<'_>, key: &str, default: &str) -> String {
-    build
-        .door
-        .device_get(key)
+    stored_door(build.door, key, default)
+}
+
+fn stored_door(door: &dyn super::door::Door, key: &str, default: &str) -> String {
+    door.device_get(key)
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| {
             value
@@ -98,7 +100,6 @@ pub(super) fn tone_of(tone: i32) -> wire::RoomTone {
 fn choice_row(
     b: &mut Build<'_>,
     id: &str,
-    label: &str,
     options: &[(&str, String)],
     selected: &str,
 ) -> wire::RoomBlock {
@@ -109,7 +110,7 @@ fn choice_row(
     blocks::choice_block(blocks::choice(
         &mut b.sel,
         &format!("choice/{id}"),
-        label,
+        "",
         wire::RoomChoiceStyle::Segmented,
         false,
         options,
@@ -133,7 +134,6 @@ impl RoomScreen for Settings {
         let appearance_block = choice_row(
             b,
             "appearance",
-            &settings_words::settings_appearance(EN),
             &[
                 ("system", settings_words::settings_appearance_system(EN)),
                 ("light", settings_words::settings_appearance_light(EN)),
@@ -144,7 +144,6 @@ impl RoomScreen for Settings {
         let units_block = choice_row(
             b,
             "units",
-            &settings_words::settings_units(EN),
             &[
                 ("phone", settings_words::settings_units_phone(EN)),
                 ("metric", settings_words::settings_units_metric(EN)),
@@ -152,16 +151,21 @@ impl RoomScreen for Settings {
             ],
             &units,
         );
-        let details_block = choice_row(
-            b,
-            "details",
+        let details_value = if details == "off" {
+            settings_words::settings_details_off(EN)
+        } else {
+            settings_words::settings_details_on(EN)
+        };
+        let details_row = blocks::row(
+            &mut b.sel,
+            "row/details",
             &settings_words::settings_details(EN),
-            &[
-                ("on", settings_words::settings_details_on(EN)),
-                ("off", settings_words::settings_details_off(EN)),
-            ],
-            &details,
-        );
+            Handler::Tag(TOGGLE_DETAILS.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Bell", "slate"))
+        .chevron()
+        .trailing(&details_value, wire::RoomTone::Unspecified)
+        .into_block();
         let backup_meta = the_line(b.door)
             .map(|(line, ..)| line.sentence)
             .unwrap_or_default();
@@ -172,20 +176,43 @@ impl RoomScreen for Settings {
             Handler::Tag(OPEN_BACKUP.to_owned()),
         )
         .meta(&backup_meta)
+        .mark(blocks::glyph_mark("Backup", "accent"))
+        .chevron()
+        .into_block();
+        let download_row = blocks::row(
+            &mut b.sel,
+            "row/download",
+            &settings_words::settings_download_settings(EN),
+            Handler::Tag(OPEN_BACKUP.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Download", "slate"))
+        .chevron()
+        .into_block();
+        let export_row = blocks::row(
+            &mut b.sel,
+            "row/export",
+            &settings_words::settings_export(EN),
+            Handler::Tag(OPEN_EXPORT.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Upload", "slate"))
+        .chevron()
         .into_block();
         let recovery_key_row = blocks::row(
             &mut b.sel,
             "row/recovery-key",
-            &settings_words::settings_recovery_key(EN),
+            &settings_words::settings_show_recovery_key(EN),
             Handler::Open(SETTINGS_RECOVERY.to_owned()),
         )
-        .meta(&settings_words::settings_show_recovery_key(EN))
+        .mark(blocks::glyph_mark("Key", "amber"))
+        .chevron()
         .into_block();
-        let version = blocks::facts(vec![blocks::fact(
+        let version = blocks::still_row(
+            &mut b.sel,
+            "row/version",
             &settings_words::settings_version(EN),
-            env!("CARGO_PKG_VERSION"),
-            wire::RoomFactKind::Text,
-        )]);
+        )
+        .trailing(env!("CARGO_PKG_VERSION"), wire::RoomTone::Unspecified)
+        .into_block();
 
         let sections = vec![
             blocks::section(
@@ -193,6 +220,7 @@ impl RoomScreen for Settings {
                 "section/appearance",
                 &settings_words::settings_appearance(EN),
             )
+            .style(wire::RoomSectionStyle::Eyebrow)
             .block(appearance_block)
             .block(blocks::prose(&settings_words::settings_appearance_note(EN)))
             .into_block(),
@@ -201,6 +229,7 @@ impl RoomScreen for Settings {
                 "section/units",
                 &settings_words::settings_units(EN),
             )
+            .style(wire::RoomSectionStyle::Eyebrow)
             .block(units_block)
             .block(blocks::prose(&settings_words::settings_units_note(EN)))
             .into_block(),
@@ -209,15 +238,25 @@ impl RoomScreen for Settings {
                 "section/notifications",
                 &settings_words::settings_notifications(EN),
             )
-            .block(details_block)
-            .block(blocks::prose(&settings_words::settings_details_note(EN)))
+            .style(wire::RoomSectionStyle::Eyebrow)
+            .block(details_row)
             .into_block(),
             blocks::section(
                 &mut b.sel,
                 "section/backup",
                 &settings_words::settings_backup(EN),
             )
+            .style(wire::RoomSectionStyle::Eyebrow)
             .block(backup_row)
+            .block(download_row)
+            .block(export_row)
+            .into_block(),
+            blocks::section(
+                &mut b.sel,
+                "section/recovery-key",
+                &settings_words::settings_recovery_key(EN),
+            )
+            .style(wire::RoomSectionStyle::Eyebrow)
             .block(recovery_key_row)
             .into_block(),
             blocks::section(
@@ -225,10 +264,11 @@ impl RoomScreen for Settings {
                 "section/about",
                 &settings_words::settings_about(EN),
             )
+            .style(wire::RoomSectionStyle::Eyebrow)
             .block(version)
             .into_block(),
         ];
-        room(wire::RoomKind::SystemPlace, SETTINGS)
+        room(wire::RoomKind::PushedPage, SETTINGS)
             .title(&settings_words::settings_title(EN))
             .back(&mut b.sel, &home_words::band_home(EN))
             .ready(sections)
@@ -239,7 +279,22 @@ impl RoomScreen for Settings {
         if tag == OPEN_BACKUP {
             return open_backup();
         }
-        let Input::Option(choice) = input else {
+        if tag == OPEN_EXPORT {
+            return Outcome::effect(
+                "export:opened",
+                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
+                    route: Some(crate::kit::export::entry(EN, crate::shell::EXPORT).route),
+                }),
+            );
+        }
+        let toggled;
+        let (tag, choice) = if tag == TOGGLE_DETAILS {
+            let now = stored_door(e.door, DETAILS_KEY, "on");
+            toggled = if now == "off" { "on" } else { "off" }.to_owned();
+            ("details", &toggled)
+        } else if let Input::Option(choice) = input {
+            (tag, choice)
+        } else {
             return Outcome::default();
         };
         let (key, refused) = match tag {
@@ -264,6 +319,8 @@ impl RoomScreen for Settings {
 /// Backup is the native `backup.home` screen, main's Backup page: the band's Backup tab, Home's
 /// status line and Settings' Backup row all open it.
 pub const OPEN_BACKUP: &str = "backup:open";
+const OPEN_EXPORT: &str = "settings:export";
+const TOGGLE_DETAILS: &str = "settings:details";
 
 #[must_use]
 pub fn open_backup() -> Outcome {

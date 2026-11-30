@@ -19,5 +19,5 @@ room pushed_page key="docs/doc/01900000-0000-7000-8000-000000002030"
         fact "Updated" "Today" kind=date
         fact "Added" "Today" kind=date
     earlier_versions "1 earlier version" count=1 #earlier
-    linked "Linked"
+    linked
       add "Add link" #footer/linked/add

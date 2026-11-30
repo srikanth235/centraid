@@ -380,7 +380,7 @@ fn everything() -> (wire::Room, Sel) {
     )];
     let trash_block = blocks::trash_block(blocks::trash(
         "Trash · 1",
-        "30 days, then erased",
+        blocks::glyph("FileText", "notes"),
         trash_rows,
         Some(blocks::destructive(
             s,
@@ -422,7 +422,6 @@ fn everything() -> (wire::Room, Sel) {
     let item_row =
         |s: &mut Sel, id: &str| blocks::row(s, id, "Item", Handler::Tag("open".into())).build();
     let attachments = blocks::attachments(
-        "Attachments",
         vec![item_row(s, "att/1")],
         Some(blocks::menu(
             "att/add",
@@ -439,7 +438,6 @@ fn everything() -> (wire::Room, Sel) {
         )),
     );
     let linked = blocks::linked(
-        "Linked",
         vec![item_row(s, "lnk/1")],
         Some(blocks::action(
             s,

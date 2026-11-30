@@ -475,3 +475,48 @@ fn a_commit_refreshes_an_open_fts_query_so_purged_rows_disappear() {
         "stale result survived: {rendered}"
     );
 }
+
+#[test]
+fn search_reads_as_the_board_app_sections_with_counts_and_tiles() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let handle = phone(dir.path());
+    command(&handle, "Lisbon restaurants", "Tascas", "lisbon-1");
+    command(&handle, "Packing list", "Lisbon in December", "lisbon-2");
+    let shown = search_start(&handle, "lisbon");
+    let room = shown.room.expect("Home is shown");
+    let header = room.header.as_ref().expect("a header");
+    assert_eq!(header.title, "Search");
+    assert_eq!(header.subtitle, "All apps");
+    let search = room.search.as_ref().expect("the search slot");
+    assert_eq!(
+        search.ask.as_ref().map(|ask| ask.title.as_str()),
+        Some("Ask about “lisbon”")
+    );
+    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
+        panic!("the results are ready: {:?}", room.state);
+    };
+    let section = ready
+        .blocks
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) => Some(section),
+            _ => None,
+        })
+        .expect("an app section");
+    assert_eq!(section.heading, "Notes");
+    assert_eq!(section.count_label, "2");
+    assert_eq!(section.hue_key, "notes");
+    let row = section
+        .blocks
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Row(row)) => Some(row),
+            _ => None,
+        })
+        .expect("a result row");
+    assert_eq!(row.meta, "Note");
+    assert!(matches!(
+        row.mark.as_ref().and_then(|mark| mark.kind.as_ref()),
+        Some(wire::room_mark::Kind::Glyph(glyph)) if glyph.hue_key == "notes"
+    ));
+}
