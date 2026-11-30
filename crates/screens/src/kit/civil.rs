@@ -1,7 +1,8 @@
 //! A CIVIL DAY, IN WORDS, and the arithmetic on one that needs no zone.
 //!
 //! Every input is a `YYYY-MM-DD` (or `YYYY-MM-DDTHH:MM`) the core already
-//! placed in the member's zone, and `today` is the core's answer, never the
+//! placed in the member's zone (`editor_wall` and `editor_instant` are that
+//! placing, for every editor that shows a time), and `today` is the core's answer, never the
 //! device clock's UTC day. A day that does not parse is `None` or comes back as
 //! itself, never a guess: `2026-02-31` is not the 3rd of March.
 
@@ -383,6 +384,67 @@ pub fn long_day(locale: crate::strings::Locale, day: &str) -> String {
     )
 }
 
+/// The zone an editor reads a stored moment in: the record's own zone when it names one, else
+/// the phone's.
+fn editor_zone(
+    zone_name: Option<&str>,
+    phone: Option<centraid_vault::time::FireZone>,
+) -> Option<centraid_vault::time::FireZone> {
+    match zone_name {
+        Some(name) => centraid_vault::time::FireZone::named(name).ok(),
+        None => phone,
+    }
+}
+
+/// A stored moment as the `YYYY-MM-DDTHH:MM` wall an editor shows and takes back (`YYYY-MM-DD`
+/// for all-day): a zoned instant read in its zone, a floating wall cut to the minute. `None`
+/// when the value is not what its timing says, so an editor never shows raw stored text.
+#[must_use]
+pub fn editor_wall(
+    value: &str,
+    timing: &str,
+    zone_name: Option<&str>,
+    phone: Option<centraid_vault::time::FireZone>,
+) -> Option<String> {
+    match timing {
+        "zoned" => {
+            let millis = centraid_vault::time::recurrence::parse_instant_ms(value)?;
+            let zone = editor_zone(zone_name, phone)?;
+            Some(centraid_domain::civil::civil_minute(
+                zone.zoned_parts(millis),
+            ))
+        }
+        "all-day" => value
+            .get(..10)
+            .filter(|day| epoch_day_of(day).is_some())
+            .map(str::to_owned),
+        _ => {
+            if centraid_vault::time::has_zone_designator(value) || value.len() < 16 {
+                return None;
+            }
+            centraid_vault::time::zone::parse_wall_iso(value)
+                .map(centraid_domain::civil::civil_minute)
+        }
+    }
+}
+
+/// The instant an editor's `YYYY-MM-DDTHH:MM` wall names in the record's zone (else the
+/// phone's). `None` for a wall that is not one, or a clock time the zone skips.
+#[must_use]
+pub fn editor_instant(
+    wall: &str,
+    zone_name: Option<&str>,
+    phone: Option<centraid_vault::time::FireZone>,
+) -> Option<String> {
+    if centraid_vault::time::has_zone_designator(wall) {
+        return None;
+    }
+    let wall = centraid_vault::time::zone::parse_wall_iso(wall)?;
+    editor_zone(zone_name, phone)?
+        .resolve_wall_time(wall)
+        .map(|resolved| resolved.instant)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,6 +560,62 @@ mod tests {
         assert_eq!(
             span(EN, "2026-03-11T09:00", "", false, HourCycle::H12),
             "9:00 AM"
+        );
+    }
+
+    #[test]
+    fn an_editor_wall_is_the_stored_moment_in_its_zone_and_back() {
+        let kolkata = Some("Asia/Kolkata");
+        let wall = editor_wall("2026-12-01T05:45:00.000Z", "zoned", kolkata, None);
+        assert_eq!(wall.as_deref(), Some("2026-12-01T11:15"));
+        let back = editor_instant("2026-12-01T11:15", kolkata, None).expect("resolves");
+        assert_eq!(
+            centraid_vault::time::recurrence::parse_instant_ms(&back),
+            centraid_vault::time::recurrence::parse_instant_ms("2026-12-01T05:45:00.000Z")
+        );
+        assert_eq!(
+            editor_wall(
+                "2027-01-12T15:00:00.000Z",
+                "zoned",
+                Some("America/New_York"),
+                None
+            )
+            .as_deref(),
+            Some("2027-01-12T10:00")
+        );
+        assert_eq!(
+            editor_wall(
+                "2026-07-12T14:00:00.000Z",
+                "zoned",
+                Some("America/New_York"),
+                None
+            )
+            .as_deref(),
+            Some("2026-07-12T10:00")
+        );
+        assert_eq!(
+            editor_instant("2026-03-08T02:30", Some("America/New_York"), None),
+            None
+        );
+    }
+
+    #[test]
+    fn an_editor_wall_is_a_minute_and_never_raw_stored_text() {
+        assert_eq!(
+            editor_wall("2026-12-02T09:30:00", "floating", None, None).as_deref(),
+            Some("2026-12-02T09:30")
+        );
+        assert_eq!(
+            editor_wall("2026-12-02", "all-day", None, None).as_deref(),
+            Some("2026-12-02")
+        );
+        assert_eq!(
+            editor_wall("2026-12-02T04:00:00.000Z", "floating", None, None),
+            None
+        );
+        assert_eq!(
+            editor_wall("not a time", "zoned", Some("Asia/Kolkata"), None),
+            None
         );
     }
 }

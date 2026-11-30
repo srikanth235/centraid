@@ -11,6 +11,7 @@ use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use crate::kit::civil;
 use crate::strings::{Locale, fill, home as home_words, reminders as words, shared};
 
 pub const REMINDERS: &str = "reminders";
@@ -1937,6 +1938,11 @@ impl RoomScreen for TaskDetailRoom {
     }
 }
 
+fn valid_due(value: &str) -> bool {
+    civil::epoch_day_of(value).is_some()
+        || (value.len() == 16 && centraid_vault::time::zone::parse_wall_iso(value).is_some())
+}
+
 fn priority_label(p: i64) -> String {
     match p {
         1..=3 => words::priority_high(EN),
@@ -2175,10 +2181,12 @@ struct TaskForm {
     title_error: Option<String>,
     date_error: Option<String>,
     confirm_discard: bool,
-    dirty: bool,
+    loaded_values: Vec<String>,
     date_needs_review: bool,
     preview_confirm: bool,
-    original_due_day: Option<String>,
+    original_due: Option<String>,
+    due_timing: Option<String>,
+    due_zone: Option<String>,
     parent_lists_after: Option<String>,
     parent_lists_previous: Vec<Option<String>>,
     parent_lists_next: Option<String>,
@@ -2198,10 +2206,12 @@ impl TaskForm {
             title_error: None,
             date_error: None,
             confirm_discard: false,
-            dirty: false,
+            loaded_values: Vec::new(),
             date_needs_review: false,
             preview_confirm: false,
-            original_due_day: None,
+            original_due: None,
+            due_timing: None,
+            due_zone: None,
             parent_lists_after: None,
             parent_lists_previous: Vec::new(),
             parent_lists_next: None,
@@ -2221,10 +2231,12 @@ impl TaskForm {
             title_error: None,
             date_error: None,
             confirm_discard: false,
-            dirty: false,
+            loaded_values: Vec::new(),
             date_needs_review: false,
             preview_confirm: false,
-            original_due_day: None,
+            original_due: None,
+            due_timing: None,
+            due_zone: None,
             parent_lists_after: None,
             parent_lists_previous: Vec::new(),
             parent_lists_next: None,
@@ -2259,6 +2271,19 @@ impl TaskForm {
             "saved_at": e.door.now_ms(),
         });
         let _ = e.door.device_put(&key, &payload.to_string());
+    }
+
+    fn values(&self, fields: &super::field::Fields) -> Vec<String> {
+        let mut values = fields.values(&["title", "due", "scheduled_on", "url", "notes"]);
+        values.extend([
+            self.priority.clone(),
+            self.parent_id.clone().unwrap_or_default(),
+        ]);
+        values
+    }
+
+    fn is_dirty(&self, fields: &super::field::Fields) -> bool {
+        self.drafted || self.values(fields) != self.loaded_values
     }
 
     fn clear_draft(&self, door: &dyn Door) {
@@ -2363,14 +2388,22 @@ impl RoomScreen for TaskForm {
                         .build();
                 };
                 b.ui.fields.get_or("title", &task.title);
-                let due_day = task_due_day(
-                    task.due.as_deref(),
-                    task.due_timing.as_deref(),
-                    task.zone.as_deref(),
-                )
-                .unwrap_or_default();
-                self.original_due_day = Some(due_day.clone());
-                b.ui.fields.get_or("due", &due_day);
+                let due = match (task.due.as_deref(), task.due_timing.as_deref()) {
+                    (Some(due), Some(timing @ ("zoned" | "floating"))) => {
+                        civil::editor_wall(due, timing, task.zone.as_deref(), b.door.time_zone())
+                            .unwrap_or_default()
+                    }
+                    _ => task_due_day(
+                        task.due.as_deref(),
+                        task.due_timing.as_deref(),
+                        task.zone.as_deref(),
+                    )
+                    .unwrap_or_default(),
+                };
+                self.original_due = Some(due.clone());
+                self.due_timing.clone_from(&task.due_timing);
+                self.due_zone.clone_from(&task.zone);
+                b.ui.fields.get_or("due", &due);
                 b.ui.fields
                     .get_or("scheduled_on", task.scheduled_on.as_deref().unwrap_or(""));
                 b.ui.fields.get_or("url", task.url.as_deref().unwrap_or(""));
@@ -2407,13 +2440,8 @@ impl RoomScreen for TaskForm {
                 if let Some(p) = fields.get("priority").and_then(Value::as_str) {
                     self.priority = p.to_owned();
                 }
-                if self.parent_id.is_none() {
-                    self.parent_id = fields
-                        .get("parent_id")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
-                }
             }
+            self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
         }
 
@@ -2450,18 +2478,32 @@ impl RoomScreen for TaskForm {
         }
 
         let due_value = b.ui.fields.value("due").unwrap_or("");
+        let timed = matches!(self.due_timing.as_deref(), Some("zoned" | "floating"));
+        let due_display = match due_value.get(..10) {
+            None => words::date_none(EN),
+            Some(day) => {
+                let date = civil::short_day(EN, day);
+                match due_value.get(11..16) {
+                    Some(time) => format!(
+                        "{date} · {}",
+                        civil::time_for(EN, time, civil::HourCycle::H24)
+                    ),
+                    None => date,
+                }
+            }
+        };
         let mut due = form::moment(
             &mut b.sel,
             "due",
             &words::field_due(EN),
             wire::RoomMoment {
-                kind: wire::RoomMomentKind::Day as i32,
-                value: due_value.to_owned(),
-                display: if due_value.is_empty() {
-                    words::date_none(EN)
+                kind: if timed {
+                    wire::RoomMomentKind::DayTime as i32
                 } else {
-                    crate::kit::civil::short_day(EN, due_value)
+                    wire::RoomMomentKind::Day as i32
                 },
+                value: due_value.to_owned(),
+                display: due_display,
                 ..wire::RoomMoment::default()
             },
         )
@@ -2490,7 +2532,7 @@ impl RoomScreen for TaskForm {
         if !self.is_subtask && self.editing_id.is_none() {
             let mut opts = vec![blocks::option(
                 "",
-                &words::field_list_none(EN),
+                &words::inbox_title(EN),
                 self.parent_id.is_none(),
             )];
             // Keep a previously selected parent visible while paging through other lists.
@@ -2560,7 +2602,7 @@ impl RoomScreen for TaskForm {
             .build(),
         );
 
-        let dirty = self.dirty || !b.ui.fields.value("title").unwrap_or("").trim().is_empty();
+        let dirty = self.is_dirty(&b.ui.fields);
         let save_label = if self.preview_confirm {
             words::quick_add_confirm(EN)
         } else {
@@ -2634,7 +2676,6 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "title" => {
-                self.dirty = true;
                 if let Input::Text(text) = input {
                     if let Some((clean, label, iso)) = extract_typed_date(
                         text,
@@ -2673,7 +2714,6 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "chip:remove-date" => {
-                self.dirty = true;
                 self.date_chip = None;
                 self.date_needs_review = false;
                 if let Some(f) = e.ui.fields.get_mut("due") {
@@ -2697,13 +2737,12 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "due" | "scheduled_on" => {
-                self.dirty = true;
                 let text = match input {
                     Input::Moment(s) | Input::Text(s) => s.as_str(),
                     _ => "",
                 };
                 if !text.is_empty() {
-                    if crate::kit::civil::epoch_day_of(text).is_none() {
+                    if !valid_due(text) {
                         self.date_error = Some(words::date_invalid(EN));
                     } else {
                         self.date_error = None;
@@ -2734,12 +2773,11 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "url" | "notes" => {
-                self.dirty = true;
                 self.save_draft(e);
                 Outcome::default()
             }
             "form:cancel" => {
-                if self.dirty || self.drafted {
+                if self.is_dirty(&e.ui.fields) {
                     self.confirm_discard = true;
                     Outcome::default()
                 } else {
@@ -2767,7 +2805,12 @@ impl RoomScreen for TaskForm {
                 self.title_error = None;
                 for name in ["due", "scheduled_on"] {
                     let value = e.ui.fields.value(name).unwrap_or("").trim();
-                    if !value.is_empty() && crate::kit::civil::epoch_day_of(value).is_none() {
+                    let valid = if name == "due" {
+                        valid_due(value)
+                    } else {
+                        civil::epoch_day_of(value).is_some()
+                    };
+                    if !value.is_empty() && !valid {
                         self.date_error = Some(words::date_invalid(EN));
                         return Outcome::default();
                     }
@@ -2777,10 +2820,25 @@ impl RoomScreen for TaskForm {
                 payload.insert("title".to_owned(), Value::String(title));
                 let due = e.ui.fields.value("due").unwrap_or("").trim();
                 let due_changed =
-                    self.editing_id.is_none() || self.original_due_day.as_deref() != Some(due);
+                    self.editing_id.is_none() || self.original_due.as_deref() != Some(due);
                 if due_changed {
                     if due.is_empty() {
                         payload.insert("due".to_owned(), Value::Null);
+                    } else if due.len() > 10 && self.due_timing.as_deref() == Some("zoned") {
+                        let zone = self
+                            .due_zone
+                            .clone()
+                            .or_else(|| e.door.time_zone().map(|zone| zone.name().to_owned()));
+                        let Some(instant) =
+                            civil::editor_instant(due, zone.as_deref(), e.door.time_zone())
+                        else {
+                            self.date_error = Some(words::date_invalid(EN));
+                            return Outcome::default();
+                        };
+                        payload.insert("due".to_owned(), Value::String(instant));
+                        payload.insert("zone".to_owned(), json!(zone));
+                    } else if due.len() > 10 {
+                        payload.insert("due".to_owned(), Value::String(due.to_owned()));
                     } else {
                         payload.insert("due".to_owned(), Value::String(due.to_owned()));
                         // A selected calendar day is all-day. Clear any old zone so the Vault

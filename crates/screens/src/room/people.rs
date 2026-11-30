@@ -2394,7 +2394,7 @@ struct PersonForm {
     editing: Option<String>,
     expected_rev: Option<i64>,
     initialized: bool,
-    dirty: bool,
+    loaded_values: Vec<String>,
     drafted: bool,
     confirm_discard: bool,
     name_error: String,
@@ -2412,7 +2412,7 @@ impl PersonForm {
             editing: None,
             expected_rev: None,
             initialized: false,
-            dirty: false,
+            loaded_values: Vec::new(),
             drafted: false,
             confirm_discard: false,
             name_error: String::new(),
@@ -2430,7 +2430,7 @@ impl PersonForm {
             editing: Some(id),
             expected_rev: None,
             initialized: false,
-            dirty: false,
+            loaded_values: Vec::new(),
             drafted: false,
             confirm_discard: false,
             name_error: String::new(),
@@ -2537,6 +2537,7 @@ impl PersonForm {
                 let Some(cursor) = dts.next else { break };
                 date_args = Args::new().text("person", &id).after(cursor);
             }
+            self.loaded_values = self.values(&b.ui.fields);
             return;
         }
         // D1 draft restore for new person form.
@@ -2550,11 +2551,40 @@ impl PersonForm {
                     b.ui.fields.get_or(name, val);
                     if !val.is_empty() {
                         self.drafted = true;
-                        self.dirty = true;
                     }
                 }
             }
         }
+        self.loaded_values = self.values(&b.ui.fields);
+    }
+
+    fn values(&self, fields: &super::field::Fields) -> Vec<String> {
+        let field = |name: String, held: &str| {
+            fields
+                .value(&name)
+                .map_or_else(|| held.to_owned(), str::to_owned)
+        };
+        let mut values = fields.values(&["name", "role", "org", "nickname", "met", "cadence"]);
+        for cp in &self.contacts {
+            values.extend([
+                cp.kind.clone(),
+                field(format!("cp_{}_val", cp.slot), &cp.value),
+                field(format!("cp_{}_label", cp.slot), &cp.label),
+            ]);
+        }
+        for dt in &self.dates {
+            values.extend([
+                dt.kind.clone(),
+                dt.yearless.to_string(),
+                field(format!("dt_{}_val", dt.slot), &dt.date),
+                field(format!("dt_{}_label", dt.slot), &dt.label),
+            ]);
+        }
+        values
+    }
+
+    fn is_dirty(&self, fields: &super::field::Fields) -> bool {
+        self.drafted || self.values(fields) != self.loaded_values
     }
 
     fn persist_draft(&mut self, e: &Event<'_>) {
@@ -2865,6 +2895,7 @@ impl RoomScreen for PersonForm {
                 .fields
                 .get("name")
                 .is_some_and(|f| !f.value().trim().is_empty());
+        let dirty = self.is_dirty(&b.ui.fields);
         let explicit = form::explicit(
             &mut b.sel,
             Explicit {
@@ -2873,7 +2904,7 @@ impl RoomScreen for PersonForm {
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("cancel".to_owned()),
                 save_enabled,
-                dirty: self.dirty,
+                dirty,
                 drafted: self.drafted,
             },
         );
@@ -2897,7 +2928,6 @@ impl RoomScreen for PersonForm {
                     value: String::new(),
                     label: String::new(),
                 });
-                self.dirty = true;
                 return Outcome::default();
             }
             "dt:add" => {
@@ -2911,11 +2941,10 @@ impl RoomScreen for PersonForm {
                     yearless: false,
                     label: String::new(),
                 });
-                self.dirty = true;
                 return Outcome::default();
             }
             "cancel" => {
-                if self.dirty {
+                if self.is_dirty(&e.ui.fields) {
                     self.confirm_discard = true;
                     return Outcome::default();
                 }
@@ -3068,7 +3097,6 @@ impl RoomScreen for PersonForm {
                     Err(refused) => return Outcome::refuse(&refused.0),
                 };
                 self.clear_draft(e.door);
-                self.dirty = false;
                 return Outcome {
                     nav: super::screen::Nav::Pop,
                     status: Some(Status {
@@ -3088,7 +3116,6 @@ impl RoomScreen for PersonForm {
             if let Some(pos) = self.contacts.iter().position(|c| c.slot == slot) {
                 self.contacts.remove(pos);
                 self.contact_errors.remove(&slot);
-                self.dirty = true;
             }
             return Outcome::default();
         }
@@ -3098,7 +3125,6 @@ impl RoomScreen for PersonForm {
             if let Some(pos) = self.dates.iter().position(|d| d.slot == slot) {
                 self.dates.remove(pos);
                 self.date_errors.remove(&slot);
-                self.dirty = true;
             }
             return Outcome::default();
         }
@@ -3110,7 +3136,6 @@ impl RoomScreen for PersonForm {
                 && let Some(cp) = self.contacts.iter_mut().find(|c| c.slot == slot)
             {
                 cp.kind.clone_from(choice);
-                self.dirty = true;
             }
             if let Some(rest) = tag.strip_prefix("dt_")
                 && let Some(slot_str) = rest.strip_suffix("_kind")
@@ -3118,7 +3143,6 @@ impl RoomScreen for PersonForm {
                 && let Some(dt) = self.dates.iter_mut().find(|d| d.slot == slot)
             {
                 dt.kind.clone_from(choice);
-                self.dirty = true;
             }
             return Outcome::default();
         }
@@ -3155,7 +3179,6 @@ impl RoomScreen for PersonForm {
                 if let Some(field) = e.ui.fields.get_mut(&field_name) {
                     field.set(&date.date);
                 }
-                self.dirty = true;
                 self.persist_draft(e);
             }
             return Outcome::default();
@@ -3183,7 +3206,6 @@ impl RoomScreen for PersonForm {
             if tag == "name" {
                 self.name_error.clear();
             }
-            self.dirty = true;
             if let Some(field) = e.ui.fields.get_mut(tag) {
                 field.set(value);
             }
