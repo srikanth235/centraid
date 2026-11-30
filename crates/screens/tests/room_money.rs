@@ -2843,3 +2843,28 @@ fn category_merge_requires_every_budget_choice_and_preserves_resolved_amounts() 
     assert!(budgets_text.contains("$620.00"), "{budgets_text}");
     assert!(budgets_text.contains("Carry over"), "{budgets_text}");
 }
+
+#[test]
+fn a_budget_row_tap_opens_the_budget_and_leaves_carry_over_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let before = budget_rows(&handle);
+    assert!(before.iter().all(|row| row.carry), "seeded with carry on");
+
+    let budgets = open(&handle, "money/budgets", "home", true);
+    let shown = send(
+        &handle,
+        budgets.instance,
+        tap(&format!("budget/{CAT_GROCERIES_ID}")),
+    )
+    .remove(0);
+
+    assert_eq!(budget_rows(&handle), before, "a row tap must not write");
+    let text = snapshot::render(shown.room.as_ref().unwrap());
+    assert!(
+        text.contains("money #field/amount \"Amount\" \"$400.00\""),
+        "the tapped budget opens in the form: {text}"
+    );
+    assert!(text.contains("toggle #field/carry \"Carry over\" on"), "{text}");
+}

@@ -5061,6 +5061,7 @@ struct BudgetsRoom {
     category_id: String,
     amount_minor: i64,
     carry: bool,
+    shown: Vec<(String, i64, bool)>,
 }
 
 impl BudgetsRoom {
@@ -5121,6 +5122,10 @@ impl RoomScreen for BudgetsRoom {
             self.category_id = first.id.clone();
         }
 
+        self.shown = budgets
+            .iter()
+            .map(|bg| (bg.category_id.clone(), bg.amount_minor, bg.carry))
+            .collect();
         let mut blocks_out = Vec::new();
         if budgets.is_empty() {
             blocks_out.push(blocks::empty(
@@ -5175,14 +5180,7 @@ impl RoomScreen for BudgetsRoom {
                     &mut b.sel,
                     &format!("budget/{}", bg.category_id),
                     &bg.category_title,
-                    Handler::Act(Act::new(
-                        "budget.set_carry",
-                        json!({
-                            "category_id": bg.category_id,
-                            "month": bg.month,
-                            "carry": !bg.carry,
-                        }),
-                    )),
+                    Handler::Tag(format!("budget:open:{}", bg.category_id)),
                 )
                 .meta(&format!(
                     "{} / {}",
@@ -5260,6 +5258,16 @@ impl RoomScreen for BudgetsRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(category) = tag.strip_prefix("budget:open:") {
+            if let Some((id, amount, carry)) =
+                self.shown.iter().find(|(id, _, _)| id == category).cloned()
+            {
+                self.category_id = id;
+                self.amount_minor = amount;
+                self.carry = carry;
+            }
+            return Outcome::default();
+        }
         match tag {
             "category" => {
                 if let Input::Option(opt) = input {
