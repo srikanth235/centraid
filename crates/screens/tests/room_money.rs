@@ -600,7 +600,7 @@ fn home_tile_opens_money_activity_and_list_flows_work() {
     );
     let salary_after_undo = snapshot::render(salary.room.as_ref().unwrap());
     assert!(
-        salary_after_undo.contains("Uncategorized"),
+        salary_after_undo.contains("fact \"Category\" \"No category\""),
         "{salary_after_undo}"
     );
     let grocery = open(
@@ -1166,8 +1166,8 @@ fn txn_detail_shows_splits_statement_says_and_footers() {
     );
     let restored_detail = open(&handle, &format!("money/txn/{stmt_id}"), "home", false);
     let restored_text = snapshot::render(restored_detail.room.as_ref().unwrap());
-    assert!(restored_text.contains("hero \"Corner Co-op\""));
-    assert!(restored_text.contains("line \"-$60.00\""));
+    assert!(restored_text.contains("title=\"Corner Co-op\""));
+    assert!(restored_text.contains("subtitle=\"-$60.00 · Money out\""));
 
     // Hand-entered transactions can restore an earlier version, then undo that restore once.
     cmd(
@@ -1207,7 +1207,7 @@ fn txn_detail_shows_splits_statement_says_and_footers() {
     );
     let restored_text = snapshot::render(salary.room.as_ref().unwrap());
     assert!(
-        restored_text.contains("hero \"Payroll\""),
+        restored_text.contains("title=\"Payroll\""),
         "{restored_text}"
     );
     assert!(restored_text.contains("$4,200.00"), "{restored_text}");
@@ -1232,7 +1232,7 @@ fn txn_detail_shows_splits_statement_says_and_footers() {
     );
     let edited_text = snapshot::render(salary.room.as_ref().unwrap());
     assert!(
-        edited_text.contains("hero \"Payroll revised\""),
+        edited_text.contains("title=\"Payroll revised\""),
         "{edited_text}"
     );
     assert!(edited_text.contains("$4,100.00"), "{edited_text}");

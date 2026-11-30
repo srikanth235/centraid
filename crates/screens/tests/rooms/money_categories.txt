@@ -1,88 +1,48 @@
 room pushed_page key="money/categories"
   header title="Categories"
     back "Money" #back
+    key add sym="Plus" "New category" #key/add
   ready
-    section #section/categories "Categories"
-      row #cat/category:shopping.general "Clothes and household" menu_key
-        menu #cat/category:shopping.general/menu
-          section
-            item "Edit" #cat/category:shopping.general/edit
-            item "Merge" #cat/category:shopping.general/merge
-      row #cat/01900000-0000-7000-8000-000000000202 "Dining" menu_key
-        menu #cat/01900000-0000-7000-8000-000000000202/menu
-          section
-            item "Edit" #cat/01900000-0000-7000-8000-000000000202/edit
-            item "Merge" #cat/01900000-0000-7000-8000-000000000202/merge
+    section #section/group/0 "Food" style=eyebrow
       row #cat/category:food.dining "Dining out" menu_key
         menu #cat/category:food.dining/menu
           section
             item "Edit" #cat/category:food.dining/edit
             item "Merge" #cat/category:food.dining/merge
-      row #cat/category:fun.entertainment "Entertainment and travel" menu_key
-        menu #cat/category:fun.entertainment/menu
-          section
-            item "Edit" #cat/category:fun.entertainment/edit
-            item "Merge" #cat/category:fun.entertainment/merge
-      row #cat/category:fees "Fees and taxes" menu_key
-        menu #cat/category:fees/menu
-          section
-            item "Edit" #cat/category:fees/edit
-            item "Merge" #cat/category:fees/merge
-      row #cat/category:food "Food" menu_key
-        menu #cat/category:food/menu
-          section
-            item "Edit" #cat/category:food/edit
-            item "Merge" #cat/category:food/merge
-      row #cat/01900000-0000-7000-8000-000000000203 "Food & Drink" menu_key
-        menu #cat/01900000-0000-7000-8000-000000000203/menu
-          section
-            item "Edit" #cat/01900000-0000-7000-8000-000000000203/edit
-            item "Merge" #cat/01900000-0000-7000-8000-000000000203/merge
-      row #cat/category:transport.fuel "Fuel" menu_key
-        menu #cat/category:transport.fuel/menu
-          section
-            item "Edit" #cat/category:transport.fuel/edit
-            item "Merge" #cat/category:transport.fuel/merge
-      row #cat/category:fun "Fun and travel" menu_key
-        menu #cat/category:fun/menu
-          section
-            item "Edit" #cat/category:fun/edit
-            item "Merge" #cat/category:fun/merge
-      row #cat/01900000-0000-7000-8000-000000000201 "Groceries" menu_key
-        menu #cat/01900000-0000-7000-8000-000000000201/menu
-          section
-            item "Edit" #cat/01900000-0000-7000-8000-000000000201/edit
-            item "Merge" #cat/01900000-0000-7000-8000-000000000201/merge
       row #cat/category:food.groceries "Groceries" menu_key
         menu #cat/category:food.groceries/menu
           section
             item "Edit" #cat/category:food.groceries/edit
             item "Merge" #cat/category:food.groceries/merge
-      row #cat/category:health "Health" menu_key
-        menu #cat/category:health/menu
+    section #section/group/1 "Fun and travel" style=eyebrow
+      row #cat/category:fun.entertainment "Entertainment and travel" menu_key
+        menu #cat/category:fun.entertainment/menu
           section
-            item "Edit" #cat/category:health/edit
-            item "Merge" #cat/category:health/merge
+            item "Edit" #cat/category:fun.entertainment/edit
+            item "Merge" #cat/category:fun.entertainment/merge
+      row #cat/category:fun.subscriptions "Subscriptions" menu_key
+        menu #cat/category:fun.subscriptions/menu
+          section
+            item "Edit" #cat/category:fun.subscriptions/edit
+            item "Merge" #cat/category:fun.subscriptions/merge
+    section #section/group/2 "Health" style=eyebrow
       row #cat/category:health.care "Health care" menu_key
         menu #cat/category:health.care/menu
           section
             item "Edit" #cat/category:health.care/edit
             item "Merge" #cat/category:health.care/merge
+    section #section/group/3 "Housing" style=eyebrow
       row #cat/category:housing.home "Home and repairs" menu_key
         menu #cat/category:housing.home/menu
           section
             item "Edit" #cat/category:housing.home/edit
             item "Merge" #cat/category:housing.home/merge
-      row #cat/category:housing "Housing" menu_key
-        menu #cat/category:housing/menu
+      row #cat/category:housing.rent "Rent or mortgage" menu_key
+        menu #cat/category:housing.rent/menu
           section
-            item "Edit" #cat/category:housing/edit
-            item "Merge" #cat/category:housing/merge
-      row #cat/category:income "Income" menu_key
-        menu #cat/category:income/menu
-          section
-            item "Edit" #cat/category:income/edit
-            item "Merge" #cat/category:income/merge
+            item "Edit" #cat/category:housing.rent/edit
+            item "Merge" #cat/category:housing.rent/merge
+    section #section/group/4 "Income" style=eyebrow
       row #cat/category:income.other "Other income" menu_key
         menu #cat/category:income.other/menu
           section
@@ -93,6 +53,24 @@ room pushed_page key="money/categories"
           section
             item "Edit" #cat/category:income.pay/edit
             item "Merge" #cat/category:income.pay/merge
+    section #section/group/5 "Shopping" style=eyebrow
+      row #cat/category:shopping.general "Clothes and household" menu_key
+        menu #cat/category:shopping.general/menu
+          section
+            item "Edit" #cat/category:shopping.general/edit
+            item "Merge" #cat/category:shopping.general/merge
+    section #section/group/6 "Transport" style=eyebrow
+      row #cat/category:transport.fuel "Fuel" menu_key
+        menu #cat/category:transport.fuel/menu
+          section
+            item "Edit" #cat/category:transport.fuel/edit
+            item "Merge" #cat/category:transport.fuel/merge
+      row #cat/category:transport.transit "Transit and rideshare" menu_key
+        menu #cat/category:transport.transit/menu
+          section
+            item "Edit" #cat/category:transport.transit/edit
+            item "Merge" #cat/category:transport.transit/merge
+    section #section/group/7 "Utilities" style=eyebrow
       row #cat/category:utilities.phone "Phone and internet" menu_key
         menu #cat/category:utilities.phone/menu
           section
@@ -103,37 +81,24 @@ room pushed_page key="money/categories"
           section
             item "Edit" #cat/category:utilities.bills/edit
             item "Merge" #cat/category:utilities.bills/merge
-      row #cat/category:housing.rent "Rent or mortgage" menu_key
-        menu #cat/category:housing.rent/menu
+    section #section/group/8 "No group" style=eyebrow
+      row #cat/01900000-0000-7000-8000-000000000202 "Dining" menu_key
+        menu #cat/01900000-0000-7000-8000-000000000202/menu
           section
-            item "Edit" #cat/category:housing.rent/edit
-            item "Merge" #cat/category:housing.rent/merge
-      row #cat/category:shopping "Shopping" menu_key
-        menu #cat/category:shopping/menu
+            item "Edit" #cat/01900000-0000-7000-8000-000000000202/edit
+            item "Merge" #cat/01900000-0000-7000-8000-000000000202/merge
+      row #cat/category:fees "Fees and taxes" menu_key
+        menu #cat/category:fees/menu
           section
-            item "Edit" #cat/category:shopping/edit
-            item "Merge" #cat/category:shopping/merge
-      row #cat/category:fun.subscriptions "Subscriptions" menu_key
-        menu #cat/category:fun.subscriptions/menu
+            item "Edit" #cat/category:fees/edit
+            item "Merge" #cat/category:fees/merge
+      row #cat/01900000-0000-7000-8000-000000000203 "Food & Drink" menu_key
+        menu #cat/01900000-0000-7000-8000-000000000203/menu
           section
-            item "Edit" #cat/category:fun.subscriptions/edit
-            item "Merge" #cat/category:fun.subscriptions/merge
-      row #cat/category:transport.transit "Transit and rideshare" menu_key
-        menu #cat/category:transport.transit/menu
+            item "Edit" #cat/01900000-0000-7000-8000-000000000203/edit
+            item "Merge" #cat/01900000-0000-7000-8000-000000000203/merge
+      row #cat/01900000-0000-7000-8000-000000000201 "Groceries" menu_key
+        menu #cat/01900000-0000-7000-8000-000000000201/menu
           section
-            item "Edit" #cat/category:transport.transit/edit
-            item "Merge" #cat/category:transport.transit/merge
-      row #cat/category:transport "Transport" menu_key
-        menu #cat/category:transport/menu
-          section
-            item "Edit" #cat/category:transport/edit
-            item "Merge" #cat/category:transport/merge
-      row #cat/category:utilities "Utilities" menu_key
-        menu #cat/category:utilities/menu
-          section
-            item "Edit" #cat/category:utilities/edit
-            item "Merge" #cat/category:utilities/merge
-    section #section/add "New category"
-      form
-        text #field/name "Category name"  rev=0 required
-        explicit save="Save"#form/save cancel="Cancel"#form/cancel save_disabled
+            item "Edit" #cat/01900000-0000-7000-8000-000000000201/edit
+            item "Merge" #cat/01900000-0000-7000-8000-000000000201/merge

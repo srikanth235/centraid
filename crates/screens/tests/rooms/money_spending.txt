@@ -8,14 +8,14 @@ room app_place key="money/spending"
     tab "Cash flow" sym="BarChart2" #tab/cashflow
     menu title="Money" sheet #band/more/menu
       section
-        item "Accounts" secondary="Balances and statement checks" sym="Receipt" chevron #more/accounts
+        item "Accounts" secondary="Balances and statement checks" sym="Card" chevron #more/accounts
         item "Categories" secondary="Groups and categories" sym="Tag" chevron #more/categories
-        item "Rules" secondary="Name and file rows" sym="Sliders" chevron #more/rules
+        item "Rules" secondary="Name and file rows" sym="Lines" chevron #more/rules
         item "Budgets" secondary="Monthly plans by category" sym="BarChart2" chevron #more/budgets
         item "Recurring" secondary="Bills and income that repeat" sym="Repeat" chevron #more/recurring
-        item "Transfers" secondary="Moves between your accounts" sym="SwitchVert" chevron #more/transfers
+        item "Transfers" secondary="Moves between your accounts" sym="Transfer" chevron #more/transfers
         item "Add transaction" secondary="Enter one by hand" sym="Plus" chevron #more/new-txn
-        item "Match lines" secondary="Pair statement lines with entries" sym="List" chevron #more/match-lines
+        item "Match lines" secondary="Pair statement lines with entries" sym="ListDots" chevron #more/match-lines
         item "Match dismissals" secondary="Pairs you turned down" sym="X" chevron #more/dismissals
         item "Import statement" secondary="CSV, OFX or QFX" sym="Download" chevron #more/import-csv
         item "Export" secondary="Transactions as a spreadsheet" sym="Upload" chevron #more/export
