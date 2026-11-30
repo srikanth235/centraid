@@ -343,7 +343,7 @@ enum FilePerformer {
             let type = named.contains("/")
                 ? UTType(mimeType: named)
                 : UTType(filenameExtension: named.hasPrefix(".") ? String(named.dropFirst()) : named)
-            guard let type else { return [.item] }
+            guard let type, !type.isDynamic else { return [.item] }
             types.append(type)
         }
         return types.isEmpty ? [.item] : types
