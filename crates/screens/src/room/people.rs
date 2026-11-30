@@ -870,7 +870,7 @@ impl RoomScreen for TouchPage {
                     crate::kit::civil::relative_day(EN, local.get(..10).unwrap_or(&local), &today);
                 blocks::row(
                     &mut b.sel,
-                    &format!("recent/{}", touch.id),
+                    &format!("recent/{}/{}", touch.id, touch.person_id),
                     &touch.person_name,
                     Handler::Open(format!("person/{}", touch.person_id)),
                 )
