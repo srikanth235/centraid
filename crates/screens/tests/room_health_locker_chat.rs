@@ -2521,3 +2521,29 @@ fn deferred_core_reads_and_shell_backup_settings_actions() {
         .unwrap();
     assert!(snapshot::render(&rec.room).contains("owner"));
 }
+
+#[test]
+fn moving_a_workout_to_the_trash_from_its_page_returns_to_the_list() {
+    let door = TestDoor::new("workout-trash-pops");
+    let id = door.ok(
+        "workout.log",
+        json!({ "type": "run", "title": "Morning loop", "starts": "2026-11-26T07:00:00.000Z" }),
+    )["id"]
+        .as_str()
+        .expect("workout id")
+        .to_owned();
+    let mut rooms = Rooms::new(shell::registry());
+    let list = rooms
+        .open(&door, "health/workouts", "home", true)
+        .expect("workouts open");
+    let detail = rooms
+        .open(&door, &format!("health/workout/{id}"), "home", false)
+        .expect("detail opens");
+    let shown = rooms
+        .event(&door, detail.instance, &tap("menu/trash"))
+        .expect("trash is handled")
+        .expect("a page is shown");
+    assert_eq!(shown.instance, list.instance, "the list is shown again");
+    assert!(shown.room.status_line.as_ref().is_some_and(|s| !s.refused));
+    assert_eq!(rooms.depth("home"), 1);
+}

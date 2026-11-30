@@ -2119,7 +2119,7 @@ impl RoomScreen for TxnDetailRoom {
             &mut b.sel,
             "menu/trash",
             &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] }))),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
         );
         trash_item.destructive = true;
         let mut menu_items = vec![
@@ -4489,7 +4489,7 @@ impl RoomScreen for AccountDetailRoom {
         let trash_handler = if line_count > 0 {
             Handler::Open(format!("money/account/{}/trash-confirm", self.id))
         } else {
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })))
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back())
         };
         let mut trash_item = blocks::menu_item(
             &mut b.sel,

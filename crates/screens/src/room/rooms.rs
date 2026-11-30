@@ -1315,7 +1315,9 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                     });
                     entry.status_undo_generation = None;
                 }
-                if supersedes_undo {
+                if act.back {
+                    Then::Go(Nav::Pop)
+                } else if supersedes_undo {
                     Then::RebuildAfterCommit
                 } else {
                     Then::Rebuild
