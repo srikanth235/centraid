@@ -1177,12 +1177,17 @@ impl RoomScreen for ActivityRoom {
                     .map(|txn| activity_row(&mut b.sel, b.ui, txn, selecting))
                     .collect();
                 let complete = index < last || answer.next.is_none();
-                let currency = &txns[0].currency;
-                let total = (complete && txns.iter().all(|txn| txn.currency == *currency))
-                    .then(|| {
+                let counted: Vec<&&reads::TxnSummary> =
+                    txns.iter().filter(|txn| !txn.transfer).collect();
+                let total = counted
+                    .first()
+                    .filter(|first| {
+                        complete && counted.iter().all(|txn| txn.currency == first.currency)
+                    })
+                    .map(|first| {
                         fmt_minor_signed(
-                            txns.iter().map(|txn| txn.amount_minor).sum::<i64>(),
-                            currency,
+                            counted.iter().map(|txn| txn.amount_minor).sum::<i64>(),
+                            &first.currency,
                         )
                     })
                     .unwrap_or_default();

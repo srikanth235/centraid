@@ -23,6 +23,9 @@ const TXN_SALARY_ID: &str = "01900000-0000-7000-8000-000000000302";
 const TXN_SPLIT_ID: &str = "01900000-0000-7000-8000-000000000303";
 const TXN_TR_OUT_ID: &str = "01900000-0000-7000-8000-000000000304";
 const TXN_TR_IN_ID: &str = "01900000-0000-7000-8000-000000000305";
+const TXN_COFFEE_ID: &str = "01900000-0000-7000-8000-000000000306";
+const TXN_ONLY_OUT_ID: &str = "01900000-0000-7000-8000-000000000307";
+const TXN_ONLY_IN_ID: &str = "01900000-0000-7000-8000-000000000308";
 const RULE_ID: &str = "01900000-0000-7000-8000-000000000401";
 const RULE_EDIT_ID: &str = "01900000-0000-7000-8000-000000000402";
 
@@ -802,6 +805,94 @@ fn exhausted_activity_filters_show_a_filtered_empty_state() {
         !rendered.contains("Your money activity will appear here"),
         "{rendered}"
     );
+}
+
+#[test]
+fn activity_day_totals_leave_both_halves_of_a_transfer_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    for (id, account, day, amount, title, key) in [
+        (
+            TXN_TR_OUT_ID,
+            CHECKING_ID,
+            "2026-11-10",
+            -50_000,
+            "Transfer to Savings",
+            "tr-out",
+        ),
+        (
+            TXN_TR_IN_ID,
+            SAVINGS_ID,
+            "2026-11-10",
+            50_000,
+            "Transfer from Checking",
+            "tr-in",
+        ),
+        (
+            TXN_COFFEE_ID,
+            CHECKING_ID,
+            "2026-11-10",
+            -300,
+            "Coffee",
+            "coffee",
+        ),
+        (
+            TXN_ONLY_OUT_ID,
+            CHECKING_ID,
+            "2026-11-09",
+            -7_000,
+            "Move to Savings",
+            "only-out",
+        ),
+        (
+            TXN_ONLY_IN_ID,
+            SAVINGS_ID,
+            "2026-11-09",
+            7_000,
+            "Move from Checking",
+            "only-in",
+        ),
+    ] {
+        cmd(
+            &handle,
+            "txn.add",
+            json!({
+                "id": id,
+                "account_id": account,
+                "posted_on": day,
+                "amount_minor": amount,
+                "title": title
+            }),
+            key,
+        );
+    }
+    for (out, inn, key) in [
+        (TXN_TR_OUT_ID, TXN_TR_IN_ID, "link-a"),
+        (TXN_ONLY_OUT_ID, TXN_ONLY_IN_ID, "link-b"),
+    ] {
+        cmd(
+            &handle,
+            "txn.link_transfer",
+            json!({ "id": out, "other_id": inn }),
+            key,
+        );
+    }
+
+    let activity = open(&handle, "money", "home", true);
+    let rendered = snapshot::render(activity.room.as_ref().unwrap());
+    let section = |day: &str| {
+        rendered
+            .lines()
+            .find(|line| line.contains(&format!("section #section/activity/{day} ")))
+            .unwrap_or_else(|| panic!("no section for {day}: {rendered}"))
+            .to_owned()
+    };
+    let mixed = section("2026-11-10");
+    assert!(mixed.contains("count=\"-$3.00\""), "{mixed}");
+    let only = section("2026-11-09");
+    assert!(!only.contains("count="), "{only}");
+    assert!(rendered.contains("Transfer to Savings"), "{rendered}");
 }
 
 #[test]
