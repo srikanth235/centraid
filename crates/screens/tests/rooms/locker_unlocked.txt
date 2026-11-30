@@ -3,7 +3,7 @@ room app_place key="locker" secure
     key tool sym="Lock" "Lock now" #key/lock
     key add sym="Plus" "Add item" #key/add
   band home=#band/home search=#band/search more=#band/more
-    tab "Items" sym="Lock" selected #tab/items
+    tab "Items" sym="Key" selected #tab/items
     menu #band/more/menu
       section
         item "Lock" #more/lock

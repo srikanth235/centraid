@@ -3,7 +3,7 @@ room app_place key="chat"
     key tool sym="Clock" "Chats" #key/threads
   band
     tab "Home" sym="Home" #tab/home
-    tab "Chat" sym="Sparkle" selected #tab/chat
+    tab "Chat" sym="Star4" selected #tab/chat
     tab "Backup" sym="Backup" #tab/backup
   ready
     chat_thread

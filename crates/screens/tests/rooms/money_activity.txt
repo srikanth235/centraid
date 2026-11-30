@@ -39,9 +39,9 @@ room app_place key="money"
           item "Transport" #filter/category/category:transport
           item "Utilities" #filter/category/category:utilities
   band home=#band/home search=#band/search more=#band/more
-    tab "Activity" sym="Activity" selected #tab/activity
-    tab "Spending" sym="BarChart2" #tab/spending
-    tab "Cash flow" sym="Coin" #tab/cashflow
+    tab "Activity" sym="ListDots" selected #tab/activity
+    tab "Spending" sym="Pie" #tab/spending
+    tab "Cash flow" sym="BarChart2" #tab/cashflow
     menu #band/more/menu
       section
         item "Add transaction" #more/new-txn

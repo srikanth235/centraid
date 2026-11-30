@@ -5,7 +5,7 @@ room home key="home"
     key tool sym="Settings" "Settings" #tile/settings
   band
     tab "Home" sym="Home" selected #tab/home
-    tab "Chat" sym="Sparkle" #tab/chat
+    tab "Chat" sym="Star4" #tab/chat
     tab "Backup" sym="Backup" #tab/backup
   ready
     prose "Nothing in here yet. Start with what this phone already holds."

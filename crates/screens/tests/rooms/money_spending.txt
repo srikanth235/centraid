@@ -3,9 +3,9 @@ room app_place key="money/spending"
     key tool sym="ChevronLeft" "Previous month" #key/prev
     key tool sym="ChevronRight" "Next month" #key/next
   band home=#band/home search=#band/search more=#band/more
-    tab "Activity" sym="Activity" #tab/activity
-    tab "Spending" sym="BarChart2" selected #tab/spending
-    tab "Cash flow" sym="Coin" #tab/cashflow
+    tab "Activity" sym="ListDots" #tab/activity
+    tab "Spending" sym="Pie" selected #tab/spending
+    tab "Cash flow" sym="BarChart2" #tab/cashflow
     menu #band/more/menu
       section
         item "Add transaction" #more/new-txn

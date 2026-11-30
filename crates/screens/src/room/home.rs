@@ -821,7 +821,7 @@ impl RoomScreen for Home {
                 &mut b.sel,
                 "tab/chat",
                 &home_words::band_chat(EN),
-                "Sparkle",
+                "Star4",
                 false,
             ),
             frame::tab(

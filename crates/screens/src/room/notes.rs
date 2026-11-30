@@ -224,7 +224,7 @@ fn notes_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
             sel,
             "tab/notes",
             &words::tab_notes(EN),
-            "Journal",
+            "FileText",
             active_tab == NOTES,
         ),
         frame::tab(
@@ -238,7 +238,7 @@ fn notes_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
             sel,
             "tab/journal",
             &words::tab_journal(EN),
-            "Calendar",
+            "PenLine",
             active_tab == JOURNAL,
         ),
     ];

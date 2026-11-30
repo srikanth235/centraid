@@ -2,9 +2,9 @@ room app_place key="notes/journal"
   header title="Journal" subtitle="1 entry"
     key add sym="Plus" "New entry" #header/add
   band home=#band/home search=#band/search more=#band/more
-    tab "Notes" sym="Journal" #tab/notes
+    tab "Notes" sym="FileText" #tab/notes
     tab "Notebooks" sym="Book" #tab/notebooks
-    tab "Journal" sym="Calendar" selected #tab/journal
+    tab "Journal" sym="PenLine" selected #tab/journal
     menu #band/more/menu
       section
         item "Tags" #more/tags

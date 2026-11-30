@@ -1,7 +1,7 @@
 locker
-LockerStep 1 of 2"“
-
-	tab/itemsItemsLock 	band/home"_
+LockerStep 1 of 2"’
+
+	tab/itemsItemsKey 	band/home"_
 band/more/menuM
 more/alertsExpiry alerts8+
 

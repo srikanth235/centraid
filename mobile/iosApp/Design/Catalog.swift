@@ -155,6 +155,10 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1", filled: false, evenOdd: false),
             CentraidIconPath(d: "M16 3h1a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2 2 2 0 0 0-2 2v5a2 2 0 0 1-2 2h-1", filled: false, evenOdd: false),
         ],
+        "Bullets": [
+            CentraidIconPath(d: "M7 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM7 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M10 7h11M10 17h11", filled: false, evenOdd: false),
+        ],
         "Calendar": [
             CentraidIconPath(d: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M3 10h18M8 3v4M16 3v4", filled: false, evenOdd: false),
@@ -371,6 +375,9 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M8.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M5 17l1 1 1.6-2M11 7h10M11 17h10", filled: false, evenOdd: false),
         ],
+        "ListDots": [
+            CentraidIconPath(d: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01", filled: false, evenOdd: false),
+        ],
         "Loader": [
             CentraidIconPath(d: "M21 12a9 9 0 1 1-6.219-8.56", filled: false, evenOdd: false),
         ],
@@ -447,6 +454,10 @@ public enum CentraidCatalog {
         "Phone": [
             CentraidIconPath(d: "M7 2h10a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M11 18.5h2", filled: false, evenOdd: false),
+        ],
+        "Pie": [
+            CentraidIconPath(d: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M12 3v9l7 5", filled: false, evenOdd: false),
         ],
         "Pin": [
             CentraidIconPath(d: "M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6zM12 15v5", filled: false, evenOdd: false),
@@ -544,6 +555,9 @@ public enum CentraidCatalog {
         ],
         "Star": [
             CentraidIconPath(d: "M12 3l2.7 5.5 6 .9-4.35 4.25 1.05 6L12 17.8 6.6 20.65l1.05-6L3.3 9.4l6-.9z", filled: false, evenOdd: false),
+        ],
+        "Star4": [
+            CentraidIconPath(d: "M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z", filled: false, evenOdd: false),
         ],
         "Stop": [
             CentraidIconPath(d: "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z", filled: true, evenOdd: false),
