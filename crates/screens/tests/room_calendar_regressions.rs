@@ -1757,3 +1757,93 @@ fn recurring_event_cancel_confirmation_names_the_entire_series_and_undoes() {
         "Undo restores the series"
     );
 }
+
+fn event_editor(handle: &Handle, id: &str, zone: &str) -> wire::RoomShown {
+    open_room(handle, &format!("calendar/event/{id}/edit"), zone)
+}
+
+#[test]
+fn event_editor_shows_the_stored_wall_time_in_a_non_utc_zone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let floating = "01900000-0000-7000-8000-000000000601";
+    let zoned = "01900000-0000-7000-8000-000000000602";
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": floating, "title": "Dentist", "timing": "floating",
+            "starts": "2026-12-01T17:30", "ends": "2026-12-01T18:15"
+        }),
+        "seed-floating-ist",
+    );
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": zoned, "title": "Planning", "timing": "zoned", "zone": "Asia/Kolkata",
+            "starts": "2026-12-01T05:45:00.000Z", "ends": "2026-12-01T07:00:00.000Z"
+        }),
+        "seed-zoned-ist",
+    );
+
+    let form = event_editor(&handle, floating, "Asia/Kolkata");
+    assert_eq!(form_moment(&form, "field/starts").value, "2026-12-01T17:30");
+    assert_eq!(form_moment(&form, "field/ends").value, "2026-12-01T18:15");
+
+    let form = event_editor(&handle, zoned, "Asia/Kolkata");
+    let starts = form_moment(&form, "field/starts").value.clone();
+    let ends = form_moment(&form, "field/ends").value.clone();
+    assert_eq!(starts, "2026-12-01T11:15");
+    assert_eq!(ends, "2026-12-01T12:30");
+    let _ = send(
+        &handle,
+        form.instance,
+        change_moment("field/starts", 1, &starts),
+    );
+    let _ = send(
+        &handle,
+        form.instance,
+        change_moment("field/ends", 1, &ends),
+    );
+    let saved = send(&handle, form.instance, tap("form/save"));
+    let status = saved
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("save status");
+    assert!(!status.refused, "{status:?}");
+    let event = event_by_title(&handle, "Planning");
+    let start_ms = centraid_vault::time::recurrence::parse_instant_ms(&event.starts);
+    let end_ms = event
+        .ends
+        .as_deref()
+        .and_then(centraid_vault::time::recurrence::parse_instant_ms);
+    assert_eq!(
+        (start_ms, end_ms),
+        (
+            centraid_vault::time::recurrence::parse_instant_ms("2026-12-01T05:45:00.000Z"),
+            centraid_vault::time::recurrence::parse_instant_ms("2026-12-01T07:00:00.000Z"),
+        ),
+        "echoing the shown times back saves the same instants"
+    );
+}
+
+#[test]
+fn event_editor_shows_a_winter_event_at_its_winter_wall_time_in_a_dst_zone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let id = "01900000-0000-7000-8000-000000000603";
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": id, "title": "Winter call", "timing": "zoned", "zone": "America/New_York",
+            "starts": "2027-01-12T15:00:00.000Z", "ends": "2027-01-12T16:00:00.000Z"
+        }),
+        "seed-zoned-new-york",
+    );
+    let form = event_editor(&handle, id, "America/New_York");
+    assert_eq!(form_moment(&form, "field/starts").value, "2027-01-12T10:00");
+    assert_eq!(form_moment(&form, "field/ends").value, "2027-01-12T11:00");
+}

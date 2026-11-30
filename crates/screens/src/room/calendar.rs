@@ -14,6 +14,7 @@ use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler};
+use crate::kit::civil;
 use crate::strings::{Locale, calendar as words, fill, home as home_words, shared};
 
 pub const CALENDAR: &str = "calendar";
@@ -3620,19 +3621,25 @@ impl RoomScreen for EventForm {
                     self.original_zone = ev.zone.clone();
                     self.recurring_edit = ev.rule.is_some();
                     b.ui.fields.reset("title", &ev.title);
-                    let starts =
-                        local_wall_in_zone(b.door, &ev.starts, &ev.timing, ev.zone.as_deref())
-                            .unwrap_or_else(|| ev.starts.clone());
-                    b.ui.fields.reset("starts", &starts);
-                    let ends = ev
-                        .ends
-                        .as_deref()
-                        .map(|value| {
-                            local_wall_in_zone(b.door, value, &ev.timing, ev.zone.as_deref())
-                                .unwrap_or_else(|| value.to_owned())
-                        })
-                        .unwrap_or_default();
-                    b.ui.fields.reset("ends", &ends);
+                    let wall = |value: &str| {
+                        civil::editor_wall(
+                            value,
+                            &ev.timing,
+                            ev.zone.as_deref(),
+                            b.door.time_zone(),
+                        )
+                    };
+                    let starts = wall(&ev.starts);
+                    if starts.is_none() {
+                        self.starts_error = Some(shared::date_invalid(EN));
+                    }
+                    let ends = ev.ends.as_deref().map(wall);
+                    if matches!(ends, Some(None)) {
+                        self.ends_error = Some(shared::date_invalid(EN));
+                    }
+                    b.ui.fields.reset("starts", starts.unwrap_or_default());
+                    b.ui.fields
+                        .reset("ends", ends.flatten().unwrap_or_default());
                     b.ui.fields
                         .reset("location", ev.location.as_deref().unwrap_or(""));
                     b.ui.fields.reset("url", ev.url.as_deref().unwrap_or(""));
@@ -3747,9 +3754,7 @@ impl RoomScreen for EventForm {
         let starts_display = if self.all_day {
             crate::kit::civil::short_day(EN, starts_day)
         } else {
-            b.door
-                .wall_time(starts_value)
-                .unwrap_or_else(|| starts_value.to_owned())
+            starts_value.to_owned()
         };
         let mut starts = form::moment(
             &mut b.sel,
@@ -3785,9 +3790,7 @@ impl RoomScreen for EventForm {
         } else if self.all_day {
             ends_day.to_owned()
         } else {
-            b.door
-                .wall_time(ends_value)
-                .unwrap_or_else(|| ends_value.to_owned())
+            ends_value.to_owned()
         };
         let mut ends = form::moment(
             &mut b.sel,
@@ -4127,7 +4130,7 @@ impl RoomScreen for EventForm {
                             .original_zone
                             .as_deref()
                             .filter(|_| self.original_timing.as_deref() == Some("zoned"));
-                        resolve_wall_in_zone(e.door, &value, zone).is_ok()
+                        civil::editor_instant(&value, zone, e.door.time_zone()).is_some()
                     };
                     if value.is_empty() || !valid {
                         if tag == "starts" {
@@ -4215,14 +4218,14 @@ impl RoomScreen for EventForm {
                     } else if self.original_timing.as_deref() == Some("floating") {
                         centraid_vault::time::zone::parse_wall_iso(raw).is_some()
                     } else {
-                        resolve_wall_in_zone(
-                            e.door,
+                        civil::editor_instant(
                             raw,
                             self.original_zone
                                 .as_deref()
                                 .filter(|_| self.original_timing.as_deref() == Some("zoned")),
+                            e.door.time_zone(),
                         )
-                        .is_ok()
+                        .is_some()
                     }
                 };
                 if !raw_starts.is_empty() && !valid_timing(&raw_starts) {
@@ -4278,11 +4281,11 @@ impl RoomScreen for EventForm {
                             .clone()
                             .or_else(|| e.door.time_zone().map(|zone| zone.name().to_owned()))
                             .unwrap_or_else(|| "Etc/UTC".to_owned());
-                        let starts =
-                            match resolve_wall_in_zone(e.door, &raw_starts, Some(&zone_name)) {
-                                Ok(value) => value,
-                                Err(error) => return Outcome::refuse(&error.0),
-                            };
+                        let Some(starts) =
+                            civil::editor_instant(&raw_starts, Some(&zone_name), None)
+                        else {
+                            return Outcome::refuse(&shared::date_invalid(EN));
+                        };
                         payload.insert("starts".to_owned(), Value::String(starts));
                         payload.insert("timing".to_owned(), Value::String("zoned".to_owned()));
                         payload.insert("zone".to_owned(), Value::String(zone_name.clone()));
@@ -4291,11 +4294,11 @@ impl RoomScreen for EventForm {
                                 payload.insert("ends".to_owned(), Value::Null);
                             }
                         } else {
-                            let ends =
-                                match resolve_wall_in_zone(e.door, &raw_ends, Some(&zone_name)) {
-                                    Ok(value) => value,
-                                    Err(error) => return Outcome::refuse(&error.0),
-                                };
+                            let Some(ends) =
+                                civil::editor_instant(&raw_ends, Some(&zone_name), None)
+                            else {
+                                return Outcome::refuse(&shared::date_invalid(EN));
+                            };
                             payload.insert("ends".to_owned(), Value::String(ends));
                         }
                     }
