@@ -21,11 +21,13 @@ mod ci;
 mod copy_rules;
 mod data_pin;
 mod ddl_rules;
+mod design_approve;
 mod design_boards;
 #[cfg(test)]
 mod design_checks;
 mod design_emit;
 mod design_icon;
+mod design_render;
 mod design_site;
 mod design_words;
 mod dev_paths;
@@ -111,12 +113,25 @@ enum Command {
     /// every dark mockup (`design/mockups/XDark.dc.html`, from its light screen).
     /// With `--check`, regenerate into memory and fail listing every file that
     /// differs, and every authored site file that names a face, theme or
-    /// custom property the sheet does not have. The gate's `design` step is
-    /// that check.
+    /// custom property the sheet does not have, and every light board whose
+    /// hash differs from `design/mockups/APPROVED.toml` (once that file exists).
+    /// The gate's `design` step is that check. `--check --render` also loads
+    /// every light board in headless Chrome (the gate's `design-render` step);
+    /// `--approve` records boards' hashes; `render` draws boards to PNGs.
+    #[command(args_conflicts_with_subcommands = true)]
     Design {
+        #[command(subcommand)]
+        action: Option<DesignAction>,
         /// Compare instead of write.
         #[arg(long)]
         check: bool,
+        /// With `--check`, also load each light board headless and fail on overlapping
+        /// header or band controls, a sheet off the frame, clipped text or a band off the foot.
+        #[arg(long, requires = "check")]
+        render: bool,
+        /// Record the SHA-256 of these light boards in `design/mockups/APPROVED.toml`.
+        #[arg(long, num_args = 1.., value_name = "NAME", conflicts_with_all = ["check", "render"])]
+        approve: Vec<String>,
     },
     /// Write the lists the gateway and the phone must agree on (#1191, L1): the `edge_shape` seed
     /// the vault's trigger test holds against, generated from the schema. `--check` compares.
@@ -187,6 +202,50 @@ enum Command {
         #[arg(long)]
         explain: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum DesignAction {
+    /// Draw light boards at full height to `target/design-render/<Name>.png`:
+    /// every light board but the Android ones, or the ones named.
+    Render {
+        /// Only these boards (`Calendar` or `Calendar.dc.html`).
+        #[arg(long, num_args = 1.., value_name = "NAME")]
+        only: Vec<String>,
+    },
+}
+
+fn run_design(
+    root: &std::path::Path,
+    action: Option<DesignAction>,
+    check: bool,
+    render: bool,
+    approve: &[String],
+) -> anyhow::Result<()> {
+    if let Some(DesignAction::Render { only }) = action {
+        let written = design_render::render(root, &only)?;
+        for path in &written {
+            println!("{}", path.display());
+        }
+        eprintln!("design render: {} board(s)", written.len());
+        return Ok(());
+    }
+    if !approve.is_empty() {
+        design_approve::approve(root, approve)?;
+        eprintln!(
+            "design: {} board(s) approved in design/mockups/APPROVED.toml",
+            approve.len()
+        );
+        return Ok(());
+    }
+    let generated = design_emit::run(root, check);
+    if render && let Err(rendered) = design_render::run_check(root) {
+        if let Err(error) = &generated {
+            eprintln!("xtask: {error:#}");
+        }
+        return Err(rendered);
+    }
+    generated
 }
 
 #[derive(Subcommand)]
@@ -380,7 +439,12 @@ fn main() -> ExitCode {
                 false
             }
         },
-        Command::Design { check } => match design_emit::run(&root, check) {
+        Command::Design {
+            action,
+            check,
+            render,
+            approve,
+        } => match run_design(&root, action, check, render, &approve) {
             Ok(()) => true,
             Err(error) => {
                 eprintln!("xtask: {error:#}");

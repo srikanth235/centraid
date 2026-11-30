@@ -163,6 +163,7 @@ pub fn steps(profile: Profile) -> Vec<Step> {
         // Rust, with no formatter after it: the generator writes the committed
         // form.
         step("design", run_design),
+        step("design-render", run_design_render),
         // NO DESKTOP OR EXTENSION STEPS: the only shell is mobile, and there is
         // no desktop shell and no browser extension (#1029 §6, R-1047-D3).
         step("lockfile", run_lockfile),
@@ -291,6 +292,14 @@ fn run_mobile_jvm(ctx: &Ctx) -> Result<Outcome> {
 /// overlap is on purpose, since a drift check that only exists in a nightly
 /// profile reports a day late.
 fn run_design(ctx: &Ctx) -> Result<Outcome> {
+    let unapproved = crate::design_approve::check(&ctx.root)?;
+    if !unapproved.is_empty() {
+        return Ok(Outcome::Failed(format!(
+            "{} board(s) differ from design/mockups/APPROVED.toml: {}",
+            unapproved.len(),
+            unapproved.join("; ")
+        )));
+    }
     let emitted = crate::design_emit::emit(&ctx.root)?;
     let drift = crate::design_emit::compare(&emitted, &ctx.root);
     if drift.is_empty() {
@@ -320,6 +329,26 @@ fn run_design(ctx: &Ctx) -> Result<Outcome> {
     Ok(Outcome::Failed(format!(
         "{} generated design file(s) are stale — run `cargo xtask design` · artifact: {}",
         drift.len(),
+        display_relative(&ctx.root, &dir)
+    )))
+}
+
+/// `design-render` — `cargo xtask design --check --render`: every light board loaded in headless
+/// Chrome at its own size, failing on overlapping header or band controls, a sheet or menu leaving
+/// the frame, clipped or overflowing text, and a band off the foot (#1214).
+fn run_design_render(ctx: &Ctx) -> Result<Outcome> {
+    let failing = crate::design_render::check(&ctx.root)?;
+    if failing.is_empty() {
+        return Ok(Outcome::Ok("every light board renders whole".to_owned()));
+    }
+    let block = format!("{}\n", crate::design_render::report(&failing));
+    let dir = ctx.artifacts.join("design-render");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("findings.txt"), &block)?;
+    print!("{}", indent(&block));
+    Ok(Outcome::Failed(format!(
+        "{} board(s) render broken · artifact: {}",
+        failing.len(),
         display_relative(&ctx.root, &dir)
     )))
 }
