@@ -1497,12 +1497,18 @@ fn moving_the_key_asks_only_for_a_real_move_and_says_when_the_keychain_refused()
     let set = |on: bool| {
         wire::backup_home_event::Kind::SetKeySync(wire::backup_home_event::SetKeySync { on })
     };
+    let moved = |page: &mut Page, on: bool| {
+        page.say(set(on));
+        page.say(wire::backup_home_event::Kind::KeyMoveConfirmed(
+            wire::backup_home_event::KeyMoveConfirmed {},
+        ));
+    };
     // ALREADY THERE: nothing to do.
     let mut page = Page::open(both());
     page.say(set(true));
     assert!(page.effects.is_empty());
     // Off the keychain: the seed leaves the synchronised store and stays here.
-    page.say(set(false));
+    moved(&mut page, false);
     page.serve();
     assert!(!page.shell.synced.contains_key(secrets::SEED_KEY));
     assert_eq!(
@@ -1516,7 +1522,7 @@ fn moving_the_key_asks_only_for_a_real_move_and_says_when_the_keychain_refused()
     assert!(!data.key_synced && data.notice.is_empty() && data.key_warning);
     assert_eq!(data.key_sync_label, "Save my key in iCloud Keychain");
     // And back in: the device copy goes, so there is one seed and not two.
-    page.say(set(true));
+    moved(&mut page, true);
     page.serve();
     assert_eq!(
         page.shell.synced.get(secrets::SEED_KEY).map(String::as_str),
@@ -1527,10 +1533,10 @@ fn moving_the_key_asks_only_for_a_real_move_and_says_when_the_keychain_refused()
 
     // A KEYCHAIN THAT REFUSES says so, and the key stays on this phone.
     let mut refusing = Page::open(both());
-    refusing.say(set(false));
+    moved(&mut refusing, false);
     refusing.serve();
     refusing.shell.synced_works = false;
-    refusing.say(set(true));
+    moved(&mut refusing, true);
     refusing.serve();
     let data = refusing.data();
     assert!(!data.key_synced);
@@ -3683,5 +3689,86 @@ mod one_state_one_sentence {
                 && matches!(&event.kind, Some(E::DataChanged(changed)) if changed.tables.is_empty())),
             "{posts:?}"
         );
+    }
+}
+
+mod moving_the_key {
+    use super::*;
+    use crate::backup::rule::{CheckKind, KeptCheck};
+
+    fn set(on: bool) -> wire::backup_home_event::Kind {
+        wire::backup_home_event::Kind::SetKeySync(wire::backup_home_event::SetKeySync { on })
+    }
+
+    #[test]
+    fn a_tap_on_the_keychain_link_asks_first_and_moves_nothing() {
+        let mut page = Page::open(both());
+        page.say(set(false));
+        page.serve();
+        assert!(
+            page.shell.synced.contains_key(secrets::SEED_KEY),
+            "the key has not moved"
+        );
+        let data = page.data();
+        assert!(data.key_synced);
+        let asked = data.key_move.expect("the confirm is up");
+        assert_eq!(asked.title, "Keep your recovery key off iCloud Keychain?");
+        assert_eq!(
+            asked.body,
+            "Your recovery key leaves iCloud Keychain and stays only on this phone. Save a copy, or losing this phone loses your vault."
+        );
+        assert_eq!(asked.confirm_label, "Move");
+        assert!(!asked.destructive);
+    }
+
+    #[test]
+    fn cancel_leaves_the_key_where_it_was_and_move_moves_it() {
+        let mut page = Page::open(both());
+        page.say(set(false));
+        page.say(wire::backup_home_event::Kind::KeyMoveCancelled(
+            wire::backup_home_event::KeyMoveCancelled {},
+        ));
+        page.serve();
+        assert!(page.data().key_move.is_none());
+        assert!(page.shell.synced.contains_key(secrets::SEED_KEY));
+        // A CONFIRM WITH NOTHING ASKED does nothing.
+        page.say(wire::backup_home_event::Kind::KeyMoveConfirmed(
+            wire::backup_home_event::KeyMoveConfirmed {},
+        ));
+        page.serve();
+        assert!(page.shell.synced.contains_key(secrets::SEED_KEY));
+
+        page.say(set(false));
+        page.say(wire::backup_home_event::Kind::KeyMoveConfirmed(
+            wire::backup_home_event::KeyMoveConfirmed {},
+        ));
+        page.serve();
+        assert!(!page.shell.synced.contains_key(secrets::SEED_KEY));
+        let data = page.data();
+        assert!(data.key_move.is_none() && !data.key_synced);
+        page.say(set(true));
+        let asked = page.data().key_move.expect("asked again, the other way");
+        assert_eq!(asked.title, "Save your recovery key in iCloud Keychain?");
+        assert_eq!(
+            asked.body,
+            "Your recovery key goes to iCloud Keychain, so a new phone signed in to your account can restore your vault."
+        );
+    }
+
+    #[test]
+    fn the_check_page_footer_ignores_a_verdict_from_before_the_newest_pairing() {
+        let now = Check::now_ms();
+        let kept = KeptCheck {
+            kind: CheckKind::Opens,
+            at_ms: now - 11 * MINUTE,
+        };
+        let page = Check::resting(true, None)
+            .kept(Some(kept))
+            .paired_since(Some(now - 2 * MINUTE));
+        let shell = Page::over(steady());
+        let ctx = Ctx::new(&shell.fake, &shell.env);
+        let state = page.drawn(&ctx);
+        assert_eq!(state.status.unwrap().sentence, "Not checked");
+        assert_eq!(state.action_label, "Check my backup");
     }
 }

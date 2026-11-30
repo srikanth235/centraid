@@ -585,6 +585,22 @@
       "x": 7520,
       "y": 22560
     },
+    "BackupKeyMove.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Backup, moving the recovery key",
+      "w": 390,
+      "x": 0,
+      "y": 77880
+    },
+    "BackupKeyMoveDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Backup, moving the recovery key · dark",
+      "w": 390,
+      "x": 0,
+      "y": 77880
+    },
     "BackupMovedOn.dc.html": {
       "h": 844,
       "page": "light",
@@ -6168,6 +6184,7 @@
     "RestoreHeld.dc.html",
     "FirstImports.dc.html",
     "BackupSettingsEnd.dc.html",
+    "BackupKeyMove.dc.html",
     "PairDevice.dc.html",
     "PairCheck.dc.html",
     "BackupRunning.dc.html",

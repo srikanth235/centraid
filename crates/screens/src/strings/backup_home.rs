@@ -24,6 +24,11 @@ catalog! {
     // Store hands the key back during the new-phone setup and at no other time.
     plain key_place_ios = ("iCloud Keychain", "iCloud Keychain");
     plain key_place_android = ("Google", "Google");
+    plain key_move_on_title = ("Save your recovery key in {place}?", "Save your recovery key in {place}?");
+    plain key_move_on_body = ("Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.", "Your recovery key goes to {place}, so a new phone signed in to your account can restore your vault.");
+    plain key_move_off_title = ("Keep your recovery key off {place}?", "Keep your recovery key off {place}?");
+    plain key_move_off_body = ("Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.", "Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.");
+    plain key_move_label = ("Move", "Move");
     plain key_saved_ios = ("Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.", "Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.");
     plain key_saved_ios_off = ("iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.", "iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.");
     plain key_saved_android = ("Backed up with Google. It returns when you restore this phone's backup while setting up a new one. If you skip that step, you'll need your recovery key.", "Backed up with Google. It returns when you restore this phone's backup while setting up a new one. If you skip that step, you'll need your recovery key.");

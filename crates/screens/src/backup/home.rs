@@ -124,6 +124,9 @@ struct Backup {
     /// until this page opens anew (the next pass is what reaches it).
     found: bool,
     notice: Notice,
+    /// The keychain move the member asked for and has not answered yet: `Some(on)` while the
+    /// confirm is up (owner, 2026-11-30). Nothing moves until they press Move.
+    key_move: Option<bool>,
     /// Secret batches wait their turn: one in flight at a time, so an answer
     /// finds its job.
     in_flight: Option<(Job, Vec<wire::SecretOp>)>,
@@ -148,6 +151,7 @@ impl Backup {
             rediscovery: Rediscovery::default(),
             foreground: true,
             found: false,
+            key_move: None,
             notice: Notice::None,
             in_flight: None,
             waiting: VecDeque::new(),
@@ -447,10 +451,15 @@ impl Backup {
         Vec::new()
     }
 
-    fn set_key_sync(&mut self, on: bool, ctx: &Ctx) -> Vec<wire::Effect> {
+    fn ask_key_move(&mut self, on: bool, ctx: &Ctx) {
         let key = self.key(ctx);
         // ONLY A MOVE THE SCREEN OFFERS: a key held, a keychain to move it to, and
         // somewhere it is not already.
+        self.key_move = (key.held && !key.place.is_empty() && on != key.synced).then_some(on);
+    }
+
+    fn set_key_sync(&mut self, on: bool, ctx: &Ctx) -> Vec<wire::Effect> {
+        let key = self.key(ctx);
         if !key.held || key.place.is_empty() || on == key.synced {
             return Vec::new();
         }
@@ -484,7 +493,18 @@ impl Backup {
             // UNDO IS THE CORE'S: the row offers it only once the reading says the phone holds
             // deletes there (#1191), and the signed undo is the core's door, not built yet.
             Some(B::UndoHeld(undo)) => self.undo(&undo.gateway_id, ctx),
-            Some(B::SetKeySync(set)) => self.set_key_sync(set.on, ctx),
+            Some(B::SetKeySync(set)) => {
+                self.ask_key_move(set.on, ctx);
+                Vec::new()
+            }
+            Some(B::KeyMoveConfirmed(_)) => match self.key_move.take() {
+                Some(on) => self.set_key_sync(on, ctx),
+                None => Vec::new(),
+            },
+            Some(B::KeyMoveCancelled(_)) => {
+                self.key_move = None;
+                Vec::new()
+            }
             Some(B::KeyPromptAnswered(_)) => {
                 self.key_prompt_answered = true;
                 self.run(Job::Prompt)
@@ -974,6 +994,30 @@ impl Backup {
                 .collect(),
             add_destination: (!add_label.is_empty()).then(routes::add_destination),
             add_destination_label: add_label,
+            key_move: self
+                .key_move
+                .filter(|_| key.held && !key.place.is_empty())
+                .map(|on| {
+                    let place = [("place", key.place.as_str())];
+                    let (title, body) = if on {
+                        (
+                            backup_home::key_move_on_title(locale),
+                            backup_home::key_move_on_body(locale),
+                        )
+                    } else {
+                        (
+                            backup_home::key_move_off_title(locale),
+                            backup_home::key_move_off_body(locale),
+                        )
+                    };
+                    wire::Confirm {
+                        title: fill(&title, &place),
+                        body: fill(&body, &place),
+                        confirm_label: backup_home::key_move_label(locale),
+                        destructive: false,
+                        warning: String::new(),
+                    }
+                }),
             pair_again_label: if any_pair_again {
                 words::backup_card_pair_again(locale)
             } else {
