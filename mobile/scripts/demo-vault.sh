@@ -12,12 +12,13 @@
 # runs, so the vault is as current as the day it is seeded. It is never committed.
 # Re-run it after pulling.
 #
-# The Locker and backup keys come from the public all-`abandon` recovery words.
-# A shell has no BIP-39 of its own, so this prints their seed as hex on a line
-# `CENTRAID_DEMO_SEED=<hex>`; the iOS launch environment `CENTRAID_DEV_SEED` and
-# Android's `dev.centraid.DEV_SEED` extra hand it to a DEBUG build, which never
-# reads either in a release build. The seeder seals every Locker secret under the
-# key that seed derives, so the app opens them.
+# The Locker and backup keys come from the public 24 recovery words of BIP-39's all-zero
+# entropy (23 × abandon, then art; `DEMO_WORDS` in `crates/nativetools/src/seed.rs`), so typing
+# them into Restore brings a backed-up demo vault back. This prints their seed as hex on a line
+# `CENTRAID_DEMO_SEED=<hex>`; the iOS launch environment `CENTRAID_DEV_SEED` and Android's
+# `dev.centraid.DEV_SEED` extra hand it to a DEBUG build, which never reads either in a release
+# build. The seeder seals every Locker secret under the key that seed derives, so the app opens
+# them.
 #
 # CENTRAID_DEMO_DIR names the staging directory (default /tmp/centraid-demo).
 set -euo pipefail
@@ -45,12 +46,7 @@ if [ -e "$demo" ] || [ -L "$demo" ]; then
 fi
 mkdir -p -- "$demo"
 printf '%s\n' "$marker" > "$demo/.centraid-demo-vault"
-demo_seed="$(python3 - <<'PY'
-import hashlib
-words = " ".join(["abandon"] * 11 + ["about"])
-print(hashlib.pbkdf2_hmac("sha512", words.encode(), b"mnemonic", 2048).hex())
-PY
-)"
+demo_seed="$(cd "$root" && cargo run -q -p centraid-nativetools --bin nativetools -- demo-seed)"
 echo "CENTRAID_DEMO_SEED=$demo_seed"
 
 echo "==> seeding $staging/$stem/vault.db"

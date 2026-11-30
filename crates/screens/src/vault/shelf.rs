@@ -70,8 +70,8 @@ use crate::custody::secrets::{VaultKey, VaultSecrets};
 use crate::passes::{Held, Holdings};
 use crate::strings::{self, Locale, custody as custody_words, fill};
 
-/// What the demo seed's vaults are indexed at: `seed-demo-vault` seals under the
-/// public all-`abandon` words at index 0.
+/// What the demo seed's vaults are indexed at: `demo-vault.sh` seals under the
+/// public 24 demo words (`DEMO_WORDS` in `centraid-nativetools`) at index 0.
 pub const DEV_INDEX: u32 = 0;
 
 /// How a freshly opened core is made ready (its byte store, an engine): the

@@ -15,7 +15,24 @@ pub(crate) struct Seeder {
     dropped: Vec<String>,
 }
 
-const DEMO_VAULT_INDEX: u32 = 0;
+/// The demo vault's recovery words: BIP-39's public all-zero-entropy 24-word phrase, never
+/// anybody's. `demo-vault.sh` seeds and keys the demo vault from these, so they restore it.
+pub const DEMO_WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon \
+     abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+     abandon abandon abandon abandon art";
+
+/// The index the demo vault's keys derive at, the shell's `DEV_INDEX`.
+pub const DEMO_VAULT_INDEX: u32 = 0;
+
+/// The seed [`DEMO_WORDS`] derive, as the app derives it from typed words.
+///
+/// # Errors
+/// Never for the constant; the words are parsed, not trusted.
+pub fn demo_seed() -> Result<[u8; 64], String> {
+    centraid_identity::phrase::RecoveryPhrase::parse(DEMO_WORDS)
+        .map(|phrase| *phrase.seed().as_bytes())
+        .map_err(|error| error.to_string())
+}
 
 #[derive(Default)]
 pub struct Options {

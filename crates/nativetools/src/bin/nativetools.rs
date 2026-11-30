@@ -4,6 +4,7 @@
 //! nativetools export <dir>
 //! nativetools seed <world.json> <vault path> [--today YYYY-MM-DD] [--locker-seed <128 hex>]
 //! nativetools copy <vault path> <new vault path>
+//! nativetools demo-seed
 //! nativetools session <vault path> --today <YYYY-MM-DD[THH:MM]> [--me <name>]
 //!                     [--no-directory] [--no-preground] [--no-normalize] [--no-compose] [--tools sig|compact|full]
 //!                     [--writes run|park|shadow] [--auto-confirm]
@@ -56,7 +57,7 @@ use serde_json::{Value, json};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  nativetools export <dir>\n  nativetools seed <world.json> <vault path> [--today YYYY-MM-DD] [--locker-seed <128 hex>]\n  nativetools copy <vault> <new vault>\n  \
+        "usage:\n  nativetools export <dir>\n  nativetools seed <world.json> <vault path> [--today YYYY-MM-DD] [--locker-seed <128 hex>]\n  nativetools copy <vault> <new vault>\n  nativetools demo-seed\n  \
          nativetools session <vault path> --today <YYYY-MM-DD[THH:MM]> [--me <name>] \
          [--no-directory] [--no-preground] [--no-normalize] [--no-compose] [--tools sig|compact|full] \
          [--writes run|park|shadow] [--auto-confirm]\n  \
@@ -116,6 +117,13 @@ fn main() -> ExitCode {
                 Err(error) => fail(&error),
             }
         }
+        Some("demo-seed") if args.len() == 1 => match seed::demo_seed() {
+            Ok(bytes) => {
+                println!("{}", hex::encode(bytes));
+                ExitCode::SUCCESS
+            }
+            Err(error) => fail(&error),
+        },
         Some("session") if args.len() >= 2 => session(&args[1], &args[2..]),
         Some("think") if args.len() == 1 => think(),
         _ => usage(),

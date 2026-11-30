@@ -102,7 +102,7 @@ public class MainActivity : FragmentActivity() {
         }
         // Demo vaults placed above for debug builds.
         // THE DEMO VAULT'S SEED, HANDED TO A DEBUG BUILD AT LAUNCH (#1047 W2):
-        // `mobile/scripts/demo-vault.sh android` starts the activity with the public all-`abandon`
+        // `mobile/scripts/demo-vault.sh android` starts the activity with the public 24 demo
         // words' seed as an extra, and the shelf stores it where a real seed lives. A build that is
         // not debuggable never reads the extra.
         val devSeed = if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
