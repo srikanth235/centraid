@@ -2465,6 +2465,22 @@
       "x": 1410,
       "y": 3480
     },
+    "ListMenu.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · A list's menu: sections, sort, completed",
+      "w": 390,
+      "x": 7520,
+      "y": 3480
+    },
+    "ListMenuDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · A list's menu: sections, sort, completed · dark",
+      "w": 390,
+      "x": 7520,
+      "y": 3480
+    },
     "ListQuickStaged.dc.html": {
       "h": 844,
       "page": "light",
@@ -6049,6 +6065,7 @@
     "RemindersFilterMenu.dc.html",
     "Today.dc.html",
     "List.dc.html",
+    "ListMenu.dc.html",
     "ListQuickStaged.dc.html",
     "RemindersToday.dc.html",
     "CalendarReminders.dc.html",
