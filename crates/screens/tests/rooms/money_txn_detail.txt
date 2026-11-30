@@ -1,22 +1,19 @@
 room pushed_page key="money/txn/b1325743-ba29-7670-846c-cecdcf8c7cb5"
-  header title="Transaction"
+  header title="Corner Co-op" subtitle="-$60.00 · Money out"
     back "Money" #back
     key menu sym="MoreHoriz" "More" #key/menu
       menu #txn/menu
         section
+          item "Rename" #menu/rename
+          item "Set who it was with" #menu/with
           item "Edit" #menu/edit
           item "Star" #menu/star
           item "Share" #menu/share
           item "Move to trash" destructive #menu/trash
   ready
-    hero "Corner Co-op" noun="Transaction"
-      line "-$60.00"
-      line "Fri 20 November · Checking"
     facts
-      fact "Amount" "-$60.00" kind=money
       fact "Account" "Checking" kind=text
-      fact "Date" "Fri 20 November" kind=date
-      fact "Status" "Posted" kind=text
+      fact "Posted" "20 Nov" kind=date
     section #section/splits "Splits"
       row #split/0 "Groceries" trailing="-$40.00"
       row #split/1 "Dining" trailing="-$20.00"

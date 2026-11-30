@@ -114,6 +114,18 @@ catalog! {
     plain menu_currency = ("Change currency", "Change currency");
     plain menu_checkpoint = ("Record checkpoint", "Record checkpoint");
     plain menu_rename = ("Rename", "Rename");
+    plain set_category = ("Set a category", "Set a category");
+    plain set_with = ("Set who it was with", "Set who it was with");
+    plain category_sheet_title = ("Category", "Category");
+    plain with_sheet_title = ("Who it was with", "Who it was with");
+    plain with_empty = ("No people yet.", "No people yet.");
+    plain with_set = ("Saved who it was with", "Saved who it was with");
+    plain txn_renamed = ("Renamed", "Renamed");
+    plain category_set = ("Category set", "Category set");
+    plain money_out = ("Money out", "Money out");
+    plain money_in = ("Money in", "Money in");
+    plain field_posted = ("Posted", "Posted");
+    plain field_bank_wrote = ("Bank wrote", "Bank wrote");
     plain menu_merge = ("Merge", "Merge");
 
     plain shared = ("Ready to share", "Ready to share");
@@ -221,8 +233,14 @@ catalog! {
     );
 
     plain accounts_title = ("Accounts", "Accounts");
-    plain accounts_active = ("Active", "Active");
-    plain accounts_archived = ("Archived", "Archived");
+    plain accounts_on_budget = ("On budget", "On budget");
+    plain accounts_off_budget = ("Off budget", "Off budget");
+    plain account_closed = ("closed", "closed");
+    plain net_worth = ("Net worth", "Net worth");
+    plain net_worth_note = ("Each currency stands alone. Nothing is converted.", "Each currency stands alone. Nothing is converted.");
+    plain statement_matches = ("Matches {day} statement", "Matches {day} statement");
+    plain statement_off = ("Off from the {day} statement", "Off from the {day} statement");
+    plain statement_none = ("No statement balance yet", "No statement balance yet");
     plain accounts_empty_title = ("No accounts yet", "No accounts yet");
     plain accounts_empty_body = ("Add an account to track balances and statements.", "Add an account to track balances and statements.");
     plain add_account = ("Add account", "Add account");
@@ -284,6 +302,7 @@ catalog! {
     plain apply_rules = ("Apply rules", "Apply rules");
 
     plain categories_title = ("Categories", "Categories");
+    plain category_no_group = ("No group", "No group");
     plain categories_empty_title = ("No categories yet", "No categories yet");
     plain categories_empty_body = ("Add categories to group spending.", "Add categories to group spending.");
     plain category_add_heading = ("New category", "New category");
