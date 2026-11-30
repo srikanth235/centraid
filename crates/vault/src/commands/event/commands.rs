@@ -186,7 +186,11 @@ fn pre_respond(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         "SELECT EXISTS (SELECT 1 FROM event_guest
                          WHERE event_id = ?1
                            AND ((?2 IS NOT NULL AND address = ?2) OR (?3 IS NOT NULL AND person_id = ?3)))",
-        rusqlite::params![id, address.map(guests::address_key), person],
+        rusqlite::params![
+            crate::id::parse_id_bytes(id)?,
+            address.map(guests::address_key),
+            crate::id::parse_opt_id_bytes(person)?,
+        ],
         |row| row.get(0),
     )?;
     Ok((!invited).then(|| "That guest is not invited to this event.".to_owned()))
@@ -389,6 +393,7 @@ impl EditInput {
 fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Result<()> {
     let connection = ctx.connection();
     let id = input.id.as_str();
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let before = row_of(connection, id)?;
     let rule_after = match &input.rule {
         Some(rule) => rule.as_deref().map(rrule::canonicalize),
@@ -397,12 +402,12 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
     // A day override is keyed by the series' own form of time and held to its timing by a key:
     // when the series changes form, or stops repeating, its days have nothing to name.
     if after.timing != before.times.timing || rule_after.is_none() {
-        connection.execute("DELETE FROM occurrence WHERE series_id = ?1", [id])?;
+        connection.execute("DELETE FROM occurrence WHERE series_id = ?1", [id_bytes])?;
     }
     connection.execute(
         "UPDATE event SET starts = ?2, ends = ?3, timing = ?4, zone = ?5 WHERE id = ?1",
         rusqlite::params![
-            id,
+            id_bytes,
             after.starts,
             after.ends,
             after.timing.as_str(),
@@ -413,7 +418,7 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
         let rule = rule.as_deref().map(rrule::canonicalize);
         connection.execute(
             "UPDATE event SET rule = ?2, rule_supported = 1 WHERE id = ?1",
-            rusqlite::params![id, rule],
+            rusqlite::params![id_bytes, rule],
         )?;
     }
     if rule_after.is_some() && (after != &before.times || rule_after != before.rule) {
@@ -422,43 +427,46 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
     if let Some(description) = &input.description {
         connection.execute(
             "UPDATE event SET description = ?2 WHERE id = ?1",
-            rusqlite::params![id, description],
+            rusqlite::params![id_bytes, description],
         )?;
     }
     if let Some(location) = &input.location {
         connection.execute(
             "UPDATE event SET location = ?2 WHERE id = ?1",
-            rusqlite::params![id, location.as_deref().map(str::trim)],
+            rusqlite::params![id_bytes, location.as_deref().map(str::trim)],
         )?;
     }
     if let Some(place_id) = &input.place_id {
         connection.execute(
             "UPDATE event SET place_id = ?2 WHERE id = ?1",
-            rusqlite::params![id, place_id],
+            rusqlite::params![
+                id_bytes,
+                crate::id::parse_opt_id_bytes(place_id.as_deref())?
+            ],
         )?;
     }
     if let Some(url) = &input.url {
         connection.execute(
             "UPDATE event SET url = ?2 WHERE id = ?1",
-            rusqlite::params![id, url],
+            rusqlite::params![id_bytes, url],
         )?;
     }
     if let Some(status) = &input.status {
         connection.execute(
             "UPDATE event SET status = ?2 WHERE id = ?1",
-            rusqlite::params![id, status],
+            rusqlite::params![id_bytes, status],
         )?;
     }
     if let Some(busy) = input.busy {
         connection.execute(
             "UPDATE event SET busy = ?2 WHERE id = ?1",
-            rusqlite::params![id, busy],
+            rusqlite::params![id_bytes, busy],
         )?;
     }
     if let Some(travel_min) = input.travel_min {
         connection.execute(
             "UPDATE event SET travel_min = ?2 WHERE id = ?1",
-            rusqlite::params![id, travel_min],
+            rusqlite::params![id_bytes, travel_min],
         )?;
     }
     if let Some(reminders) = &input.reminders {
@@ -501,7 +509,7 @@ fn cancel(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: CancelEventInput = ctx.parse_input()?;
     ctx.connection().execute(
         "UPDATE event SET status = 'cancelled' WHERE id = ?1",
-        [input.id.as_str()],
+        [crate::id::parse_id_bytes(&input.id)?],
     )?;
     with_rev(ctx, &input.id, json!({ "id": input.id }))
 }
@@ -562,10 +570,11 @@ struct EditOccurrenceInput {
 fn occurrence_state(connection: &rusqlite::Connection, id: &str, key: &str) -> Result<Json> {
     let state: Option<Json> = connection
         .query_row(
-            "SELECT series_timing, cancelled, starts, ends, timing, zone, title,
-                    description, url, location, place_id
-               FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
-            rusqlite::params![id, key],
+            "SELECT e.timing, o.cancelled, o.starts, o.ends, o.timing, o.zone, o.title,
+                    o.description, o.url, o.location, o.place_id
+               FROM occurrence o JOIN event e ON e.id = o.series_id
+              WHERE o.series_id = ?1 AND o.original_start = ?2",
+            rusqlite::params![crate::id::parse_id_bytes(id)?, key],
             |row| {
                 Ok(json!({
                     "exists": true,
@@ -579,7 +588,7 @@ fn occurrence_state(connection: &rusqlite::Connection, id: &str, key: &str) -> R
                     "description": row.get::<_, Option<String>>(7)?,
                     "url": row.get::<_, Option<String>>(8)?,
                     "location": row.get::<_, Option<String>>(9)?,
-                    "place_id": row.get::<_, Option<String>>(10)?
+                    "place_id": crate::id::get_opt_id(row, 10)?
                 }))
             },
         )
@@ -639,13 +648,14 @@ fn inverse_occurrence(before: &Json, after: Json, id: &str, key: &str, expected_
 fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditOccurrenceInput = ctx.parse_input()?;
     let id = input.id.as_str();
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let key = input.original_start.as_str();
     let connection = ctx.connection();
     let before = occurrence_state(connection, id, key)?;
     if input.action == "restore" {
         connection.execute(
             "DELETE FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
-            [id, key],
+            rusqlite::params![id_bytes, key],
         )?;
     } else {
         let skipped = input.action == "skip";
@@ -672,16 +682,15 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             }
         });
         connection.execute(
-            "INSERT INTO occurrence (series_id, series_timing, original_start, cancelled, starts,
+            "INSERT INTO occurrence (series_id, original_start, cancelled, starts,
                                      ends, timing, zone, title, description, url, location,
                                      place_id)
-             SELECT ?1, timing, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
-               FROM event WHERE id = ?1
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT (series_id, original_start)
              DO UPDATE SET cancelled = ?3, starts = ?4, ends = ?5, timing = ?6, zone = ?7,
                            title = ?8, description = ?9, url = ?10, location = ?11, place_id = ?12",
             rusqlite::params![
-                id,
+                id_bytes,
                 key,
                 skipped,
                 starts,
@@ -692,7 +701,7 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 input.description,
                 input.url,
                 location,
-                input.place_id,
+                crate::id::parse_opt_id_bytes(input.place_id.as_deref())?,
             ],
         )?;
     }

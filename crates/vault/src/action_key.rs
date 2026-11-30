@@ -14,7 +14,7 @@
 
 use rusqlite::Connection;
 
-use crate::clock::{Clock, format_iso_ms};
+use crate::clock::Clock;
 use crate::error::Result;
 
 /// How long a key is remembered, in days: far past any delivery a phone retries.
@@ -61,12 +61,12 @@ pub fn remember_at(connection: &Connection, mark: &KeyMark<'_>, now: i64) -> Res
     if crate::clock::is_credible(connection, now)? {
         connection.execute(
             "DELETE FROM action_key WHERE at < ?1",
-            [format_iso_ms(now - KEEP_DAYS * 86_400_000)],
+            [now - KEEP_DAYS * 86_400_000],
         )?;
     }
     connection.execute(
         "INSERT INTO action_key (key, asked, at) VALUES (?1, ?2, ?3)",
-        rusqlite::params![mark.key, mark.asked, format_iso_ms(now)],
+        rusqlite::params![mark.key, mark.asked, now],
     )?;
     Ok(())
 }

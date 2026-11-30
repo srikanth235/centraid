@@ -341,9 +341,9 @@ type EventRow = (
 
 fn read_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<EventRow> {
     Ok((
-        row.get(0)?,
+        crate::id::get_id(row, 0)?,
         row.get(1)?,
-        row.get(2)?,
+        crate::id::get_opt_id(row, 2)?,
         row.get(3)?,
         row.get(4)?,
         row.get(5)?,
@@ -449,9 +449,9 @@ struct SeriesRow {
 fn read_series(row: &rusqlite::Row<'_>) -> rusqlite::Result<SeriesRow> {
     let timing: String = row.get(5)?;
     Ok(SeriesRow {
-        id: row.get(0)?,
+        id: crate::id::get_id(row, 0)?,
         title: row.get(1)?,
-        calendar_id: row.get(2)?,
+        calendar_id: crate::id::get_opt_id(row, 2)?,
         starts: row.get(3)?,
         ends: row.get(4)?,
         timing: Semantics::from_stored(Some(&timing)),
@@ -609,7 +609,7 @@ fn series(connection: &Connection, frame: &Frame<'_>, out: &mut Vec<Appearance>)
         .prepare_cached(MOVED)?
         .query_map([lo, hi], |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                crate::id::get_id(row, 0)?,
                 row.get::<_, String>(1)?,
                 Changed {
                     cancelled: row.get(2)?,
@@ -629,7 +629,7 @@ fn series(connection: &Connection, frame: &Frame<'_>, out: &mut Vec<Appearance>)
         }
         let one: Option<SeriesRow> = connection
             .prepare_cached(SERIES_ONE)?
-            .query_row([&series_id], read_series)
+            .query_row([crate::id::parse_id_bytes(&series_id)?], read_series)
             .optional()?;
         if let Some(row) = one.filter(|row| row.supported) {
             out.extend(day_of_series(frame, &row, &key, None, Some(&changed)));
@@ -645,20 +645,23 @@ fn changed_days(
     to_key: &str,
 ) -> Result<std::collections::BTreeMap<String, Changed>> {
     let mut statement = connection.prepare_cached(OVERRIDES)?;
-    let rows = statement.query_map(rusqlite::params![id, from_key, to_key], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            Changed {
-                cancelled: row.get(1)?,
-                starts: row.get(2)?,
-                ends: row.get(3)?,
-                timing: row.get(4)?,
-                zone: row.get(5)?,
-                title: row.get(6)?,
-                location: row.get(7)?,
-            },
-        ))
-    })?;
+    let rows = statement.query_map(
+        rusqlite::params![crate::id::parse_id_bytes(id)?, from_key, to_key],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Changed {
+                    cancelled: row.get(1)?,
+                    starts: row.get(2)?,
+                    ends: row.get(3)?,
+                    timing: row.get(4)?,
+                    zone: row.get(5)?,
+                    title: row.get(6)?,
+                    location: row.get(7)?,
+                },
+            ))
+        },
+    )?;
     rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
 }
 
@@ -684,8 +687,8 @@ fn dates(
         for key in keys {
             let rows = statement.query_map([key], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
+                    crate::id::get_id(row, 0)?,
+                    crate::id::get_id(row, 1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, Option<String>>(4)?,

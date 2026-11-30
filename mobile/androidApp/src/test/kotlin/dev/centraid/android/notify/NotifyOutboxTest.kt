@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import centraid.core.v1.NotificationAnswered
 import centraid.core.v1.NotificationVerb
 import java.lang.reflect.Proxy
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -16,7 +17,9 @@ import org.robolectric.RuntimeEnvironment
 @RunWith(RobolectricTestRunner::class)
 class NotifyOutboxTest {
     private fun prefs(name: String): SharedPreferences =
-        RuntimeEnvironment.getApplication().getSharedPreferences(name, Context.MODE_PRIVATE)
+        RuntimeEnvironment.getApplication().getSharedPreferences(name, Context.MODE_PRIVATE).apply {
+            edit().clear().commit()
+        }
 
     @Test
     fun onlyTheExactTerminalTripleRetiresAPress() {
@@ -36,15 +39,19 @@ class NotifyOutboxTest {
     }
 
     @Test
-    fun pressRetainsVaultOwnerAcrossOutboxRecreationAndLegacyRowsStayUnbound() {
+    fun pressRetainsVaultOwnerAcrossOutboxRecreationAndUnboundRowsStayUnbound() {
         val preferences = prefs("notify-vault-owner")
-        preferences.edit().clear().putString("press.legacy", "legacy\n1\nalert|legacy\nentity\n\n\n123").commit()
         val first = NotifyOutbox(preferences)
-        assertNull(first.pending().single { it.pressId == "legacy" }.ownerVaultId.takeIf(String::isNotEmpty))
+        val now = 1_796_000_000_000L
+        first.add("alert|unbound", 1, "unbound", atMs = now)
+        first.add("alert|owned", 1, "owned", atMs = now, ownerVaultId = "vault-a")
 
-        first.add("alert|owned", 1, "owned", ownerVaultId = "vault-a")
-        val restored = NotifyOutbox(preferences).pending().single { it.pressId == "owned" }
-        assertEquals("vault-a", restored.ownerVaultId)
+        val raw = preferences.getString(NotifyOutbox.ITEMS, null)!!
+        assertEquals(NotifyOutbox.VERSION, JSONObject(raw).getInt("v"))
+
+        val restored = NotifyOutbox(preferences).pending(nowMs = now)
+        assertNull(restored.single { it.pressId == "unbound" }.ownerVaultId.takeIf(String::isNotEmpty))
+        assertEquals("vault-a", restored.single { it.pressId == "owned" }.ownerVaultId)
     }
 
     @Test
@@ -53,13 +60,41 @@ class NotifyOutboxTest {
         store.add("alert|a", 1, "press-a", ownerVaultId = "vault-a")
         val answer = NotificationAnswered(notification_id = "alert|a", verb = NotificationVerb.NOTIFICATION_VERB_OPEN, press_id = "press-a")
         store.acknowledge(answer)
-        // The older NotificationAnswered shape is not used to retire owner-bound NotifyPress rows;
-        // its notification/verb tuple alone cannot prove which vault accepted the press.
         assertEquals("vault-a", store.pending().single().ownerVaultId)
         store.acknowledge(answer.copy(owner_vault_id = "vault-b"))
         assertEquals("vault-a", store.pending().single().ownerVaultId)
         store.acknowledge(answer.copy(owner_vault_id = "vault-a"))
         assertTrue(store.pending().isEmpty())
+    }
+
+    @Test
+    fun outboxEnforcesCapAndTtlWhilePreservingClockRollbackTimestamps() {
+        val store = NotifyOutbox(prefs("notify-bounds"))
+        val base = 1_796_000_000_000L
+        store.add("task|expired", 1, "expired", atMs = base - NotifyOutbox.RETENTION_MS - 1L, nowMs = base - NotifyOutbox.RETENTION_MS - 1L)
+        store.add("task|edge", 1, "edge", atMs = base - NotifyOutbox.RETENTION_MS, nowMs = base)
+        store.add("task|future", 1, "future", atMs = base + 3_600_000L, nowMs = base)
+
+        val afterTtl = store.pending(nowMs = base)
+        assertEquals(setOf("edge", "future"), afterTtl.map { it.pressId }.toSet())
+
+        val capped = NotifyOutbox(prefs("notify-cap"))
+        for (index in 1..(NotifyOutbox.MAX_PENDING + 10)) {
+            capped.add("task|$index", 1, "p-${index.toString().padStart(3, '0')}", atMs = base + index, nowMs = base + index)
+        }
+        val kept = capped.pending(nowMs = base + NotifyOutbox.MAX_PENDING + 10)
+        assertEquals(NotifyOutbox.MAX_PENDING, kept.size)
+        assertEquals("p-011", kept.first().pressId)
+        assertEquals("p-${NotifyOutbox.MAX_PENDING + 10}", kept.last().pressId)
+    }
+
+    @Test
+    fun malformedOrUnsupportedVersionReturnsEmpty() {
+        val preferences = prefs("notify-malformed")
+        preferences.edit().putString(NotifyOutbox.ITEMS, """{"v":${NotifyOutbox.VERSION + 1},"items":[]}""").commit()
+        assertEquals(emptyList<NotifyOutbox.Press>(), NotifyOutbox(preferences).pending())
+        preferences.edit().putString(NotifyOutbox.ITEMS, "{").commit()
+        assertEquals(emptyList<NotifyOutbox.Press>(), NotifyOutbox(preferences).pending())
     }
 
     @Test

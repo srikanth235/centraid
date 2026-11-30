@@ -751,31 +751,6 @@ fn a_held_seed_restore_offers_the_grid_instead_keeping_the_pasted_code() {
 }
 
 #[test]
-fn a_held_restore_lists_the_vaults_on_their_own_words_it_will_also_bring_back() {
-    let mut phone = phone(routes::restore_held(), "ios");
-    phone
-        .shell
-        .synced
-        .insert(secrets::SEED_KEY.to_owned(), "ab".repeat(64));
-    let id = "0123456789abcdef";
-    phone
-        .shell
-        .synced
-        .insert(format!("{}{id}", secrets::OWN_SEED_PREFIX), "cd".repeat(64));
-    phone
-        .shell
-        .synced
-        .insert(secrets::OWN_SEED_INDEX.to_owned(), format!("{id}\t"));
-    phone.serve();
-    let state = phone.enter();
-    assert_eq!(
-        state.held_keys_label,
-        "This vault has its own recovery key and comes back too:"
-    );
-    assert_eq!(state.held_keys, vec!["A vault with its own recovery key"]);
-}
-
-#[test]
 fn a_held_restore_says_the_key_was_found_and_where_it_came_back_from_and_a_typed_one_says_neither()
 {
     // THE RestoreHeld BOARD (#1173): "Recovery key found", "In iCloud Keychain".

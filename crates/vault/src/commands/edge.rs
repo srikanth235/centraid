@@ -176,13 +176,15 @@ pub(crate) fn put(
     );
     let shape = shape_of(ctx.connection(), rel, start.kind, end.kind)?;
     let ordered = shape.as_ref().is_some_and(|shape| shape.ordered);
+    let from_bytes = crate::id::parse_id_bytes(from)?;
+    let to_bytes = crate::id::parse_id_bytes(to)?;
+    let label_bytes = crate::id::parse_label_id_bytes(label_id.unwrap_or(""))?;
     let next = if ordered {
-        Some(
-            ctx.connection()
-                .query_row(NEXT_POSITION, [from, rel.as_str()], |row| {
-                    row.get::<_, f64>(0)
-                })?,
-        )
+        Some(ctx.connection().query_row(
+            NEXT_POSITION,
+            rusqlite::params![from_bytes, rel.as_str()],
+            |row| row.get::<_, f64>(0),
+        )?)
     } else {
         None
     };
@@ -205,9 +207,8 @@ pub(crate) fn put(
         .connection()
         .query_row(
             "SELECT position, anchor FROM edge
-              WHERE from_id = ?1 AND rel = ?2 AND to_id = ?3
-                AND ifnull(label_id, '') = ifnull(?4, '')",
-            rusqlite::params![from, rel.as_str(), to, label_id],
+              WHERE from_id = ?1 AND rel = ?2 AND to_id = ?3 AND label_id = ?4",
+            rusqlite::params![from_bytes, rel.as_str(), to_bytes, label_bytes.as_slice()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -225,15 +226,41 @@ pub(crate) fn put(
     ctx.connection().execute(
         "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT (from_id, rel, to_id, ifnull(label_id, ''))
+         ON CONFLICT (from_id, rel, to_id, label_id)
          DO UPDATE SET position = excluded.position,
                        anchor = excluded.anchor",
-        rusqlite::params![from, rel.as_str(), to, label_id, position, anchor, ctx.now],
+        rusqlite::params![
+            from_bytes,
+            rel.as_str(),
+            to_bytes,
+            label_bytes.as_slice(),
+            position,
+            anchor,
+            ctx.now_ms
+        ],
     )?;
     if shape.is_some_and(|shape| shape.anchored) {
         ctx.touch(from)?;
     }
+    queue_edge_reindex(ctx.connection(), rel, from, to)?;
     Ok(true)
+}
+
+fn queue_edge_reindex(
+    connection: &rusqlite::Connection,
+    rel: Rel,
+    from: &str,
+    to: &str,
+) -> Result<()> {
+    match rel.as_str() {
+        "contains" | "about" | "with" => crate::index::queue_id(connection, to),
+        "tagged" => crate::index::queue_id(connection, from),
+        "related" => {
+            crate::index::queue_id(connection, from)?;
+            crate::index::queue_id(connection, to)
+        }
+        _ => Ok(()),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -324,12 +351,18 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         },
         _ => String::new(),
     };
+    let from_bytes = crate::id::parse_id_bytes(&input.from)?;
+    let to_bytes = crate::id::parse_id_bytes(&input.to)?;
+    let label_bytes = crate::id::parse_label_id_bytes(&label_id)?;
     let removed = ctx.connection().execute(
-        "DELETE FROM edge WHERE from_id = ?1 AND rel = ?2 AND to_id = ?3 AND ifnull(label_id, '') = ?4",
-        rusqlite::params![input.from, rel.as_str(), input.to, label_id],
+        "DELETE FROM edge WHERE from_id = ?1 AND rel = ?2 AND to_id = ?3 AND label_id = ?4",
+        rusqlite::params![from_bytes, rel.as_str(), to_bytes, label_bytes.as_slice()],
     )?;
-    if removed > 0 && shape.is_some_and(|shape| shape.anchored) {
-        ctx.touch(&input.from)?;
+    if removed > 0 {
+        if shape.is_some_and(|shape| shape.anchored) {
+            ctx.touch(&input.from)?;
+        }
+        queue_edge_reindex(ctx.connection(), rel, &input.from, &input.to)?;
     }
     Ok(serde_json::json!({ "removed": removed > 0 }))
 }
@@ -338,9 +371,11 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 /// two: the one a move changes. Asking for the place, not the relation, names no relation.
 fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let (from, to) = (ctx.required_str("from")?, ctx.required_str("to")?);
+    let from_bytes = crate::id::parse_id_bytes(from)?;
+    let to_bytes = crate::id::parse_id_bytes(to)?;
     let held: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND to_id = ?2 AND position IS NOT NULL",
-        [from, to],
+        [from_bytes, to_bytes],
         |row| row.get(0),
     )?;
     Ok((held == 0).then(|| "that is not in this list".to_owned()))
@@ -356,9 +391,11 @@ struct MoveEdgeInput {
 /// Reorder: one update of one row's `position`.
 fn move_edge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: MoveEdgeInput = ctx.parse_input()?;
+    let from_bytes = crate::id::parse_id_bytes(&input.from)?;
+    let to_bytes = crate::id::parse_id_bytes(&input.to)?;
     ctx.connection().execute(
         "UPDATE edge SET position = ?3 WHERE from_id = ?1 AND to_id = ?2 AND position IS NOT NULL",
-        rusqlite::params![input.from, input.to, input.position],
+        rusqlite::params![from_bytes, to_bytes, input.position],
     )?;
     Ok(serde_json::json!({ "position": input.position }))
 }

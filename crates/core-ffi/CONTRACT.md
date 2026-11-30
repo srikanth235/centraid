@@ -163,11 +163,8 @@ Test: `the_words_are_minted_judged_and_seeded_over_a_core_with_no_vault` (and, b
 
 | Kind | What it does | Bounded? |
 | --- | --- | --- |
-| `handoff` (23) | **deprecated**: answered with an empty `HandoffResponse` and nothing else. Bundle files for the OS are in `DrainResponse.os_bundles` | bounded |
-| `settle` (24) | **deprecated**: answered with an empty `SettleResponse`; an OS report is a wake, sent as a shell fact, and the next pass re-reads each head | bounded |
 | `fetch_original` (25) | one file back by its content hash, every part checked and the whole against the hash; already on this phone — the app's store, or the library — is answered without dialling | **unbounded**, cancellable |
 | `pins` (26) | every paired gateway's certificate DER, for a shell's own TLS to pin by byte equality | bounded |
-| `reconcile` (27) | **deprecated**: answered with an empty `ReconcileResponse`; a pass learns what a gateway holds from its head and `exists` | bounded |
 | `forget_destination` (28) | first, best-effort, the gateway is asked to revoke this phone's token, and `revoked` says whether it answered so; then the gateway and its confirmations leave the device state whether or not it was reached; what it stores is left | bounded |
 | `refresh_destination` (33) | a paired gateway found again at new addresses (Q-1080-D3): at most eight IP-literal candidates from the shell's foreground browse, each dialled with the certificate pinned at pairing and kept only if `GET /v1/info` answers with that gateway's own id; the kept ones go first in the device state's list, and the token, certificate and confirmations stay; a phone a gateway superseded refuses it `VAULT_MOVED` | bounded |
 | `releasable` (29) | originals only the library holds, every chunk confirmed at a gateway (`held_whole`), not in a kept album, never edited in the library, a library item whole or not at all, oldest first | bounded |

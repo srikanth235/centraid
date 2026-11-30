@@ -36,10 +36,12 @@ impl World {
         self.vault
             .commit(|tx| {
                 let id = common::reg("note", id);
-                let id = id.as_str();
-                tx.insert_entity(id, Kind::Note, title, &now)?;
-                tx.connection()
-                    .execute("INSERT INTO note (id, body) VALUES (?1, ?2)", [id, body])?;
+                let id_b = centraid_vault::id::parse_id_bytes(&id)?;
+                tx.insert_entity(&id, Kind::Note, title, &now)?;
+                tx.connection().execute(
+                    "INSERT INTO note (id, body) VALUES (?1, ?2)",
+                    rusqlite::params![id_b.as_slice(), body],
+                )?;
                 Ok(())
             })
             .expect("the note lands");
@@ -53,10 +55,11 @@ impl World {
             .commit(|tx| {
                 for index in 0..count {
                     let id = common::reg("note", &format!("{prefix}{index:04}"));
+                    let id_b = centraid_vault::id::parse_id_bytes(&id)?;
                     tx.insert_entity(&id, Kind::Note, title, &now)?;
                     tx.connection().execute(
                         "INSERT INTO note (id, body) VALUES (?1, ?2)",
-                        [id.as_str(), body],
+                        rusqlite::params![id_b.as_slice(), body],
                     )?;
                 }
                 Ok(())
@@ -69,11 +72,11 @@ impl World {
         self.vault
             .commit(|tx| {
                 let id = common::reg("person", id);
-                let id = id.as_str();
-                tx.insert_entity(id, Kind::Person, name, &now)?;
+                let id_b = centraid_vault::id::parse_id_bytes(&id)?;
+                tx.insert_entity(&id, Kind::Person, name, &now)?;
                 tx.connection().execute(
                     "INSERT INTO person (id, nickname) VALUES (?1, ?2)",
-                    rusqlite::params![id, nickname],
+                    rusqlite::params![id_b.as_slice(), nickname],
                 )?;
                 Ok(())
             })
@@ -196,9 +199,10 @@ fn a_person_is_found_by_the_notes_written_about_them_and_loses_them_with_the_edg
     world
         .vault
         .commit(|tx| {
+            let note_b = centraid_vault::id::parse_id_bytes("note:n1")?;
             tx.connection().execute(
-                "UPDATE note SET body = 'she loves tulips' WHERE id = 'note:n1'",
-                [],
+                "UPDATE note SET body = 'she loves tulips' WHERE id = ?1",
+                [note_b.as_slice()],
             )?;
             tx.touch("note:n1", "2026-01-02T00:00:00.000Z")?;
             Ok(())
@@ -225,10 +229,12 @@ fn a_person_is_found_by_a_nickname_and_by_a_contact_point() {
     world
         .vault
         .commit(|tx| {
+            let cp_b = centraid_vault::id::parse_id_bytes("c1")?;
+            let person_b = centraid_vault::id::parse_id_bytes("person:p1")?;
             tx.connection().execute(
                 "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
-                 VALUES ('c1', 'person:p1', 'email', 'peggy@orchard.example', 'peggy@orchard.example', 1)",
-                [],
+                 VALUES (?1, ?2, 'email', 'peggy@orchard.example', 'peggy@orchard.example', 1)",
+                rusqlite::params![cp_b.as_slice(), person_b.as_slice()],
             )?;
             tx.touch("person:p1", "2026-01-02T00:00:00.000Z")?;
             Ok(())
@@ -521,7 +527,7 @@ fn a_cursor_that_is_not_a_valid_tier_and_finite_rank_is_refused() {
     world.note("n1", "Garden", "");
     for sort_key in ["-1:-2.5", "2:-2.5", "1000000:-2.5", "1:NaN", "1:inf"] {
         let mut asked = request(&["note"], "garden", 2);
-        asked.page.after = Some(centraid_domain::page::PageCursor {
+        asked.page.after = Some(centraid_search::PageCursor {
             sort_key: sort_key.to_owned(),
             pk: "n1".to_owned(),
         });
@@ -907,19 +913,21 @@ impl World {
         let now = self.vault.clock().now_text();
         let id = common::reg("photo", id);
         let id = id.as_str();
-        let hash = format!(
-            "{:0>64}",
-            id.bytes().map(|b| format!("{b:x}")).collect::<String>()
-        );
+        let hash = centraid_vault::blob::content_digest(id.as_bytes());
+        let hash_bytes = centraid_vault::blob::decode_hash(&hash).expect("32-byte hash");
+        let taken_ms = centraid_vault::clock::parse_iso_ms(taken_at).expect("iso");
         self.vault
             .commit(|tx| {
-                tx.connection()
-                    .execute("INSERT INTO blob (hash, size) VALUES (?1, 1)", [&hash])?;
+                let id_b = centraid_vault::id::parse_id_bytes(id)?;
+                tx.connection().execute(
+                    "INSERT INTO blob (hash, size) VALUES (?1, 1)",
+                    [hash_bytes.as_slice()],
+                )?;
                 tx.insert_entity(id, Kind::Photo, title, &now)?;
                 tx.connection().execute(
-                    "INSERT INTO photo (id, blob, media_type, form, taken_at)
-                     VALUES (?1, ?2, 'image/jpeg', 'photo', ?3)",
-                    [id, hash.as_str(), taken_at],
+                    "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at)
+                     VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?3)",
+                    rusqlite::params![id_b.as_slice(), hash_bytes.as_slice(), taken_ms],
                 )?;
                 Ok(())
             })
@@ -984,10 +992,11 @@ fn a_trashed_label_stops_finding_its_members_and_a_restored_one_finds_them_again
         .vault
         .commit(|tx| {
             let album = common::reg("album", "al");
+            let album_b = centraid_vault::id::parse_id_bytes(&album)?;
             tx.insert_entity(&album, Kind::Album, "Zebrafish", &now)?;
             tx.connection().execute(
                 "INSERT INTO container (id, kind) VALUES (?1, 'album')",
-                [&album],
+                [album_b.as_slice()],
             )?;
             Ok(())
         })
@@ -1010,10 +1019,12 @@ fn a_phone_number_is_found_without_its_punctuation() {
     world
         .vault
         .commit(|tx| {
+            let cp_b = centraid_vault::id::parse_id_bytes("c1")?;
+            let person_b = centraid_vault::id::parse_id_bytes("person:p1")?;
             tx.connection().execute(
                 "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
-                 VALUES ('c1', 'person:p1', 'phone', '+1 (555) 123-4567', '+15551234567', 1)",
-                [],
+                 VALUES (?1, ?2, 'phone', '+1 (555) 123-4567', '+15551234567', 1)",
+                rusqlite::params![cp_b.as_slice(), person_b.as_slice()],
             )?;
             tx.touch("person:p1", "2026-01-02T00:00:00.000Z")?;
             Ok(())

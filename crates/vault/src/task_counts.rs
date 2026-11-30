@@ -191,7 +191,7 @@ fn rows(connection: &Connection, sql: &str, params: impl rusqlite::Params) -> Re
         .prepare_cached(sql)?
         .query_map(params, |row| {
             Ok(TaskRow {
-                id: row.get(0)?,
+                id: crate::id::get_id(row, 0)?,
                 title: row.get(1)?,
                 status: row.get(2)?,
                 priority: row.get(3)?,
@@ -199,7 +199,9 @@ fn rows(connection: &Connection, sql: &str, params: impl rusqlite::Params) -> Re
                 due_timing: row.get(5)?,
                 zone: row.get(6)?,
                 scheduled_on: row.get(7)?,
-                done_at: row.get(8)?,
+                done_at: row
+                    .get::<_, Option<i64>>(8)?
+                    .map(crate::clock::format_iso_ms),
                 repeats: row.get(9)?,
             })
         })?
@@ -292,11 +294,15 @@ pub fn done(
 ) -> Result<Vec<TaskRow>> {
     match before {
         None => rows(connection, DONE_FIRST, rusqlite::params![limit_of(limit)]),
-        Some((done_at, id)) => rows(
-            connection,
-            DONE,
-            rusqlite::params![done_at, id, limit_of(limit)],
-        ),
+        Some((done_at, id)) => {
+            let done_ms = crate::clock::parse_iso_ms(done_at).unwrap_or(i64::MAX);
+            let id_bytes = crate::id::parse_id_bytes(id)?;
+            rows(
+                connection,
+                DONE,
+                rusqlite::params![done_ms, id_bytes, limit_of(limit)],
+            )
+        }
     }
 }
 

@@ -53,9 +53,54 @@
 //! A refusal by the vault is a value ([`Ran::ok`] false), never an `Err`: an `Err` is a door that
 //! could not answer at all.
 
-use centraid_domain::row::{Cell, Row};
+use std::collections::BTreeMap;
+
 use centraid_search::Target;
 use serde_json::Value;
+
+/// One column value read from SQLite through [`Door`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cell {
+    Null,
+    Integer(i64),
+    Real(f64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+
+impl Cell {
+    #[must_use]
+    pub fn to_cursor_text(&self) -> String {
+        match self {
+            Self::Null => String::new(),
+            Self::Integer(value) => value.to_string(),
+            Self::Real(value) => value.to_string(),
+            Self::Text(value) => value.clone(),
+            Self::Blob(bytes) => format!("[blob {} bytes]", bytes.len()),
+        }
+    }
+}
+
+/// One row read through [`Door`].
+pub type Row = BTreeMap<String, Cell>;
+
+/// Convert a vault [`RowImage`](centraid_vault::RowImage) into a door [`Row`].
+#[must_use]
+pub fn row_from_image(image: centraid_vault::RowImage) -> Row {
+    image
+        .into_iter()
+        .map(|(column, value)| {
+            let cell = match value {
+                centraid_vault::Value::Null => Cell::Null,
+                centraid_vault::Value::Integer(number) => Cell::Integer(number),
+                centraid_vault::Value::Real(number) => Cell::Real(number),
+                centraid_vault::Value::Text(text) => Cell::Text(text),
+                centraid_vault::Value::Blob(bytes) => Cell::Blob(bytes),
+            };
+            (column, cell)
+        })
+        .collect()
+}
 
 /// A bounded registered detail used only to plan a guarded document body edit.
 /// Body bytes stay out of `World` and model-visible observations. They are returned only to the

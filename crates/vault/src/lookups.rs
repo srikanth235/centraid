@@ -32,21 +32,23 @@ pub const LOOKUP_TABLES: [&str; 12] = [
 /// The sentence a refused write carries.
 pub const REFUSAL: &str = "a lookup table is written only by a migration";
 
-/// Refuse every write to a lookup table on this connection.
-pub(crate) fn install(connection: &Connection) -> Result<()> {
-    let mut sql = String::new();
-    for table in LOOKUP_TABLES {
-        for (name, event) in [
-            ("insert", "INSERT"),
-            ("update", "UPDATE"),
-            ("delete", "DELETE"),
-        ] {
-            sql.push_str(&format!(
-                "CREATE TEMP TRIGGER IF NOT EXISTS lookup_{table}_{name}_refused BEFORE {event} ON main.{table}
-                   BEGIN SELECT RAISE(ABORT, '{REFUSAL}'); END;\n"
-            ));
+/// Refuse every write to a lookup table on this connection via SQLite's authorizer hook.
+pub(crate) fn install(connection: &mut Connection) -> Result<()> {
+    connection.authorizer(Some(|ctx: rusqlite::hooks::AuthContext<'_>| {
+        if ctx.database_name == Some("main") {
+            let denied = match ctx.action {
+                rusqlite::hooks::AuthAction::Insert { table_name }
+                | rusqlite::hooks::AuthAction::Update { table_name, .. }
+                | rusqlite::hooks::AuthAction::Delete { table_name } => {
+                    LOOKUP_TABLES.contains(&table_name)
+                }
+                _ => false,
+            };
+            if denied {
+                return rusqlite::hooks::Authorization::Deny;
+            }
         }
-    }
-    connection.execute_batch(&sql)?;
+        rusqlite::hooks::Authorization::Allow
+    }))?;
     Ok(())
 }

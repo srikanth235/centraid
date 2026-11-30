@@ -4675,10 +4675,10 @@ mod tests {
     use crate::native::door::{
         AtomicDone, AtomicFailure, AtomicPlan, Call, Door, Ran, Window, WindowQuery,
     };
+    use crate::native::door::{Cell, Row as DoorRow};
     use crate::native::meta::Kind;
     use crate::native::session::{Flags, Inverse as SessionInverse, Session};
     use crate::native::world::{Row, SEALED, Val};
-    use centraid_domain::row::{Cell, Row as DoorRow};
     use serde_json::Value;
 
     fn row(kind: Kind, id: &str, name: &str, trashed: bool) -> Row {

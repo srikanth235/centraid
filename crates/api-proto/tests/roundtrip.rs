@@ -10,7 +10,7 @@
 //! not that `prost::Message` works.
 
 use centraid_api_proto::core_v1::{
-    self as core, Envelope, Error, RecordKey, RowImage, Value, envelope, value,
+    self as core, Envelope, Error, RecordKey, Value, envelope, value,
 };
 use prost::Message;
 
@@ -26,38 +26,10 @@ fn integer(number: i64) -> Value {
     }
 }
 
-fn null() -> Value {
-    Value {
-        kind: Some(value::Kind::Null(core::NullValue {})),
-    }
-}
-
 fn roundtrip<M: Message + Default + PartialEq + std::fmt::Debug>(message: &M) {
     let bytes = message.encode_to_vec();
     let decoded = M::decode(bytes.as_slice()).expect("decode what we just encoded");
     assert_eq!(&decoded, message);
-}
-
-/// SQL NULL is a PRESENT value; an absent column is a key that is not in the
-/// map, and census seam 2 is the warning that a port conflates them.
-#[test]
-fn an_absent_column_and_sql_null_are_different_facts() {
-    let mut row = RowImage::default();
-    row.columns.insert("title".to_owned(), text("Milk"));
-    row.columns.insert("note".to_owned(), null());
-    // `amount` is deliberately not inserted.
-
-    let decoded = RowImage::decode(row.encode_to_vec().as_slice()).expect("decode");
-    assert_eq!(decoded.columns.get("note"), Some(&null()));
-    assert!(
-        decoded.columns.contains_key("note"),
-        "SQL NULL is a present key"
-    );
-    assert!(
-        !decoded.columns.contains_key("amount"),
-        "an absent column stays absent through the encoder"
-    );
-    assert_eq!(decoded.columns.len(), 2);
 }
 
 /// An i64 beyond ±2^53−1 needs no escape. v0 had to send it as

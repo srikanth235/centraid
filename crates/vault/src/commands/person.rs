@@ -197,11 +197,12 @@ pub fn found(ctx: &CommandCtx<'_, '_>, person: &NewPerson<'_>) -> Result<String>
         }
         None => ctx.insert_entity(Kind::Person, title)?,
     };
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
         "INSERT INTO person (id, given, family, phonetic, nickname, org, role, met, cadence_days)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         rusqlite::params![
-            id,
+            id_bytes,
             blank(person.given),
             blank(person.family),
             blank(person.phonetic),
@@ -216,7 +217,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, person: &NewPerson<'_>) -> Result<String>
     if let Some(form) = person.form {
         ctx.connection().execute(
             "UPDATE person SET form = ?2 WHERE id = ?1",
-            [id.as_str(), form],
+            rusqlite::params![id_bytes, form],
         )?;
     }
     Ok(id)
@@ -361,11 +362,15 @@ struct EditPersonInput {
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditPersonInput = ctx.parse_input()?;
     let (connection, id) = (ctx.connection(), input.id.as_str());
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     if let Some(title) = input.title.as_deref() {
         entity::rename(ctx, id, title.trim())?;
     }
     if let Some(form) = input.form.as_deref() {
-        connection.execute("UPDATE person SET form = ?2 WHERE id = ?1", [id, form])?;
+        connection.execute(
+            "UPDATE person SET form = ?2 WHERE id = ?1",
+            rusqlite::params![id_bytes, form],
+        )?;
     }
     for (column, patch) in [
         ("sort_name", input.sort_name),
@@ -384,14 +389,14 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 .filter(|text| !text.is_empty());
             connection.execute(
                 &format!("UPDATE person SET {column} = ?2 WHERE id = ?1"),
-                rusqlite::params![id, text],
+                rusqlite::params![id_bytes, text],
             )?;
         }
     }
     if let Some(days) = input.cadence_days {
         connection.execute(
             "UPDATE person SET cadence_days = ?2 WHERE id = ?1",
-            rusqlite::params![id, days.filter(|days| *days > 0)],
+            rusqlite::params![id_bytes, days.filter(|days| *days > 0)],
         )?;
     }
     ctx.touch(id)?;
@@ -527,12 +532,13 @@ fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                     "a contact point was included more than once".to_owned(),
                 ));
             }
+            let point_bytes = crate::id::parse_id_bytes(point_id)?;
             let owner: Option<String> = ctx
                 .connection()
                 .query_row(
                     "SELECT person_id FROM contact_point WHERE id = ?1",
-                    [point_id],
-                    |row| row.get(0),
+                    [point_bytes],
+                    |row| crate::id::get_id(row, 0),
                 )
                 .optional()?;
             if owner.as_deref() != id {
@@ -572,12 +578,13 @@ fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             if !date_ids.insert(date_id) {
                 return Ok(Some("a date was included more than once".to_owned()));
             }
+            let date_bytes = crate::id::parse_id_bytes(date_id)?;
             let owner: Option<String> = ctx
                 .connection()
                 .query_row(
                     "SELECT person_id FROM person_date WHERE id = ?1",
-                    [date_id],
-                    |row| row.get(0),
+                    [date_bytes],
+                    |row| crate::id::get_id(row, 0),
                 )
                 .optional()?;
             if owner.as_deref() != id {
@@ -593,6 +600,7 @@ fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input = save_person_input(ctx)?;
     let id = input.id.unwrap_or_else(|| ctx.next_id());
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
     let connection = ctx.connection();
     let before = if input.create {
         None
@@ -619,7 +627,10 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     } else {
         entity::rename(ctx, &id, input.title.trim())?;
         if let Some(form) = input.form.as_deref() {
-            connection.execute("UPDATE person SET form = ?2 WHERE id = ?1", [&id, form])?;
+            connection.execute(
+                "UPDATE person SET form = ?2 WHERE id = ?1",
+                rusqlite::params![id_bytes, form],
+            )?;
         }
         for (column, value) in [
             ("given", input.given),
@@ -637,14 +648,14 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                     .filter(|text| !text.is_empty());
                 connection.execute(
                     &format!("UPDATE person SET {column} = ?2 WHERE id = ?1"),
-                    rusqlite::params![id, normalized],
+                    rusqlite::params![id_bytes, normalized],
                 )?;
             }
         }
         if let Some(days) = input.cadence_days {
             connection.execute(
                 "UPDATE person SET cadence_days = ?2 WHERE id = ?1",
-                rusqlite::params![id, days.filter(|days| *days > 0)],
+                rusqlite::params![id_bytes, days.filter(|days| *days > 0)],
             )?;
         }
     }
@@ -653,8 +664,12 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         let mut statement = connection
             .prepare("SELECT id, kind, preferred FROM contact_point WHERE person_id = ?1")?;
         statement
-            .query_map([&id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? != 0))
+            .query_map([id_bytes], |row| {
+                Ok((
+                    crate::id::get_id(row, 0)?,
+                    row.get(1)?,
+                    row.get::<_, i64>(2)? != 0,
+                ))
             })?
             .collect::<rusqlite::Result<_>>()?
     };
@@ -664,13 +679,14 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .collect();
     // Clearing first permits a valid full-state swap of normalized values or kinds without
     // tripping the intermediate UNIQUE keys. Retained IDs and preferred state are restored below.
-    connection.execute("DELETE FROM contact_point WHERE person_id = ?1", [&id])?;
+    connection.execute("DELETE FROM contact_point WHERE person_id = ?1", [id_bytes])?;
     let mut contact_ids = Vec::with_capacity(input.contacts.len());
     for (position, point) in input.contacts.iter().enumerate() {
         let point_id = point
             .point_id
             .as_deref()
             .map_or_else(|| ctx.next_id(), str::to_owned);
+        let point_bytes = crate::id::parse_id_bytes(&point_id)?;
         let value = point.value.trim();
         let normalized = reach_key(&point.kind, value);
         let label = point
@@ -684,7 +700,7 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         connection.execute(
             "INSERT INTO contact_point (id, person_id, kind, value, normalized, label, preferred, position)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            rusqlite::params![point_id, id, point.kind, value, normalized, label, i64::from(preferred), position as f64],
+            rusqlite::params![point_bytes, id_bytes, point.kind, value, normalized, label, i64::from(preferred), position as f64],
         )?;
         contact_ids.push(point_id);
     }
@@ -693,7 +709,7 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         let mut statement =
             connection.prepare("SELECT id FROM person_date WHERE person_id = ?1")?;
         statement
-            .query_map([&id], |row| row.get(0))?
+            .query_map([id_bytes], |row| crate::id::get_id(row, 0))?
             .collect::<rusqlite::Result<_>>()?
     };
     for old in existing_date_ids {
@@ -702,14 +718,15 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .iter()
             .any(|date| date.date_id.as_deref() == Some(old.as_str()))
         {
-            connection.execute("DELETE FROM person_date WHERE id = ?1", [old])?;
+            let old_bytes = crate::id::parse_id_bytes(&old)?;
+            connection.execute("DELETE FROM person_date WHERE id = ?1", [old_bytes])?;
         }
     }
     // Free every retained single-kind key before applying the complete desired state. The stable
     // date IDs keep their reminders; `other` is the shared non-single lookup used during staging.
     connection.execute(
-        "UPDATE person_date SET kind = 'other', single = 0 WHERE person_id = ?1",
-        [&id],
+        "UPDATE person_date SET kind = 'other' WHERE person_id = ?1",
+        [id_bytes],
     )?;
     let mut date_ids_out = Vec::with_capacity(input.dates.len());
     for (position, date) in input.dates.iter().enumerate() {
@@ -717,6 +734,7 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .date_id
             .as_deref()
             .map_or_else(|| ctx.next_id(), str::to_owned);
+        let date_bytes = crate::id::parse_id_bytes(&date_id)?;
         let date_value = person_date::normalize(&date.date).expect("preflight validated date");
         let label = date
             .label
@@ -724,26 +742,20 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .map(str::trim)
             .filter(|label| !label.is_empty());
         if let Some(existing) = date.date_id.as_deref() {
+            let existing_bytes = crate::id::parse_id_bytes(existing)?;
             connection.execute(
-                "UPDATE person_date SET kind = ?2, single = (SELECT single FROM person_date_kind WHERE code = ?2),
-                    date = ?3, label = ?4, position = ?5 WHERE id = ?1",
-                rusqlite::params![existing, date.kind, date_value, label, position as f64],
+                "UPDATE person_date SET kind = ?2, date = ?3, label = ?4, position = ?5 WHERE id = ?1",
+                rusqlite::params![existing_bytes, date.kind, date_value, label, position as f64],
             )?;
             date_ids_out.push(existing.to_owned());
         } else {
-            let single: i64 = connection.query_row(
-                "SELECT single FROM person_date_kind WHERE code = ?1",
-                [&date.kind],
-                |row| row.get(0),
-            )?;
             connection.execute(
-                "INSERT INTO person_date (id, person_id, kind, single, label, date, position)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO person_date (id, person_id, kind, label, date, position)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 rusqlite::params![
-                    date_id,
-                    id,
+                    date_bytes,
+                    id_bytes,
                     date.kind,
-                    single,
                     label,
                     date_value,
                     position as f64
@@ -801,6 +813,7 @@ fn pre_avatar(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 /// version replaced is kept by that version (slot `avatar`), not collected here.
 fn set_avatar(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let id = ctx.required_str("id")?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let hash = ctx.optional_str("blob");
     if let (Some(hash), Some(store)) = (hash, ctx.blobs()) {
         let size = store.size(hash).map_err(|error| VaultError::Invariant {
@@ -812,9 +825,12 @@ fn set_avatar(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             i64::try_from(size).unwrap_or(i64::MAX),
         )?;
     }
+    let hash_bytes = hash
+        .map(|h| crate::blob::require_hash("avatar", h))
+        .transpose()?;
     ctx.connection().execute(
         "UPDATE person SET avatar = ?2 WHERE id = ?1",
-        rusqlite::params![id, hash],
+        rusqlite::params![id_bytes, hash_bytes.as_ref().map(<[u8; 32]>::as_slice)],
     )?;
     ctx.touch(id)?;
     Ok(json!({ "id": id, "blob": hash }))
@@ -842,20 +858,21 @@ struct MovePersonInput {
 fn move_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: MovePersonInput = ctx.parse_input()?;
     let id = input.id.as_str();
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     // The list they were in, so the move is taken back by moving them there again (`null`: none).
     let was: Option<String> = ctx
         .connection()
         .query_row(
             "SELECT from_id FROM edge WHERE rel = 'contains' AND to_id = ?1
                 AND from_id IN (SELECT id FROM container WHERE kind = 'list')",
-            [id],
-            |row| row.get(0),
+            [id_bytes],
+            |row| crate::id::get_id(row, 0),
         )
         .optional()?;
     ctx.connection().execute(
         "DELETE FROM edge WHERE rel = 'contains' AND to_id = ?1
             AND from_id IN (SELECT id FROM container WHERE kind = 'list')",
-        [id],
+        [id_bytes],
     )?;
     if let Some(list) = input.list_id.as_deref() {
         edge::put(ctx, list, Rel::Contains, id, None, &Extras::default())?;
@@ -957,7 +974,7 @@ fn relative(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 AND e.title = ?2 COLLATE NOCASE
               ORDER BY e.created_at, e.id LIMIT 1",
             [form, ctx.required_str("name")?.trim()],
-            |row| row.get(0),
+            |row| crate::id::get_id(row, 0),
         )
         .optional()?)
 }
@@ -989,8 +1006,21 @@ struct AddRelationshipInput {
     pet: Option<String>,
 }
 
-/// A `related` edge from the person to a relative, labelled by what the relative is to them. A
-/// relative not yet in the vault is founded: a pet is a person of form `pet` whose `role` is its
+fn reciprocal_relation(kind: &str) -> &str {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "parent" => "child",
+        "child" => "parent",
+        "manager" => "report",
+        "report" => "manager",
+        "mentor" => "mentee",
+        "mentee" => "mentor",
+        _ => kind,
+    }
+}
+
+/// A `related` edge from the person to a relative, labelled by what the relative is to them,
+/// paired with the reciprocal edge in the opposite direction so both people's cards show it.
+/// A relative not yet in the vault is founded: a pet is a person of form `pet` whose `role` is its
 /// species.
 fn add_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: AddRelationshipInput = ctx.parse_input()?;
@@ -1008,12 +1038,26 @@ fn add_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?,
     };
     let label = ensure_concept(ctx, Kind::Relation, &input.kind)?;
+    let reciprocal_kind = reciprocal_relation(&input.kind);
+    let reciprocal_label = if reciprocal_kind.eq_ignore_ascii_case(input.kind.trim()) {
+        label.clone()
+    } else {
+        ensure_concept(ctx, Kind::Relation, reciprocal_kind)?
+    };
     edge::put(
         ctx,
         &input.id,
         Rel::Related,
         &target,
         Some(&label),
+        &Extras::default(),
+    )?;
+    edge::put(
+        ctx,
+        &target,
+        Rel::Related,
+        &input.id,
+        Some(&reciprocal_label),
         &Extras::default(),
     )?;
     Ok(json!({ "related_id": target }))
@@ -1063,9 +1107,10 @@ fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     // The owner is nobody's followed record: a person a phone's contacts state cannot become them.
     if entity::is_self(ctx.connection(), into)? {
+        let from_bytes = crate::id::parse_id_bytes(from)?;
         let followed: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM source WHERE entity_id = ?1)",
-            [from],
+            [from_bytes],
             |row| row.get(0),
         )?;
         if followed {
@@ -1155,6 +1200,8 @@ fn merge_dates(ctx: &CommandCtx<'_, '_>, loser: &str, winner: &str) -> Result<Da
 }
 
 fn merge_points(connection: &Connection, loser: &str, winner: &str) -> Result<(usize, usize)> {
+    let loser_bytes = crate::id::parse_id_bytes(loser)?;
+    let winner_bytes = crate::id::parse_id_bytes(winner)?;
     // A kind the winner already has a preferred point of keeps theirs; a point both have is the
     // winner's (and takes the preference when only the loser's was preferred).
     connection.execute(
@@ -1163,28 +1210,28 @@ fn merge_points(connection: &Connection, loser: &str, winner: &str) -> Result<(u
             AND NOT EXISTS (SELECT 1 FROM contact_point w WHERE w.person_id = ?2 AND w.kind = contact_point.kind AND w.preferred = 1)
             AND EXISTS (SELECT 1 FROM contact_point l WHERE l.person_id = ?1 AND l.kind = contact_point.kind
                          AND l.normalized = contact_point.normalized AND l.preferred = 1)",
-        [loser, winner],
+        rusqlite::params![loser_bytes, winner_bytes],
     )?;
     let same = connection.execute(
         "DELETE FROM contact_point WHERE person_id = ?1 AND EXISTS (
            SELECT 1 FROM contact_point w WHERE w.person_id = ?2
               AND w.kind = contact_point.kind AND w.normalized = contact_point.normalized)",
-        [loser, winner],
+        rusqlite::params![loser_bytes, winner_bytes],
     )?;
     connection.execute(
         "UPDATE contact_point SET preferred = 0
           WHERE person_id = ?1 AND preferred = 1
             AND EXISTS (SELECT 1 FROM contact_point w WHERE w.person_id = ?2 AND w.kind = contact_point.kind AND w.preferred = 1)",
-        [loser, winner],
+        rusqlite::params![loser_bytes, winner_bytes],
     )?;
     let base: f64 = connection.query_row(
         "SELECT COALESCE(MAX(position), 0) FROM contact_point WHERE person_id = ?1",
-        [winner],
+        [winner_bytes],
         |row| row.get(0),
     )?;
     let moved = connection.execute(
         "UPDATE contact_point SET person_id = ?2, position = position + ?3 WHERE person_id = ?1",
-        rusqlite::params![loser, winner, base],
+        rusqlite::params![loser_bytes, winner_bytes, base],
     )?;
     Ok((moved, same))
 }
@@ -1196,6 +1243,8 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: MergePersonInput = ctx.parse_input()?;
     let connection = ctx.connection();
     let (loser, winner) = (input.from.as_str(), input.into.as_str());
+    let loser_bytes = crate::id::parse_id_bytes(loser)?;
+    let winner_bytes = crate::id::parse_id_bytes(winner)?;
 
     // Blanks are filled from the person who goes; what the survivor says stands.
     connection.execute(
@@ -1212,7 +1261,7 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
            cadence_days = COALESCE(person.cadence_days, l.cadence_days)
          FROM (SELECT * FROM person WHERE id = ?1) AS l
          WHERE person.id = ?2",
-        [loser, winner],
+        rusqlite::params![loser_bytes, winner_bytes],
     )?;
 
     // Every store that followed either is still followed, each against its own statement.
@@ -1220,7 +1269,7 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     // refuses a followed one.)
     let followed: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM source WHERE entity_id = ?1)",
-        [loser],
+        [loser_bytes],
         |row| row.get(0),
     )?;
     let sources = if followed {
@@ -1239,23 +1288,23 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         "DELETE FROM event_guest
           WHERE person_id = ?1
             AND event_id IN (SELECT event_id FROM event_guest WHERE person_id = ?2)",
-        [loser, winner],
+        rusqlite::params![loser_bytes, winner_bytes],
     )?;
     let guests = connection.execute(
         "UPDATE event_guest SET person_id = ?2 WHERE person_id = ?1",
-        [loser, winner],
+        rusqlite::params![loser_bytes, winner_bytes],
     )?;
     // What was captured inside the loser (a receipt, a scan) is the survivor's now.
     crate::commands::entity::repoint_homes(ctx, loser, winner)?;
     let readings = connection.execute(
         "UPDATE reading SET person_id = ?2 WHERE person_id = ?1",
-        [loser, winner],
+        rusqlite::params![loser_bytes, winner_bytes],
     )?;
     // A day the survivor has a figure for is theirs; the rest move (the loser's leftovers go with
     // the purge).
     let measurements = connection.execute(
         "UPDATE OR IGNORE measurement SET person_id = ?2 WHERE person_id = ?1",
-        [loser, winner],
+        rusqlite::params![loser_bytes, winner_bytes],
     )?;
 
     let mut purged = Vec::new();
@@ -1337,7 +1386,7 @@ fn known_people(ctx: &CommandCtx<'_, '_>) -> Result<Known> {
     let rows = people
         .query_map([], |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                crate::id::get_id(row, 0)?,
                 row.get::<_, String>(1)?,
                 Fields {
                     given: row.get(2)?,
@@ -1365,7 +1414,7 @@ fn known_people(ctx: &CommandCtx<'_, '_>) -> Result<Known> {
     let rows = points
         .query_map([], |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                crate::id::get_id(row, 0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
             ))
@@ -1387,7 +1436,7 @@ fn known_people(ctx: &CommandCtx<'_, '_>) -> Result<Known> {
     let rows = dates
         .query_map([], |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                crate::id::get_id(row, 0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
             ))
@@ -1548,15 +1597,17 @@ fn write_points(
     card: &Card,
     which: &[usize],
 ) -> Result<()> {
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     for &index in which {
         let point = &card.points[index];
         let key = reach_key(point.kind, &point.value);
+        let point_bytes = crate::id::parse_id_bytes(&ctx.next_id())?;
         ctx.connection().execute(
             "INSERT OR IGNORE INTO contact_point (id, person_id, kind, value, normalized, label, preferred, position)
              SELECT ?1, ?2, k.code, ?4, ?5, ?6, 0,
                     (SELECT COALESCE(MAX(position), 0) + 1 FROM contact_point WHERE person_id = ?2)
                FROM vocab k WHERE k.domain = 'contact_point_kind' AND k.code = ?3",
-            rusqlite::params![ctx.next_id(), person, point.kind, point.value.trim(), key, point.label],
+            rusqlite::params![point_bytes, person_bytes, point.kind, point.value.trim(), key, point.label],
         )?;
     }
     Ok(())
@@ -1646,13 +1697,14 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
                         updated_before
                             .entry(person.clone())
                             .or_insert(revision_head(ctx.connection(), &person)?);
+                        let person_bytes = crate::id::parse_id_bytes(&person)?;
                         let f = &adds.fields;
                         ctx.connection().execute(
                             "UPDATE person SET given = COALESCE(given, ?2), family = COALESCE(family, ?3),
                                     phonetic = COALESCE(phonetic, ?4), nickname = COALESCE(nickname, ?5),
                                     org = COALESCE(org, ?6), role = COALESCE(role, ?7) WHERE id = ?1",
                             rusqlite::params![
-                                person, f.given, f.family, f.phonetic, f.nickname, f.org, f.role
+                                person_bytes, f.given, f.family, f.phonetic, f.nickname, f.org, f.role
                             ],
                         )?;
                         write_dates(ctx, &person, &card.dates, &adds.dates)?;
@@ -1726,9 +1778,10 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
 }
 
 fn revision_head(connection: &rusqlite::Connection, id: &str) -> Result<i64> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(connection.query_row(
         "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?)
 }
@@ -1774,11 +1827,14 @@ fn export(ctx: &CommandCtx<'_, '_>, csv: bool) -> Result<Json> {
     let (list, person) = (input.list_id.as_deref(), input.person_id.as_deref());
     let mut file_name = "People".to_owned();
     if let Some(of) = list.or(person) {
+        let of_bytes = crate::id::parse_id_bytes(of)?;
         let title: Option<String> = ctx
             .connection()
-            .query_row("SELECT title FROM entity WHERE id = ?1", [of], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT title FROM entity WHERE id = ?1",
+                [of_bytes],
+                |row| row.get(0),
+            )
             .ok();
         file_name = title.map_or_else(|| "People".to_owned(), |t| file_stem(&t));
     }
@@ -1837,6 +1893,8 @@ fn cards_of(
     person: Option<&str>,
     include_owner: bool,
 ) -> Result<Vec<Card>> {
+    let list_bytes = crate::id::parse_opt_id_bytes(list)?;
+    let person_bytes = crate::id::parse_opt_id_bytes(person)?;
     let mut people = connection.prepare_cached(
         "SELECT e.id, e.title, p.given, p.family, p.phonetic, p.nickname, p.org, p.role
            FROM entity e JOIN person p ON p.id = e.id
@@ -1847,27 +1905,31 @@ fn cards_of(
           ORDER BY e.title COLLATE NOCASE, e.created_at, e.id",
     )?;
     let rows = people
-        .query_map(rusqlite::params![list, person, include_owner], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                Card {
-                    name: row.get(1)?,
-                    given: row.get(2)?,
-                    family: row.get(3)?,
-                    phonetic: row.get(4)?,
-                    nickname: row.get(5)?,
-                    org: row.get(6)?,
-                    role: row.get(7)?,
-                    ..Card::default()
-                },
-            ))
-        })?
+        .query_map(
+            rusqlite::params![list_bytes, person_bytes, include_owner],
+            |row| {
+                Ok((
+                    crate::id::get_id(row, 0)?,
+                    Card {
+                        name: row.get(1)?,
+                        given: row.get(2)?,
+                        family: row.get(3)?,
+                        phonetic: row.get(4)?,
+                        nickname: row.get(5)?,
+                        org: row.get(6)?,
+                        role: row.get(7)?,
+                        ..Card::default()
+                    },
+                ))
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut points = connection.prepare_cached(
         "SELECT kind, value, label FROM contact_point WHERE person_id = ?1 ORDER BY position",
     )?;
     let mut cards = Vec::with_capacity(rows.len());
     for (id, mut card) in rows {
+        let id_bytes = crate::id::parse_id_bytes(&id)?;
         let blank = |value: &mut Option<String>| {
             if value.as_deref().is_some_and(|v| v.trim().is_empty()) {
                 *value = None;
@@ -1896,7 +1958,7 @@ fn cards_of(
             })
             .collect();
         card.points = points
-            .query_map([&id], |row| {
+            .query_map([id_bytes], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,

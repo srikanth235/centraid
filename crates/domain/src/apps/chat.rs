@@ -1,6 +1,8 @@
 use rusqlite::Row;
 
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc, param, read};
+use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc_id, desc_int, param, read};
+
+use super::{id, instant, opt_blob_hash, opt_id, opt_instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadSummary {
@@ -13,10 +15,10 @@ pub struct ThreadSummary {
 impl ThreadSummary {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             scope: row.get("scope")?,
-            at: row.get("at")?,
+            at: instant(row, "at")?,
         })
     }
 }
@@ -32,10 +34,10 @@ pub struct ThreadDetail {
 impl ThreadDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             scope: row.get("scope")?,
-            updated_at: row.get("updated_at")?,
+            updated_at: instant(row, "updated_at")?,
         })
     }
 }
@@ -55,14 +57,14 @@ pub struct MessageRow {
 impl MessageRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            thread_id: row.get("thread_id")?,
+            thread_id: id(row, "thread_id")?,
             ordinal: row.get("ordinal")?,
             role: row.get("role")?,
             text: row.get("text")?,
             outcome: row.get("outcome")?,
             refusal: row.get("refusal")?,
             notice: row.get("notice")?,
-            created_at: row.get("created_at")?,
+            created_at: instant(row, "created_at")?,
         })
     }
 }
@@ -82,14 +84,14 @@ pub struct MessageCardRow {
 impl MessageCardRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            thread_id: row.get("thread_id")?,
+            thread_id: id(row, "thread_id")?,
             ordinal: row.get("ordinal")?,
             position: row.get("position")?,
-            entity_id: row.get("entity_id")?,
+            entity_id: opt_id(row, "entity_id")?,
             qualifier: row.get("qualifier")?,
             entity_kind: row.get("entity_kind")?,
             entity_title: row.get("entity_title")?,
-            entity_deleted_at: row.get("entity_deleted_at")?,
+            entity_deleted_at: opt_instant(row, "entity_deleted_at")?,
         })
     }
 }
@@ -111,16 +113,16 @@ pub struct MessageAttachmentRow {
 impl MessageAttachmentRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            thread_id: row.get("thread_id")?,
+            thread_id: id(row, "thread_id")?,
             ordinal: row.get("ordinal")?,
             position: row.get("position")?,
             form: row.get("form")?,
             label: row.get("label")?,
-            entity_id: row.get("entity_id")?,
-            thumb: row.get("thumb")?,
+            entity_id: opt_id(row, "entity_id")?,
+            thumb: opt_blob_hash(row, "thumb")?,
             entity_kind: row.get("entity_kind")?,
             entity_title: row.get("entity_title")?,
-            entity_deleted_at: row.get("entity_deleted_at")?,
+            entity_deleted_at: opt_instant(row, "entity_deleted_at")?,
         })
     }
 }
@@ -136,7 +138,7 @@ pub struct ConceptRow {
 impl ConceptRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             key: row.get("key")?,
             title: row.get("title")?,
@@ -157,7 +159,7 @@ pub const THREADS: Read<ThreadSummary> = read(
         reads: &["thread"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     ThreadSummary::of,
 );

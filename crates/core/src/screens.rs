@@ -146,9 +146,6 @@ pub enum VaultRequest {
     RefreshDestination(wire::RefreshDestinationRequest),
     ForgetDestination(wire::ForgetDestinationRequest),
     UndoHeld(wire::UndoHeldRequest),
-    Handoff(wire::HandoffRequest),
-    Settle(wire::SettleRequest),
-    Reconcile(wire::ReconcileRequest),
     Pins(wire::PinsRequest),
     FetchOriginal(wire::FetchOriginalRequest),
     Releasable(wire::ReleasableRequest),
@@ -175,9 +172,6 @@ impl VaultRequest {
             Self::RefreshDestination(r) => K::RefreshDestination(r),
             Self::ForgetDestination(r) => K::ForgetDestination(r),
             Self::UndoHeld(r) => K::UndoHeld(r),
-            Self::Handoff(r) => K::Handoff(r),
-            Self::Settle(r) => K::Settle(r),
-            Self::Reconcile(r) => K::Reconcile(r),
             Self::Pins(r) => K::Pins(r),
             Self::FetchOriginal(r) => K::FetchOriginal(r),
             Self::Releasable(r) => K::Releasable(r),
@@ -757,6 +751,131 @@ impl crate::rooms::RoomCtx for HandleState {
         input: &serde_json::Value,
         invoke_key: &str,
     ) -> Result<centraid_vault::commands::CommandOutcome> {
+        if name == "locker.export" {
+            if let Some(front) = self.foreground_if_shelved() {
+                return crate::rooms::RoomCtx::command(&*front, name, input, invoke_key);
+            }
+            if !self.locker_session_live(true) {
+                return Err(crate::error::CoreError::InvalidRequest {
+                    detail: "unlock Locker before exporting".to_owned(),
+                });
+            }
+            let (key, expected_key_id) = {
+                let session = self
+                    .locker_session
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Some(active) = session.as_ref() else {
+                    return Err(crate::error::CoreError::InvalidRequest {
+                        detail: "unlock Locker before exporting".to_owned(),
+                    });
+                };
+                (active.key.clone(), active.key_id.clone())
+            };
+            let mut outcome = HandleState::command(self, name, input, invoke_key)?;
+            if let Some(items) = outcome
+                .output
+                .get_mut("items")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                for item in items {
+                    if let Some(fields) = item
+                        .get_mut("fields")
+                        .and_then(serde_json::Value::as_array_mut)
+                    {
+                        for field in fields {
+                            let sealed = field
+                                .get("sealed")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            let key_id = field
+                                .get("key_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            let field_id = field
+                                .get("field_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            if let (Some(ct), Some(kid), Some(fid)) = (sealed, key_id, field_id) {
+                                if kid != expected_key_id {
+                                    return Err(crate::error::CoreError::InvalidRequest {
+                                        detail: "a Locker field belongs to a different key"
+                                            .to_owned(),
+                                    });
+                                }
+                                let plaintext =
+                                    centraid_vault::custody::locker_key::decrypt_under_locker_key(
+                                        key.as_bytes(),
+                                        &kid,
+                                        &fid,
+                                        &ct,
+                                    )
+                                    .map_err(|error| {
+                                        crate::error::CoreError::InvalidRequest {
+                                            detail: error.to_string(),
+                                        }
+                                    })?;
+                                if let Some(obj) = field.as_object_mut() {
+                                    obj.remove("sealed");
+                                    obj.remove("key_id");
+                                    obj.insert(
+                                        "value".to_owned(),
+                                        serde_json::Value::String(plaintext),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if let Some(passkeys) = item
+                        .get_mut("passkeys")
+                        .and_then(serde_json::Value::as_array_mut)
+                    {
+                        for passkey in passkeys {
+                            let sealed = passkey
+                                .get("private_key")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            let key_id = passkey
+                                .get("key_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            let passkey_id = passkey
+                                .get("passkey_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned);
+                            if let (Some(ct), Some(kid), Some(pid)) = (sealed, key_id, passkey_id) {
+                                if kid != expected_key_id {
+                                    return Err(crate::error::CoreError::InvalidRequest {
+                                        detail: "a Locker passkey belongs to a different key"
+                                            .to_owned(),
+                                    });
+                                }
+                                let plaintext =
+                                    centraid_vault::custody::locker_key::decrypt_under_locker_key(
+                                        key.as_bytes(),
+                                        &kid,
+                                        &pid,
+                                        &ct,
+                                    )
+                                    .map_err(|error| {
+                                        crate::error::CoreError::InvalidRequest {
+                                            detail: error.to_string(),
+                                        }
+                                    })?;
+                                if let Some(obj) = passkey.as_object_mut() {
+                                    obj.remove("key_id");
+                                    obj.insert(
+                                        "private_key".to_owned(),
+                                        serde_json::Value::String(plaintext),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return Ok(outcome);
+        }
         HandleState::command(self, name, input, invoke_key)
     }
 
@@ -883,7 +1002,7 @@ impl crate::rooms::RoomCtx for HandleState {
                             Ok(answer) => Ok(answer),
                             Err(centraid_search::SearchError::NoSearchableWords { .. }) => {
                                 Ok(centraid_search::Answer::Data {
-                                    page: centraid_domain::page::Page {
+                                    page: centraid_search::Page {
                                         rows: Vec::new(),
                                         next: None,
                                     },

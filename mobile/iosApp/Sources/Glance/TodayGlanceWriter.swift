@@ -14,13 +14,25 @@ enum TodayGlanceWriter {
         }
     }
 
+    private static let widgetKinds = [
+        "dev.centraid.widget.upnext",
+        "dev.centraid.widget.reminders",
+    ]
+
     static func keep(
         _ document: Data,
         in directory: URL? = TodayGlanceSnapshot.containerURL(),
-        reload: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+        reload: () -> Void = {
+            for kind in TodayGlanceWriter.widgetKinds {
+                WidgetCenter.shared.reloadTimelines(ofKind: kind)
+            }
+        }
     ) throws {
         guard let directory else { throw Failure.noContainer }
         var file = directory.appendingPathComponent(TodayGlanceSnapshot.fileName)
+        if let existing = try? Data(contentsOf: file), existing == document {
+            return
+        }
         do {
             try document.write(
                 to: file,
@@ -36,9 +48,13 @@ enum TodayGlanceWriter {
     }
 
     static func clear() {
-        guard let url = TodayGlanceSnapshot.containerURL()?.appendingPathComponent(TodayGlanceSnapshot.fileName) else { return }
+        guard let url = TodayGlanceSnapshot.containerURL()?.appendingPathComponent(TodayGlanceSnapshot.fileName),
+              FileManager.default.fileExists(atPath: url.path)
+        else { return }
         try? FileManager.default.removeItem(at: url)
-        WidgetCenter.shared.reloadAllTimelines()
+        for kind in widgetKinds {
+            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+        }
     }
 
 }

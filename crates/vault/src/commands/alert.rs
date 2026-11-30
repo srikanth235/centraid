@@ -57,8 +57,12 @@ fn pre_snooze(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     let held: bool = ctx.connection().query_row(
         "SELECT EXISTS (SELECT 1 FROM reminder WHERE entity_id = ?1
-            AND ifnull(date_id, '') = ifnull(?2, '') AND ifnull(field_id, '') = ifnull(?3, ''))",
-        rusqlite::params![entity_id, date_id, field_id],
+            AND ifnull(date_id, x'') = ifnull(?2, x'') AND ifnull(field_id, x'') = ifnull(?3, x''))",
+        rusqlite::params![
+            crate::id::parse_id_bytes(entity_id)?,
+            crate::id::parse_opt_id_bytes(date_id)?,
+            crate::id::parse_opt_id_bytes(field_id)?,
+        ],
         |row| row.get(0),
     )?;
     Ok((!held).then(|| format!("“{title}” has no reminder there to snooze")))
@@ -67,7 +71,7 @@ fn pre_snooze(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn is_open(connection: &Connection, id: &str) -> Result<bool> {
     Ok(connection.query_row(
         "SELECT status = 'open' FROM task WHERE id = ?1",
-        [id],
+        [crate::id::parse_id_bytes(id)?],
         |row| row.get(0),
     )?)
 }
@@ -75,16 +79,24 @@ fn is_open(connection: &Connection, id: &str) -> Result<bool> {
 fn snooze(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let (entity_id, date_id, field_id) = target_of(ctx)?;
     let until = temporal::canonical(ctx.required_str("until")?);
+    let until_ms = crate::clock::parse_iso_ms(&until).ok_or_else(|| {
+        crate::error::VaultError::InvalidInput {
+            name: "until".to_owned(),
+            detail: "not an ISO-8601 UTC instant".to_owned(),
+        }
+    })?;
     let connection = ctx.connection();
     connection.execute(
-        "DELETE FROM snooze WHERE entity_id = ?1
-            AND ifnull(date_id, '') = ifnull(?2, '') AND ifnull(field_id, '') = ifnull(?3, '')",
-        rusqlite::params![entity_id, date_id, field_id],
-    )?;
-    connection.execute(
-        "INSERT INTO snooze (entity_id, entity_kind, date_id, field_id, until)
-         SELECT id, kind, ?2, ?3, ?4 FROM entity WHERE id = ?1",
-        rusqlite::params![entity_id, date_id, field_id, until],
+        "UPDATE reminder SET snoozed_until = ?4
+          WHERE entity_id = ?1
+            AND ifnull(date_id, x'') = ifnull(?2, x'')
+            AND ifnull(field_id, x'') = ifnull(?3, x'')",
+        rusqlite::params![
+            crate::id::parse_id_bytes(entity_id)?,
+            crate::id::parse_opt_id_bytes(date_id)?,
+            crate::id::parse_opt_id_bytes(field_id)?,
+            until_ms,
+        ],
     )?;
     ctx.mark_for_index(entity_id);
     Ok(serde_json::json!({ "entity_id": entity_id, "until": until }))

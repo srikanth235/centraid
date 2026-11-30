@@ -101,8 +101,13 @@ pub fn census(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<Option<Or
         .map_err(|error| crate::error::VaultError::Invariant {
             context: format!("the content store could not list what it holds: {error}"),
         })?;
-    let kept_json = serde_json::to_string(&kept_albums.iter().collect::<Vec<_>>())
-        .unwrap_or_else(|_| "[]".to_owned());
+    let kept_hex_json = serde_json::to_string(
+        &kept_albums
+            .iter()
+            .filter_map(|id| crate::id::try_parse_id_bytes(id).map(hex::encode))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_else(|_| "[]".to_owned());
     let rows: Vec<(String, i64, bool)> = vault.read(|connection| {
         let mut statement = connection.prepare(
             "WITH originals(hash) AS (
@@ -120,13 +125,17 @@ pub fn census(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<Option<Or
                             FROM photo p JOIN entity e ON e.id = p.id
                             JOIN edge g ON g.rel = 'contains' AND g.to_id = p.id
                            WHERE e.deleted_at IS NULL
-                             AND g.from_id IN (SELECT value FROM json_each(?1))
+                             AND g.from_id IN (SELECT unhex(value) FROM json_each(?1))
                              AND (p.blob = o.hash OR p.motion_blob = o.hash)
                       )
                  FROM originals o JOIN blob b ON b.hash = o.hash",
         )?;
-        let rows = statement.query_map([kept_json], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? != 0))
+        let rows = statement.query_map([kept_hex_json], |row| {
+            Ok((
+                crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?),
+                row.get(1)?,
+                row.get::<_, i64>(2)? != 0,
+            ))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
@@ -154,8 +163,13 @@ pub fn kept_hashes(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<BTre
     if kept_albums.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let kept_json = serde_json::to_string(&kept_albums.iter().collect::<Vec<_>>())
-        .unwrap_or_else(|_| "[]".to_owned());
+    let kept_hex_json = serde_json::to_string(
+        &kept_albums
+            .iter()
+            .filter_map(|id| crate::id::try_parse_id_bytes(id).map(hex::encode))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_else(|_| "[]".to_owned());
     vault.read(|connection| {
         let mut statement = connection.prepare(
             "SELECT p.blob
@@ -163,16 +177,18 @@ pub fn kept_hashes(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<BTre
                JOIN entity e ON e.id = p.id
                JOIN edge g ON g.rel = 'contains' AND g.to_id = p.id
               WHERE e.deleted_at IS NULL
-                AND g.from_id IN (SELECT value FROM json_each(?1))
+                AND g.from_id IN (SELECT unhex(value) FROM json_each(?1))
              UNION
              SELECT p.motion_blob
                FROM photo p
                JOIN entity e ON e.id = p.id
                JOIN edge g ON g.rel = 'contains' AND g.to_id = p.id
               WHERE e.deleted_at IS NULL AND p.motion_blob IS NOT NULL
-                AND g.from_id IN (SELECT value FROM json_each(?1))",
+                AND g.from_id IN (SELECT unhex(value) FROM json_each(?1))",
         )?;
-        let rows = statement.query_map([kept_json], |row| row.get::<_, String>(0))?;
+        let rows = statement.query_map([kept_hex_json], |row| {
+            Ok(crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?))
+        })?;
         Ok(rows.collect::<rusqlite::Result<BTreeSet<_>>>()?)
     })
 }
@@ -195,17 +211,25 @@ pub fn never_freed(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<BTre
 /// # Errors
 /// [`crate::error::VaultError`] for anything SQLite refused.
 pub fn assets_for_hashes(vault: &Vault, hashes: &[String]) -> Result<Vec<String>> {
-    if hashes.is_empty() {
+    let decoded: Vec<rusqlite::types::Value> = hashes
+        .iter()
+        .filter_map(|h| {
+            crate::blob::decode_hash(h).map(|b| rusqlite::types::Value::Blob(b.to_vec()))
+        })
+        .collect();
+    if decoded.is_empty() {
         return Ok(Vec::new());
     }
-    let hashes_json = serde_json::to_string(hashes).unwrap_or_else(|_| "[]".to_owned());
+    let placeholders = (1..=decoded.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!("SELECT p.id FROM photo p WHERE p.blob IN ({placeholders}) ORDER BY p.id");
     vault.read(|connection| {
-        let mut statement = connection.prepare(
-            "SELECT p.id FROM photo p
-              WHERE p.blob IN (SELECT value FROM json_each(?1))
-              ORDER BY p.id",
-        )?;
-        let rows = statement.query_map([hashes_json], |row| row.get::<_, String>(0))?;
+        let mut statement = connection.prepare(&sql)?;
+        let rows = statement.query_map(rusqlite::params_from_iter(decoded.iter()), |row| {
+            crate::id::get_id(row, 0)
+        })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })
 }
@@ -219,21 +243,34 @@ pub fn assets_for_hashes(vault: &Vault, hashes: &[String]) -> Result<Vec<String>
 /// # Errors
 /// [`crate::error::VaultError`] for anything SQLite refused.
 pub fn live_assets_for_hashes(vault: &Vault, hashes: &[String]) -> Result<Vec<(String, String)>> {
-    if hashes.is_empty() {
+    let decoded: Vec<rusqlite::types::Value> = hashes
+        .iter()
+        .filter_map(|h| {
+            crate::blob::decode_hash(h).map(|b| rusqlite::types::Value::Blob(b.to_vec()))
+        })
+        .collect();
+    if decoded.is_empty() {
         return Ok(Vec::new());
     }
-    let hashes_json = serde_json::to_string(hashes).unwrap_or_else(|_| "[]".to_owned());
+    let placeholders = (1..=decoded.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT p.blob, p.id
+           FROM photo p
+           JOIN entity e ON e.id = p.id
+          WHERE e.deleted_at IS NULL
+            AND p.blob IN ({placeholders})
+          ORDER BY p.id"
+    );
     vault.read(|connection| {
-        let mut statement = connection.prepare(
-            "SELECT p.blob, p.id
-               FROM photo p
-               JOIN entity e ON e.id = p.id
-              WHERE e.deleted_at IS NULL
-                AND p.blob IN (SELECT value FROM json_each(?1))
-              ORDER BY p.id",
-        )?;
-        let rows = statement.query_map([hashes_json], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        let mut statement = connection.prepare(&sql)?;
+        let rows = statement.query_map(rusqlite::params_from_iter(decoded.iter()), |row| {
+            Ok((
+                crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?),
+                crate::id::get_id(row, 1)?,
+            ))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })

@@ -1,9 +1,12 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, Param, ParamTy, Read, ReadDecl, Shape, asc, desc, param, read};
+use crate::read::{
+    DEFAULT_PAGE, Param, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int,
+    param, read,
+};
 
-use super::{Held, Titled, Trashed, trash};
+use super::{Held, Titled, Trashed, id, instant, opt_id, opt_instant, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountSummary {
@@ -30,10 +33,14 @@ pub struct AccountImportRef {
 
 impl AccountImportRef {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        let account_id = id(row, "account_id")?;
+        let external_ref = row
+            .get::<_, Option<String>>("external_ref")?
+            .filter(|r| r != &account_id);
         Ok(Self {
-            account_id: row.get("account_id")?,
+            account_id,
             currency: row.get("currency")?,
-            external_ref: row.get("external_ref")?,
+            external_ref,
         })
     }
 }
@@ -72,7 +79,7 @@ pub struct MatchCandidate {
 impl MatchProposalRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            hand_id: row.get("hand_id")?,
+            hand_id: id(row, "hand_id")?,
             hand_title: row.get("hand_title")?,
             hand_day: row.get("hand_day")?,
             amount_minor: row.get("amount_minor")?,
@@ -84,7 +91,7 @@ impl MatchProposalRow {
 impl MatchCandidate {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            statement_id: row.get("statement_id")?,
+            statement_id: id(row, "statement_id")?,
             statement_title: row.get("statement_title")?,
             statement_day: row.get("statement_day")?,
         })
@@ -253,15 +260,15 @@ fn day_distance(first: &str, last: &str) -> Option<i64> {
 impl AccountSummary {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             account_type: row.get("account_type")?,
             currency: row.get("currency")?,
             opening_minor: row.get("opening_minor")?,
             opening_on: row.get("opening_on")?,
             on_budget: row.get::<_, i64>("on_budget")? != 0,
-            archived_at: row.get("archived_at")?,
-            starred_at: row.get("starred_at")?,
+            archived_at: opt_instant(row, "archived_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
         })
     }
 }
@@ -290,7 +297,7 @@ pub struct AccountLayout {
 impl AccountLayout {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             config: row.get("config")?,
         })
     }
@@ -319,9 +326,9 @@ pub struct TxnSummary {
 impl TxnSummary {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            account_id: row.get("account_id")?,
+            account_id: id(row, "account_id")?,
             account_title: row.get("account_title")?,
             currency: row.get("currency")?,
             posted_on: row.get("posted_on")?,
@@ -329,8 +336,8 @@ impl TxnSummary {
             status: row.get("status")?,
             entered: row.get("entered")?,
             memo: row.get("memo")?,
-            starred_at: row.get("starred_at")?,
-            category_id: row.get("category_id")?,
+            starred_at: opt_instant(row, "starred_at")?,
+            category_id: opt_id(row, "category_id")?,
             category_title: row.get("category_title")?,
             transfer: row.get("transfer")?,
         })
@@ -360,9 +367,9 @@ pub struct TxnDetail {
 impl TxnDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            account_id: row.get("account_id")?,
+            account_id: id(row, "account_id")?,
             account_title: row.get("account_title")?,
             currency: row.get("currency")?,
             posted_on: row.get("posted_on")?,
@@ -372,10 +379,10 @@ impl TxnDetail {
             memo: row.get("memo")?,
             original_amount_minor: row.get("original_amount_minor")?,
             original_currency: row.get("original_currency")?,
-            starred_at: row.get("starred_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
-            updated_at: row.get("updated_at")?,
+            updated_at: instant(row, "updated_at")?,
         })
     }
 }
@@ -393,9 +400,9 @@ pub struct TxnSplit {
 impl TxnSplit {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            txn_id: row.get("txn_id")?,
+            txn_id: id(row, "txn_id")?,
             position: row.get("position")?,
-            category_id: row.get("category_id")?,
+            category_id: id(row, "category_id")?,
             category_title: row.get("category_title")?,
             amount_minor: row.get("amount_minor")?,
             memo: row.get("memo")?,
@@ -414,10 +421,10 @@ pub struct TxnSource {
 impl TxnSource {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             stated_title: row.get("stated_title")?,
             stated: row.get("stated")?,
-            seen_at: row.get("seen_at")?,
+            seen_at: instant(row, "seen_at")?,
         })
     }
 }
@@ -439,8 +446,8 @@ pub struct TransferPair {
 impl TransferPair {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            a_id: row.get("a_id")?,
-            b_id: row.get("b_id")?,
+            a_id: id(row, "a_id")?,
+            b_id: id(row, "b_id")?,
             a_title: row.get("a_title")?,
             b_title: row.get("b_title")?,
             a_minor: row.get("a_minor")?,
@@ -522,7 +529,7 @@ impl BudgetConflict {
 impl BudgetRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            category_id: row.get("category_id")?,
+            category_id: id(row, "category_id")?,
             category_title: row.get("category_title")?,
             month: row.get("month")?,
             amount_minor: row.get("amount_minor")?,
@@ -542,9 +549,9 @@ pub struct CategoryRow {
 impl CategoryRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            parent_id: row.get("parent_id")?,
+            parent_id: opt_id(row, "parent_id")?,
             color: row.get("color")?,
         })
     }
@@ -553,7 +560,10 @@ impl CategoryRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuleRow {
     pub id: String,
-    pub pattern: String,
+    pub match_mode: String,
+    pub match_text: String,
+    pub min_minor: Option<i64>,
+    pub max_minor: Option<i64>,
     pub display_name: Option<String>,
     pub category_id: String,
     pub category_title: String,
@@ -563,10 +573,13 @@ pub struct RuleRow {
 impl RuleRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            pattern: row.get("pattern")?,
+            id: id(row, "id")?,
+            match_mode: row.get("match_mode")?,
+            match_text: row.get("match_text")?,
+            min_minor: row.get("min_minor")?,
+            max_minor: row.get("max_minor")?,
             display_name: row.get("display_name")?,
-            category_id: row.get("category_id")?,
+            category_id: id(row, "category_id")?,
             category_title: row.get("category_title")?,
             position: row.get("position")?,
         })
@@ -583,7 +596,7 @@ pub struct CheckpointRow {
 impl CheckpointRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            account_id: row.get("account_id")?,
+            account_id: id(row, "account_id")?,
             day: row.get("day")?,
             balance_minor: row.get("balance_minor")?,
         })
@@ -605,8 +618,8 @@ pub struct MatchDismissalRow {
 impl MatchDismissalRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            hand_id: row.get("hand_id")?,
-            statement_id: row.get("statement_id")?,
+            hand_id: id(row, "hand_id")?,
+            statement_id: id(row, "statement_id")?,
             hand_title: row.get("hand_title")?,
             statement_title: row.get("statement_title")?,
             hand_day: row.get("hand_day")?,
@@ -640,7 +653,7 @@ pub struct EntityRef {
 impl EntityRef {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             title: row.get("title")?,
         })
@@ -661,7 +674,7 @@ pub struct Id(pub String);
 
 impl Id {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self(row.get("id")?))
+        Ok(Self(id(row, "id")?))
     }
 }
 
@@ -679,8 +692,8 @@ const CATEGORY_PARAM: &[Param] = &[param("category", ParamTy::Id)];
 const FILTERED_ACTIVITY_PARAMS: &[Param] = &[
     param("from_day", ParamTy::Day),
     param("to_day", ParamTy::Day),
-    param("account_id", ParamTy::Text),
-    param("category_id", ParamTy::Text),
+    param("account_id", ParamTy::OptId),
+    param("category_id", ParamTy::OptId),
     param("pending_only", ParamTy::Int),
     param("uncategorized_only", ParamTy::Int),
 ];
@@ -725,16 +738,15 @@ pub const RECURRING_OBSERVATIONS: Read<RecurringObservation> = read(
               WHERE t.account_id = :account AND t.entered = 'statement' \
                 AND t.status = 'posted' AND e.deleted_at IS NULL \
                 AND t.amount_minor < 0 \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id) \
+                AND t.transfer_peer_id IS NULL \
                 AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
                 AND (:after_day IS NULL OR (t.posted_on, t.id) < (:after_day, :after_id)) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: RECURRING_PARAMS,
-        reads: &["txn", "transfer"],
+        reads: &["txn"],
         across: &["entity", "account"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("day", "after_day"), desc("id", "after_id")],
+        cursor: &[desc("day", "after_day"), desc_id("id", "after_id")],
     },
     RecurringObservation::of,
 );
@@ -749,7 +761,7 @@ pub const MATCH_PROPOSALS: Read<MatchProposalRow> = read(
         reads: &["txn", "txn_match_dismissal"],
         across: &["entity", "account"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("hand_day", "after_day"), asc("hand_id", "after_id")],
+        cursor: &[asc("hand_day", "after_day"), asc_id("hand_id", "after_id")],
     },
     MatchProposalRow::of,
 );
@@ -766,7 +778,7 @@ pub const MATCH_CANDIDATES: Read<MatchCandidate> = read(
         bound: DEFAULT_PAGE,
         cursor: &[
             asc("statement_day", "after_day"),
-            asc("statement_id", "after_id"),
+            asc_id("statement_id", "after_id"),
         ],
     },
     MatchCandidate::of,
@@ -817,7 +829,7 @@ pub const ACCOUNTS: Read<AccountSummary> = read(
         reads: &["account"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title", "after_title"), asc("id", "after_id")],
+        cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
     },
     AccountSummary::of,
 );
@@ -827,7 +839,7 @@ pub const ACCOUNT_IMPORT_REFS: Read<AccountImportRef> = read(
         name: "money.account_import_refs",
         shape: Shape::PagedList,
         sql: "SELECT e.id AS account_id, e.title AS title, a.currency AS currency, \
-                     CASE WHEN o.ref IS e.id THEN NULL ELSE o.ref END AS external_ref \
+                     o.ref AS external_ref \
               FROM entity e INDEXED BY entity_by_title \
               CROSS JOIN account a INDEXED BY sqlite_autoindex_account_1 ON a.id = e.id \
               LEFT JOIN origin o INDEXED BY origin_one_per_home \
@@ -839,7 +851,10 @@ pub const ACCOUNT_IMPORT_REFS: Read<AccountImportRef> = read(
         reads: &["account"],
         across: &["entity", "origin"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title", "after_title"), asc("account_id", "after_id")],
+        cursor: &[
+            asc("title", "after_title"),
+            asc_id("account_id", "after_id"),
+        ],
     },
     AccountImportRef::of,
 );
@@ -860,7 +875,10 @@ pub const ACCOUNTS_ARCHIVED: Read<AccountSummary> = read(
         reads: &["account"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("archived_at", "after_at"), desc("id", "after_id")],
+        cursor: &[
+            desc_int("archived_at", "after_at"),
+            desc_id("id", "after_id"),
+        ],
     },
     AccountSummary::of,
 );
@@ -931,8 +949,7 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
                       ORDER BY s.position LIMIT 1) AS category_id, \
                      (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
                       WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
-                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
-                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id)) AS transfer \
+                     (t.transfer_peer_id IS NOT NULL) AS transfer \
               FROM txn t INDEXED BY txn_by_day \
               JOIN entity e ON e.id = t.id \
               JOIN account a ON a.id = t.account_id \
@@ -940,10 +957,10 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
               WHERE e.deleted_at IS NULL AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: &[],
-        reads: &["txn", "account", "txn_split", "transfer"],
+        reads: &["txn", "account", "txn_split"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("posted_on", "after_day"), desc("id", "after_id")],
+        cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
     },
     TxnSummary::of,
 );
@@ -958,7 +975,7 @@ pub const TXN_ACTIVITY_FILTERED: Read<TxnSummary> = read(
         sql: "SELECT t.id AS id, e.title AS title, t.account_id AS account_id, \
                      ae.title AS account_title, a.currency AS currency, \
                      t.posted_on AS posted_on, \
-                     CASE WHEN :category_id <> '' THEN COALESCE(( \
+                     CASE WHEN :category_id <> x'' THEN COALESCE(( \
                          SELECT SUM(s.amount_minor) FROM txn_split s \
                          WHERE s.txn_id = t.id AND s.category_id = :category_id \
                      ), 0) ELSE t.amount_minor END AS amount_minor, \
@@ -968,16 +985,15 @@ pub const TXN_ACTIVITY_FILTERED: Read<TxnSummary> = read(
                       ORDER BY s.position LIMIT 1) AS category_id, \
                      (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
                       WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
-                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
-                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id)) AS transfer \
+                     (t.transfer_peer_id IS NOT NULL) AS transfer \
               FROM txn t INDEXED BY txn_by_day \
               JOIN entity e ON e.id = t.id \
               JOIN account a ON a.id = t.account_id \
               JOIN entity ae ON ae.id = a.id \
               WHERE e.deleted_at IS NULL \
                 AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND (:account_id = '' OR t.account_id = :account_id) \
-                AND (:category_id = '' OR EXISTS ( \
+                AND (:account_id = x'' OR t.account_id = :account_id) \
+                AND (:category_id = x'' OR EXISTS ( \
                     SELECT 1 FROM txn_split s \
                     WHERE s.txn_id = t.id AND s.category_id = :category_id \
                 )) \
@@ -988,10 +1004,10 @@ pub const TXN_ACTIVITY_FILTERED: Read<TxnSummary> = read(
                 AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: FILTERED_ACTIVITY_PARAMS,
-        reads: &["txn", "txn_split", "account", "transfer"],
+        reads: &["txn", "txn_split", "account"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("posted_on", "after_day"), desc("id", "after_id")],
+        cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
     },
     TxnSummary::of,
 );
@@ -1009,8 +1025,7 @@ pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
                       ORDER BY s.position LIMIT 1) AS category_id, \
                      (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
                       WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
-                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
-                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id)) AS transfer \
+                     (t.transfer_peer_id IS NOT NULL) AS transfer \
               FROM txn t INDEXED BY txn_by_account_day \
               JOIN entity e ON e.id = t.id \
               JOIN account a ON a.id = t.account_id \
@@ -1019,10 +1034,10 @@ pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
                 AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: ACCOUNT_PARAM,
-        reads: &["txn", "account", "txn_split", "transfer"],
+        reads: &["txn", "account", "txn_split"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("posted_on", "after_day"), desc("id", "after_id")],
+        cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
     },
     TxnSummary::of,
 );
@@ -1040,8 +1055,7 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
                       ORDER BY s.position LIMIT 1) AS category_id, \
                      (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
                       WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
-                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
-                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id)) AS transfer \
+                     (t.transfer_peer_id IS NOT NULL) AS transfer \
               FROM txn_split s INDEXED BY txn_split_by_category \
               JOIN txn t ON t.id = s.txn_id \
               JOIN entity e ON e.id = t.id \
@@ -1052,10 +1066,10 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
               GROUP BY s.txn_id \
               ORDER BY s.txn_id DESC LIMIT :n",
         params: CATEGORY_PARAM,
-        reads: &["txn_split", "txn", "account", "transfer"],
+        reads: &["txn_split", "txn", "account"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("id", "after_id")],
+        cursor: &[desc_id("id", "after_id")],
     },
     TxnSummary::of,
 );
@@ -1125,28 +1139,21 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
     ReadDecl {
         name: "money.txn_transfer",
         shape: Shape::BoundedChild,
-        sql: "SELECT tr.a AS a_id, tr.b AS b_id, \
+        sql: "SELECT ta.id AS a_id, tb.id AS b_id, \
                      ea.title AS a_title, eb.title AS b_title, \
                      ta.amount_minor AS a_minor, tb.amount_minor AS b_minor, \
                      aa.currency AS a_currency, ab.currency AS b_currency, \
                      ta.posted_on AS a_day, tb.posted_on AS b_day \
-              FROM transfer tr \
-              JOIN txn ta ON ta.id = tr.a JOIN entity ea ON ea.id = tr.a JOIN account aa ON aa.id = ta.account_id \
-              JOIN txn tb ON tb.id = tr.b JOIN entity eb ON eb.id = tr.b JOIN account ab ON ab.id = tb.account_id \
-              WHERE tr.a = :txn AND ea.deleted_at IS NULL AND eb.deleted_at IS NULL \
-              UNION ALL \
-              SELECT tr.a AS a_id, tr.b AS b_id, \
-                     ea.title AS a_title, eb.title AS b_title, \
-                     ta.amount_minor AS a_minor, tb.amount_minor AS b_minor, \
-                     aa.currency AS a_currency, ab.currency AS b_currency, \
-                     ta.posted_on AS a_day, tb.posted_on AS b_day \
-              FROM transfer tr \
-              JOIN txn ta ON ta.id = tr.a JOIN entity ea ON ea.id = tr.a JOIN account aa ON aa.id = ta.account_id \
-              JOIN txn tb ON tb.id = tr.b JOIN entity eb ON eb.id = tr.b JOIN account ab ON ab.id = tb.account_id \
-              WHERE tr.b = :txn AND ea.deleted_at IS NULL AND eb.deleted_at IS NULL \
+              FROM txn t \
+              JOIN txn ta ON ta.id = CASE WHEN t.id < t.transfer_peer_id THEN t.id ELSE t.transfer_peer_id END \
+              JOIN txn tb ON tb.id = CASE WHEN t.id < t.transfer_peer_id THEN t.transfer_peer_id ELSE t.id END \
+              JOIN entity ea ON ea.id = ta.id JOIN account aa ON aa.id = ta.account_id \
+              JOIN entity eb ON eb.id = tb.id JOIN account ab ON ab.id = tb.account_id \
+              WHERE t.id = :txn AND t.transfer_peer_id IS NOT NULL \
+                AND ea.deleted_at IS NULL AND eb.deleted_at IS NULL \
               LIMIT 3",
         params: TXN_PARAM,
-        reads: &["transfer", "txn", "account"],
+        reads: &["txn", "account"],
         across: &["entity"],
         bound: 2,
         cursor: &[],
@@ -1160,17 +1167,16 @@ pub const SPENDING_BY_CATEGORY: Read<SpendingTotal> = read(
         shape: Shape::PagedList,
         sql: "SELECT a.currency AS currency, SUM(s.amount_minor) AS total_minor, COUNT(*) AS line_count \
               FROM account a INDEXED BY account_by_currency \
-              CROSS JOIN txn t INDEXED BY txn_by_account_day ON t.account_id = a.id \
-              CROSS JOIN txn_split s ON s.txn_id = t.id \
+              CROSS JOIN txn_split s INDEXED BY txn_split_by_category \
+              CROSS JOIN txn t ON t.id = s.txn_id \
               CROSS JOIN entity e ON e.id = t.id \
               WHERE a.currency > :after_currency AND s.category_id = :category \
+                AND t.account_id = a.id \
                 AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND t.status = 'posted' AND e.deleted_at IS NULL \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id) \
+                AND t.status = 'posted' AND t.transfer_peer_id IS NULL AND e.deleted_at IS NULL \
               GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
         params: SPENDING_PARAMS,
-        reads: &["txn_split", "txn", "account", "transfer"],
+        reads: &["txn_split", "txn", "account"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("currency", "after_currency")],
@@ -1188,13 +1194,12 @@ pub const SPENDING_UNCATEGORIZED: Read<SpendingTotal> = read(
               CROSS JOIN txn t INDEXED BY txn_by_account_day ON t.account_id = a.id \
               CROSS JOIN entity e ON e.id = t.id \
               WHERE a.currency > :after_currency AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND t.status = 'posted' AND t.amount_minor < 0 AND e.deleted_at IS NULL \
+                AND t.status = 'posted' AND t.amount_minor < 0 AND t.transfer_peer_id IS NULL \
+                AND e.deleted_at IS NULL \
                 AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id) \
               GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
         params: WINDOW_PARAMS,
-        reads: &["txn", "account", "txn_split", "transfer"],
+        reads: &["txn", "account", "txn_split"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("currency", "after_currency")],
@@ -1214,12 +1219,10 @@ pub const CASHFLOW_WINDOW: Read<CashflowTotal> = read(
               CROSS JOIN txn t INDEXED BY txn_by_account_day ON t.account_id = a.id \
               CROSS JOIN entity e ON e.id = t.id \
               WHERE a.currency > :after_currency AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND t.status = 'posted' AND e.deleted_at IS NULL \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id) \
+                AND t.status = 'posted' AND t.transfer_peer_id IS NULL AND e.deleted_at IS NULL \
               GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
         params: WINDOW_PARAMS,
-        reads: &["txn", "account", "transfer"],
+        reads: &["txn", "account"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("currency", "after_currency")],
@@ -1302,7 +1305,7 @@ pub const CATEGORIES: Read<CategoryRow> = read(
         reads: &[],
         across: &["entity", "concept"],
         bound: 200,
-        cursor: &[asc("title", "after_title"), asc("id", "after_id")],
+        cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
     },
     CategoryRow::of,
 );
@@ -1327,8 +1330,10 @@ pub const RULES_BY_CATEGORY: Read<RuleRow> = read(
     ReadDecl {
         name: "money.rules_by_category",
         shape: Shape::BoundedChild,
-        sql: "SELECT r.id AS id, r.pattern AS pattern, r.display_name AS display_name, \
-                     r.category_id AS category_id, ce.title AS category_title, r.position AS position \
+        sql: "SELECT r.id AS id, r.match_mode AS match_mode, r.match_text AS match_text, \
+                     r.min_minor AS min_minor, r.max_minor AS max_minor, \
+                     r.display_name AS display_name, r.category_id AS category_id, \
+                     ce.title AS category_title, r.position AS position \
               FROM rule r INDEXED BY rule_by_category \
               JOIN entity ce ON ce.id = r.category_id \
               WHERE r.category_id = :category AND ce.deleted_at IS NULL \
@@ -1346,8 +1351,10 @@ pub const RULE_BY_ID: Read<RuleRow> = read(
     ReadDecl {
         name: "money.rule_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT rule.id AS id, rule.pattern AS pattern, rule.display_name AS display_name, \
-                     rule.category_id AS category_id, entity.title AS category_title, rule.position AS position \
+        sql: "SELECT rule.id AS id, rule.match_mode AS match_mode, rule.match_text AS match_text, \
+                     rule.min_minor AS min_minor, rule.max_minor AS max_minor, \
+                     rule.display_name AS display_name, rule.category_id AS category_id, \
+                     entity.title AS category_title, rule.position AS position \
               FROM rule JOIN entity ON entity.id = rule.category_id \
               WHERE rule.id = :id AND entity.deleted_at IS NULL",
         params: BY_ID_PARAM,
@@ -1380,21 +1387,23 @@ pub const TRANSFERS: Read<TransferPair> = read(
     ReadDecl {
         name: "money.transfers",
         shape: Shape::PagedList,
-        sql: "SELECT tr.a AS a_id, tr.b AS b_id, \
+        sql: "SELECT ta.id AS a_id, tb.id AS b_id, \
                      ea.title AS a_title, eb.title AS b_title, \
                      ta.amount_minor AS a_minor, tb.amount_minor AS b_minor, \
                      aa.currency AS a_currency, ab.currency AS b_currency, \
                      ta.posted_on AS a_day, tb.posted_on AS b_day \
-              FROM transfer tr INDEXED BY sqlite_autoindex_transfer_1 \
-              CROSS JOIN txn ta ON ta.id = tr.a JOIN entity ea ON ea.id = tr.a JOIN account aa ON aa.id = ta.account_id \
-              JOIN txn tb ON tb.id = tr.b JOIN entity eb ON eb.id = tr.b JOIN account ab ON ab.id = tb.account_id \
-              WHERE ea.deleted_at IS NULL AND eb.deleted_at IS NULL AND tr.a < :after_id \
-              ORDER BY tr.a DESC LIMIT :n",
+              FROM txn tb INDEXED BY txn_by_transfer_peer \
+              CROSS JOIN txn ta ON ta.id = tb.transfer_peer_id \
+              CROSS JOIN entity ea ON ea.id = ta.id CROSS JOIN account aa ON aa.id = ta.account_id \
+              CROSS JOIN entity eb ON eb.id = tb.id CROSS JOIN account ab ON ab.id = tb.account_id \
+              WHERE tb.transfer_peer_id IS NOT NULL AND tb.transfer_peer_id < tb.id \
+                AND ea.deleted_at IS NULL AND eb.deleted_at IS NULL AND tb.transfer_peer_id < :after_id \
+              ORDER BY tb.transfer_peer_id DESC LIMIT :n",
         params: &[],
-        reads: &["transfer", "txn", "account"],
+        reads: &["txn", "account"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("a_id", "after_id")],
+        cursor: &[desc_id("a_id", "after_id")],
     },
     TransferPair::of,
 );
@@ -1419,8 +1428,8 @@ pub const MATCH_DISMISSALS: Read<MatchDismissalRow> = read(
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[
-            desc("statement_id", "after_stmt"),
-            desc("hand_id", "after_hand"),
+            desc_id("statement_id", "after_stmt"),
+            desc_id("hand_id", "after_hand"),
         ],
     },
     MatchDismissalRow::of,
@@ -1430,17 +1439,13 @@ pub const LINKED: Read<Id> = read(
     ReadDecl {
         name: "money.linked",
         shape: Shape::BoundedChild,
-        sql: "SELECT l.b AS id FROM link l \
-              WHERE l.a = :id \
-                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = l.b AND e.deleted_at IS NULL) \
-              UNION \
-              SELECT l.a AS id FROM link l \
-              WHERE l.b = :id \
-                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = l.a AND e.deleted_at IS NULL) \
-              ORDER BY id LIMIT 51",
+        sql: "SELECT x.to_id AS id FROM edge x \
+              WHERE x.from_id = :id AND x.rel = 'linked' \
+                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = x.to_id AND e.deleted_at IS NULL) \
+              ORDER BY x.to_id LIMIT 51",
         params: BY_ID_PARAM,
         reads: &[],
-        across: &["link", "entity"],
+        across: &["edge", "entity"],
         bound: 50,
         cursor: &[],
     },
@@ -1476,7 +1481,7 @@ pub const ATTACHMENTS: Read<EntityRef> = read(
               ) UNION ALL
               SELECT id, kind, title FROM (
                 SELECT e.id AS id, e.kind AS kind, e.title AS title
-                FROM edge x INDEXED BY edge_key JOIN entity e ON e.id = x.to_id
+                FROM edge x JOIN entity e ON e.id = x.to_id
                 WHERE x.from_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL
                   AND (e.parent_id IS NOT :id OR e.kind NOT IN ('photo', 'document'))
                 LIMIT 41

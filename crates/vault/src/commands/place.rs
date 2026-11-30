@@ -54,6 +54,8 @@ fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 /// or zone, it takes the ones `from` had.
 fn merge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let (loser, winner) = (ctx.required_str("from")?, ctx.required_str("into")?);
+    let loser_bytes = crate::id::parse_id_bytes(loser)?;
+    let winner_bytes = crate::id::parse_id_bytes(winner)?;
     let connection = ctx.connection();
     connection.execute(
         "UPDATE place SET
@@ -62,13 +64,13 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
            address = COALESCE(place.address, l.address), zone = COALESCE(place.zone, l.zone)
          FROM (SELECT * FROM place WHERE id = ?1) AS l
          WHERE place.id = ?2",
-        [loser, winner],
+        rusqlite::params![loser_bytes, winner_bytes],
     )?;
     let mut moved = 0;
     for table in PLACE_COLUMNS {
         moved += connection.execute(
             &format!("UPDATE {table} SET place_id = ?2 WHERE place_id = ?1"),
-            [loser, winner],
+            rusqlite::params![loser_bytes, winner_bytes],
         )?;
     }
     let mut purged = Vec::new();
@@ -107,9 +109,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         }
         None => ctx.insert_entity_under(Kind::Place, title, None)?,
     };
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
         "INSERT INTO place (id, lat, lon, address, zone) VALUES (?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![id, input.lat, input.lon, input.address, input.zone],
+        rusqlite::params![id_bytes, input.lat, input.lon, input.address, input.zone],
     )?;
     Ok(serde_json::json!({ "id": id }))
 }
@@ -162,6 +165,7 @@ struct EditInput {
 /// path, so what waits for that title resolves.
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: EditInput = ctx.parse_input()?;
+    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
     if let Some(title) = input.title.as_deref() {
         entity::rename(ctx, &input.id, title.trim())?;
     }
@@ -169,19 +173,19 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         // One statement: the table holds a latitude and a longitude together after it.
         ctx.connection().execute(
             "UPDATE place SET lat = ?2, lon = ?3 WHERE id = ?1",
-            rusqlite::params![input.id, lat, lon],
+            rusqlite::params![id_bytes, lat, lon],
         )?;
     }
     if let Some(address) = input.address {
         ctx.connection().execute(
             "UPDATE place SET address = ?2 WHERE id = ?1",
-            rusqlite::params![input.id, address],
+            rusqlite::params![id_bytes, address],
         )?;
     }
     if let Some(zone) = input.zone {
         ctx.connection().execute(
             "UPDATE place SET zone = ?2 WHERE id = ?1",
-            rusqlite::params![input.id, zone],
+            rusqlite::params![id_bytes, zone],
         )?;
     }
     ctx.touch(&input.id)?;
@@ -212,6 +216,7 @@ fn pre_locate(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 /// Record the gazetteer's answer: the nearest city, or none (`null`).
 fn locate(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: LocateInput = ctx.parse_input()?;
+    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
     let locality = input
         .locality
         .as_deref()
@@ -219,7 +224,7 @@ fn locate(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         .filter(|text| !text.is_empty());
     ctx.connection().execute(
         "UPDATE place SET locality = ?2 WHERE id = ?1",
-        rusqlite::params![input.id, locality],
+        rusqlite::params![id_bytes, locality],
     )?;
     Ok(serde_json::json!({ "id": input.id, "matched": locality.is_some() }))
 }

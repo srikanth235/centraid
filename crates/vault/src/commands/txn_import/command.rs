@@ -41,12 +41,15 @@ struct InputRow {
 fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let input: Input = ctx.parse_input()?;
     let connection = ctx.connection();
-    let live: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM account a JOIN entity e ON e.id = a.id
-                         WHERE a.id = ?1 AND e.deleted_at IS NULL)",
-        [&input.account_id],
-        |row| row.get(0),
-    )?;
+    let live: bool = match crate::id::try_parse_id_bytes(&input.account_id) {
+        Some(account_bytes) => connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM account a JOIN entity e ON e.id = a.id
+                             WHERE a.id = ?1 AND e.deleted_at IS NULL)",
+            [account_bytes],
+            |row| row.get(0),
+        )?,
+        None => false,
+    };
     if !live {
         return Ok(Some("There is no such account.".to_owned()));
     }
@@ -169,7 +172,7 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn revision_head(connection: &Connection, id: &str) -> Result<i64> {
     Ok(connection.query_row(
         "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
-        [id],
+        [crate::id::parse_id_bytes(id)?],
         |row| row.get(0),
     )?)
 }
@@ -209,11 +212,13 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .ok_or_else(|| VaultError::Invariant {
             context: "the statement merge returned no origin".to_owned(),
         })?;
+    let origin_bytes = crate::id::parse_id_bytes(origin_id)?;
+    let account_bytes = crate::id::parse_id_bytes(&input.account_id)?;
     let mut statement_layouts = Vec::new();
     if let Some(layout) = input.layout {
         let stored: Option<String> = connection.query_row(
             "SELECT config FROM origin WHERE id = ?1",
-            [origin_id],
+            [origin_bytes],
             |row| row.get(0),
         )?;
         let restore_layout = if let Some(config) = stored.as_deref() {
@@ -238,7 +243,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             }
             connection.execute(
                 "UPDATE origin SET config = ?2 WHERE id = ?1",
-                rusqlite::params![origin_id, saved.to_string()],
+                rusqlite::params![origin_bytes, saved.to_string()],
             )?;
             statement_layouts.push(json!({
                 "account_id": input.account_id,
@@ -252,7 +257,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         let previous: Option<i64> = connection
             .query_row(
                 "SELECT balance_minor FROM checkpoint WHERE account_id = ?1 AND day = ?2",
-                rusqlite::params![input.account_id, checkpoint.as_of],
+                rusqlite::params![account_bytes, checkpoint.as_of],
                 |row| row.get(0),
             )
             .optional()?;
@@ -260,7 +265,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             connection.execute(
                 "INSERT INTO checkpoint(account_id, day, balance_minor) VALUES (?1, ?2, ?3)
                  ON CONFLICT(account_id, day) DO UPDATE SET balance_minor = excluded.balance_minor",
-                rusqlite::params![input.account_id, checkpoint.as_of, checkpoint.balance_minor],
+                rusqlite::params![account_bytes, checkpoint.as_of, checkpoint.balance_minor],
             )?;
             checkpoints.push(json!({
                 "account_id": input.account_id,
@@ -294,8 +299,8 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         let entity_id: Option<String> = connection.query_row(
             "SELECT entity_id FROM source WHERE origin_id = ?1 AND external_id = ?2
                AND ifnull(device_id, '') = ''",
-            rusqlite::params![origin_id, row.external_id],
-            |row| row.get(0),
+            rusqlite::params![origin_bytes, row.external_id],
+            |row| crate::id::get_opt_id(row, 0),
         )?;
         let Some(id) = entity_id else { continue };
         if created_targets.contains(&id) {

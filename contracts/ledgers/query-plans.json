@@ -11,28 +11,7 @@
     "entries": []
   },
   "statements": {
-    "allowed": 4,
-    "entries": [
-      {
-        "home": "crates/vault/src/backup/files.rs",
-        "statement": "SELECT b.hash, b.size, (SELECT variant FROM derivative",
-        "reason": "the backup pass lists every content item once: O(N) by definition and off the request path"
-      },
-      {
-        "home": "crates/vault/src/index.rs",
-        "statement": "SELECT id FROM entity ORDER BY n",
-        "reason": "the index rebuild walks every entity by definition"
-      },
-      {
-        "home": "crates/vault/src/originals.rs",
-        "statement": "SELECT p.blob, b.size, EXISTS",
-        "reason": "a pass over every photograph by design: the library's originals"
-      },
-      {
-        "home": "crates/vault/src/words.rs",
-        "statement": "SELECT (SELECT max(n) FROM search_word), (SELECT count(*) FROM search_word)",
-        "reason": "count(*) walks the word list's pages, 40 microseconds at 150,000 words (words.rs measures it); it is the check that the cache is still the table"
-      }
-    ]
+    "allowed": 0,
+    "entries": []
   }
 }

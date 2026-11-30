@@ -1792,13 +1792,11 @@ fn rule_editor_refuses_stale_save_and_preserves_hidden_filters_on_edit_and_undo(
     assert!(status.sentence.contains("changed somewhere else"));
     assert!(snapshot::render(refused_room).contains("Local merchant"));
     let remote = rule_row(&handle, RULE_EDIT_ID);
-    let remote_pattern: serde_json::Value = serde_json::from_str(&remote.pattern).unwrap();
-    assert_eq!(remote_pattern["text"], "Remote merchant");
+    assert_eq!(remote.match_text, "Remote merchant");
     assert_eq!(remote.category_id, CAT_DINING_ID);
     assert_eq!(remote.position, 2.5);
-    assert_eq!(remote_pattern["min"], 125);
-    assert_eq!(remote_pattern["max"], 899);
-    assert_eq!(remote_pattern["account"], CHECKING_ID);
+    assert_eq!(remote.min_minor, Some(125));
+    assert_eq!(remote.max_minor, Some(899));
 
     let fresh = open(
         &handle,
@@ -1827,8 +1825,7 @@ fn rule_editor_refuses_stale_save_and_preserves_hidden_filters_on_edit_and_undo(
     let changed = send(&handle, changed.instance, tap("rule/position-up")).remove(0);
     let saved = send(&handle, changed.instance, tap("form/save")).remove(0);
     let after = rule_row(&handle, RULE_EDIT_ID);
-    let after_pattern: serde_json::Value = serde_json::from_str(&after.pattern).unwrap();
-    assert_eq!(after_pattern["text"], "Fresh merchant");
+    assert_eq!(after.match_text, "Fresh merchant");
     assert_eq!(after.category_id, CAT_GROCERIES_ID);
     assert_eq!(
         after.display_name, None,
@@ -1838,23 +1835,20 @@ fn rule_editor_refuses_stale_save_and_preserves_hidden_filters_on_edit_and_undo(
         after.position, 1.5,
         "fractional ordering is preserved by move"
     );
-    assert_eq!(after_pattern["min"], 125);
-    assert_eq!(after_pattern["max"], 899);
-    assert_eq!(after_pattern["account"], CHECKING_ID);
+    assert_eq!(after.min_minor, Some(125));
+    assert_eq!(after.max_minor, Some(899));
     let status = saved.room.as_ref().unwrap().status_line.as_ref().unwrap();
     assert_eq!(status.action_label, "Undo");
     let undo = status.action_selector_id.clone();
 
     send(&handle, saved.instance, tap(&undo));
     let undone = rule_row(&handle, RULE_EDIT_ID);
-    let undone_pattern: serde_json::Value = serde_json::from_str(&undone.pattern).unwrap();
-    assert_eq!(undone_pattern["text"], "Remote merchant");
+    assert_eq!(undone.match_text, "Remote merchant");
     assert_eq!(undone.category_id, CAT_DINING_ID);
     assert_eq!(undone.display_name.as_deref(), Some("Special store"));
     assert_eq!(undone.position, 2.5);
-    assert_eq!(undone_pattern["min"], 125);
-    assert_eq!(undone_pattern["max"], 899);
-    assert_eq!(undone_pattern["account"], CHECKING_ID);
+    assert_eq!(undone.min_minor, Some(125));
+    assert_eq!(undone.max_minor, Some(899));
 }
 
 #[test]

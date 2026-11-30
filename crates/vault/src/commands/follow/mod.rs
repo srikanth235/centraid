@@ -89,7 +89,7 @@ pub fn import_statement(
 ) -> Result<Json> {
     let label: String = ctx.connection().query_row(
         "SELECT title FROM entity WHERE id = ?1 AND kind = 'account' AND deleted_at IS NULL",
-        [account_id],
+        [crate::id::parse_id_bytes(account_id)?],
         |row| row.get(0),
     )?;
     let input = json!({

@@ -6,9 +6,12 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_int, desc, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc_id, desc_int, param,
+    read,
+};
 
-use super::{Held, Titled, Trashed, trash};
+use super::{Held, Titled, Trashed, id, instant, opt_instant, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonSummary {
@@ -24,11 +27,11 @@ pub struct PersonSummary {
 impl PersonSummary {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             role: row.get("role")?,
             org: row.get("org")?,
-            starred_at: row.get("starred_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
             cadence_days: row.get("cadence_days")?,
             form: row.get("form")?,
         })
@@ -56,7 +59,7 @@ pub struct PersonDetail {
 impl PersonDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             form: row.get("form")?,
             given: row.get("given")?,
@@ -66,10 +69,10 @@ impl PersonDetail {
             org: row.get("org")?,
             met: row.get("met")?,
             cadence_days: row.get("cadence_days")?,
-            starred_at: row.get("starred_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
-            updated_at: row.get("updated_at")?,
+            updated_at: instant(row, "updated_at")?,
         })
     }
 }
@@ -87,7 +90,7 @@ pub struct ContactPoint {
 impl ContactPoint {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             value: row.get("value")?,
             label: row.get("label")?,
@@ -110,7 +113,7 @@ pub struct PersonDate {
 impl PersonDate {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             label: row.get("label")?,
             date: row.get("date")?,
@@ -130,8 +133,8 @@ pub struct PersonDateReminder {
 impl PersonDateReminder {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            date_id: row.get("date_id")?,
-            reminder_id: row.get("reminder_id")?,
+            date_id: id(row, "date_id")?,
+            reminder_id: id(row, "reminder_id")?,
             offset_min: row.get("offset_min")?,
         })
     }
@@ -147,7 +150,7 @@ pub struct Relation {
 impl Relation {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             name: row.get("name")?,
             relation: row.get("relation")?,
         })
@@ -165,7 +168,7 @@ pub struct PeopleList {
 impl PeopleList {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
@@ -183,7 +186,7 @@ pub struct EntityRef {
 impl EntityRef {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             title: row.get("title")?,
         })
@@ -209,7 +212,7 @@ pub struct Event {
 impl Event {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             starts: row.get("starts")?,
         })
@@ -221,7 +224,7 @@ pub struct Id(pub String);
 
 impl Id {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self(row.get("id")?))
+        Ok(Self(id(row, "id")?))
     }
 }
 
@@ -244,13 +247,13 @@ pub struct RosterPerson {
 impl RosterPerson {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             role: row.get("role")?,
-            starred_at: row.get("starred_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
             cadence_days: row.get("cadence_days")?,
-            created_at: row.get("created_at")?,
-            last_touch: row.get("last_touch")?,
+            created_at: instant(row, "created_at")?,
+            last_touch: opt_instant(row, "last_touch")?,
         })
     }
 }
@@ -269,11 +272,11 @@ pub struct RecentTouch {
 impl RecentTouch {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            starts: row.get("starts")?,
+            id: id(row, "id")?,
+            starts: instant(row, "starts")?,
             notes: row.get("notes")?,
             kind_title: row.get("kind_title")?,
-            person_id: row.get("person_id")?,
+            person_id: id(row, "person_id")?,
             person_name: row.get("person_name")?,
         })
     }
@@ -285,20 +288,17 @@ impl RecentTouch {
 pub const ROSTER: Read<RosterPerson> = read(
     ReadDecl {
         name: "people.roster",
-        shape: Shape::Aggregate,
+        shape: Shape::BoundedChild,
         sql: "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
                      p.cadence_days AS cadence_days, e.created_at AS created_at, \
-                     (SELECT max(t.starts) FROM edge x INDEXED BY edge_to \
-                        JOIN touch t ON t.id = x.from_id \
-                        JOIN entity te ON te.id = t.id \
-                      WHERE x.to_id = e.id AND x.rel = 'with' AND te.deleted_at IS NULL) AS last_touch \
+                     p.last_touch_at AS last_touch \
               FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id = e.id \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT 501",
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT 201",
         params: &[],
-        reads: &["person", "edge", "touch"],
+        reads: &["person"],
         across: &["entity"],
-        bound: 500,
+        bound: 200,
         cursor: &[],
     },
     RosterPerson::of,
@@ -319,11 +319,14 @@ pub const UPCOMING_DATES: Read<super::calendar::PersonDateOnDay> = read(
                 AND EXISTS (SELECT 1 FROM reminder r INDEXED BY reminder_key \
                             WHERE r.entity_id = d.person_id AND r.date_id = d.id) \
               ORDER BY substr(d.date, -5) ASC, d.person_id ASC LIMIT :n",
-        params: &[param("from_md", ParamTy::Text), param("to_md", ParamTy::Text)],
+        params: &[
+            param("from_md", ParamTy::Text),
+            param("to_md", ParamTy::Text),
+        ],
         reads: &["reminder"],
         across: &["person_date", "entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("md", "after_md"), asc("person_id", "after_person")],
+        cursor: &[asc("md", "after_md"), asc_id("person_id", "after_person")],
     },
     super::calendar::PersonDateOnDay::of,
 );
@@ -348,7 +351,7 @@ pub const RECENT_TOUCHES: Read<RecentTouch> = read(
         reads: &["touch", "edge"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("starts", "a"), desc("id", "b")],
+        cursor: &[desc_int("starts", "a"), desc_id("id", "b")],
     },
     RecentTouch::of,
 );
@@ -367,7 +370,7 @@ pub const LIST: Read<PersonSummary> = read(
         reads: &["person"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title", "after_title"), asc("id", "after_id")],
+        cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
     },
     PersonSummary::of,
 );
@@ -425,7 +428,7 @@ pub const DATES: Read<PersonDate> = read(
         reads: &["person_date"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("position_key", "a"), asc("id", "b")],
+        cursor: &[asc("position_key", "a"), asc_id("id", "b")],
     },
     PersonDate::of,
 );
@@ -435,18 +438,18 @@ pub const DATE_REMINDERS: Read<PersonDateReminder> = read(
         name: "people.date_reminders",
         shape: Shape::PagedList,
         sql: "SELECT r.date_id AS date_id, r.id AS reminder_id, r.offset_min AS offset_min, \
-                     ifnull(r.date_id, '') AS cursor_date \
+                     ifnull(r.date_id, x'') AS cursor_date \
               FROM reminder r INDEXED BY reminder_key \
-              WHERE r.entity_id = :person AND r.date_id IS NOT NULL AND ifnull(r.field_id, '') = '' \
-                AND (ifnull(r.date_id, ''), r.offset_min) > (:after_date, :after_offset) \
-              ORDER BY r.entity_id ASC, ifnull(r.date_id, '') ASC, \
-                       ifnull(r.field_id, '') ASC, r.offset_min ASC LIMIT :n",
+              WHERE r.entity_id = :person AND r.date_id IS NOT NULL AND ifnull(r.field_id, x'') = x'' \
+                AND (ifnull(r.date_id, x''), r.offset_min) > (:after_date, :after_offset) \
+              ORDER BY r.entity_id ASC, ifnull(r.date_id, x'') ASC, \
+                       ifnull(r.field_id, x'') ASC, r.offset_min ASC LIMIT :n",
         params: PERSON,
         reads: &["reminder"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[
-            asc("cursor_date", "after_date"),
+            asc_id("cursor_date", "after_date"),
             asc_int("offset_min", "after_offset"),
         ],
     },
@@ -486,7 +489,7 @@ pub const LISTS: Read<PeopleList> = read(
         reads: &["container"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title", "after_title"), asc("id", "after_id")],
+        cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
     },
     PeopleList::of,
 );
@@ -525,7 +528,7 @@ pub const LIST_MEMBERS: Read<PersonSummary> = read(
         reads: &["edge", "person"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("id", "after_id")],
+        cursor: &[asc_id("id", "after_id")],
     },
     PersonSummary::of,
 );
@@ -549,16 +552,12 @@ pub const LINKED: Read<Id> = read(
     ReadDecl {
         name: "people.linked",
         shape: Shape::BoundedChild,
-        sql: "SELECT l.b AS id FROM link l \
-              WHERE l.a = :person \
-                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = l.b AND e.deleted_at IS NULL) \
-              UNION \
-              SELECT l.a AS id FROM link l \
-              WHERE l.b = :person \
-                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = l.a AND e.deleted_at IS NULL) \
-              ORDER BY id LIMIT 51",
+        sql: "SELECT x.to_id AS id FROM edge x \
+              WHERE x.from_id = :person AND x.rel = 'linked' \
+                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = x.to_id AND e.deleted_at IS NULL) \
+              ORDER BY x.to_id LIMIT 51",
         params: PERSON,
-        reads: &["link"],
+        reads: &["edge"],
         across: &["entity"],
         bound: 50,
         cursor: &[],
@@ -595,7 +594,7 @@ pub const ATTACHMENTS: Read<EntityRef> = read(
               ) UNION ALL
               SELECT id, kind, title FROM (
                 SELECT e.id AS id, e.kind AS kind, e.title AS title
-                FROM edge x INDEXED BY edge_key JOIN entity e ON e.id = x.to_id
+                FROM edge x JOIN entity e ON e.id = x.to_id
                 WHERE x.from_id = :person AND x.rel = 'attached' AND e.deleted_at IS NULL
                   AND (e.parent_id IS NOT :person OR e.kind NOT IN ('photo', 'document'))
                 LIMIT 41
@@ -658,13 +657,13 @@ pub const EVENTS: Read<Event> = read(
         sql: "SELECT ev.id AS id, e.title AS title, ev.starts AS starts \
               FROM event_guest g JOIN event ev ON ev.id = g.event_id JOIN entity e ON e.id = ev.id \
               WHERE g.person_id = :person AND e.deleted_at IS NULL \
-                AND (g.starts, g.event_id) < (:after_start, :after_id) \
-              ORDER BY g.starts DESC, g.event_id DESC LIMIT :n",
+                AND g.event_id < :after_id \
+              ORDER BY g.event_id DESC LIMIT :n",
         params: PERSON,
         reads: &["event_guest"],
         across: &["event", "entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("starts", "after_start"), desc("id", "after_id")],
+        cursor: &[desc_id("id", "after_id")],
     },
     Event::of,
 );
@@ -687,7 +686,7 @@ macro_rules! by_edge {
                 reads: &["edge"],
                 across: &["entity"],
                 bound: DEFAULT_PAGE,
-                cursor: &[desc("id", "after")],
+                cursor: &[desc_id("id", "after")],
             },
             Titled::of,
         )
@@ -724,7 +723,7 @@ pub const NOTES: Read<Id> = read(
         reads: &["mention", "edge"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("id", "after")],
+        cursor: &[desc_id("id", "after")],
     },
     Id::of,
 );

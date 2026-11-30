@@ -36,6 +36,8 @@ pub enum Shape {
 pub enum ParamTy {
     /// A row's id.
     Id,
+    /// An optional row's id: empty string binds as `x''`, non-empty as a 16-byte binary id.
+    OptId,
     /// A word of a closed list (a kind, a relation) or free text.
     Text,
     /// A civil day, `YYYY-MM-DD`.
@@ -89,6 +91,17 @@ pub const fn desc_int(column: &'static str, param: &'static str) -> Key {
     }
 }
 
+/// A descending cursor key stored as a 16-byte binary id.
+#[must_use]
+pub const fn desc_id(column: &'static str, param: &'static str) -> Key {
+    Key {
+        column,
+        param,
+        ascending: false,
+        term: ParamTy::Id,
+    }
+}
+
 #[must_use]
 pub const fn asc(column: &'static str, param: &'static str) -> Key {
     Key {
@@ -107,6 +120,17 @@ pub const fn asc_int(column: &'static str, param: &'static str) -> Key {
         param,
         ascending: true,
         term: ParamTy::Int,
+    }
+}
+
+/// An ascending cursor key stored as a 16-byte binary id.
+#[must_use]
+pub const fn asc_id(column: &'static str, param: &'static str) -> Key {
+    Key {
+        column,
+        param,
+        ascending: true,
+        term: ParamTy::Id,
     }
 }
 

@@ -13,7 +13,6 @@ use crate::KitError;
 pub struct Denial {
     pub code: Option<String>,
     pub message: Option<String>,
-    pub revoked_at: Option<String>,
 }
 
 impl Denial {
@@ -25,7 +24,6 @@ impl Denial {
         Self {
             code: None,
             message: Some(error.to_string()),
-            revoked_at: None,
         }
     }
 }
@@ -74,6 +72,5 @@ pub fn denial_of(message: String) -> Denial {
     Denial {
         code: None,
         message: Some(message),
-        revoked_at: None,
     }
 }

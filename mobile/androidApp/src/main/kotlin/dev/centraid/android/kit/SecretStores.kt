@@ -149,12 +149,17 @@ internal object SecretStores {
 
     private fun deviceSet(context: Context, key: String, value: String): Boolean = try {
         val name = PREFIX + key
+        val sealedValue = seal(name, value)
         deviceMutations.change(
             key = key,
             present = true,
-            writeValue = { preferences(context).edit().putString(nameOf(name), seal(name, value)).commit() },
             readNames = { indexNames(context) },
-            writeNames = { writeIndex(context, it) },
+            commit = { names ->
+                preferences(context).edit()
+                    .putString(nameOf(name), sealedValue)
+                    .putString(nameOf(INDEX), seal(INDEX, names.sorted().joinToString("\n")))
+                    .commit()
+            },
         )
     } catch (error: Exception) {
         false
@@ -165,9 +170,13 @@ internal object SecretStores {
         deviceMutations.change(
             key = key,
             present = false,
-            writeValue = { preferences(context).edit().remove(nameOf(name)).commit() },
             readNames = { indexNames(context) },
-            writeNames = { writeIndex(context, it) },
+            commit = { names ->
+                preferences(context).edit()
+                    .remove(nameOf(name))
+                    .putString(nameOf(INDEX), seal(INDEX, names.sorted().joinToString("\n")))
+                    .commit()
+            },
         )
     } catch (error: Exception) {
         false
@@ -189,7 +198,7 @@ internal object SecretStores {
         if (preferences(context).getBoolean(ADOPTED, false)) return@exclusive
         val fixed = listOf(
             "recovery-seed.this-device", "recovery-words.this-device", "recovery-words-saved", "seed-settled",
-            "vault-index-high-water", "vault-index-pending", "vault-seeds.this-device", "vault-seeds.to-file",
+            "vault-index-high-water", "vault-seeds.this-device", "vault-seeds.to-file",
             "transfer-rule", "transfer-rule.include-videos",
         )
         val found = fixed.filter { deviceGet(context, it) != null }.toMutableList()
@@ -276,9 +285,7 @@ internal object SecretStores {
         ).await()
         true
     } catch (error: Exception) {
-        // A value that would not delete is not an error a member can act on: the
-        // local copy is gone either way and the next set under the key replaces it.
-        true
+        false
     }
 
     private suspend fun syncedList(context: Context, prefix: String): List<Pair<String, String>> = try {

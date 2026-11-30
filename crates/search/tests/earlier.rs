@@ -205,14 +205,16 @@ fn a_task_a_person_and_a_renamed_title_are_found_the_same_way() {
                 "Call the plumber",
                 "2026-03-01T09:00:00.000Z",
             )?;
+            let t_b = centraid_vault::id::parse_id_bytes(&t)?;
             tx.connection().execute(
                 "INSERT INTO task (id, description) VALUES (?1, 'copper')",
-                [&t],
+                [t_b.as_slice()],
             )?;
             tx.insert_entity(&p, Kind::Person, "Ada Lovelace", "2026-03-01T09:00:00.000Z")?;
+            let p_b = centraid_vault::id::parse_id_bytes(&p)?;
             tx.connection().execute(
                 "INSERT INTO person (id, nickname) VALUES (?1, 'Countess')",
-                [&p],
+                [p_b.as_slice()],
             )?;
             Ok(())
         })

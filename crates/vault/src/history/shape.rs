@@ -17,9 +17,7 @@ use std::sync::OnceLock;
 
 use rusqlite::Connection;
 
-use super::{SEEN, STATE_VIEW};
 use crate::error::Result;
-use crate::model::Kind;
 
 /// The grammar version a `revision` is written in (`revision.shape`). A reader refuses a version
 /// written by a newer grammar rather than read it as this one.
@@ -137,16 +135,8 @@ pub const TABLES: &[(&str, Role)] = &[
         ),
     ),
     (
-        "link",
-        Role::Outside("B1: a hand-made link joins two records and belongs to neither"),
-    ),
-    (
         "mention",
         Role::Outside("rebuilt from the note's words on every save"),
-    ),
-    (
-        "transfer",
-        Role::Outside("B1: a transfer pairs two lines and belongs to neither"),
     ),
     (
         "txn_match_dismissal",
@@ -209,10 +199,6 @@ pub const TABLES: &[(&str, Role)] = &[
         "message_card",
         Role::Outside("a chat's transcript is appended, never edited"),
     ),
-    (
-        "snooze",
-        Role::Outside("a snooze moves one alert for a while and is not an edit of the item"),
-    ),
     ("locker_key", Role::Outside("custody's own bookkeeping")),
     ("entity_kind", LOOKUP),
     ("home_shape", LOOKUP),
@@ -233,11 +219,6 @@ pub const TABLES: &[(&str, Role)] = &[
 /// A host's `id` and a child's `via` column are the entity's id and are never state; they are
 /// not listed.
 pub const OMITTED: &[(&str, &str, &str)] = &[
-    (
-        "event_guest",
-        "starts",
-        "a copy of `event.starts`, kept by triggers; the event's own start is the state",
-    ),
     ("entity", "n", "row order"),
     ("entity", "id", "identity"),
     ("entity", "kind", "identity"),
@@ -279,9 +260,29 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
         "cover",
         "a view of another item's bytes, not the album's content",
     ),
+    (
+        "person",
+        "last_touch_at",
+        "derived from touch rows for O(1) roster reads",
+    ),
+    (
+        "note",
+        "sort_title",
+        "derived from title/body for single-index title sort",
+    ),
+    (
+        "reminder",
+        "snoozed_until",
+        "a snooze moves one alert for a while and is not an edit of the item",
+    ),
     ("photo", "blob", "immutable: the file"),
     ("photo", "media_type", "immutable: the file"),
     ("photo", "form", "immutable: the file"),
+    (
+        "photo",
+        "effective_at",
+        "derived as coalesce(taken_at, created_at) for timeline sort",
+    ),
     ("photo", "width", "immutable: the file"),
     ("photo", "height", "immutable: the file"),
     ("photo", "duration_s", "immutable: the file"),
@@ -292,6 +293,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     // A line's origin is not an edit: the one change it ever makes (a hand line confirmed as a
     // statement line) is the command's, and a restore must not undo it (the table refuses it).
     ("txn", "entered", "a line's origin is not an edit"),
+    (
+        "txn",
+        "transfer_peer_id",
+        "B1: a transfer pairs two lines and belongs to neither",
+    ),
     // Locker: the sealed cells are kept as the ciphertext they are, never a plaintext. What is only
     // a use of the item is not an edit.
     ("locker_item", "last_used_at", "a use is not an edit"),
@@ -425,6 +431,12 @@ pub struct Part {
     pub key: Vec<String>,
     /// For a column that references another table's row: the table and its column.
     pub references: BTreeMap<String, (String, String)>,
+    /// Prebuilt `SELECT` of kept columns for one entity (ordered by `key` for multi-row children).
+    pub(crate) select_sql: String,
+    /// Prebuilt `SELECT <via> FROM <table> WHERE rowid = ?1`.
+    pub(crate) via_by_rowid_sql: String,
+    /// Prebuilt `SELECT <via>, <touch_columns...> FROM <table> WHERE rowid = ?1`.
+    pub(crate) touch_by_rowid_sql: String,
 }
 
 impl Part {
@@ -442,6 +454,22 @@ impl Part {
             _ => "id",
         }
     }
+}
+
+/// Returns the static table name if `table` is tracked by the commit history / auto-touch engine
+/// (`entity`, any [`Role::Host`] or [`Role::Child`] table, `edge`, `occurrence`, or `source`).
+/// Used inside `update_hook` so no allocation happens on untracked tables.
+#[must_use]
+pub(crate) fn tracked_table(table: &str) -> Option<&'static str> {
+    if matches!(table, "edge" | "occurrence" | "source") {
+        return TABLES
+            .iter()
+            .find(|(name, _)| *name == table)
+            .map(|(name, _)| *name);
+    }
+    TABLES.iter().find_map(|(name, role)| {
+        (*name == table && !matches!(role, Role::Outside(_))).then_some(*name)
+    })
 }
 
 /// The classification applied to this file's columns.
@@ -501,12 +529,12 @@ impl Shape {
             }
             // Generated columns (`kind`, `notebook_kind`, ...) are derived from kept ones.
             let live: Vec<&(String, i64, i64)> = rows.iter().filter(|row| row.2 == 0).collect();
-            let columns = live
+            let columns: Vec<String> = live
                 .iter()
                 .map(|row| row.0.clone())
                 .filter(|column| column != via && !omitted(name, column))
                 .collect();
-            let touch_columns = live
+            let touch_columns: Vec<String> = live
                 .iter()
                 .map(|row| row.0.clone())
                 .filter(|column| {
@@ -519,7 +547,7 @@ impl Shape {
                 .filter(|row| row.1 > 0 && row.0 != via)
                 .collect();
             keyed.sort_by_key(|row| row.1);
-            let key = keyed.into_iter().map(|row| row.0.clone()).collect();
+            let key: Vec<String> = keyed.into_iter().map(|row| row.0.clone()).collect();
             let mut references = BTreeMap::new();
             let mut fks =
                 connection.prepare(&format!("PRAGMA foreign_key_list({})", quoted(name)))?;
@@ -533,6 +561,34 @@ impl Shape {
                 let (from, table, to) = row?;
                 references.insert(from, (table, to));
             }
+            let qtable = quoted(name);
+            let qvia = quoted(via);
+            let select_cols = if columns.is_empty() {
+                "1".to_owned()
+            } else {
+                columns
+                    .iter()
+                    .map(|c| quoted(c))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let select_sql = if key.is_empty() {
+                format!("SELECT {select_cols} FROM {qtable} WHERE {qvia} = ?1")
+            } else {
+                let order = key.iter().map(|c| quoted(c)).collect::<Vec<_>>().join(", ");
+                format!("SELECT {select_cols} FROM {qtable} WHERE {qvia} = ?1 ORDER BY {order}")
+            };
+            let via_by_rowid_sql = format!("SELECT {qvia} FROM {qtable} WHERE rowid = ?1");
+            let touch_by_rowid_sql = if touch_columns.is_empty() {
+                via_by_rowid_sql.clone()
+            } else {
+                let tcols = touch_columns
+                    .iter()
+                    .map(|c| quoted(c))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("SELECT {qvia}, {tcols} FROM {qtable} WHERE rowid = ?1")
+            };
             parts.push(Part {
                 name,
                 role: *role,
@@ -540,6 +596,9 @@ impl Shape {
                 touch_columns,
                 key,
                 references,
+                select_sql,
+                via_by_rowid_sql,
+                touch_by_rowid_sql,
             });
         }
         Ok(Self { parts })
@@ -561,368 +620,6 @@ impl Shape {
     /// The kind rows.
     pub fn hosts(&self) -> impl Iterator<Item = &Part> {
         self.parts.iter().filter(|part| part.role == Role::Host)
-    }
-
-    /// The JSON object expression for one row of `part`, read through the alias `alias`.
-    fn object(part: &Part, alias: &str) -> String {
-        let pairs: Vec<String> = part
-            .columns
-            .iter()
-            .map(|column| format!("'{column}', {alias}.{}", quoted(column)))
-            .collect();
-        format!("json_object({})", pairs.join(", "))
-    }
-
-    /// The expression for an entity's whole state, over `e` (an `entity` row).
-    fn state_expression(&self) -> String {
-        let mut branches = Vec::new();
-        for host in self.hosts() {
-            let kinds: Vec<String> = Kind::ALL
-                .iter()
-                .filter(|kind| kind.host() == host.name)
-                .map(|kind| format!("'{}'", kind.as_str()))
-                .collect();
-            let mut members = vec![
-                "'entity', json_object('title', e.title, 'parent_id', e.parent_id)".to_owned(),
-                format!(
-                    "'{host_name}', json((SELECT {obj} FROM {table} t WHERE t.id = e.id))",
-                    host_name = host.name,
-                    obj = Self::object(host, "t"),
-                    table = quoted(host.name),
-                ),
-            ];
-            for child in self.children_of(host.name) {
-                let Role::Child { via, .. } = child.role else {
-                    continue;
-                };
-                let rows = if child.is_one() {
-                    format!(
-                        "(SELECT {obj} FROM {table} c WHERE c.{via} = e.id)",
-                        obj = Self::object(child, "c"),
-                        table = quoted(child.name),
-                        via = quoted(via),
-                    )
-                } else {
-                    let order: Vec<String> = child
-                        .key
-                        .iter()
-                        .map(|column| format!("c.{}", quoted(column)))
-                        .collect();
-                    format!(
-                        "(SELECT json_group_array({obj} ORDER BY {order}) FROM {table} c
-                           WHERE c.{via} = e.id)",
-                        obj = Self::object(child, "c"),
-                        order = order.join(", "),
-                        table = quoted(child.name),
-                        via = quoted(via),
-                    )
-                };
-                members.push(format!("'{}', json({rows})", child.name));
-            }
-            branches.push(format!(
-                "WHEN e.kind IN ({}) THEN json_object({})",
-                kinds.join(", "),
-                members.join(", ")
-            ));
-        }
-        format!("CASE {} END", branches.join(" "))
-    }
-
-    /// The statements that install the history's door on a connection.
-    pub(super) fn install_sql(&self) -> String {
-        let mut sql = format!(
-            "CREATE TEMP TABLE IF NOT EXISTS {SEEN} (entity_id TEXT PRIMARY KEY, state TEXT)
-               WITHOUT ROWID;
-             DROP VIEW IF EXISTS temp.{STATE_VIEW};
-             CREATE TEMP VIEW {STATE_VIEW} (entity_id, state) AS
-               SELECT e.id, {} FROM main.entity e;\n",
-            self.state_expression()
-        );
-        // The entity's state, recorded once per commit, the first time a row of it is about to
-        // change.
-        let seen = |id: &str| {
-            format!(
-                "INSERT INTO temp.{SEEN} (entity_id, state)
-                   SELECT {id}, (SELECT state FROM temp.{STATE_VIEW} WHERE entity_id = {id})
-                    WHERE NOT EXISTS (SELECT 1 FROM temp.{SEEN} WHERE entity_id = {id});"
-            )
-        };
-        let mut trigger = |name: &str, when: &str, table: &str, body: String| {
-            sql.push_str(&format!(
-                "CREATE TEMP TRIGGER IF NOT EXISTS centraid_history_{name}
-                   {when} ON main.{table} BEGIN {body} END;\n",
-                table = quoted(table)
-            ));
-        };
-        // A creation has no earlier state; a deletion's rows are about to go.
-        trigger(
-            "entity_born",
-            "AFTER INSERT",
-            "entity",
-            format!("INSERT OR IGNORE INTO temp.{SEEN} (entity_id, state) VALUES (new.id, NULL);"),
-        );
-        trigger(
-            "entity_gone",
-            "BEFORE DELETE",
-            "entity",
-            format!("INSERT OR IGNORE INTO temp.{SEEN} (entity_id, state) VALUES (old.id, NULL);"),
-        );
-        trigger(
-            "entity_title",
-            "BEFORE UPDATE OF title, parent_id",
-            "entity",
-            seen("old.id"),
-        );
-        for part in &self.parts {
-            let via = quoted(part.via());
-            let alias = part.name;
-            trigger(
-                &format!("{alias}_update"),
-                "BEFORE UPDATE",
-                part.name,
-                seen(&format!("old.{via}")),
-            );
-            trigger(
-                &format!("{alias}_delete"),
-                "BEFORE DELETE",
-                part.name,
-                seen(&format!("old.{via}")),
-            );
-            if matches!(part.role, Role::Child { .. }) {
-                trigger(
-                    &format!("{alias}_insert"),
-                    "BEFORE INSERT",
-                    part.name,
-                    seen(&format!("new.{via}")),
-                );
-            }
-        }
-        // Also install auto-touch / auto-reindex triggers so every write to an entity, its host
-        // row, its child rows, or its edges automatically lands in `updated_at`, `search`, and
-        // `alert` at commit — without relying on every command handler remembering `ctx.touch`.
-        sql.push_str(&format!(
-            "CREATE TEMP TABLE IF NOT EXISTS {COMMIT_TOUCHED}
-               (entity_id TEXT PRIMARY KEY, stamp INTEGER NOT NULL DEFAULT 0, born INTEGER NOT NULL DEFAULT 0)
-               WITHOUT ROWID;\n",
-            COMMIT_TOUCHED = super::COMMIT_TOUCHED,
-        ));
-        let mark_stamp = |id: &str| {
-            format!(
-                "INSERT INTO temp.{t} (entity_id, stamp, born) VALUES ({id}, 1, 0)
-                   ON CONFLICT (entity_id) DO UPDATE SET stamp = 1;",
-                t = super::COMMIT_TOUCHED,
-            )
-        };
-        let mark_reindex = |id: &str| {
-            format!(
-                "INSERT OR IGNORE INTO temp.{t} (entity_id, stamp, born) VALUES ({id}, 0, 0);",
-                t = super::COMMIT_TOUCHED,
-            )
-        };
-        let changed = |columns: &[String]| {
-            columns
-                .iter()
-                .map(|c| format!("old.{q} IS NOT new.{q}", q = quoted(c)))
-                .collect::<Vec<_>>()
-                .join(" OR ")
-        };
-        let mut touch_trigger =
-            |name: &str, timing: &str, table: &str, guard: Option<&str>, body: String| {
-                let when_clause = guard.map_or(String::new(), |g| format!(" WHEN {g}"));
-                sql.push_str(&format!(
-                    "CREATE TEMP TRIGGER IF NOT EXISTS centraid_commit_{name}
-                   {timing} ON main.{table}{when_clause} BEGIN {body} END;\n",
-                    table = quoted(table),
-                ));
-            };
-        touch_trigger(
-            "entity_born",
-            "AFTER INSERT",
-            "entity",
-            None,
-            format!(
-                "INSERT INTO temp.{t} (entity_id, stamp, born) VALUES (new.id, 0, 1)
-                   ON CONFLICT (entity_id) DO UPDATE SET born = 1;",
-                t = super::COMMIT_TOUCHED,
-            ),
-        );
-        touch_trigger(
-            "entity_gone",
-            "AFTER DELETE",
-            "entity",
-            None,
-            mark_reindex("old.id"),
-        );
-        touch_trigger(
-            "entity_update",
-            "AFTER UPDATE OF title, parent_id, deleted_at, purge_at",
-            "entity",
-            Some(
-                "old.title IS NOT new.title OR old.parent_id IS NOT new.parent_id
-                 OR old.deleted_at IS NOT new.deleted_at OR old.purge_at IS NOT new.purge_at",
-            ),
-            mark_stamp("new.id"),
-        );
-        // An edge is no part of a state (B1) but it still moves what the index file reads.
-        // Re-index only the endpoint whose `index::text_of` actually reads this
-        // relation — never the container or tag end, because adding one member to a
-        // large list/tag must not expand all of the label's other dependents into
-        // `search_owed`. Reordering (`position`) fires nothing.
-        touch_trigger(
-            "edge_to_insert",
-            "AFTER INSERT",
-            "edge",
-            Some("new.rel IN ('contains', 'about', 'with')"),
-            mark_reindex("new.to_id"),
-        );
-        touch_trigger(
-            "edge_to_delete",
-            "AFTER DELETE",
-            "edge",
-            Some("old.rel IN ('contains', 'about', 'with')"),
-            mark_reindex("old.to_id"),
-        );
-        touch_trigger(
-            "edge_from_insert",
-            "AFTER INSERT",
-            "edge",
-            Some("new.rel = 'tagged'"),
-            mark_reindex("new.from_id"),
-        );
-        touch_trigger(
-            "edge_from_delete",
-            "AFTER DELETE",
-            "edge",
-            Some("old.rel = 'tagged'"),
-            mark_reindex("old.from_id"),
-        );
-        touch_trigger(
-            "edge_related_insert",
-            "AFTER INSERT",
-            "edge",
-            Some("new.rel = 'related'"),
-            format!(
-                "{} {}",
-                mark_reindex("new.from_id"),
-                mark_reindex("new.to_id")
-            ),
-        );
-        touch_trigger(
-            "edge_related_update",
-            "AFTER UPDATE OF \"label_id\"",
-            "edge",
-            Some("new.rel = 'related' AND old.label_id IS NOT new.label_id"),
-            format!(
-                "{} {}",
-                mark_reindex("new.from_id"),
-                mark_reindex("new.to_id")
-            ),
-        );
-        touch_trigger(
-            "edge_related_delete",
-            "AFTER DELETE",
-            "edge",
-            Some("old.rel = 'related'"),
-            format!(
-                "{} {}",
-                mark_reindex("old.from_id"),
-                mark_reindex("old.to_id")
-            ),
-        );
-        // A one-day override (B1: outside its series' snapshot) moves the series' alerts: the
-        // series is queued for the index file, and nothing is stamped or versioned.
-        touch_trigger(
-            "occurrence_insert",
-            "AFTER INSERT",
-            "occurrence",
-            None,
-            mark_reindex("new.series_id"),
-        );
-        touch_trigger(
-            "occurrence_update",
-            "AFTER UPDATE",
-            "occurrence",
-            None,
-            mark_reindex("new.series_id"),
-        );
-        touch_trigger(
-            "occurrence_delete",
-            "AFTER DELETE",
-            "occurrence",
-            None,
-            mark_reindex("old.series_id"),
-        );
-        // What a phone store states decides whether the phone or the vault alerts for a record
-        // (`alerts::phone_holds`): a source written, changed or gone queues the records it names for
-        // the index file. Nothing is stamped.
-        touch_trigger(
-            "source_insert",
-            "AFTER INSERT",
-            "source",
-            Some("new.entity_id IS NOT NULL"),
-            mark_reindex("new.entity_id"),
-        );
-        touch_trigger(
-            "source_update",
-            "AFTER UPDATE OF stated, gone_at, entity_id",
-            "source",
-            Some("new.entity_id IS NOT NULL"),
-            mark_reindex("new.entity_id"),
-        );
-        touch_trigger(
-            "source_delete",
-            "AFTER DELETE",
-            "source",
-            Some("old.entity_id IS NOT NULL"),
-            mark_reindex("old.entity_id"),
-        );
-        for part in &self.parts {
-            match part.role {
-                Role::Host => {
-                    // Only a column that really changed fires it (`WHEN`), so an upsert that
-                    // writes the same values stamps and re-indexes nothing. `touch_columns`
-                    // leaves out [`NEVER_TOUCHES`] (`locker_item.last_used_at`), so a reveal
-                    // stamp never bumps `updated_at`.
-                    if !part.touch_columns.is_empty() {
-                        let cols: Vec<String> =
-                            part.touch_columns.iter().map(|c| quoted(c)).collect();
-                        touch_trigger(
-                            &format!("{}_update", part.name),
-                            &format!("AFTER UPDATE OF {}", cols.join(", ")),
-                            part.name,
-                            Some(&changed(&part.touch_columns)),
-                            mark_stamp("new.id"),
-                        );
-                    }
-                }
-                Role::Child { .. } => {
-                    let via = quoted(part.via());
-                    touch_trigger(
-                        &format!("{}_insert", part.name),
-                        "AFTER INSERT",
-                        part.name,
-                        None,
-                        mark_stamp(&format!("new.{via}")),
-                    );
-                    touch_trigger(
-                        &format!("{}_update", part.name),
-                        "AFTER UPDATE",
-                        part.name,
-                        Some(&changed(&part.touch_columns)),
-                        mark_stamp(&format!("new.{via}")),
-                    );
-                    touch_trigger(
-                        &format!("{}_delete", part.name),
-                        "AFTER DELETE",
-                        part.name,
-                        None,
-                        mark_stamp(&format!("old.{via}")),
-                    );
-                }
-                Role::Entity | Role::Outside(_) => {}
-            }
-        }
-        sql
     }
 
     /// The tables of the file that are not classified, for the classification test.

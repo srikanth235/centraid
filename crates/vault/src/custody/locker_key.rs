@@ -22,7 +22,7 @@
 //! reason Locker is usable on a phone in airplane mode.
 //!
 //! Wire form `lk1:<base64(nonce ‖ ct ‖ tag)>`, AES-256-GCM, a fresh random
-//! 96-bit nonce per value, **AAD = `<rowId>‖<keyId>`**. The `keyId` half is as
+//! 96-bit nonce per value, **AAD = `lk1\x1f<rowId>‖<keyId>`**. The `keyId` half is as
 //! load-bearing as the row half: a ciphertext is unopenable under a generation
 //! it was not sealed with, so a mismatch is a *distinguishable* refusal rather
 //! than a corrupt secret.
@@ -137,10 +137,10 @@ pub fn live_locker_key_id(connection: &rusqlite::Connection) -> Result<Option<St
     })
 }
 
-/// AAD binding a ciphertext to its row AND its key generation.
+/// AAD binding a ciphertext to its format version, its row, AND its key generation.
 #[must_use]
 pub fn locker_aad(row_id: &str, key_id: &str) -> String {
-    format!("{row_id}‖{key_id}")
+    format!("lk1\x1f{row_id}‖{key_id}")
 }
 
 /// The structural predicate, not a prefix test: a plaintext that merely begins
@@ -327,9 +327,11 @@ impl crate::file::Vault {
             })? {
                 return Ok(live);
             }
+            let created_at_ms =
+                crate::clock::parse_iso_ms(&created_at).unwrap_or_else(|| self.clock().now_ms());
             tx.connection().execute(
                 "INSERT INTO locker_key (key_id, created_at) VALUES (?1, ?2)",
-                (&key_id, &created_at),
+                rusqlite::params![&key_id, created_at_ms],
             )?;
             Ok(key_id.clone())
         })
@@ -341,28 +343,64 @@ impl crate::file::Vault {
     }
 
     /// The unlocks the phone refused since the last one it allowed, and when
-    /// the latest was (#1146): `(0, None)` on a vault with no key row yet.
-    /// Plain figures on the Locker's one key row — they are the shell's report,
-    /// written by `locker.mark_unlock_failed` and cleared by
-    /// `locker.mark_unlocked`, and they hold nothing a locked Locker hides.
+    /// the latest was (#1146): `(0, None)` on a vault with no refused unlock yet.
+    /// Kept in a device-local sidecar beside `vault.db` so failed passcode attempts
+    /// never mutate `vault.db` or dirty backup ranges.
     ///
     /// # Errors
     /// A failed read.
     pub fn locker_failed_unlocks(&self) -> crate::error::Result<(u32, Option<String>)> {
-        self.read(|connection| {
-            let mut statement =
-                connection.prepare("SELECT failed_unlocks, failed_unlock_at FROM locker_key")?;
-            let mut rows = statement.query([])?;
-            Ok(match rows.next()? {
-                Some(row) => (
-                    u32::try_from(row.get::<_, i64>(0)?).unwrap_or(u32::MAX),
-                    row.get(1)?,
-                ),
-                None => (0, None),
-            })
-        })
+        read_failed_unlocks(self.path())
     }
+}
 
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct UnlockAttempts {
+    failed_unlocks: u32,
+    failed_unlock_at: Option<String>,
+}
+
+fn unlocks_sidecar_path(vault_path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = vault_path.file_stem().unwrap_or_default().to_os_string();
+    name.push(".unlocks.json");
+    vault_path.with_file_name(name)
+}
+
+pub(crate) fn read_failed_unlocks(
+    vault_path: &std::path::Path,
+) -> crate::error::Result<(u32, Option<String>)> {
+    let path = unlocks_sidecar_path(vault_path);
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            let state: UnlockAttempts = serde_json::from_slice(&bytes).unwrap_or_default();
+            Ok((state.failed_unlocks, state.failed_unlock_at))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((0, None)),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(crate) fn write_failed_unlocks(
+    vault_path: &std::path::Path,
+    failed_unlocks: u32,
+    failed_unlock_at: Option<&str>,
+) -> crate::error::Result<()> {
+    let path = unlocks_sidecar_path(vault_path);
+    let tmp = path.with_extension("json.tmp");
+    let state = UnlockAttempts {
+        failed_unlocks,
+        failed_unlock_at: failed_unlock_at.map(str::to_owned),
+    };
+    let bytes =
+        serde_json::to_vec(&state).map_err(|error| crate::error::VaultError::Invariant {
+            context: format!("serializing unlock attempts: {error}"),
+        })?;
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+impl crate::file::Vault {
     /// One single-instance built-in secret of a LIVE item, by its stable `field_key`
     /// (`password`, `card_number`, `otp_seed`), for a reveal. `None` when no live item has
     /// `item_id` or `field_key` is not a built-in secret key; `Some` with no ciphertext when the
@@ -410,6 +448,12 @@ impl crate::file::Vault {
         item_id: &str,
         field_id: &str,
     ) -> crate::error::Result<Option<SealedItemCell>> {
+        let (Some(item_bytes), Some(field_bytes)) = (
+            crate::id::try_parse_id_bytes(item_id),
+            crate::id::try_parse_id_bytes(field_id),
+        ) else {
+            return Ok(None);
+        };
         self.read(|connection| {
             let mut statement = connection.prepare(
                 "SELECT f.value_sealed, f.key_id
@@ -418,7 +462,7 @@ impl crate::file::Vault {
                   WHERE f.id = ?1 AND f.item_id = ?2
                     AND f.kind = 'sealed' AND i.deleted_at IS NULL",
             )?;
-            let mut rows = statement.query([field_id, item_id])?;
+            let mut rows = statement.query([field_bytes, item_bytes])?;
             Ok(match rows.next()? {
                 Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
                 None => None,
@@ -436,6 +480,12 @@ impl crate::file::Vault {
         item_id: &str,
         field_id: &str,
     ) -> crate::error::Result<Option<SealedItemCell>> {
+        let (Some(item_bytes), Some(field_bytes)) = (
+            crate::id::try_parse_id_bytes(item_id),
+            crate::id::try_parse_id_bytes(field_id),
+        ) else {
+            return Ok(None);
+        };
         self.read(|connection| {
             let mut statement = connection.prepare(
                 "SELECT f.value_sealed, f.key_id
@@ -444,7 +494,7 @@ impl crate::file::Vault {
                   WHERE f.id = ?1 AND f.item_id = ?2
                     AND f.kind = 'otp' AND i.deleted_at IS NULL",
             )?;
-            let mut rows = statement.query([field_id, item_id])?;
+            let mut rows = statement.query([field_bytes, item_bytes])?;
             Ok(match rows.next()? {
                 Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
                 None => None,
@@ -462,13 +512,19 @@ impl crate::file::Vault {
         item_id: &str,
         passkey_id: &str,
     ) -> crate::error::Result<Option<SealedItemCell>> {
+        let (Some(item_bytes), Some(passkey_bytes)) = (
+            crate::id::try_parse_id_bytes(item_id),
+            crate::id::try_parse_id_bytes(passkey_id),
+        ) else {
+            return Ok(None);
+        };
         self.read(|connection| {
             let mut statement = connection.prepare(
                 "SELECT p.private_key, p.key_id
                    FROM locker_item_passkey p JOIN entity i ON i.id = p.item_id
                   WHERE p.id = ?1 AND p.item_id = ?2 AND i.deleted_at IS NULL",
             )?;
-            let mut rows = statement.query([passkey_id, item_id])?;
+            let mut rows = statement.query([passkey_bytes, item_bytes])?;
             Ok(match rows.next()? {
                 Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
                 None => None,
@@ -489,11 +545,17 @@ impl crate::file::Vault {
         field_id: &str,
         seq: Option<i64>,
     ) -> crate::error::Result<Option<SealedFile>> {
+        let (Some(item_bytes), Some(field_bytes)) = (
+            crate::id::try_parse_id_bytes(item_id),
+            crate::id::try_parse_id_bytes(field_id),
+        ) else {
+            return Ok(None);
+        };
         self.read(|connection| {
             let live: i64 = connection.query_row(
                 "SELECT COUNT(*) FROM locker_item i JOIN entity e ON e.id = i.id
                   WHERE i.id = ?1 AND e.deleted_at IS NULL",
-                [item_id],
+                [item_bytes],
                 |row| row.get(0),
             )?;
             if live != 1 {
@@ -504,10 +566,10 @@ impl crate::file::Vault {
                     "SELECT value_blob, value_sealed, key_id FROM locker_item_field
                       WHERE id = ?1 AND item_id = ?2 AND kind = 'file'",
                 )?;
-                let mut rows = statement.query([field_id, item_id])?;
+                let mut rows = statement.query([field_bytes, item_bytes])?;
                 return Ok(match rows.next()? {
                     Some(row) => Some(SealedFile {
-                        blob: row.get(0)?,
+                        blob: crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?),
                         name: cell_of(row.get(1)?, row.get(2)?),
                     }),
                     None => None,
@@ -530,8 +592,8 @@ impl crate::file::Vault {
             let blob: Option<String> = connection
                 .query_row(
                     "SELECT blob FROM revision_blob WHERE entity_id = ?1 AND seq = ?2 AND slot = ?3",
-                    rusqlite::params![item_id, seq, slot],
-                    |row| row.get(0),
+                    rusqlite::params![item_bytes, seq, slot],
+                    |row| Ok(crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?)),
                 )
                 .optional()?;
             Ok(blob.map(|blob| SealedFile {
@@ -555,11 +617,14 @@ impl crate::file::Vault {
         seq: i64,
         field_id: &str,
     ) -> crate::error::Result<Option<SealedItemCell>> {
+        let Some(item_bytes) = crate::id::try_parse_id_bytes(item_id) else {
+            return Ok(None);
+        };
         self.read(|connection| {
             let live: i64 = connection.query_row(
                 "SELECT COUNT(*) FROM locker_item i JOIN entity e ON e.id = i.id
                   WHERE i.id = ?1 AND e.deleted_at IS NULL",
-                [item_id],
+                [item_bytes],
                 |row| row.get(0),
             )?;
             if live != 1 {
@@ -634,7 +699,7 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO locker_key (key_id, created_at) \
-                 VALUES ('k-1', '2026-01-01T00:00:00.000Z')",
+                 VALUES ('k-1', 1767225600000)",
                 [],
             )
             .unwrap();
@@ -646,51 +711,46 @@ mod tests {
     }
 
     fn insert_item(connection: &rusqlite::Connection, item_id: &str, password: &str, key_id: &str) {
+        let item_bytes = crate::id::parse_id_bytes(item_id).unwrap();
         connection
             .execute(
                 "INSERT INTO entity (id, kind, title, created_at, updated_at) \
-                 VALUES (?1, 'locker_item', 'a login', '2026-01-01T00:00:00.000Z', \
-                         '2026-01-01T00:00:00.000Z')",
-                [item_id],
+                 VALUES (?1, 'locker_item', 'a login', 1767225600000, 1767225600000)",
+                [item_bytes],
             )
             .unwrap();
         connection
             .execute(
                 "INSERT INTO locker_item (id, type) VALUES (?1, 'login')",
-                [item_id],
+                [item_bytes],
             )
             .unwrap();
         let field_id = crate::commands::locker::field_id_of(item_id, "password");
+        let field_bytes = crate::id::parse_id_bytes(&field_id).unwrap();
         connection
             .execute(
                 "INSERT INTO locker_item_field \
                    (id, item_id, field_key, section, label, kind, value_sealed, \
                     created_at, updated_at, key_id, value_set_at) \
                  VALUES (?1, ?2, 'password', '', 'Password', 'sealed', ?3, \
-                         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?4, \
-                         '2026-01-01T00:00:00.000Z')",
-                (&field_id, item_id, password, key_id),
+                         1767225600000, 1767225600000, ?4, 1767225600000)",
+                rusqlite::params![field_bytes, item_bytes, password, key_id],
             )
             .unwrap();
     }
 
     #[test]
-    fn a_second_generation_is_unrepresentable() {
+    fn a_second_generation_is_representable_for_rekeying() {
         let fixture = founded();
-        let error = fixture
+        let inserted = fixture
             .connection
             .execute(
                 "INSERT INTO locker_key (key_id, created_at) \
-                 VALUES ('k-2', '2026-01-02T00:00:00.000Z')",
+                 VALUES ('k-2', 1767312000000)",
                 [],
             )
-            .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("CHECK constraint failed: id = 1"),
-            "the singleton key must refuse a second row: {error}"
-        );
+            .expect("second key generation inserts without rebuilding locker_key");
+        assert_eq!(inserted, 1);
     }
 
     /// THE FOUNDED `locker_key` IS ONE ROW (R-1047-D2): the table carries the generation's id
@@ -724,14 +784,8 @@ mod tests {
         assert_eq!(objects, ["locker_key"]);
         assert_eq!(
             columns,
-            [
-                "id",
-                "key_id",
-                "created_at",
-                "failed_unlocks",
-                "failed_unlock_at"
-            ],
-            "no `retired_at`"
+            ["key_id", "created_at"],
+            "no `id`, `retired_at`, or `failed_unlocks`"
         );
         assert_eq!(live.as_deref(), Some("k-1"));
     }
@@ -798,7 +852,7 @@ mod tests {
         let cells = statement
             .query_map([], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
+                    crate::id::get_id(row, 0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                 ))

@@ -152,7 +152,7 @@ message AppQueryDenial {
   optional string code = 1;
   // The refusal's sentence, for a member.
   optional string message = 2;
-  // When the grant was revoked. From the HOST: a revoked app cannot read the
-  // consent tables to date its own revocation.
-  optional string revoked_at = 3;
+  // 3 was `revoked_at`, retired with the multi-principal consent plane.
+  reserved 3;
+  reserved "revoked_at";
 }

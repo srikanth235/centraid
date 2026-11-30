@@ -10,7 +10,6 @@ use serde_json::{Map, Value as Json};
 
 use super::shape::{blob_slot, is_sealed};
 use super::{Settling, current_state, head, keep};
-use crate::canonical::canonical_json;
 use crate::error::Result;
 
 /// What [`keep_overlay`] did.
@@ -80,13 +79,6 @@ pub fn keep_overlay(
     if held == now_state {
         return Ok(Kept::Same);
     }
-    keep(
-        connection,
-        id,
-        &canonical_json(&held)?,
-        &canonical_json(&now_state)?,
-        now,
-        settling,
-    )?;
+    keep(connection, id, &held, &now_state, now, settling)?;
     Ok(Kept::Version(head(connection, id)?))
 }

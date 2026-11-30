@@ -8,12 +8,12 @@
   "catalog_hash": "487261c0f8548972e20267601cb0b672a6fd7d29c8f77e5fd01133a0fdce81dd",
   "tokenizer_blake3": "3fd498e7fff0650ca4cf62dccd4e0844ed5ad2f1abcee9adfda013fef06c4220",
   "stale": {
-    "since": "rebuilt the assistant runtime against the v0 vault schema and restored link, categorize, and respond as Direct actions (#1214)",
+    "since": "rebuilt the assistant runtime against the v0 vault schema (relational redesign, binary IDs/hashes, epoch-ms instants)",
     "level": "coverage",
     "at": {
       "tools_hash": "66c140a52cd47febd0048451fd4e691b6a9475615d23d314a5cceec716d60e4c",
       "prompt_hash": "5b2cb42ec6884885d73de6648f4b7e0fffb11a7e38ee2eee5a74c697f5a5bf9a",
-      "catalog_hash": "23380ac7b653c8949803bfd99b72374f4d5b2c55916088484bda7f5462df2ac7"
+      "catalog_hash": "6649fca3aaf3b3830e91e148c4c3338f78b7db7189aeadc67c229c8f5dceb562"
     }
   }
 }

@@ -109,7 +109,7 @@ fn a_purge_leaves_no_deleted_text_in_the_file_or_wal() {
     let words: Vec<String> = scratch
         .vault
         .read(|c| {
-            let mut statement = c.prepare("SELECT word FROM search_word")?;
+            let mut statement = c.prepare("SELECT term FROM search_vocab")?;
             Ok(statement
                 .query_map([], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?)

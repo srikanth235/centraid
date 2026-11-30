@@ -484,14 +484,12 @@ fn parked_rule_create_and_edit_match_typed_vault_reads() {
         .iter()
         .find(|rule| rule.id == rule_id)
         .expect("rule remains in category");
-    let pattern: serde_json::Value =
-        serde_json::from_str(&rule.pattern).expect("stored pattern is valid JSON");
-    assert_eq!(pattern["match"], "contains");
+    assert_eq!(rule.match_mode, "contains");
     assert_eq!(
         rule.position, 2.5,
         "fractional position survives typed readback"
     );
-    assert_eq!(pattern["text"], "blue bottle");
+    assert_eq!(rule.match_text, "blue bottle");
     assert_eq!(rule.category_title, "Tea");
     assert_eq!(rule.position, 2.5);
 

@@ -236,19 +236,18 @@ pub fn health(
         .rows
     };
 
-    let workouts = run_on(connection, &health_reads::WORKOUTS, &Args::new())
-        .map_err(|error| CoreError::Invariant {
-            context: format!("the health widget's workouts read failed: {error}"),
-        })?
-        .rows;
-    let today_workouts: Vec<_> = workouts
-        .into_iter()
-        .filter(|w| {
-            centraid_vault::time::recurrence::parse_instant_ms(&w.starts)
-                .is_some_and(|starts| starts >= from && starts < to)
-        })
-        .take(MOST)
-        .collect();
+    let today_workouts: Vec<_> = run_on(
+        connection,
+        &health_reads::WORKOUTS_IN_RANGE,
+        &Args::new().int("from_iso", from).int("to_iso", to),
+    )
+    .map_err(|error| CoreError::Invariant {
+        context: format!("the health widget's workouts read failed: {error}"),
+    })?
+    .rows
+    .into_iter()
+    .take(MOST)
+    .collect();
 
     let mut summary_parts = Vec::new();
     let steps = totals.iter().find(|row| row.metric == "steps");

@@ -5,7 +5,7 @@
 
 mod common;
 
-use centraid_vault::access::Principal;
+use centraid_vault::Principal;
 use centraid_vault::action_key::KeyMark;
 use centraid_vault::clock::{CLOCK_BOUND_DAYS, Clock as _};
 use centraid_vault::commands::Registry;

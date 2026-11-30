@@ -265,9 +265,10 @@ fn a_purge_removes_every_row_of_the_entity_and_its_number_is_never_given_again()
     let left: i64 = vault
         .read(|c| {
             Ok(c.query_row(
-                "SELECT (SELECT count(*) FROM search_past WHERE rowid BETWEEN ?1 AND ?2)
-                      + (SELECT count(*) FROM geo WHERE n = ?3)",
-                rusqlite::params![n << 24, (n << 24) | 0xff_ffff, n],
+                "SELECT (SELECT count(*) FROM search_past_doc WHERE entity_n = ?1)
+                      + (SELECT count(*) FROM search_doc WHERE rowid = ?1)
+                      + (SELECT count(*) FROM geo WHERE n = ?1)",
+                [n],
                 |r| r.get(0),
             )?)
         })
@@ -431,11 +432,8 @@ fn a_trash_takes_the_past_rows_and_a_restore_brings_them_back() {
     assert_equals_a_rebuild(scratch.dir(), "with the note restored");
 }
 
-/// THE SUPERSET EXEMPTION, in one place: an edit that drops a word leaves it in `search_word` (a
-/// contentless index cannot name what an edit dropped); the correction read checks each candidate
-/// against `search_vocab` (`crates/search/src/sqlite.rs`, `best_of`: only a word some document
-/// holds is offered), and a rebuild rewrites the list exactly. Everything else in
-/// `assert_equals_a_rebuild` is compared exactly.
+/// An edit that drops a word removes it from `search_vocab` (live index) immediately while keeping
+/// it searchable in `search_past` / `search_past_vocab`, both incrementally and after a rebuild.
 #[test]
 fn a_word_an_edit_removed_is_not_current_but_remains_searchable_in_earlier_versions_after_rebuild()
 {
@@ -446,7 +444,7 @@ fn a_word_an_edit_removed_is_not_current_but_remains_searchable_in_earlier_versi
     let listed = common::index::words_file(&index_path(scratch.dir()));
     assert!(
         listed.contains("medlars"),
-        "the list is a superset after an edit"
+        "the removed word remains in search_past_vocab"
     );
     let offered: i64 = vault
         .read(|c| {

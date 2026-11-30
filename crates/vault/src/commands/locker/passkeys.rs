@@ -37,7 +37,7 @@ type ExistingPasskey = (
     Option<String>,
     Option<String>,
     Option<String>,
-    String,
+    i64,
 );
 
 fn sealing_value(input: &SetPasskeyInput) -> bool {
@@ -120,13 +120,15 @@ pub(super) fn set_passkey() -> CommandDefinition {
         |ctx| {
             let input: SetPasskeyInput = ctx.parse_input()?;
             let id = input.passkey_id.clone().unwrap_or_else(|| ctx.next_id());
+            let id_bytes = crate::id::parse_id_bytes(&id)?;
+            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
             let existing: Option<ExistingPasskey> = ctx
                 .connection()
                 .query_row(
                     "SELECT user_handle, display_name, credential_id, algorithm,
                             private_key, key_id, created_at FROM locker_item_passkey
                       WHERE id = ?1 AND item_id = ?2",
-                    [&id, &input.item_id],
+                    [id_bytes.as_slice(), item_id_bytes.as_slice()],
                     |row| {
                         Ok((
                             row.get(0)?,
@@ -151,10 +153,9 @@ pub(super) fn set_passkey() -> CommandDefinition {
                 Some("") => (None, None),
                 Some(key) => (Some(key.to_owned()), input.key_id.clone()),
             };
-            let created_at = existing.as_ref().map_or_else(
-                || ctx.now.clone(),
-                |(_, _, _, _, _, _, created)| created.clone(),
-            );
+            let created_at = existing
+                .as_ref()
+                .map_or(ctx.now_ms, |(_, _, _, _, _, _, created)| *created);
             let user_handle = input
                 .user_handle
                 .or_else(|| existing.as_ref().and_then(|row| row.0.clone()));
@@ -182,8 +183,8 @@ pub(super) fn set_passkey() -> CommandDefinition {
                    key_id = excluded.key_id,
                    updated_at = excluded.updated_at",
                 rusqlite::params![
-                    id,
-                    input.item_id,
+                    id_bytes.as_slice(),
+                    item_id_bytes.as_slice(),
                     input.rp_id.trim(),
                     user_handle,
                     display_name,
@@ -192,7 +193,7 @@ pub(super) fn set_passkey() -> CommandDefinition {
                     stored,
                     stored_key_id,
                     created_at,
-                    ctx.now
+                    ctx.now_ms
                 ],
             )?;
             ctx.touch(&input.item_id)?;
@@ -243,9 +244,11 @@ pub(super) fn remove_passkey() -> CommandDefinition {
         NONE,
         |ctx| {
             let input: RemovePasskeyInput = ctx.parse_input()?;
+            let passkey_id_bytes = crate::id::parse_id_bytes(&input.passkey_id)?;
+            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
             ctx.connection().execute(
                 "DELETE FROM locker_item_passkey WHERE id = ?1 AND item_id = ?2",
-                [&input.passkey_id, &input.item_id],
+                [passkey_id_bytes.as_slice(), item_id_bytes.as_slice()],
             )?;
             ctx.touch(&input.item_id)?;
             Ok(serde_json::json!({ "item_id": input.item_id, "passkey_id": input.passkey_id }))

@@ -18,6 +18,29 @@ use super::{DOUBTED_AT_LEAST, Gone, Home, Match, OriginRow, SystemMap};
 // Values
 // ---------------------------------------------------------------------------
 
+fn is_blob_column(table: &str, column: &str) -> bool {
+    matches!(
+        (table, column),
+        ("photo", "blob" | "motion_blob")
+            | ("document", "blob")
+            | ("person", "avatar")
+            | ("container", "cover")
+            | ("locker_item_field", "value_blob")
+    )
+}
+
+fn is_instant_column(table: &str, column: &str) -> bool {
+    matches!(
+        (table, column),
+        ("reading", "at")
+            | ("workout" | "touch", "starts" | "ends")
+            | ("photo", "taken_at" | "effective_at")
+            | ("task", "done_at")
+            | ("person", "last_touch_at")
+            | ("locker_item", "last_used_at")
+    )
+}
+
 pub(crate) fn to_sql(value: &Json) -> rusqlite::types::Value {
     match value {
         Json::Null => rusqlite::types::Value::Null,
@@ -29,6 +52,27 @@ pub(crate) fn to_sql(value: &Json) -> rusqlite::types::Value {
         Json::String(text) => rusqlite::types::Value::Text(text.clone()),
         other => rusqlite::types::Value::Text(other.to_string()),
     }
+}
+
+fn to_sql_for(table: &str, column: &str, value: &Json) -> rusqlite::types::Value {
+    if let Json::String(text) = value {
+        if crate::id::is_id_column(table, column)
+            && let Some(bytes) = crate::id::try_parse_id_bytes(text)
+        {
+            return rusqlite::types::Value::Blob(bytes.to_vec());
+        }
+        if is_blob_column(table, column)
+            && let Some(bytes) = blob::decode_hash(text)
+        {
+            return rusqlite::types::Value::Blob(bytes.to_vec());
+        }
+        if is_instant_column(table, column)
+            && let Some(ms) = crate::clock::parse_iso_ms(text)
+        {
+            return rusqlite::types::Value::Integer(ms);
+        }
+    }
+    to_sql(value)
 }
 
 /// Whether two values say the same thing: a number is a number however it was
@@ -50,10 +94,12 @@ pub(crate) fn current(
     id: &str,
 ) -> Result<Map<String, Json>> {
     let mut out = Map::new();
-    let title: String =
-        connection.query_row("SELECT title FROM entity WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let title: String = connection.query_row(
+        "SELECT title FROM entity WHERE id = ?1",
+        [id_bytes.as_slice()],
+        |row| row.get(0),
+    )?;
     out.insert("title".to_owned(), Json::String(title));
     for child in map.children {
         out.insert(child.name.to_owned(), (child.read)(connection, id)?);
@@ -61,6 +107,7 @@ pub(crate) fn current(
     if map.fields.is_empty() {
         return Ok(out);
     }
+    let host = map.kind.host();
     let columns = map
         .fields
         .iter()
@@ -70,16 +117,33 @@ pub(crate) fn current(
     connection.query_row(
         &format!(
             "SELECT {columns} FROM {} WHERE id = ?1",
-            crate::log::quoted(map.kind.host())
+            crate::log::quoted(host)
         ),
-        [id],
+        [id_bytes.as_slice()],
         |row| {
             for (index, field) in map.fields.iter().enumerate() {
                 let value = match row.get_ref(index)? {
-                    rusqlite::types::ValueRef::Null | rusqlite::types::ValueRef::Blob(_) => {
-                        Json::Null
+                    rusqlite::types::ValueRef::Null => Json::Null,
+                    rusqlite::types::ValueRef::Blob(bytes) => {
+                        if crate::id::is_id_column(host, field) {
+                            Json::String(crate::id::format_id_bytes(bytes).map_err(|err| {
+                                rusqlite::Error::FromSqlConversionFailure(
+                                    index,
+                                    rusqlite::types::Type::Blob,
+                                    Box::new(err),
+                                )
+                            })?)
+                        } else {
+                            Json::String(blob::encode_hash(bytes))
+                        }
                     }
-                    rusqlite::types::ValueRef::Integer(number) => Json::from(number),
+                    rusqlite::types::ValueRef::Integer(number) => {
+                        if is_instant_column(host, field) {
+                            Json::String(crate::clock::format_iso_ms(number))
+                        } else {
+                            Json::from(number)
+                        }
+                    }
                     rusqlite::types::ValueRef::Real(number) => Json::from(number),
                     rusqlite::types::ValueRef::Text(text) => {
                         Json::String(String::from_utf8_lossy(text).into_owned())
@@ -116,10 +180,10 @@ pub(super) fn known_origin(
 ) -> Result<Option<KnownOrigin>> {
     let read = |row: &rusqlite::Row<'_>| {
         Ok(KnownOrigin {
-            id: row.get(0)?,
-            fills: row.get(1)?,
+            id: crate::id::get_id(row, 0)?,
+            fills: crate::id::get_opt_id(row, 1)?,
             label: row.get(2)?,
-            retired: row.get::<_, Option<String>>(3)?.is_some(),
+            retired: row.get::<_, Option<i64>>(3)?.is_some(),
         })
     };
     let by_ref = connection
@@ -136,11 +200,14 @@ pub(super) fn known_origin(
     let Some(fills) = fills else {
         return Ok(None);
     };
+    let Some(fills_bytes) = crate::id::try_parse_id_bytes(fills) else {
+        return Ok(None);
+    };
     Ok(connection
         .query_row(
             "SELECT id, fills, label, retired_at FROM origin
               WHERE system = ?1 AND fills = ?2",
-            [system, fills],
+            rusqlite::params![system, fills_bytes.as_slice()],
             read,
         )
         .optional()?)
@@ -149,10 +216,12 @@ pub(super) fn known_origin(
 /// Point an origin at its home: `fills` and the home's kind move together, as the table's check
 /// and its key to `origin_system(code, fills_kind)` want.
 fn set_home(connection: &Connection, origin: &str, home: &str) -> Result<()> {
+    let origin_bytes = crate::id::parse_id_bytes(origin)?;
+    let home_bytes = crate::id::parse_id_bytes(home)?;
     connection.execute(
         "UPDATE origin SET fills = ?2, fills_kind = (SELECT kind FROM entity WHERE id = ?2)
           WHERE id = ?1",
-        [origin, home],
+        [origin_bytes.as_slice(), home_bytes.as_slice()],
     )?;
     Ok(())
 }
@@ -177,9 +246,10 @@ fn found_container(
         return Ok(None);
     }
     let id = ctx.insert_entity(kind, label)?;
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
         "INSERT INTO container (id, kind, color) VALUES (?1, ?2, ?3)",
-        rusqlite::params![id, kind.as_str(), color],
+        rusqlite::params![id_bytes.as_slice(), kind.as_str(), color],
     )?;
     Ok(Some(id))
 }
@@ -235,11 +305,15 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Res
     }
     let label_was = known.as_ref().map(|known| known.label.clone());
     let id = if let Some(KnownOrigin { id, .. }) = known {
+        let id_bytes = crate::id::parse_id_bytes(&id)?;
         if restart_at_new_home {
             // A stopped store starting over elsewhere has no source links in its former home.
             // Keep the entities and their member state there; only the retired source mapping is
             // discarded before this origin begins filling the new home.
-            connection.execute("DELETE FROM source WHERE origin_id = ?1", [&id])?;
+            connection.execute(
+                "DELETE FROM source WHERE origin_id = ?1",
+                [id_bytes.as_slice()],
+            )?;
         }
         connection.execute(
             // A cursor is the word of the install that wrote it: an origin another install takes
@@ -249,7 +323,7 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Res
                     cursor = CASE WHEN device_id IS ?3 THEN cursor END,
                     device_id = ?3, retired_at = NULL
               WHERE id = ?1",
-            rusqlite::params![id, label, device, config],
+            rusqlite::params![id_bytes.as_slice(), label, device, config],
         )?;
         if let Some(home) = &fills {
             set_home(connection, &id, home)?;
@@ -257,20 +331,30 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Res
         id
     } else {
         let id = ctx.next_id();
+        let id_bytes = crate::id::parse_id_bytes(&id)?;
+        let fills_bytes = crate::id::parse_opt_id_bytes(fills.as_deref())?;
         connection.execute(
             "INSERT INTO origin (id, system, ref, label, device_id, fills, fills_kind, config, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT kind FROM entity WHERE id = ?6), ?7, ?8)",
             rusqlite::params![
-                id, map.system, reference, label, device, fills, config, ctx.now
+                id_bytes.as_slice(),
+                map.system,
+                reference,
+                label,
+                device,
+                fills_bytes.as_ref().map(<[u8; 16]>::as_slice),
+                config,
+                ctx.now_ms
             ],
         )?;
         id
     };
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
     let held = |connection: &Connection| -> Result<(Option<String>, Option<String>)> {
         Ok(connection.query_row(
             "SELECT fills, device_id FROM origin WHERE id = ?1",
-            [&id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            [id_bytes.as_slice()],
+            |row| Ok((crate::id::get_opt_id(row, 0)?, row.get(1)?)),
         )?)
     };
     let (mut fills, device) = held(connection)?;
@@ -404,23 +488,24 @@ fn records_of(
 /// A source row as a record finds it: its id, the row it follows (none for a
 /// tombstone), what it last stated, and when the follower trashed the row for
 /// its record's absence.
-type SourceRow = (String, Option<String>, Json, Option<String>);
+type SourceRow = (String, Option<String>, Json, Option<i64>);
 
 fn source_of(connection: &Connection, origin: &str, record: &Record) -> Result<Option<SourceRow>> {
+    let origin_bytes = crate::id::parse_id_bytes(origin)?;
     Ok(connection
         .query_row(
             "SELECT id, entity_id, stated, gone_at FROM source
               WHERE origin_id = ?1 AND external_id = ?2 AND ifnull(device_id, '') = ?3",
             rusqlite::params![
-                origin,
+                origin_bytes.as_slice(),
                 record.external_id,
                 record.device_id.as_deref().unwrap_or("")
             ],
             |row| {
                 let stated: String = row.get(2)?;
                 Ok((
-                    row.get(0)?,
-                    row.get(1)?,
+                    crate::id::get_id(row, 0)?,
+                    crate::id::get_opt_id(row, 1)?,
                     serde_json::from_str(&stated).unwrap_or(Json::Null),
                     row.get(3)?,
                 ))
@@ -441,6 +526,8 @@ pub(super) fn write_fields(
         return Ok(());
     }
     let connection = ctx.connection();
+    let host = map.kind.host();
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     // The kind's own columns go in ONE statement: a table's CHECKs judge the row after the
     // statement, so fields that only hold together (a task's status and the date it was done,
     // its rule and its due) are never seen half-written.
@@ -449,10 +536,10 @@ pub(super) fn write_fields(
         if *name == "title" {
             connection.execute(
                 "UPDATE entity SET title = ?2 WHERE id = ?1",
-                rusqlite::params![id, value.as_str().unwrap_or_default()],
+                rusqlite::params![id_bytes.as_slice(), value.as_str().unwrap_or_default()],
             )?;
         } else {
-            columns.push((name, to_sql(value)));
+            columns.push((name, to_sql_for(host, name, value)));
         }
     }
     if !columns.is_empty() {
@@ -462,12 +549,13 @@ pub(super) fn write_fields(
             .map(|(index, (name, _))| format!("{} = ?{}", crate::log::quoted(name), index + 2))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut values: Vec<rusqlite::types::Value> = vec![id.to_owned().into()];
+        let mut values: Vec<rusqlite::types::Value> =
+            vec![rusqlite::types::Value::Blob(id_bytes.to_vec())];
         values.extend(columns.into_iter().map(|(_, value)| value));
         connection.execute(
             &format!(
                 "UPDATE {} SET {sets} WHERE id = ?1",
-                crate::log::quoted(map.kind.host())
+                crate::log::quoted(host)
             ),
             rusqlite::params_from_iter(values),
         )?;
@@ -494,24 +582,29 @@ fn add(
     // (`home_shape`: an event in a calendar, a document in a folder, a task in a project); a kind
     // the origin's home is not the home of (a line of an account) reads it in its defaults.
     let home = match new_home.or(origin.fills.as_deref()) {
-        Some(home) => ctx
-            .connection()
-            .query_row(
-                "SELECT 1 FROM home_shape h JOIN entity e ON e.kind = h.home_kind
-                  WHERE h.kind = ?1 AND e.id = ?2",
-                [map.kind.as_str(), home],
-                |_| Ok(()),
-            )
-            .optional()?
-            .map(|()| home),
+        Some(home) => match crate::id::try_parse_id_bytes(home) {
+            Some(home_bytes) => ctx
+                .connection()
+                .query_row(
+                    "SELECT 1 FROM home_shape h JOIN entity e ON e.kind = h.home_kind
+                      WHERE h.kind = ?1 AND e.id = ?2",
+                    rusqlite::params![map.kind.as_str(), home_bytes.as_slice()],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .map(|()| home),
+            None => None,
+        },
         None => None,
     };
     let id = ctx.insert_entity_under(map.kind, title, home)?;
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let host = map.kind.host();
     let mut columns: Vec<(&str, rusqlite::types::Value)> = record
         .fields
         .iter()
         .filter(|(name, _)| *name != "title" && map.child(name).is_none())
-        .map(|(name, value)| (name.as_str(), to_sql(value)))
+        .map(|(name, value)| (name.as_str(), to_sql_for(host, name, value)))
         .collect();
     for (column, value) in (map.defaults)(ctx.connection(), origin)? {
         if !columns.iter().any(|(given, _)| *given == column) {
@@ -525,7 +618,8 @@ fn add(
     let marks = (0..columns.len())
         .map(|index| format!("?{}", index + 2))
         .collect::<Vec<_>>();
-    let mut values: Vec<rusqlite::types::Value> = vec![id.clone().into()];
+    let mut values: Vec<rusqlite::types::Value> =
+        vec![rusqlite::types::Value::Blob(id_bytes.to_vec())];
     values.extend(columns.into_iter().map(|(_, value)| value));
     ctx.connection().execute(
         &format!(
@@ -609,21 +703,24 @@ fn link(
         None,
         &record.fields,
     )?);
+    let source_id_bytes = crate::id::parse_id_bytes(&ctx.next_id())?;
+    let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
+    let entity_id_bytes = crate::id::parse_id_bytes(entity_id)?;
     ctx.connection().execute(
         "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind,
                              stated, stated_title, seen_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         rusqlite::params![
-            ctx.next_id(),
-            origin.id,
+            source_id_bytes.as_slice(),
+            origin_id_bytes.as_slice(),
             map.system,
             record.external_id,
             record.device_id,
-            entity_id,
+            entity_id_bytes.as_slice(),
             map.kind.as_str(),
             stated.to_string(),
             stated_title(&stated),
-            ctx.now
+            ctx.now_ms
         ],
     )?;
     Ok(())
@@ -668,22 +765,37 @@ fn match_existing(
     if !matchable(map, record) {
         return Ok(None);
     }
+    let host = map.kind.host();
     let mut clauses = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = vec![
         map.kind.as_str().to_owned().into(),
         record.device_id.clone().into(),
     ];
     for key in map.match_on {
-        let value = to_sql(&record.fields[key.field()]);
+        let value = match key {
+            Match::Title => to_sql(&record.fields[key.field()]),
+            Match::Column(name) | Match::Minute(name) => {
+                to_sql_for(host, name, &record.fields[*name])
+            }
+        };
         values.push(value);
         let at = values.len();
         clauses.push(match key {
             Match::Title => format!("e.title = ?{at} COLLATE NOCASE"),
             Match::Column(name) => format!("k.{} IS ?{at}", crate::log::quoted(name)),
-            Match::Minute(name) => format!(
-                "substr(k.{}, 1, 16) IS substr(?{at}, 1, 16)",
-                crate::log::quoted(name)
-            ),
+            Match::Minute(name) => {
+                if is_instant_column(host, name) {
+                    format!(
+                        "(k.{} / 60000) IS (?{at} / 60000)",
+                        crate::log::quoted(name)
+                    )
+                } else {
+                    format!(
+                        "substr(k.{}, 1, 16) IS substr(?{at}, 1, 16)",
+                        crate::log::quoted(name)
+                    )
+                }
+            }
         });
     }
     let sql = format!(
@@ -694,13 +806,13 @@ fn match_existing(
                               AND (?2 IS NULL OR s.device_id IS NULL OR s.device_id = ?2))
             AND {}
           ORDER BY e.created_at, e.id",
-        crate::log::quoted(map.kind.host()),
+        crate::log::quoted(host),
         clauses.join(" AND ")
     );
     let candidates = connection
         .prepare(&sql)?
         .query_map(rusqlite::params_from_iter(values), |row| {
-            row.get::<_, String>(0)
+            crate::id::get_id(row, 0)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for id in candidates {
@@ -742,6 +854,7 @@ fn match_tombstone(
     if !matchable(map, record) {
         return Ok(None);
     }
+    let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
     let rows: Vec<(String, Json)> = connection
         .prepare(
             "SELECT id, stated FROM source
@@ -749,13 +862,16 @@ fn match_tombstone(
                 AND device_id IS NOT NULL AND device_id IS NOT ?2
               ORDER BY seen_at, id",
         )?
-        .query_map(rusqlite::params![origin.id, record.device_id], |row| {
-            let stated: String = row.get(1)?;
-            Ok((
-                row.get(0)?,
-                serde_json::from_str(&stated).unwrap_or(Json::Null),
-            ))
-        })?
+        .query_map(
+            rusqlite::params![origin_id_bytes.as_slice(), record.device_id],
+            |row| {
+                let stated: String = row.get(1)?;
+                Ok((
+                    crate::id::get_id(row, 0)?,
+                    serde_json::from_str(&stated).unwrap_or(Json::Null),
+                ))
+            },
+        )?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows
         .into_iter()
@@ -785,9 +901,10 @@ fn edited(connection: &Connection, map: &SystemMap, id: &str, stated: &Json) -> 
 /// breaking ties).
 fn spoke_of(ctx: &CommandCtx<'_, '_>, map: &SystemMap, source_id: &str) -> Result<()> {
     if map.system == "statement" {
+        let source_id_bytes = crate::id::parse_id_bytes(source_id)?;
         ctx.connection().execute(
             "UPDATE source SET seen_at = ?2 WHERE id = ?1",
-            [source_id, &ctx.now],
+            rusqlite::params![source_id_bytes.as_slice(), ctx.now_ms],
         )?;
     }
     Ok(())
@@ -826,23 +943,28 @@ fn merge_record(
                 tally.updated_ids.insert(id.clone());
             }
             // Another phone's source for the row is replaced by this one's.
-            connection.execute("DELETE FROM source WHERE entity_id = ?1", [&id])?;
+            let id_bytes = crate::id::parse_id_bytes(&id)?;
+            connection.execute(
+                "DELETE FROM source WHERE entity_id = ?1",
+                [id_bytes.as_slice()],
+            )?;
             link(ctx, map, origin, record, &id)?;
             tally.matched += 1;
         } else if let Some(tombstone) = match_tombstone(connection, map, origin, record)? {
             // The row this record is was purged: the tombstone now answers to
             // this phone's id, and the row stays purged.
+            let tombstone_bytes = crate::id::parse_id_bytes(&tombstone)?;
             connection.execute(
                 "UPDATE source SET external_id = ?2, device_id = ?3, stated = ?4, stated_title = ?5,
                         seen_at = ?6
                   WHERE id = ?1",
                 rusqlite::params![
-                    tombstone,
+                    tombstone_bytes.as_slice(),
                     record.external_id,
                     record.device_id,
                     Json::Object(record.fields.clone()).to_string(),
                     record.fields.get("title").and_then(Json::as_str),
-                    ctx.now
+                    ctx.now_ms
                 ],
             )?;
             tally.unchanged += 1;
@@ -867,7 +989,9 @@ fn merge_record(
         // record's return, if the member has not touched the row since. The trash
         // the member made stands, and the statement is left where it was so a
         // restore finds a row that still compares as untouched.
-        if gone_at != held.deleted_at || edited(connection, map, &entity_id, &stated)? {
+        if gone_at.map(crate::clock::format_iso_ms) != held.deleted_at
+            || edited(connection, map, &entity_id, &stated)?
+        {
             spoke_of(ctx, map, &source_id)?;
             tally.unchanged += 1;
             return Ok(());
@@ -909,14 +1033,15 @@ fn merge_record(
     // one comparison and no write.
     let statement = Json::Object(statement);
     if statement != stated || gone_at.is_some() {
+        let source_id_bytes = crate::id::parse_id_bytes(&source_id)?;
         connection.execute(
             "UPDATE source SET stated = ?2, stated_title = ?3, seen_at = ?4, gone_at = NULL
               WHERE id = ?1",
             rusqlite::params![
-                source_id,
+                source_id_bytes.as_slice(),
                 statement.to_string(),
                 stated_title(&statement),
-                ctx.now
+                ctx.now_ms
             ],
         )?;
     } else {
@@ -954,17 +1079,38 @@ fn before_window(
     let (Some(column), Some(since)) = (map.window, since) else {
         return Ok(false);
     };
+    let host = map.kind.host();
+    let entity_id_bytes = crate::id::parse_id_bytes(entity_id)?;
+    if is_instant_column(host, column) {
+        let dated: Option<i64> = connection
+            .query_row(
+                &format!(
+                    "SELECT {} FROM {} WHERE id = ?1",
+                    crate::log::quoted(column),
+                    crate::log::quoted(host)
+                ),
+                [entity_id_bytes.as_slice()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let since_ms = crate::clock::parse_iso_ms(since);
+        return Ok(dated
+            .zip(since_ms)
+            .is_some_and(|(dated, since)| dated < since));
+    }
     let dated: Option<String> = connection
         .query_row(
             &format!(
                 "SELECT {} FROM {} WHERE id = ?1",
                 crate::log::quoted(column),
-                crate::log::quoted(map.kind.host())
+                crate::log::quoted(host)
             ),
-            [entity_id],
+            [entity_id_bytes.as_slice()],
             |row| row.get(0),
         )
-        .optional()?;
+        .optional()?
+        .flatten();
     Ok(dated.as_deref().is_some_and(|dated| dated < since))
 }
 
@@ -981,18 +1127,19 @@ fn settle_absent(
     tally: &mut Tally,
 ) -> Result<()> {
     let connection = ctx.connection();
+    let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
     let rows: Vec<Followed> = connection
         .prepare(
             "SELECT id, external_id, device_id, entity_id, stated FROM source
               WHERE origin_id = ?1",
         )?
-        .query_map([&origin.id], |row| {
+        .query_map([origin_id_bytes.as_slice()], |row| {
             let stated: String = row.get(4)?;
             Ok(Followed {
-                id: row.get(0)?,
+                id: crate::id::get_id(row, 0)?,
                 external_id: row.get(1)?,
                 device_id: row.get(2)?,
-                entity_id: row.get(3)?,
+                entity_id: crate::id::get_opt_id(row, 3)?,
                 stated: serde_json::from_str(&stated).unwrap_or(Json::Null),
             })
         })?
@@ -1033,6 +1180,7 @@ fn settle_absent(
     }
 
     for row in rows.iter().filter(|row| absent(row)) {
+        let row_id_bytes = crate::id::parse_id_bytes(&row.id)?;
         let Some(entity_id) = &row.entity_id else {
             // A tombstone whose record is gone is forgotten; the table does not
             // grow with every contact the member ever purged. A record dated
@@ -1042,7 +1190,10 @@ fn settle_absent(
                 .and_then(|column| row.stated.get(column))
                 .and_then(Json::as_str);
             if since.is_none_or(|since| dated.is_none_or(|dated| dated >= since)) {
-                connection.execute("DELETE FROM source WHERE id = ?1", [&row.id])?;
+                connection.execute(
+                    "DELETE FROM source WHERE id = ?1",
+                    [row_id_bytes.as_slice()],
+                )?;
             }
             continue;
         };
@@ -1052,27 +1203,37 @@ fn settle_absent(
         // Another phone's record is forgotten and the row kept, for the new
         // phone to re-find; the owner is nobody's record.
         if other_phone(row) || entity::is_self(connection, entity_id)? {
-            connection.execute("DELETE FROM source WHERE id = ?1", [&row.id])?;
+            connection.execute(
+                "DELETE FROM source WHERE id = ?1",
+                [row_id_bytes.as_slice()],
+            )?;
             tally.forgotten += 1;
             continue;
         }
         // A record several stores state is not gone while another still states it: only this
         // store's link goes, and the row stays followed by the rest (A9).
+        let entity_id_bytes = crate::id::parse_id_bytes(entity_id)?;
         let stated_elsewhere: bool = connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM source s JOIN origin o ON o.id = s.origin_id
                              WHERE s.entity_id = ?1 AND s.id <> ?2 AND s.gone_at IS NULL
                                AND o.retired_at IS NULL)",
-            [entity_id, &row.id],
+            [entity_id_bytes.as_slice(), row_id_bytes.as_slice()],
             |found| found.get(0),
         )?;
         if stated_elsewhere {
-            connection.execute("DELETE FROM source WHERE id = ?1", [&row.id])?;
+            connection.execute(
+                "DELETE FROM source WHERE id = ?1",
+                [row_id_bytes.as_slice()],
+            )?;
             tally.forgotten += 1;
             continue;
         }
         let held = entity::require(connection, entity_id)?;
         if map.gone == Gone::Forget || edited(connection, map, entity_id, &row.stated)? {
-            connection.execute("DELETE FROM source WHERE id = ?1", [&row.id])?;
+            connection.execute(
+                "DELETE FROM source WHERE id = ?1",
+                [row_id_bytes.as_slice()],
+            )?;
             tally.forgotten += 1;
         } else if held.deleted_at.is_none() {
             let stamp = trash_stamp(ctx)?;
@@ -1080,7 +1241,7 @@ fn settle_absent(
             entity::trash_one(ctx, entity_id, &stamp, &mut trashed)?;
             connection.execute(
                 "UPDATE source SET gone_at = ?2 WHERE id = ?1",
-                [&row.id, &stamp.0],
+                rusqlite::params![row_id_bytes.as_slice(), stamp.0],
             )?;
             tally.trashed += 1;
         }
@@ -1099,6 +1260,7 @@ fn forget_gone(
     input: &Json,
 ) -> Result<()> {
     let ids = input.get("gone").and_then(Json::as_array);
+    let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
     if map.gone == Gone::Trash {
         let targets: std::collections::BTreeSet<&str> =
             ids.into_iter().flatten().filter_map(Json::as_str).collect();
@@ -1112,7 +1274,9 @@ fn forget_gone(
         let rows: Vec<(String, Option<String>)> = ctx
             .connection()
             .prepare("SELECT external_id, device_id FROM source WHERE origin_id = ?1")?
-            .query_map([&origin.id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .query_map([origin_id_bytes.as_slice()], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
             .collect::<rusqlite::Result<_>>()?;
         let seen: Vec<(String, Option<String>)> = rows
             .into_iter()
@@ -1134,7 +1298,11 @@ fn forget_gone(
         tally.forgotten += ctx.connection().execute(
             "DELETE FROM source WHERE origin_id = ?1 AND external_id = ?2
                 AND ifnull(device_id, '') = ?3 AND entity_id IS NOT NULL",
-            rusqlite::params![origin.id, id, origin.device.as_deref().unwrap_or_default()],
+            rusqlite::params![
+                origin_id_bytes.as_slice(),
+                id,
+                origin.device.as_deref().unwrap_or_default()
+            ],
         )?;
     }
     Ok(())
@@ -1148,10 +1316,12 @@ fn keep_in_a_trashed_home(ctx: &CommandCtx<'_, '_>, origin: &OriginRow) -> Resul
         return Ok(());
     };
     let connection = ctx.connection();
-    let stamp: Option<(String, Option<String>)> = connection
+    let home_bytes = crate::id::parse_id_bytes(home)?;
+    let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
+    let stamp: Option<(i64, Option<i64>)> = connection
         .query_row(
             "SELECT deleted_at, purge_at FROM entity WHERE id = ?1 AND deleted_at IS NOT NULL",
-            [home],
+            [home_bytes.as_slice()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -1163,7 +1333,12 @@ fn keep_in_a_trashed_home(ctx: &CommandCtx<'_, '_>, origin: &OriginRow) -> Resul
           WHERE deleted_at IS NULL AND parent_id = ?1
             AND id IN (SELECT entity_id FROM source
                         WHERE origin_id = ?2 AND entity_id IS NOT NULL)",
-        rusqlite::params![home, origin.id.as_str(), deleted_at, purge_at],
+        rusqlite::params![
+            home_bytes.as_slice(),
+            origin_id_bytes.as_slice(),
+            deleted_at,
+            purge_at
+        ],
     )?;
     Ok(())
 }

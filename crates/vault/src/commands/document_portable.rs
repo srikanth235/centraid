@@ -195,10 +195,10 @@ pub fn live_folders(connection: &Connection) -> Result<BTreeMap<String, Folder>>
         )?;
         let rows = statement.query_map([], |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                crate::id::get_id(row, 0)?,
                 Folder {
                     name: row.get(1)?,
-                    parent: row.get(2)?,
+                    parent: crate::id::get_opt_id(row, 2)?,
                 },
             ))
         })?;
@@ -224,8 +224,8 @@ pub fn live_documents(connection: &Connection) -> Result<Vec<DocumentRow>> {
                 row.get::<_, i64>(0)?,
                 (
                     row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
+                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(2)?),
+                    crate::id::get_opt_id(row, 3)?,
                 ),
             ))
         })?

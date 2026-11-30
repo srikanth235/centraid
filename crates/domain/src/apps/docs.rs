@@ -1,9 +1,12 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, desc, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc_id, desc_int, param,
+    read,
+};
 
-use super::{Trashed, trash};
+use super::{Trashed, blob_hash, id, instant, opt_id, opt_instant, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocRow {
@@ -20,12 +23,12 @@ pub struct DocRow {
 impl DocRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            parent_id: row.get("parent_id")?,
-            at: row.get("at")?,
+            parent_id: opt_id(row, "parent_id")?,
+            at: instant(row, "at")?,
             starred: row.get("starred")?,
-            blob: row.get("blob")?,
+            blob: blob_hash(row, "blob")?,
             media_type: row.get("media_type")?,
             size: row.get("size")?,
         })
@@ -44,9 +47,9 @@ pub struct FolderRow {
 impl FolderRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            parent_id: row.get("parent_id")?,
+            parent_id: opt_id(row, "parent_id")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
         })
@@ -72,15 +75,15 @@ pub struct DocDetail {
 impl DocDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            parent_id: row.get("parent_id")?,
-            created_at: row.get("created_at")?,
-            updated_at: row.get("updated_at")?,
+            parent_id: opt_id(row, "parent_id")?,
+            created_at: instant(row, "created_at")?,
+            updated_at: instant(row, "updated_at")?,
             starred: row.get("starred")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
-            blob: row.get("blob")?,
+            blob: blob_hash(row, "blob")?,
             media_type: row.get("media_type")?,
             size: row.get("size")?,
             body_text: row.get("body_text")?,
@@ -100,11 +103,11 @@ pub struct FollowedFolder {
 impl FollowedFolder {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             external_ref: row.get("ref")?,
             label: row.get("label")?,
-            fills: row.get("fills")?,
-            retired_at: row.get("retired_at")?,
+            fills: opt_id(row, "fills")?,
+            retired_at: opt_instant(row, "retired_at")?,
         })
     }
 }
@@ -124,7 +127,7 @@ pub const TOP_LEVEL: Read<DocRow> = read(
         reads: &["entity", "document", "blob"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     DocRow::of,
 );
@@ -143,7 +146,7 @@ pub const IN_FOLDER: Read<DocRow> = read(
         reads: &["entity", "document", "blob"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     DocRow::of,
 );
@@ -163,7 +166,7 @@ pub const STARRED: Read<DocRow> = read(
         reads: &["entity", "document", "blob"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     DocRow::of,
 );
@@ -185,7 +188,11 @@ pub const TOP_LEVEL_BY_TITLE: Read<DocRow> = read(
         reads: &["entity", "document", "blob"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title_key", "a"), asc("sort_key", "b"), asc("id", "c")],
+        cursor: &[
+            asc("title_key", "a"),
+            asc_int("sort_key", "b"),
+            asc_id("id", "c"),
+        ],
     },
     DocRow::of,
 );
@@ -207,7 +214,11 @@ pub const STARRED_BY_TITLE: Read<DocRow> = read(
         reads: &["entity", "document", "blob"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title_key", "a"), asc("sort_key", "b"), asc("id", "c")],
+        cursor: &[
+            asc("title_key", "a"),
+            asc_int("sort_key", "b"),
+            asc_id("id", "c"),
+        ],
     },
     DocRow::of,
 );

@@ -41,9 +41,7 @@
 //! `tests/index_owed.rs` compares the incremental index with one rebuilt from a copy of the rows
 //! after a scripted run, so a command that forgot to touch is red.
 
-use std::collections::{BTreeSet, HashSet};
-
-use centraid_ontology::text::index_words;
+use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension};
 
@@ -56,7 +54,7 @@ mod text;
 
 pub use geo::{GeoPoint, VIEWPORT, viewport};
 pub(crate) use past::version_kept;
-pub use past::{EARLIER_COLUMNS, EARLIER_KINDS, earlier_texts, past_rowid, version_text};
+pub use past::{EARLIER_COLUMNS, EARLIER_KINDS, earlier_texts, version_text};
 pub use text::{MIN_PHONE_DIGITS, SEARCHABLE, text_of, untitled_label};
 
 /// The version of `text::index_words` (and so of what the index file holds). `index_state.tokenizer`
@@ -103,14 +101,16 @@ pub fn reindex(connection: &Connection, touched: &BTreeSet<String>) -> Result<()
           WHERE w.from_id = ?1 AND w.rel = 'with' AND a.kind = 'touch'",
     )?;
     for id in touched {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
         let targets = about
-            .query_map([id], |row| row.get::<_, String>(0))?
+            .query_map([id_bytes], |row| crate::id::get_id(row, 0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         // An activity can be marked directly when an about edge is removed or
         // its note is purged; the note no longer names that target then.
         for target in std::iter::once(id).chain(targets.iter()) {
+            let target_bytes = crate::id::parse_id_bytes(target)?;
             work.extend(
-                with.query_map([target], |row| row.get::<_, String>(0))?
+                with.query_map([target_bytes], |row| crate::id::get_id(row, 0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?,
             );
         }
@@ -121,15 +121,17 @@ pub fn reindex(connection: &Connection, touched: &BTreeSet<String>) -> Result<()
         if piece.len() > INLINE_DEPENDENTS {
             piece.truncate(INLINE_DEPENDENTS);
             // Restarts the walk at this piece's end: what is before it is queued whole below.
+            let id_bytes = crate::id::parse_id_bytes(id)?;
+            let after_bytes = piece
+                .last()
+                .map(|last| crate::id::parse_id_bytes(last))
+                .transpose()?;
             connection
                 .prepare_cached(
                     "INSERT INTO search_owed (n, after) SELECT n, ?2 FROM entity WHERE id = ?1
                      ON CONFLICT (n) DO UPDATE SET after = excluded.after",
                 )?
-                .execute(rusqlite::params![
-                    id,
-                    piece.last().map_or("", String::as_str)
-                ])?;
+                .execute(rusqlite::params![id_bytes, after_bytes])?;
         }
         work.extend(piece);
     }
@@ -141,10 +143,11 @@ pub fn reindex(connection: &Connection, touched: &BTreeSet<String>) -> Result<()
 
 /// Owe the index file one entity, by id. A kind nobody searches (a reading, a flag) is never
 /// queued: the writer owes the index nothing for it.
-fn queue_id(connection: &Connection, id: &str) -> Result<()> {
+pub(crate) fn queue_id(connection: &Connection, id: &str) -> Result<()> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let row: Option<(i64, String)> = connection
         .prepare_cached("SELECT n, kind FROM entity WHERE id = ?1")?
-        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_row([id_bytes], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     if let Some((n, kind)) = row
         && (crate::alerts::TARGET_KINDS.contains(&kind.as_str())
@@ -174,13 +177,10 @@ fn queue(connection: &Connection, n: i64) -> Result<()> {
 /// and nothing else.
 ///
 /// * `centraid_index_recent`: the `n`s this commit queued.
-/// * `centraid_index_forget`: the words of an entity this commit purged: dropped from `search_word`
-///   once no row holds them.
 /// * `centraid_index_compact`: a purge asked for the segments to be merged.
 pub(crate) fn install(connection: &Connection) -> Result<()> {
     connection.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS centraid_index_recent (n INTEGER PRIMARY KEY);
-         CREATE TEMP TABLE IF NOT EXISTS centraid_index_forget (word TEXT PRIMARY KEY);
          CREATE TEMP TABLE IF NOT EXISTS centraid_index_compact (one INTEGER PRIMARY KEY CHECK (one = 1));",
     )?;
     Ok(())
@@ -198,14 +198,24 @@ fn dependents_after(
     after: &str,
     limit: usize,
 ) -> Result<Vec<String>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let after_bytes = if after.is_empty() {
+        Vec::new()
+    } else {
+        crate::id::parse_id_bytes(after)?.to_vec()
+    };
     // `?1` is the touched id in every arm of the union; `?2` and `?3` bound the piece.
     let sql =
         format!("SELECT DISTINCT dep FROM ({DEPENDENTS}) WHERE dep > ?2 ORDER BY dep LIMIT ?3");
     Ok(connection
         .prepare_cached(&sql)?
         .query_map(
-            rusqlite::params![id, after, i64::try_from(limit).unwrap_or(i64::MAX)],
-            |row| row.get::<_, String>(0),
+            rusqlite::params![
+                id_bytes,
+                after_bytes,
+                i64::try_from(limit).unwrap_or(i64::MAX)
+            ],
+            |row| crate::id::get_id(row, 0),
         )?
         .collect::<rusqlite::Result<_>>()?)
 }
@@ -270,10 +280,9 @@ const DEPENDENTS: &str = "\
 /// SQLite's refusal.
 pub fn rebuild(connection: &Connection, now: i64) -> Result<()> {
     in_tx(connection, |connection| {
-        // The word list is rewritten from the rows too: this is where a word an edit dropped
-        // finally goes.
         connection.execute_batch(
-            "DELETE FROM search; DELETE FROM search_past; DELETE FROM search_word;
+            "DELETE FROM search; DELETE FROM search_doc;
+             DELETE FROM search_past; DELETE FROM search_past_doc;
              DELETE FROM geo; DELETE FROM alert; DELETE FROM ix.index_state;",
         )?;
         Ok(())
@@ -368,7 +377,7 @@ pub fn drain_batch(connection: &Connection, limit: usize, now: i64) -> Result<us
             .prepare_cached(
                 "SELECT n, after FROM search_owed WHERE after IS NOT NULL ORDER BY n LIMIT 1",
             )?
-            .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_row([], |row| Ok((row.get(0)?, crate::id::get_id(row, 1)?)))
             .optional()?
     } else {
         None
@@ -398,7 +407,6 @@ pub(crate) fn after_commit(connection: &Connection, now: i64) {
 fn catch_up(connection: &Connection, now: i64) -> Result<()> {
     let busy: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM temp.centraid_index_recent)
-             OR EXISTS (SELECT 1 FROM temp.centraid_index_forget)
              OR EXISTS (SELECT 1 FROM temp.centraid_index_compact)",
         [],
         |row| row.get(0),
@@ -441,7 +449,7 @@ fn write_rows(
         apply_n(connection, *n, now)?;
         let id: Option<String> = connection
             .prepare_cached("SELECT id FROM entity WHERE n = ?1")?
-            .query_row([n], |row| row.get(0))
+            .query_row([n], |row| crate::id::get_id(row, 0))
             .optional()?;
         let now = match id {
             // A purged label: its members were queued when it went (`index::purge` is called
@@ -467,7 +475,6 @@ fn write_rows(
             now,
         });
     }
-    forget_words(connection)?;
     Ok(settled)
 }
 
@@ -486,14 +493,17 @@ fn settle(connection: &Connection, settled: &[Settled]) -> Result<()> {
                 clear.execute([n])?;
             }
             Settled::Members { n, was, now: None } => {
-                finish.execute(rusqlite::params![n, was])?;
+                let was_bytes = crate::id::parse_id_bytes(was)?;
+                finish.execute(rusqlite::params![n, was_bytes])?;
             }
             Settled::Members {
                 n,
                 was,
                 now: Some(now),
             } => {
-                advance.execute(rusqlite::params![n, was, now])?;
+                let was_bytes = crate::id::parse_id_bytes(was)?;
+                let now_bytes = crate::id::parse_id_bytes(now)?;
+                advance.execute(rusqlite::params![n, was_bytes, now_bytes])?;
             }
         }
     }
@@ -503,13 +513,29 @@ fn settle(connection: &Connection, settled: &[Settled]) -> Result<()> {
 /// The index file's `index_state` row exists once the vault is founded: what this file is a copy
 /// of. Written in the first transaction that writes the file, so a file with rows has one.
 fn ensure_state(connection: &Connection) -> Result<()> {
-    connection
-        .prepare_cached(
-            "INSERT INTO ix.index_state (id, self_id, tokenizer, built_at)
-             SELECT 1, self_id, ?1, COALESCE(written_at, created_at) FROM vault
-              WHERE NOT EXISTS (SELECT 1 FROM ix.index_state)",
-        )?
-        .execute([TOKENIZER_VERSION])?;
+    let exists: bool =
+        connection.query_row("SELECT EXISTS (SELECT 1 FROM ix.index_state)", [], |row| {
+            row.get(0)
+        })?;
+    if exists {
+        return Ok(());
+    }
+    let row: Option<(String, i64)> = connection
+        .query_row(
+            "SELECT self_id, COALESCE(written_at, created_at) FROM vault",
+            [],
+            |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((self_id, built_at_ms)) = row {
+        let built_at = crate::clock::format_iso_ms(built_at_ms);
+        connection
+            .prepare_cached(
+                "INSERT INTO ix.index_state (id, self_id, tokenizer, built_at)
+                 VALUES (1, ?1, ?2, ?3)",
+            )?
+            .execute(rusqlite::params![self_id, TOKENIZER_VERSION, built_at])?;
+    }
     Ok(())
 }
 
@@ -528,65 +554,26 @@ fn compact_if_asked(connection: &Connection) -> Result<()> {
     merge(connection)
 }
 
-/// Drop from the word list the words a purge named, unless some row still holds them.
-fn forget_words(connection: &Connection) -> Result<()> {
-    let words: Vec<String> = connection
-        .prepare_cached("SELECT word FROM temp.centraid_index_forget")?
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    if words.is_empty() {
-        return Ok(());
-    }
-    let mut held = connection.prepare_cached(
-        "SELECT 1 FROM search_vocab WHERE term = ?1
-         UNION ALL SELECT 1 FROM search_past_vocab WHERE term = ?1 LIMIT 1",
-    )?;
-    let mut drop = connection.prepare_cached("DELETE FROM search_word WHERE word = ?1")?;
-    for word in &words {
-        if !held.exists([word])? {
-            drop.execute([word])?;
-        }
-    }
-    connection.execute("DELETE FROM temp.centraid_index_forget", [])?;
-    Ok(())
-}
-
 /// What a purge does before it deletes the entity, because after it the `n` is not findable:
-/// owe the index the entity's removal (its `search`, `search_past` and `geo` rows go in the
-/// commit's own pass, by `n`), and remember its words so they leave the word list unless some
-/// other row still holds them.
-///
-/// **The word list is a superset of the index's own vocabulary until a [`rebuild`].** The index is
-/// contentless, so an edit that drops a word cannot say which word it dropped: the word stays in
-/// the list. This is the one place a word leaves the list while the vault runs, and it can only
-/// name the words the entity holds now (and said before). The list never misses a word the index
-/// can find.
+/// owe the index the entity's removal (its `search`, `search_doc`, `search_past`,
+/// `search_past_doc` and `geo` rows go in the commit's own pass, by `n`).
 ///
 /// # Errors
 /// SQLite's refusal.
 pub fn purge(connection: &Connection, id: &str) -> Result<()> {
-    let row: Option<(i64, String, String)> = connection
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let row: Option<(i64, String)> = connection
         .query_row(
-            "SELECT n, kind, title FROM entity WHERE id = ?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            "SELECT n, kind FROM entity WHERE id = ?1",
+            [id_bytes],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((n, kind, title)) = row else {
+    let Some((n, kind)) = row else {
         return Ok(());
     };
-    let Some(kind) = Kind::parse(&kind).filter(|kind| SEARCHABLE.contains(kind)) else {
-        return Ok(());
-    };
-    let body = text_of(connection, id, kind)?.unwrap_or_default();
-    let earlier = past::words_of(connection, id)?;
-    queue(connection, n)?;
-    let mut words = distinct_words(&[&title, &body]);
-    words.extend(earlier);
-    let mut note = connection
-        .prepare_cached("INSERT OR IGNORE INTO temp.centraid_index_forget (word) VALUES (?1)")?;
-    for word in words {
-        note.execute([&word])?;
+    if Kind::parse(&kind).is_some_and(|kind| SEARCHABLE.contains(&kind)) {
+        queue(connection, n)?;
     }
     Ok(())
 }
@@ -629,36 +616,13 @@ pub fn merge(connection: &Connection) -> Result<()> {
     })
 }
 
-/// The words of some texts, in the order they first appear, each once.
-fn distinct_words(texts: &[&str]) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let mut words = Vec::new();
-    for text in texts {
-        for word in index_words(text) {
-            if !seen.contains(&word) {
-                seen.insert(word.clone());
-                words.push(word);
-            }
-        }
-    }
-    words
-}
-
-/// Add the words of a text just indexed to the list. A word already in the list
-/// keeps its number.
-fn remember(connection: &Connection, title: &str, body: &str) -> Result<()> {
-    let mut add =
-        connection.prepare_cached("INSERT OR IGNORE INTO search_word (word) VALUES (?1)")?;
-    for word in distinct_words(&[title, body]) {
-        add.execute([&word])?;
-    }
-    Ok(())
-}
-
 /// Remove an entity's rows from every table of the index file, by its number.
 fn forget_all(connection: &Connection, n: i64) -> Result<()> {
     connection
         .prepare_cached("DELETE FROM search WHERE rowid = ?1")?
+        .execute([n])?;
+    connection
+        .prepare_cached("DELETE FROM search_doc WHERE rowid = ?1")?
         .execute([n])?;
     past::forget_entity(connection, n)?;
     crate::alerts::forget(connection, n)?;
@@ -671,7 +635,7 @@ struct Row {
     id: String,
     kind: String,
     title: String,
-    deleted_at: Option<String>,
+    deleted_at: Option<i64>,
 }
 
 fn row_by(connection: &Connection, column: &str, key: impl rusqlite::ToSql) -> Result<Option<Row>> {
@@ -682,7 +646,7 @@ fn row_by(connection: &Connection, column: &str, key: impl rusqlite::ToSql) -> R
         .query_row([key], |row| {
             Ok(Row {
                 n: row.get(0)?,
-                id: row.get(1)?,
+                id: crate::id::get_id(row, 1)?,
                 kind: row.get(2)?,
                 title: row.get(3)?,
                 deleted_at: row.get(4)?,
@@ -701,7 +665,8 @@ fn apply_n(connection: &Connection, n: i64, now: i64) -> Result<()> {
 }
 
 fn apply_id(connection: &Connection, id: &str, now: i64) -> Result<()> {
-    match row_by(connection, "id", id)? {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    match row_by(connection, "id", id_bytes)? {
         None => Ok(()),
         Some(row) => apply(connection, &row, now),
     }
@@ -714,6 +679,9 @@ fn apply(connection: &Connection, row: &Row, now: i64) -> Result<()> {
     crate::alerts::sync(connection, n, now)?;
     connection
         .prepare_cached("DELETE FROM search WHERE rowid = ?1")?
+        .execute([n])?;
+    connection
+        .prepare_cached("DELETE FROM search_doc WHERE rowid = ?1")?
         .execute([n])?;
     let kind = Kind::parse(&row.kind).filter(|kind| SEARCHABLE.contains(kind));
     let Some(kind) = kind.filter(|_| row.deleted_at.is_none()) else {
@@ -735,7 +703,10 @@ fn apply(connection: &Connection, row: &Row, now: i64) -> Result<()> {
     connection
         .prepare_cached("INSERT INTO search (rowid, title, body) VALUES (?1, ?2, ?3)")?
         .execute(rusqlite::params![n, row.title, body])?;
-    remember(connection, &row.title, &body)
+    connection
+        .prepare_cached("INSERT INTO search_doc (rowid, title, body) VALUES (?1, ?2, ?3)")?
+        .execute(rusqlite::params![n, row.title, body])?;
+    Ok(())
 }
 
 /// Whether a file's `index_state` says it is a copy of THIS vault under THIS tokenizer; used by

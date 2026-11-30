@@ -51,17 +51,23 @@ pub(crate) fn unless(ok: bool, sentence: &str) -> Option<String> {
 
 /// Whether `id` names a live entity of this kind.
 pub(crate) fn is_live(connection: &Connection, id: &str, kind: Kind) -> Result<bool> {
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(false);
+    };
     Ok(connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND kind = ?2 AND deleted_at IS NULL)",
-        [id, kind.as_str()],
+        rusqlite::params![id_bytes, kind.as_str()],
         |row| row.get(0),
     )?)
 }
 
 pub(crate) fn is_free(connection: &Connection, id: &str) -> Result<bool> {
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(true);
+    };
     Ok(!connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1)",
-        [id],
+        [id_bytes],
         |row| row.get::<_, bool>(0),
     )?)
 }
@@ -95,11 +101,14 @@ pub(crate) fn squash(text: &str) -> String {
 
 /// A sentence when a category, live and not archived, is not there to file a line under.
 pub(crate) fn fileable(connection: &Connection, id: &str) -> Result<Option<String>> {
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(Some("There is no such category.".to_owned()));
+    };
     let held: Option<bool> = connection
         .query_row(
             "SELECT archived_at IS NOT NULL FROM entity
               WHERE id = ?1 AND kind = 'category' AND deleted_at IS NULL",
-            [id],
+            [id_bytes],
             |row| row.get(0),
         )
         .optional()?;
@@ -136,7 +145,7 @@ fn number_is_taken(connection: &Connection, number: &str, except: Option<&str>) 
     Ok(connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM origin WHERE system = 'statement' AND ref = ?1
                            AND fills IS NOT ?2)",
-        rusqlite::params![number.trim(), except],
+        rusqlite::params![number.trim(), crate::id::parse_opt_id_bytes(except)?],
         |row| row.get(0),
     )?)
 }
@@ -146,7 +155,7 @@ fn name_is_taken(connection: &Connection, name: &str, except: Option<&str>) -> R
         "SELECT EXISTS (SELECT 1 FROM entity e
                          WHERE e.kind = 'account' AND e.deleted_at IS NULL AND e.id IS NOT ?2
                            AND lower(trim(e.title)) = lower(trim(?1)))",
-        rusqlite::params![name, except],
+        rusqlite::params![name, crate::id::parse_opt_id_bytes(except)?],
         |row| row.get(0),
     )?)
 }
@@ -155,9 +164,10 @@ fn name_is_taken(connection: &Connection, name: &str, except: Option<&str>) -> R
 /// remembered layout is a fact about it, and an import finds it by its home).
 fn ensure_origin(ctx: &CommandCtx<'_, '_>, account_id: &str, number: Option<&str>) -> Result<()> {
     let connection = ctx.connection();
+    let account_bytes = crate::id::parse_id_bytes(account_id)?;
     let held: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM origin WHERE fills = ?1)",
-        [account_id],
+        [account_bytes],
         |row| row.get(0),
     )?;
     if held {
@@ -165,18 +175,18 @@ fn ensure_origin(ctx: &CommandCtx<'_, '_>, account_id: &str, number: Option<&str
     }
     let title: String = connection.query_row(
         "SELECT title FROM entity WHERE id = ?1",
-        [account_id],
+        [account_bytes],
         |row| row.get(0),
     )?;
     connection.execute(
         "INSERT INTO origin (id, system, ref, label, fills, fills_kind, created_at)
          VALUES (?1, 'statement', ?2, ?3, ?4, 'account', ?5)",
         rusqlite::params![
-            ctx.next_id(),
+            crate::id::parse_id_bytes(&ctx.next_id())?,
             origin_ref(account_id, number),
             title,
-            account_id,
-            ctx.now
+            account_bytes,
+            ctx.now_ms
         ],
     )?;
     Ok(())
@@ -272,7 +282,7 @@ fn add_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         "INSERT INTO account (id, type, currency, opening_minor, opening_on, on_budget)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
-            id,
+            crate::id::parse_id_bytes(&id)?,
             input.account_type,
             currency,
             input.opening_minor.unwrap_or(0),
@@ -314,10 +324,11 @@ const FIGURES: [(&str, &str, &str); 4] = [
 /// How an account's figures scale when its currency changes: `Some((true, f))` multiplies by `f`,
 /// `Some((false, f))` divides, `None` leaves them be.
 fn scale(connection: &Connection, id: &str, currency: &str) -> Result<Option<(bool, i64)>> {
-    let held: String =
-        connection.query_row("SELECT currency FROM account WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })?;
+    let held: String = connection.query_row(
+        "SELECT currency FROM account WHERE id = ?1",
+        [crate::id::parse_id_bytes(id)?],
+        |row| row.get(0),
+    )?;
     let (old, new) = (exponent(&held), exponent(currency));
     let factor = 10_i64.pow(old.abs_diff(new));
     Ok((old != new).then_some((new > old, factor)))
@@ -329,11 +340,12 @@ fn rescale_sentence(connection: &Connection, id: &str, currency: &str) -> Result
     let Some((up, factor)) = scale(connection, id, currency)? else {
         return Ok(None);
     };
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     for (table, column, filter) in FIGURES {
         if up {
             let widest: Option<i64> = connection.query_row(
                 &format!("SELECT MAX(ABS({column})) FROM {table} WHERE {filter}"),
-                [id],
+                [id_bytes],
                 |row| row.get(0),
             )?;
             if widest.is_some_and(|widest| widest.checked_mul(factor).is_none()) {
@@ -346,7 +358,7 @@ fn rescale_sentence(connection: &Connection, id: &str, currency: &str) -> Result
                 &format!(
                     "SELECT COUNT(*) FROM {table} WHERE {filter} AND {column} % {factor} <> 0"
                 ),
-                [id],
+                [id_bytes],
                 |row| row.get(0),
             )?;
             if lost > 0 {
@@ -364,10 +376,11 @@ fn rescale_sentence(connection: &Connection, id: &str, currency: &str) -> Result
 /// Give the account `currency`, keeping every figure in the account's currency worth what it was:
 /// the digits scale by the change of the currencies' minor units. Whether anything changed.
 fn relabel(connection: &Connection, id: &str, currency: &str) -> Result<bool> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let Some(scaled) = scale(connection, id, currency)? else {
         return Ok(connection.execute(
             "UPDATE account SET currency = ?2 WHERE id = ?1 AND currency IS NOT ?2",
-            [id, currency],
+            rusqlite::params![id_bytes, currency],
         )? > 0);
     };
     let (up, factor) = scaled;
@@ -375,7 +388,7 @@ fn relabel(connection: &Connection, id: &str, currency: &str) -> Result<bool> {
     for (table, column, filter) in FIGURES.iter().skip(1) {
         connection.execute(
             &format!("UPDATE {table} SET {column} = {column} {operator} {factor} WHERE {filter}"),
-            [id],
+            [id_bytes],
         )?;
     }
     connection.execute(
@@ -383,7 +396,7 @@ fn relabel(connection: &Connection, id: &str, currency: &str) -> Result<bool> {
             "UPDATE account SET currency = ?2, opening_minor = opening_minor {operator} {factor}
               WHERE id = ?1"
         ),
-        [id, currency],
+        rusqlite::params![id_bytes, currency],
     )?;
     Ok(true)
 }
@@ -447,31 +460,33 @@ fn edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditAccountInput = ctx.parse_input()?;
     let connection = ctx.connection();
     let id = input.id.as_str();
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let mut changed = false;
     if let Some(title) = input.title.as_deref() {
         let name = squash(title);
         changed |= connection.execute(
             "UPDATE entity SET title = ?2 WHERE id = ?1 AND title IS NOT ?2",
-            [id, &name],
+            rusqlite::params![id_bytes, &name],
         )? > 0;
         // The origin, when there is one, is labelled by the account's name.
         connection.execute(
             "UPDATE origin SET label = ?2 WHERE system = 'statement' AND fills = ?1",
-            [id, &name],
+            rusqlite::params![id_bytes, &name],
         )?;
     }
     if let Some(account_type) = input.account_type.as_deref() {
         changed |= connection.execute(
             "UPDATE account SET type = ?2 WHERE id = ?1 AND type IS NOT ?2",
-            [id, account_type],
+            rusqlite::params![id_bytes, account_type],
         )? > 0;
     }
     let mut replaced = None;
     if let Some(currency) = input.currency.as_deref() {
-        let held: String =
-            connection.query_row("SELECT currency FROM account WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })?;
+        let held: String = connection.query_row(
+            "SELECT currency FROM account WHERE id = ?1",
+            [id_bytes],
+            |row| row.get(0),
+        )?;
         if relabel(connection, id, &currency.trim().to_uppercase())? {
             changed = true;
             replaced = Some(held);
@@ -480,7 +495,7 @@ fn edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     if let Some(budget) = input.on_budget {
         changed |= connection.execute(
             "UPDATE account SET on_budget = ?2 WHERE id = ?1 AND on_budget IS NOT ?2",
-            rusqlite::params![id, i64::from(budget)],
+            rusqlite::params![id_bytes, i64::from(budget)],
         )? > 0;
     }
     if let Some(number) = input.external_ref {
@@ -490,7 +505,7 @@ fn edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
         changed |= connection.execute(
             "UPDATE origin SET ref = ?2 WHERE system = 'statement' AND fills = ?1 AND ref IS NOT ?2",
-            rusqlite::params![id, origin_ref(id, number.as_deref())],
+            rusqlite::params![id_bytes, origin_ref(id, number.as_deref())],
         )? > 0;
     }
     if changed {
@@ -522,7 +537,11 @@ fn set_opening(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let changed = ctx.connection().execute(
         "UPDATE account SET opening_minor = ?2, opening_on = ?3
           WHERE id = ?1 AND (opening_minor, opening_on) IS NOT (?2, ?3)",
-        rusqlite::params![input.id, input.opening_minor.unwrap_or(0), input.opening_on],
+        rusqlite::params![
+            crate::id::parse_id_bytes(&input.id)?,
+            input.opening_minor.unwrap_or(0),
+            input.opening_on
+        ],
     )? > 0;
     Ok(json!({ "id": input.id, "changed": changed }))
 }
@@ -568,11 +587,12 @@ fn remember_layout(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
         layout.to_string()
     });
+    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
     let held: Option<String> = ctx
         .connection()
         .query_row(
             "SELECT config FROM origin WHERE system = 'statement' AND fills = ?1",
-            [input.id.as_str()],
+            [id_bytes],
             |row| row.get(0),
         )
         .optional()?
@@ -580,7 +600,7 @@ fn remember_layout(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let saved = ctx.connection().execute(
         "UPDATE origin SET config = ?2
           WHERE system = 'statement' AND fills = ?1 AND config IS NOT ?2",
-        rusqlite::params![input.id, stored],
+        rusqlite::params![id_bytes, stored],
     )? > 0;
     if !saved {
         return Ok(json!({ "saved": false }));
@@ -618,7 +638,7 @@ pub const SPENDING_OF_MONTH: &str =
    LEFT JOIN txn_split s ON s.txn_id = t.id
   WHERE t.posted_on >= ?1 AND t.posted_on < ?2 AND t.status = 'posted'
     AND e.deleted_at IS NULL AND a.on_budget = 1
-    AND NOT EXISTS (SELECT 1 FROM transfer x WHERE x.a = t.id OR x.b = t.id)";
+    AND t.transfer_peer_id IS NULL";
 
 /// The sum of an account's posted lines after `after` (exclusive; `None` is the start of time) and
 /// up to `until` (inclusive), the lines in the trash left out: a range of the account's lines by
@@ -631,7 +651,11 @@ fn posted_between(
 ) -> Result<i64> {
     Ok(connection.query_row(
         POSTED_BETWEEN,
-        rusqlite::params![account_id, after.unwrap_or(""), until],
+        rusqlite::params![
+            crate::id::parse_id_bytes(account_id)?,
+            after.unwrap_or(""),
+            until
+        ],
         |row| row.get(0),
     )?)
 }
@@ -643,10 +667,13 @@ fn posted_between(
 /// # Errors
 /// A database error.
 pub fn balance_on(connection: &Connection, account_id: &str, day: &str) -> Result<Option<i64>> {
+    let Some(account_bytes) = crate::id::try_parse_id_bytes(account_id) else {
+        return Ok(None);
+    };
     let Some((opening, opening_on)) = connection
         .query_row(
             "SELECT opening_minor, opening_on FROM account WHERE id = ?1",
-            [account_id],
+            [account_bytes],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
         )
         .optional()?
@@ -680,7 +707,9 @@ pub fn checkpoint_gaps(connection: &Connection, account_id: &str) -> Result<Vec<
         .prepare_cached(
             "SELECT day, balance_minor FROM checkpoint WHERE account_id = ?1 ORDER BY day",
         )?
-        .query_map([account_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([crate::id::parse_id_bytes(account_id)?], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     stated
         .into_iter()
@@ -722,7 +751,9 @@ pub fn spending_in_month(connection: &Connection, month: &str) -> Result<Vec<Spe
     let mut sums: BTreeMap<(String, Option<String>), i64> = BTreeMap::new();
     let mut rows = statement.query([&first, &next])?;
     while let Some(row) = rows.next()? {
-        *sums.entry((row.get(0)?, row.get(1)?)).or_default() += row.get::<_, i64>(2)?;
+        *sums
+            .entry((row.get(0)?, crate::id::get_opt_id(row, 1)?))
+            .or_default() += row.get::<_, i64>(2)?;
     }
     Ok(sums
         .into_iter()
@@ -751,7 +782,7 @@ pub fn budgets_of_month(connection: &Connection, month: &str) -> Result<Vec<Budg
         .prepare_cached(BUDGETS_OF_MONTH)?
         .query_map([month], |row| {
             Ok(Budgeted {
-                category_id: row.get(0)?,
+                category_id: crate::id::get_id(row, 0)?,
                 amount_minor: row.get(1)?,
                 carry: row.get(2)?,
             })
@@ -785,13 +816,14 @@ struct SetPlanInput {
 fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: SetPlanInput = ctx.parse_input()?;
     let (month, category) = (input.month.as_str(), input.category_id.as_str());
+    let category_bytes = crate::id::parse_id_bytes(category)?;
     // What the month held before, so the act is taken back by setting it again (or by removing
     // the budget when there was none): a budget is no part of a record, so the history keeps none.
     let before: Option<(i64, bool)> = ctx
         .connection()
         .query_row(
             "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2",
-            [month, category],
+            rusqlite::params![month, category_bytes],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -808,7 +840,7 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         // `null` removes the budget for that month.
         let removed = ctx.connection().execute(
             "DELETE FROM budget WHERE month = ?1 AND category_id = ?2",
-            [month, category],
+            rusqlite::params![month, category_bytes],
         )? > 0;
         let current = if removed {
             None
@@ -837,13 +869,13 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
            carry = COALESCE(?4, budget.carry)
          WHERE budget.amount_minor IS NOT excluded.amount_minor
             OR (?4 IS NOT NULL AND budget.carry IS NOT ?4)",
-        rusqlite::params![category, month, amount, carry],
+        rusqlite::params![category_bytes, month, amount, carry],
     )? > 0;
     let current: Option<(i64, bool)> = ctx
         .connection()
         .query_row(
             "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2",
-            [month, category],
+            rusqlite::params![month, category_bytes],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -864,11 +896,14 @@ fn pre_carry(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if !is_month(connection, ctx.required_str("month")?)? {
         return Ok(Some("That is not a real month.".to_owned()));
     }
-    let found: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM budget WHERE month = ?1 AND category_id = ?2)",
-        [ctx.required_str("month")?, ctx.required_str("category_id")?],
-        |row| row.get(0),
-    )?;
+    let found: bool = match crate::id::try_parse_id_bytes(ctx.required_str("category_id")?) {
+        Some(cat_bytes) => connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM budget WHERE month = ?1 AND category_id = ?2)",
+            rusqlite::params![ctx.required_str("month")?, cat_bytes],
+            |row| row.get(0),
+        )?,
+        None => false,
+    };
     Ok(unless(found, "Set an amount for that month first."))
 }
 
@@ -881,11 +916,12 @@ struct SetCarryInput {
 
 fn set_carry(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: SetCarryInput = ctx.parse_input()?;
+    let category_bytes = crate::id::parse_id_bytes(&input.category_id)?;
     let before: Option<bool> = ctx
         .connection()
         .query_row(
             "SELECT carry FROM budget WHERE month = ?1 AND category_id = ?2",
-            [input.month.as_str(), input.category_id.as_str()],
+            rusqlite::params![input.month.as_str(), category_bytes],
             |row| row.get(0),
         )
         .optional()?;
@@ -894,14 +930,14 @@ fn set_carry(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         rusqlite::params![
             i64::from(input.carry.unwrap_or(false)),
             input.month,
-            input.category_id
+            category_bytes
         ],
     )? > 0;
     let after: Option<(i64, bool)> = ctx
         .connection()
         .query_row(
             "SELECT amount_minor, carry FROM budget WHERE month = ?1 AND category_id = ?2",
-            [input.month.as_str(), input.category_id.as_str()],
+            rusqlite::params![input.month.as_str(), category_bytes],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -943,11 +979,12 @@ struct RecordCheckpointInput {
 /// same row: the latest word for the day stands.
 fn record_checkpoint(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: RecordCheckpointInput = ctx.parse_input()?;
+    let account_bytes = crate::id::parse_id_bytes(&input.account_id)?;
     let before: Option<i64> = ctx
         .connection()
         .query_row(
             "SELECT balance_minor FROM checkpoint WHERE account_id = ?1 AND day = ?2",
-            rusqlite::params![input.account_id, input.day],
+            rusqlite::params![account_bytes, input.day],
             |row| row.get(0),
         )
         .optional()?;
@@ -957,13 +994,13 @@ fn record_checkpoint(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 "INSERT INTO checkpoint (account_id, day, balance_minor) VALUES (?1, ?2, ?3)
              ON CONFLICT (account_id, day) DO UPDATE SET balance_minor = excluded.balance_minor
               WHERE checkpoint.balance_minor IS NOT excluded.balance_minor",
-                rusqlite::params![input.account_id, input.day, balance],
+                rusqlite::params![account_bytes, input.day, balance],
             )? > 0
         }
         None => {
             ctx.connection().execute(
                 "DELETE FROM checkpoint WHERE account_id = ?1 AND day = ?2",
-                rusqlite::params![input.account_id, input.day],
+                rusqlite::params![account_bytes, input.day],
             )? > 0
         }
     };
@@ -1000,8 +1037,8 @@ fn pre_new_category(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 .query_row(
                     "SELECT c.key, e.parent_id FROM concept c JOIN entity e ON e.id = c.id
                       WHERE c.id = ?1",
-                    [parent],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    [crate::id::parse_id_bytes(parent)?],
+                    |row| Ok((row.get(0)?, crate::id::get_opt_id(row, 1)?)),
                 )
                 .optional()?;
             match held {
@@ -1041,12 +1078,13 @@ fn category_rename_keys(
     id: &str,
     title: &str,
 ) -> Result<Vec<(String, String)>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let held: Option<(Option<String>, String)> = connection
         .query_row(
             "SELECT e.parent_id, c.key FROM entity e JOIN concept c ON c.id = e.id
               WHERE e.id = ?1 AND e.kind = 'category'",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            [id_bytes],
+            |row| Ok((crate::id::get_opt_id(row, 0)?, row.get(1)?)),
         )
         .optional()?;
     let Some((parent_id, _)) = held else {
@@ -1056,7 +1094,7 @@ fn category_rename_keys(
     if let Some(parent_id) = parent_id {
         let group_key: String = connection.query_row(
             "SELECT key FROM concept WHERE id = ?1 AND kind = 'category'",
-            [&parent_id],
+            [crate::id::parse_id_bytes(&parent_id)?],
             |row| row.get(0),
         )?;
         return Ok(vec![(id.to_owned(), category_key(Some(&group_key), title))]);
@@ -1070,8 +1108,8 @@ fn category_rename_keys(
     )?;
     assignments.extend(
         children
-            .query_map([id], |row| {
-                let child_id: String = row.get(0)?;
+            .query_map([id_bytes], |row| {
+                let child_id: String = crate::id::get_id(row, 0)?;
                 let child_title: String = row.get(1)?;
                 Ok((child_id, category_key(Some(&group_key), &child_title)))
             })?
@@ -1109,7 +1147,7 @@ pub(crate) fn category_retitle_refusal(
     let mut conflicts = false;
     for key in wanted {
         if let Some(other_id) = statement
-            .query_row([key], |row| row.get::<_, String>(0))
+            .query_row([key], |row| crate::id::get_id(row, 0))
             .optional()?
             && !affected.contains(other_id.as_str())
         {
@@ -1130,7 +1168,7 @@ pub(crate) fn retitle_category_keys(connection: &Connection, id: &str, title: &s
             let held: Option<String> = connection
                 .query_row(
                     "SELECT key FROM concept WHERE id = ?1 AND kind = 'category'",
-                    [&entity_id],
+                    [crate::id::parse_id_bytes(&entity_id)?],
                     |row| row.get(0),
                 )
                 .optional()?;
@@ -1169,13 +1207,13 @@ pub(crate) fn retitle_category_keys(connection: &Connection, id: &str, title: &s
         };
         connection.execute(
             "UPDATE concept SET key = ?2 WHERE id = ?1 AND kind = 'category'",
-            rusqlite::params![entity_id, temporary],
+            rusqlite::params![crate::id::parse_id_bytes(entity_id)?, temporary],
         )?;
     }
     for (entity_id, key) in assignments {
         connection.execute(
             "UPDATE concept SET key = ?2 WHERE id = ?1 AND kind = 'category'",
-            rusqlite::params![entity_id, key],
+            rusqlite::params![crate::id::parse_id_bytes(&entity_id)?, key],
         )?;
     }
     Ok(())
@@ -1195,7 +1233,7 @@ fn add_category(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let group_key: Option<String> = match parent {
         Some(parent) => Some(connection.query_row(
             "SELECT key FROM concept WHERE id = ?1",
-            [parent],
+            [crate::id::parse_id_bytes(parent)?],
             |row| row.get(0),
         )?),
         None => None,
@@ -1211,7 +1249,7 @@ fn add_category(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     };
     connection.execute(
         "INSERT INTO concept (id, kind, key) VALUES (?1, 'category', ?2)",
-        rusqlite::params![id, key],
+        rusqlite::params![crate::id::parse_id_bytes(&id)?, key],
     )?;
     Ok(json!({ "id": id }))
 }

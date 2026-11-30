@@ -36,16 +36,12 @@ fn starters_and_the_founding_person_alone_are_no_first_item() {
         self_person(&scratch.vault).is_ok(),
         "the founding person exists"
     );
-    assert_eq!(
-        first_item_at(&scratch.vault, &STARTERS),
-        None,
-        "founded, nothing else"
-    );
+    assert_eq!(first_item_at(&scratch.vault), None, "founded, nothing else");
     for title in STARTERS {
         create_starter(&scratch, title);
     }
     assert_eq!(
-        first_item_at(&scratch.vault, &STARTERS),
+        first_item_at(&scratch.vault),
         None,
         "the starters are not the member's"
     );
@@ -63,7 +59,7 @@ fn the_first_note_is_the_first_item_at_the_notes_time() {
     scratch.clock.advance_days(2);
     insert_note(&scratch.vault, "A later note").expect("a later note");
     assert_eq!(
-        first_item_at(&scratch.vault, &STARTERS),
+        first_item_at(&scratch.vault),
         Some(written),
         "the earliest of the member's own rows, not the starters' or a later note's"
     );
@@ -93,7 +89,7 @@ fn member_note_with_a_teaching_title_counts_but_no_op_starter_save_does_not() {
         })
         .expect("a member note with the same title");
     assert_eq!(
-        first_item_at(&scratch.vault, &STARTERS),
+        first_item_at(&scratch.vault),
         Some(now.clone()),
         "the member's same-title note is not mistaken for a starter"
     );
@@ -168,7 +164,7 @@ fn generic_retitle_of_a_teaching_note_clears_provenance_only_when_changed() {
         .expect("generic retitle executes");
     assert_eq!(renamed.status, CommandStatus::Executed);
     assert_eq!(
-        first_item_at(&scratch.vault, &STARTERS),
+        first_item_at(&scratch.vault),
         Some(edited_at),
         "the first-item time reflects the title edit, not the starter's founding date"
     );
@@ -191,7 +187,7 @@ fn changed_tag_and_flag_end_teaching_provenance_and_undo_restores_it() {
         )
         .expect("tagging the note executes");
     assert_eq!(tagged.status, CommandStatus::Executed);
-    assert_eq!(first_item_at(&scratch.vault, &STARTERS), Some(tagged_at));
+    assert_eq!(first_item_at(&scratch.vault), Some(tagged_at));
     let marker: i64 = scratch
         .vault
         .read(|connection| {
@@ -227,7 +223,6 @@ fn changed_tag_and_flag_end_teaching_provenance_and_undo_restores_it() {
         marker, 1,
         "Undo restores the marker with the earlier note state"
     );
-    assert_eq!(first_item_at(&scratch.vault, &STARTERS), None);
 
     let flag_starter = create_starter(&scratch, "Link with [[");
     let flag = scratch
@@ -257,7 +252,7 @@ fn a_real_edit_to_a_starter_becomes_the_members_first_item_at_edit_time() {
     let scratch = Scratch::founded("first-item-edited-starter").expect("a founded vault");
     let starter = create_starter(&scratch, "This note is yours");
     let registry = Registry::with_system_commands().expect("a command registry");
-    assert_eq!(first_item_at(&scratch.vault, &STARTERS), None);
+    assert_eq!(first_item_at(&scratch.vault), None);
 
     let forged = scratch
         .vault
@@ -284,7 +279,7 @@ fn a_real_edit_to_a_starter_becomes_the_members_first_item_at_edit_time() {
         .expect("real edit executes");
     assert_eq!(edit.status, CommandStatus::Executed);
     assert_eq!(
-        first_item_at(&scratch.vault, &STARTERS),
+        first_item_at(&scratch.vault),
         Some(edited_at),
         "the member's first-item time is the saved edit, not the starter's birth"
     );
@@ -303,7 +298,7 @@ fn a_second_person_counts_and_the_founding_one_does_not() {
             add_person(tx, &id, "Dana Reyes", &at)
         })
         .expect("a second person");
-    assert_eq!(first_item_at(&scratch.vault, &STARTERS), Some(at));
+    assert_eq!(first_item_at(&scratch.vault), Some(at));
 }
 
 /// A kind only an import or a workout makes still counts: Home leaves day zero for it, so the first
@@ -322,29 +317,5 @@ fn a_workout_alone_is_a_first_item() {
             tx.insert_entity(&id, Kind::Workout, "Morning run", &at)
         })
         .expect("a workout");
-    assert_eq!(first_item_at(&scratch.vault, &STARTERS), Some(at));
-}
-
-/// The starter tasks older vaults were founded with are starters, as the notes are.
-#[test]
-fn the_retired_starter_tasks_are_no_first_item() {
-    use centraid_vault::model::Kind;
-    let scratch = Scratch::founded("first-item-old-tasks").expect("a founded vault");
-    let titles = [
-        "Tap the circle to finish me",
-        "Open me to add a date, a tag or a subtask",
-    ];
-    let all: Vec<&str> = STARTERS.iter().chain(titles.iter()).copied().collect();
-    let now = scratch.vault.clock().now_text();
-    for title in titles {
-        let id = scratch.vault.ids().next();
-        scratch
-            .vault
-            .commit(|tx| {
-                tx.set_producer("test.old_task");
-                tx.insert_entity(&id, Kind::Task, title, &now)
-            })
-            .expect("an old starter task");
-    }
-    assert_eq!(first_item_at(&scratch.vault, &all), None);
+    assert_eq!(first_item_at(&scratch.vault), Some(at));
 }

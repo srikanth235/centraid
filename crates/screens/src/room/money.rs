@@ -432,7 +432,7 @@ fn month_overview(
     let planned: i64 = b
         .run(
             &reads::BUDGETS_FOR_MONTH,
-            &Args::new().text("month", &ym_string(year, month)),
+            &Args::new().text("month", ym_string(year, month)),
         )
         .map(|answer| answer.rows.iter().map(|row| row.amount_minor).sum())
         .unwrap_or(0);
@@ -5456,8 +5456,7 @@ impl RoomScreen for RulesRoom {
             let rows: Vec<wire::RoomBlock> = all_rules
                 .iter()
                 .map(|r| {
-                    let pat: Value = serde_json::from_str(&r.pattern).unwrap_or(Value::Null);
-                    let text = pat.get("text").and_then(Value::as_str).unwrap_or("");
+                    let text = r.match_text.as_str();
                     let title = r.display_name.as_deref().unwrap_or(text);
                     let menu = blocks::menu(
                         &format!("rule/{}/menu", r.id),
@@ -5992,7 +5991,10 @@ impl RoomScreen for CategoryEditForm {
 
 #[derive(Clone)]
 struct RuleEditSnapshot {
-    pattern: String,
+    match_mode: String,
+    match_text: String,
+    min_minor: Option<i64>,
+    max_minor: Option<i64>,
     category_id: String,
     display_name: Option<String>,
     position: f64,
@@ -6058,44 +6060,26 @@ impl RoomScreen for RuleEditForm {
                     .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
                     .build();
             };
-            let Ok(pattern) = serde_json::from_str::<Value>(&rule.pattern) else {
-                return room(wire::RoomKind::Editor, &self.key())
-                    .title(&words::rule_edit_title(EN))
-                    .back(&mut b.sel, &words::rules_title(EN))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            };
-            let Some(text) = pattern.get("text").and_then(Value::as_str) else {
-                return room(wire::RoomKind::Editor, &self.key())
-                    .title(&words::rule_edit_title(EN))
-                    .back(&mut b.sel, &words::rules_title(EN))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            };
-            let Some(match_kind) = pattern.get("match").and_then(Value::as_str) else {
-                return room(wire::RoomKind::Editor, &self.key())
-                    .title(&words::rule_edit_title(EN))
-                    .back(&mut b.sel, &words::rules_title(EN))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            };
-            if !["contains", "is", "matches"].contains(&match_kind) {
+            if !["contains", "is", "matches"].contains(&rule.match_mode.as_str()) {
                 return room(wire::RoomKind::Editor, &self.key())
                     .title(&words::rule_edit_title(EN))
                     .back(&mut b.sel, &words::rules_title(EN))
                     .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
                     .build();
             }
-            self.fields.set_str("rule-text", text);
+            self.fields.set_str("rule-text", &rule.match_text);
             self.fields.set_str(
                 "rule-display",
                 rule.display_name.as_deref().unwrap_or_default(),
             );
-            self.match_kind = match_kind.to_owned();
+            self.match_kind.clone_from(&rule.match_mode);
             self.category_id.clone_from(&rule.category_id);
             self.position = rule.position;
             self.expected = Some(RuleEditSnapshot {
-                pattern: rule.pattern,
+                match_mode: rule.match_mode,
+                match_text: rule.match_text,
+                min_minor: rule.min_minor,
+                max_minor: rule.max_minor,
                 category_id: rule.category_id,
                 display_name: rule.display_name,
                 position: rule.position,
@@ -6283,7 +6267,10 @@ impl RoomScreen for RuleEditForm {
                     "display_name": if display.is_empty() { Value::Null } else { json!(display) },
                     "position": self.position,
                     "expected_current": {
-                        "pattern": expected.pattern,
+                        "match_mode": expected.match_mode,
+                        "match_text": expected.match_text,
+                        "min_minor": expected.min_minor,
+                        "max_minor": expected.max_minor,
                         "category_id": expected.category_id,
                         "display_name": expected.display_name,
                         "position": expected.position,

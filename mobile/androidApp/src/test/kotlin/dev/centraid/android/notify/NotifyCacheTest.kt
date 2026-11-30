@@ -1,65 +1,87 @@
 package dev.centraid.android.notify
 
+import centraid.core.v1.NotificationAction
+import centraid.core.v1.NotificationAnswered
+import centraid.core.v1.NotificationCategory
+import centraid.core.v1.NotificationVerb
 import centraid.core.v1.PendingNotification
 import centraid.core.v1.ScheduleNotifications
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class NotifyCacheTest {
     private val hash = "a".repeat(64)
 
     @Test
-    fun landedMainUnversionedRecordKeepsChannelsAndLiveIds() {
-        val main = ScheduleNotifications(
-            all = listOf(PendingNotification(notification_id = "backup", channel_id = "backup")),
-            live_ids = listOf("task|already-fired"), backup_channel_name = "Backup warnings",
-        )
-        assertEquals(main, NotifyCache.decode(ScheduleNotifications.ADAPTER.encode(main), 0))
-        assertEquals(main, NotifyCache.decode(ScheduleNotifications.ADAPTER.encode(main), NotifyCache.VERSION))
-    }
-
-    @Test
-    fun fingerprintLikeCurrentChannelIsNeverGuessedToBeAnOldAudit() {
-        val main = ScheduleNotifications(all = listOf(PendingNotification(channel_id = hash)), backup_channel_name = "Current name")
-        assertEquals(main, NotifyCache.decode(ScheduleNotifications.ADAPTER.encode(main), 0))
-    }
-
-    @Test
-    fun unmistakableAuditFieldsMoveToTheirAllocatedSlots() {
-        // Old audit: Pending fingerprint=10; Schedule retain=5(bool), withdrawals=6(strings).
-        val old = ScheduleNotifications(
-            all = listOf(PendingNotification(notification_id = "task|a", channel_id = hash)),
-            backup_channel_name = "task|withdraw",
-        )
-        val second = "task|second".toByteArray()
-        val bytes = ScheduleNotifications.ADAPTER.encode(old) + byteArrayOf(0x32, second.size.toByte()) + second + byteArrayOf(0x28, 0x01)
-        val migrated = NotifyCache.decode(bytes, 0)!!
-        assertEquals(hash, migrated.all.single().source_fingerprint)
-        assertEquals("", migrated.all.single().channel_id)
-        assertEquals(true, migrated.retain_delivered)
-        assertEquals(listOf("task|withdraw", "task|second"), migrated.cancel_delivered_ids)
-        assertEquals("", migrated.backup_channel_name)
-        assertEquals(migrated, NotifyCache.decode(ScheduleNotifications.ADAPTER.encode(migrated), NotifyCache.VERSION))
-    }
-
-    @Test
-    fun currentAuditWireRoundTripsWithoutLegacyConversion() {
+    fun versionedJsonRoundTripsFullSchedule() {
         val record = ScheduleNotifications(
-            all = listOf(PendingNotification(channel_id = "backup", source_fingerprint = hash)),
-            retain_delivered = true, cancel_delivered_ids = listOf("task|old"),
-            live_ids = listOf("task|live"), backup_channel_name = "Backup warnings",
+            all = listOf(
+                PendingNotification(
+                    notification_id = "task|1",
+                    fire_local = "2026-11-30T09:00",
+                    zone = "America/Los_Angeles",
+                    fire_at_ms = 1_796_058_000_000L,
+                    title = "Pay rent",
+                    body = "Due today",
+                    category_id = "task",
+                    thread_id = "agenda",
+                    immediate = false,
+                    channel_id = "backup",
+                    source_fingerprint = hash,
+                    open_url = "centraid://open/task/1",
+                    entity_id = "task-1",
+                    date_id = "2026-11-30",
+                    field_id = "due",
+                    owner_vault_id = "vault-a",
+                ),
+            ),
+            categories = listOf(
+                NotificationCategory(
+                    category_id = "task",
+                    actions = listOf(
+                        NotificationAction(verb = NotificationVerb.NOTIFICATION_VERB_DONE, label = "Done"),
+                        NotificationAction(verb = NotificationVerb.NOTIFICATION_VERB_SNOOZE_HOUR, label = "Snooze"),
+                    ),
+                ),
+            ),
+            ask_permission = true,
+            channel_name = "Reminders",
+            live_ids = listOf("task|live"),
+            backup_channel_name = "Backup warnings",
+            completed_answers = listOf(
+                NotificationAnswered(
+                    notification_id = "task|done",
+                    verb = NotificationVerb.NOTIFICATION_VERB_DONE,
+                    press_id = "press-1",
+                    owner_vault_id = "vault-a",
+                ),
+            ),
+            retain_delivered = true,
+            cancel_delivered_ids = listOf("task|old"),
+            owner_vault_id = "vault-a",
         )
-        val bytes = ScheduleNotifications.ADAPTER.encode(record)
-        assertEquals(record, NotifyCache.decode(bytes, 0))
-        assertEquals(record, NotifyCache.decode(bytes, NotifyCache.VERSION))
+        val encoded = NotifyCache.encode(record)
+        assertEquals(NotifyCache.VERSION, JSONObject(encoded).getInt("v"))
+        assertEquals(record, NotifyCache.decode(encoded))
     }
 
     @Test
-    fun malformedOrUnknownVersionCacheWaitsForAuthoritativeSchedule() {
-        assertNull(NotifyCache.decode(byteArrayOf(0x0a, 0x7f), 0))
-        assertNull(NotifyCache.decode(byteArrayOf(0x28, 0x02), 0))
-        assertNull(NotifyCache.decode(byteArrayOf(), NotifyCache.VERSION + 1))
-        assertEquals(ScheduleNotifications(), NotifyCache.decode(byteArrayOf(), 0))
+    fun emptyScheduleRoundTrips() {
+        val empty = ScheduleNotifications()
+        assertEquals(empty, NotifyCache.decode(NotifyCache.encode(empty)))
+    }
+
+    @Test
+    fun malformedOrUnknownVersionCacheReturnsNull() {
+        assertNull(NotifyCache.decode(""))
+        assertNull(NotifyCache.decode("{"))
+        assertNull(NotifyCache.decode("Cg=="))
+        assertNull(NotifyCache.decode("""{"v":0}"""))
+        assertNull(NotifyCache.decode("""{"v":${NotifyCache.VERSION + 1}}"""))
     }
 }

@@ -45,7 +45,9 @@ pub const PERSON_OF_ADDRESS: &str =
 /// SQLite's refusal.
 pub fn person_of_address(connection: &Connection, address: &str) -> Result<Option<String>> {
     Ok(connection
-        .query_row(PERSON_OF_ADDRESS, [address_key(address)], |row| row.get(0))
+        .query_row(PERSON_OF_ADDRESS, [address_key(address)], |row| {
+            crate::id::get_id(row, 0)
+        })
         .optional()?)
 }
 
@@ -98,15 +100,15 @@ pub const GUESTS: &str = "SELECT g.id, g.address, g.name, g.role, g.status, g.or
 pub fn guests_of(connection: &Connection, event_id: &str) -> Result<Vec<Guest>> {
     let mut guests: Vec<Guest> = connection
         .prepare_cached(GUESTS)?
-        .query_map([event_id], |row| {
+        .query_map([crate::id::parse_id_bytes(event_id)?], |row| {
             Ok(Guest {
-                id: row.get(0)?,
+                id: crate::id::get_id(row, 0)?,
                 address: row.get(1)?,
                 name: row.get(2)?,
                 role: row.get(3)?,
                 status: row.get(4)?,
                 organizer: row.get(5)?,
-                person_id: row.get(6)?,
+                person_id: crate::id::get_opt_id(row, 6)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -219,8 +221,12 @@ pub(super) fn set_guests(
             kept.push(found.id.as_str());
         }
     }
+    let event_id_bytes = crate::id::parse_id_bytes(event_id)?;
     for guest in held.iter().filter(|g| !kept.contains(&g.id.as_str())) {
-        connection.execute("DELETE FROM event_guest WHERE id = ?1", [&guest.id])?;
+        connection.execute(
+            "DELETE FROM event_guest WHERE id = ?1",
+            [crate::id::parse_id_bytes(&guest.id)?],
+        )?;
         changed = true;
     }
     let mut seated: Vec<String> = Vec::new();
@@ -238,7 +244,7 @@ pub(super) fn set_guests(
     {
         changed |= connection.execute(
             "UPDATE event_guest SET organizer = 0 WHERE event_id = ?1 AND organizer = 1 AND id <> ?2",
-            [event_id, ids[at].as_str()],
+            rusqlite::params![event_id_bytes, crate::id::parse_id_bytes(&ids[at])?],
         )? > 0;
     }
     for ((key, person, guest), id) in stated.iter().zip(&ids) {
@@ -247,16 +253,17 @@ pub(super) fn set_guests(
         if let Some(person) = &person {
             seated.push(person.clone());
         }
+        let id_bytes = crate::id::parse_id_bytes(id)?;
         match held.iter().find(|g| &g.id == id) {
             None => {
                 connection.execute(
                     "INSERT INTO event_guest (id, event_id, address, person_id, name, role, status, organizer)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     rusqlite::params![
-                        id,
-                        event_id,
+                        id_bytes,
+                        event_id_bytes,
                         key,
-                        person,
+                        crate::id::parse_opt_id_bytes(person.as_deref())?,
                         name,
                         guest.role.as_deref().unwrap_or("required"),
                         guest.status.as_deref().unwrap_or("needs-action"),
@@ -281,9 +288,9 @@ pub(super) fn set_guests(
                                                 status = ?6, organizer = ?7
                           WHERE id = ?1",
                         rusqlite::params![
-                            id,
+                            id_bytes,
                             after.address,
-                            after.person_id,
+                            crate::id::parse_opt_id_bytes(after.person_id.as_deref())?,
                             after.name,
                             after.role,
                             after.status,
@@ -330,7 +337,12 @@ pub(super) fn respond(
         "UPDATE event_guest SET status = ?4
           WHERE event_id = ?1 AND status <> ?4
             AND ((?2 IS NOT NULL AND address = ?2) OR (?3 IS NOT NULL AND person_id = ?3))",
-        rusqlite::params![event_id, key, person, status],
+        rusqlite::params![
+            crate::id::parse_id_bytes(event_id)?,
+            key,
+            crate::id::parse_opt_id_bytes(person)?,
+            status,
+        ],
     )?;
     if changed > 0 {
         ctx.touch(event_id)?;
@@ -443,42 +455,46 @@ fn write_guest(ctx: &CommandCtx<'_, '_>, id: &str, address: &str, guest: &Json) 
     let text = |key: &str| guest.get(key).and_then(Json::as_str);
     let organizer = guest.get("organizer").and_then(Json::as_bool) == Some(true);
     let connection = ctx.connection();
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let person = person_of_address(connection, address)?;
+    let person_bytes = crate::id::parse_opt_id_bytes(person.as_deref())?;
     let row: Option<(String, Option<String>)> = connection
         .query_row(
             "SELECT id, address FROM event_guest
               WHERE event_id = ?1 AND (address = ?2 OR (?3 IS NOT NULL AND person_id = ?3))
               ORDER BY address IS NOT ?2, id LIMIT 1",
-            rusqlite::params![id, address, person],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            rusqlite::params![id_bytes, address, person_bytes],
+            |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
         )
         .optional()?;
     let row_id = row
         .as_ref()
         .map_or_else(|| ctx.next_id(), |(row_id, _)| row_id.clone());
+    let row_id_bytes = crate::id::parse_id_bytes(&row_id)?;
     let person = match person {
         Some(person) => {
             let already_seated = connection.query_row(
                 "SELECT EXISTS (SELECT 1 FROM event_guest
                                  WHERE event_id = ?1 AND person_id = ?2 AND id <> ?3)",
-                rusqlite::params![id, person, row_id],
+                rusqlite::params![id_bytes, crate::id::parse_id_bytes(&person)?, row_id_bytes],
                 |row| row.get::<_, bool>(0),
             )?;
             (!already_seated).then_some(person)
         }
         None => None,
     };
+    let final_person_bytes = crate::id::parse_opt_id_bytes(person.as_deref())?;
     if organizer {
         connection.execute(
             "UPDATE event_guest SET organizer = 0 WHERE event_id = ?1 AND id <> ?2",
-            [id, row_id.as_str()],
+            rusqlite::params![id_bytes, row_id_bytes],
         )?;
     }
     let params = rusqlite::params![
-        row_id,
-        id,
+        row_id_bytes,
+        id_bytes,
         address,
-        person,
+        final_person_bytes,
         text("name"),
         text("role").unwrap_or("required"),
         text("state").unwrap_or("needs-action"),
@@ -499,10 +515,10 @@ fn write_guest(ctx: &CommandCtx<'_, '_>, id: &str, address: &str, guest: &Json) 
                         person_id = COALESCE(person_id, ?4)
                   WHERE id = ?1",
                 rusqlite::params![
-                    row_id,
-                    id,
+                    row_id_bytes,
+                    id_bytes,
                     address,
-                    person,
+                    final_person_bytes,
                     text("name"),
                     text("role").unwrap_or("required"),
                     text("state").unwrap_or("needs-action"),
@@ -535,6 +551,7 @@ pub(crate) fn guests_merge(
 ) -> Result<bool> {
     let (wanted, had) = (addressed(now), before.map(addressed).unwrap_or_default());
     let held = held_by_address(ctx.connection(), id)?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let mut changed = false;
     for key in wanted.keys().chain(had.keys()) {
         let (mine, said, wants) = (held.get(key), had.get(key), wanted.get(key));
@@ -546,7 +563,7 @@ pub(crate) fn guests_merge(
             None => {
                 changed |= ctx.connection().execute(
                     "DELETE FROM event_guest WHERE event_id = ?1 AND address = ?2",
-                    [id, key.as_str()],
+                    rusqlite::params![id_bytes, key.as_str()],
                 )? > 0;
             }
             Some(guest) => {
@@ -572,6 +589,7 @@ pub(crate) fn guests_take(
 ) -> Result<bool> {
     let wanted = addressed(stated);
     let held = held_by_address(ctx.connection(), id)?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let mut changed = false;
     for key in wanted.keys().chain(held.keys()) {
         if item.is_some_and(|item| item != key) {
@@ -585,7 +603,7 @@ pub(crate) fn guests_take(
             None => {
                 changed |= ctx.connection().execute(
                     "DELETE FROM event_guest WHERE event_id = ?1 AND address = ?2",
-                    [id, key.as_str()],
+                    rusqlite::params![id_bytes, key.as_str()],
                 )? > 0;
             }
             Some(guest) => {

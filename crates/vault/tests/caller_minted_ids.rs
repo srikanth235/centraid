@@ -2,7 +2,7 @@
 
 mod common;
 
-use centraid_vault::access::Principal;
+use centraid_vault::Principal;
 use centraid_vault::commands::{Command, Registry};
 use centraid_vault::{CommandStatus, Vault};
 use serde_json::{Value, json};

@@ -84,17 +84,16 @@ public class HealthWidget : AppWidgetProvider() {
             val message = if (stale) snapshot.staleSentence else snapshot.summary
             views.setTextViewText(R.id.glance_title, snapshot.title)
             views.show(R.id.health_figure, first != null)
-            views.show(R.id.health_caption, first?.label?.isNotEmpty() == true)
+            views.show(R.id.health_caption, false)
             views.show(R.id.health_sleep, line.isNotEmpty())
             views.show(R.id.glance_message, first == null && message.isNotEmpty())
             views.show(R.id.health_hint, false)
             if (first != null) {
                 views.setTextViewText(R.id.health_figure, first.text)
-                views.setTextViewText(R.id.health_caption, first.label)
             }
             if (line.isNotEmpty()) views.setTextViewText(R.id.health_sleep, line)
             if (first == null) views.setTextViewText(R.id.glance_message, message)
-            views.describe(R.id.glance_root, snapshot.title, first?.label.orEmpty(), first?.text.orEmpty(), line, message)
+            views.describe(R.id.glance_root, snapshot.title, first?.text.orEmpty(), line, message)
             return views
         }
 
@@ -116,10 +115,9 @@ public class HealthWidget : AppWidgetProvider() {
             val spoken = mutableListOf(snapshot.title)
             metrics.forEachIndexed { index, metric ->
                 views.show(GRID_CELLS[index], true)
-                views.setTextViewText(GRID_LABELS[index], metric.label)
+                views.show(GRID_LABELS[index], false)
                 views.setTextViewText(GRID_TEXTS[index], metric.text)
-                views.describe(GRID_CELLS[index], metric.label, metric.text)
-                spoken += metric.label
+                views.describe(GRID_CELLS[index], metric.text)
                 spoken += metric.text
             }
             hideCells(views, metrics.size)

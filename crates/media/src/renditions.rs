@@ -122,26 +122,27 @@ pub fn renditions_of(bytes: &[u8], media_type: &str) -> Vec<Rendition> {
     if width == 0 || height == 0 {
         return Vec::new();
     }
+    let preview = if width.max(height) <= PREVIEW_EDGE {
+        source
+    } else {
+        source.resize(PREVIEW_EDGE, PREVIEW_EDGE, FilterType::Lanczos3)
+    };
+    let thumb = if preview.width().max(preview.height()) <= THUMB_EDGE {
+        None
+    } else {
+        Some(preview.resize(THUMB_EDGE, THUMB_EDGE, FilterType::Lanczos3))
+    };
+    let thumb_ref = thumb.as_ref().unwrap_or(&preview);
     let mut out = Vec::with_capacity(2);
-    for (variant, edge) in [("thumb", THUMB_EDGE), ("preview", PREVIEW_EDGE)] {
-        // `thumbnail_exact`-style aspect preservation: `resize` fits INSIDE the
-        // box, so a 4000x3000 original at 360 is 360x270 and a portrait one is
-        // 270x360. Lanczos3 because the grid is the product and a box filter
-        // shows on a 3× display.
-        let scaled = if width.max(height) <= edge {
-            source.clone()
-        } else {
-            source.resize(edge, edge, FilterType::Lanczos3)
-        };
-        let Some(encoded) = encode_jpeg(&scaled) else {
-            // An encoder that refuses one tier must not cost the other.
+    for (variant, image) in [("thumb", thumb_ref), ("preview", &preview)] {
+        let Some(encoded) = encode_jpeg(image) else {
             continue;
         };
         out.push(Rendition {
             variant,
             bytes: encoded,
-            width: scaled.width(),
-            height: scaled.height(),
+            width: image.width(),
+            height: image.height(),
         });
     }
     out

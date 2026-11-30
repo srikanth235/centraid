@@ -72,11 +72,12 @@ pub(super) fn assert_key_generation(
 /// can never be moved onto another row by choosing that row's id.
 pub(super) fn assert_fresh_id(ctx: &CommandCtx<'_, '_>, name: &str, id: &str) -> Result<()> {
     assert_well_formed_id(name, id)?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let taken: i64 = ctx.connection().query_row(
         "SELECT (SELECT COUNT(*) FROM entity WHERE id = ?1)
               + (SELECT COUNT(*) FROM locker_item_field WHERE id = ?1)
               + (SELECT COUNT(*) FROM locker_item_passkey WHERE id = ?1)",
-        [id],
+        [id_bytes.as_slice()],
         |row| row.get(0),
     )?;
     if taken > 0 {
@@ -145,9 +146,10 @@ pub(super) static NONE: &[CommandCondition] = &[];
 /// newest-updated shelf; not a revision (`history::NEVER_TOUCHES` holds the column out); and
 /// nothing re-indexes, because no searchable text changed.
 pub(super) fn stamp_use(ctx: &CommandCtx<'_, '_>, item_id: &str) -> Result<()> {
+    let item_id_bytes = crate::id::parse_id_bytes(item_id)?;
     let stamped = ctx.connection().execute(
         "UPDATE locker_item SET last_used_at = ?1 WHERE id = ?2",
-        rusqlite::params![ctx.now, item_id],
+        rusqlite::params![ctx.now_ms, item_id_bytes.as_slice()],
     )?;
     if stamped == 1 {
         Ok(())
@@ -266,13 +268,8 @@ pub(super) fn mark_unlocked() -> CommandDefinition {
         KEY_ROW,
         NONE,
         |ctx| {
-            let (failed, at): (i64, Option<String>) = ctx.connection().query_row(
-                "SELECT failed_unlocks, failed_unlock_at FROM locker_key",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            ctx.connection()
-                .execute("UPDATE locker_key SET failed_unlocks = 0", [])?;
+            let (failed, at) = crate::custody::locker_key::read_failed_unlocks(ctx.vault_path())?;
+            crate::custody::locker_key::write_failed_unlocks(ctx.vault_path(), 0, at.as_deref())?;
             Ok(serde_json::json!({ "failed_unlocks": failed, "failed_unlock_at": at }))
         },
     )
@@ -292,15 +289,13 @@ pub(super) fn mark_unlock_failed() -> CommandDefinition {
         KEY_ROW,
         NONE,
         |ctx| {
-            ctx.connection().execute(
-                "UPDATE locker_key SET failed_unlocks = failed_unlocks + 1, failed_unlock_at = ?1",
-                [&ctx.now],
+            let (prev, _) = crate::custody::locker_key::read_failed_unlocks(ctx.vault_path())?;
+            let failed = prev.saturating_add(1);
+            crate::custody::locker_key::write_failed_unlocks(
+                ctx.vault_path(),
+                failed,
+                Some(&ctx.now),
             )?;
-            let failed: i64 =
-                ctx.connection()
-                    .query_row("SELECT failed_unlocks FROM locker_key", [], |row| {
-                        row.get(0)
-                    })?;
             Ok(serde_json::json!({ "failed_unlocks": failed, "failed_unlock_at": ctx.now }))
         },
     )

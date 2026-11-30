@@ -21,8 +21,7 @@ pub enum KitError {
     #[error("page cursor: {column} must be a string, got {found}")]
     CursorPkNotText { column: String, found: String },
 
-    /// An order that declares an integer tiebreak ([`crate::PageOrder::asc_integer_pk`]) met a
-    /// cell that is not an integer.
+    /// An order that declares an integer tiebreak met a cell that is not an integer.
     #[error("page cursor: {column} must be an integer, got {found}")]
     CursorPkNotInteger { column: String, found: String },
 
@@ -108,14 +107,6 @@ fn path_suffix(path: &Option<String>) -> String {
 }
 
 impl KitError {
-    /// The door's refusal, spelled as v0 spells it.
-    pub(crate) fn refuse(query: &str, why: impl Into<String>) -> Self {
-        Self::GrammarRefused {
-            query: query.to_owned(),
-            why: why.into(),
-        }
-    }
-
     pub fn manifest(code: &'static str, message: impl Into<String>, path: Option<&str>) -> Self {
         Self::Manifest {
             code,

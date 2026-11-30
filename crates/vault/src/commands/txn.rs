@@ -56,18 +56,21 @@ struct Line {
 }
 
 fn line(connection: &Connection, id: &str) -> Result<Option<Line>> {
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(None);
+    };
     Ok(connection
         .query_row(
             "SELECT t.account_id, t.amount_minor, t.entered,
                     (SELECT COUNT(*) FROM txn_split s WHERE s.txn_id = t.id),
-                    EXISTS (SELECT 1 FROM transfer x WHERE x.a = t.id OR x.b = t.id),
+                    t.transfer_peer_id IS NOT NULL,
                     t.original_amount_minor, t.original_currency
                FROM txn t JOIN entity e ON e.id = t.id
               WHERE t.id = ?1 AND e.deleted_at IS NULL",
-            [id],
+            [id_bytes],
             |row| {
                 Ok(Line {
-                    account_id: row.get(0)?,
+                    account_id: crate::id::get_id(row, 0)?,
                     amount_minor: row.get(1)?,
                     entered: row.get(2)?,
                     parts: row.get(3)?,
@@ -97,9 +100,9 @@ pub fn parts_of(connection: &Connection, id: &str) -> Result<Vec<Part>> {
         .prepare_cached(
             "SELECT category_id, amount_minor, memo FROM txn_split WHERE txn_id = ?1 ORDER BY position",
         )?
-        .query_map([id], |row| {
+        .query_map([crate::id::parse_id_bytes(id)?], |row| {
             Ok(Part {
-                category_id: row.get(0)?,
+                category_id: crate::id::get_id(row, 0)?,
                 amount_minor: row.get(1)?,
                 memo: row.get(2)?,
             })
@@ -108,15 +111,16 @@ pub fn parts_of(connection: &Connection, id: &str) -> Result<Vec<Part>> {
 }
 
 fn write_parts(connection: &Connection, id: &str, parts: &[Part]) -> Result<()> {
-    connection.execute("DELETE FROM txn_split WHERE txn_id = ?1", [id])?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    connection.execute("DELETE FROM txn_split WHERE txn_id = ?1", [id_bytes])?;
     for (at, part) in parts.iter().enumerate() {
         connection.execute(
             "INSERT INTO txn_split (txn_id, position, category_id, amount_minor, memo)
              VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![
-                id,
+                id_bytes,
                 (at + 1) as f64,
-                part.category_id,
+                crate::id::parse_id_bytes(&part.category_id)?,
                 part.amount_minor,
                 part.memo
             ],
@@ -159,7 +163,9 @@ pub(crate) fn check_split_sums(connection: &Connection, touched: &BTreeSet<Strin
     )?;
     for id in touched {
         let held: Option<(i64, Option<i64>)> = statement
-            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_row([crate::id::parse_id_bytes(id)?], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .optional()?;
         if let Some((amount, Some(sum))) = held
             && amount != sum
@@ -191,7 +197,9 @@ pub(crate) fn ungrouped_purge_transactions(
     for category in categories {
         transactions.extend(
             statement
-                .query_map([category], |row| row.get::<_, String>(0))?
+                .query_map([crate::id::parse_id_bytes(category)?], |row| {
+                    crate::id::get_id(row, 0)
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?,
         );
     }
@@ -203,12 +211,13 @@ pub(crate) fn ungrouped_purge_transactions(
 /// refuses it while parts remain, and this check keeps any missed caller from dropping them.
 pub(crate) fn refile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Result<()> {
     let connection = ctx.connection();
+    let category_bytes = crate::id::parse_id_bytes(category)?;
     let group: Option<String> = connection
         .query_row(
             "SELECT g.id FROM entity c JOIN entity g ON g.id = c.parent_id
               WHERE c.id = ?1 AND g.deleted_at IS NULL",
-            [category],
-            |row| row.get(0),
+            [category_bytes],
+            |row| crate::id::get_id(row, 0),
         )
         .optional()?;
     let Some(group) = &group else {
@@ -219,7 +228,10 @@ pub(crate) fn refile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Resul
                 detail: "Reassign every transaction part using this ungrouped category before permanently deleting it.".to_owned(),
             });
         }
-        connection.execute("DELETE FROM txn_split WHERE category_id = ?1", [category])?;
+        connection.execute(
+            "DELETE FROM txn_split WHERE category_id = ?1",
+            [category_bytes],
+        )?;
         return Ok(());
     };
     refile_parts_into(ctx, category, group)
@@ -232,7 +244,9 @@ pub(crate) fn refile_parts_into(ctx: &CommandCtx<'_, '_>, from: &str, into: &str
     let connection = ctx.connection();
     let lines: Vec<String> = connection
         .prepare_cached("SELECT DISTINCT txn_id FROM txn_split WHERE category_id = ?1")?
-        .query_map([from], |row| row.get(0))?
+        .query_map([crate::id::parse_id_bytes(from)?], |row| {
+            crate::id::get_id(row, 0)
+        })?
         .collect::<rusqlite::Result<_>>()?;
     for id in lines {
         let mut merged: Vec<Part> = Vec::new();
@@ -350,8 +364,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                           original_amount_minor, original_currency)
          VALUES (?1, ?2, ?3, ?4, COALESCE(?5, 'posted'), 'hand', ?6, ?7, ?8)",
         rusqlite::params![
-            id,
-            input.account_id,
+            crate::id::parse_id_bytes(&id)?,
+            crate::id::parse_id_bytes(&input.account_id)?,
             input.posted_on,
             input.amount_minor,
             input.status,
@@ -439,6 +453,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditInput = ctx.parse_input()?;
     let connection = ctx.connection();
     let id = input.id.as_str();
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let held = line(connection, id)?.ok_or_else(|| VaultError::Invariant {
         context: format!("`{id}` is not a line, and a precondition said it was"),
     })?;
@@ -449,7 +464,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let mut set = |column: &str, value: rusqlite::types::Value| -> Result<()> {
         changed |= connection.execute(
             &format!("UPDATE txn SET {column} = ?2 WHERE id = ?1 AND {column} IS NOT ?2"),
-            rusqlite::params![id, value],
+            rusqlite::params![id_bytes, value],
         )? > 0;
         Ok(())
     };
@@ -460,7 +475,10 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         set("amount_minor", amount.into())?;
     }
     if let Some(account) = input.account_id {
-        set("account_id", account.into())?;
+        set(
+            "account_id",
+            rusqlite::types::Value::Blob(crate::id::parse_id_bytes(&account)?.to_vec()),
+        )?;
     }
     if let Some(status) = input.status {
         set("status", status.into())?;
@@ -483,7 +501,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         changed |= connection.execute(
             "UPDATE txn SET original_amount_minor = ?2, original_currency = ?3
               WHERE id = ?1 AND (original_amount_minor, original_currency) IS NOT (?2, ?3)",
-            rusqlite::params![id, amount, currency],
+            rusqlite::params![id_bytes, amount, currency],
         )? > 0;
     }
     match input.splits {
@@ -502,7 +520,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             {
                 connection.execute(
                     "UPDATE txn_split SET amount_minor = ?2 WHERE txn_id = ?1",
-                    rusqlite::params![id, amount],
+                    rusqlite::params![id_bytes, amount],
                 )?;
             }
         }
@@ -680,9 +698,24 @@ fn split(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 
 /// Let go of a line's transfer, and so of the other half's.
 fn end_transfer(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<usize> {
-    Ok(ctx
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let peer: Option<String> = ctx
         .connection()
-        .execute("DELETE FROM transfer WHERE a = ?1 OR b = ?1", [id])?)
+        .query_row(
+            "SELECT transfer_peer_id FROM txn WHERE id = ?1",
+            [id_bytes],
+            |row| crate::id::get_opt_id(row, 0),
+        )
+        .optional()?
+        .flatten();
+    let Some(peer) = peer else {
+        return Ok(0);
+    };
+    ctx.connection().execute(
+        "UPDATE txn SET transfer_peer_id = NULL WHERE id IN (?1, ?2)",
+        [id_bytes, crate::id::parse_id_bytes(&peer)?],
+    )?;
+    Ok(1)
 }
 
 fn pre_line(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -714,14 +747,24 @@ fn pre_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ));
     }
     // The pair that already holds these two is not "another transfer".
-    let pair: Option<(String, String)> = connection
+    let peer_a: Option<String> = connection
         .query_row(
-            "SELECT a, b FROM transfer WHERE a IN (?1, ?2) OR b IN (?1, ?2)",
-            [a, b],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            "SELECT transfer_peer_id FROM txn WHERE id = ?1",
+            [crate::id::parse_id_bytes(a)?],
+            |r| crate::id::get_opt_id(r, 0),
         )
-        .optional()?;
-    let elsewhere = pair.is_some_and(|(x, y)| !((x == a && y == b) || (x == b && y == a)));
+        .optional()?
+        .flatten();
+    let peer_b: Option<String> = connection
+        .query_row(
+            "SELECT transfer_peer_id FROM txn WHERE id = ?1",
+            [crate::id::parse_id_bytes(b)?],
+            |r| crate::id::get_opt_id(r, 0),
+        )
+        .optional()?
+        .flatten();
+    let elsewhere =
+        peer_a.as_deref().is_some_and(|p| p != b) || peer_b.as_deref().is_some_and(|p| p != a);
     Ok(unless(
         !elsewhere,
         "One of those is already part of another transfer.",
@@ -734,22 +777,33 @@ struct LinkTransferInput {
     other_id: String,
 }
 
-/// Two lines are the two halves of one movement of the member's own money: one `transfer` row
-/// holds the pair, the lower id first, so either half finds its partner. The halves may be in two
-/// currencies.
+/// Two lines are the two halves of one movement of the member's own money: each leg points to
+/// the other via `txn.transfer_peer_id`. The halves may be in two currencies.
 fn link_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: LinkTransferInput = ctx.parse_input()?;
-    let (one, other) = (input.id.as_str(), input.other_id.as_str());
-    let (a, b) = if one < other {
-        (one, other)
-    } else {
-        (other, one)
-    };
-    let linked = ctx.connection().execute(
-        "INSERT INTO transfer (a, b) VALUES (?1, ?2) ON CONFLICT (a) DO NOTHING",
-        [a, b],
-    )? > 0;
-    Ok(json!({ "linked": linked }))
+    let (a, b) = (input.id.as_str(), input.other_id.as_str());
+    let (a_bytes, b_bytes) = (crate::id::parse_id_bytes(a)?, crate::id::parse_id_bytes(b)?);
+    let already: Option<String> = ctx
+        .connection()
+        .query_row(
+            "SELECT transfer_peer_id FROM txn WHERE id = ?1",
+            [a_bytes],
+            |r| crate::id::get_opt_id(r, 0),
+        )
+        .optional()?
+        .flatten();
+    if already.as_deref() == Some(b) {
+        return Ok(json!({ "linked": false }));
+    }
+    ctx.connection().execute(
+        "UPDATE txn SET transfer_peer_id = ?2 WHERE id = ?1",
+        [a_bytes, b_bytes],
+    )?;
+    ctx.connection().execute(
+        "UPDATE txn SET transfer_peer_id = ?1 WHERE id = ?2",
+        [a_bytes, b_bytes],
+    )?;
+    Ok(json!({ "linked": true }))
 }
 
 #[derive(serde::Deserialize)]
@@ -763,11 +817,12 @@ fn unlink_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let other: Option<String> = ctx
         .connection()
         .query_row(
-            "SELECT CASE WHEN a = ?1 THEN b ELSE a END FROM transfer WHERE a = ?1 OR b = ?1",
-            [input.id.as_str()],
-            |row| row.get(0),
+            "SELECT transfer_peer_id FROM txn WHERE id = ?1",
+            [crate::id::parse_id_bytes(&input.id)?],
+            |row| crate::id::get_opt_id(row, 0),
         )
-        .optional()?;
+        .optional()?
+        .flatten();
     let unlinked = end_transfer(ctx, &input.id)?;
     Ok(json!({
         "unlinked": unlinked,
@@ -796,13 +851,14 @@ pub struct Proposal {
 /// A database error.
 pub fn proposed_matches(connection: &Connection, account_id: &str) -> Result<Vec<Proposal>> {
     let mut statement = connection.prepare_cached(PROPOSALS)?;
+    let account_bytes = crate::id::parse_id_bytes(account_id)?;
     let rows = statement
         .query_map(
-            rusqlite::named_params! { ":account": account_id, ":days": MATCH_DAYS },
+            rusqlite::named_params! { ":account": account_bytes, ":days": MATCH_DAYS },
             |row| {
                 Ok(Proposal {
-                    hand_id: row.get("hand_id")?,
-                    statement_id: row.get("statement_id")?,
+                    hand_id: crate::id::get_id_by_name(row, "hand_id")?,
+                    statement_id: crate::id::get_id_by_name(row, "statement_id")?,
                 })
             },
         )?
@@ -918,6 +974,10 @@ fn confirm(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ConfirmInput = ctx.parse_input()?;
     let connection = ctx.connection();
     let (hand, statement) = (input.hand_id.as_str(), input.statement_id.as_str());
+    let (hand_bytes, statement_bytes) = (
+        crate::id::parse_id_bytes(hand)?,
+        crate::id::parse_id_bytes(statement)?,
+    );
     let (day, amount, status, original_amount, original_currency, memo, title): (
         String,
         i64,
@@ -930,7 +990,7 @@ fn confirm(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         "SELECT t.posted_on, t.amount_minor, t.status, t.original_amount_minor, t.original_currency,
                 t.memo, e.title
            FROM txn t JOIN entity e ON e.id = t.id WHERE t.id = ?1",
-        [statement],
+        [statement_bytes],
         |row| {
             Ok((
                 row.get(0)?,
@@ -953,7 +1013,7 @@ fn confirm(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                         memo = COALESCE(memo, ?7)
           WHERE id = ?1",
         rusqlite::params![
-            hand,
+            hand_bytes,
             day,
             amount,
             status,
@@ -964,13 +1024,13 @@ fn confirm(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     )?;
     connection.execute(
         "UPDATE entity SET title = ?2 WHERE id = ?1 AND trim(title) = ''",
-        [hand, title.as_str()],
+        rusqlite::params![hand_bytes, title.as_str()],
     )?;
     match mine.as_slice() {
         [_] => {
             connection.execute(
                 "UPDATE txn_split SET amount_minor = ?2 WHERE txn_id = ?1",
-                rusqlite::params![hand, amount],
+                rusqlite::params![hand_bytes, amount],
             )?;
         }
         [] if !theirs.is_empty() => write_parts(connection, hand, &theirs)?,
@@ -979,12 +1039,18 @@ fn confirm(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     // The statement's own sources state the hand line now, and then its own row is a duplicate.
     connection.execute(
         "UPDATE source SET entity_id = ?1 WHERE entity_id = ?2",
-        [hand, statement],
+        [hand_bytes, statement_bytes],
     )?;
     entity::purge_one(ctx, statement, &mut Vec::new())?;
     // A statement line is nobody's hand line any more: what it was told not to match goes.
-    connection.execute("DELETE FROM txn_match_dismissal WHERE hand_id = ?1", [hand])?;
-    connection.execute("UPDATE txn SET entered = 'statement' WHERE id = ?1", [hand])?;
+    connection.execute(
+        "DELETE FROM txn_match_dismissal WHERE hand_id = ?1",
+        [hand_bytes],
+    )?;
+    connection.execute(
+        "UPDATE txn SET entered = 'statement' WHERE id = ?1",
+        [hand_bytes],
+    )?;
     ctx.touch(hand)?;
     with_rev(ctx, hand, json!({ "id": hand }))
 }
@@ -1017,7 +1083,10 @@ fn dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let dismissed = ctx.connection().execute(
         "INSERT INTO txn_match_dismissal (hand_id, statement_id) VALUES (?1, ?2)
          ON CONFLICT DO NOTHING",
-        [input.hand_id.as_str(), input.statement_id.as_str()],
+        [
+            crate::id::parse_id_bytes(&input.hand_id)?,
+            crate::id::parse_id_bytes(&input.statement_id)?,
+        ],
     )? > 0;
     Ok(json!({ "dismissed": dismissed }))
 }

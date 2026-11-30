@@ -1,31 +1,8 @@
-//! THE PAGE (#996 ruling R8, ported verbatim for #1020).
-//!
-//! One shape, used by every app on every seat, and there is no unpaged variant
-//! of it. This module keeps three rules:
-//!
-//! 1. **`limit` is required, no default.** "A default is how an unbounded read
-//!    gets written by accident" (`window.ts:43-44`). It replaced roughly two
-//!    hundred unbounded reads. In Rust the type cannot make a field required
-//!    *and* absent, so `PageRequest` has no `Default` and no builder that omits
-//!    it — a window is constructed by naming its size.
-//! 2. **Keyset, never offset** (`window.ts:15-18`). The cursor is the sort key
-//!    itself, so a continuation is one index seek; nothing handed to a caller
-//!    can be turned back into an offset.
-//! 3. **The pk is in the key because the sort key is not unique**
-//!    (`window.ts:20-24`). Two rows can share a timestamp; keyed on the
-//!    timestamp alone a page boundary silently repeats or drops one.
+//! Search page window and keyset cursor types.
 
-use crate::error::{KitError, KitResult};
+use centraid_domain::error::{KitError, KitResult};
 
-/// Where a page stopped: the last row's sort key and primary key.
-///
-/// **Typed-but-stringified, on purpose and for now.** v0's cursor is two
-/// strings (`window.ts:37`) and the sort key is `String(value)` whatever the
-/// column's type was, compared by SQLite under the column's own affinity. That
-/// happens to work and is written down nowhere (#1020, apps seam 7). The port
-/// keeps the shape byte-for-byte because the parity fixtures compare cursors;
-/// a typed, versioned, opaque cursor is a finding filed against this lane, not
-/// a change made inside it.
+/// Where a search page stopped: the last row's sort key and primary key.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageCursor {
     #[serde(rename = "sortKey")]
@@ -43,12 +20,14 @@ pub struct PageRequest {
 
 impl PageRequest {
     /// The first page of `limit` rows.
-    pub fn first(limit: usize) -> Self {
+    #[must_use]
+    pub const fn first(limit: usize) -> Self {
         Self { limit, after: None }
     }
 
     /// The page after `cursor`.
-    pub fn after(limit: usize, cursor: PageCursor) -> Self {
+    #[must_use]
+    pub const fn after(limit: usize, cursor: PageCursor) -> Self {
         Self {
             limit,
             after: Some(cursor),
@@ -57,26 +36,16 @@ impl PageRequest {
 }
 
 /// One page of rows, and the cursor to continue from.
-///
-/// `next` is **`None` when the rows ended** — never a `truncated` boolean. The
-/// two states a caller has to tell apart are "continue from here" and "there is
-/// nothing after this", and a cursor is exactly that pair (`window.ts:52-58`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page<Row> {
     pub rows: Vec<Row>,
     pub next: Option<PageCursor>,
 }
 
-/// The handler host's one measured safety net: a CEILING that clamps, not a
-/// policy that refuses (`window.ts:64-78`). Five hundred rows is two orders of
-/// magnitude over the largest screenful any first-party app draws.
+/// The ceiling a search page clamps to.
 pub const MAX_PAGE_ROWS: usize = 500;
 
-/// The number of rows a handler asks the store for: the window plus ONE.
-///
-/// That extra row is the probe, and it is the only thing separating "the window
-/// filled" from "the rows ended here" (`window.ts:80-88`). It is dropped in
-/// [`page_of`] and never reaches a caller.
+/// The number of rows asked of SQLite: the clamped window plus one probe row.
 pub fn probe_limit(request: &PageRequest) -> KitResult<usize> {
     if request.limit < 1 {
         return Err(KitError::BadLimit {
@@ -86,11 +55,7 @@ pub fn probe_limit(request: &PageRequest) -> KitResult<usize> {
     Ok(request.limit.min(MAX_PAGE_ROWS) + 1)
 }
 
-/// The page a store's [`probe_limit`] rows make: the probe dropped, and the
-/// cursor derived from the last row that survived.
-///
-/// `key_of` is the handler's own ORDER BY restated as a function, so the cursor
-/// and the ordering come from one place rather than two that can drift apart.
+/// Build a page from `probe_limit` fetched rows, dropping the probe and deriving `next`.
 pub fn page_of<Row, F>(fetched: Vec<Row>, request: &PageRequest, key_of: F) -> KitResult<Page<Row>>
 where
     F: Fn(&Row) -> KitResult<PageCursor>,

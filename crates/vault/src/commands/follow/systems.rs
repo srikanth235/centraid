@@ -86,7 +86,7 @@ fn settle_line(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
                      FROM txn t WHERE t.id = txn_split.txn_id)
           WHERE txn_id = ?1
             AND position = (SELECT MAX(position) FROM txn_split WHERE txn_id = ?1)",
-        [id],
+        [crate::id::parse_id_bytes(id)?],
     )?;
     Ok(())
 }
@@ -103,7 +103,10 @@ fn statement_defaults(
             detail: "a statement is imported into an account".to_owned(),
         });
     };
-    Ok(vec![("account_id", account.into())])
+    Ok(vec![(
+        "account_id",
+        rusqlite::types::Value::Blob(crate::id::parse_id_bytes(&account)?.to_vec()),
+    )])
 }
 
 /// A child that is only ever stated, never a row of the vault's: what the source last said of it,
@@ -114,7 +117,7 @@ fn stated_read(connection: &Connection, id: &str, name: &str) -> Result<Json> {
         .query_row(
             "SELECT stated FROM source WHERE entity_id = ?1 AND origin_id IN
                (SELECT id FROM origin WHERE retired_at IS NULL)",
-            [id],
+            [crate::id::parse_id_bytes(id)?],
             |row| row.get(0),
         )
         .optional()?;

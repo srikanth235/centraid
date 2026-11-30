@@ -1,9 +1,14 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, desc, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc_id, desc_int, param, read,
+};
 
-use super::{Held, Trashed, trash};
+use super::{
+    Held, Trashed, blob_hash, id, instant, instant_or_text, opt_blob_hash, opt_id, opt_instant,
+    trash,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tile {
@@ -16,9 +21,9 @@ pub struct Tile {
 impl Tile {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            at: row.get("at")?,
+            at: instant(row, "at")?,
             starred: row.get("starred")?,
         })
     }
@@ -41,13 +46,13 @@ pub struct PhotoTile {
 impl PhotoTile {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            at: row.get("at")?,
+            at: instant(row, "at")?,
             starred: row.get("starred")?,
-            blob: row.get("blob")?,
+            blob: blob_hash(row, "blob")?,
             form: row.get("form")?,
-            taken_at: row.get("taken_at")?,
+            taken_at: opt_instant(row, "taken_at")?,
             width: row.get("width")?,
             height: row.get("height")?,
             duration_s: row.get("duration_s")?,
@@ -82,24 +87,24 @@ pub struct PhotoDetail {
 impl PhotoDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            created_at: row.get("created_at")?,
+            created_at: instant(row, "created_at")?,
             starred: row.get("starred")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
-            blob: row.get("blob")?,
+            blob: blob_hash(row, "blob")?,
             media_type: row.get("media_type")?,
             form: row.get("form")?,
-            taken_at: row.get("taken_at")?,
+            taken_at: opt_instant(row, "taken_at")?,
             width: row.get("width")?,
             height: row.get("height")?,
             duration_s: row.get("duration_s")?,
             lat: row.get("lat")?,
             lon: row.get("lon")?,
-            place_id: row.get("place_id")?,
+            place_id: opt_id(row, "place_id")?,
             place_title: row.get("place_title")?,
-            edited_from: row.get("edited_from")?,
+            edited_from: opt_id(row, "edited_from")?,
             edited_from_title: row.get("edited_from_title")?,
             size: row.get("size")?,
         })
@@ -118,9 +123,9 @@ pub struct AlbumRow {
 impl AlbumRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            cover: row.get("cover")?,
+            cover: opt_blob_hash(row, "cover")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
         })
@@ -141,7 +146,7 @@ pub struct PlaceRow {
 impl PlaceRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             address: row.get("address")?,
             locality: row.get("locality")?,
@@ -162,9 +167,9 @@ pub struct PlaceItem {
 impl PlaceItem {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            at: row.get("at")?,
+            at: instant_or_text(row, "at")?,
         })
     }
 }
@@ -182,7 +187,7 @@ pub const LIBRARY: Read<Tile> = read(
         reads: &["entity"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     Tile::of,
 );
@@ -201,7 +206,7 @@ pub const LIBRARY_GRID: Read<PhotoTile> = read(
         reads: &["entity", "photo"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     PhotoTile::of,
 );
@@ -210,17 +215,17 @@ pub const BY_TAKEN: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.by_taken",
         shape: Shape::PagedList,
-        sql: "SELECT p.id, e.title, p.taken_at AS at, e.starred_at IS NOT NULL AS starred, \
+        sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM photo p INDEXED BY photo_by_taken CROSS JOIN entity e ON e.id = p.id \
-              WHERE p.taken_at IS NOT NULL AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-                AND (p.taken_at, p.id) < (:a, :b) \
-              ORDER BY p.taken_at DESC, p.id DESC LIMIT :n",
+              FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
+              WHERE e.parent_id IS NULL AND e.deleted_at IS NULL \
+                AND (p.effective_at, p.id) < (:a, :b) \
+              ORDER BY p.effective_at DESC, p.id DESC LIMIT :n",
         params: &[],
         reads: &["photo", "entity"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     PhotoTile::of,
 );
@@ -239,7 +244,7 @@ pub const BY_FORM: Read<PhotoTile> = read(
         reads: &["entity", "photo"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     PhotoTile::of,
 );
@@ -259,7 +264,7 @@ pub const STARRED: Read<PhotoTile> = read(
         reads: &["entity", "photo"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     PhotoTile::of,
 );
@@ -294,7 +299,7 @@ pub const BURST: Read<PhotoTile> = read(
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_burst JOIN entity e ON e.id = p.id \
               WHERE p.burst = :burst AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-              ORDER BY p.taken_at ASC, p.id ASC \
+              ORDER BY p.effective_at ASC, p.id ASC \
               LIMIT 51",
         params: &[param("burst", ParamTy::Text)],
         reads: &["photo", "entity"],
@@ -363,7 +368,12 @@ pub const ALBUM_COUNTS: Read<Held> = read(
         bound: 100,
         cursor: &[],
     },
-    Held::of,
+    |row| {
+        Ok(Held {
+            kind: id(row, "kind")?,
+            count: row.get("count")?,
+        })
+    },
 );
 
 pub const ALBUM_MEMBERS: Read<PhotoTile> = read(
@@ -380,7 +390,7 @@ pub const ALBUM_MEMBERS: Read<PhotoTile> = read(
         reads: &["edge", "entity", "photo"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("id", "after")],
+        cursor: &[desc_id("id", "after")],
     },
     PhotoTile::of,
 );
@@ -398,7 +408,7 @@ pub const PLACES: Read<PlaceRow> = read(
         reads: &["entity", "place"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title", "a"), asc("id", "b")],
+        cursor: &[asc("title", "a"), asc_id("id", "b")],
     },
     PlaceRow::of,
 );
@@ -427,7 +437,7 @@ pub const AT_PLACE_PHOTOS: Read<PhotoTile> = read(
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_place JOIN entity e ON e.id = p.id \
               WHERE p.place_id = :place AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-              ORDER BY p.taken_at DESC, p.id DESC \
+              ORDER BY p.effective_at DESC, p.id DESC \
               LIMIT 51",
         params: &[param("place", ParamTy::Id)],
         reads: &["photo", "entity"],

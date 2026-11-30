@@ -142,9 +142,10 @@ pub fn insert_note_with(vault: &Vault, title: &str, body: &str) -> Result<String
     vault.commit(|tx| {
         tx.set_producer("test.insert_note");
         tx.insert_entity(&id, centraid_vault::model::Kind::Note, title, &now)?;
+        let id_bytes = centraid_vault::id::parse_id_bytes(&id)?;
         tx.connection().execute(
             "INSERT INTO note (id, body) VALUES (?1, ?2)",
-            rusqlite::params![id, body],
+            rusqlite::params![id_bytes.as_slice(), body],
         )?;
         Ok(())
     })?;
@@ -155,8 +156,9 @@ pub fn insert_note_with(vault: &Vault, title: &str, body: &str) -> Result<String
 /// would.
 pub fn add_person(tx: &centraid_vault::CommitTx<'_>, id: &str, name: &str, at: &str) -> Result<()> {
     tx.insert_entity(id, centraid_vault::model::Kind::Person, name, at)?;
+    let id_bytes = centraid_vault::id::parse_id_bytes(id)?;
     tx.connection()
-        .execute("INSERT INTO person (id) VALUES (?1)", [id])?;
+        .execute("INSERT INTO person (id) VALUES (?1)", [id_bytes.as_slice()])?;
     Ok(())
 }
 

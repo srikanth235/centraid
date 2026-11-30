@@ -16,13 +16,21 @@ enum HealthGlanceWriter {
         }
     }
 
-    static func keep(document: Data, fileName: String = HealthGlanceSnapshot.fileName) throws {
+    static func keep(
+        document: Data,
+        fileName: String = HealthGlanceSnapshot.fileName,
+        in directory: URL? = TodayGlanceSnapshot.containerURL(),
+        reload: () -> Void = { WidgetCenter.shared.reloadTimelines(ofKind: HealthGlanceSnapshot.widgetKind) }
+    ) throws {
         guard !fileName.isEmpty, !fileName.contains("/"), fileName != ".", fileName != ".." else {
             throw Failure.badFile(fileName)
         }
-        guard let directory = TodayGlanceSnapshot.containerURL() else { throw Failure.noContainer }
+        guard let directory else { throw Failure.noContainer }
+        var file = directory.appendingPathComponent(fileName)
+        if let existing = try? Data(contentsOf: file), existing == document {
+            return
+        }
         do {
-            var file = directory.appendingPathComponent(fileName)
             try document.write(
                 to: file,
                 options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
@@ -33,11 +41,13 @@ enum HealthGlanceWriter {
         } catch {
             throw Failure.write(String(describing: error))
         }
-        WidgetCenter.shared.reloadTimelines(ofKind: HealthGlanceSnapshot.widgetKind)
+        reload()
     }
 
     static func clear() {
-        guard let url = TodayGlanceSnapshot.containerURL()?.appendingPathComponent(HealthGlanceSnapshot.fileName) else { return }
+        guard let url = TodayGlanceSnapshot.containerURL()?.appendingPathComponent(HealthGlanceSnapshot.fileName),
+              FileManager.default.fileExists(atPath: url.path)
+        else { return }
         try? FileManager.default.removeItem(at: url)
         WidgetCenter.shared.reloadTimelines(ofKind: HealthGlanceSnapshot.widgetKind)
     }

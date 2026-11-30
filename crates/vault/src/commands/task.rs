@@ -309,14 +309,23 @@ pub fn found(ctx: &CommandCtx<'_, '_>, task: &NewTask<'_>) -> Result<String> {
     let position = task.position.unwrap_or_else(|| {
         parse_instant_ms(&ctx.now).map_or(0.0, |millis| (millis / 1_000) as f64)
     });
-    let done_at = task.done_at.map(temporal::canonical);
+    let done_at_ms = task
+        .done_at
+        .map(|raw| {
+            let canonical = temporal::canonical(raw);
+            crate::clock::parse_iso_ms(&canonical).ok_or_else(|| VaultError::InvalidInput {
+                name: "done_at".to_owned(),
+                detail: "not an ISO-8601 UTC instant".to_owned(),
+            })
+        })
+        .transpose()?;
     ctx.connection().execute(
         "INSERT INTO task (id, due, due_timing, zone, scheduled_on, description, priority,
                            rule, anchor, series_id, position, url, status, done_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, 0), ?8, COALESCE(?9, 'scheduled'),
                  ?10, ?11, ?12, CASE WHEN ?13 IS NULL THEN 'open' ELSE 'done' END, ?13)",
         rusqlite::params![
-            id,
+            crate::id::parse_id_bytes(&id)?,
             due.as_ref().map(|d| d.at.as_str()),
             due.as_ref().map(|d| d.timing),
             due.as_ref().and_then(|d| d.zone.as_deref()),
@@ -325,13 +334,13 @@ pub fn found(ctx: &CommandCtx<'_, '_>, task: &NewTask<'_>) -> Result<String> {
             task.priority,
             rule,
             task.anchor,
-            series,
+            crate::id::parse_opt_id_bytes(series.as_deref())?,
             position,
             task.url.map(str::trim),
-            done_at,
+            done_at_ms,
         ],
     )?;
-    let leads = match (task.reminders, &done_at) {
+    let leads = match (task.reminders, &done_at_ms) {
         (Some(stated), _) => stated.to_vec(),
         // A task founded done alerts nothing.
         (None, Some(_)) => Vec::new(),
@@ -368,7 +377,7 @@ fn held(connection: &Connection, id: &str) -> Result<Option<Held>> {
             "SELECT status, due, due_timing, zone, rule, anchor, series_id, scheduled_on, priority,
                     description, url
                FROM task WHERE id = ?1",
-            [id],
+            [crate::id::parse_id_bytes(id)?],
             |row| {
                 Ok(Held {
                     status: row.get(0)?,
@@ -377,7 +386,7 @@ fn held(connection: &Connection, id: &str) -> Result<Option<Held>> {
                     zone: row.get(3)?,
                     rule: row.get(4)?,
                     anchor: row.get(5)?,
-                    series_id: row.get(6)?,
+                    series_id: crate::id::get_opt_id(row, 6)?,
                     scheduled_on: row.get(7)?,
                     priority: row.get(8)?,
                     description: row.get(9)?,
@@ -631,11 +640,11 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             reminders: leads.as_deref(),
         },
     )?;
-    let series_id: Option<String> =
-        ctx.connection()
-            .query_row("SELECT series_id FROM task WHERE id = ?1", [&id], |row| {
-                row.get(0)
-            })?;
+    let series_id: Option<String> = ctx.connection().query_row(
+        "SELECT series_id FROM task WHERE id = ?1",
+        [crate::id::parse_id_bytes(&id)?],
+        |row| crate::id::get_opt_id(row, 0),
+    )?;
     Ok(json!({ "id": id, "series_id": series_id }))
 }
 
@@ -679,7 +688,7 @@ impl Sets {
             .map(|(index, (column, _))| format!("{column} = ?{}", index + 2))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut values: Vec<Sql> = vec![id.to_owned().into()];
+        let mut values: Vec<Sql> = vec![Sql::Blob(crate::id::parse_id_bytes(id)?.to_vec())];
         values.extend(self.0.into_iter().map(|(_, value)| value));
         ctx.connection().execute(
             &format!("UPDATE task SET {sets} WHERE id = ?1"),
@@ -722,7 +731,8 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     // The series begins when the rule is first set, and the identity is minted once and then
     // never moves (a cleared rule keeps it: the task was in that series).
     if rule.is_some() && was.series_id.is_none() {
-        sets.change("series_id", &was.series_id, Some(ctx.next_id()));
+        let series_bytes = crate::id::parse_id_bytes(&ctx.next_id())?;
+        sets.0.push(("series_id", Sql::Blob(series_bytes.to_vec())));
     }
     if let Some(description) = &input.description {
         sets.change("description", &was.description, description.clone());
@@ -789,7 +799,7 @@ fn organize(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     if let Some(position) = input.position {
         changed |= ctx.connection().execute(
             "UPDATE task SET position = ?2 WHERE id = ?1 AND position <> ?2",
-            rusqlite::params![input.id, position],
+            rusqlite::params![crate::id::parse_id_bytes(&input.id)?, position],
         )? > 0;
     }
     if changed {
@@ -890,10 +900,12 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     if task.status == "done" {
         return Ok(done);
     }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let series_bytes = crate::id::parse_opt_id_bytes(series.as_deref())?;
     connection.execute(
         "UPDATE task SET status = 'done', done_at = ?2, series_id = ?3
           WHERE id = ?1",
-        rusqlite::params![id, ctx.now, series],
+        rusqlite::params![id_bytes, ctx.now_ms, series_bytes],
     )?;
     ctx.touch(id)?;
     let (Some(rule), Some(due)) = (task.rule.as_deref(), task.due()) else {
@@ -906,27 +918,28 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     };
     let (title, home): (String, Option<String>) = connection.query_row(
         "SELECT title, parent_id FROM entity WHERE id = ?1",
-        [id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        [id_bytes],
+        |row| Ok((row.get(0)?, crate::id::get_opt_id(row, 1)?)),
     )?;
     let next = ctx.insert_entity_under(Kind::Task, &title, home.as_deref())?;
+    let next_bytes = crate::id::parse_id_bytes(&next)?;
     connection.execute(
         "INSERT INTO task (id, status, priority, due, due_timing, zone, rule, anchor, series_id,
                            description, position, url)
          SELECT ?2, 'open', priority, ?3, due_timing, zone, rule, anchor, ?4,
                 description, position, url
            FROM task WHERE id = ?1",
-        rusqlite::params![id, next, next_due, series],
+        rusqlite::params![id_bytes, next_bytes, next_due, series_bytes],
     )?;
     connection.execute(
         "UPDATE entity SET starred_at = (SELECT starred_at FROM entity WHERE id = ?1) WHERE id = ?2",
-        [id, next.as_str()],
+        [id_bytes, next_bytes],
     )?;
     connection.execute(
         "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
          SELECT ?2, rel, to_id, label_id, position, anchor, ?3 FROM edge
           WHERE from_id = ?1 AND rel IN ('about', 'tagged')",
-        rusqlite::params![id, next, ctx.now],
+        rusqlite::params![id_bytes, next_bytes, ctx.now_ms],
     )?;
     let leads: Vec<i64> = reminder::list(connection, id)?
         .into_iter()
@@ -963,7 +976,7 @@ fn settle(ctx: &CommandCtx<'_, '_>, status: &str) -> Result<Json> {
     let changed = ctx.connection().execute(
         "UPDATE task SET status = ?2, done_at = NULL
           WHERE id = ?1 AND status <> ?2",
-        [input.id.as_str(), status],
+        rusqlite::params![crate::id::parse_id_bytes(&input.id)?, status],
     )?;
     if changed > 0 {
         ctx.touch(&input.id)?;
@@ -982,7 +995,7 @@ fn reopen(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     }
     let changed = ctx.connection().execute(
         "UPDATE task SET status = 'open', done_at = NULL WHERE id = ?1 AND status <> 'open'",
-        [&input.id],
+        [crate::id::parse_id_bytes(&input.id)?],
     )?;
     if changed > 0 {
         ctx.touch(&input.id)?;
@@ -1014,19 +1027,30 @@ fn pre_reopen(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let id = ctx.required_str("id")?;
     let source: (Option<String>, String) = ctx.connection().query_row(
         "SELECT series_id, status FROM task WHERE id = ?1",
-        [id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        [crate::id::parse_id_bytes(id)?],
+        |row| Ok((crate::id::get_opt_id(row, 0)?, row.get(1)?)),
     )?;
-    let successor: Option<(String, String, String, Option<String>)> = ctx
-        .connection()
-        .query_row(
-            "SELECT e.kind, t.status, t.series_id, t.due
-           FROM entity e JOIN task t ON t.id = e.id
-          WHERE e.id = ?1 AND e.deleted_at IS NULL",
-            [next_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .optional()?;
+    let successor: Option<(String, String, Option<String>, Option<String>)> =
+        match crate::id::try_parse_id_bytes(next_id) {
+            Some(next_bytes) => ctx
+                .connection()
+                .query_row(
+                    "SELECT e.kind, t.status, t.series_id, t.due
+                       FROM entity e JOIN task t ON t.id = e.id
+                      WHERE e.id = ?1 AND e.deleted_at IS NULL",
+                    [next_bytes],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            crate::id::get_opt_id(row, 2)?,
+                            row.get(3)?,
+                        ))
+                    },
+                )
+                .optional()?,
+            None => None,
+        };
     let expected = source.0.as_deref();
     let valid = source.1 == "done"
         && expected.is_some()
@@ -1035,7 +1059,7 @@ fn pre_reopen(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             .is_some_and(|(kind, status, series, due)| {
                 kind == "task"
                     && status == "open"
-                    && Some(series.as_str()) == expected
+                    && series.as_deref() == expected
                     && due.as_deref() == Some(next_due)
             })
         && crate::history::head(ctx.connection(), next_id)? == 0;
@@ -1214,7 +1238,7 @@ fn leads_held(connection: &Connection, id: &str) -> Result<Vec<i64>> {
             "SELECT offset_min FROM reminder
               WHERE entity_id = ?1 AND date_id IS NULL AND field_id IS NULL ORDER BY offset_min",
         )?
-        .query_map([id], |row| row.get(0))?
+        .query_map([crate::id::parse_id_bytes(id)?], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<i64>>>()?)
 }
 
@@ -1268,7 +1292,7 @@ fn reminders_take(
 fn has_due(connection: &Connection, id: &str) -> Result<bool> {
     Ok(connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM task WHERE id = ?1 AND due IS NOT NULL)",
-        [id],
+        [crate::id::parse_id_bytes(id)?],
         |row| row.get(0),
     )?)
 }

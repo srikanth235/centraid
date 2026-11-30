@@ -870,22 +870,13 @@ impl HandleState {
     /// [`CoreError`] wrapping what the store refused. The core is unchanged.
     pub fn open_own_bytes(&self, root: impl AsRef<std::path::Path>) -> Result<()> {
         let root = root.as_ref().to_path_buf();
-        let (store, adopted) =
-            centraid_blobs::ByteStore::open_adopting(&root).map_err(|error| {
-                CoreError::Invariant {
-                    context: format!(
-                        "the byte store at {} would not open: {error}",
-                        root.display()
-                    ),
-                }
+        let store =
+            centraid_blobs::ByteStore::open(&root).map_err(|error| CoreError::Invariant {
+                context: format!(
+                    "the byte store at {} would not open: {error}",
+                    root.display()
+                ),
             })?;
-        if adopted != centraid_blobs::Adopted::default() {
-            tracing::info!(
-                blobs = adopted.blobs,
-                discarded = adopted.discarded,
-                "the byte store adopted the layout it had before #1080"
-            );
-        }
         let ledger_path = centraid_vault::backup::state::DeviceState::path_for(&self.path);
         let door = match centraid_vault::backup::state::DeviceState::open_beside(&self.path) {
             Ok(ledger) => {
@@ -1903,15 +1894,6 @@ impl HandleState {
             )))),
             // THE BACKUP PLANE'S DOORS BESIDE THE PASS (#1080). See
             // `phone.proto` and `crate::phone`.
-            // DEPRECATED (#1209): the plane before the bundle. A core ignores them and answers
-            // with an empty answer; the OS's uploads are `DrainResponse.os_bundles`, and what the
-            // OS reports only wakes a pass.
-            K::Handoff(_) => Ok(response(wire::response::Kind::Handoff(
-                wire::HandoffResponse::default(),
-            ))),
-            K::Settle(_) => Ok(response(wire::response::Kind::Settle(
-                wire::SettleResponse::default(),
-            ))),
             K::FetchOriginal(request) => {
                 let runtime = self.runtime_handle()?;
                 Ok(response(wire::response::Kind::FetchOriginal(
@@ -1927,9 +1909,6 @@ impl HandleState {
             K::Pins(_) => Ok(response(wire::response::Kind::Pins(crate::phone::pins(
                 &self.plane,
             )?))),
-            K::Reconcile(_) => Ok(response(wire::response::Kind::Reconcile(
-                wire::ReconcileResponse::default(),
-            ))),
             K::HeldWhole(request) => Ok(response(wire::response::Kind::HeldWhole(
                 crate::phone::held_whole(&self.plane, self.keyring()?, request)?,
             ))),
@@ -3179,10 +3158,7 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             // not the same question, as with `pair_phone` — `releasable` reads
             // the ledger and the rows up to its limit, and `released` forgets
             // the hashes it was handed.
-            | K::Handoff(_)
-            | K::Settle(_)
             | K::Pins(_)
-            | K::Reconcile(_)
             | K::ForgetDestination(_)
             // `refresh_destination` DIALS AT MOST EIGHT CANDIDATES, each for
             // at most three seconds, and writes one row (Q-1080-D3).
@@ -4401,10 +4377,7 @@ mod tests {
             RequestKind::Unbounded
         );
         for bounded in [
-            wire::request::Kind::Handoff(wire::HandoffRequest::default()),
-            wire::request::Kind::Settle(wire::SettleRequest::default()),
             wire::request::Kind::Pins(wire::PinsRequest {}),
-            wire::request::Kind::Reconcile(wire::ReconcileRequest {}),
             wire::request::Kind::ForgetDestination(wire::ForgetDestinationRequest::default()),
             wire::request::Kind::RefreshDestination(wire::RefreshDestinationRequest::default()),
             wire::request::Kind::Releasable(wire::ReleasableRequest::default()),
@@ -4539,46 +4512,12 @@ mod tests {
     #[test]
     fn the_backup_doors_answer_an_unpaired_phone() {
         let scratch = unlocked();
-        let Ok(wire::response::Kind::Handoff(handoff)) = ask(
-            &scratch,
-            wire::request::Kind::Handoff(wire::HandoffRequest {
-                max_bytes: 1 << 20,
-                max_parts: 8,
-            }),
-        ) else {
-            panic!("a handoff answers");
-        };
-        assert!(handoff.parts.is_empty());
-        let Ok(wire::response::Kind::Settle(settled)) = ask(
-            &scratch,
-            wire::request::Kind::Settle(wire::SettleRequest {
-                settled: vec![wire::Settled {
-                    name: "ab".repeat(32),
-                    http_status: 201,
-                    ..wire::Settled::default()
-                }],
-            }),
-        ) else {
-            panic!("a settle answers");
-        };
-        assert_eq!(
-            (settled.confirmed, settled.requeued),
-            (0, 0),
-            "an unknown name counts nothing"
-        );
         let Ok(wire::response::Kind::Pins(pins)) =
             ask(&scratch, wire::request::Kind::Pins(wire::PinsRequest {}))
         else {
             panic!("pins answer");
         };
         assert!(pins.destinations.is_empty());
-        let Ok(wire::response::Kind::Reconcile(reconciled)) = ask(
-            &scratch,
-            wire::request::Kind::Reconcile(wire::ReconcileRequest {}),
-        ) else {
-            panic!("a reconcile answers");
-        };
-        assert!(!reconciled.reachable, "nothing is paired to reach");
         let Ok(wire::response::Kind::ForgetDestination(forgot)) = ask(
             &scratch,
             wire::request::Kind::ForgetDestination(wire::ForgetDestinationRequest {

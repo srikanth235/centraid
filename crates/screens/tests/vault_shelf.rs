@@ -59,7 +59,6 @@ fn a_vault_the_phone_holds_is_whole_and_named_by_its_own_file() {
         held.frozen.is_none(),
         "an ordinary vault draws no frozen line"
     );
-    assert!(!held.own_words);
     assert_eq!(phone.holdings().foreground, id);
 }
 
@@ -262,7 +261,6 @@ fn a_store_that_lists_only_what_it_indexed_still_opens_each_vault_keyed_by_id() 
     phone.launch_blind();
     assert!(phone.held(&id).keyed);
     assert!(phone.held(&own_id).keyed);
-    assert!(phone.held(&own_id).own_words);
     assert_eq!(phone.secrets.vault_index(&id), Some(2));
 }
 
@@ -553,7 +551,6 @@ fn a_vault_on_its_own_words_is_founded_on_its_entrys_seed_at_zero_and_the_member
     phone.apply(&found.writes);
     let id = phone.holdings().foreground;
     assert!(phone.held(&id).keyed);
-    assert!(phone.held(&id).own_words);
     assert_eq!(
         phone.secrets.vault_key(&id),
         Some(centraid_screens::custody::secrets::VaultKey {
@@ -625,7 +622,6 @@ fn a_vault_on_its_own_words_reopens_with_its_own_seed_at_launch_and_a_dead_found
     .expect("a marker");
     phone.launch();
     assert!(phone.held(&id).keyed);
-    assert!(phone.held(&id).own_words);
     assert!(!dead.exists());
     assert_eq!(
         phone.secrets.own_seed(orphan),

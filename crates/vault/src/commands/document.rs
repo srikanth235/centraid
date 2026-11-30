@@ -182,11 +182,12 @@ fn pre_create_text(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 /// The media type of the document's current bytes.
 pub(crate) fn media_type_of(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<String>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(ctx
         .connection()
         .query_row(
             "SELECT media_type FROM document WHERE id = ?1",
-            [id],
+            [id_bytes],
             |row| row.get(0),
         )
         .optional()?)
@@ -227,9 +228,10 @@ fn pre_restore_version(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = live_document(ctx)? {
         return Ok(Some(sentence));
     }
+    let id_bytes = crate::id::parse_id_bytes(ctx.required_str("id")?)?;
     let held: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM revision WHERE entity_id = ?1 AND seq = ?2",
-        rusqlite::params![ctx.required_str("id")?, ctx.input["seq"].as_i64()],
+        rusqlite::params![id_bytes, ctx.input["seq"].as_i64()],
         |row| row.get(0),
     )?;
     Ok((held == 0).then(|| "That version is not in this document's history.".to_owned()))
@@ -255,9 +257,11 @@ pub fn found(
         }
         None => ctx.insert_entity_under(Kind::Document, title, folder)?,
     };
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let blob_bytes = crate::blob::require_hash("blob", blob)?;
     ctx.connection().execute(
         "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, ?3)",
-        rusqlite::params![id, blob, media_type],
+        rusqlite::params![id_bytes, blob_bytes.as_slice(), media_type],
     )?;
     Ok(id)
 }
@@ -265,10 +269,12 @@ pub fn found(
 /// Make `blob` the document's bytes. The ones it had are kept as a version by the commit door
 /// ([`crate::history`]). Returns whether anything changed.
 fn set_content(ctx: &CommandCtx<'_, '_>, id: &str, blob: &str, media_type: &str) -> Result<bool> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let blob_bytes = crate::blob::require_hash("blob", blob)?;
     let changed = ctx.connection().execute(
         "UPDATE document SET blob = ?2, media_type = ?3
           WHERE id = ?1 AND (blob <> ?2 OR media_type <> ?3)",
-        rusqlite::params![id, blob, media_type],
+        rusqlite::params![id_bytes, blob_bytes.as_slice(), media_type],
     )?;
     Ok(changed > 0)
 }
@@ -430,12 +436,13 @@ fn restore_version(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 /// `source.stated`: the member cannot edit it, so the row always agrees with it, and a changed
 /// statement is recorded by the engine and written nowhere else.
 fn stated_read(connection: &Connection, id: &str) -> Result<Json> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let stated: Option<String> = connection
         .query_row(
             "SELECT s.stated FROM source s JOIN origin o ON o.id = s.origin_id
               WHERE s.entity_id = ?1 AND o.retired_at IS NULL
               ORDER BY s.seen_at DESC, s.id LIMIT 1",
-            [id],
+            [id_bytes],
             |row| row.get(0),
         )
         .optional()?;

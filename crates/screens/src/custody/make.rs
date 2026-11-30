@@ -63,12 +63,6 @@ pub struct Make {
     custody: String,
     notice: String,
     retry: Retry,
-    /// CHOOSE: keep this vault on its own words (R-1047-E18).
-    own: bool,
-    /// CHOOSE: the name typed for the vault.
-    name: String,
-    /// The entry this vault's own seed was kept under, once kept.
-    own_id: Option<String>,
     made_line: String,
     /// The owner check "Save a copy" asks first (the words leave the phone in
     /// the clear); no passcode warns and goes ahead.
@@ -122,9 +116,6 @@ impl Make {
             custody: String::new(),
             notice: String::new(),
             retry: Retry::None,
-            own: false,
-            name: String::new(),
-            own_id: None,
             made_line: String::new(),
             gate: OwnerGate::default(),
         }
@@ -179,9 +170,9 @@ impl Make {
     fn job_done(&mut self, out: Out, ctx: &Ctx) -> Vec<wire::Effect> {
         match out {
             Out::Assessed(assessed) => self.standing(assessed, ctx),
-            Out::Kept(refusal) => self.kept(refusal, None, ctx),
-            Out::OwnKept(Ok(id)) => self.kept(None, Some(id), ctx),
-            Out::OwnKept(Err(why)) => self.kept(Some(why), None, ctx),
+            Out::Kept(refusal) => self.kept(refusal, ctx),
+            Out::OwnKept(Err(why)) => self.kept(Some(why), ctx),
+            Out::OwnKept(Ok(_)) => self.kept(None, ctx),
             Out::Made(found) => self.made(found, ctx.locale()),
             Out::Restored(_) | Out::Rekeyed(_) | Out::Done => Vec::new(),
         }
@@ -198,23 +189,10 @@ impl Make {
                 self.custody = assessed.custody;
                 self.mint(ctx)
             }
-            // A SETTLED SEED AND NO VAULT ON THE PHONE: the app was deleted and
-            // put back, and the keychain kept the key. This is the member's
-            // FIRST vault here, so it asks nothing (no name, no own-words
-            // choice, offered only for a further vault, R-ONBOARD-10 (4)) and
-            // is made at the next index, as a quiet first make is.
-            Standing::Settled if !assessed.holds_a_vault => {
+            Standing::Settled => {
                 self.custody = assessed.custody;
                 self.phase = Phase::Making;
                 self.make(ctx)
-            }
-            // THE WORDS ALREADY ROOT THIS PHONE'S VAULTS: a name, and the choice
-            // to keep this one on its own words (R-1047-E18); not ticked, the
-            // next index with no words.
-            Standing::Settled => {
-                self.custody = assessed.custody;
-                self.phase = Phase::Choose;
-                Vec::new()
             }
             Standing::Unsettled => {
                 self.phase = Phase::RestoreFirst;
@@ -234,37 +212,20 @@ impl Make {
         };
         // KEPT WITHOUT BEING SHOWN, ON BOTH PLATFORMS (owner, 2026-11-18): the key is asked for after
         // the first backup (`RecoveryKeyPrompt`), where it is worth something. The synchronised
-        // store takes it when it can, else this phone alone does, and the Backup tab says which. A
-        // vault on its own key is always shown: its key is filed in the main vault's Locker too,
-        // but that is a copy the member should know of.
-        if !self.own {
-            self.phase = Phase::Making;
-            self.phrase.clone_from(&minted);
-            return self.begin(Job::keep(minted, true, false), ctx);
-        }
-        self.phase = Phase::Show;
-        self.phrase = minted;
-        Vec::new()
+        // store takes it when it can, else this phone alone does, and the Backup tab says which.
+        self.phase = Phase::Making;
+        self.phrase.clone_from(&minted);
+        self.begin(Job::keep(minted, true, false), ctx)
     }
 
-    fn kept(
-        &mut self,
-        refusal: Option<Refusal>,
-        own: Option<String>,
-        ctx: &Ctx,
-    ) -> Vec<wire::Effect> {
+    fn kept(&mut self, refusal: Option<Refusal>, ctx: &Ctx) -> Vec<wire::Effect> {
         if self.phase != Phase::Making {
             return Vec::new();
         }
         let locale = ctx.locale();
         match refusal {
-            // KEPT: the words are dropped here, and the vault is founded, on its
-            // own entry when it has one.
             None => {
                 self.phrase.clear();
-                if own.is_some() {
-                    self.own_id = own;
-                }
                 self.make(ctx)
             }
             Some(Refusal::DifferentWords) => {
@@ -286,14 +247,7 @@ impl Make {
     }
 
     fn make(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
-        let name = self.name.trim().to_owned();
-        self.begin(
-            Job::make(
-                self.own_id.clone(),
-                (!name.is_empty()).then_some(name.as_str()),
-            ),
-            ctx,
-        )
+        self.begin(Job::make(None, None), ctx)
     }
 
     fn made(&mut self, found: Found, locale: Locale) -> Vec<wire::Effect> {
@@ -305,14 +259,7 @@ impl Make {
             // sentence it would have said rides on the closed view for Home's
             // status line to take.
             Found::Made(vault_name) => {
-                self.made_line = fill(
-                    &if self.own {
-                        words::made_own_body(locale)
-                    } else {
-                        words::made_body(locale)
-                    },
-                    &[("name", &vault_name)],
-                );
+                self.made_line = fill(&words::made_body(locale), &[("name", &vault_name)]);
                 self.phrase.clear();
                 self.finished = true;
             }
@@ -335,30 +282,14 @@ impl Make {
         self.retry = retry;
     }
 
-    /// Keep the shown words: as the member's seed, or as this vault's own.
+    /// Keep the shown words as the member's seed.
     fn keep(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
         let phrase = self.phrase.clone();
-        let job = if self.own {
-            Job::keep_own(phrase, self.name.trim())
-        } else {
-            Job::keep(phrase, true, true)
-        };
-        self.begin(job, ctx)
+        self.begin(Job::keep(phrase, true, true), ctx)
     }
 
     fn primary(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
         match self.phase {
-            // "MAKE VAULT": on the member's words now, or, kept on its own,
-            // after fresh words are minted and shown (R-1047-E18).
-            Phase::Choose if !self.own => {
-                self.phase = Phase::Making;
-                self.make(ctx)
-            }
-            Phase::Choose if self.name.trim().is_empty() => Vec::new(),
-            Phase::Choose => {
-                self.phase = Phase::Checking;
-                self.mint(ctx)
-            }
             // "I HAVE SAVED THEM": the core turns the words into the seed and
             // keeps it.
             Phase::Show => {
@@ -389,7 +320,7 @@ impl Make {
 
     fn secondary(&mut self) -> Vec<wire::Effect> {
         match self.phase {
-            Phase::Choose | Phase::Show | Phase::Failed | Phase::RestoreFirst => self.leave(),
+            Phase::Show | Phase::Failed | Phase::RestoreFirst => self.leave(),
             _ => Vec::new(),
         }
     }
@@ -401,35 +332,18 @@ impl Make {
         self.custody.clear();
         self.notice.clear();
         self.retry = Retry::None;
-        self.own = false;
-        self.name.clear();
-        self.own_id = None;
     }
 
-    /// CLOSE, and drop an entry kept for a vault that was never made: words the
-    /// member wrote down for a found that did not happen key nothing.
     fn leave(&mut self) -> Vec<wire::Effect> {
         self.phrase.clear();
         self.finished = true;
-        match self.own_id.take() {
-            Some(id) => vec![super::secrets::effect(self.secrets.forget_own_seed(&id))],
-            None => Vec::new(),
-        }
+        Vec::new()
     }
 
     fn event(&mut self, event: wire::WordsMakeEvent, ctx: &Ctx) -> Vec<wire::Effect> {
         use wire::words_make_event::Kind as K;
-        let choosing = self.phase == Phase::Choose;
         match event.kind {
             Some(K::Dismissed(_)) => self.leave(),
-            Some(K::Own(own)) if choosing => {
-                self.own = own.on;
-                Vec::new()
-            }
-            Some(K::Name(name)) if choosing => {
-                self.name = name.text;
-                Vec::new()
-            }
             Some(K::Primary(_)) => self.primary(ctx),
             Some(K::Secondary(_)) => self.secondary(),
             // `restore` IS AN INTENT: the restore screen opens in this one's place.
@@ -499,34 +413,26 @@ impl Make {
     fn render(&self, locale: Locale) -> wire::WordsMakeState {
         let phase = self.phase;
         let show = phase == Phase::Show && !self.finished;
-        let own_name = self.name.trim().to_owned();
-        let name = [("name", own_name.as_str())];
         let title = match phase {
-            Phase::Choose => words::choose_title(locale),
-            Phase::Show if self.own => fill(&words::show_own_title(locale), &name),
             Phase::Show => words::show_title(locale),
             Phase::Failed => words::failed_title(locale),
             Phase::RestoreFirst => words::restore_first_title(locale),
             _ => words::making_title(locale),
         };
         let body = match phase {
-            Phase::Choose if self.own => words::choose_own_body(locale),
-            Phase::Choose => words::choose_body(locale),
-            Phase::Show if self.own => fill(&words::show_own_body(locale), &name),
             Phase::Show => words::show_body(locale),
             Phase::RestoreFirst => words::restore_first_body(locale),
             Phase::Making | Phase::Checking => words::making_body(locale),
             Phase::Failed | Phase::Unspecified => String::new(),
         };
         let primary = match phase {
-            Phase::Choose => words::choose_primary(locale),
             Phase::Show => words::show_primary(locale),
             Phase::Failed if self.retry == Retry::None => words::done(locale),
             Phase::Failed => words::try_again(locale),
             _ => String::new(),
         };
         let secondary = match phase {
-            Phase::Choose | Phase::Show | Phase::RestoreFirst => words::cancel(locale),
+            Phase::Show | Phase::RestoreFirst => words::cancel(locale),
             Phase::Failed if self.retry != Retry::None => words::cancel(locale),
             _ => String::new(),
         };
@@ -546,9 +452,7 @@ impl Make {
         } else {
             Vec::new()
         };
-        // A VAULT ON ITS OWN WORDS NEEDS A NAME: it is how a restore lists it.
-        let enabled =
-            !(primary.is_empty() || phase == Phase::Choose && self.own && own_name.is_empty());
+        let enabled = !primary.is_empty();
         let accessibility = if show {
             words::show_a11y(locale)
         } else {
@@ -572,7 +476,7 @@ impl Make {
             // keychain will not hold the key, and the platform's sentence says
             // so; keeping it off the keychain is the Backup tab's, after the
             // vault exists.
-            custody: if show && !self.own {
+            custody: if show {
                 self.custody.clone()
             } else {
                 String::new()
@@ -585,22 +489,6 @@ impl Make {
             accessibility_label: accessibility,
             save_label: if show {
                 words::save_label(locale)
-            } else {
-                String::new()
-            },
-            own_label: if phase == Phase::Choose {
-                words::own_label(locale)
-            } else {
-                String::new()
-            },
-            own_on: phase == Phase::Choose && self.own,
-            name_label: if phase == Phase::Choose {
-                words::name_label(locale)
-            } else {
-                String::new()
-            },
-            name: if phase == Phase::Choose {
-                self.name.clone()
             } else {
                 String::new()
             },

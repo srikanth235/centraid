@@ -31,4 +31,4 @@ pub mod version;
 
 pub use error::{ProtocolError, Result};
 pub use session::{RequestKind, Session};
-pub use version::{MIN_SUPPORTED, SCHEMA_VERSION, WINDOW_MINORS, judge, local_hello};
+pub use version::{MIN_SUPPORTED, SCHEMA_VERSION, WINDOW_MINORS, local_hello};

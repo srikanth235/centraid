@@ -95,7 +95,7 @@ impl Vault {
         collecting: bool,
         after: Option<&str>,
     ) -> Result<Emptied> {
-        let owner = crate::access::Principal::owner("launch");
+        let owner = crate::Principal::owner("launch");
         let mut purged = 0usize;
         // A CLOCK FAR FROM THE VAULT'S LAST COMMIT PURGES NOTHING and writes nothing (#1191, V19):
         // it would read the whole trash as overdue, and a purge is for ever. The pass resumes on
@@ -111,11 +111,11 @@ impl Vault {
         if !collecting {
             // THE COMMON LAUNCH FINDS NOTHING OVERDUE, and then writes nothing: one
             // indexed read (`entity_purge`) instead of a commit.
-            let now = self.clock().now_text();
+            let now_ms = self.clock().now_ms();
             let due: bool = self.read(|connection| {
                 Ok(connection.query_row(
                     "SELECT EXISTS (SELECT 1 FROM entity WHERE purge_at <= ?1)",
-                    [&now],
+                    [now_ms],
                     |row| row.get(0),
                 )?)
             })?;
@@ -337,13 +337,16 @@ impl Vault {
                 continue;
             }
             // One primary-key lookup per old file, not a read of the whole table.
-            let claimed: bool = self.read(|connection| {
-                Ok(connection.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM blob WHERE hash = ?1)",
-                    [&id],
-                    |row| row.get(0),
-                )?)
-            })?;
+            let claimed: bool = match crate::blob::decode_hash(&id) {
+                Some(bytes) => self.read(|connection| {
+                    Ok(connection.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM blob WHERE hash = ?1)",
+                        [bytes.as_slice()],
+                        |row| row.get(0),
+                    )?)
+                })?,
+                None => false,
+            };
             if !claimed
                 && store
                     .remove(&id)

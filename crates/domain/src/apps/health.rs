@@ -3,9 +3,9 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc, param, read};
+use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc_id, desc_int, param, read};
 
-use super::{Trashed, trash};
+use super::{Trashed, id, instant, opt_id, opt_instant, trash};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DayTotalRow {
@@ -23,7 +23,7 @@ impl DayTotalRow {
             day: row.get("day")?,
             metric: row.get("metric")?,
             value: row.get("value")?,
-            origin_id: row.get("origin_id")?,
+            origin_id: opt_id(row, "origin_id")?,
             stated: row.get("stated")?,
             unit: row.get("unit")?,
         })
@@ -94,18 +94,18 @@ pub struct WorkoutSummary {
 impl WorkoutSummary {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            type_id: row.get("type_id")?,
+            type_id: id(row, "type_id")?,
             type_title: row.get("type_title")?,
-            starts: row.get("starts")?,
-            ends: row.get("ends")?,
+            starts: instant(row, "starts")?,
+            ends: opt_instant(row, "ends")?,
             moving_s: row.get("moving_s")?,
             distance_m: row.get("distance_m")?,
             energy_kcal: row.get("energy_kcal")?,
             heart_bpm: row.get("heart_bpm")?,
             climb_m: row.get("climb_m")?,
-            starred_at: row.get("starred_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
         })
     }
 }
@@ -134,12 +134,12 @@ pub struct WorkoutDetail {
 impl WorkoutDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            type_id: row.get("type_id")?,
-            starts: row.get("starts")?,
-            ends: row.get("ends")?,
-            place_id: row.get("place_id")?,
+            type_id: id(row, "type_id")?,
+            starts: instant(row, "starts")?,
+            ends: opt_instant(row, "ends")?,
+            place_id: opt_id(row, "place_id")?,
             recorded_by: row.get("recorded_by")?,
             moving_s: row.get("moving_s")?,
             distance_m: row.get("distance_m")?,
@@ -147,10 +147,10 @@ impl WorkoutDetail {
             heart_bpm: row.get("heart_bpm")?,
             climb_m: row.get("climb_m")?,
             notes: row.get("notes")?,
-            starred_at: row.get("starred_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
-            updated_at: row.get("updated_at")?,
+            updated_at: instant(row, "updated_at")?,
         })
     }
 }
@@ -169,9 +169,9 @@ pub struct ReadingRow {
 impl ReadingRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             metric: row.get("metric")?,
-            at: row.get("at")?,
+            at: instant(row, "at")?,
             value: row.get("value")?,
             value2: row.get("value2")?,
             context: row.get("context")?,
@@ -199,10 +199,10 @@ pub struct ReadingDetail {
 impl ReadingDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            person_id: row.get("person_id")?,
+            id: id(row, "id")?,
+            person_id: id(row, "person_id")?,
             metric: row.get("metric")?,
-            at: row.get("at")?,
+            at: instant(row, "at")?,
             value: row.get("value")?,
             value2: row.get("value2")?,
             context: row.get("context")?,
@@ -210,7 +210,7 @@ impl ReadingDetail {
             has_value2: row.get::<_, i64>("has_value2")? != 0,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
-            updated_at: row.get("updated_at")?,
+            updated_at: instant(row, "updated_at")?,
         })
     }
 }
@@ -225,7 +225,7 @@ pub struct WorkoutKindRow {
 impl WorkoutKindRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             key: row.get("key")?,
             title: row.get("title")?,
         })
@@ -288,7 +288,31 @@ pub const WORKOUTS: Read<WorkoutSummary> = read(
         reads: &["workout"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("starts", "a"), desc("id", "b")],
+        cursor: &[desc_int("starts", "a"), desc_id("id", "b")],
+    },
+    WorkoutSummary::of,
+);
+
+pub const WORKOUTS_IN_RANGE: Read<WorkoutSummary> = read(
+    ReadDecl {
+        name: "health.workouts_in_range",
+        shape: Shape::PagedList,
+        sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, \
+                     w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
+              FROM workout w INDEXED BY workout_by_start \
+              JOIN entity e ON e.id = w.id \
+              JOIN entity te ON te.id = w.type_id \
+              WHERE e.deleted_at IS NULL AND w.starts >= :from_iso AND w.starts < :to_iso \
+                AND (w.starts, w.id) < (:a, :b) \
+              ORDER BY w.starts DESC, w.id DESC LIMIT :n",
+        params: &[
+            param("from_iso", ParamTy::Int),
+            param("to_iso", ParamTy::Int),
+        ],
+        reads: &["workout"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("starts", "a"), desc_id("id", "b")],
     },
     WorkoutSummary::of,
 );
@@ -327,7 +351,7 @@ pub const READINGS_BY_METRIC: Read<ReadingRow> = read(
         reads: &["reading", "health_metric"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     ReadingRow::of,
 );
@@ -390,6 +414,7 @@ pub const READS: &[ReadDecl] = &[
     DAY_TOTALS.decl,
     METRIC_TREND.decl,
     WORKOUTS.decl,
+    WORKOUTS_IN_RANGE.decl,
     WORKOUT_BY_ID.decl,
     READINGS_BY_METRIC.decl,
     READING_BY_ID.decl,

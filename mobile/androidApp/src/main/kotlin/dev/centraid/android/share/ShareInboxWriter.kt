@@ -18,6 +18,8 @@ internal object ShareInboxWriter {
     const val TYPE_TEXT: String = "text"
     const val TYPE_URL: String = "url"
 
+    private const val STAGING_PREFIX: String = ".staging-"
+    const val ABANDONED_STAGING_AGE_MS: Long = 24L * 60L * 60L * 1000L
     private const val CHUNK_BYTES: Int = 64 * 1024
     const val MAX_FILE_BYTES: Long = 512L * 1024L * 1024L
     const val MAX_TEXT_BYTES: Int = 1024 * 1024
@@ -25,10 +27,27 @@ internal object ShareInboxWriter {
 
     fun inboxDir(context: Context): File = File(context.applicationContext.filesDir, INBOX_DIR)
 
-    fun hasPendingItems(inboxDir: File): Boolean {
+    fun hasPendingItems(inboxDir: File, nowMs: Long = System.currentTimeMillis()): Boolean {
+        sweepAbandonedStaging(inboxDir, nowMs)
         if (!inboxDir.isDirectory) return false
         val children = inboxDir.listFiles() ?: return false
-        return children.any { child -> child.isDirectory && File(child, MANIFEST_FILE).isFile }
+        return children.any { child ->
+            child.isDirectory && !child.name.startsWith(".") && File(child, MANIFEST_FILE).isFile
+        }
+    }
+
+    fun sweepAbandonedStaging(inboxDir: File, nowMs: Long = System.currentTimeMillis()): Int {
+        if (!inboxDir.isDirectory) return 0
+        val children = inboxDir.listFiles() ?: return 0
+        var removed = 0
+        for (child in children) {
+            if (!child.isDirectory || !child.name.startsWith(STAGING_PREFIX)) continue
+            val modified = child.lastModified()
+            if (modified > 0L && nowMs - modified >= ABANDONED_STAGING_AGE_MS && child.deleteRecursively()) {
+                removed++
+            }
+        }
+        return removed
     }
 
     fun newUuidV7(nowMs: Long = System.currentTimeMillis()): String {
@@ -177,19 +196,29 @@ internal object ShareInboxWriter {
         receivedAtMs: Long,
         writePayload: (FileOutputStream) -> Unit,
     ): File {
-        require(uuid.isNotBlank() && !uuid.contains('/') && !uuid.contains('\\') && uuid != "." && uuid != "..") {
+        require(
+            uuid.isNotBlank() &&
+                !uuid.contains('/') &&
+                !uuid.contains('\\') &&
+                !uuid.startsWith(".") &&
+                uuid != "." &&
+                uuid != "..",
+        ) {
             "invalid share-in item uuid"
         }
         if (!inboxDir.exists() && !inboxDir.mkdirs()) {
             throw IOException("could not create share inbox directory")
         }
-        val itemDir = File(inboxDir, uuid)
-        if (!itemDir.exists() && !itemDir.mkdirs()) {
-            throw IOException("could not create share item directory")
+        val stagingDir = File(inboxDir, "$STAGING_PREFIX$uuid")
+        val finalDir = File(inboxDir, uuid)
+        if (stagingDir.exists() && !stagingDir.deleteRecursively()) {
+            throw IOException("could not clear stale share staging directory")
+        }
+        if (!stagingDir.mkdirs()) {
+            throw IOException("could not create share staging directory")
         }
         try {
-            // Write payload completely before manifest.json exists so Rust's inbox scanner never observes a half-written item.
-            writeAtomically(File(itemDir, PAYLOAD_FILE), writePayload)
+            writeAtomically(File(stagingDir, PAYLOAD_FILE), writePayload)
             val manifest = JSONObject()
                 .put("v", MANIFEST_VERSION)
                 .put("type", type)
@@ -197,12 +226,18 @@ internal object ShareInboxWriter {
                 .put("name", name)
                 .put("from_app", fromApp)
                 .put("received_at", receivedAtMs)
-            writeAtomically(File(itemDir, MANIFEST_FILE)) { out ->
+            writeAtomically(File(stagingDir, MANIFEST_FILE)) { out ->
                 out.write(manifest.toString().toByteArray(Charsets.UTF_8))
             }
-            return itemDir
+            if (finalDir.exists() && !finalDir.deleteRecursively()) {
+                throw IOException("could not replace existing share item directory")
+            }
+            if (!stagingDir.renameTo(finalDir)) {
+                throw IOException("could not commit share item directory")
+            }
+            return finalDir
         } catch (error: Throwable) {
-            itemDir.deleteRecursively()
+            stagingDir.deleteRecursively()
             throw error
         }
     }

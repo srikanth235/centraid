@@ -49,9 +49,12 @@ fn home_id(input: &Input) -> &str {
 }
 
 fn live_calendar(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<bool> {
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(false);
+    };
     Ok(ctx.connection().query_row(
         "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND kind = 'calendar' AND deleted_at IS NULL)",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?)
 }
@@ -78,7 +81,7 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn revision_head(connection: &rusqlite::Connection, id: &str) -> Result<i64> {
     Ok(connection.query_row(
         "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
-        [id],
+        [crate::id::parse_id_bytes(id)?],
         |row| row.get(0),
     )?)
 }

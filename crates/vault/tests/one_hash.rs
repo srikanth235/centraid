@@ -87,23 +87,6 @@ fn relative(path: &Path) -> String {
 /// protocol:
 const SHA256_ALLOWED: &[(&str, &str)] = &[
     (
-        "identity/src/sealed_box.rs",
-        "RFC 9180 `mode_base` with `kdf_id = 0x0001`, which IS HKDF-SHA256. The \
-         ciphersuite is the interoperability contract a non-Centraid peer \
-         implements, and `crates/identity` also carries BIP39's PBKDF2-HMAC-SHA512 \
-         and SLIP-0010's HMAC-SHA512 for the same reason (W0.5-R1). \
-         `crates/identity/src/lib.rs` carries the full reasoning and, critically, \
-         the BOUNDARY: the carve-out is that crate's alone. Everything this \
-         repository defines for itself — every object name, commitment and \
-         dictionary id, `crates/media` included — stays BLAKE3",
-    ),
-    (
-        "identity/tests/rfc9180.rs",
-        "opens RFC 9180 Appendix A.1's own ciphertexts with A.1's own key, so it \
-         must name A.1's ciphersuite. A vector we generated proves only that we \
-         agree with ourselves; the RFC's bytes are the point of the file (W0.5-R1)",
-    ),
-    (
         "core/src/assist/asset.rs",
         "the digest of the two model files the chat downloads is SHA-256 because \
          that is what their publisher states for them (Hugging Face's LFS object \

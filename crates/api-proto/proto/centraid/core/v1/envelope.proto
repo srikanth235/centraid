@@ -71,8 +71,8 @@ message Request {
   //                         `act` (36), which names an app's action and is
   //                         answered once per key; a raw name over the ABI
   //                         was a second write door beside it.
-  reserved 5, 10;
-  reserved "command";
+  reserved 2, 3, 4, 5, 7, 8, 9, 10, 12, 23, 24, 27;
+  reserved "command", "handoff", "settle", "reconcile";
   oneof kind {
     Hello hello = 1;
     PageRequest page = 6;
@@ -101,23 +101,14 @@ message Request {
     // with no vault. See `phone.proto`.
     PhraseRequest phrase = 22;
     // THE BACKUP PLANE'S DOORS BESIDE THE PASS (#1080). `drain` (15) stays
-    // the pass; these are what a pass cannot do by itself. `handoff` and
-    // `settle` are the two halves of an upload the operating system runs while
-    // the app is suspended, `reconcile` squares the device's ledger with what a
-    // gateway holds, `pins` gives a shell the certificates its own TLS pins,
-    // `fetch_original` brings one original back by its content hash,
-    // `forget_destination` drops a paired gateway, and `releasable` and
-    // `released` are the two halves of freeing space: which originals a
-    // gateway holds so the library's copy may go, and which the member
-    // deleted. See `phone.proto`.
-    // DEPRECATED (#1209): `handoff`, `settle` and `reconcile` belong to the plane before
-    // the bundle. A core answers them with an empty answer and does nothing; the OS bundle
-    // files come back with `drain` (`DrainResponse.os_bundles`).
-    HandoffRequest handoff = 23;
-    SettleRequest settle = 24;
+    // the pass; these are what a pass cannot do by itself. `pins` gives a shell
+    // the certificates its own TLS pins, `fetch_original` brings one original
+    // back by its content hash, `forget_destination` drops a paired gateway,
+    // and `releasable` and `released` are the two halves of freeing space:
+    // which originals a gateway holds so the library's copy may go, and which
+    // the member deleted. See `phone.proto`.
     FetchOriginalRequest fetch_original = 25;
     PinsRequest pins = 26;
-    ReconcileRequest reconcile = 27;
     ForgetDestinationRequest forget_destination = 28;
     ReleasableRequest releasable = 29;
     ReleasedRequest released = 30;
@@ -159,15 +150,13 @@ message Request {
 }
 
 message Response {
-  // 4 `log`, 5 `rebootstrap_required`, 6 `snapshot_head`, 7 `outcome`,
-  // 10 `pair` and 11 `devices_list` were the answers to the requests above,
-  // and 8 `command` was the raw command's outcome (#1135): `act` (36) answers
-  // every write. The numbers are retired, not reused.
-  reserved 8;
-  reserved "command";
+  // 2 `upgrade_required`, 4 `log`, 5 `rebootstrap_required`, 6 `snapshot_head`,
+  // 7 `outcome`, 8 `command`, 10 `pair`, 11 `devices_list`, and 23/24/27
+  // (`handoff`/`settle`/`reconcile`) are retired, not reused.
+  reserved 2, 4, 5, 6, 7, 8, 10, 11, 23, 24, 27;
+  reserved "upgrade_required", "command", "handoff", "settle", "reconcile";
   oneof kind {
     Hello hello = 1;
-    UpgradeRequired upgrade_required = 2;
     Unsupported unsupported = 3;
     Page page = 9;
     ContentUrls content_urls = 12;
@@ -184,11 +173,8 @@ message Response {
     PhraseResponse phrase = 22;
     // The answers to the backup plane's doors (#1080), at their requests'
     // numbers like the phone's four.
-    HandoffResponse handoff = 23;
-    SettleResponse settle = 24;
     FetchOriginalResponse fetch_original = 25;
     PinsResponse pins = 26;
-    ReconcileResponse reconcile = 27;
     ForgetDestinationResponse forget_destination = 28;
     ReleasableResponse releasable = 29;
     ReleasedResponse released = 30;
@@ -212,10 +198,12 @@ message Response {
 }
 
 message Event {
+  // 3 was `connectivity`, retired with the seat plane.
+  reserved 3;
+  reserved "connectivity";
   oneof kind {
     ChangeEvent change = 1;
     HealthEvent health = 2;
-    ConnectivityEvent connectivity = 3;
     // A running chat turn: its activity, cards, sentence and outcome.
     AssistEvent assist = 4;
     // A screen's new view state, pushed by Rust (a table changed, a timer

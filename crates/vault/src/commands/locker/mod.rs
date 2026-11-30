@@ -58,9 +58,16 @@ use passkeys::{remove_passkey, set_passkey};
 // ---------------------------------------------------------------------------
 
 fn count(ctx: &CommandCtx<'_, '_>, sql: &str, params: &[&str]) -> Result<i64> {
-    let values: Vec<&dyn rusqlite::ToSql> = params
+    let mut parsed = Vec::with_capacity(params.len());
+    for value in params {
+        let Some(bytes) = crate::id::try_parse_id_bytes(value) else {
+            return Ok(0);
+        };
+        parsed.push(bytes);
+    }
+    let values: Vec<&dyn rusqlite::ToSql> = parsed
         .iter()
-        .map(|value| value as &dyn rusqlite::ToSql)
+        .map(|bytes| bytes as &dyn rusqlite::ToSql)
         .collect();
     Ok(ctx
         .connection()
@@ -68,10 +75,12 @@ fn count(ctx: &CommandCtx<'_, '_>, sql: &str, params: &[&str]) -> Result<i64> {
 }
 
 fn item_type_of(ctx: &CommandCtx<'_, '_>, item_id: &str) -> Result<String> {
+    let item_id_bytes = crate::id::try_parse_id_bytes(item_id)
+        .ok_or_else(|| invalid("item_id", "there is no locker item with that id"))?;
     ctx.connection()
         .query_row(
             "SELECT type FROM locker_item WHERE id = ?1",
-            [item_id],
+            [item_id_bytes.as_slice()],
             |row| row.get(0),
         )
         .map_err(|_| invalid("item_id", "there is no locker item with that id"))

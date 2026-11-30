@@ -107,34 +107,40 @@ fn lines(connection: &Connection, account: Option<&str>, one: Option<&str>) -> R
           ORDER BY t.posted_on, e.n",
     )?;
     let rows = statement
-        .query_map(rusqlite::params![account, one], |row| {
-            // A stated cell may be text or a number (a check number): read it as text.
-            let said = |index: usize| -> rusqlite::Result<String> {
-                Ok(match row.get::<_, rusqlite::types::Value>(index)? {
-                    rusqlite::types::Value::Text(text) => text,
-                    rusqlite::types::Value::Integer(n) => n.to_string(),
-                    rusqlite::types::Value::Real(n) => n.to_string(),
-                    _ => String::new(),
+        .query_map(
+            rusqlite::params![
+                crate::id::parse_opt_id_bytes(account)?,
+                crate::id::parse_opt_id_bytes(one)?,
+            ],
+            |row| {
+                // A stated cell may be text or a number (a check number): read it as text.
+                let said = |index: usize| -> rusqlite::Result<String> {
+                    Ok(match row.get::<_, rusqlite::types::Value>(index)? {
+                        rusqlite::types::Value::Text(text) => text,
+                        rusqlite::types::Value::Integer(n) => n.to_string(),
+                        rusqlite::types::Value::Real(n) => n.to_string(),
+                        _ => String::new(),
+                    })
+                };
+                let payee: String = row.get(2)?;
+                let bank = said(3)?;
+                Ok(Line {
+                    day: row.get(0)?,
+                    account: row.get(1)?,
+                    bank: if bank.is_empty() { payee.clone() } else { bank },
+                    payee,
+                    category: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    amount_minor: row.get(5)?,
+                    currency: row.get(6)?,
+                    status: row.get(7)?,
+                    memo: said(8)?,
+                    check_number: said(9)?,
+                    original_minor: row.get(10)?,
+                    original_currency: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                    entered: row.get(12)?,
                 })
-            };
-            let payee: String = row.get(2)?;
-            let bank = said(3)?;
-            Ok(Line {
-                day: row.get(0)?,
-                account: row.get(1)?,
-                bank: if bank.is_empty() { payee.clone() } else { bank },
-                payee,
-                category: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                amount_minor: row.get(5)?,
-                currency: row.get(6)?,
-                status: row.get(7)?,
-                memo: said(8)?,
-                check_number: said(9)?,
-                original_minor: row.get(10)?,
-                original_currency: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
-                entered: row.get(12)?,
-            })
-        })?
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -181,12 +187,15 @@ fn export_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let name = if let (Some(_), Some(first)) = (one, rows.first()) {
         format!("{} {}", file_stem(&first.payee), first.day)
     } else if let Some(id) = account {
-        let title: Option<String> = ctx
-            .connection()
-            .query_row("SELECT title FROM entity WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
-            .ok();
+        let title: Option<String> = crate::id::try_parse_id_bytes(id).and_then(|id_bytes| {
+            ctx.connection()
+                .query_row(
+                    "SELECT title FROM entity WHERE id = ?1",
+                    [id_bytes],
+                    |row| row.get(0),
+                )
+                .ok()
+        });
         title.map_or_else(
             || "Transactions".to_owned(),
             |t| format!("{} transactions", file_stem(&t)),

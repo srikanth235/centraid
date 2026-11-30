@@ -25,13 +25,26 @@ use serde_json::{Value, json};
 const DAY_MS: i64 = 86_400_000;
 const AT: &str = "2026-03-01T09:00:00.000Z";
 
+fn at_ms() -> i64 {
+    centraid_vault::clock::parse_iso_ms(AT).expect("AT")
+}
+
+fn id_hex(s: &str) -> String {
+    let bytes = centraid_vault::id::parse_id_bytes(s).expect("id");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// A command a lane will write: replace a document's bytes and, in the same commit, collect what
 /// nothing names. The history writes the replaced version when the commit settles.
 fn replace_and_collect(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<Value> {
     let id = ctx.required_str("id")?.to_owned();
+    let id_bytes = centraid_vault::id::parse_id_bytes(&id)?;
     let blob = ctx.required_str("blob")?.to_owned();
-    ctx.connection()
-        .execute("UPDATE document SET blob = ?2 WHERE id = ?1", [&id, &blob])?;
+    let blob_bytes = centraid_vault::blob::require_hash("blob", &blob)?;
+    ctx.connection().execute(
+        "UPDATE document SET blob = ?2 WHERE id = ?1",
+        rusqlite::params![id_bytes, blob_bytes.as_slice()],
+    )?;
     ctx.touch(&id)?;
     let released = centraid_vault::blob::collect(ctx.connection())?;
     Ok(json!({ "released": released }))
@@ -78,7 +91,10 @@ impl World {
     fn later(&self, days: i64) {
         self.scratch.clock.advance_ms((days - 1) * DAY_MS);
         self.sql_as_entity(Kind::Note, "in use", |id| {
-            format!("INSERT INTO note (id, body) VALUES ('{id}', 'x')")
+            format!(
+                "INSERT INTO note (id, body) VALUES (X'{}', 'x')",
+                id_hex(id)
+            )
         });
         self.scratch.clock.advance_ms(DAY_MS);
     }
@@ -149,7 +165,7 @@ impl World {
     fn put(&self, seed: &str) -> String {
         let hash = self.store(seed);
         self.sql(&format!(
-            "INSERT INTO blob (hash, size) VALUES ('{hash}', {}) ON CONFLICT (hash) DO NOTHING",
+            "INSERT INTO blob (hash, size) VALUES (X'{hash}', {}) ON CONFLICT (hash) DO NOTHING",
             seed.len()
         ));
         hash
@@ -165,14 +181,18 @@ impl World {
     }
 
     fn has_row(&self, hash: &str) -> bool {
-        self.one::<i64>("SELECT COUNT(*) FROM blob WHERE hash = ?1", &[hash]) == 1
+        self.one::<i64>(
+            "SELECT COUNT(*) FROM blob WHERE lower(hex(hash)) = ?1",
+            &[hash],
+        ) == 1
     }
 
     fn document(&self, title: &str, seed: &str) -> (String, String) {
         let blob = self.put(seed);
         let id = self.sql_as_entity(Kind::Document, title, |id| {
             format!(
-                "INSERT INTO document (id, blob, media_type) VALUES ('{id}', '{blob}', 'application/pdf')"
+                "INSERT INTO document (id, blob, media_type) VALUES (X'{}', X'{blob}', 'application/pdf')",
+                id_hex(id)
             )
         });
         (id, blob)
@@ -315,54 +335,88 @@ fn slots() -> Vec<Slot> {
             name: "a document's bytes",
             make: |w, one| {
                 w.sql_as_entity(Kind::Document, "Doc", |id| {
-                    format!("INSERT INTO document (id, blob, media_type) VALUES ('{id}', '{one}', 'text/plain')")
+                    format!(
+                        "INSERT INTO document (id, blob, media_type) VALUES (X'{}', X'{one}', 'text/plain')",
+                        id_hex(id)
+                    )
                 })
             },
-            replace: |id, two| format!("UPDATE document SET blob = '{two}' WHERE id = '{id}'"),
+            replace: |id, two| {
+                format!(
+                    "UPDATE document SET blob = X'{two}' WHERE id = X'{}'",
+                    id_hex(id)
+                )
+            },
         },
         Slot {
             name: "an avatar",
             make: |w, one| {
                 w.sql_as_entity(Kind::Person, "Alex", |id| {
-                    format!("INSERT INTO person (id, avatar) VALUES ('{id}', '{one}')")
+                    format!(
+                        "INSERT INTO person (id, avatar) VALUES (X'{}', X'{one}')",
+                        id_hex(id)
+                    )
                 })
             },
-            replace: |id, two| format!("UPDATE person SET avatar = '{two}' WHERE id = '{id}'"),
+            replace: |id, two| {
+                format!(
+                    "UPDATE person SET avatar = X'{two}' WHERE id = X'{}'",
+                    id_hex(id)
+                )
+            },
         },
         Slot {
             name: "a note asset",
             make: |w, one| {
                 let note = w.sql_as_entity(Kind::Note, "Trip", |id| {
-                    format!("INSERT INTO note (id, body) VALUES ('{id}', 'a map')")
+                    format!(
+                        "INSERT INTO note (id, body) VALUES (X'{}', 'a map')",
+                        id_hex(id)
+                    )
                 });
                 w.sql(&format!(
                     "INSERT INTO note_asset (id, note_id, blob, name, media_type, position)
-                     VALUES ('as-1', '{note}', '{one}', 'map.png', 'image/png', 1)"
+                     VALUES (X'{}', X'{}', X'{one}', 'map.png', 'image/png', 1)",
+                    id_hex("as-1"),
+                    id_hex(&note)
                 ));
                 note
             },
-            replace: |_, two| format!("UPDATE note_asset SET blob = '{two}' WHERE id = 'as-1'"),
+            replace: |_, two| {
+                format!(
+                    "UPDATE note_asset SET blob = X'{two}' WHERE id = X'{}'",
+                    id_hex("as-1")
+                )
+            },
         },
         Slot {
             name: "a sealed file",
             make: |w, one| {
+                let at = at_ms();
                 w.sql(&format!(
-                    "INSERT INTO locker_key (id, key_id, created_at) VALUES (1, 'k1', '{AT}')"
+                    "INSERT INTO locker_key (key_id, created_at) VALUES ('k1', {at})"
                 ));
                 let id = w.sql_as_entity(Kind::LockerItem, "Passport scan", |id| {
-                    format!("INSERT INTO locker_item (id, type) VALUES ('{id}', 'document')")
+                    format!(
+                        "INSERT INTO locker_item (id, type) VALUES (X'{}', 'document')",
+                        id_hex(id)
+                    )
                 });
                 w.sql(&format!(
                     "INSERT INTO locker_item_field (id, item_id, label, kind, value_sealed, value_blob,
                                                    key_id, value_set_at, created_at, updated_at)
-                     VALUES ('f-file', '{id}', 'Scan', 'file', 'lk1:AAAA', '{one}', 'k1', '{AT}', '{AT}', '{AT}')"
+                     VALUES (X'{}', X'{}', 'Scan', 'file', 'lk1:AAAA', X'{one}', 'k1', {at}, {at}, {at})",
+                    id_hex("f-file"),
+                    id_hex(&id)
                 ));
                 id
             },
             replace: |_, two| {
+                let at = at_ms();
                 format!(
-                    "UPDATE locker_item_field SET value_blob = '{two}', value_sealed = 'lk1:BBBB',
-                            updated_at = '{AT}' WHERE id = 'f-file'"
+                    "UPDATE locker_item_field SET value_blob = X'{two}', value_sealed = 'lk1:BBBB',
+                            updated_at = {at} WHERE id = X'{}'",
+                    id_hex("f-file")
                 )
             },
         },
@@ -381,7 +435,7 @@ fn earlier_bytes_are_kept_while_the_entity_lives_and_a_purge_frees_them() {
         // A version of the entity names `one`; the live row names `two`.
         assert_eq!(
             w.one::<i64>(
-                "SELECT COUNT(*) FROM revision_blob WHERE blob = ?1",
+                "SELECT COUNT(*) FROM revision_blob WHERE lower(hex(blob)) = ?1",
                 &[&one]
             ),
             1,
@@ -411,7 +465,7 @@ fn earlier_bytes_are_kept_while_the_entity_lives_and_a_purge_frees_them() {
         assert!(w.has_row(&one), "{}", slot.name);
 
         // The purge takes the entity, its versions and so every name for both blobs.
-        w.sql(&format!("DELETE FROM entity WHERE id = '{id}'"));
+        w.sql(&format!("DELETE FROM entity WHERE id = X'{}'", id_hex(&id)));
         let released = w.scratch.vault.collect_blobs().expect("collects");
         let released: BTreeSet<String> = released.into_iter().collect();
         assert_eq!(
@@ -440,14 +494,20 @@ fn a_command_that_replaces_a_blob_and_collects_in_the_same_commit_keeps_the_earl
         "the bytes the new version names were not released"
     );
     assert!(w.on_disk(&one), "and their file stayed");
+    let id_hex_str = id_hex(&id);
     assert_eq!(
-        w.one::<String>("SELECT blob FROM document WHERE id = ?1", &[&id]),
+        w.one::<String>(
+            &format!("SELECT lower(hex(blob)) FROM document WHERE id = X'{id_hex_str}'"),
+            &[]
+        ),
         two
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT blob FROM revision_blob WHERE entity_id = ?1 AND slot = 'blob'",
-            &[&id]
+            &format!(
+                "SELECT lower(hex(blob)) FROM revision_blob WHERE entity_id = X'{id_hex_str}' AND slot = 'blob'"
+            ),
+            &[]
         ),
         one,
         "the version names them"
@@ -470,12 +530,14 @@ fn collecting_inside_a_commit_still_frees_what_a_purge_in_that_commit_released()
     let (id, one) = w.document("Gone", "gone");
     let two = w.put("kept");
     w.sql(&format!(
-        "UPDATE document SET blob = '{two}' WHERE id = '{id}'"
+        "UPDATE document SET blob = X'{two}' WHERE id = X'{}'",
+        id_hex(&id)
     ));
+    let id_bytes = centraid_vault::id::parse_id_bytes(&id).expect("id");
     let mut released = Vec::new();
     w.commit(|tx| {
         tx.connection()
-            .execute("DELETE FROM entity WHERE id = ?1", [&id])?;
+            .execute("DELETE FROM entity WHERE id = ?1", [id_bytes])?;
         released = centraid_vault::blob::collect(tx.connection())?;
         Ok(())
     });
@@ -647,7 +709,7 @@ fn a_derivative_written_twice_is_one_row_and_both_tables_have_rowids() {
     }
     assert_eq!(
         w.one::<i64>(
-            "SELECT COUNT(*) FROM derivative WHERE blob = ?1 AND variant = 'thumb'",
+            "SELECT COUNT(*) FROM derivative WHERE lower(hex(blob)) = ?1 AND variant = 'thumb'",
             &[&blob]
         ),
         1,
@@ -655,7 +717,7 @@ fn a_derivative_written_twice_is_one_row_and_both_tables_have_rowids() {
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT out FROM derivative WHERE blob = ?1 AND variant = 'thumb'",
+            "SELECT lower(hex(out)) FROM derivative WHERE lower(hex(blob)) = ?1 AND variant = 'thumb'",
             &[&blob]
         ),
         second
@@ -921,7 +983,7 @@ fn the_backup_lists_no_blob_only_a_lapsed_entity_names() {
     );
     let _ = (kept, twin, trashed);
 
-    w.exec("UPDATE entity SET purge_at = '2000-01-01T00:00:00.000Z' WHERE deleted_at IS NOT NULL");
+    w.exec("UPDATE entity SET purge_at = 946684800000 WHERE deleted_at IS NOT NULL");
     let listed: Vec<String> = centraid_vault::backup::files::content_files(&w.scratch.vault)
         .expect("lists")
         .into_iter()

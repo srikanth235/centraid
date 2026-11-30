@@ -152,9 +152,9 @@ pub struct Floors {
     pub swift: usize,
 }
 
-// Ratcheted to 813 after the M2 purge (#1214) deleted per-app proto files.
+// Ratcheted to 799 after deleting shell_search_screens.proto, RoomGlance, and multi-vault/custom-seed fields.
 const FLOORS: Floors = Floors {
-    items: 813,
+    items: 799,
     kotlin: 50,
     swift: 50,
 };

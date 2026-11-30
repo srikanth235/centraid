@@ -373,22 +373,40 @@ impl VaultExportArchive {
                 context: "the whole-vault export was cancelled".to_owned(),
             });
         }
-        match verified_file(path, &photo.item, &self.cancelled) {
+        let opened = File::open(path).and_then(|file| {
+            if file.metadata()?.len() == photo.item.size {
+                Ok(Some(file))
+            } else {
+                Ok(None)
+            }
+        });
+        match opened {
             Ok(Some(file)) => {
                 let cancelled = Arc::clone(&self.cancelled);
-                self.zip_mut()?.add(
+                match self.zip_mut()?.add_verified_file(
                     &photo.archive_path,
                     photo.item.size,
+                    &photo.item.blob,
                     CancelReader {
                         inner: file,
                         cancelled,
                     },
-                )?;
-            }
-            Ok(None) | Err(_) if self.cancelled.load(Ordering::SeqCst) => {
-                return Err(VaultError::Invariant {
-                    context: "the whole-vault export was cancelled".to_owned(),
-                });
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => self.left_out.push(LeftOut {
+                        name: photo.archive_path,
+                        why: crate::commands::document_portable::UNREADABLE,
+                    }),
+                    Err(_) if self.cancelled.load(Ordering::SeqCst) => {
+                        return Err(VaultError::Invariant {
+                            context: "the whole-vault export was cancelled".to_owned(),
+                        });
+                    }
+                    Err(_) => self.left_out.push(LeftOut {
+                        name: photo.archive_path,
+                        why: crate::commands::document_portable::UNREADABLE,
+                    }),
+                }
             }
             Ok(None) | Err(_) => self.left_out.push(LeftOut {
                 name: photo.archive_path,
@@ -424,9 +442,50 @@ impl VaultExportArchive {
             });
         }
         let photo = self.photos.pop_front().expect("front exists");
-        let verified = match verified_file(staged_path, &photo.item, &self.cancelled) {
-            Ok(Some(file)) => file,
-            Ok(None) => {
+        let file = match File::open(staged_path) {
+            Ok(file) => match file.metadata() {
+                Ok(meta) if meta.len() == photo.item.size => file,
+                Ok(_) => {
+                    self.left_out.push(LeftOut {
+                        name: photo.archive_path,
+                        why: PHOTO_CHANGED,
+                    });
+                    self.active_photo = None;
+                    return Ok(OriginalDisposition::Changed);
+                }
+                Err(_) => {
+                    self.left_out.push(LeftOut {
+                        name: photo.archive_path,
+                        why: crate::commands::document_portable::UNREADABLE,
+                    });
+                    self.active_photo = None;
+                    return Ok(OriginalDisposition::Unreadable);
+                }
+            },
+            Err(_) => {
+                self.left_out.push(LeftOut {
+                    name: photo.archive_path,
+                    why: crate::commands::document_portable::UNREADABLE,
+                });
+                self.active_photo = None;
+                return Ok(OriginalDisposition::Unreadable);
+            }
+        };
+        let cancelled = Arc::clone(&self.cancelled);
+        match self.zip_mut()?.add_verified_file(
+            &photo.archive_path,
+            photo.item.size,
+            &photo.item.blob,
+            CancelReader {
+                inner: file,
+                cancelled,
+            },
+        ) {
+            Ok(true) => {
+                self.active_photo = None;
+                Ok(OriginalDisposition::Added)
+            }
+            Ok(false) => {
                 if self.cancelled.load(Ordering::SeqCst) {
                     return Err(VaultError::Invariant {
                         context: "the whole-vault export was cancelled".to_owned(),
@@ -437,7 +496,7 @@ impl VaultExportArchive {
                     why: PHOTO_CHANGED,
                 });
                 self.active_photo = None;
-                return Ok(OriginalDisposition::Changed);
+                Ok(OriginalDisposition::Changed)
             }
             Err(_) => {
                 if self.cancelled.load(Ordering::SeqCst) {
@@ -450,20 +509,9 @@ impl VaultExportArchive {
                     why: crate::commands::document_portable::UNREADABLE,
                 });
                 self.active_photo = None;
-                return Ok(OriginalDisposition::Unreadable);
+                Ok(OriginalDisposition::Unreadable)
             }
-        };
-        let cancelled = Arc::clone(&self.cancelled);
-        self.zip_mut()?.add(
-            &photo.archive_path,
-            photo.item.size,
-            CancelReader {
-                inner: verified,
-                cancelled,
-            },
-        )?;
-        self.active_photo = None;
-        Ok(OriginalDisposition::Added)
+        }
     }
 
     /// Claim the immutable next OS descriptor for one live Stage session. A duplicate or
@@ -557,7 +605,10 @@ impl VaultExportArchive {
         let left_out = std::mem::take(&mut self.left_out);
         add_left_out(self.zip_mut()?, &left_out)?;
         let zip = self.zip.take().expect("open export writer");
-        zip.finish()?;
+        let mut writer = zip.finish()?;
+        let end_pos = writer.stream_position()?;
+        // Truncate any trailing bytes left if a single-pass verified entry rolled back.
+        writer.get_ref().set_len(end_pos)?;
         if self.cancelled.load(Ordering::SeqCst) {
             return Err(VaultError::Invariant {
                 context: "the whole-vault export was cancelled".to_owned(),
@@ -625,33 +676,6 @@ fn stream_note_assets<W: Write + Seek, R: Read>(
         )?;
     }
     Ok(left)
-}
-
-fn verified_file(
-    path: &Path,
-    photo: &PhotoItem,
-    cancelled: &AtomicBool,
-) -> std::io::Result<Option<File>> {
-    let mut file = File::open(path)?;
-    if file.metadata()?.len() != photo.size {
-        return Ok(None);
-    }
-    let mut hasher = blake3::Hasher::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        if cancelled.load(Ordering::SeqCst) {
-            return Err(std::io::Error::other("the archive was cancelled"));
-        }
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        hasher.update(&buffer[..count]);
-    }
-    if hasher.finalize().to_hex().as_str() != photo.blob {
-        return Ok(None);
-    }
-    File::open(path).map(Some)
 }
 
 struct CancelReader<R> {

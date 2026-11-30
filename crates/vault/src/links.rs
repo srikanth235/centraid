@@ -78,11 +78,22 @@ pub fn end_refusal(connection: &Connection, title: &str, kind: Kind) -> Result<O
 /// # Errors
 /// A database error, among them the database's own refusal of a pair that is not linkable.
 pub fn add(connection: &Connection, x: &str, y: &str, now: &str) -> Result<bool> {
-    let (a, b) = ordered(x, y);
-    Ok(connection.execute(
-        "INSERT INTO link (a, b, created_at) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-        [a, b, now],
-    )? > 0)
+    let now_ms = crate::clock::parse_iso_ms(now).ok_or_else(|| VaultError::Invariant {
+        context: format!("links::add expected an ISO-8601 instant, got `{now}`"),
+    })?;
+    let x_bytes = crate::id::parse_id_bytes(x)?;
+    let y_bytes = crate::id::parse_id_bytes(y)?;
+    let a = connection.execute(
+        "INSERT INTO edge (from_id, rel, to_id, label_id, created_at)
+         VALUES (?1, 'linked', ?2, x'', ?3) ON CONFLICT DO NOTHING",
+        rusqlite::params![x_bytes, y_bytes, now_ms],
+    )?;
+    let b = connection.execute(
+        "INSERT INTO edge (from_id, rel, to_id, label_id, created_at)
+         VALUES (?2, 'linked', ?1, x'', ?3) ON CONFLICT DO NOTHING",
+        rusqlite::params![x_bytes, y_bytes, now_ms],
+    )?;
+    Ok(a > 0 || b > 0)
 }
 
 /// Take a link off from either end. `true` when there was one.
@@ -90,8 +101,17 @@ pub fn add(connection: &Connection, x: &str, y: &str, now: &str) -> Result<bool>
 /// # Errors
 /// A database error.
 pub fn remove(connection: &Connection, x: &str, y: &str) -> Result<bool> {
-    let (a, b) = ordered(x, y);
-    Ok(connection.execute("DELETE FROM link WHERE a = ?1 AND b = ?2", [a, b])? > 0)
+    let x_bytes = crate::id::parse_id_bytes(x)?;
+    let y_bytes = crate::id::parse_id_bytes(y)?;
+    let a = connection.execute(
+        "DELETE FROM edge WHERE from_id = ?1 AND rel = 'linked' AND to_id = ?2 AND label_id = x''",
+        [x_bytes, y_bytes],
+    )?;
+    let b = connection.execute(
+        "DELETE FROM edge WHERE from_id = ?2 AND rel = 'linked' AND to_id = ?1 AND label_id = x''",
+        [x_bytes, y_bytes],
+    )?;
+    Ok(a > 0 || b > 0)
 }
 
 /// What a typed term matches: the title, folded to lower case, contains the term's words. An
@@ -131,7 +151,7 @@ pub fn candidates(
         rusqlite::params![kind, needle, i64::try_from(limit).unwrap_or(i64::MAX)],
         |row| {
             Ok(Candidate {
-                id: row.get(0)?,
+                id: crate::id::get_id(row, 0)?,
                 title: row.get(1)?,
                 is_owner: row.get(2)?,
             })
@@ -154,7 +174,7 @@ pub fn candidates(
                 [&needle],
                 |row| {
                     Ok(Candidate {
-                        id: row.get(0)?,
+                        id: crate::id::get_id(row, 0)?,
                         title: row.get(1)?,
                         is_owner: true,
                     })
@@ -180,19 +200,14 @@ pub fn candidates(
 /// # Errors
 /// A database error.
 pub fn linked(connection: &Connection, id: &str) -> Result<Vec<Linked>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let cap = i64::try_from(MAX_LINKED).unwrap_or(i64::MAX);
     let mut found: Vec<Linked> = Vec::new();
     for (statement, in_text) in [
         (
             "SELECT e.id, e.kind, e.title, e.id = (SELECT self_id FROM vault)
-               FROM link l JOIN entity e ON e.id = l.b
-              WHERE l.a = ?1 AND e.deleted_at IS NULL LIMIT ?2",
-            false,
-        ),
-        (
-            "SELECT e.id, e.kind, e.title, e.id = (SELECT self_id FROM vault)
-               FROM link l JOIN entity e ON e.id = l.a
-              WHERE l.b = ?1 AND e.deleted_at IS NULL LIMIT ?2",
+               FROM edge x JOIN entity e ON e.id = x.to_id
+              WHERE x.from_id = ?1 AND x.rel = 'linked' AND e.deleted_at IS NULL LIMIT ?2",
             false,
         ),
         (
@@ -209,9 +224,9 @@ pub fn linked(connection: &Connection, id: &str) -> Result<Vec<Linked>> {
         ),
     ] {
         let mut prepared = connection.prepare_cached(statement)?;
-        let rows = prepared.query_map(rusqlite::params![id, cap], |row| {
+        let rows = prepared.query_map(rusqlite::params![id_bytes, cap], |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                crate::id::get_id(row, 0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, bool>(3)?,
@@ -254,8 +269,8 @@ pub struct Repointed {
 /// THE MERGE HOOK: move every link, edge and mention of `from` onto `into`, leaving none of `from`'s
 /// behind and no duplicate in either direction (People's merge calls it, then purges `from`).
 ///
-/// * a link `from`—X becomes `into`—X, ordered again (a pair `into` already has is kept once; a link
-///   between `from` and `into` themselves is dropped, a thing is not linked to itself);
+/// * a link `from`—X (paired `edge` rows with `rel = 'linked'`) becomes `into`—X in both directions
+///   (a pair `into` already has is kept once; a link between `from` and `into` themselves is dropped);
 /// * an edge of `from` (as its start, its end or the label it wears) is written again with `into` in
 ///   its place, keeping its position and anchor, and the old row is deleted (an edge's ends are
 ///   fixed, so it is never updated in place); one `into` already has is kept as it is, and one that
@@ -268,7 +283,9 @@ pub struct Repointed {
 /// # Errors
 /// A database error; an `InvalidInput` when the two are the same item or not of one kind.
 pub fn repoint(connection: &Connection, from: &str, into: &str) -> Result<Repointed> {
-    let kind_of = |id: &str| -> Result<Option<String>> {
+    let from_bytes = crate::id::parse_id_bytes(from)?;
+    let into_bytes = crate::id::parse_id_bytes(into)?;
+    let kind_of = |id: &[u8; 16]| -> Result<Option<String>> {
         Ok(connection
             .query_row("SELECT kind FROM entity WHERE id = ?1", [id], |row| {
                 row.get(0)
@@ -281,7 +298,7 @@ pub fn repoint(connection: &Connection, from: &str, into: &str) -> Result<Repoin
             detail: "an item cannot be merged into itself".to_owned(),
         });
     }
-    let (Some(from_kind), Some(into_kind)) = (kind_of(from)?, kind_of(into)?) else {
+    let (Some(from_kind), Some(into_kind)) = (kind_of(&from_bytes)?, kind_of(&into_bytes)?) else {
         return Err(VaultError::InvalidInput {
             name: "into".to_owned(),
             detail: "both items must exist to be merged".to_owned(),
@@ -293,38 +310,41 @@ pub fn repoint(connection: &Connection, from: &str, into: &str) -> Result<Repoin
             detail: "only two items of one kind can be merged".to_owned(),
         });
     }
-    // Links: the other end of each of `from`'s pairs, paired with `into` in the table's order.
+    // Links: paired `edge` rows with `rel = 'linked'`.
     let links = connection.execute(
-        "INSERT OR IGNORE INTO link (a, b, created_at)
-         SELECT min(o.other, ?2), max(o.other, ?2), o.created_at
-           FROM (SELECT CASE WHEN a = ?1 THEN b ELSE a END AS other, created_at
-                   FROM link WHERE a = ?1 OR b = ?1) o
-          WHERE o.other <> ?2",
-        [from, into],
+        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_id, created_at)
+         SELECT ?2, 'linked', to_id, x'', created_at FROM edge
+          WHERE from_id = ?1 AND rel = 'linked' AND to_id <> ?2",
+        [from_bytes, into_bytes],
     )?;
-    connection.execute("DELETE FROM link WHERE a = ?1 OR b = ?1", [from])?;
-    // Edges: `from` as the start, as the end, as the label.
+    connection.execute(
+        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_id, created_at)
+         SELECT from_id, 'linked', ?2, x'', created_at FROM edge
+          WHERE to_id = ?1 AND rel = 'linked' AND from_id <> ?2",
+        [from_bytes, into_bytes],
+    )?;
+    // Non-link edges: `from` as the start, as the end, as the label.
     let mut edges = 0;
     for sql in [
         "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
          SELECT ?2, rel, to_id, label_id, position, anchor, created_at FROM edge
-          WHERE from_id = ?1 AND to_id <> ?2",
+          WHERE from_id = ?1 AND rel <> 'linked' AND to_id <> ?2",
         "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
          SELECT from_id, rel, ?2, label_id, position, anchor, created_at FROM edge
-          WHERE to_id = ?1 AND from_id <> ?2",
+          WHERE to_id = ?1 AND rel <> 'linked' AND from_id <> ?2",
         "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
          SELECT from_id, rel, to_id, ?2, position, anchor, created_at FROM edge
           WHERE label_id = ?1",
     ] {
-        edges += connection.execute(sql, [from, into])?;
+        edges += connection.execute(sql, [from_bytes, into_bytes])?;
     }
     connection.execute(
         "DELETE FROM edge WHERE from_id = ?1 OR to_id = ?1 OR label_id = ?1",
-        [from],
+        [from_bytes],
     )?;
     let mentions = connection.execute(
         "UPDATE mention SET to_id = ?2 WHERE to_id = ?1",
-        [from, into],
+        [from_bytes, into_bytes],
     )?;
     Ok(Repointed {
         links,

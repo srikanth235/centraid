@@ -43,14 +43,14 @@ fn old_of(connection: &rusqlite::Connection, id: &str) -> Result<Old> {
         "SELECT e.title, e.parent_id, v.description, v.location, v.place_id, v.url, v.travel_min,
                 v.status, v.busy
            FROM event v JOIN entity e ON e.id = v.id WHERE v.id = ?1",
-        [id],
+        [crate::id::parse_id_bytes(id)?],
         |row| {
             Ok(Old {
                 title: row.get(0)?,
-                calendar: row.get(1)?,
+                calendar: crate::id::get_id(row, 1)?,
                 description: row.get(2)?,
                 location: row.get(3)?,
-                place_id: row.get(4)?,
+                place_id: crate::id::get_opt_id(row, 4)?,
                 url: row.get(5)?,
                 travel_min: row.get(6)?,
                 status: row.get(7)?,
@@ -153,9 +153,10 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
     let mut ended = parsed;
     ended.count = None;
     ended.until = Some(until_of(row.times.timing, last));
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     connection.execute(
         "UPDATE event SET rule = ?2 WHERE id = ?1",
-        rusqlite::params![id, ended.to_canonical()],
+        rusqlite::params![id_bytes, ended.to_canonical()],
     )?;
     ctx.touch(id)?;
 
@@ -199,6 +200,7 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
             busy: Some(input.busy.unwrap_or(old.busy)),
         },
     )?;
+    let new_id_bytes = crate::id::parse_id_bytes(&new_id)?;
 
     // Guests: the list stated, else the old half's, answers and all.
     match &input.guests {
@@ -211,10 +213,10 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
                     "INSERT INTO event_guest (id, event_id, address, person_id, name, role, status, organizer)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     rusqlite::params![
-                        ctx.next_id(),
-                        new_id,
+                        crate::id::parse_id_bytes(&ctx.next_id())?,
+                        new_id_bytes,
                         guest.address,
-                        guest.person_id,
+                        crate::id::parse_opt_id_bytes(guest.person_id.as_deref())?,
                         guest.name,
                         guest.role,
                         guest.status,
@@ -229,18 +231,18 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
         "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
          SELECT ?2, rel, to_id, label_id, position, anchor, ?3 FROM edge
           WHERE from_id = ?1 AND rel IN ('tagged', 'attached')",
-        rusqlite::params![id, new_id, ctx.now],
+        rusqlite::params![id_bytes, new_id_bytes, ctx.now_ms],
     )?;
     // One-day overrides from the split day on go with the days when they are still the days.
     if input.states_when(ctx) {
         connection.execute(
             "DELETE FROM occurrence WHERE series_id = ?1 AND original_start >= ?2",
-            [id, key],
+            rusqlite::params![id_bytes, key],
         )?;
     } else {
         connection.execute(
             "UPDATE occurrence SET series_id = ?2 WHERE series_id = ?1 AND original_start >= ?3",
-            [id, new_id.as_str(), key],
+            rusqlite::params![id_bytes, new_id_bytes, key],
         )?;
     }
     ctx.touch(&new_id)?;

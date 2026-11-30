@@ -200,7 +200,7 @@ impl World {
             .query_row(
                 "SELECT id FROM entity WHERE kind = 'workout_kind' ORDER BY id LIMIT 1",
                 [],
-                |row| row.get::<_, String>(0),
+                |row| row.get::<_, Vec<u8>>(0),
             )
             .expect("a seeded workout kind");
         let photo_form = lookup("photo_form");
@@ -214,10 +214,15 @@ impl World {
                 |row| row.get::<_, String>(0),
             )
             .expect("a seeded singular person-date kind");
-        let blob = "a".repeat(64);
-        tx.execute("INSERT INTO blob(hash, size) VALUES (?1, 1)", [&blob])
-            .expect("fixture blob");
+        let blob = [0xaa_u8; 32];
+        let at_ms = centraid_vault::clock::parse_iso_ms(AT).expect("fixture instant");
+        tx.execute(
+            "INSERT INTO blob(hash, size) VALUES (?1, 1)",
+            [blob.as_slice()],
+        )
+        .expect("fixture blob");
 
+        let id_bytes = |s: &str| centraid_vault::id::parse_id_bytes(s).expect("id bytes");
         let make_entity = |n: usize,
                            kind: &str,
                            title: &str,
@@ -225,18 +230,20 @@ impl World {
                            starred: bool,
                            pinned: bool| {
             let id = year3_id(n);
+            let id_b = id_bytes(&id);
+            let parent_b = parent.map(|value| id_bytes(value.0));
             tx.execute(
                 "INSERT INTO entity(id, kind, title, parent_id, parent_kind, created_at, updated_at, starred_at, pinned_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
                 params![
-                    id,
+                    id_b.as_slice(),
                     kind,
                     title,
-                    parent.map(|value| value.0),
+                    parent_b.as_ref().map(|b| b.as_slice()),
                     parent.map(|value| value.1),
-                    AT,
-                    starred.then_some(AT),
-                    pinned.then_some(AT),
+                    at_ms,
+                    starred.then_some(at_ms),
+                    pinned.then_some(at_ms),
                 ],
             )
             .unwrap_or_else(|error| panic!("insert {kind} fixture entity: {error}"));
@@ -255,18 +262,21 @@ impl World {
                 offset == 0,
                 false,
             );
-            tx.execute("INSERT INTO person(id) VALUES (?1)", [&id])
-                .expect("person row");
+            tx.execute(
+                "INSERT INTO person(id) VALUES (?1)",
+                [id_bytes(&id).as_slice()],
+            )
+            .expect("person row");
             people.push(id);
         }
+        let first_person_b = id_bytes(&people[0]);
         for offset in 0..shape.contact_points {
             // A dense owner makes this child query prove its 50-row cap.
-            let person = &people[0];
             let id = year3_id(20_000 + offset);
             let value = format!("+1555{offset:07}");
             tx.execute(
                 "INSERT INTO contact_point(id, person_id, kind, value, normalized, position) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
-                params![id, person, contact_kind, value, offset as f64],
+                params![id_bytes(&id).as_slice(), first_person_b.as_slice(), contact_kind, value, offset as f64],
             ).expect("contact point row");
         }
 
@@ -280,8 +290,8 @@ impl World {
                 false,
             );
             tx.execute(
-                "INSERT INTO photo(id, blob, media_type, form, taken_at, width, height) VALUES (?1, ?2, 'image/jpeg', ?3, ?4, 1200, 800)",
-                params![id, blob, photo_form, AT],
+                "INSERT INTO photo(id, blob, media_type, form, taken_at, effective_at, width, height) VALUES (?1, ?2, 'image/jpeg', ?3, ?4, ?4, 1200, 800)",
+                params![id_bytes(&id).as_slice(), blob.as_slice(), photo_form, at_ms],
             ).expect("photo row");
         }
         for offset in 0..shape.threads {
@@ -293,13 +303,17 @@ impl World {
                 false,
                 false,
             );
-            tx.execute("INSERT INTO thread(id, scope) VALUES (?1, 'year3')", [&id])
-                .expect("thread row");
+            let id_b = id_bytes(&id);
+            tx.execute(
+                "INSERT INTO thread(id, scope) VALUES (?1, 'year3')",
+                [id_b.as_slice()],
+            )
+            .expect("thread row");
             for ordinal in 0..(shape.messages / shape.threads) {
                 let user = ordinal % 2 == 0;
                 tx.execute(
                     "INSERT INTO message(thread_id, ordinal, role, text, outcome, created_at, updated_at) VALUES (?1, ?2, ?3, 'Fixture turn', ?4, ?5, ?5)",
-                    params![id, ordinal as i64, if user { "user" } else { "assistant" }, if user { "sent" } else { "answered" }, AT],
+                    params![id_b.as_slice(), ordinal as i64, if user { "user" } else { "assistant" }, if user { "sent" } else { "answered" }, at_ms],
                 ).expect("message row");
             }
         }
@@ -319,7 +333,7 @@ impl World {
             };
             tx.execute(
                 "INSERT INTO note(id, body) VALUES (?1, 'year-three note')",
-                [&id],
+                [id_bytes(&id).as_slice()],
             )
             .expect("note row");
         }
@@ -335,7 +349,7 @@ impl World {
             );
             tx.execute(
                 "INSERT INTO document(id, blob, media_type) VALUES (?1, ?2, 'application/pdf')",
-                params![id, blob],
+                params![id_bytes(&id).as_slice(), blob.as_slice()],
             )
             .expect("document row");
         }
@@ -351,7 +365,7 @@ impl World {
             );
             tx.execute(
                 "INSERT INTO event(id, starts, timing) VALUES (?1, '2025-06-01', 'all-day')",
-                [&id],
+                [id_bytes(&id).as_slice()],
             )
             .expect("event row");
         }
@@ -364,8 +378,11 @@ impl World {
                 false,
                 false,
             );
-            tx.execute("INSERT INTO task(id) VALUES (?1)", [&id])
-                .expect("task row");
+            tx.execute(
+                "INSERT INTO task(id) VALUES (?1)",
+                [id_bytes(&id).as_slice()],
+            )
+            .expect("task row");
         }
         let mut accounts = Vec::with_capacity(shape.accounts);
         for offset in 0..shape.accounts {
@@ -379,10 +396,10 @@ impl World {
             );
             tx.execute(
                 "INSERT INTO account(id, type, currency) VALUES (?1, ?2, 'USD')",
-                params![id, account_type],
+                params![id_bytes(&id).as_slice(), account_type],
             )
             .expect("account row");
-            accounts.push(id);
+            accounts.push(id_bytes(&id));
         }
         for offset in 0..shape.transactions {
             let id = make_entity(
@@ -395,7 +412,7 @@ impl World {
             );
             tx.execute(
                 "INSERT INTO txn(id, account_id, posted_on, amount_minor, entered) VALUES (?1, ?2, '2026-03-01', -1000, 'statement')",
-                params![id, accounts[offset % accounts.len()]],
+                params![id_bytes(&id).as_slice(), accounts[offset % accounts.len()].as_slice()],
             ).expect("transaction row");
         }
         for offset in 0..shape.workouts {
@@ -409,14 +426,14 @@ impl World {
             );
             tx.execute(
                 "INSERT INTO workout(id, type_id, starts) VALUES (?1, ?2, ?3)",
-                params![id, workout_kind, AT],
+                params![id_bytes(&id).as_slice(), workout_kind.as_slice(), at_ms],
             )
             .expect("workout row");
         }
         for offset in 0..shape.measurements {
             tx.execute(
                 "INSERT INTO measurement(person_id, day, metric, value) VALUES (?1, date('2025-01-01', '+' || ?2 || ' days'), ?3, ?4)",
-                params![people[0], offset as i64, measurement_metric, offset as f64],
+                params![first_person_b.as_slice(), offset as i64, measurement_metric, offset as f64],
             )
             .expect("daily measurement row");
         }
@@ -425,7 +442,7 @@ impl World {
             let id = make_entity(120_000 + offset, "reading", "", None, false, false);
             tx.execute(
                 "INSERT INTO reading(id, person_id, metric, at, value) VALUES (?1, ?2, ?3, ?4, 70.0)",
-                params![id, reading_person, metric, AT],
+                params![id_bytes(&id).as_slice(), first_person_b.as_slice(), metric, at_ms],
             ).expect("reading row");
         }
         for offset in 0..shape.locker_items {
@@ -439,15 +456,15 @@ impl World {
             );
             tx.execute(
                 "INSERT INTO locker_item(id, type) VALUES (?1, ?2)",
-                params![id, locker_type],
+                params![id_bytes(&id).as_slice(), locker_type],
             )
             .expect("Locker item row");
         }
         for (offset, person_id) in people.iter().take(shape.person_dates).enumerate() {
             let id = year3_id(140_000 + offset);
             tx.execute(
-                "INSERT INTO person_date(id, person_id, kind, single, date) VALUES (?1, ?2, ?3, 1, '2000-01-01')",
-                params![id, person_id.as_str(), date_kind],
+                "INSERT INTO person_date(id, person_id, kind, date) VALUES (?1, ?2, ?3, '2000-01-01')",
+                params![id_bytes(&id).as_slice(), id_bytes(person_id).as_slice(), date_kind],
             ).expect("person date row");
         }
         tx.commit().expect("commit year-three corpus");

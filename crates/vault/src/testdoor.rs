@@ -117,10 +117,15 @@ pub fn forget_derivatives(connection: &Connection) -> usize {
 /// How many entities carry this id: one while it is there, none once purged.
 #[must_use]
 pub fn entity_rows(connection: &Connection, id: &str) -> i64 {
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return 0;
+    };
     connection
-        .query_row("SELECT COUNT(*) FROM entity WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT COUNT(*) FROM entity WHERE id = ?1",
+            [id_bytes],
+            |row| row.get(0),
+        )
         .unwrap_or(0)
 }
 
@@ -131,19 +136,23 @@ pub fn entity_rows(connection: &Connection, id: &str) -> i64 {
 /// # Errors
 /// The commit's own.
 pub fn add_trashed_note(vault: &crate::Vault, id: &str, overdue: bool) -> crate::Result<()> {
-    let purge_at = if overdue {
-        "2020-02-01T00:00:00.000Z"
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let deleted_ms = crate::clock::parse_iso_ms("2020-01-02T00:00:00.000Z").unwrap_or(0);
+    let purge_ms = if overdue {
+        crate::clock::parse_iso_ms("2020-02-01T00:00:00.000Z").unwrap_or(0)
     } else {
-        "9999-12-31T00:00:00.000Z"
+        crate::clock::parse_iso_ms("9999-12-31T00:00:00.000Z").unwrap_or(0)
     };
     vault.commit(|tx| {
         tx.insert_entity(id, crate::model::Kind::Note, id, "2020-01-01T00:00:00.000Z")?;
-        tx.connection()
-            .execute("INSERT INTO note (id, body) VALUES (?1, 'words')", [id])?;
         tx.connection().execute(
-            "UPDATE entity SET deleted_at = '2020-01-02T00:00:00.000Z', purge_at = ?2
+            "INSERT INTO note (id, body) VALUES (?1, 'words')",
+            [id_bytes],
+        )?;
+        tx.connection().execute(
+            "UPDATE entity SET deleted_at = ?2, purge_at = ?3
               WHERE id = ?1",
-            [id, purge_at],
+            rusqlite::params![id_bytes, deleted_ms, purge_ms],
         )?;
         Ok(())
     })?;
@@ -156,6 +165,8 @@ pub fn add_trashed_note(vault: &crate::Vault, id: &str, overdue: bool) -> crate:
 /// # Errors
 /// The commit's.
 pub fn add_album_of_photos(vault: &crate::Vault, id: &str, members: usize) -> crate::Result<usize> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let created_ms = crate::clock::parse_iso_ms("2020-01-01T00:00:00.000Z").unwrap_or(0);
     let limit = i64::try_from(members).unwrap_or(i64::MAX);
     Ok(vault
         .commit(|tx| {
@@ -167,13 +178,13 @@ pub fn add_album_of_photos(vault: &crate::Vault, id: &str, members: usize) -> cr
             )?;
             tx.connection().execute(
                 "INSERT INTO container (id, kind) VALUES (?1, 'album')",
-                [id],
+                [id_bytes],
             )?;
             Ok(tx.connection().execute(
                 "INSERT INTO edge (from_id, rel, to_id, created_at)
-                 SELECT ?1, 'contains', id, '2020-01-01T00:00:00.000Z' FROM entity
+                 SELECT ?1, 'contains', id, ?3 FROM entity
                   WHERE kind = 'photo' AND deleted_at IS NULL ORDER BY n LIMIT ?2",
-                rusqlite::params![id, limit],
+                rusqlite::params![id_bytes, limit, created_ms],
             )?)
         })?
         .value)
@@ -185,18 +196,40 @@ pub fn add_album_of_photos(vault: &crate::Vault, id: &str, members: usize) -> cr
 /// # Errors
 /// The commit's.
 pub fn trash_photos_overdue(vault: &crate::Vault, count: usize) -> crate::Result<usize> {
+    let deleted_ms = crate::clock::parse_iso_ms("2020-01-02T00:00:00.000Z").unwrap_or(0);
+    let purge_ms = crate::clock::parse_iso_ms("2020-02-01T00:00:00.000Z").unwrap_or(0);
     let limit = i64::try_from(count).unwrap_or(i64::MAX);
     Ok(vault
         .commit(|tx| {
             Ok(tx.connection().execute(
-                "UPDATE entity SET deleted_at = '2020-01-02T00:00:00.000Z',
-                                   purge_at = '2020-02-01T00:00:00.000Z'
+                "UPDATE entity SET deleted_at = ?2,
+                                   purge_at = ?3
                   WHERE id IN (SELECT id FROM entity WHERE kind = 'photo' AND deleted_at IS NULL
                                 ORDER BY n LIMIT ?1)",
-                [limit],
+                rusqlite::params![limit, deleted_ms, purge_ms],
             )?)
         })?
         .value)
+}
+
+fn cell_as_string(row: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<String> {
+    match row.get_ref(idx)? {
+        rusqlite::types::ValueRef::Text(b) => Ok(String::from_utf8_lossy(b).into_owned()),
+        rusqlite::types::ValueRef::Blob(b) if b.len() == 16 => crate::id::format_id_bytes(b)
+            .map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    idx,
+                    rusqlite::types::Type::Blob,
+                    Box::new(e),
+                )
+            }),
+        rusqlite::types::ValueRef::Blob(b) => Ok(crate::blob::encode_hash(b)),
+        other => Err(rusqlite::Error::InvalidColumnType(
+            idx,
+            String::new(),
+            other.data_type(),
+        )),
+    }
 }
 
 fn pairs(connection: &Connection, sql: &str) -> Vec<(String, String)> {
@@ -204,7 +237,9 @@ fn pairs(connection: &Connection, sql: &str) -> Vec<(String, String)> {
         return Vec::new();
     };
     statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_map([], |row| {
+            Ok((cell_as_string(row, 0)?, cell_as_string(row, 1)?))
+        })
         .map(|rows| rows.filter_map(std::result::Result::ok).collect())
         .unwrap_or_default()
 }

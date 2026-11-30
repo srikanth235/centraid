@@ -960,25 +960,6 @@ impl Enter {
             } else {
                 String::new()
             },
-            held_keys_label: if held && entering && !self.held_keys.is_empty() {
-                words::restore_held_own_label(locale)
-            } else {
-                String::new()
-            },
-            held_keys: if held && entering {
-                self.held_keys
-                    .iter()
-                    .map(|name| {
-                        if name.trim().is_empty() {
-                            words::restore_held_own_unnamed(locale)
-                        } else {
-                            name.clone()
-                        }
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            },
             accessibility_label: [title.as_str(), notice.as_str()]
                 .into_iter()
                 .filter(|part| !part.is_empty())

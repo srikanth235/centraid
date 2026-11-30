@@ -460,7 +460,6 @@ fn next_event_surfaces_bounded_queue_backpressure_as_a_health_event() {
     let opened = Opened::gateway();
     // SAFETY: the handle is live.
     let queue = unsafe { &*opened.handle }.events();
-    queue.set_behind(1_234);
     // Fill it. One event per table, so nothing coalesces away.
     for index in 0..centraid_core::EVENT_QUEUE_CAP {
         assert!(
@@ -509,8 +508,6 @@ fn next_event_surfaces_bounded_queue_backpressure_as_a_health_event() {
             && health.stalled
         {
             assert_eq!(health.capacity, centraid_core::EVENT_QUEUE_CAP as u32);
-            // A DISTANCE IN LOG POSITIONS, not rows and not seconds.
-            assert_eq!(health.behind, 1_234);
             saw_stall = true;
             break;
         }
@@ -1490,29 +1487,6 @@ fn the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone() {
         };
         response.kind.expect("an answer has a kind")
     };
-    let Some(wire::response::Kind::Handoff(handoff)) = Some(answered(
-        41,
-        wire::request::Kind::Handoff(wire::HandoffRequest {
-            max_bytes: 8 << 20,
-            max_parts: 16,
-        }),
-    )) else {
-        panic!("a handoff answers");
-    };
-    assert!(handoff.parts.is_empty(), "nothing is paired to hand off to");
-    let Some(wire::response::Kind::Settle(settled)) = Some(answered(
-        42,
-        wire::request::Kind::Settle(wire::SettleRequest {
-            settled: vec![wire::Settled {
-                name: "ab".repeat(32),
-                http_status: 201,
-                ..wire::Settled::default()
-            }],
-        }),
-    )) else {
-        panic!("a settle answers");
-    };
-    assert_eq!((settled.confirmed, settled.requeued), (0, 0));
     let Some(wire::response::Kind::Pins(pins)) = Some(answered(
         43,
         wire::request::Kind::Pins(wire::PinsRequest {}),
@@ -1520,13 +1494,6 @@ fn the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone() {
         panic!("pins answer");
     };
     assert!(pins.destinations.is_empty());
-    let Some(wire::response::Kind::Reconcile(reconciled)) = Some(answered(
-        44,
-        wire::request::Kind::Reconcile(wire::ReconcileRequest {}),
-    )) else {
-        panic!("a reconcile answers");
-    };
-    assert!(!reconciled.reachable);
     let Some(wire::response::Kind::ForgetDestination(forgot)) = Some(answered(
         45,
         wire::request::Kind::ForgetDestination(wire::ForgetDestinationRequest {
@@ -1562,24 +1529,6 @@ fn the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone() {
         panic!("released answers");
     };
     assert_eq!(released.recorded, 0);
-
-    // THE DEPRECATED HANDOFF DOOR (#1209) answers empty whatever it is asked: the OS's uploads
-    // are `DrainResponse.os_bundles` now.
-    let (code, bytes) = call(
-        opened.handle,
-        &envelope(
-            48,
-            wire::request::Kind::Handoff(wire::HandoffRequest::default()),
-        ),
-    );
-    assert_eq!(code, 0);
-    let Some(wire::envelope::Body::Response(response)) = answer(&bytes).body else {
-        panic!("the deprecated handoff door answers");
-    };
-    assert!(matches!(
-        response.kind,
-        Some(wire::response::Kind::Handoff(ref handoff)) if handoff.parts.is_empty()
-    ));
 
     // THE REQUEST'S OWN REFUSALS: a hash that is not 32 bytes.
     let door = wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {

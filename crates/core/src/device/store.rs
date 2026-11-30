@@ -148,7 +148,8 @@ impl DeviceStore for DirStore {
                 Err(error) => return Err(error.to_string()),
             }
         };
-        let write = std::io::Write::write_all(&mut output, value.as_bytes());
+        let write = std::io::Write::write_all(&mut output, value.as_bytes())
+            .and_then(|()| output.sync_all());
         drop(output);
         if let Err(error) = write {
             let _ = std::fs::remove_file(&temp);
@@ -157,6 +158,10 @@ impl DeviceStore for DirStore {
         if let Err(error) = std::fs::rename(&temp, file) {
             let _ = std::fs::remove_file(&temp);
             return Err(error.to_string());
+        }
+        #[cfg(unix)]
+        if let Ok(dir) = std::fs::File::open(&self.root) {
+            let _ = dir.sync_all();
         }
         Ok(())
     }

@@ -69,8 +69,13 @@ fn owner_defaults(
     connection: &rusqlite::Connection,
     _: &OriginRow,
 ) -> Result<Vec<(&'static str, rusqlite::types::Value)>> {
-    let owner: String = connection.query_row("SELECT self_id FROM vault", [], |row| row.get(0))?;
-    Ok(vec![("person_id", Sql::Text(owner))])
+    let owner: String = connection.query_row("SELECT self_id FROM vault", [], |row| {
+        crate::id::get_id(row, 0)
+    })?;
+    Ok(vec![(
+        "person_id",
+        Sql::Blob(crate::id::parse_id_bytes(&owner)?.to_vec()),
+    )])
 }
 
 fn nothing_to_settle(_: &CommandCtx<'_, '_>, _: &str) -> Result<()> {
@@ -206,7 +211,9 @@ fn subject(ctx: &CommandCtx<'_, '_>) -> Result<String> {
         Some(person) => person.to_owned(),
         None => ctx
             .connection()
-            .query_row("SELECT self_id FROM vault", [], |row| row.get(0))?,
+            .query_row("SELECT self_id FROM vault", [], |row| {
+                crate::id::get_id(row, 0)
+            })?,
     })
 }
 
@@ -257,6 +264,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         name: "at".to_owned(),
         detail,
     })?;
+    let at_ms = crate::clock::parse_iso_ms(&at).ok_or_else(|| VaultError::InvalidInput {
+        name: "at".to_owned(),
+        detail: "not an ISO-8601 UTC instant".to_owned(),
+    })?;
     // THE TITLE IS EMPTY: the screen formats the figure.
     let id = match input.id.as_deref() {
         Some(id) => {
@@ -269,10 +280,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         "INSERT INTO reading (id, person_id, metric, at, value, value2, context)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         rusqlite::params![
-            id,
-            person,
+            crate::id::parse_id_bytes(&id)?,
+            crate::id::parse_id_bytes(&person)?,
             input.metric,
-            at,
+            at_ms,
             input.value,
             input.value2,
             input
@@ -301,7 +312,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     // NOTHING HERE REFUSES A FOLLOWED READING (L6): the merge keeps the member's figure.
     let (metric, second): (String, bool) = connection.query_row(
         "SELECT metric, value2 IS NOT NULL FROM reading WHERE id = ?1",
-        [id],
+        [crate::id::parse_id_bytes(id)?],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let second = match ctx.input.get("value2") {
@@ -338,7 +349,12 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             name: "at".to_owned(),
             detail,
         })?;
-        sets.push(("at", Sql::Text(held)));
+        let held_ms =
+            crate::clock::parse_iso_ms(&held).ok_or_else(|| VaultError::InvalidInput {
+                name: "at".to_owned(),
+                detail: "not an ISO-8601 UTC instant".to_owned(),
+            })?;
+        sets.push(("at", Sql::Integer(held_ms)));
     }
     if let Some(value) = input.value {
         sets.push(("value", Sql::Real(value)));
@@ -362,7 +378,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .map(|(at, (column, _))| format!("{column} = ?{}", at + 2))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut values = vec![Sql::Text(input.id.clone())];
+        let mut values = vec![Sql::Blob(crate::id::parse_id_bytes(&input.id)?.to_vec())];
         values.extend(sets.into_iter().map(|(_, value)| value));
         ctx.connection().execute(
             &format!("UPDATE reading SET {assignments} WHERE id = ?1"),
@@ -401,10 +417,10 @@ const COLUMNS: &str = "r.id, r.person_id, r.metric, r.at, r.value, r.value2, r.c
 fn row_of(row: &rusqlite::Row<'_>, units: Units) -> rusqlite::Result<ReadingRow> {
     let (value, value2, unit): (f64, Option<f64>, String) = (row.get(4)?, row.get(5)?, row.get(7)?);
     Ok(ReadingRow {
-        id: row.get(0)?,
-        person_id: row.get(1)?,
+        id: crate::id::get_id(row, 0)?,
+        person_id: crate::id::get_id(row, 1)?,
         metric: row.get(2)?,
-        at: row.get(3)?,
+        at: crate::clock::format_iso_ms(row.get::<_, i64>(3)?),
         value,
         value2,
         context: row.get(6)?,
@@ -452,11 +468,18 @@ pub fn over_time(
     units: Units,
 ) -> Result<Vec<ReadingRow>> {
     debug_assert!(OVER_TIME_SQL.contains(COLUMNS));
+    let (Some(from_ms), Some(to_ms)) = (
+        crate::clock::parse_iso_ms(from),
+        crate::clock::parse_iso_ms(to),
+    ) else {
+        return Ok(Vec::new());
+    };
     let mut statement = connection.prepare_cached(OVER_TIME_SQL)?;
     let rows = statement
-        .query_map(rusqlite::params![person, metric, from, to], |row| {
-            row_of(row, units)
-        })?
+        .query_map(
+            rusqlite::params![crate::id::parse_id_bytes(person)?, metric, from_ms, to_ms],
+            |row| row_of(row, units),
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -472,6 +495,7 @@ pub fn latest(
     person: &str,
     units: Units,
 ) -> Result<BTreeMap<String, ReadingRow>> {
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     let metrics = connection
         .prepare_cached(READING_METRICS_SQL)?
         .query_map([], |row| row.get::<_, String>(0))?
@@ -480,7 +504,9 @@ pub fn latest(
     let mut out = BTreeMap::new();
     for metric in metrics {
         if let Some(found) = probe
-            .query_row(rusqlite::params![person, metric], |row| row_of(row, units))
+            .query_row(rusqlite::params![person_bytes, metric], |row| {
+                row_of(row, units)
+            })
             .optional()?
         {
             out.insert(metric, found);

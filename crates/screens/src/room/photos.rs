@@ -3342,10 +3342,7 @@ impl RoomScreen for FreeSpaceReview {
         self.pending = Some(items);
         Outcome::effect(
             "photos:delete-originals",
-            wire::shell_effect::Kind::PhotoDelete(wire::ShellPhotoDelete {
-                items: requests,
-                ..Default::default()
-            }),
+            wire::shell_effect::Kind::PhotoDelete(wire::ShellPhotoDelete { items: requests }),
         )
     }
 }

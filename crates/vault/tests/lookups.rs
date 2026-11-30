@@ -189,8 +189,9 @@ fn a_founded_vault_has_its_index_file_attached_and_its_tables_are_not_the_vaults
     // The index tables answer through the vault's connection...
     for table in [
         "search",
+        "search_doc",
         "search_past",
-        "search_word",
+        "search_past_doc",
         "alert",
         "geo",
         "index_state",
@@ -213,8 +214,9 @@ fn a_founded_vault_has_its_index_file_attached_and_its_tables_are_not_the_vaults
     );
     for table in [
         "search",
+        "search_doc",
         "search_past",
-        "search_word",
+        "search_past_doc",
         "alert",
         "geo",
         "index_state",

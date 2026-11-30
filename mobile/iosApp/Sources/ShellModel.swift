@@ -311,7 +311,6 @@ final class ShellModel: ObservableObject {
             queuedFacts = []
             for fact in queued { store.report(fact) }
             refreshUploadPins()
-            roomStore.clearWidgetSnapshots()
             await Notifications.launch(core: core)
             await roomStore.refreshWidgetSnapshots()
             await Notifications.drain(store)
@@ -472,7 +471,6 @@ final class ShellModel: ObservableObject {
         if foreground {
             Task { [weak self] in
                 guard let self, let screens = self.screens else { return }
-                self.rooms?.clearWidgetSnapshots()
                 await Notifications.launch(core: screens.notifyCore)
                 await self.rooms?.refreshWidgetSnapshots()
             }

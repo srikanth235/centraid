@@ -28,26 +28,77 @@ pub fn dump_file(path: &Path) -> Dump {
     )
     .expect("the vocab views");
     let mut out = Dump::new();
-    for (table, label) in [("si", "search"), ("pi", "past")] {
-        let mut statement = raw
-            .prepare(&format!(
-                "SELECT term, doc, col, \"offset\" FROM temp.{table}"
+    let mut search_stmt = raw
+        .prepare("SELECT term, doc, col, \"offset\" FROM temp.si")
+        .expect("prepares");
+    for row in search_stmt
+        .query_map([], |row| {
+            Ok(format!(
+                "search|{}|{}|{}|{}",
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?
             ))
-            .expect("prepares");
-        let rows = statement
-            .query_map([], |row| {
-                Ok(format!(
-                    "{label}|{}|{}|{}|{}",
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?
-                ))
-            })
-            .expect("queries");
-        for row in rows {
-            out.insert(row.expect("a row"));
-        }
+        })
+        .expect("queries")
+    {
+        out.insert(row.expect("a row"));
+    }
+    let mut past_stmt = raw
+        .prepare(
+            "SELECT pi.term, d.entity_n, d.revision_seq, pi.col, pi.\"offset\"
+               FROM temp.pi
+               JOIN search_past_doc d ON d.rowid = pi.doc",
+        )
+        .expect("prepares");
+    for row in past_stmt
+        .query_map([], |row| {
+            Ok(format!(
+                "past|{}|{}:{}|{}|{}",
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?
+            ))
+        })
+        .expect("queries")
+    {
+        out.insert(row.expect("a row"));
+    }
+    let mut doc_stmt = raw
+        .prepare("SELECT rowid, title, body FROM search_doc")
+        .expect("prepares");
+    for row in doc_stmt
+        .query_map([], |row| {
+            Ok(format!(
+                "doc|{}|{}|{}",
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?
+            ))
+        })
+        .expect("queries")
+    {
+        out.insert(row.expect("a row"));
+    }
+    let mut past_doc_stmt = raw
+        .prepare("SELECT entity_n, revision_seq, title, body FROM search_past_doc")
+        .expect("prepares");
+    for row in past_doc_stmt
+        .query_map([], |row| {
+            Ok(format!(
+                "past_doc|{}:{}|{}|{}",
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?
+            ))
+        })
+        .expect("queries")
+    {
+        out.insert(row.expect("a row"));
     }
     let mut geo = raw
         .prepare("SELECT n, min_lon, max_lon, min_lat, max_lat FROM geo")
@@ -70,12 +121,12 @@ pub fn dump_file(path: &Path) -> Dump {
     out
 }
 
-/// The word list of an index file.
+/// The vocabulary of an index file (`search_vocab` and `search_past_vocab`).
 pub fn words_file(path: &Path) -> BTreeSet<String> {
     let raw = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .expect("the index file opens");
     let mut statement = raw
-        .prepare("SELECT word FROM search_word")
+        .prepare("SELECT term FROM search_vocab UNION SELECT term FROM search_past_vocab")
         .expect("prepares");
     statement
         .query_map([], |row| row.get::<_, String>(0))

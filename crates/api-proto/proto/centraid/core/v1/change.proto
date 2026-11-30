@@ -53,35 +53,7 @@ message HealthEvent {
   uint32 capacity = 2;
   // The event queue filled and sync is waiting for the consumer.
   bool stalled = 3;
-  // Log positions the seat is behind the gateway's watermark. A DISTANCE IN LOG
-  // POSITIONS, not in rows and not in time.
-  uint64 behind = 4;
-}
-
-// Where the seat's connection stands. `open` never blocks on the network
-// (#1020, D-1020-C10), so the FIRST thing every shell sees is
-// `CONNECTIVITY_STATE_OFFLINE` and a later event, never a spinner that is
-// secretly a synchronous connect.
-enum ConnectivityState {
-  CONNECTIVITY_STATE_UNSPECIFIED = 0;
-  // No endpoint yet, or deliberately idle (a backgrounded phone).
-  CONNECTIVITY_STATE_OFFLINE = 1;
-  CONNECTIVITY_STATE_CONNECTING = 2;
-  // A direct QUIC path to the gateway.
-  CONNECTIVITY_STATE_DIRECT = 3;
-  // Reachable, but only through a relay. A distinct state because it is the
-  // state the product depends on when hole-punching fails, and a member whose
-  // media is slow is owed the reason (#1020 Decision, relay availability).
-  CONNECTIVITY_STATE_RELAY = 4;
-  // A typed failure. `ConnectivityEvent.code` says which.
-  CONNECTIVITY_STATE_FAILED = 5;
-}
-
-message ConnectivityEvent {
-  ConnectivityState state = 1;
-  // Set when `state` is `FAILED`. An `ErrorCode` from error.proto, so a shell
-  // switches on a value and never on a sentence.
-  uint32 code = 2;
-  // The relay in use, for the diagnostics screen. Display only.
-  string relay_url = 3;
+  // 4 was `behind`, retired with the seat replica log.
+  reserved 4;
+  reserved "behind";
 }

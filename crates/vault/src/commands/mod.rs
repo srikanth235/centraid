@@ -93,13 +93,32 @@ use std::collections::BTreeMap;
 
 use rusqlite::Connection;
 
-use crate::access::{Decision, Principal, Verb, evaluate_access};
 use crate::action_key;
 use crate::clock::Ids;
 use crate::error::{Result, VaultError};
 use crate::file::Vault;
 use crate::log::CommitTx;
 use crate::model::Kind;
+
+/// The owner's device acting on the vault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Principal {
+    device_id: String,
+}
+
+impl Principal {
+    #[must_use]
+    pub fn owner(device_id: impl Into<String>) -> Self {
+        Self {
+            device_id: device_id.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn caller_id(&self) -> &str {
+        &self.device_id
+    }
+}
 
 /// How safe a command is to run again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,9 +172,11 @@ pub struct CommandCtx<'tx, 'conn> {
     pub input: serde_json::Value,
     pub principal: Principal,
     pub now: String,
+    pub now_ms: i64,
     ids: &'tx dyn Ids,
     /// The vault's local content store, when it has one. See [`CommandCtx::blobs`].
     blobs: Option<&'tx (dyn crate::bytes::BlobStore + Send + Sync)>,
+    vault_path: &'tx std::path::Path,
     teaching_starter: bool,
 }
 
@@ -163,6 +184,20 @@ impl<'conn> CommandCtx<'_, 'conn> {
     /// Whether this note was created by Core's trusted founding path.
     pub(crate) const fn is_teaching_starter(&self) -> bool {
         self.teaching_starter
+    }
+
+    /// Path to the vault file on disk (used for device-local sidecar state such as Locker unlock attempts).
+    pub(crate) const fn vault_path(&self) -> &std::path::Path {
+        self.vault_path
+    }
+
+    /// Stamp `vault.first_member_item_at` once on the first non-starter member write.
+    pub(crate) fn stamp_first_member_item(&self) -> Result<()> {
+        self.connection().execute(
+            "UPDATE vault SET first_member_item_at = ?1 WHERE id = 1 AND first_member_item_at IS NULL",
+            [self.now_ms],
+        )?;
+        Ok(())
     }
 
     /// The cause and quietness this commit's history will settle under.
@@ -246,8 +281,38 @@ impl<'conn> CommandCtx<'_, 'conn> {
                 detail: "an id is a lowercase UUIDv7".to_owned(),
             });
         }
-        self.tx
-            .insert_entity_in(id, kind, title, parent, &self.now)?;
+        let (may_be_top, may_be_named, may_be_unnamed): (bool, bool, bool) =
+            self.connection().query_row(
+                "SELECT may_be_top, may_be_named, may_be_unnamed FROM entity_kind WHERE code = ?1",
+                [kind.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+        if parent.is_none() && !may_be_top {
+            return Err(VaultError::InvalidInput {
+                name: "parent_id".to_owned(),
+                detail: format!("a {} must sit in a home", kind.noun()),
+            });
+        }
+        if !title.is_empty() && !may_be_named {
+            return Err(VaultError::InvalidInput {
+                name: "title".to_owned(),
+                detail: format!("a {} cannot carry a title", kind.noun()),
+            });
+        }
+        if title.trim().is_empty() && !may_be_unnamed {
+            return Err(VaultError::InvalidInput {
+                name: "title".to_owned(),
+                detail: format!("a {} needs a title", kind.noun()),
+            });
+        }
+        self.tx.insert_entity_in_inner(
+            id,
+            kind,
+            title,
+            parent,
+            &self.now,
+            !self.teaching_starter,
+        )?;
         // A new item may be the title a note's `[[link]]` has been waiting for.
         note::resolve_waiting(self, id)
     }
@@ -317,8 +382,10 @@ impl<'conn> CommandCtx<'_, 'conn> {
             input,
             principal: self.principal.clone(),
             now: self.now.clone(),
+            now_ms: self.now_ms,
             ids: self.ids,
             blobs: self.blobs,
+            vault_path: self.vault_path,
             teaching_starter: self.teaching_starter,
         }
     }
@@ -759,18 +826,6 @@ impl Vault {
             })
             .collect();
 
-        // Gate 2. A command acts on its schema as a whole; the per-table
-        // narrowing is the handler's reads, through the paged door.
-        let decision = self.read(|connection| {
-            evaluate_access(
-                connection,
-                principal,
-                definition.owner_schema,
-                "command",
-                Verb::Act,
-            )
-        })?;
-
         let ran = self.commit(|tx| {
             tx.set_producer(&command.name);
             tx.set_actor(command.actor.clone());
@@ -796,9 +851,6 @@ impl Vault {
                 })
             };
 
-            if let Decision::Deny { failing, .. } = &decision {
-                return refused(failing.clone(), "authority");
-            }
             if let Some(sentence) = caller_minted_id_refusal(&command.name, &command.input) {
                 return refused(sentence, "caller_minted_id");
             }
@@ -806,14 +858,17 @@ impl Vault {
                 return refused(invalid.join("; "), "schema");
             }
 
+            let now_ms = crate::clock::parse_iso_ms(&at).unwrap_or_else(|| self.clock().now_ms());
             let ctx = CommandCtx {
                 tx,
                 command: definition.name,
                 input: command.input.clone(),
                 principal: principal.clone(),
                 now: at.clone(),
+                now_ms,
                 ids: self.ids(),
                 blobs: self.blobs(),
+                vault_path: self.path(),
                 teaching_starter: command.teaching_starter,
             };
 

@@ -173,7 +173,7 @@ fn a_vault_opened_through_a_migration_has_foreign_keys_and_its_clock() {
     let dangling = vault.commit(|tx| {
         tx.connection().execute(
             "INSERT INTO edge (from_id, rel, to_id, created_at) VALUES ('nobody', 'about', 'nobody', ?1)",
-            [clock.now_text()],
+            [clock.now_ms()],
         )?;
         Ok(())
     });
@@ -181,10 +181,13 @@ fn a_vault_opened_through_a_migration_has_foreign_keys_and_its_clock() {
     // The injected clock and id source are the ones that stamp.
     let founded = vault.found("Home", "Ada").expect("founds");
     assert_eq!(founded.self_id, SeededIds::new("rung").next());
-    let created: String = vault
+    let created: i64 = vault
         .read(|c| Ok(c.query_row("SELECT created_at FROM vault", [], |r| r.get(0))?))
         .expect("reads");
-    assert_eq!(created, clock.now_text());
+    assert_eq!(
+        centraid_vault::clock::format_iso_ms(created),
+        clock.now_text()
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -207,7 +210,7 @@ fn a_migration_leaves_no_plaintext_copy_of_the_vault() {
         .commit(|tx| {
             tx.connection().execute(
                 "INSERT INTO entity (id, kind, title, created_at, updated_at)
-                 VALUES ('01900000-0000-7000-8000-000000000001', 'note', 'quokka-title', '2026-03-01T09:00:00.000Z', '2026-03-01T09:00:00.000Z')",
+                 VALUES ('01900000-0000-7000-8000-000000000001', 'note', 'quokka-title', 1772355600000, 1772355600000)",
                 [],
             )?;
             tx.connection()

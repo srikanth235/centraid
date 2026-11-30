@@ -915,7 +915,7 @@ impl RoomScreen for Home {
                 let run_page =
                     |door: &dyn Door,
                      query: &str,
-                     after: Option<centraid_domain::page::PageCursor>| {
+                     after: Option<centraid_search::page::PageCursor>| {
                         let mut request = centraid_search::SearchRequest::across(
                             Vec::<String>::new(),
                             query.to_owned(),

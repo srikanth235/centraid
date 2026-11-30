@@ -20,7 +20,6 @@
 
 #![forbid(unsafe_code)]
 
-pub mod access;
 pub mod action_key;
 pub mod alerts;
 pub mod backup;
@@ -38,6 +37,7 @@ pub mod file;
 pub mod first_item;
 pub mod format;
 pub mod history;
+pub mod id;
 pub mod index;
 pub mod links;
 pub mod log;
@@ -72,10 +72,10 @@ pub mod words;
 /// language.
 pub use rusqlite;
 
-pub use access::{Decision, Principal, Verb, evaluate_access};
 pub use clock::{Clock, ClockIds, FixedClock, Ids, SeededIds, SystemClock};
 pub use commands::{
-    Command, CommandDefinition, CommandOutcome, CommandStatus, Idempotency, Registry, Risk,
+    Command, CommandDefinition, CommandOutcome, CommandStatus, Idempotency, Principal, Registry,
+    Risk,
 };
 pub use error::{IntentRefusal, RebootstrapReason, Result, VaultError};
 pub use file::{Vault, durability_pragmas};

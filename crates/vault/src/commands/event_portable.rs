@@ -138,10 +138,11 @@ fn guests(connection: &Connection, id: &str) -> Result<Vec<Guest>> {
 }
 
 fn place_text(connection: &Connection, id: &str) -> Option<String> {
+    let id_bytes = crate::id::try_parse_id_bytes(id)?;
     let (title, address): (String, Option<String>) = connection
         .query_row(
             "SELECT e.title, p.address FROM place p JOIN entity e ON e.id = p.id WHERE p.id = ?1",
-            [id],
+            [id_bytes],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .ok()?;
@@ -276,29 +277,35 @@ fn events(
           ORDER BY v.starts, e.created_at, e.id",
     )?;
     let rows = statement
-        .query_map(rusqlite::params![calendar, one], |row| {
-            Ok((
-                Event {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    stamp: row.get(2)?,
-                    starts: row.get(3)?,
-                    ends: row.get(4)?,
-                    timing: row.get(5)?,
-                    zone: row.get(6)?,
-                    rule: row.get(7)?,
-                    status: row.get(8)?,
-                    busy: row.get::<_, i64>(9)? != 0,
-                    place: row.get(10)?,
-                    url: row.get(12)?,
-                    reminders: Vec::new(),
-                    description: row.get(13)?,
-                    travel_min: row.get(14)?,
-                    guests: Vec::new(),
-                },
-                row.get::<_, Option<String>>(11)?,
-            ))
-        })?
+        .query_map(
+            rusqlite::params![
+                crate::id::parse_opt_id_bytes(calendar)?,
+                crate::id::parse_opt_id_bytes(one)?,
+            ],
+            |row| {
+                Ok((
+                    Event {
+                        id: crate::id::get_id(row, 0)?,
+                        title: row.get(1)?,
+                        stamp: crate::clock::format_iso_ms(row.get::<_, i64>(2)?),
+                        starts: row.get(3)?,
+                        ends: row.get(4)?,
+                        timing: row.get(5)?,
+                        zone: row.get(6)?,
+                        rule: row.get(7)?,
+                        status: row.get(8)?,
+                        busy: row.get::<_, i64>(9)? != 0,
+                        place: row.get(10)?,
+                        url: row.get(12)?,
+                        reminders: Vec::new(),
+                        description: row.get(13)?,
+                        travel_min: row.get(14)?,
+                        guests: Vec::new(),
+                    },
+                    crate::id::get_opt_id(row, 11)?,
+                ))
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut out = Vec::with_capacity(rows.len());
     for (mut event, place) in rows {
@@ -337,7 +344,7 @@ fn occurrences(connection: &Connection, series: &str) -> Result<Vec<Occurrence>>
            FROM occurrence WHERE series_id = ?1 ORDER BY original_start",
     )?;
     let rows = statement
-        .query_map([series], |row| {
+        .query_map([crate::id::parse_id_bytes(series)?], |row| {
             Ok((
                 Occurrence {
                     original_start: row.get(0)?,
@@ -351,7 +358,7 @@ fn occurrences(connection: &Connection, series: &str) -> Result<Vec<Occurrence>>
                     url: row.get(8)?,
                     place: row.get(9)?,
                 },
-                row.get::<_, Option<String>>(10)?,
+                crate::id::get_opt_id(row, 10)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -470,12 +477,16 @@ fn export_ics(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let calendar = ctx.optional_str("calendar_id");
     let one = ctx.optional_str("event_id");
     let mut file_name = "Calendar".to_owned();
-    if let Some(id) = one.or(calendar) {
+    if let Some(id) = one.or(calendar)
+        && let Some(id_bytes) = crate::id::try_parse_id_bytes(id)
+    {
         let title: Option<String> = ctx
             .connection()
-            .query_row("SELECT title FROM entity WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT title FROM entity WHERE id = ?1",
+                [id_bytes],
+                |row| row.get(0),
+            )
             .ok();
         file_name = title.map_or_else(|| "Calendar".to_owned(), |t| note_portable::file_stem(&t));
     }

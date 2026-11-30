@@ -137,9 +137,10 @@ fn pre_restore_version(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Err(sentence) = live_note(ctx, "id")? {
         return Ok(Some(sentence));
     }
+    let id_bytes = crate::id::parse_id_bytes(ctx.required_str("id")?)?;
     let held: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM revision WHERE entity_id = ?1 AND seq = ?2",
-        rusqlite::params![ctx.required_str("id")?, ctx.input["seq"].as_i64()],
+        rusqlite::params![id_bytes, ctx.input["seq"].as_i64()],
         |row| row.get(0),
     )?;
     Ok((held == 0).then(|| "That version is not in this note's history.".to_owned()))
@@ -164,6 +165,41 @@ pub struct Founding<'a> {
     pub journal_on: Option<&'a str>,
 }
 
+/// Derive a note's `sort_title`: its title if non-empty, else the first line of its body
+/// (bounded to 200 chars), else `"Untitled"`.
+pub(crate) fn compute_sort_title(title: &str, body: &str) -> String {
+    if !title.is_empty() {
+        return title.to_owned();
+    }
+    let first_line = body.split('\n').next().unwrap_or("");
+    let bounded: String = first_line.chars().take(200).collect();
+    if bounded.is_empty() {
+        "Untitled".to_owned()
+    } else {
+        bounded
+    }
+}
+
+/// Recompute and store `note.sort_title` from the current `(entity.title, note.body)`.
+pub(crate) fn sync_sort_title(connection: &rusqlite::Connection, id: &str) -> Result<()> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let pair: Option<(String, String)> = connection
+        .query_row(
+            "SELECT e.title, n.body FROM entity e JOIN note n ON n.id = e.id WHERE e.id = ?1",
+            [id_bytes],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((title, body)) = pair {
+        let sort_title = compute_sort_title(&title, &body);
+        connection.execute(
+            "UPDATE note SET sort_title = ?2 WHERE id = ?1 AND sort_title <> ?2",
+            rusqlite::params![id_bytes, sort_title],
+        )?;
+    }
+    Ok(())
+}
+
 /// Found a note: the entity in its home, the kind row, and the mentions its words compile to.
 ///
 /// The one place a note is born, so a command of another app that writes a note (a person's
@@ -177,15 +213,18 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
         }
         None => ctx.insert_entity_under(Kind::Note, title, new.notebook)?,
     };
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let sort_title = compute_sort_title(title, new.body);
     ctx.connection().execute(
-        "INSERT INTO note (id, body, format, teaching_starter, journal_on)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO note (id, body, format, teaching_starter, journal_on, sort_title)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
-            id,
+            id_bytes,
             new.body,
             new.format.unwrap_or("markdown"),
             ctx.is_teaching_starter(),
-            new.journal_on
+            new.journal_on,
+            sort_title,
         ],
     )?;
     rebuild_mentions(ctx, &id, new.body)?;
@@ -221,11 +260,13 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 /// Set a note's words: the one path an edit takes (a restore rebuilds through [`relink`]).
 /// Returns whether the words changed.
 fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<bool> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let changed = ctx.connection().execute(
         "UPDATE note SET body = ?2 WHERE id = ?1 AND body <> ?2",
-        [id, body],
+        rusqlite::params![id_bytes, body],
     )?;
     if changed > 0 {
+        sync_sort_title(ctx.connection(), id)?;
         rebuild_mentions(ctx, id, body)?;
     }
     Ok(changed > 0)
@@ -234,10 +275,14 @@ fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<bool> {
 /// A real saved change turns a teaching note into the member's content. No-op edits preserve its
 /// marker, and the marker update is part of the same history-tracked command.
 pub(crate) fn clear_teaching_starter(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
-    ctx.connection().execute(
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let cleared = ctx.connection().execute(
         "UPDATE note SET teaching_starter = 0 WHERE id = ?1 AND teaching_starter = 1",
-        [id],
+        [id_bytes],
     )?;
+    if cleared > 0 {
+        ctx.stamp_first_member_item()?;
+    }
     Ok(())
 }
 
@@ -256,6 +301,7 @@ struct EditInput {
 /// rename path, so the mentions waiting for the new title resolve.
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: EditInput = ctx.parse_input()?;
+    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
     let mut changed = false;
     if let Some(body) = input.body.as_deref() {
         changed |= set_body(ctx, &input.id, body)?;
@@ -263,13 +309,13 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     if let Some(format) = input.format.as_deref() {
         changed |= ctx.connection().execute(
             "UPDATE note SET format = ?2 WHERE id = ?1 AND format <> ?2",
-            [input.id.as_str(), format],
+            rusqlite::params![id_bytes, format],
         )? > 0;
     }
     if let Some(day) = &input.journal_on {
         changed |= ctx.connection().execute(
             "UPDATE note SET journal_on = ?2 WHERE id = ?1 AND journal_on IS NOT ?2",
-            rusqlite::params![input.id, day],
+            rusqlite::params![id_bytes, day],
         )? > 0;
     }
     if let Some(title) = input.title.as_deref() {
@@ -353,8 +399,9 @@ const RESOLVE_WAITING_SQL: &str = "UPDATE mention SET to_id = ?1
 
 /// Rebuild the mentions a note's words compile to: all of them, from the words alone.
 fn rebuild_mentions(ctx: &CommandCtx<'_, '_>, note: &str, body: &str) -> Result<()> {
+    let note_bytes = crate::id::parse_id_bytes(note)?;
     let connection = ctx.connection();
-    connection.execute("DELETE FROM mention WHERE note_id = ?1", [note])?;
+    connection.execute("DELETE FROM mention WHERE note_id = ?1", [note_bytes])?;
     let mut named = connection.prepare_cached(NAMED_BY)?;
     let mut insert = connection.prepare_cached(
         "INSERT INTO mention (note_id, ordinal, wikilink, to_id) VALUES (?1, ?2, ?3, ?4)",
@@ -362,12 +409,12 @@ fn rebuild_mentions(ctx: &CommandCtx<'_, '_>, note: &str, body: &str) -> Result<
     let mut ordinal: i64 = 0;
     'words: for title in wikilinks(body) {
         let targets = named
-            .query_map(rusqlite::params![note, title], |row| {
-                row.get::<_, String>(0)
+            .query_map(rusqlite::params![note_bytes, title], |row| {
+                row.get::<_, Vec<u8>>(0)
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         // A title nothing carries keeps its row, waiting.
-        let rows: Vec<Option<String>> = if targets.is_empty() {
+        let rows: Vec<Option<Vec<u8>>> = if targets.is_empty() {
             vec![None]
         } else {
             targets.into_iter().map(Some).collect()
@@ -376,7 +423,7 @@ fn rebuild_mentions(ctx: &CommandCtx<'_, '_>, note: &str, body: &str) -> Result<
             if ordinal >= MAX_MENTIONS {
                 break 'words;
             }
-            insert.execute(rusqlite::params![note, ordinal, title, target])?;
+            insert.execute(rusqlite::params![note_bytes, ordinal, title, target])?;
             ordinal += 1;
         }
     }
@@ -386,9 +433,10 @@ fn rebuild_mentions(ctx: &CommandCtx<'_, '_>, note: &str, body: &str) -> Result<
 /// Rebuild the mentions of a note whose words something other than an edit set (a restored
 /// version).
 pub(crate) fn relink(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let body: String =
         ctx.connection()
-            .query_row("SELECT body FROM note WHERE id = ?1", [id], |row| {
+            .query_row("SELECT body FROM note WHERE id = ?1", [id_bytes], |row| {
                 row.get(0)
             })?;
     rebuild_mentions(ctx, id, &body)
@@ -399,7 +447,8 @@ pub(crate) fn relink(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
 /// container or a label is never a target (`entity_kind.linkable`). Reads `mention_by_words`,
 /// the waiting rows by their words, and nothing else of the vault's notes.
 pub(crate) fn resolve_waiting(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
-    ctx.connection().execute(RESOLVE_WAITING_SQL, [id])?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    ctx.connection().execute(RESOLVE_WAITING_SQL, [id_bytes])?;
     Ok(())
 }
 
@@ -459,11 +508,20 @@ fn add_asset(
         i64::try_from(size).unwrap_or(i64::MAX),
     )?;
     let id = ctx.next_id();
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let note_bytes = crate::id::parse_id_bytes(note)?;
+    let hash_bytes = crate::blob::require_hash("blob", hash)?;
     ctx.connection().execute(
         "INSERT INTO note_asset (id, note_id, blob, name, media_type, position)
          VALUES (?1, ?2, ?3, ?4, ?5,
                  (SELECT COALESCE(MAX(position), 0) + 1 FROM note_asset WHERE note_id = ?2))",
-        rusqlite::params![id, note, hash, name.trim(), media_type.trim()],
+        rusqlite::params![
+            id_bytes,
+            note_bytes,
+            hash_bytes.as_slice(),
+            name.trim(),
+            media_type.trim()
+        ],
     )?;
     Ok(id)
 }
@@ -485,9 +543,11 @@ fn asset_add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 
 /// A sentence when `asset` is not one of this note's.
 fn asset_refusal(ctx: &CommandCtx<'_, '_>, asset: &str) -> Result<Option<String>> {
+    let asset_bytes = crate::id::parse_id_bytes(asset)?;
+    let note_bytes = crate::id::parse_id_bytes(ctx.required_str("id")?)?;
     let own: bool = ctx.connection().query_row(
         "SELECT EXISTS (SELECT 1 FROM note_asset WHERE id = ?1 AND note_id = ?2)",
-        [asset, ctx.required_str("id")?],
+        rusqlite::params![asset_bytes, note_bytes],
         |row| row.get(0),
     )?;
     Ok((!own).then(|| "that file is not in this note".to_owned()))
@@ -503,13 +563,14 @@ fn pre_asset_remove(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn asset_remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let id = ctx.required_str("id")?;
     let asset = ctx.required_str("asset_id")?;
+    let asset_bytes = crate::id::parse_id_bytes(asset)?;
     let blob: String = ctx.connection().query_row(
         "SELECT blob FROM note_asset WHERE id = ?1",
-        [asset],
-        |row| row.get(0),
+        [asset_bytes],
+        |row| Ok(crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?)),
     )?;
     ctx.connection()
-        .execute("DELETE FROM note_asset WHERE id = ?1", [asset])?;
+        .execute("DELETE FROM note_asset WHERE id = ?1", [asset_bytes])?;
     clear_teaching_starter(ctx, id)?;
     // The bytes are not released here: the version the commit door keeps of the note as it was
     // names them (`revision_blob`, slot `asset:<id>`), and they go when that version does.
@@ -524,10 +585,11 @@ fn pre_asset_reorder(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .as_array()
         .map(|items| items.iter().filter_map(serde_json::Value::as_str).collect())
         .unwrap_or_default();
+    let note_bytes = crate::id::parse_id_bytes(ctx.required_str("id")?)?;
     let held: BTreeSet<String> = ctx
         .connection()
         .prepare_cached("SELECT id FROM note_asset WHERE note_id = ?1")?
-        .query_map([ctx.required_str("id")?], |row| row.get(0))?
+        .query_map([note_bytes], |row| crate::id::get_id(row, 0))?
         .collect::<rusqlite::Result<_>>()?;
     let said: BTreeSet<String> = listed.iter().map(|id| (*id).to_owned()).collect();
     Ok((said != held || listed.len() != held.len())
@@ -546,9 +608,10 @@ fn asset_reorder(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         })
         .unwrap_or_default();
     for (place, asset) in order.iter().enumerate() {
+        let asset_bytes = crate::id::parse_id_bytes(asset)?;
         let changed = ctx.connection().execute(
             "UPDATE note_asset SET position = ?2 WHERE id = ?1 AND position <> ?2",
-            rusqlite::params![asset, place as f64 + 1.0],
+            rusqlite::params![asset_bytes, place as f64 + 1.0],
         )?;
         if changed > 0 {
             clear_teaching_starter(ctx, id)?;
@@ -639,7 +702,7 @@ fn named_titles(ctx: &CommandCtx<'_, '_>, titles: &[String]) -> Result<HashSet<S
         if named.contains(&title.to_lowercase()) {
             continue;
         }
-        if statement.exists(rusqlite::params!["", title])? {
+        if statement.exists(rusqlite::params![&[][..], title])? {
             named.insert(title.to_lowercase());
         }
     }
@@ -654,20 +717,21 @@ fn notebook_named(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<(String, bool
             "SELECT id FROM entity WHERE kind = ?1 AND deleted_at IS NULL
                 AND title = ?2 COLLATE NOCASE ORDER BY created_at, id LIMIT 1",
             [Kind::Notebook.as_str(), title],
-            |row| row.get(0),
+            |row| crate::id::get_id(row, 0),
         )
         .optional()?;
     if let Some(id) = found {
         return Ok((id, false));
     }
     let id = ctx.insert_entity_under(Kind::Notebook, title, None)?;
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
         "INSERT INTO container (id, kind, position)
          VALUES (?1, ?2,
                  (SELECT COALESCE(MAX(c.position), 0) + 1 FROM container c
                     JOIN entity e ON e.id = c.id
                    WHERE c.kind = ?2 AND e.parent_id IS NULL))",
-        [id.as_str(), Kind::Notebook.as_str()],
+        rusqlite::params![id_bytes, Kind::Notebook.as_str()],
     )?;
     Ok((id, true))
 }
@@ -848,9 +912,10 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             )?;
             let concept = ensure_concept(ctx, Kind::Tag, tag)?;
             if known == 0 {
+                let concept_bytes = crate::id::parse_id_bytes(&concept)?;
                 ctx.connection().execute(
                     "UPDATE concept SET color = ?2 WHERE id = ?1",
-                    [concept.as_str(), next_color(ctx)?],
+                    rusqlite::params![concept_bytes, next_color(ctx)?],
                 )?;
             }
             set_tagged(ctx, &id, &concept, true)?;
@@ -947,12 +1012,15 @@ pub(crate) fn markdown_entries(
     connection: &rusqlite::Connection,
     notebook: Option<&str>,
 ) -> Result<Archive> {
+    let notebook_bytes = crate::id::parse_opt_id_bytes(notebook)?;
     let mut archive_name = "Notes".to_owned();
-    if let Some(id) = notebook {
+    if let Some(id_bytes) = notebook_bytes {
         let title: Option<String> = connection
-            .query_row("SELECT title FROM entity WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT title FROM entity WHERE id = ?1",
+                [id_bytes],
+                |row| row.get(0),
+            )
             .optional()?;
         archive_name = title.map_or_else(|| "Notes".to_owned(), |t| portable::file_stem(&t));
     }
@@ -973,13 +1041,13 @@ pub(crate) fn markdown_entries(
         .query_map(
             rusqlite::params![
                 i64::from(notebook.is_some()),
-                notebook,
+                notebook_bytes,
                 Kind::Notebook.as_str(),
                 Kind::Note.as_str()
             ],
             |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
+                    row.get::<_, Vec<u8>>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, Option<String>>(3)?,
@@ -1000,11 +1068,12 @@ pub(crate) fn markdown_entries(
     let mut entries: Vec<Entry> = Vec::new();
     let mut refs: Vec<AssetRef> = Vec::new();
     let notes = rows.len();
-    for (id, title, body, day, book) in rows {
+    for (id_bytes, title, body, day, book) in rows {
         let labels = tags
-            .query_map([id.as_str(), Kind::Tag.as_str()], |row| {
-                row.get::<_, String>(0)
-            })?
+            .query_map(
+                rusqlite::params![id_bytes.as_slice(), Kind::Tag.as_str()],
+                |row| row.get::<_, String>(0),
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let folder = book.map(|name| portable::file_stem(&name));
         let stem = portable::file_stem(&title);
@@ -1023,10 +1092,10 @@ pub(crate) fn markdown_entries(
             bytes: portable::markdown_of(&title, &body, &labels, day.as_deref()).into_bytes(),
         });
         let held = assets
-            .query_map([&id], |row| {
+            .query_map([id_bytes.as_slice()], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
+                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
                     row.get::<_, i64>(2)?,
                 ))
             })?

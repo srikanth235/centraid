@@ -95,10 +95,11 @@ pub(super) fn add_item() -> CommandDefinition {
             let input: AddItemInput = ctx.parse_input()?;
             let fields = fields_of(ctx, "fields")?;
             ctx.insert_entity_as(&input.item_id, Kind::LockerItem, input.title.trim())?;
+            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
             ctx.connection().execute(
                 "INSERT INTO locker_item (id, type, compromised) VALUES (?1, ?2, ?3)",
                 rusqlite::params![
-                    input.item_id,
+                    item_id_bytes.as_slice(),
                     input.item_type,
                     i64::from(input.compromised.unwrap_or(false))
                 ],
@@ -130,15 +131,18 @@ struct EditItemInput {
 /// Change an item's type. A field the new type does not define stays on the item, kept as an extra
 /// field: still its own label and value, no longer a built-in the type's template knows.
 fn retype(ctx: &CommandCtx<'_, '_>, item_id: &str, new_type: &str) -> Result<()> {
+    let item_id_bytes = crate::id::parse_id_bytes(item_id)?;
     ctx.connection().execute(
         "UPDATE locker_item SET type = ?2 WHERE id = ?1",
-        [item_id, new_type],
+        rusqlite::params![item_id_bytes.as_slice(), new_type],
     )?;
     let keys: Vec<(String, Option<String>)> = {
         let mut statement = ctx.connection().prepare(
             "SELECT id, field_key FROM locker_item_field WHERE item_id = ?1 AND field_key IS NOT NULL",
         )?;
-        let rows = statement.query_map([item_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let rows = statement.query_map([item_id_bytes.as_slice()], |row| {
+            Ok((crate::id::get_id(row, 0)?, row.get(1)?))
+        })?;
         rows.collect::<rusqlite::Result<_>>()?
     };
     for (id, key) in keys {
@@ -146,9 +150,10 @@ fn retype(ctx: &CommandCtx<'_, '_>, item_id: &str, new_type: &str) -> Result<()>
             .as_deref()
             .is_some_and(|key| built_in(new_type, key).is_none())
         {
+            let id_bytes = crate::id::parse_id_bytes(&id)?;
             ctx.connection().execute(
                 "UPDATE locker_item_field SET single = 0, claimed = 0 WHERE id = ?1",
-                [&id],
+                [id_bytes.as_slice()],
             )?;
         }
     }
@@ -232,16 +237,18 @@ pub(super) fn edit_item() -> CommandDefinition {
             if let Some(title) = input.title.as_deref() {
                 entity::rename(ctx, &input.item_id, title.trim())?;
             }
+            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
             if let Some(compromised) = input.compromised {
                 ctx.connection().execute(
                     "UPDATE locker_item SET compromised = ?2 WHERE id = ?1",
-                    rusqlite::params![input.item_id, i64::from(compromised)],
+                    rusqlite::params![item_id_bytes.as_slice(), i64::from(compromised)],
                 )?;
             }
             for id in &input.remove {
+                let id_bytes = crate::id::parse_id_bytes(id)?;
                 ctx.connection().execute(
                     "DELETE FROM locker_item_field WHERE id = ?1 AND item_id = ?2",
-                    [id, &input.item_id],
+                    [id_bytes.as_slice(), item_id_bytes.as_slice()],
                 )?;
             }
             let written = write_all(ctx, &input.item_id, &item_type, &fields)?;
@@ -301,18 +308,20 @@ pub(super) fn duplicate_item() -> CommandDefinition {
         NONE,
         |ctx| {
             let input: DuplicateInput = ctx.parse_input()?;
+            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
+            let new_item_id_bytes = crate::id::parse_id_bytes(&input.new_item_id)?;
             let (source_title, source_type, compromised): (String, String, i64) =
                 ctx.connection().query_row(
                     "SELECT e.title, i.type, i.compromised FROM locker_item i
                        JOIN entity e ON e.id = i.id WHERE i.id = ?1",
-                    [&input.item_id],
+                    [item_id_bytes.as_slice()],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )?;
             let title = format!("{source_title} copy");
             ctx.insert_entity_as(&input.new_item_id, Kind::LockerItem, &title)?;
             ctx.connection().execute(
                 "INSERT INTO locker_item (id, type, compromised) VALUES (?1, ?2, ?3)",
-                rusqlite::params![input.new_item_id, source_type, compromised],
+                rusqlite::params![new_item_id_bytes.as_slice(), source_type, compromised],
             )?;
             // The plain fields come verbatim; the core's re-sealed secrets follow.
             let plain: Vec<(Option<String>, String, String, String, f64, String)> = {
@@ -322,7 +331,7 @@ pub(super) fn duplicate_item() -> CommandDefinition {
                       WHERE item_id = ?1 AND claimed = 0 AND value_text IS NOT NULL
                       ORDER BY position, id",
                 )?;
-                let rows = statement.query_map([&input.item_id], |row| {
+                let rows = statement.query_map([item_id_bytes.as_slice()], |row| {
                     Ok((
                         row.get(0)?,
                         row.get(1)?,
@@ -354,7 +363,11 @@ pub(super) fn duplicate_item() -> CommandDefinition {
                 "INSERT INTO edge (from_id, rel, to_id, created_at)
                  SELECT ?2, 'tagged', e.to_id, ?3 FROM edge e
                   WHERE e.from_id = ?1 AND e.rel = 'tagged'",
-                rusqlite::params![input.item_id, input.new_item_id, ctx.now],
+                rusqlite::params![
+                    item_id_bytes.as_slice(),
+                    new_item_id_bytes.as_slice(),
+                    ctx.now_ms
+                ],
             )?;
             Ok(serde_json::json!({
                 "item_id": input.new_item_id.clone(),
@@ -476,12 +489,14 @@ pub(super) fn export() -> CommandDefinition {
             let rows: Vec<[Option<String>; 9]> = items_statement
                 .query_map([], |row| {
                     let mut cells: [Option<String>; 9] = Default::default();
-                    cells[0] = Some(row.get(0)?);
+                    cells[0] = Some(crate::id::get_id(row, 0)?);
                     cells[1] = Some(row.get(1)?);
                     cells[2] = Some(row.get(2)?);
                     cells[3] = Some(row.get::<_, i64>(3)?.to_string());
                     for (at, cell) in cells.iter_mut().enumerate().skip(4) {
-                        *cell = row.get(at)?;
+                        *cell = row
+                            .get::<_, Option<i64>>(at)?
+                            .map(crate::clock::format_iso_ms);
                     }
                     Ok(cells)
                 })?
@@ -489,21 +504,28 @@ pub(super) fn export() -> CommandDefinition {
             let mut items = Vec::with_capacity(rows.len());
             for cells in rows {
                 let item_id = cells[0].clone().unwrap_or_default();
+                let item_id_bytes = crate::id::parse_id_bytes(&item_id)?;
                 let field_rows: Vec<serde_json::Value> = fields
-                    .query_map([&item_id], |row| {
+                    .query_map([item_id_bytes.as_slice()], |row| {
                         let kind: String = row.get(4)?;
+                        let value_set_at = row
+                            .get::<_, Option<i64>>(9)?
+                            .map(crate::clock::format_iso_ms);
                         let mut field = serde_json::json!({
-                            "field_id": row.get::<_, String>(0)?,
+                            "field_id": crate::id::get_id(row, 0)?,
                             "field_key": row.get::<_, Option<String>>(1)?,
                             "section": row.get::<_, String>(2)?,
                             "label": row.get::<_, String>(3)?,
                             "kind": kind,
-                            "value_set_at": row.get::<_, Option<String>>(9)?,
+                            "value_set_at": value_set_at,
                         });
                         if is_sealed_kind(&kind) {
                             field["sealed"] = row.get::<_, Option<String>>(6)?.into();
                             field["key_id"] = row.get::<_, Option<String>>(8)?.into();
-                            field["blob"] = row.get::<_, Option<String>>(7)?.into();
+                            let blob = row
+                                .get::<_, Option<Vec<u8>>>(7)?
+                                .map(|b| crate::blob::encode_hash(&b));
+                            field["blob"] = blob.into();
                         } else {
                             field["value"] = row.get::<_, Option<String>>(5)?.into();
                         }
@@ -511,9 +533,9 @@ pub(super) fn export() -> CommandDefinition {
                     })?
                     .collect::<rusqlite::Result<_>>()?;
                 let passkey_rows: Vec<serde_json::Value> = passkeys
-                    .query_map([&item_id], |row| {
+                    .query_map([item_id_bytes.as_slice()], |row| {
                         Ok(serde_json::json!({
-                            "passkey_id": row.get::<_, String>(0)?,
+                            "passkey_id": crate::id::get_id(row, 0)?,
                             "rp_id": row.get::<_, String>(1)?,
                             "user_handle": row.get::<_, Option<String>>(2)?,
                             "display_name": row.get::<_, Option<String>>(3)?,

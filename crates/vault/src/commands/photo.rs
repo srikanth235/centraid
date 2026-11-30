@@ -211,18 +211,21 @@ fn inherited(ctx: &CommandCtx<'_, '_>, source: Option<&str>) -> Result<Inherited
     let Some(source) = source else {
         return Ok(Inherited::default());
     };
+    let source_bytes = crate::id::parse_id_bytes(source)?;
     Ok(ctx.connection().query_row(
         "SELECT e.title, p.taken_at, p.offset_min, p.lat, p.lon, p.place_id
            FROM photo p JOIN entity e ON e.id = p.id WHERE p.id = ?1",
-        [source],
+        [source_bytes],
         |row| {
             Ok(Inherited {
                 title: row.get(0)?,
-                taken_at: row.get(1)?,
+                taken_at: row
+                    .get::<_, Option<i64>>(1)?
+                    .map(crate::clock::format_iso_ms),
                 offset_min: row.get(2)?,
                 lat: row.get(3)?,
                 lon: row.get(4)?,
-                place_id: row.get(5)?,
+                place_id: crate::id::get_opt_id(row, 5)?,
             })
         },
     )?)
@@ -236,22 +239,30 @@ fn photograph_over(
     blob: &str,
     home: Option<&str>,
 ) -> Result<Option<(String, bool)>> {
+    let Some(blob_bytes) = crate::blob::decode_hash(blob) else {
+        return Ok(None);
+    };
+    let home_bytes = crate::id::parse_opt_id_bytes(home)?;
     Ok(ctx
         .connection()
         .query_row(
             "SELECT p.id, e.deleted_at IS NOT NULL
                FROM photo p JOIN entity e ON e.id = p.id
               WHERE p.blob = ?1 AND e.parent_id IS ?2 ORDER BY e.n LIMIT 1",
-            rusqlite::params![blob, home],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            rusqlite::params![blob_bytes.as_slice(), home_bytes],
+            |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
         )
         .optional()?)
 }
 
 /// A photo's time is an instant: a stated date or wall clock is read as UTC.
-fn instant(stated: &str) -> String {
-    crate::time::recurrence::parse_instant_ms(stated)
-        .map_or_else(|| stated.to_owned(), crate::clock::format_iso_ms)
+fn instant_ms(stated: &str) -> Result<i64> {
+    crate::time::recurrence::parse_instant_ms(stated).ok_or_else(|| {
+        crate::error::VaultError::InvalidInput {
+            name: "taken_at".to_owned(),
+            detail: "not an ISO-8601 UTC instant".to_owned(),
+        }
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -289,9 +300,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         // The burst the bytes now say they belong to, on a photograph that has none yet; a
         // photograph in the trash is left exactly as the member left it.
         if let (Some(burst), false) = (input.burst.as_deref(), trashed) {
+            let id_bytes = crate::id::parse_id_bytes(&id)?;
             ctx.connection().execute(
                 "UPDATE photo SET burst = ?2 WHERE id = ?1 AND burst IS NULL",
-                [id.as_str(), burst],
+                rusqlite::params![id_bytes, burst],
             )?;
         }
         return Ok(serde_json::json!({ "id": id, "deduped": true, "trashed": trashed }));
@@ -319,29 +331,47 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         .exif
         .filter(Json::is_object)
         .map(|value| value.to_string());
+    let taken_at_ms = match input.taken_at.as_deref() {
+        Some(stated) => Some(instant_ms(stated)?),
+        None => source
+            .taken_at
+            .as_deref()
+            .and_then(crate::clock::parse_iso_ms),
+    };
+    let effective_at_ms = taken_at_ms.unwrap_or(ctx.now_ms);
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let edited_from_bytes = crate::id::parse_opt_id_bytes(input.edited_from.as_deref())?;
+    let place_id_bytes = crate::id::parse_opt_id_bytes(place_id.as_deref())?;
+    let blob_bytes = crate::blob::require_hash("blob", &input.blob)?;
+    let motion_bytes = input
+        .motion_blob
+        .as_deref()
+        .map(|h| crate::blob::require_hash("motion_blob", h))
+        .transpose()?;
     ctx.connection().execute(
-        "INSERT INTO photo (id, blob, media_type, form, taken_at, offset_min, width, height,
+        "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at, offset_min, width, height,
                             duration_s, lat, lon, motion_blob, motion_duration_s, exif, burst,
                             edited_from, place_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         rusqlite::params![
-            id,
-            input.blob,
+            id_bytes,
+            blob_bytes.as_slice(),
             input.media_type,
             form,
-            input.taken_at.as_deref().map(instant).or(source.taken_at),
+            taken_at_ms,
+            effective_at_ms,
             input.offset_min.or(source.offset_min),
             input.width,
             input.height,
             input.duration_s,
             lat,
             lon,
-            input.motion_blob,
+            motion_bytes.as_ref().map(<[u8; 32]>::as_slice),
             input.motion_duration_s,
             exif,
             input.burst,
-            input.edited_from,
-            place_id,
+            edited_from_bytes,
+            place_id_bytes,
         ],
     )?;
     // What the phone worked out about the picture rides with it: two small values, so a library of
@@ -426,12 +456,14 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     // Climb from the source: finding the photograph itself would make it an edit of its own edit.
     // (The database refuses the same row: `photo_lineage_is_acyclic`.)
+    let source_bytes = crate::id::parse_id_bytes(source)?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let loops: bool = ctx.connection().query_row(
         "WITH RECURSIVE up(id) AS (
            SELECT ?1 UNION SELECT p.edited_from FROM photo p JOIN up ON p.id = up.id
             WHERE p.edited_from IS NOT NULL)
          SELECT EXISTS (SELECT 1 FROM up WHERE id = ?2)",
-        [source, id],
+        rusqlite::params![source_bytes, id_bytes],
         |row| row.get(0),
     )?;
     Ok(loops.then(|| "a photograph cannot be an edit of its own edit".to_owned()))
@@ -455,30 +487,35 @@ struct EditPhotoInput {
 /// Set the capture facts that were named; a name given as `null` clears its fact.
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: EditPhotoInput = ctx.parse_input()?;
+    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
     if let Some(taken_at) = input.taken_at {
-        let canonical = taken_at.as_deref().map(crate::time::temporal::canonical);
+        let taken_ms = taken_at.as_deref().map(instant_ms).transpose()?;
         ctx.connection().execute(
-            "UPDATE photo SET taken_at = ?2 WHERE id = ?1",
-            rusqlite::params![input.id, canonical],
+            "UPDATE photo
+                SET taken_at = ?2,
+                    effective_at = COALESCE(?2, (SELECT created_at FROM entity WHERE id = ?1))
+              WHERE id = ?1",
+            rusqlite::params![id_bytes, taken_ms],
         )?;
     }
     if let Some(offset_min) = input.offset_min {
         ctx.connection().execute(
             "UPDATE photo SET offset_min = ?2 WHERE id = ?1",
-            rusqlite::params![input.id, offset_min],
+            rusqlite::params![id_bytes, offset_min],
         )?;
     }
     if let (Some(lat), Some(lon)) = (input.lat, input.lon) {
         // One statement: the table holds a latitude and a longitude together after it.
         ctx.connection().execute(
             "UPDATE photo SET lat = ?2, lon = ?3 WHERE id = ?1",
-            rusqlite::params![input.id, lat, lon],
+            rusqlite::params![id_bytes, lat, lon],
         )?;
     }
     if let Some(edited_from) = input.edited_from {
+        let edited_from_bytes = crate::id::parse_opt_id_bytes(edited_from.as_deref())?;
         ctx.connection().execute(
             "UPDATE photo SET edited_from = ?2 WHERE id = ?1",
-            rusqlite::params![input.id, edited_from],
+            rusqlite::params![id_bytes, edited_from_bytes],
         )?;
     }
     ctx.touch(&input.id)?;
@@ -502,9 +539,11 @@ struct SetPlaceInput {
 /// it was taken (`lat`, `lon`) is not touched: a place is a name, a coordinate is a fact.
 fn set_place(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: SetPlaceInput = ctx.parse_input()?;
+    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
+    let place_id_bytes = crate::id::parse_opt_id_bytes(input.place_id.as_deref())?;
     ctx.connection().execute(
         "UPDATE photo SET place_id = ?2 WHERE id = ?1",
-        rusqlite::params![input.id, input.place_id],
+        rusqlite::params![id_bytes, place_id_bytes],
     )?;
     ctx.touch(&input.id)?;
     with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
@@ -525,9 +564,11 @@ fn pre_cover(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some(photo) = ctx.optional_str("photo_id") else {
         return Ok(None);
     };
+    let album_bytes = crate::id::parse_id_bytes(&album.id)?;
+    let photo_bytes = crate::id::parse_id_bytes(photo)?;
     let member: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM edge WHERE from_id = ?1 AND rel = 'contains' AND to_id = ?2",
-        [&album.id, photo],
+        rusqlite::params![album_bytes, photo_bytes],
         |row| row.get(0),
     )?;
     Ok((member == 0).then(|| format!("that photograph is not in “{}”", album.title)))
@@ -543,17 +584,21 @@ struct SetCoverInput {
 /// to its first.
 fn set_cover(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: SetCoverInput = ctx.parse_input()?;
-    let blob: Option<String> = match input.photo_id.as_deref() {
-        Some(photo) => Some(ctx.connection().query_row(
-            "SELECT blob FROM photo WHERE id = ?1",
-            [photo],
-            |row| row.get(0),
-        )?),
+    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
+    let blob: Option<Vec<u8>> = match input.photo_id.as_deref() {
+        Some(photo) => {
+            let photo_bytes = crate::id::parse_id_bytes(photo)?;
+            Some(ctx.connection().query_row(
+                "SELECT blob FROM photo WHERE id = ?1",
+                [photo_bytes],
+                |row| row.get(0),
+            )?)
+        }
         None => None,
     };
     ctx.connection().execute(
         "UPDATE container SET cover = ?2 WHERE id = ?1",
-        rusqlite::params![input.id, blob],
+        rusqlite::params![id_bytes, blob],
     )?;
     ctx.touch(&input.id)?;
     Ok(serde_json::json!({ "id": input.id }))
@@ -591,6 +636,12 @@ fn roll_shape(
         *exif = Json::String(exif.to_string());
     }
     crate::commands::follow::canonical_instants(fields, &["taken_at"]);
+    let effective_at = fields
+        .get("taken_at")
+        .and_then(Json::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| ctx.now.clone());
+    fields.insert("effective_at".to_owned(), Json::String(effective_at));
     Ok(())
 }
 
@@ -624,6 +675,7 @@ pub const ROLL: SystemMap = SystemMap {
         "duration_s",
         "exif",
         "taken_at",
+        "effective_at",
         "offset_min",
         "lat",
         "lon",

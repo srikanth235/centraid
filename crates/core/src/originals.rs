@@ -47,13 +47,28 @@ use centraid_vault::Vault;
 
 use crate::error::{CoreError, Result};
 
+const fn kept_albums_version() -> u32 {
+    1
+}
+
 /// The albums whose originals stay on this phone.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KeptAlbums {
+    #[serde(default = "kept_albums_version")]
+    pub v: u32,
     /// Album ids, sorted and unique. An id may outlive its album on purpose:
     /// `media.restore_album` brings an album back under the same id, and a pin
     /// that died with the delete would bring it back unkept.
     pub album_ids: BTreeSet<String>,
+}
+
+impl Default for KeptAlbums {
+    fn default() -> Self {
+        Self {
+            v: kept_albums_version(),
+            album_ids: BTreeSet::new(),
+        }
+    }
 }
 
 impl KeptAlbums {

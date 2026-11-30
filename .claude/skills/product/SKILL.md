@@ -39,7 +39,7 @@ These are decided. Do not build them, propose them in passing, or leave a hook "
 - **Breach checking and anything else that sends Locker data off the phone.** Weak and reused password scoring is likewise not done and is said not to be.
 - **A second vault on the phone (v0)** (owner, 2026-11-23, #1209). One vault per phone. Everything stays vault-scoped (keys, state files, tokens, gateway namespaces) so a second vault later is a feature, not a migration.
 - **Shared expenses.** No Tally, group balances, debts or settle verbs. Money is one person's own imported statements.
-- **Sample data in a member's vault.** No example vault, no sample mark, no "See an example". The first vault is the member's alone.
+- **Sample data in a member's vault.** No example vault, no sample mark, no "See an example". Only the two private `teaching_starter` notes in Notes are seeded at founding (`crates/core/src/starters.rs`), excluded from Home counts until edited.
 - **Sharing-era vocabulary on the phone.** No copy says "gateway", "queued for the vault" or "owner" to a member who is looking at their own data.
 - **Compatibility with the earlier generation.** No seat files, pair tickets, npm gateway, over-the-air JS updates. Compatibility between releases of this generation is a requirement.
 - **A second design language.** No separate palette, face or type scale for marketing, docs or tooling. Compose Multiplatform on iOS is also out: SwiftUI draws iOS, Compose draws Android.

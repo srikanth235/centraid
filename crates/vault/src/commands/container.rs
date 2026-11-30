@@ -153,16 +153,18 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         }
         None => ctx.insert_entity_under(kind, title, parent)?,
     };
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let parent_bytes = crate::id::parse_opt_id_bytes(parent)?;
     ctx.connection().execute(
         "INSERT INTO container (id, kind, color, icon, position)
          VALUES (?1, ?2, ?3, ?6, COALESCE(?5,
            (SELECT COALESCE(MAX(c.position), 0) + 1 FROM container c JOIN entity e ON e.id = c.id
              WHERE c.kind = ?2 AND e.parent_id IS ?4)))",
         rusqlite::params![
-            id,
+            id_bytes,
             kind.as_str(),
             input.color,
-            parent,
+            parent_bytes,
             input.position,
             input.icon,
         ],
@@ -202,16 +204,17 @@ struct StyleContainerInput {
 /// (`null` clears it) and one that is absent is left alone.
 fn style(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: StyleContainerInput = ctx.parse_input()?;
+    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
     if let Some(color) = input.color {
         ctx.connection().execute(
             "UPDATE container SET color = ?2 WHERE id = ?1",
-            rusqlite::params![input.id, color],
+            rusqlite::params![id_bytes, color],
         )?;
     }
     if let Some(icon) = input.icon {
         ctx.connection().execute(
             "UPDATE container SET icon = ?2 WHERE id = ?1",
-            rusqlite::params![input.id, icon],
+            rusqlite::params![id_bytes, icon],
         )?;
     }
     ctx.touch(&input.id)?;
@@ -241,13 +244,15 @@ fn move_container(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     // The home is the one path every row moves by; a container also has its place among its
     // siblings.
     move_home(ctx, &input.id, input.parent.as_deref())?;
+    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
+    let parent_bytes = crate::id::parse_opt_id_bytes(input.parent.as_deref())?;
     ctx.connection().execute(
         "UPDATE container SET position = COALESCE(?2,
                   (SELECT COALESCE(MAX(c.position), 0) + 1 FROM container c
                      JOIN entity e ON e.id = c.id
                     WHERE c.kind = container.kind AND e.parent_id IS ?3 AND c.id <> ?1))
           WHERE id = ?1",
-        rusqlite::params![input.id, input.position, input.parent],
+        rusqlite::params![id_bytes, input.position, parent_bytes],
     )?;
     Ok(serde_json::json!({ "id": input.id }))
 }

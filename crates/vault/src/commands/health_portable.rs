@@ -106,7 +106,7 @@ pub(crate) fn measurements(connection: &Connection, only: Option<&str>) -> Resul
         .prepare_cached(
             "SELECT id FROM entity WHERE kind = 'person' AND deleted_at IS NULL ORDER BY id",
         )?
-        .query_map([], |row| row.get::<_, String>(0))?
+        .query_map([], |row| crate::id::get_id(row, 0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut statement = connection.prepare_cached(
         "SELECT m.day, m.metric, m.value, h.unit FROM measurement m
@@ -115,14 +115,17 @@ pub(crate) fn measurements(connection: &Connection, only: Option<&str>) -> Resul
     )?;
     let mut rows = Vec::new();
     for person in &people {
-        for found in statement.query_map(rusqlite::params![person, only], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, f64>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })? {
+        for found in statement.query_map(
+            rusqlite::params![crate::id::parse_id_bytes(person)?, only],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, f64>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )? {
             rows.push((person.as_str(), found?));
         }
     }
@@ -155,7 +158,7 @@ pub(crate) fn readings(connection: &Connection, only: Option<&str>) -> Result<(S
     let rows = statement
         .query_map([only], |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                crate::clock::format_iso_ms(row.get::<_, i64>(0)?),
                 row.get::<_, String>(1)?,
                 row.get::<_, f64>(2)?,
                 row.get::<_, Option<f64>>(3)?,
@@ -198,10 +201,11 @@ pub(crate) fn workouts(connection: &Connection, one: Option<&str>) -> Result<Wor
           ORDER BY w.starts, w.id",
     )?;
     let rows = statement
-        .query_map([one], |row| {
+        .query_map([crate::id::parse_opt_id_bytes(one)?], |row| {
             Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
+                crate::clock::format_iso_ms(row.get::<_, i64>(0)?),
+                row.get::<_, Option<i64>>(1)?
+                    .map(crate::clock::format_iso_ms),
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 (

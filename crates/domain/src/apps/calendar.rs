@@ -3,9 +3,9 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, param, read};
+use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, param, read};
 
-use super::{Item, Trashed, trash};
+use super::{Item, Trashed, id, instant, opt_id, opt_instant, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventSummary {
@@ -27,9 +27,9 @@ pub struct EventSummary {
 impl EventSummary {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            calendar_id: row.get("calendar_id")?,
+            calendar_id: opt_id(row, "calendar_id")?,
             starts: row.get("starts")?,
             ends: row.get("ends")?,
             timing: row.get("timing")?,
@@ -38,7 +38,7 @@ impl EventSummary {
             status: row.get("status")?,
             busy: row.get::<_, i64>("busy")? != 0,
             location: row.get("location")?,
-            starred_at: row.get("starred_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
             needs_reply: row.get::<_, i64>("needs_reply")? != 0,
         })
     }
@@ -88,7 +88,7 @@ pub struct OccurrenceOverride {
 impl OccurrenceOverride {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            series_id: row.get("series_id")?,
+            series_id: id(row, "series_id")?,
             original_start: row.get("original_start")?,
             series_timing: row.get("series_timing")?,
             cancelled: row.get::<_, i64>("cancelled")? != 0,
@@ -100,7 +100,7 @@ impl OccurrenceOverride {
             description: row.get("description")?,
             url: row.get("url")?,
             location: row.get("location")?,
-            place_id: row.get("place_id")?,
+            place_id: opt_id(row, "place_id")?,
         })
     }
 }
@@ -108,9 +108,9 @@ impl OccurrenceOverride {
 impl EventDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            calendar_id: row.get("calendar_id")?,
+            calendar_id: opt_id(row, "calendar_id")?,
             starts: row.get("starts")?,
             ends: row.get("ends")?,
             timing: row.get("timing")?,
@@ -121,10 +121,10 @@ impl EventDetail {
             location: row.get("location")?,
             url: row.get("url")?,
             description: row.get("description")?,
-            starred_at: row.get("starred_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
-            created_at: row.get("created_at")?,
+            created_at: instant(row, "created_at")?,
         })
     }
 }
@@ -143,9 +143,9 @@ pub struct GuestRow {
 impl GuestRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             address: row.get("address")?,
-            person_id: row.get("person_id")?,
+            person_id: opt_id(row, "person_id")?,
             name: row.get("name")?,
             role: row.get("role")?,
             status: row.get("status")?,
@@ -163,7 +163,7 @@ pub struct AlertRow {
 impl AlertRow {
     pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             offset_min: row.get("offset_min")?,
         })
     }
@@ -177,7 +177,7 @@ pub struct SnoozeRow {
 impl SnoozeRow {
     pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            until: row.get("until")?,
+            until: instant(row, "until")?,
         })
     }
 }
@@ -195,8 +195,8 @@ pub struct PersonDateOnDay {
 impl PersonDateOnDay {
     pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            person_id: row.get("person_id")?,
+            id: id(row, "id")?,
+            person_id: id(row, "person_id")?,
             person_name: row.get("person_name")?,
             kind: row.get("kind")?,
             label: row.get("label")?,
@@ -254,7 +254,7 @@ pub struct CalendarRow {
 impl CalendarRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
@@ -289,7 +289,7 @@ pub const TODAY_SHORT: Read<Item> = read(
         reads: &["event"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("at", "a"), asc("id", "b")],
+        cursor: &[asc("at", "a"), asc_id("id", "b")],
     },
     Item::of,
 );
@@ -308,7 +308,7 @@ pub const TODAY_LONG: Read<Item> = read(
         reads: &["event"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("at", "a"), asc("id", "b")],
+        cursor: &[asc("at", "a"), asc_id("id", "b")],
     },
     Item::of,
 );
@@ -329,7 +329,7 @@ pub const RANGE_SHORT: Read<EventSummary> = read(
         reads: &["event", "event_guest"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("starts", "a"), asc("id", "b")],
+        cursor: &[asc("starts", "a"), asc_id("id", "b")],
     },
     EventSummary::of,
 );
@@ -350,7 +350,7 @@ pub const RANGE_LONG: Read<EventSummary> = read(
         reads: &["event", "event_guest"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("starts", "a"), asc("id", "b")],
+        cursor: &[asc("starts", "a"), asc_id("id", "b")],
     },
     EventSummary::of,
 );
@@ -370,7 +370,7 @@ pub const RECURRING: Read<EventSummary> = read(
         reads: &["event", "event_guest"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("starts", "a"), asc("id", "b")],
+        cursor: &[asc("starts", "a"), asc_id("id", "b")],
     },
     EventSummary::of,
 );
@@ -382,18 +382,20 @@ pub const OCCURRENCES_BY_SERIES: Read<OccurrenceOverride> = read(
     ReadDecl {
         name: "calendar.occurrences_by_series",
         shape: Shape::PagedList,
-        sql: "SELECT series_id, original_start, series_timing, cancelled, starts, ends, timing, zone, \
-                    title, description, url, location, place_id \
-              FROM occurrence INDEXED BY sqlite_autoindex_occurrence_1 \
-              WHERE series_id = :series_id AND original_start >= :low AND original_start < :high \
-                AND original_start > :a \
-              ORDER BY original_start ASC LIMIT :n",
+        sql: "SELECT o.series_id, o.original_start, e.timing AS series_timing, o.cancelled, \
+                     o.starts, o.ends, o.timing, o.zone, o.title, o.description, o.url, \
+                     o.location, o.place_id \
+              FROM occurrence o INDEXED BY sqlite_autoindex_occurrence_1 \
+              JOIN event e ON e.id = o.series_id \
+              WHERE o.series_id = :series_id AND o.original_start >= :low AND o.original_start < :high \
+                AND o.original_start > :a \
+              ORDER BY o.original_start ASC LIMIT :n",
         params: &[
             param("series_id", ParamTy::Id),
             param("low", ParamTy::Text),
             param("high", ParamTy::Text),
         ],
-        reads: &["occurrence"],
+        reads: &["occurrence", "event"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[asc("original_start", "a")],
@@ -407,15 +409,18 @@ pub const OCCURRENCE_BY_KEY: Read<OccurrenceOverride> = read(
     ReadDecl {
         name: "calendar.occurrence_by_key",
         shape: Shape::ByKey,
-        sql: "SELECT series_id, original_start, series_timing, cancelled, starts, ends, timing, zone, \
-                    title, description, url, location, place_id \
+        sql: "SELECT occurrence.series_id, occurrence.original_start, event.timing AS series_timing, \
+                     occurrence.cancelled, occurrence.starts, occurrence.ends, occurrence.timing, \
+                     occurrence.zone, occurrence.title, occurrence.description, occurrence.url, \
+                     occurrence.location, occurrence.place_id \
               FROM occurrence INDEXED BY sqlite_autoindex_occurrence_1 \
-              WHERE series_id = :series_id AND original_start = :original_start",
+              JOIN event ON event.id = occurrence.series_id \
+              WHERE occurrence.series_id = :series_id AND occurrence.original_start = :original_start",
         params: &[
             param("series_id", ParamTy::Id),
             param("original_start", ParamTy::Text),
         ],
-        reads: &["occurrence"],
+        reads: &["occurrence", "event"],
         across: &[],
         bound: 1,
         cursor: &[],
@@ -429,19 +434,21 @@ pub const MOVED_OCCURRENCES: Read<OccurrenceOverride> = read(
     ReadDecl {
         name: "calendar.moved_occurrences",
         shape: Shape::PagedList,
-        sql: "SELECT series_id, original_start, series_timing, cancelled, starts, ends, timing, zone, \
-                    title, description, url, location, place_id \
-              FROM occurrence INDEXED BY occurrence_by_moved \
-              WHERE starts >= :low AND starts < :high AND cancelled = 0 \
-                AND (starts, series_id, original_start) > (:a, :b, :c) \
-              ORDER BY starts ASC, series_id ASC, original_start ASC LIMIT :n",
+        sql: "SELECT o.series_id, o.original_start, e.timing AS series_timing, o.cancelled, \
+                     o.starts, o.ends, o.timing, o.zone, o.title, o.description, o.url, \
+                     o.location, o.place_id \
+              FROM occurrence o INDEXED BY occurrence_by_moved \
+              JOIN event e ON e.id = o.series_id \
+              WHERE o.starts >= :low AND o.starts < :high AND o.cancelled = 0 \
+                AND (o.starts, o.series_id, o.original_start) > (:a, :b, :c) \
+              ORDER BY o.starts ASC, o.series_id ASC, o.original_start ASC LIMIT :n",
         params: &[param("low", ParamTy::Text), param("high", ParamTy::Text)],
-        reads: &["occurrence"],
+        reads: &["occurrence", "event"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[
             asc("starts", "a"),
-            asc("series_id", "b"),
+            asc_id("series_id", "b"),
             asc("original_start", "c"),
         ],
     },
@@ -493,7 +500,7 @@ pub const REMINDERS: Read<AlertRow> = read(
         name: "calendar.reminders",
         shape: Shape::BoundedChild,
         sql: "SELECT id, offset_min FROM reminder \
-              WHERE entity_id = :event_id AND ifnull(date_id, '') = '' AND ifnull(field_id, '') = '' \
+              WHERE entity_id = :event_id AND ifnull(date_id, x'') = x'' AND ifnull(field_id, x'') = x'' \
               ORDER BY offset_min ASC LIMIT 21",
         params: &[param("event_id", ParamTy::Id)],
         reads: &["reminder"],
@@ -507,13 +514,14 @@ pub const REMINDERS: Read<AlertRow> = read(
 pub const SNOOZE: Read<SnoozeRow> = read(
     ReadDecl {
         name: "calendar.snooze",
-        shape: Shape::ByKey,
-        sql: "SELECT until FROM snooze \
-              WHERE entity_id = :id AND ifnull(date_id, '') = '' AND ifnull(field_id, '') = ''",
+        shape: Shape::BoundedChild,
+        sql: "SELECT snoozed_until AS until FROM reminder \
+              WHERE entity_id = :id AND ifnull(date_id, x'') = x'' AND ifnull(field_id, x'') = x'' \
+                AND snoozed_until IS NOT NULL LIMIT 17",
         params: &[param("id", ParamTy::Id)],
-        reads: &["snooze"],
+        reads: &["reminder"],
         across: &[],
-        bound: 1,
+        bound: 16,
         cursor: &[],
     },
     SnoozeRow::of,

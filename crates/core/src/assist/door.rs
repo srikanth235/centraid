@@ -49,19 +49,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::native::door::{
-    AtomicDone, AtomicFailure, AtomicPlan, AtomicStep, DocumentDetail, Inverse, Window, WindowQuery,
+    AtomicDone, AtomicFailure, AtomicPlan, AtomicStep, DocumentDetail, Inverse, Row, Window,
+    WindowQuery, row_from_image,
 };
 use centraid_assist::native::{Call, Door, Ran};
-use centraid_domain::page::PageRequest;
-use centraid_domain::reads::{FanOutBound, PageDoor as _, read_pages};
-use centraid_domain::row::Row;
-use centraid_domain::statement::{PageBindValue, PageOrder, PageQuery};
 use centraid_search::Target;
 use centraid_vault::commands::Registry;
 use centraid_vault::{Principal, Vault};
 use serde_json::Value;
 
-use crate::app_query::VaultDoor;
 use crate::events::{ChangeFeed, EventQueue};
 
 /// Why a bare `run` is refused: a write is made by confirming a card, and only that.
@@ -72,10 +68,8 @@ pub const WRITES_OFF: &str = "the chat writes only through a confirmed card";
 /// member about (`Session::refusal`).
 pub const WRITES_OFF_PREDICATE: &str = "authority";
 
-/// The page ceiling of one table read, as the harness's door and the app
-/// queries state it: 500 rows a page, 200 pages.
-const PAGE_ROWS: usize = 500;
-const FAN_OUT_PAGES: usize = 200;
+/// The row ceiling of one table read: 500 rows * 200 pages.
+const TABLE_ROW_CAP: usize = 100_000;
 const MAX_ATOMIC_STEPS: usize = 512;
 
 fn atomic_abort() -> centraid_vault::VaultError {
@@ -145,19 +139,22 @@ impl CoreDoor {
 impl Door for CoreDoor {
     fn table(&self, table: &str, columns: &str, sort: &str, pk: &str) -> Result<Vec<Row>, String> {
         self.with(|vault| {
-            let door = VaultDoor::new(vault);
-            let query = PageQuery::new(
-                &format!("assist.native.{table}"),
-                columns,
-                table,
-                PageOrder::asc(sort, pk),
-            );
-            let rows = read_pages(&door, &query, FanOutBound::new(PAGE_ROWS, FAN_OUT_PAGES));
-            // THE VAULT'S OWN WORDS before the kit's: the door keeps the first failure it saw.
-            if let Some(failure) = door.take_failure() {
-                return Err(format!("reading {table}: {failure}"));
+            let (rows, more) = vault
+                .read_table_window(&centraid_vault::page::TableWindowQuery {
+                    table,
+                    columns,
+                    sort,
+                    pk,
+                    predicate: None,
+                    binds: &[],
+                    limit: TABLE_ROW_CAP,
+                    descending: false,
+                })
+                .map_err(|error| format!("reading {table}: {error}"))?;
+            if more {
+                return Err(format!("reading {table}: exceeded {TABLE_ROW_CAP} rows"));
             }
-            rows.map_err(|error| format!("reading {table}: {error}"))
+            Ok(rows.into_iter().map(row_from_image).collect())
         })
     }
 
@@ -171,22 +168,27 @@ impl Door for CoreDoor {
         binds: &[String],
     ) -> Result<Vec<Row>, String> {
         self.with(|vault| {
-            let door = VaultDoor::new(vault);
-            let query = PageQuery::new(
-                &format!("assist.native.{table}"),
-                columns,
-                table,
-                PageOrder::asc(sort, pk),
-            )
-            .filter(
-                predicate,
-                binds.iter().cloned().map(PageBindValue::Text).collect(),
-            );
-            let rows = read_pages(&door, &query, FanOutBound::new(PAGE_ROWS, FAN_OUT_PAGES));
-            if let Some(failure) = door.take_failure() {
-                return Err(format!("reading {table}: {failure}"));
+            let values: Vec<centraid_vault::Value> = binds
+                .iter()
+                .cloned()
+                .map(centraid_vault::Value::Text)
+                .collect();
+            let (rows, more) = vault
+                .read_table_window(&centraid_vault::page::TableWindowQuery {
+                    table,
+                    columns,
+                    sort,
+                    pk,
+                    predicate: Some(predicate),
+                    binds: &values,
+                    limit: TABLE_ROW_CAP,
+                    descending: false,
+                })
+                .map_err(|error| format!("reading {table}: {error}"))?;
+            if more {
+                return Err(format!("reading {table}: exceeded {TABLE_ROW_CAP} rows"));
             }
-            rows.map_err(|error| format!("reading {table}: {error}"))
+            Ok(rows.into_iter().map(row_from_image).collect())
         })
     }
 
@@ -252,47 +254,28 @@ impl Door for CoreDoor {
             newest_first,
         } = *request;
         self.with(|vault| {
-            let door = VaultDoor::new(vault);
-            let mut query = PageQuery::new(
-                &format!("assist.native.{table}"),
-                columns,
-                table,
-                if newest_first {
-                    PageOrder::desc(sort, pk)
-                } else {
-                    PageOrder::asc(sort, pk)
-                },
-            );
-            if !predicate.is_empty() {
-                query = query.filter(
-                    predicate,
-                    binds.iter().cloned().map(PageBindValue::Text).collect(),
-                );
-            }
-            let mut rows: Vec<Row> = Vec::new();
-            let mut after = None;
-            // THE WALK STOPS AT `limit + 1` ROWS: the extra one says more were left, and no page
-            // past it is read, so the cost follows the limit and not the table.
-            while rows.len() <= limit {
-                let want = (limit + 1 - rows.len()).min(PAGE_ROWS);
-                let request = PageRequest {
-                    limit: want,
-                    after: after.clone(),
-                };
-                let page = door.page(&query, &request);
-                if let Some(failure) = door.take_failure() {
-                    return Err(format!("reading {table}: {failure}"));
-                }
-                let page = page.map_err(|error| format!("reading {table}: {error}"))?;
-                rows.extend(page.rows);
-                match page.next {
-                    Some(next) => after = Some(next),
-                    None => break,
-                }
-            }
-            let more = rows.len() > limit;
-            rows.truncate(limit);
-            Ok(Window { rows, more })
+            let values: Vec<centraid_vault::Value> = binds
+                .iter()
+                .cloned()
+                .map(centraid_vault::Value::Text)
+                .collect();
+            let pred = (!predicate.is_empty()).then_some(predicate);
+            let (rows, more) = vault
+                .read_table_window(&centraid_vault::page::TableWindowQuery {
+                    table,
+                    columns,
+                    sort,
+                    pk,
+                    predicate: pred,
+                    binds: &values,
+                    limit,
+                    descending: newest_first,
+                })
+                .map_err(|error| format!("reading {table}: {error}"))?;
+            Ok(Window {
+                rows: rows.into_iter().map(row_from_image).collect(),
+                more,
+            })
         })
     }
 

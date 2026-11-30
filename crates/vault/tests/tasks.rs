@@ -1260,7 +1260,9 @@ fn a_tasks_words_are_searchable_now_and_in_earlier_versions_and_an_edit_makes_a_
     };
     let before = |word: &str| {
         w.one::<i64>(
-            "SELECT count(DISTINCT e.id) FROM search_past t JOIN entity e ON e.n = (t.rowid >> 24)
+            "SELECT count(DISTINCT e.id) FROM search_past t
+              JOIN search_past_doc d ON d.rowid = t.rowid
+              JOIN entity e ON e.n = d.entity_n
               WHERE search_past MATCH ?1",
             &[&format!("\"{word}\"")],
         )

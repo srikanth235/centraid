@@ -463,10 +463,11 @@ pub enum Rel {
     With,
     Related,
     Depicts,
+    Linked,
 }
 
 impl Rel {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Contains,
         Self::Tagged,
         Self::About,
@@ -474,6 +475,7 @@ impl Rel {
         Self::With,
         Self::Related,
         Self::Depicts,
+        Self::Linked,
     ];
 
     #[must_use]
@@ -486,6 +488,7 @@ impl Rel {
             Self::With => "with",
             Self::Related => "related",
             Self::Depicts => "depicts",
+            Self::Linked => "linked",
         }
     }
 

@@ -171,7 +171,7 @@ impl CoreError {
             Self::Unavailable { .. } => ErrorCode::PeerUnreachable,
             Self::GatewayRefused { .. } => ErrorCode::Unauthorized,
             Self::VaultMoved { .. } => ErrorCode::VaultMoved,
-            Self::Unpaired => ErrorCode::RebootstrapRequired,
+            Self::Unpaired => ErrorCode::NoVault,
             Self::VaultAlreadyHeld { .. } => ErrorCode::VaultAlreadyHeld,
             Self::InvalidRequest { .. } | Self::NotCancellable { .. } | Self::Decode(_) => {
                 ErrorCode::InvalidRequest
@@ -242,13 +242,12 @@ pub fn sentence_for_code(code: ErrorCode) -> &'static str {
         C::VersionWindow => "Centraid and the backup device are out of step. Update the older one.",
         C::MalformedFrame => "The connection sent something unreadable and was closed.",
         C::UnsupportedMessage => "This version of Centraid can't do that.",
-        C::NoRelayReachable => "Can't reach your backup device. Check the network.",
         C::PeerUnreachable => "Your backup device didn't answer.",
         C::Timeout => "Timed out. Try again.",
         C::Cancelled => "Cancelled.",
         C::RebootstrapRequired => "This phone needs a fresh copy of the vault to catch up.",
         C::InvalidRequest => "That request wasn't valid.",
-        C::SnapshotUnavailable => "The backup device can't copy the vault right now.",
+        C::NoVault => "There is no vault here yet. Create one or restore from backup.",
         // The sentence says the true reason no part of the answer is shown: a
         // part would read as the whole (#1046, D-1020-D3-12).
         C::ReadBoundReached => "Too much to show at once. Try a shorter range.",
@@ -256,14 +255,8 @@ pub fn sentence_for_code(code: ErrorCode) -> &'static str {
         // rarely renders it — `Shelf.found` founds into a fresh file every
         // time (#1025 S7-9, #1029 W5).
         C::VaultAlreadyHeld => "That file already holds a vault. Make a new one.",
-        C::IntentHashMismatch => "That request didn't match what was sent, so it didn't run.",
         C::IntentIdReused => "That request was already answered differently. Start it again.",
         C::IntentOutcomeExpired => "That answer is too old to reuse. Send the request again.",
-        C::ReadSetIncomplete => "That change didn't list everything it reads, so it didn't run.",
-        C::Denied => "This app isn't allowed to do that.",
-        // RETRYABLE: the write is queued and its bytes are on this phone; the
-        // next window carries them (#1025 S3).
-        C::BytesNotYetHeld => "That file hasn't finished sending.",
         C::DowngradeRefused => "A newer Centraid wrote this vault. Update Centraid.",
         C::UpgradeRequired => "This vault needs a newer Centraid.",
         C::NotYetAvailable => "Not available yet.",
@@ -362,8 +355,8 @@ mod tests {
     }
 
     #[test]
-    fn a_vault_that_must_be_replaced_carries_the_rebootstrap_code() {
-        assert_eq!(CoreError::Unpaired.code(), ErrorCode::RebootstrapRequired);
+    fn unpaired_carries_no_vault_and_rebootstrap_stays_rebootstrap() {
+        assert_eq!(CoreError::Unpaired.code(), ErrorCode::NoVault);
         assert_eq!(
             CoreError::Vault(centraid_vault::VaultError::RebootstrapRequired {
                 reason: centraid_vault::RebootstrapReason::EpochMismatch,
@@ -453,24 +446,20 @@ mod tests {
 
     /// Every code the enum carries, so the sweep above cannot miss one: a new
     /// code with no sentence is a code whose refusal renders as nothing.
-    const EVERY_CODE: [ErrorCode; 23] = [
+    const EVERY_CODE: [ErrorCode; 19] = [
         ErrorCode::Unspecified,
         ErrorCode::Unauthorized,
         ErrorCode::VersionWindow,
         ErrorCode::MalformedFrame,
         ErrorCode::UnsupportedMessage,
-        ErrorCode::NoRelayReachable,
         ErrorCode::PeerUnreachable,
         ErrorCode::Timeout,
         ErrorCode::Cancelled,
         ErrorCode::RebootstrapRequired,
         ErrorCode::InvalidRequest,
-        ErrorCode::SnapshotUnavailable,
-        ErrorCode::IntentHashMismatch,
+        ErrorCode::NoVault,
         ErrorCode::IntentIdReused,
         ErrorCode::IntentOutcomeExpired,
-        ErrorCode::ReadSetIncomplete,
-        ErrorCode::Denied,
         ErrorCode::DowngradeRefused,
         ErrorCode::UpgradeRequired,
         ErrorCode::NotYetAvailable,

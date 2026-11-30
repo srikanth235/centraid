@@ -19,6 +19,46 @@ pub mod photos;
 pub mod reminders;
 pub mod shared;
 
+pub(crate) fn instant(row: &Row<'_>, col: &str) -> rusqlite::Result<String> {
+    let ms: i64 = row.get(col)?;
+    Ok(centraid_vault::clock::format_iso_ms(ms))
+}
+
+pub(crate) fn opt_instant(row: &Row<'_>, col: &str) -> rusqlite::Result<Option<String>> {
+    let ms: Option<i64> = row.get(col)?;
+    Ok(ms.map(centraid_vault::clock::format_iso_ms))
+}
+
+pub(crate) fn instant_or_text(row: &Row<'_>, col: &str) -> rusqlite::Result<String> {
+    match row.get_ref(col)? {
+        rusqlite::types::ValueRef::Integer(ms) => Ok(centraid_vault::clock::format_iso_ms(ms)),
+        rusqlite::types::ValueRef::Text(bytes) => Ok(String::from_utf8_lossy(bytes).into_owned()),
+        other => Err(rusqlite::Error::InvalidColumnType(
+            0,
+            col.to_owned(),
+            other.data_type(),
+        )),
+    }
+}
+
+pub(crate) fn blob_hash(row: &Row<'_>, col: &str) -> rusqlite::Result<String> {
+    let bytes: Vec<u8> = row.get(col)?;
+    Ok(centraid_vault::blob::encode_hash(&bytes))
+}
+
+pub(crate) fn opt_blob_hash(row: &Row<'_>, col: &str) -> rusqlite::Result<Option<String>> {
+    let bytes: Option<Vec<u8>> = row.get(col)?;
+    Ok(bytes.map(|b| centraid_vault::blob::encode_hash(&b)))
+}
+
+pub(crate) fn id(row: &Row<'_>, col: &str) -> rusqlite::Result<String> {
+    centraid_vault::id::get_id_by_name(row, col)
+}
+
+pub(crate) fn opt_id(row: &Row<'_>, col: &str) -> rusqlite::Result<Option<String>> {
+    centraid_vault::id::get_opt_id_by_name(row, col)
+}
+
 /// A row of a list: what a screen draws before it opens one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
@@ -31,9 +71,9 @@ pub struct Item {
 impl Item {
     pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            at: row.get("at")?,
+            at: instant_or_text(row, "at")?,
         })
     }
 }
@@ -48,7 +88,7 @@ pub struct Titled {
 impl Titled {
     pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
         })
     }
@@ -69,11 +109,11 @@ pub struct Trashed {
 impl Trashed {
     pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             title: row.get("title")?,
-            deleted_at: row.get("deleted_at")?,
-            purge_at: row.get("purge_at")?,
+            deleted_at: instant(row, "deleted_at")?,
+            purge_at: instant(row, "purge_at")?,
             n: row.get("n")?,
         })
     }
@@ -116,8 +156,8 @@ macro_rules! trash {
                 across: &[],
                 bound: $crate::read::DEFAULT_PAGE,
                 cursor: &[
-                    $crate::read::desc("deleted_at", "a"),
-                    $crate::read::desc("n", "b"),
+                    $crate::read::desc_int("deleted_at", "a"),
+                    $crate::read::desc_int("n", "b"),
                 ],
             },
             $crate::apps::Trashed::of,

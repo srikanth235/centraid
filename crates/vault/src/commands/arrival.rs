@@ -100,9 +100,10 @@ pub fn record(ctx: &CommandCtx<'_, '_>, id: &str, kind: Kind) -> Result<()> {
             "name the file or device it came from".to_owned(),
         ));
     }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     ctx.connection().execute(
         "UPDATE entity SET arrived_via = ?2, arrived_label = ?3 WHERE id = ?1",
-        rusqlite::params![id, via, label],
+        rusqlite::params![id_bytes, via, label],
     )?;
     Ok(())
 }

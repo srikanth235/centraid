@@ -65,7 +65,6 @@ import centraid.core.v1.RoomEmpty
 import centraid.core.v1.RoomFactKind
 import centraid.core.v1.RoomFacts
 import centraid.core.v1.RoomFigure
-import centraid.core.v1.RoomGlance
 import centraid.core.v1.RoomGlyph
 import centraid.core.v1.RoomHero
 import centraid.core.v1.RoomMark
@@ -135,7 +134,6 @@ internal fun RoomBlockView(
         block.empty != null -> RoomEmptyBlock(block.empty!!, onTap, modifier)
         block.wall != null -> RoomWallBlock(block.wall!!, onTap, modifier)
         block.tiles != null -> RoomTilesBlock(block.tiles!!, onTap, modifier)
-        block.glance != null -> RoomGlanceBlock(block.glance!!, onTap, modifier)
         block.widgets != null -> RoomWidgetsBlock(block.widgets!!, onTap, modifier)
         block.category_grid != null -> RoomCategoryGridBlock(block.category_grid!!, onTap, modifier)
         block.intro != null -> RoomIntroBlock(block.intro!!, onTap, modifier)
@@ -1120,40 +1118,6 @@ internal fun RoomTilesBlock(
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
-        }
-    }
-}
-
-@Composable
-internal fun RoomGlanceBlock(
-    glance: RoomGlance,
-    onTap: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .kitCard()
-            .then(
-                if (glance.selector_id.isNotEmpty()) {
-                    Modifier.clickable { onTap(glance.selector_id) }.semantics { role = Role.Button }
-                } else {
-                    Modifier
-                },
-            )
-            .padding(14.dp)
-            .testTag(glance.selector_id.ifEmpty { "block-glance" }),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            glance.glyph?.let { glyph ->
-                CentraidIcon(iconKey = glyph.icon.ifEmpty { "Calendar" }, tint = appAccent().text, size = 18.dp)
-            }
-            KitText(glance.title, KitType.Group, appAccent().text, Modifier.weight(1f))
-        }
-        glance.lines.forEach { line ->
-            KitText(line, KitType.Row, Surface.ink, maxLines = 2)
         }
     }
 }

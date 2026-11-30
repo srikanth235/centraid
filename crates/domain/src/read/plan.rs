@@ -123,19 +123,41 @@ fn pins_one_row(connection: &Connection, detail: &str) -> rusqlite::Result<bool>
     let Some(index) = index_of(detail) else {
         return Ok(false);
     };
-    let unique = {
+    let equal_cols: std::collections::BTreeSet<&str> = equal
+        .iter()
+        .filter_map(|term| term.strip_suffix("=?"))
+        .collect();
+    let unique_indexes: Vec<String> = {
         let mut statement = connection.prepare(&format!("PRAGMA index_list({table})"))?;
-        let rows: Vec<(String, bool)> = statement
-            .query_map([], |row| Ok((row.get(1)?, row.get::<_, i64>(2)? == 1)))?
+        let rows: Vec<String> = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(2)? == 1))
+            })?
+            .filter_map(Result::ok)
+            .filter_map(|(name, unique)| unique.then_some(name))
+            .collect();
+        rows
+    };
+    if unique_indexes.iter().any(|name| name == index) {
+        let columns = connection
+            .prepare(&format!("PRAGMA index_info({index})"))?
+            .query_map([], |row| row.get::<_, String>(2))?
+            .count();
+        if columns == equal.len() {
+            return Ok(true);
+        }
+    }
+    for unique_index in unique_indexes {
+        let cols: Vec<String> = connection
+            .prepare(&format!("PRAGMA index_info({unique_index})"))?
+            .query_map([], |row| row.get::<_, String>(2))?
             .filter_map(Result::ok)
             .collect();
-        rows.iter().any(|(name, unique)| name == index && *unique)
-    };
-    let columns = connection
-        .prepare(&format!("PRAGMA index_info({index})"))?
-        .query_map([], |row| row.get::<_, String>(2))?
-        .count();
-    Ok(unique && columns == equal.len())
+        if !cols.is_empty() && cols.iter().all(|col| equal_cols.contains(col.as_str())) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The constant `LIMIT` the statement ends with, if it is one.

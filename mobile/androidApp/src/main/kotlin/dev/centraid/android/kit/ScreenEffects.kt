@@ -388,84 +388,63 @@ private suspend fun deletePhotos(
     asking: PendingUiAsk<Int>,
     launch: (IntentSenderRequest) -> Unit,
 ): ShellEffectResult {
-    if (request.ids.isEmpty() && request.items.isEmpty()) return ShellEffectResult(done = ShellDone())
-    if (request.items.isNotEmpty()) {
-        val entries = request.items.map { item ->
-            if (item.os_ref.isBlank() || item.byte_size <= 0L) {
-                return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
-            }
-            val target = LibraryDeletion.target("image/*", item.os_ref)
-                ?: LibraryDeletion.target("video/*", item.os_ref)
-                ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
-            val collection = if (target.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            item to android.content.ContentUris.withAppendedId(collection, target.id)
+    if (request.items.isEmpty()) return ShellEffectResult(done = ShellDone())
+    val entries = request.items.map { item ->
+        if (item.os_ref.isBlank() || item.byte_size <= 0L) {
+            return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
         }
-        val result = try {
-            LibraryDeletion.deleteVerified(
-                items = entries,
-                expected = { (item, _) -> LibraryDeletion.Observation(Stage.hex(item.content_hash), item.byte_size) },
-                observe = { (item, _) ->
-                    withContext(Dispatchers.IO) {
-                        val hashed = LibraryRoll.hashOnly(
-                            context,
-                            core,
-                            ref = item.os_ref,
-                            expectedSize = item.byte_size,
-                        )
-                        if (hashed.ready) LibraryDeletion.Observation(hashed.contentHash, hashed.byteSize) else null
-                    }
-                },
-                confirm = {
-                    val pending = MediaStore.createDeleteRequest(context.contentResolver, entries.map { it.second })
-                    asking.ask { launch(IntentSenderRequest.Builder(pending.intentSender).build()) } == android.app.Activity.RESULT_OK
-                },
-                stillThere = { (_, uri) ->
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            val cursor = context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
-                                ?: return@runCatching null
-                            cursor.use { it.moveToFirst() }
-                        }.getOrNull()
-                    }
-                },
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNWRITABLE))
-        }
-        return when (result) {
-                is LibraryDeletion.VerifiedDelete.Deleted<*> ->
-                ShellEffectResult(
-                    photo_deleted = ShellPhotoDeleted(
-                            os_refs = result.items.mapNotNull {
-                                (it as? Pair<*, *>)?.first as? centraid.core.v1.ShellPhotoDeleteItem
-                            }.map { it.os_ref },
-                    ),
-                )
-            LibraryDeletion.VerifiedDelete.Changed -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
-            LibraryDeletion.VerifiedDelete.Cancelled -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
-            LibraryDeletion.VerifiedDelete.Failed -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
-        }
+        val target = LibraryDeletion.target("image/*", item.os_ref)
+            ?: LibraryDeletion.target("video/*", item.os_ref)
+            ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+        val collection = if (target.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        item to android.content.ContentUris.withAppendedId(collection, target.id)
     }
-
-    val entries =
-        request.ids.map { ref ->
-            val row = LibraryRefs.row(ref) ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
-            val collection = if (row.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            ref to android.content.ContentUris.withAppendedId(collection, row.id)
-        }
-    val uris = entries.map { it.second }
-    val pending = try {
-        MediaStore.createDeleteRequest(context.contentResolver, uris)
+    val result = try {
+        LibraryDeletion.deleteVerified(
+            items = entries,
+            expected = { (item, _) -> LibraryDeletion.Observation(Stage.hex(item.content_hash), item.byte_size) },
+            observe = { (item, _) ->
+                withContext(Dispatchers.IO) {
+                    val hashed = LibraryRoll.hashOnly(
+                        context,
+                        core,
+                        ref = item.os_ref,
+                        expectedSize = item.byte_size,
+                    )
+                    if (hashed.ready) LibraryDeletion.Observation(hashed.contentHash, hashed.byteSize) else null
+                }
+            },
+            confirm = {
+                val pending = MediaStore.createDeleteRequest(context.contentResolver, entries.map { it.second })
+                asking.ask { launch(IntentSenderRequest.Builder(pending.intentSender).build()) } == android.app.Activity.RESULT_OK
+            },
+            stillThere = { (_, uri) ->
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val cursor = context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                            ?: return@runCatching null
+                        cursor.use { it.moveToFirst() }
+                    }.getOrNull()
+                }
+            },
+        )
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (_: Exception) {
         return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNWRITABLE))
     }
-    val result = asking.ask { launch(IntentSenderRequest.Builder(pending.intentSender).build()) }
-    return if (result == android.app.Activity.RESULT_OK) {
-        ShellEffectResult(done = ShellDone())
-    } else {
-        ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
+    return when (result) {
+        is LibraryDeletion.VerifiedDelete.Deleted<*> ->
+            ShellEffectResult(
+                photo_deleted = ShellPhotoDeleted(
+                    os_refs = result.items.mapNotNull {
+                        (it as? Pair<*, *>)?.first as? centraid.core.v1.ShellPhotoDeleteItem
+                    }.map { it.os_ref },
+                ),
+            )
+        LibraryDeletion.VerifiedDelete.Changed -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+        LibraryDeletion.VerifiedDelete.Cancelled -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
+        LibraryDeletion.VerifiedDelete.Failed -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
     }
 }
 

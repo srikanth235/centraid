@@ -6,9 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::native::dates::Stamp;
+use crate::native::door::Cell;
 use crate::native::door::{Door, WindowQuery};
 use crate::native::meta::{Field, FieldType, Kind, Via};
-use centraid_domain::row::Cell;
 
 /// The months of transactions the world holds, this month and the ones before it (#1099,
 /// R-1099-8): the chat answers about what the member just spent, and a world is re-read after
@@ -404,7 +404,10 @@ impl World {
             "id, form, role, nickname, met, cadence_days",
             &ids,
         )?;
-        let touched = last_contacts(door, &ids)?;
+        let (touched, touched_more) = last_contacts(door, &ids)?;
+        if touched_more {
+            self.older.insert(Kind::Person);
+        }
         for person in &people {
             let id = text(person, "id").unwrap_or_default();
             let Some(entity) = entities.get(&id) else {
@@ -671,6 +674,10 @@ impl World {
             .map(|(_, id)| id.clone())
             .collect();
         let memberships = edges_to(door, "contains", &people)?;
+        if memberships.more {
+            self.older.insert(Kind::List);
+            self.older.insert(Kind::Person);
+        }
         let known_lists: BTreeSet<String> = self
             .rows
             .iter()
@@ -684,6 +691,7 @@ impl World {
             .map(|((_, id), _)| id.clone())
             .collect();
         let missing_parent_ids: Vec<String> = memberships
+            .pairs
             .iter()
             .map(|(list, _)| list.clone())
             .filter(|id| !known_lists.contains(id))
@@ -713,7 +721,7 @@ impl World {
                 self.insert(row);
             }
         }
-        for (list, person) in memberships {
+        for (list, person) in memberships.pairs {
             if self.rows.contains_key(&(Kind::List, list.clone()))
                 && self.rows.contains_key(&(Kind::Person, person.clone()))
                 && self.rows[&(Kind::List, list.clone())]
@@ -725,8 +733,19 @@ impl World {
             }
         }
         let album_ids = scopes.of("album").ids();
-        for (album, photo) in edges_from(door, "contains", &album_ids)? {
-            self.edge((Kind::Album, album), (Kind::Photo, photo), Via::Entry);
+        let photo_ids = scopes.of("photo").ids();
+        if !album_ids.is_empty() && !photo_ids.is_empty() {
+            let album_set: BTreeSet<&str> = album_ids.iter().map(String::as_str).collect();
+            let contained = edges_to(door, "contains", &photo_ids)?;
+            for (album, photo) in contained.pairs {
+                if album_set.contains(album.as_str()) {
+                    self.edge((Kind::Album, album), (Kind::Photo, photo), Via::Entry);
+                }
+            }
+            if contained.more {
+                self.older.insert(Kind::Album);
+                self.older.insert(Kind::Photo);
+            }
         }
         Ok(())
     }
@@ -1295,8 +1314,8 @@ impl World {
                 continue;
             }
             let value = match reading.get("value") {
-                Some(centraid_domain::row::Cell::Real(v)) => v.round() as i64,
-                Some(centraid_domain::row::Cell::Integer(v)) => *v,
+                Some(crate::native::door::Cell::Real(v)) => v.round() as i64,
+                Some(crate::native::door::Cell::Integer(v)) => *v,
                 _ => continue,
             };
             let mut fields = BTreeMap::new();
@@ -1443,14 +1462,29 @@ impl World {
             ("with", Via::With),
             ("depicts", Via::Depicts),
         ] {
-            for (from, to) in edges_from(door, rel, &from_ids)? {
+            let found = edges_from(door, rel, &from_ids)?;
+            for (from, to) in found.pairs {
                 let (Some(from_kind), Some(to_kind)) = (kinds.get(&from), kinds.get(&to)) else {
                     continue;
                 };
                 self.edge((*from_kind, from), (*to_kind, to), via);
             }
+            if found.more {
+                for kind in [
+                    Kind::Note,
+                    Kind::Task,
+                    Kind::Event,
+                    Kind::Document,
+                    Kind::Photo,
+                    Kind::Person,
+                    Kind::Transaction,
+                ] {
+                    self.older.insert(kind);
+                }
+            }
         }
-        for (a, b) in pairs_touching(door, "link", "a", "b", &from_ids)? {
+        let linked = edges_from(door, "linked", &from_ids)?;
+        for (a, b) in linked.pairs {
             let (Some(ka), Some(kb)) = (kinds.get(&a), kinds.get(&b)) else {
                 continue;
             };
@@ -1472,8 +1506,8 @@ impl World {
     }
 }
 
+use crate::native::door::Row as VaultRow;
 use crate::native::door::{int, text};
-use centraid_domain::row::Row as VaultRow;
 
 const ENTITY_COLUMNS: &str = "id, kind, title, parent_id, parent_kind, created_at, updated_at, deleted_at, purge_at, trashed_by, \
      starred_at, pinned_at, archived_at";
@@ -1770,11 +1804,17 @@ fn pairs_touching(
     Ok(pairs.into_iter().collect())
 }
 
-fn edges_from(door: &dyn Door, rel: &str, ids: &[String]) -> Result<Vec<(String, String)>, String> {
+#[derive(Debug, PartialEq, Eq)]
+struct EdgeWindow {
+    pairs: Vec<(String, String)>,
+    more: bool,
+}
+
+fn edges_from(door: &dyn Door, rel: &str, ids: &[String]) -> Result<EdgeWindow, String> {
     edges_by(door, rel, "from_id", ids)
 }
 
-fn edges_to(door: &dyn Door, rel: &str, ids: &[String]) -> Result<Vec<(String, String)>, String> {
+fn edges_to(door: &dyn Door, rel: &str, ids: &[String]) -> Result<EdgeWindow, String> {
     edges_by(door, rel, "to_id", ids)
 }
 
@@ -1783,8 +1823,9 @@ fn edges_by(
     rel: &str,
     column: &str,
     ids: &[String],
-) -> Result<Vec<(String, String)>, String> {
-    let mut out = Vec::new();
+) -> Result<EdgeWindow, String> {
+    let mut pairs = Vec::new();
+    let mut more = false;
     for chunk in ids.chunks(IN_CHUNK) {
         let marks = vec!["?"; chunk.len()].join(", ");
         let mut binds = vec![rel.to_owned()];
@@ -1799,17 +1840,23 @@ fn edges_by(
             limit: EDGES_PER_CHUNK,
             newest_first: true,
         })?;
-        out.extend(edge_rows(found)?);
+        let chunk_edges = edge_rows(found);
+        pairs.extend(chunk_edges.pairs);
+        more |= chunk_edges.more;
     }
-    Ok(out)
+    Ok(EdgeWindow { pairs, more })
 }
 
-fn last_contacts(door: &dyn Door, people: &[String]) -> Result<BTreeMap<String, String>, String> {
+fn last_contacts(
+    door: &dyn Door,
+    people: &[String],
+) -> Result<(BTreeMap<String, String>, bool), String> {
     let with = edges_to(door, "with", people)?;
-    if with.is_empty() {
-        return Ok(BTreeMap::new());
+    if with.pairs.is_empty() {
+        return Ok((BTreeMap::new(), with.more));
     }
     let touch_ids: Vec<String> = with
+        .pairs
         .iter()
         .map(|(touch, _)| touch.clone())
         .collect::<BTreeSet<_>>()
@@ -1825,7 +1872,7 @@ fn last_contacts(door: &dyn Door, people: &[String]) -> Result<BTreeMap<String, 
         .map(|(id, _)| id)
         .collect();
     let mut last: BTreeMap<String, String> = BTreeMap::new();
-    for (touch, person) in with {
+    for (touch, person) in with.pairs {
         let Some(at) = starts.get(&touch).filter(|_| live.contains(&touch)) else {
             continue;
         };
@@ -1834,7 +1881,7 @@ fn last_contacts(door: &dyn Door, people: &[String]) -> Result<BTreeMap<String, 
             held.clone_from(at);
         }
     }
-    Ok(last)
+    Ok((last, with.more))
 }
 
 /// A field's type, for the where-language and `compute`.
@@ -1864,38 +1911,39 @@ mod money_boundary_tests {
     }
 }
 
-fn edge_rows(window: crate::native::door::Window) -> Result<Vec<(String, String)>, String> {
-    if window.more {
-        // The context stores links as a complete set. Returning a bounded prefix here would make
-        // the model answer as if the omitted edges did not exist. Door has no edge cursor, so fail
-        // the world read closed until it can provide the complete set.
-        return Err("the linked rows exceed the complete read window".to_owned());
-    }
-    Ok(window
+fn edge_rows(window: crate::native::door::Window) -> EdgeWindow {
+    let pairs = window
         .rows
         .iter()
         .filter_map(|row| Some((text(row, "from_id")?, text(row, "to_id")?)))
-        .collect())
+        .collect();
+    EdgeWindow {
+        pairs,
+        more: window.more,
+    }
 }
 
 #[cfg(test)]
 mod edge_window_tests {
     use super::*;
+    use crate::native::door::Cell;
     use crate::native::door::Window;
-    use centraid_domain::row::Cell;
 
     #[test]
-    fn edge_window_refuses_a_truncated_prefix() {
+    fn edge_window_keeps_bounded_prefix_and_reports_more_when_truncated() {
         let row = BTreeMap::from([
             ("from_id".to_owned(), Cell::Text("a".to_owned())),
             ("to_id".to_owned(), Cell::Text("b".to_owned())),
         ]);
-        assert!(
+        assert_eq!(
             edge_rows(Window {
                 rows: vec![row],
                 more: true
-            })
-            .is_err()
+            }),
+            EdgeWindow {
+                pairs: vec![("a".to_owned(), "b".to_owned())],
+                more: true,
+            }
         );
     }
 
@@ -1909,9 +1957,11 @@ mod edge_window_tests {
             edge_rows(Window {
                 rows: vec![row],
                 more: false
-            })
-            .unwrap(),
-            vec![("a".to_owned(), "b".to_owned())]
+            }),
+            EdgeWindow {
+                pairs: vec![("a".to_owned(), "b".to_owned())],
+                more: false,
+            }
         );
     }
 }
@@ -1919,8 +1969,8 @@ mod edge_window_tests {
 #[cfg(test)]
 mod bounded_reads_tests {
     use super::*;
+    use crate::native::door::Cell;
     use crate::native::door::{Call, Ran, Window};
-    use centraid_domain::row::Cell;
     use serde_json::Value;
     use std::sync::Mutex;
 
@@ -1931,6 +1981,11 @@ mod bounded_reads_tests {
         windows: Vec<(String, usize)>,
         window_queries: Vec<(String, String, Vec<String>, usize)>,
         measurements: Vec<VaultRow>,
+        entities: Vec<VaultRow>,
+        containers: Vec<VaultRow>,
+        photos: Vec<VaultRow>,
+        edges: Vec<VaultRow>,
+        force_edge_more: bool,
     }
 
     struct ReadDoor(Mutex<ReadLog>);
@@ -1961,11 +2016,18 @@ mod bounded_reads_tests {
             let mut log = self.0.lock().unwrap();
             log.filtered
                 .push((table.to_owned(), predicate.to_owned(), binds.to_vec()));
-            if table == "measurement" {
-                Ok(log.measurements.clone())
-            } else {
-                Ok(Vec::new())
-            }
+            let source = match table {
+                "measurement" => return Ok(log.measurements.clone()),
+                "entity" => &log.entities,
+                "container" => &log.containers,
+                "photo" => &log.photos,
+                _ => return Ok(Vec::new()),
+            };
+            Ok(source
+                .iter()
+                .filter(|row| text(row, "id").is_some_and(|id| binds.contains(&id)))
+                .cloned()
+                .collect())
         }
 
         fn window(&self, query: &WindowQuery<'_>) -> Result<Window, String> {
@@ -1989,6 +2051,39 @@ mod bounded_reads_tests {
                     .cloned()
                     .collect::<Vec<_>>();
                 let more = rows.len() > query.limit;
+                rows.truncate(query.limit);
+                return Ok(Window { rows, more });
+            }
+            if query.table == "entity" {
+                let kind = query.binds.first().map(String::as_str);
+                let mut rows = log
+                    .entities
+                    .iter()
+                    .filter(|row| text(row, "kind").as_deref() == kind)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let more = rows.len() > query.limit;
+                rows.truncate(query.limit);
+                return Ok(Window { rows, more });
+            }
+            if query.table == "edge" {
+                let rel = query.binds.first().map(String::as_str);
+                let ids = query.binds.get(1..).unwrap_or(&[]);
+                let column = if query.predicate.contains("to_id IN") {
+                    "to_id"
+                } else {
+                    "from_id"
+                };
+                let mut rows = log
+                    .edges
+                    .iter()
+                    .filter(|row| {
+                        text(row, "rel").as_deref() == rel
+                            && text(row, column).is_some_and(|id| ids.contains(&id))
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let more = rows.len() > query.limit || log.force_edge_more;
                 rows.truncate(query.limit);
                 return Ok(Window { rows, more });
             }
@@ -2156,5 +2251,103 @@ mod bounded_reads_tests {
             ],
             1,
         )));
+    }
+
+    #[test]
+    fn album_with_more_than_512_photos_does_not_brick_world_load() {
+        let door = ReadDoor(Mutex::new(ReadLog::default()));
+        {
+            let mut log = door.0.lock().unwrap();
+            log.entities.push(BTreeMap::from([
+                ("id".to_owned(), Cell::Text("album-1".to_owned())),
+                ("kind".to_owned(), Cell::Text("album".to_owned())),
+                ("title".to_owned(), Cell::Text("Trips".to_owned())),
+                (
+                    "created_at".to_owned(),
+                    Cell::Text("2026-01-01T00:00:00.000Z".to_owned()),
+                ),
+            ]));
+            log.containers.push(BTreeMap::from([
+                ("id".to_owned(), Cell::Text("album-1".to_owned())),
+                ("kind".to_owned(), Cell::Text("album".to_owned())),
+            ]));
+            for n in 0..600 {
+                let id = format!("photo-{n:03}");
+                log.entities.push(BTreeMap::from([
+                    ("id".to_owned(), Cell::Text(id.clone())),
+                    ("kind".to_owned(), Cell::Text("photo".to_owned())),
+                    ("title".to_owned(), Cell::Text(format!("Photo {n}"))),
+                    (
+                        "created_at".to_owned(),
+                        Cell::Text("2026-01-02T00:00:00.000Z".to_owned()),
+                    ),
+                ]));
+                log.photos
+                    .push(BTreeMap::from([("id".to_owned(), Cell::Text(id.clone()))]));
+                log.edges.push(BTreeMap::from([
+                    ("rel".to_owned(), Cell::Text("contains".to_owned())),
+                    ("from_id".to_owned(), Cell::Text("album-1".to_owned())),
+                    ("to_id".to_owned(), Cell::Text(id)),
+                ]));
+            }
+        }
+
+        let world = World::load_pinned(&door, None, &BTreeSet::new())
+            .expect("album with >512 photos must not brick World::load_pinned");
+        assert!(world.row(&(Kind::Album, "album-1".to_owned())).is_some());
+        let photo_count = world
+            .rows
+            .keys()
+            .filter(|(kind, _)| *kind == Kind::Photo)
+            .count();
+        assert_eq!(photo_count, WINDOW_ROWS);
+        let album_edges = world
+            .edges
+            .iter()
+            .filter(|edge| edge.from == (Kind::Album, "album-1".to_owned()))
+            .count();
+        assert_eq!(album_edges, WINDOW_ROWS);
+        assert!(world.older.contains(&Kind::Photo));
+    }
+
+    #[test]
+    fn truncated_edge_window_marks_older_without_failing_world_load() {
+        let door = ReadDoor(Mutex::new(ReadLog::default()));
+        {
+            let mut log = door.0.lock().unwrap();
+            log.force_edge_more = true;
+            log.entities.push(BTreeMap::from([
+                ("id".to_owned(), Cell::Text("album-1".to_owned())),
+                ("kind".to_owned(), Cell::Text("album".to_owned())),
+                ("title".to_owned(), Cell::Text("Trips".to_owned())),
+            ]));
+            log.containers.push(BTreeMap::from([
+                ("id".to_owned(), Cell::Text("album-1".to_owned())),
+                ("kind".to_owned(), Cell::Text("album".to_owned())),
+            ]));
+            log.entities.push(BTreeMap::from([
+                ("id".to_owned(), Cell::Text("photo-1".to_owned())),
+                ("kind".to_owned(), Cell::Text("photo".to_owned())),
+                ("title".to_owned(), Cell::Text("Photo 1".to_owned())),
+            ]));
+            log.photos.push(BTreeMap::from([(
+                "id".to_owned(),
+                Cell::Text("photo-1".to_owned()),
+            )]));
+            log.edges.push(BTreeMap::from([
+                ("rel".to_owned(), Cell::Text("contains".to_owned())),
+                ("from_id".to_owned(), Cell::Text("album-1".to_owned())),
+                ("to_id".to_owned(), Cell::Text("photo-1".to_owned())),
+            ]));
+        }
+
+        let world = World::load_pinned(&door, None, &BTreeSet::new())
+            .expect("truncated edge window must not fail World::load_pinned");
+        assert!(world.older.contains(&Kind::Album));
+        assert!(world.older.contains(&Kind::Photo));
+        assert!(world.edges.iter().any(|edge| {
+            edge.from == (Kind::Album, "album-1".to_owned())
+                && edge.to == (Kind::Photo, "photo-1".to_owned())
+        }));
     }
 }

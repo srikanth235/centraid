@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::action::MAX_TARGETS;
-use centraid_domain::page::PageCursor;
 use centraid_search::Target;
+use centraid_search::page::PageCursor;
 
 use super::field::Fields;
 

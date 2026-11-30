@@ -203,11 +203,12 @@ fn last_answer(
     connection: &rusqlite::Connection,
     thread_id: &str,
 ) -> Result<Option<(i64, String)>> {
+    let thread_bytes = crate::id::parse_id_bytes(thread_id)?;
     Ok(connection
         .query_row(
             "SELECT ordinal, outcome FROM message
               WHERE thread_id = ?1 AND role = 'assistant' ORDER BY ordinal DESC LIMIT 1",
-            [thread_id],
+            [thread_bytes],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?)
@@ -416,24 +417,25 @@ fn insert_message(
     text: &str,
     answer: &AnswerInput,
 ) -> Result<()> {
+    let thread_bytes = crate::id::parse_id_bytes(thread_id)?;
     ctx.connection().execute(
         "INSERT INTO message
            (thread_id, ordinal, role, text, outcome, refusal, notice, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
         rusqlite::params![
-            thread_id,
+            thread_bytes,
             ordinal,
             role,
             text,
             outcome,
             answer.refusal,
             answer.notice,
-            ctx.now,
+            ctx.now_ms,
         ],
     )?;
     for (position, card) in answer.cards.iter().enumerate() {
-        let entity_id = if find(ctx.connection(), &card.entity_id)?.is_some() {
-            Some(card.entity_id.as_str())
+        let entity_bytes = if find(ctx.connection(), &card.entity_id)?.is_some() {
+            Some(crate::id::parse_id_bytes(&card.entity_id)?)
         } else {
             None
         };
@@ -441,10 +443,10 @@ fn insert_message(
             "INSERT INTO message_card (thread_id, ordinal, position, entity_id, qualifier)
              VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![
-                thread_id,
+                thread_bytes,
                 ordinal,
                 i64::try_from(position).unwrap_or(0),
-                entity_id,
+                entity_bytes,
                 card.qualifier,
             ],
         )?;
@@ -463,20 +465,22 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         Some(existing) => (existing, false),
         None => {
             let id = ctx.insert_entity(Kind::Thread, &title_of(&question.text))?;
+            let id_bytes = crate::id::parse_id_bytes(&id)?;
             connection.execute(
                 "INSERT INTO thread (id, scope) VALUES (?1, ?2)",
-                rusqlite::params![id, input.scope_app],
+                rusqlite::params![id_bytes, input.scope_app],
             )?;
             (id, true)
         }
     };
+    let thread_bytes = crate::id::parse_id_bytes(&thread_id)?;
 
     // A REGENERATE REPLACES THE LAST TURN: its two messages (and their attachments, by cascade) go.
     if input.replace_last.unwrap_or(false) && !created {
         let last = last_answer(ctx.connection(), &thread_id)?.map_or(0, |(ordinal, _)| ordinal);
         connection.execute(
             "DELETE FROM message WHERE thread_id = ?1 AND ordinal >= ?2",
-            rusqlite::params![thread_id, (last - 1).max(0)],
+            rusqlite::params![thread_bytes, (last - 1).max(0)],
         )?;
     }
 
@@ -485,11 +489,11 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     connection.execute(
         "UPDATE message SET outcome = 'dismissed', updated_at = ?2
           WHERE thread_id = ?1 AND outcome = 'proposed'",
-        rusqlite::params![thread_id, ctx.now],
+        rusqlite::params![thread_bytes, ctx.now_ms],
     )?;
     let user_ordinal: i64 = connection.query_row(
         "SELECT COALESCE(MAX(ordinal) + 1, 0) FROM message WHERE thread_id = ?1",
-        [&thread_id],
+        [thread_bytes],
         |row| row.get(0),
     )?;
     let assistant_ordinal = user_ordinal + 1;
@@ -515,8 +519,12 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 
     // THE ATTACHMENTS: an entity the engine keeps honest, or a thumbnail rented from the blob plane.
     for (position, attachment) in question.attachments.iter().enumerate() {
-        let entity_id = if let Some(id) = attachment.entity_id.as_deref() {
-            find(connection, id)?.map(|_| id)
+        let entity_bytes = if let Some(id) = attachment.entity_id.as_deref() {
+            if find(connection, id)?.is_some() {
+                Some(crate::id::parse_id_bytes(id)?)
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -525,17 +533,21 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
             .as_deref()
             .map(|uri| keep_thumbnail(ctx, uri))
             .transpose()?;
+        let thumb_bytes = thumb
+            .as_deref()
+            .map(|h| crate::blob::require_hash("thumb", h))
+            .transpose()?;
         connection.execute(
             "INSERT INTO message_attachment (thread_id, ordinal, position, form, label, entity_id, thumb)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
-                thread_id,
+                thread_bytes,
                 user_ordinal,
                 i64::try_from(position).unwrap_or(0),
                 attachment.form,
                 attachment.label,
-                entity_id,
-                thumb,
+                entity_bytes,
+                thumb_bytes.as_ref().map(<[u8; 32]>::as_slice),
             ],
         )?;
     }
@@ -547,7 +559,7 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let released = crate::blob::collect(connection)?;
     let title: String = connection.query_row(
         "SELECT title FROM entity WHERE id = ?1",
-        [&thread_id],
+        [thread_bytes],
         |row| row.get(0),
     )?;
     Ok(json!({
@@ -594,12 +606,13 @@ fn settle_proposal(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
             json!({ "thread_id": input.thread_id, "assistant_ordinal": ordinal, "settled": false }),
         );
     }
+    let thread_bytes = crate::id::parse_id_bytes(&input.thread_id)?;
     // The settled line replaces the proposal's, in the statement that moves the outcome (the trigger
     // lets the outcome move only from `proposed`).
     ctx.connection().execute(
         "UPDATE message SET outcome = ?1, text = COALESCE(?2, text), updated_at = ?3
           WHERE thread_id = ?4 AND ordinal = ?5",
-        rusqlite::params![input.outcome, input.text, ctx.now, input.thread_id, ordinal],
+        rusqlite::params![input.outcome, input.text, ctx.now_ms, thread_bytes, ordinal],
     )?;
     ctx.touch(&input.thread_id)?;
     Ok(json!({ "thread_id": input.thread_id, "assistant_ordinal": ordinal, "settled": true }))
@@ -609,7 +622,7 @@ fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let ids: Vec<String> = ctx
         .connection()
         .prepare("SELECT id FROM thread")?
-        .query_map([], |row| row.get(0))?
+        .query_map([], |row| crate::id::get_id(row, 0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut purged = Vec::new();
     for id in &ids {

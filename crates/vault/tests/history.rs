@@ -21,6 +21,15 @@ use serde_json::{Value, json};
 
 const AT: &str = "2026-03-01T09:00:00.000Z";
 
+fn at_ms() -> i64 {
+    centraid_vault::clock::parse_iso_ms(AT).expect("AT")
+}
+
+fn id_hex(s: &str) -> String {
+    let bytes = centraid_vault::id::parse_id_bytes(s).expect("id");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 struct World {
     scratch: common::Scratch,
     registry: Registry,
@@ -46,13 +55,18 @@ struct Rev {
 /// command; what is proved here is the history's door, which does not care who wrote the rows.)
 fn edit_note(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<Value> {
     let id = ctx.required_str("id")?.to_owned();
+    let id_bytes = centraid_vault::id::parse_id_bytes(&id)?;
     if let Some(body) = ctx.input.get("body").and_then(Value::as_str) {
-        ctx.connection()
-            .execute("UPDATE note SET body = ?2 WHERE id = ?1", [&id, body])?;
+        ctx.connection().execute(
+            "UPDATE note SET body = ?2 WHERE id = ?1",
+            rusqlite::params![id_bytes, body],
+        )?;
     }
     if let Some(title) = ctx.input.get("title").and_then(Value::as_str) {
-        ctx.connection()
-            .execute("UPDATE entity SET title = ?2 WHERE id = ?1", [&id, title])?;
+        ctx.connection().execute(
+            "UPDATE entity SET title = ?2 WHERE id = ?1",
+            rusqlite::params![id_bytes, title],
+        )?;
     }
     ctx.touch(&id)?;
     Ok(json!({ "id": id }))
@@ -187,7 +201,7 @@ impl World {
     /// An entity of `kind` and its kind row, made in one commit.
     fn make(&self, kind: Kind, title: &str, parent: Option<&str>, kind_row: &str) -> String {
         let id = self.mint();
-        let kind_row = kind_row.replace("{id}", &id);
+        let kind_row = kind_row.replace("'{id}'", &format!("X'{}'", id_hex(&id)));
         self.commit(|tx| {
             tx.insert_entity_in(&id, kind, title, parent, AT)?;
             tx.connection().execute_batch(&kind_row)?;
@@ -200,7 +214,7 @@ impl World {
     fn blob(&self, seed: &str) -> String {
         let hash = centraid_vault::blob::content_digest(seed.as_bytes());
         self.sql(&format!(
-            "INSERT INTO blob (hash, size) VALUES ('{hash}', {}) ON CONFLICT (hash) DO NOTHING",
+            "INSERT INTO blob (hash, size) VALUES (X'{hash}', {}) ON CONFLICT (hash) DO NOTHING",
             seed.len()
         ));
         hash
@@ -214,6 +228,7 @@ impl World {
     }
 
     fn revisions(&self, id: &str) -> Vec<Rev> {
+        let id_bytes = centraid_vault::id::parse_id_bytes(id).expect("id");
         self.scratch
             .vault
             .read(|c| {
@@ -222,19 +237,21 @@ impl World {
                        FROM revision WHERE entity_id = ?1 ORDER BY seq",
                 )?;
                 let rows = statement
-                    .query_map([id], |row| {
+                    .query_map([id_bytes], |row| {
                         let state: String = row.get(6)?;
                         Ok(Rev {
                             seq: row.get(0)?,
-                            at: row.get(1)?,
+                            at: centraid_vault::clock::format_iso_ms(row.get::<_, i64>(1)?),
                             actor: row.get(2)?,
-                            origin_id: row.get(3)?,
+                            origin_id: centraid_vault::id::get_opt_id(row, 3)?,
                             cause: row.get(4)?,
                             shape: row.get(5)?,
                             state: serde_json::from_str(&state).expect("a state is JSON"),
                             body: row.get(7)?,
                             autosave: row.get(8)?,
-                            touched_at: row.get(9)?,
+                            touched_at: row
+                                .get::<_, Option<i64>>(9)?
+                                .map(centraid_vault::clock::format_iso_ms),
                         })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -245,15 +262,16 @@ impl World {
 
     /// `(slot, blob, media_type)` of a version, by slot.
     fn kept_blobs(&self, id: &str, seq: i64) -> Vec<(String, String, Option<String>)> {
+        let id_bytes = centraid_vault::id::parse_id_bytes(id).expect("id");
         self.scratch
             .vault
             .read(|c| {
                 let mut statement = c.prepare(
-                    "SELECT slot, blob, media_type FROM revision_blob
+                    "SELECT slot, lower(hex(blob)), media_type FROM revision_blob
                       WHERE entity_id = ?1 AND seq = ?2 ORDER BY slot",
                 )?;
                 let rows = statement
-                    .query_map(rusqlite::params![id, seq], |row| {
+                    .query_map(rusqlite::params![id_bytes, seq], |row| {
                         Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -287,27 +305,30 @@ impl World {
     }
 
     fn stamp(&self, id: &str) -> String {
+        let id_bytes = centraid_vault::id::parse_id_bytes(id).expect("id");
         self.scratch
             .vault
             .read(|c| {
-                Ok(
-                    c.query_row("SELECT updated_at FROM entity WHERE id = ?1", [id], |row| {
-                        row.get(0)
-                    })?,
-                )
+                let ms: i64 = c.query_row(
+                    "SELECT updated_at FROM entity WHERE id = ?1",
+                    [id_bytes],
+                    |row| row.get(0),
+                )?;
+                Ok(centraid_vault::clock::format_iso_ms(ms))
             })
             .expect("a stamp")
     }
 
     fn home(&self, id: &str) -> Option<String> {
+        let id_bytes = centraid_vault::id::parse_id_bytes(id).expect("id");
         self.scratch
             .vault
             .read(|c| {
-                Ok(
-                    c.query_row("SELECT parent_id FROM entity WHERE id = ?1", [id], |row| {
-                        row.get(0)
-                    })?,
-                )
+                Ok(c.query_row(
+                    "SELECT parent_id FROM entity WHERE id = ?1",
+                    [id_bytes],
+                    |row| centraid_vault::id::get_opt_id(row, 0),
+                )?)
             })
             .expect("a home")
     }
@@ -329,9 +350,11 @@ fn change(version: &Version, field: &str) -> (Value, Value) {
 /// A followed origin of a system that fills nothing, for a store's revisions to name.
 fn origin(w: &World, system: &str) -> String {
     let id = w.mint();
+    let at = at_ms();
     w.sql(&format!(
         "INSERT INTO origin (id, system, ref, label, created_at)
-         VALUES ('{id}', '{system}', 'ref-{id}', 'Phone', '{AT}')"
+         VALUES (X'{}', '{system}', 'ref-{id}', 'Phone', {at})",
+        id_hex(&id)
     ));
     id
 }
@@ -458,6 +481,7 @@ fn every_blob_column_is_a_slot_or_omitted() {
 fn every_revision_names_who_made_it_and_the_door_says_so() {
     let w = World::new("actors");
     let note = w.note("One", "", None);
+    let note_bytes = centraid_vault::id::parse_id_bytes(&note).expect("id");
     let origin_id = origin(&w, "contacts");
 
     w.ok("entity.retitle", json!({"id": note, "title": "Two"}));
@@ -475,8 +499,10 @@ fn every_revision_names_who_made_it_and_the_door_says_so() {
     );
     // A raw commit says who it is by what the caller told the door, not by what it writes.
     w.commit_as(Actor::Assistant, |tx| {
-        tx.connection()
-            .execute("UPDATE entity SET title = 'Five' WHERE id = ?1", [&note])?;
+        tx.connection().execute(
+            "UPDATE entity SET title = 'Five' WHERE id = ?1",
+            [note_bytes],
+        )?;
         Ok(())
     });
     w.commit_as(
@@ -484,14 +510,17 @@ fn every_revision_names_who_made_it_and_the_door_says_so() {
             origin_id: origin_id.clone(),
         },
         |tx| {
-            tx.connection()
-                .execute("UPDATE entity SET title = 'Six' WHERE id = ?1", [&note])?;
+            tx.connection().execute(
+                "UPDATE entity SET title = 'Six' WHERE id = ?1",
+                [note_bytes],
+            )?;
             Ok(())
         },
     );
     // A commit that says nothing is the member's.
     w.sql(&format!(
-        "UPDATE entity SET title = 'Seven' WHERE id = '{note}'"
+        "UPDATE entity SET title = 'Seven' WHERE id = X'{}'",
+        id_hex(&note)
     ));
 
     let revisions = w.revisions(&note);
@@ -561,7 +590,9 @@ fn a_hosts_snapshot_holds_its_title_home_kind_row_and_owned_children_only() {
     );
     w.sql(&format!(
         "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
-         VALUES ('cp-1', '{person}', 'email', 'a@x.org', 'a@x.org', 1)"
+         VALUES (X'{}', X'{}', 'email', 'a@x.org', 'a@x.org', 1)",
+        id_hex("cp-1"),
+        id_hex(&person)
     ));
     // Things that decorate the record but are not its own: a hand-made link, a tag edge.
     let (a, b) = if person < other {
@@ -569,8 +600,12 @@ fn a_hosts_snapshot_holds_its_title_home_kind_row_and_owned_children_only() {
     } else {
         (&other, &person)
     };
+    let at = at_ms();
     w.sql(&format!(
-        "INSERT INTO link (a, b, created_at) VALUES ('{a}', '{b}', '{AT}')"
+        "INSERT INTO edge (from_id, rel, to_id, label_id, created_at)
+         VALUES (X'{}', 'linked', X'{}', x'', {at})",
+        id_hex(a),
+        id_hex(b)
     ));
     let _ = notebook;
 
@@ -601,7 +636,11 @@ fn a_hosts_snapshot_holds_its_title_home_kind_row_and_owned_children_only() {
 
     // A link made or broken is nobody's version.
     let before = w.revision_count();
-    w.sql(&format!("DELETE FROM link WHERE a = '{a}' AND b = '{b}'"));
+    w.sql(&format!(
+        "DELETE FROM edge WHERE from_id = X'{}' AND rel = 'linked' AND to_id = X'{}'",
+        id_hex(a),
+        id_hex(b)
+    ));
     assert_eq!(w.revision_count(), before, "a link is outside a snapshot");
 }
 
@@ -614,16 +653,19 @@ fn setting_a_budget_writes_no_copy_of_the_categorys_other_budgets_or_rules() {
         None,
         "INSERT INTO concept (id, kind, key) VALUES ('{id}', 'category', 'groceries')",
     );
+    let at = at_ms();
+    let cat_hex = id_hex(&category);
+    let r1_hex = id_hex("r1");
     w.sql(&format!(
         "INSERT INTO budget (category_id, month, amount_minor) VALUES
-           ('{category}', '2026-01', 100), ('{category}', '2026-02', 200), ('{category}', '2026-03', 300);
-         INSERT INTO rule (id, pattern, category_id, position, created_at)
-           VALUES ('r1', '{{\"v\":1,\"match\":\"contains\",\"text\":\"coffee\"}}', '{category}', 1, '{AT}')"
+           (X'{cat_hex}', '2026-01', 100), (X'{cat_hex}', '2026-02', 200), (X'{cat_hex}', '2026-03', 300);
+         INSERT INTO rule (id, match_mode, match_text, category_id, position, created_at)
+           VALUES (X'{r1_hex}', 'contains', 'coffee', X'{cat_hex}', 1, {at})"
     ));
     let stamp = w.stamp(&category);
     w.sql(&format!(
-        "UPDATE budget SET amount_minor = 999 WHERE category_id = '{category}' AND month = '2026-02';
-         DELETE FROM rule WHERE id = 'r1'"
+        "UPDATE budget SET amount_minor = 999 WHERE category_id = X'{cat_hex}' AND month = '2026-02';
+         DELETE FROM rule WHERE id = X'{r1_hex}'"
     ));
     assert_eq!(
         w.revision_count(),
@@ -675,9 +717,11 @@ fn a_version_written_in_a_newer_grammar_is_refused_not_misread() {
     let w = World::new("grammar-version");
     let note = w.note("One", "", None);
     w.ok("entity.retitle", json!({"id": note, "title": "Two"}));
+    let at = at_ms();
     w.sql(&format!(
         "INSERT INTO revision (entity_id, seq, at, actor, shape, state)
-         VALUES ('{note}', 2, '{AT}', 'member', {}, '{{}}')",
+         VALUES (X'{}', 2, {at}, 'member', {}, '{{}}')",
+        id_hex(&note),
         SHAPE_VERSION + 1
     ));
     let read = w
@@ -729,12 +773,13 @@ fn assert_slot_kept_and_restored(
     let state = w.version_state(id, last.seq);
     assert!(state.to_string().contains(old), "{state}");
     // The blob is held while the version is (a purge of the blob is refused).
+    let old_bytes = centraid_vault::blob::decode_hash(old).expect("hex hash");
     assert!(
         w.scratch
             .vault
             .commit(|tx| {
                 tx.connection()
-                    .execute("DELETE FROM blob WHERE hash = ?1", [old])?;
+                    .execute("DELETE FROM blob WHERE hash = ?1", [old_bytes.as_slice()])?;
                 Ok(())
             })
             .is_err(),
@@ -767,18 +812,19 @@ fn a_documents_bytes_and_media_type_are_a_slot() {
         "Notes",
         None,
         &format!(
-            "INSERT INTO document (id, blob, media_type) VALUES ('{{id}}', '{one}', 'text/plain')"
+            "INSERT INTO document (id, blob, media_type) VALUES ('{{id}}', X'{one}', 'text/plain')"
         ),
     );
+    let hx = id_hex(&id);
     assert_slot_kept_and_restored(
         &w,
         &id,
         "blob",
         &one,
         &two,
-        &format!("SELECT blob FROM document WHERE id = '{id}'"),
+        &format!("SELECT lower(hex(blob)) FROM document WHERE id = X'{hx}'"),
         &format!(
-            "UPDATE document SET blob = '{two}', media_type = 'text/markdown' WHERE id = '{id}'"
+            "UPDATE document SET blob = X'{two}', media_type = 'text/markdown' WHERE id = X'{hx}'"
         ),
     );
     let revisions = w.revisions(&id);
@@ -790,7 +836,7 @@ fn a_documents_bytes_and_media_type_are_a_slot() {
     assert!(revisions[0].state["document"].get("media_type").is_none());
     assert_eq!(
         w.one::<String>(&format!(
-            "SELECT media_type FROM document WHERE id = '{id}'"
+            "SELECT media_type FROM document WHERE id = X'{hx}'"
         )),
         "text/plain"
     );
@@ -804,16 +850,17 @@ fn a_persons_avatar_is_a_slot() {
         Kind::Person,
         "Alex",
         None,
-        &format!("INSERT INTO person (id, avatar) VALUES ('{{id}}', '{one}')"),
+        &format!("INSERT INTO person (id, avatar) VALUES ('{{id}}', X'{one}')"),
     );
+    let hx = id_hex(&id);
     assert_slot_kept_and_restored(
         &w,
         &id,
         "avatar",
         &one,
         &two,
-        &format!("SELECT avatar FROM person WHERE id = '{id}'"),
-        &format!("UPDATE person SET avatar = '{two}' WHERE id = '{id}'"),
+        &format!("SELECT lower(hex(avatar)) FROM person WHERE id = X'{hx}'"),
+        &format!("UPDATE person SET avatar = X'{two}' WHERE id = X'{hx}'"),
     );
 }
 
@@ -824,14 +871,15 @@ fn a_containers_cover_is_a_view_and_no_version_keeps_it() {
     let w = World::new("slot-cover");
     let (one, two) = (w.blob("cover one"), w.blob("cover two"));
     let id = w.container("album", "Trip", None);
+    let hx = id_hex(&id);
     w.sql(&format!(
-        "UPDATE container SET cover = '{one}' WHERE id = '{id}'"
+        "UPDATE container SET cover = X'{one}' WHERE id = X'{hx}'"
     ));
     w.sql(&format!(
-        "UPDATE container SET cover = '{two}' WHERE id = '{id}'"
+        "UPDATE container SET cover = X'{two}' WHERE id = X'{hx}'"
     ));
     w.sql(&format!(
-        "UPDATE entity SET title = 'Trip 2' WHERE id = '{id}'"
+        "UPDATE entity SET title = 'Trip 2' WHERE id = X'{hx}'"
     ));
     assert!(centraid_vault::history::blob_slot("container", "cover").is_none());
     assert!(
@@ -841,7 +889,7 @@ fn a_containers_cover_is_a_view_and_no_version_keeps_it() {
     );
     assert_eq!(
         w.one::<i64>(&format!(
-            "SELECT COUNT(*) FROM revision_blob WHERE entity_id = '{id}'"
+            "SELECT COUNT(*) FROM revision_blob WHERE entity_id = X'{hx}'"
         )),
         0
     );
@@ -851,23 +899,25 @@ fn a_containers_cover_is_a_view_and_no_version_keeps_it() {
 fn a_photos_motion_clip_is_a_slot() {
     let w = World::new("slot-motion");
     let (file, one, two) = (w.blob("still"), w.blob("clip one"), w.blob("clip two"));
+    let at = at_ms();
     let id = w.make(
         Kind::Photo,
         "Beach",
         None,
         &format!(
-            "INSERT INTO photo (id, blob, media_type, form, motion_blob)
-             VALUES ('{{id}}', '{file}', 'image/jpeg', 'photo', '{one}')"
+            "INSERT INTO photo (id, blob, media_type, form, effective_at, motion_blob)
+             VALUES ('{{id}}', X'{file}', 'image/jpeg', 'photo', {at}, X'{one}')"
         ),
     );
+    let hx = id_hex(&id);
     assert_slot_kept_and_restored(
         &w,
         &id,
         "motion",
         &one,
         &two,
-        &format!("SELECT motion_blob FROM photo WHERE id = '{id}'"),
-        &format!("UPDATE photo SET motion_blob = '{two}' WHERE id = '{id}'"),
+        &format!("SELECT lower(hex(motion_blob)) FROM photo WHERE id = X'{hx}'"),
+        &format!("UPDATE photo SET motion_blob = X'{two}' WHERE id = X'{hx}'"),
     );
     // The still is the photograph's identity: never a state, never a slot.
     assert!(
@@ -882,13 +932,19 @@ fn a_note_asset_is_a_slot_per_row_and_a_removed_asset_comes_back() {
     let w = World::new("slot-asset");
     let (one, two) = (w.blob("asset one"), w.blob("asset two"));
     let note = w.note("Trip", "see the map", None);
+    let mut as1 = w.mint();
+    let mut as2 = w.mint();
+    if as1 > as2 {
+        std::mem::swap(&mut as1, &mut as2);
+    }
+    let (as1_hx, as2_hx, note_hx) = (id_hex(&as1), id_hex(&as2), id_hex(&note));
     w.sql(&format!(
         "INSERT INTO note_asset (id, note_id, blob, name, media_type, position)
-         VALUES ('as-1', '{note}', '{one}', 'map.png', 'image/png', 1),
-                ('as-2', '{note}', '{two}', 'tickets.pdf', 'application/pdf', 2)"
+         VALUES (X'{as1_hx}', X'{note_hx}', X'{one}', 'map.png', 'image/png', 1),
+                (X'{as2_hx}', X'{note_hx}', X'{two}', 'tickets.pdf', 'application/pdf', 2)"
     ));
     // One asset is removed: the version names both, by the row's id.
-    w.sql("DELETE FROM note_asset WHERE id = 'as-1'");
+    w.sql(&format!("DELETE FROM note_asset WHERE id = X'{as1_hx}'"));
     // Version 1 is the note before its assets arrived; version 2 holds both.
     let revisions = w.revisions(&note);
     assert_eq!(revisions.len(), 2);
@@ -897,12 +953,12 @@ fn a_note_asset_is_a_slot_per_row_and_a_removed_asset_comes_back() {
         kept,
         [
             (
-                "asset:as-1".to_owned(),
+                format!("asset:{as1}"),
                 one.clone(),
                 Some("image/png".to_owned())
             ),
             (
-                "asset:as-2".to_owned(),
+                format!("asset:{as2}"),
                 two.clone(),
                 Some("application/pdf".to_owned())
             ),
@@ -915,19 +971,24 @@ fn a_note_asset_is_a_slot_per_row_and_a_removed_asset_comes_back() {
     let out = w.ok("history.restore_version", json!({"id": note, "seq": 2}));
     assert_eq!(out["restored"], json!(true), "{out}");
     assert_eq!(
-        w.one::<String>("SELECT blob FROM note_asset WHERE id = 'as-1'"),
+        w.one::<String>(&format!(
+            "SELECT lower(hex(blob)) FROM note_asset WHERE id = X'{as1_hx}'"
+        )),
         one
     );
     assert_eq!(
-        w.one::<String>("SELECT media_type FROM note_asset WHERE id = 'as-1'"),
+        w.one::<String>(&format!(
+            "SELECT media_type FROM note_asset WHERE id = X'{as1_hx}'"
+        )),
         "image/png"
     );
 }
 
 /// A sealed Locker item fixture: one key generation, an item, a plain field and a sealed file.
-fn locker_item(w: &World, file: &str) -> String {
+fn locker_item(w: &World, file: &str) -> (String, String) {
+    let at = at_ms();
     w.sql(&format!(
-        "INSERT INTO locker_key (id, key_id, created_at) VALUES (1, 'k1', '{AT}')"
+        "INSERT INTO locker_key (key_id, created_at) VALUES ('k1', {at})"
     ));
     let id = w.make(
         Kind::LockerItem,
@@ -935,38 +996,47 @@ fn locker_item(w: &World, file: &str) -> String {
         None,
         "INSERT INTO locker_item (id, type) VALUES ('{id}', 'document')",
     );
+    let field_id = w.mint();
+    let (field_hx, id_hx) = (id_hex(&field_id), id_hex(&id));
     w.sql(&format!(
         "INSERT INTO locker_item_field (id, item_id, label, kind, value_sealed, value_blob, key_id,
                                        value_set_at, created_at, updated_at)
-         VALUES ('f-file', '{id}', 'Scan', 'file', 'lk1:AAAA', '{file}', 'k1', '{AT}', '{AT}', '{AT}')"
+         VALUES (X'{field_hx}', X'{id_hx}', 'Scan', 'file', 'lk1:AAAA', X'{file}', 'k1', {at}, {at}, {at})"
     ));
-    id
+    (id, field_id)
 }
 
 #[test]
 fn a_locker_sealed_file_is_a_slot_per_field_and_stays_sealed() {
     let w = World::new("slot-locker");
     let (one, two) = (w.blob("sealed file one"), w.blob("sealed file two"));
-    let id = locker_item(&w, &one);
+    let (id, field_id) = locker_item(&w, &one);
+    let field_hx = id_hex(&field_id);
+    let at = at_ms();
     assert_slot_kept_and_restored(
         &w,
         &id,
-        "field:f-file",
+        &format!("field:{field_id}"),
         &one,
         &two,
-        "SELECT value_blob FROM locker_item_field WHERE id = 'f-file'",
+        &format!("SELECT lower(hex(value_blob)) FROM locker_item_field WHERE id = X'{field_hx}'"),
         &format!(
-            "UPDATE locker_item_field SET value_blob = '{two}', value_sealed = 'lk1:BBBB',
-                    updated_at = '{AT}' WHERE id = 'f-file'"
+            "UPDATE locker_item_field SET value_blob = X'{two}', value_sealed = 'lk1:BBBB',
+                    updated_at = {at} WHERE id = X'{field_hx}'"
         ),
     );
     // The sealed cell came back as the ciphertext it was, and the read masks it.
     assert_eq!(
-        w.one::<String>("SELECT value_sealed FROM locker_item_field WHERE id = 'f-file'"),
+        w.one::<String>(&format!(
+            "SELECT value_sealed FROM locker_item_field WHERE id = X'{field_hx}'"
+        )),
         "lk1:AAAA"
     );
     let versions = w.versions(&id);
-    let (before, after) = change(&versions[1], "locker_item_field[f-file].value_sealed");
+    let (before, after) = change(
+        &versions[1],
+        &format!("locker_item_field[{field_id}].value_sealed"),
+    );
     assert_eq!(
         (before, after),
         (json!(history::MASK), json!(history::MASK)),
@@ -1089,20 +1159,22 @@ fn no_hash_is_stored_inside_a_state_or_a_cause() {
         "Doc",
         None,
         &format!(
-            "INSERT INTO document (id, blob, media_type) VALUES ('{{id}}', '{one}', 'text/plain')"
+            "INSERT INTO document (id, blob, media_type) VALUES ('{{id}}', X'{one}', 'text/plain')"
         ),
     );
     w.sql(&format!(
-        "UPDATE document SET blob = '{two}' WHERE id = '{doc}'"
+        "UPDATE document SET blob = X'{two}' WHERE id = X'{}'",
+        id_hex(&doc)
     ));
     let person = w.make(
         Kind::Person,
         "Alex",
         None,
-        &format!("INSERT INTO person (id, avatar) VALUES ('{{id}}', '{one}')"),
+        &format!("INSERT INTO person (id, avatar) VALUES ('{{id}}', X'{one}')"),
     );
     w.sql(&format!(
-        "UPDATE person SET avatar = NULL WHERE id = '{person}'"
+        "UPDATE person SET avatar = NULL WHERE id = X'{}'",
+        id_hex(&person)
     ));
     let texts: Vec<String> = w
         .scratch
@@ -1146,15 +1218,16 @@ fn an_empty_slot_is_kept_as_null_and_a_restore_clears_it() {
         None,
         "INSERT INTO person (id) VALUES ('{id}')",
     );
+    let hx = id_hex(&id);
     w.sql(&format!(
-        "UPDATE person SET avatar = '{one}' WHERE id = '{id}'"
+        "UPDATE person SET avatar = X'{one}' WHERE id = X'{hx}'"
     ));
     let held = &w.revisions(&id)[0];
     assert_eq!(held.state["person"].get("avatar"), Some(&Value::Null));
     assert!(w.kept_blobs(&id, 1).is_empty());
     w.ok("history.restore_version", json!({"id": id, "seq": 1}));
     assert_eq!(
-        w.one::<Option<String>>(&format!("SELECT avatar FROM person WHERE id = '{id}'")),
+        w.one::<Option<String>>(&format!("SELECT avatar FROM person WHERE id = X'{hx}'")),
         None
     );
     // What the restore replaced is kept, with the avatar it named.
@@ -1172,7 +1245,7 @@ fn document(w: &World, title: &str, folder: Option<&str>, blob: &str) -> String 
         title,
         folder,
         &format!(
-            "INSERT INTO document (id, blob, media_type) VALUES ('{{id}}', '{blob}', 'text/plain')"
+            "INSERT INTO document (id, blob, media_type) VALUES ('{{id}}', X'{blob}', 'text/plain')"
         ),
     )
 }
@@ -1186,7 +1259,8 @@ fn a_restore_writes_the_state_back_through_the_same_tables_and_is_itself_undone_
     let doc = document(&w, "First", Some(&a), &blob);
     w.ok("entity.retitle", json!({"id": doc, "title": "Second"}));
     w.sql(&format!(
-        "UPDATE document SET media_type = 'text/markdown' WHERE id = '{doc}'"
+        "UPDATE document SET media_type = 'text/markdown' WHERE id = X'{}'",
+        id_hex(&doc)
     ));
     w.ok("entity.move", json!({"id": doc, "parent": b}));
     assert_eq!(w.revisions(&doc).len(), 3);
@@ -1362,7 +1436,8 @@ fn restore_many_mixes_restored_and_created_items_in_one_undo() {
     assert_eq!(w.state(&doc)["entity"]["title"], "Original");
     assert_eq!(
         w.one::<i64>(&format!(
-            "SELECT COUNT(*) FROM entity WHERE id = '{created}' AND deleted_at IS NOT NULL"
+            "SELECT COUNT(*) FROM entity WHERE id = X'{}' AND deleted_at IS NOT NULL",
+            id_hex(&created)
         )),
         1
     );
@@ -1405,7 +1480,8 @@ fn restore_many_preflights_more_than_one_chunk_before_any_write() {
     assert_eq!(out["trashed"].as_array().unwrap().len(), COUNT);
     assert!(records.iter().all(|id| {
         w.one::<i64>(&format!(
-            "SELECT COUNT(*) FROM entity WHERE id = '{id}' AND deleted_at IS NOT NULL"
+            "SELECT COUNT(*) FROM entity WHERE id = X'{}' AND deleted_at IS NOT NULL",
+            id_hex(id)
         )) == 1
     }));
 }
@@ -1468,10 +1544,12 @@ fn a_restore_refuses_a_version_that_is_not_there_and_a_trashed_record() {
     w.refused("history.restore_version", json!({"id": note, "seq": 1}));
     // The database says the same of a blob claim on a version that is not there.
     let hash = w.blob("x");
+    let hash_bytes = centraid_vault::blob::decode_hash(&hash).expect("32-byte hash");
+    let note_bytes = centraid_vault::id::parse_id_bytes(&note).expect("note id");
     let refused = w.scratch.vault.commit(|tx| {
         tx.connection().execute(
             "INSERT INTO revision_blob (entity_id, seq, slot, blob) VALUES (?1, 99, 'blob', ?2)",
-            [&note, &hash],
+            rusqlite::params![note_bytes.as_slice(), hash_bytes.as_slice()],
         )?;
         Ok(())
     });
@@ -1485,7 +1563,8 @@ fn undoing_the_last_change_and_a_named_one_that_nothing_has_changed_again() {
     let doc = document(&w, "One", None, &blob);
     w.ok("entity.retitle", json!({"id": doc, "title": "Two"}));
     w.sql(&format!(
-        "UPDATE document SET media_type = 'text/markdown' WHERE id = '{doc}'"
+        "UPDATE document SET media_type = 'text/markdown' WHERE id = X'{}'",
+        id_hex(&doc)
     ));
     // Undo the newest.
     w.ok("history.undo", json!({"id": doc}));
@@ -1514,7 +1593,8 @@ fn a_named_undo_allows_a_later_change_to_an_unrelated_field() {
     w.ok("entity.retitle", json!({ "id": doc, "title": "Two" }));
     let retitle_seq = w.revisions(&doc)[0].seq;
     w.sql(&format!(
-        "UPDATE document SET media_type = 'text/markdown' WHERE id = '{doc}'"
+        "UPDATE document SET media_type = 'text/markdown' WHERE id = X'{}'",
+        id_hex(&doc)
     ));
 
     // A later revision exists, but it changed a separate field and must not block this Undo.
@@ -1613,7 +1693,8 @@ fn the_words_of_a_refused_stale_save_are_kept_beside_the_record_as_it_is() {
 fn starring_pinning_archiving_and_a_locker_use_write_no_revision_and_leave_updated_at_alone() {
     let w = World::new("flags");
     let note = w.note("Plan", "words", None);
-    let item = locker_item(&w, &w.blob("scan"));
+    let (item, _) = locker_item(&w, &w.blob("scan"));
+    let item_hx = id_hex(&item);
     // Settle: nothing owed from creation.
     let (stamp, item_stamp, count) = (w.stamp(&note), w.stamp(&item), w.revision_count());
     let item_versions = w.revisions(&item).len();
@@ -1622,7 +1703,7 @@ fn starring_pinning_archiving_and_a_locker_use_write_no_revision_and_leave_updat
     }
     w.ok("flag.clear", json!({"id": note, "flag": "starred"}));
     w.sql(&format!(
-        "UPDATE locker_item SET last_used_at = '2026-03-02T10:00:00.000Z' WHERE id = '{item}'"
+        "UPDATE locker_item SET last_used_at = 1772445600000 WHERE id = X'{item_hx}'"
     ));
     assert_eq!(w.revision_count(), count, "no flag or use is a version");
     assert_eq!(w.stamp(&note), stamp, "no flag moves updated_at");
@@ -1633,7 +1714,7 @@ fn starring_pinning_archiving_and_a_locker_use_write_no_revision_and_leave_updat
     assert!(!held.state.to_string().contains("_at"));
     // A real edit of a Locker item still is one.
     w.sql(&format!(
-        "UPDATE locker_item SET compromised = 1 WHERE id = '{item}'"
+        "UPDATE locker_item SET compromised = 1 WHERE id = X'{item_hx}'"
     ));
     assert_eq!(w.revisions(&item).len(), item_versions + 1);
 }
@@ -1655,7 +1736,10 @@ fn an_unchanged_commit_writes_zero_versions_and_creating_many_writes_none() {
         "probe.note_edit",
         json!({"id": note, "title": "Plan", "body": "words"}),
     );
-    w.sql(&format!("UPDATE note SET body = body WHERE id = '{note}'"));
+    w.sql(&format!(
+        "UPDATE note SET body = body WHERE id = X'{}'",
+        id_hex(&note)
+    ));
     assert_eq!(w.revision_count(), 0);
     w.ok("entity.trash", json!({"id": note}));
     w.ok("entity.restore", json!({"id": note}));
@@ -1721,11 +1805,12 @@ fn a_purge_takes_the_history_with_it() {
         "Doc",
         None,
         &format!(
-            "INSERT INTO document (id, blob, media_type) VALUES ('{{id}}', '{one}', 'text/plain')"
+            "INSERT INTO document (id, blob, media_type) VALUES ('{{id}}', X'{one}', 'text/plain')"
         ),
     );
     w.sql(&format!(
-        "UPDATE document SET blob = '{two}' WHERE id = '{doc}'"
+        "UPDATE document SET blob = X'{two}' WHERE id = X'{}'",
+        id_hex(&doc)
     ));
     assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM revision_blob"), 1);
     w.ok("entity.trash", json!({"id": doc}));
@@ -1773,10 +1858,11 @@ fn quiet_saves_within_the_session_are_one_version_holding_the_state_before_it() 
     assert_ne!(folded[0].touched_at, None);
     assert_eq!(w.state(&note)["note"]["body"], "abc");
     // The database holds that line: nothing but `touched_at` of a revision may move.
+    let note_bytes = centraid_vault::id::parse_id_bytes(&note).expect("note id");
     let refused = w.scratch.vault.commit(|tx| {
         tx.connection().execute(
             "UPDATE revision SET state = '{}' WHERE entity_id = ?1",
-            [&note],
+            [note_bytes.as_slice()],
         )?;
         Ok(())
     });

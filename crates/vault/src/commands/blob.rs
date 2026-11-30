@@ -96,15 +96,22 @@ fn pre_drop(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 /// The file a variant of `blob` holds now (zero or one hash): what a write or a drop may release.
 fn replaced_file(ctx: &CommandCtx<'_, '_>, blob: &str, variant: &str) -> Result<Vec<String>> {
     use rusqlite::OptionalExtension as _;
-    let held: Option<Option<String>> = ctx
+    let Some(blob_bytes) = blob::decode_hash(blob) else {
+        return Ok(Vec::new());
+    };
+    let held: Option<Option<Vec<u8>>> = ctx
         .connection()
         .query_row(
             "SELECT out FROM derivative WHERE blob = ?1 AND variant = ?2",
-            [blob, variant],
+            rusqlite::params![blob_bytes.as_slice(), variant],
             |row| row.get(0),
         )
         .optional()?;
-    Ok(held.flatten().into_iter().collect())
+    Ok(held
+        .flatten()
+        .map(|b| blob::encode_hash(&b))
+        .into_iter()
+        .collect())
 }
 
 #[derive(serde::Deserialize)]
@@ -156,10 +163,14 @@ struct DropDerivativeInput {
 fn drop_derivative(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: DropDerivativeInput = ctx.parse_input()?;
     let replaced = replaced_file(ctx, &input.blob, &input.variant)?;
-    let removed = ctx.connection().execute(
-        "DELETE FROM derivative WHERE blob = ?1 AND variant = ?2",
-        [input.blob.as_str(), input.variant.as_str()],
-    )?;
+    let removed = if let Some(blob_bytes) = blob::decode_hash(&input.blob) {
+        ctx.connection().execute(
+            "DELETE FROM derivative WHERE blob = ?1 AND variant = ?2",
+            rusqlite::params![blob_bytes.as_slice(), input.variant.as_str()],
+        )?
+    } else {
+        0
+    };
     for owner in blob::owners_of_blob(ctx.connection(), &input.blob)? {
         ctx.mark_for_index(&owner);
     }

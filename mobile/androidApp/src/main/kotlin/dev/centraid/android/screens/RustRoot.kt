@@ -149,9 +149,6 @@ internal class RustRoot {
 
     internal fun toldVault(told: HomeEvent.VaultsTold): centraid.core.v1.ShellVault? = told.vault
 
-    internal fun searchChromeLabels(chrome: centraid.core.v1.HomeSearchChrome): Pair<String, String> =
-        chrome.scope_label to chrome.close_label
-
     private fun popToRoot() {
         val runtime = screens ?: return
         val tab = activeTab()

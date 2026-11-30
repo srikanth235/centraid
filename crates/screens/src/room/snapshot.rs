@@ -721,16 +721,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 );
             }
         }
-        B::Glance(glance) => {
-            out.line(
-                depth,
-                "glance",
-                &[("", q(&glance.title)), ("", sel(&glance.selector_id))],
-            );
-            for line in &glance.lines {
-                out.line(depth + 1, "line", &[("", q(line))]);
-            }
-        }
         B::Widgets(board) => widgets_of(out, depth, board),
         B::HealthMetrics(cards) => {
             out.line(depth, "health_metrics", &[]);

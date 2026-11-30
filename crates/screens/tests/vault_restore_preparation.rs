@@ -203,7 +203,6 @@ fn own_word_metadata_survives_a_blind_cold_reopen_without_spending_a_member_inde
         assert_eq!(committed.value, 1);
         assert!(committed.writes.is_empty());
         assert!(phone.held(&id).keyed);
-        assert!(phone.held(&id).own_words);
         assert_eq!(phone.secrets.next_vault_index(), 0);
         assert_eq!(phone.secrets.own_seed_of(&id).as_deref(), Some(entry));
         (id, phone.shell.clone())
@@ -212,7 +211,6 @@ fn own_word_metadata_survives_a_blind_cold_reopen_without_spending_a_member_inde
     reopened.shell = stores;
     reopened.launch_blind();
     assert!(reopened.held(&id).keyed);
-    assert!(reopened.held(&id).own_words);
     assert_eq!(reopened.secrets.vault_index(&id), Some(4));
     assert_eq!(reopened.secrets.next_vault_index(), 0);
 }

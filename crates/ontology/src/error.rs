@@ -12,13 +12,6 @@ pub enum OntologyError {
 
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
-
-    #[error("{context}: {source}")]
-    Json {
-        context: String,
-        #[source]
-        source: serde_json::Error,
-    },
 }
 
 pub type Result<T> = std::result::Result<T, OntologyError>;

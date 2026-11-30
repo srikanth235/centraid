@@ -27,7 +27,6 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::Empty(_) => "empty",
         B::Wall(_) => "wall",
         B::Tiles(_) => "tiles",
-        B::Glance(_) => "glance",
         B::Widgets(_) => "widgets",
         B::Intro(_) => "intro",
         B::PhotoShelves(_) => "photo_shelves",
@@ -299,14 +298,6 @@ fn everything() -> (wire::Room, Sel) {
         glyph("note", ""),
         open("notes"),
     )]);
-    let glance = blocks::glance(
-        s,
-        "glance/today",
-        "Today",
-        &["2 events", "1 task"],
-        glyph("calendar", ""),
-        open("today"),
-    );
     let shelves = blocks::photo_shelves(vec![wire::RoomPhotoShelf {
         selector_id: s.on("shelf/summer", open("photos/album/summer")),
         title: "Summer".to_owned(),
@@ -600,7 +591,6 @@ fn everything() -> (wire::Room, Sel) {
             empty,
             wall,
             tiles,
-            glance,
             widgets,
             trash_block,
             confirm,
@@ -635,7 +625,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 34, "30 blocks and 4 canvases: {seen:?}");
+    assert_eq!(seen.len(), 33, "29 blocks and 4 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

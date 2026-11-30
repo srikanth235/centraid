@@ -745,7 +745,10 @@ async fn advance_pack(
                 *current = Some(CurrentFrame::Skipping);
                 return Ok(());
             }
-            match staging.begin_frame(header.len).await {
+            match staging
+                .begin_frame(&header.name, &header.digest, header.len)
+                .await
+            {
                 Ok(_) => {
                     *current = Some(CurrentFrame::Writing { slot, header });
                 }

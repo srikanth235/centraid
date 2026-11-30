@@ -120,7 +120,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, event: &NewEvent<'_>) -> Result<String> {
                             location, place_id, url, description, travel_min)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         rusqlite::params![
-            id,
+            crate::id::parse_id_bytes(&id)?,
             event.starts,
             event.ends,
             event.timing.as_str(),
@@ -130,7 +130,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, event: &NewEvent<'_>) -> Result<String> {
             event.status.unwrap_or("confirmed"),
             event.busy.unwrap_or(true),
             event.location,
-            event.place_id,
+            crate::id::parse_opt_id_bytes(event.place_id)?,
             event.url,
             event.description,
             event.travel_min,
@@ -151,7 +151,7 @@ pub fn reminders_held(connection: &Connection, id: &str) -> Result<Vec<i64>> {
             "SELECT offset_min FROM reminder
               WHERE entity_id = ?1 AND date_id IS NULL AND field_id IS NULL ORDER BY offset_min",
         )?
-        .query_map([id], |row| row.get(0))?
+        .query_map([crate::id::parse_id_bytes(id)?], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()
         .map_err(Into::into)
 }

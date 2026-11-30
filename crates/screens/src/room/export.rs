@@ -119,36 +119,72 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
         let Some((arguments, _reason)) = tail.rsplit_once(':') else {
             return Some(Outcome::refuse(&shared::export_unavailable(EN)));
         };
-        let Ok(arguments) = serde_json::from_str::<Value>(arguments) else {
+        if command == "locker.export" && owner.no_passcode {
+            return Some(Outcome::refuse(
+                "Locker's export needs a passcode on this phone: set one in Settings, then try again",
+            ));
+        }
+        let Ok(mut arguments) = serde_json::from_str::<Value>(arguments) else {
             return Some(Outcome::refuse(&shared::export_unavailable(EN)));
         };
+        if command == "locker.export"
+            && let Some(map) = arguments.as_object_mut()
+        {
+            map.insert("confirm".to_owned(), Value::Bool(true));
+            map.insert(
+                "device_passcode".to_owned(),
+                Value::Bool(!owner.no_passcode),
+            );
+        }
         let result = match e.door.command_result(command, &arguments) {
             Ok(value) => value,
             Err(_) => return Some(Outcome::refuse(&shared::export_unavailable(EN))),
         };
-        let (Some(name), Some(media_type)) = (
-            result.get("name").and_then(Value::as_str),
-            result.get("media_type").and_then(Value::as_str),
-        ) else {
-            return Some(Outcome::refuse(&shared::export_missing_file(EN)));
-        };
-        let path = if result.get("path").is_some_and(Value::is_string) {
-            match e.door.stage_archive() {
+        let (name, media_type, path) = if command == "locker.export"
+            && result.get("items").is_some()
+        {
+            let envelope = serde_json::json!({
+                "schema": "centraid.locker.v1",
+                "exported_at": result.get("exported_at").cloned().unwrap_or(Value::Null),
+                "item_count": result.get("item_count").cloned().unwrap_or(Value::Null),
+                "items": result.get("items").cloned().unwrap_or_else(|| Value::Array(Vec::new())),
+            });
+            let Ok(bytes) = serde_json::to_vec_pretty(&envelope) else {
+                return Some(Outcome::refuse(&shared::export_prepare_failed(EN)));
+            };
+            let staged = match e.door.stage_export(&bytes) {
                 Ok(path) => path,
                 Err(_) => return Some(Outcome::refuse(&shared::export_prepare_failed(EN))),
-            }
-        } else if let Some(encoded) = result.get("content").and_then(Value::as_str) {
-            let bytes =
-                match base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded) {
+            };
+            ("centraid-locker.json", "application/json", staged)
+        } else {
+            let (Some(name), Some(media_type)) = (
+                result.get("name").and_then(Value::as_str),
+                result.get("media_type").and_then(Value::as_str),
+            ) else {
+                return Some(Outcome::refuse(&shared::export_missing_file(EN)));
+            };
+            let path = if result.get("path").is_some_and(Value::is_string) {
+                match e.door.stage_archive() {
+                    Ok(path) => path,
+                    Err(_) => return Some(Outcome::refuse(&shared::export_prepare_failed(EN))),
+                }
+            } else if let Some(encoded) = result.get("content").and_then(Value::as_str) {
+                let bytes = match base64::Engine::decode(
+                    &base64::engine::general_purpose::STANDARD,
+                    encoded,
+                ) {
                     Ok(bytes) => bytes,
                     Err(_) => return Some(Outcome::refuse(&shared::export_unreadable(EN))),
                 };
-            match e.door.stage_export(&bytes) {
-                Ok(path) => path,
-                Err(_) => return Some(Outcome::refuse(&shared::export_prepare_failed(EN))),
-            }
-        } else {
-            return Some(Outcome::refuse(&shared::export_missing_file(EN)));
+                match e.door.stage_export(&bytes) {
+                    Ok(path) => path,
+                    Err(_) => return Some(Outcome::refuse(&shared::export_prepare_failed(EN))),
+                }
+            } else {
+                return Some(Outcome::refuse(&shared::export_missing_file(EN)));
+            };
+            (name, media_type, path)
         };
         let payload = serde_json::json!({
             "path": path,

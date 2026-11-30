@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import XCTest
 @testable import CentraidApp
 
@@ -145,6 +146,84 @@ final class ShareInboxWriterTests: XCTestCase {
         XCTAssertEqual(pending.count, NotificationOutbox.maximumPending)
         XCTAssertFalse(pending.contains(where: { $0.pressID == "expired" }))
         XCTAssertFalse(pending.contains(where: { $0.pressID == "press-0" }))
+    }
+
+    func testOutboxRetainsFutureSkewedPressesOnClockRollback() throws {
+        let dir = try makeTempDir()
+        let store = NotificationOutboxStore(fileURL: dir.appendingPathComponent("outbox.json"))
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let futurePress = NotificationOutbox.Press(
+            pressID: "future-press",
+            notificationID: "alert-1",
+            verb: Centraid_Core_V1_NotificationVerb.done.rawValue,
+            atMs: now + 600_000
+        )
+        XCTAssertTrue(store.write([futurePress]))
+
+        let pending = NotificationOutbox.pending(store: store, nowMs: now)
+        XCTAssertEqual(pending.map(\.pressID), ["future-press"])
+        XCTAssertEqual(store.read().map(\.pressID), ["future-press"])
+    }
+
+    func testShareInboxEnforcesTextURLAndFileSizeCaps() throws {
+        let dir = try makeTempDir()
+        let inbox = dir.appendingPathComponent("share-inbox", isDirectory: true)
+        let writer = ShareInboxWriter(inboxDirectory: inbox)
+
+        let oversizedText = String(repeating: "a", count: ShareInboxWriter.maxTextBytes + 1)
+        XCTAssertThrowsError(try writer.writeText(oversizedText, uuid: "01930000-0000-7000-8000-000000000010")) { error in
+            XCTAssertEqual(error as? ShareInboxWriter.Failure, .payloadTooLarge)
+        }
+
+        let oversizedURL = try XCTUnwrap(URL(string: "https://example.org/" + String(repeating: "b", count: ShareInboxWriter.maxTextBytes)))
+        XCTAssertThrowsError(try writer.writeURL(oversizedURL, uuid: "01930000-0000-7000-8000-000000000011")) { error in
+            XCTAssertEqual(error as? ShareInboxWriter.Failure, .payloadTooLarge)
+        }
+
+        let source = dir.appendingPathComponent("large.bin")
+        try Data(repeating: 0x42, count: 64).write(to: source)
+        XCTAssertThrowsError(try writer.writeFile(
+            at: source,
+            utiOrMime: "application/octet-stream",
+            uuid: "01930000-0000-7000-8000-000000000012",
+            maxBytes: 32
+        )) { error in
+            XCTAssertEqual(error as? ShareInboxWriter.Failure, .payloadTooLarge)
+        }
+        XCTAssertFalse(ShareInboxWriter.hasPendingItems(in: inbox))
+    }
+
+    @MainActor
+    func testKeychainReadPropagatesOSErrorsInsteadOfMaskingAsNotFound() {
+        if case let .keychain(missing) = ScreenStore.keychainReadOutcome(
+            status: errSecItemNotFound,
+            data: nil,
+            key: "scheme"
+        ) {
+            XCTAssertFalse(missing.found)
+        } else {
+            XCTFail("expected .keychain(found: false) for errSecItemNotFound")
+        }
+
+        if case let .failed(locked) = ScreenStore.keychainReadOutcome(
+            status: errSecInteractionNotAllowed,
+            data: nil,
+            key: "scheme"
+        ) {
+            XCTAssertEqual(locked.reason, EffectReason.unavailable)
+        } else {
+            XCTFail("expected .failed for errSecInteractionNotAllowed")
+        }
+
+        if case let .failed(other) = ScreenStore.keychainReadOutcome(
+            status: errSecAuthFailed,
+            data: nil,
+            key: "scheme"
+        ) {
+            XCTAssertEqual(other.reason, EffectReason.unreadable)
+        } else {
+            XCTFail("expected .failed for errSecAuthFailed")
+        }
     }
 
     func testOutboxAddReportsAtomicWriteFailure() throws {

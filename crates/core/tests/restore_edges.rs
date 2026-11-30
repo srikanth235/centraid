@@ -1502,16 +1502,12 @@ fn a_restore_scan_reuses_one_connection() {
     let new_dir = tempfile::tempdir().expect("a directory");
     let restored = restore(new_dir.path(), &gateway);
     assert_eq!(restored.vaults.len(), 1, "{restored:?}");
-    assert!(
-        restored.gap_scanned >= 20,
-        "the scan walked the gap: {restored:?}"
+    assert_eq!(
+        restored.gap_scanned, 0,
+        "single-vault v0 probes index 0 directly: {restored:?}"
     );
     let dialled = gateway.cable().connections() - before;
-    assert!(
-        dialled <= 3,
-        "{} indices were asked about over {dialled} connections",
-        restored.gap_scanned
-    );
+    assert!(dialled <= 3, "restore asked over {dialled} connections");
 }
 
 /// **RESTORE OPENS BEFORE THUMBNAILS AND RETRIES INTERRUPTED THUMBNAILS** (R3, 12c & 12d).

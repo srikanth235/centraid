@@ -251,7 +251,9 @@ fn earlier_versions_of_a_person_name_what_changed_and_are_searchable() {
     assert!(found_by(&w, "numbat", &id) && !found_by(&w, "quokka", &id));
     assert_eq!(
         w.one::<i64>(
-            "SELECT count(DISTINCT e.id) FROM search_past t JOIN entity e ON e.n = (t.rowid >> 24)
+            "SELECT count(DISTINCT e.id) FROM search_past t
+              JOIN search_past_doc d ON d.rowid = t.rowid
+              JOIN entity e ON e.n = d.entity_n
               WHERE search_past MATCH '\"quokka\"' AND e.id = ?1",
             &[&id]
         ),

@@ -226,16 +226,40 @@ fn unsigned(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
 }
 
-fn name_of(text: &str) -> Result<Name> {
-    Name::from_hex(text).map_err(Into::into)
+fn name_from_bytes(bytes: &[u8]) -> Result<Name> {
+    <[u8; 32]>::try_from(bytes)
+        .map(Name::from_bytes)
+        .map_err(|_| invariant("a stored name is not 32 bytes"))
 }
 
-fn optional_name(text: Option<String>) -> Result<Option<Name>> {
-    text.as_deref().map(name_of).transpose()
+fn digest_from_bytes(bytes: &[u8]) -> Result<Digest> {
+    <[u8; 32]>::try_from(bytes)
+        .map(Digest::from_bytes)
+        .map_err(|_| invariant("a stored digest is not 32 bytes"))
 }
 
-fn pair_of(name: Option<String>, ms: Option<i64>) -> Result<Option<(Name, u64)>> {
-    Ok(optional_name(name)?.zip(ms.map(unsigned)))
+fn optional_name(bytes: Option<Vec<u8>>) -> Result<Option<Name>> {
+    bytes.as_deref().map(name_from_bytes).transpose()
+}
+
+fn pair_of(name: Option<Vec<u8>>, ms: Option<i64>) -> Result<Option<(Name, u64)>> {
+    match (optional_name(name)?, ms) {
+        (Some(name), Some(ms)) => Ok(Some((name, unsigned(ms)))),
+        (None, None) => Ok(None),
+        _ => Err(invariant("a confirmation without its time")),
+    }
+}
+
+struct GatewayRaw {
+    addrs: String,
+    reach: String,
+    conf: Option<Vec<u8>>,
+    conf_ms: Option<i64>,
+    troot: Option<Vec<u8>>,
+    troot_ms: Option<i64>,
+    oroot: Option<Vec<u8>>,
+    oroot_ms: Option<i64>,
+    scrub_cursor: Option<Vec<u8>>,
 }
 
 const GATEWAY_COLUMNS: &str = "gateway_id, addrs, cert_der, label, epoch, generation, conf, conf_ms, \
@@ -356,9 +380,7 @@ impl DeviceState {
         Ok(())
     }
 
-    fn gateway_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Gateway, Vec<String>)> {
-        let addrs: String = row.get(1)?;
-        let reach: String = row.get(12)?;
+    fn gateway_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Gateway, GatewayRaw)> {
         let gateway = Gateway {
             gateway_id: row.get(0)?,
             addrs: Vec::new(),
@@ -390,45 +412,28 @@ impl DeviceState {
                 manifest_unreadable: row.get::<_, i64>(27)? != 0,
             },
         };
-        // The text columns are parsed by the caller, which can fail with the plane's error.
-        let texts = vec![
-            addrs,
-            reach,
-            row.get::<_, Option<String>>(6)?.unwrap_or_default(),
-            row.get::<_, Option<i64>>(7)?
-                .map_or_else(String::new, |ms| ms.to_string()),
-            row.get::<_, Option<String>>(8)?.unwrap_or_default(),
-            row.get::<_, Option<i64>>(9)?
-                .map_or_else(String::new, |ms| ms.to_string()),
-            row.get::<_, Option<String>>(10)?.unwrap_or_default(),
-            row.get::<_, Option<i64>>(11)?
-                .map_or_else(String::new, |ms| ms.to_string()),
-            row.get::<_, Option<String>>(17)?.unwrap_or_default(),
-        ];
-        Ok((gateway, texts))
+        let raw = GatewayRaw {
+            addrs: row.get(1)?,
+            reach: row.get(12)?,
+            conf: row.get(6)?,
+            conf_ms: row.get(7)?,
+            troot: row.get(8)?,
+            troot_ms: row.get(9)?,
+            oroot: row.get(10)?,
+            oroot_ms: row.get(11)?,
+            scrub_cursor: row.get(17)?,
+        };
+        Ok((gateway, raw))
     }
 
-    fn finish_gateway((mut gateway, texts): (Gateway, Vec<String>)) -> Result<Gateway> {
-        gateway.addrs = serde_json::from_str(&texts[0])
+    fn finish_gateway((mut gateway, raw): (Gateway, GatewayRaw)) -> Result<Gateway> {
+        gateway.addrs = serde_json::from_str(&raw.addrs)
             .map_err(|error| invariant(format!("the addresses: {error}")))?;
-        gateway.reach = Reach::parse(&texts[1])?;
-        let pair = |name: &str, ms: &str| -> Result<Option<(Name, u64)>> {
-            if name.is_empty() {
-                return Ok(None);
-            }
-            let ms = ms
-                .parse::<u64>()
-                .map_err(|_| invariant("a confirmation without its time"))?;
-            Ok(Some((name_of(name)?, ms)))
-        };
-        gateway.conf = pair(&texts[2], &texts[3])?;
-        gateway.troot = pair(&texts[4], &texts[5])?;
-        gateway.oroot = pair(&texts[6], &texts[7])?;
-        gateway.scrub_cursor = if texts[8].is_empty() {
-            None
-        } else {
-            Some(name_of(&texts[8])?)
-        };
+        gateway.reach = Reach::parse(&raw.reach)?;
+        gateway.conf = pair_of(raw.conf, raw.conf_ms)?;
+        gateway.troot = pair_of(raw.troot, raw.troot_ms)?;
+        gateway.oroot = pair_of(raw.oroot, raw.oroot_ms)?;
+        gateway.scrub_cursor = optional_name(raw.scrub_cursor)?;
         Ok(gateway)
     }
 
@@ -479,7 +484,7 @@ impl DeviceState {
     pub fn confirm_records(&self, gateway_id: &str, head: &Name, now_ms: u64) -> Result<()> {
         self.connection.execute(
             "UPDATE gateway SET conf = ?2, conf_ms = ?3, regressed = 0 WHERE gateway_id = ?1",
-            params![gateway_id, head.to_hex(), signed(now_ms)],
+            params![gateway_id, head.as_bytes().as_slice(), signed(now_ms)],
         )?;
         Ok(())
     }
@@ -504,7 +509,7 @@ impl DeviceState {
     pub fn confirm_thumbnails(&self, gateway_id: &str, root: &Name, now_ms: u64) -> Result<()> {
         self.connection.execute(
             "UPDATE gateway SET troot = ?2, troot_ms = ?3 WHERE gateway_id = ?1",
-            params![gateway_id, root.to_hex(), signed(now_ms)],
+            params![gateway_id, root.as_bytes().as_slice(), signed(now_ms)],
         )?;
         Ok(())
     }
@@ -516,7 +521,7 @@ impl DeviceState {
     pub fn confirm_originals(&self, gateway_id: &str, root: &Name, now_ms: u64) -> Result<()> {
         self.connection.execute(
             "UPDATE gateway SET oroot = ?2, oroot_ms = ?3 WHERE gateway_id = ?1",
-            params![gateway_id, root.to_hex(), signed(now_ms)],
+            params![gateway_id, root.as_bytes().as_slice(), signed(now_ms)],
         )?;
         Ok(())
     }
@@ -590,7 +595,7 @@ impl DeviceState {
     pub fn set_scrub_cursor(&self, gateway_id: &str, cursor: Option<&Name>) -> Result<()> {
         self.connection.execute(
             "UPDATE gateway SET scrub_cursor = ?2 WHERE gateway_id = ?1",
-            params![gateway_id, cursor.map(Name::to_hex)],
+            params![gateway_id, cursor.map(|name| name.as_bytes().as_slice())],
         )?;
         Ok(())
     }
@@ -678,9 +683,39 @@ impl DeviceState {
     pub fn put_node(&self, name: &Name, plaintext: &[u8]) -> Result<()> {
         self.connection.execute(
             "INSERT INTO node (name, plaintext) VALUES (?1, ?2) ON CONFLICT (name) DO NOTHING",
-            params![name.to_hex(), plaintext],
+            params![name.as_bytes().as_slice(), plaintext],
         )?;
         Ok(())
+    }
+
+    /// Keep a batch of tree nodes' plaintexts in one transaction. Idempotent.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn put_nodes<'a>(
+        &self,
+        nodes: impl IntoIterator<Item = (&'a Name, &'a [u8])>,
+    ) -> Result<()> {
+        self.connection.execute_batch("BEGIN IMMEDIATE")?;
+        let outcome = (|| -> rusqlite::Result<()> {
+            let mut statement = self.connection.prepare_cached(
+                "INSERT INTO node (name, plaintext) VALUES (?1, ?2) ON CONFLICT (name) DO NOTHING",
+            )?;
+            for (name, plaintext) in nodes {
+                statement.execute(params![name.as_bytes().as_slice(), plaintext])?;
+            }
+            Ok(())
+        })();
+        match outcome {
+            Ok(()) => {
+                self.connection.execute_batch("COMMIT")?;
+                Ok(())
+            }
+            Err(error) => {
+                let _ = self.connection.execute_batch("ROLLBACK");
+                Err(error.into())
+            }
+        }
     }
 
     /// A node's plaintext.
@@ -692,7 +727,7 @@ impl DeviceState {
             .connection
             .query_row(
                 "SELECT plaintext FROM node WHERE name = ?1",
-                [name.to_hex()],
+                [name.as_bytes().as_slice()],
                 |row| row.get(0),
             )
             .optional()?)
@@ -715,7 +750,7 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn forget_nodes_except(&self, keep: &BTreeSet<Name>) -> Result<usize> {
-        let held: Vec<String> = {
+        let held: Vec<Vec<u8>> = {
             let mut statement = self.connection.prepare("SELECT name FROM node")?;
             statement
                 .query_map([], |row| row.get(0))?
@@ -723,9 +758,9 @@ impl DeviceState {
         };
         let mut gone = 0;
         for name in held {
-            if !keep.contains(&name_of(&name)?) {
+            if !keep.contains(&name_from_bytes(&name)?) {
                 self.connection
-                    .execute("DELETE FROM node WHERE name = ?1", [name])?;
+                    .execute("DELETE FROM node WHERE name = ?1", [name.as_slice()])?;
                 gone += 1;
             }
         }
@@ -742,7 +777,7 @@ impl DeviceState {
         self.connection.execute(
             "INSERT INTO staged (name, path, size) VALUES (?1, ?2, ?3)
              ON CONFLICT (name) DO UPDATE SET path = excluded.path, size = excluded.size",
-            params![name.to_hex(), path, signed(size)],
+            params![name.as_bytes().as_slice(), path, signed(size)],
         )?;
         Ok(())
     }
@@ -755,7 +790,7 @@ impl DeviceState {
         self.connection
             .query_row(
                 "SELECT path, size FROM staged WHERE name = ?1",
-                [name.to_hex()],
+                [name.as_bytes().as_slice()],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()?
@@ -780,7 +815,7 @@ impl DeviceState {
         let rows = statement
             .query_map([], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
+                    row.get::<_, Vec<u8>>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, i64>(2)?,
                 ))
@@ -789,7 +824,7 @@ impl DeviceState {
         rows.into_iter()
             .map(|(name, path, size)| {
                 Ok(Staged {
-                    name: name_of(&name)?,
+                    name: name_from_bytes(&name)?,
                     path,
                     size: unsigned(size),
                 })
@@ -802,8 +837,10 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn unstage(&self, name: &Name) -> Result<()> {
-        self.connection
-            .execute("DELETE FROM staged WHERE name = ?1", [name.to_hex()])?;
+        self.connection.execute(
+            "DELETE FROM staged WHERE name = ?1",
+            [name.as_bytes().as_slice()],
+        )?;
         Ok(())
     }
 
@@ -814,30 +851,32 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn device(&self) -> Result<Device> {
-        let (newest, newest_ms, since_full, full_ms, carry): (
-            Option<String>,
-            Option<i64>,
-            i64,
-            Option<i64>,
-            Vec<u8>,
-        ) = self.connection.query_row(
+        struct DeviceRaw {
+            newest: Option<Vec<u8>>,
+            newest_ms: Option<i64>,
+            since_full: i64,
+            full_ms: Option<i64>,
+            carry: Vec<u8>,
+        }
+        let raw = self.connection.query_row(
             "SELECT newest, newest_ms, since_full, full_ms, carry FROM device WHERE id = 1",
             [],
             |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
+                Ok(DeviceRaw {
+                    newest: row.get(0)?,
+                    newest_ms: row.get(1)?,
+                    since_full: row.get(2)?,
+                    full_ms: row.get(3)?,
+                    carry: row.get(4)?,
+                })
             },
         )?;
         Ok(Device {
-            newest: pair_of(newest, newest_ms)?,
-            since_full: unsigned(since_full),
-            full_ms: full_ms.map(unsigned),
-            carry: carry
+            newest: pair_of(raw.newest, raw.newest_ms)?,
+            since_full: unsigned(raw.since_full),
+            full_ms: raw.full_ms.map(unsigned),
+            carry: raw
+                .carry
                 .chunks_exact(4)
                 .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
                 .collect(),
@@ -860,7 +899,10 @@ impl DeviceState {
                     disk_mark = NULL
               WHERE id = 1",
             params![
-                device.newest.map(|(name, _)| name.to_hex()),
+                device
+                    .newest
+                    .as_ref()
+                    .map(|(name, _)| name.as_bytes().as_slice()),
                 device.newest.map(|(_, ms)| signed(ms)),
                 signed(device.since_full),
                 device.full_ms.map(signed),
@@ -948,12 +990,12 @@ impl DeviceState {
         let transaction = self.connection.unchecked_transaction()?;
         transaction.execute(
             "DELETE FROM local_bytes WHERE hash = ?1",
-            [local.hash.to_hex()],
+            [local.hash.as_bytes().as_slice()],
         )?;
         transaction.execute(
             "INSERT INTO local_bytes (hash, source, ref, edited) VALUES (?1, ?2, ?3, ?4)",
             params![
-                local.hash.to_hex(),
+                local.hash.as_bytes().as_slice(),
                 local.source.as_str(),
                 local.os_ref,
                 i64::from(local.edited)
@@ -964,18 +1006,29 @@ impl DeviceState {
     }
 
     fn local_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalBytes> {
-        let hash: String = row.get(0)?;
+        let hash: Vec<u8> = row.get(0)?;
         let source: String = row.get(1)?;
-        let bad = |what: &str| {
+        let bad_blob = |what: &str| {
             rusqlite::Error::FromSqlConversionFailure(
                 0,
+                rusqlite::types::Type::Blob,
+                what.to_owned().into(),
+            )
+        };
+        let bad_text = |what: &str| {
+            rusqlite::Error::FromSqlConversionFailure(
+                1,
                 rusqlite::types::Type::Text,
                 what.to_owned().into(),
             )
         };
+        let hash_bytes: [u8; 32] = hash
+            .as_slice()
+            .try_into()
+            .map_err(|_| bad_blob("a local hash"))?;
         Ok(LocalBytes {
-            hash: PlaintextHash::from_hex(&hash).map_err(|_| bad("a local hash"))?,
-            source: LocalSource::parse(&source).ok_or_else(|| bad("a local source"))?,
+            hash: PlaintextHash::from_bytes(hash_bytes),
+            source: LocalSource::parse(&source).ok_or_else(|| bad_text("a local source"))?,
             os_ref: row.get(2)?,
             edited: row.get::<_, i64>(3)? != 0,
         })
@@ -990,7 +1043,7 @@ impl DeviceState {
             .connection
             .query_row(
                 "SELECT hash, source, ref, edited FROM local_bytes WHERE hash = ?1",
-                [hash.to_hex()],
+                [hash.as_bytes().as_slice()],
                 Self::local_from,
             )
             .optional()?)
@@ -1013,8 +1066,10 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn forget_local(&self, hash: &PlaintextHash) -> Result<()> {
-        self.connection
-            .execute("DELETE FROM local_bytes WHERE hash = ?1", [hash.to_hex()])?;
+        self.connection.execute(
+            "DELETE FROM local_bytes WHERE hash = ?1",
+            [hash.as_bytes().as_slice()],
+        )?;
         Ok(())
     }
 
@@ -1031,23 +1086,23 @@ impl DeviceState {
                 "blob_chunk stores only thumbnails and originals, not records",
             ));
         }
-        let hex = hash.to_hex();
+        let hash_bytes = hash.as_bytes().as_slice();
         let class_byte = i64::from(class.byte());
         let transaction = self.connection.unchecked_transaction()?;
         transaction.execute(
             "DELETE FROM blob_chunk WHERE hash = ?1 AND class = ?2",
-            params![hex, class_byte],
+            params![hash_bytes, class_byte],
         )?;
         for (index, reference) in refs.iter().enumerate() {
             transaction.execute(
                 "INSERT INTO blob_chunk (hash, class, idx, name, digest, len)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
-                    hex,
+                    hash_bytes,
                     class_byte,
                     signed(index as u64),
-                    reference.name.to_hex(),
-                    reference.digest.to_hex(),
+                    reference.name.as_bytes().as_slice(),
+                    reference.digest.as_bytes().as_slice(),
                     i64::from(reference.len),
                 ],
             )?;
@@ -1068,20 +1123,23 @@ impl DeviceState {
         let mut statement = self.connection.prepare(
             "SELECT name, digest, len FROM blob_chunk WHERE hash = ?1 AND class = ?2 ORDER BY idx",
         )?;
-        let rows = statement.query_map(params![hash.to_hex(), i64::from(class.byte())], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?;
+        let rows = statement.query_map(
+            params![hash.as_bytes().as_slice(), i64::from(class.byte())],
+            |row| {
+                Ok((
+                    row.get::<_, Vec<u8>>(0)?,
+                    row.get::<_, Vec<u8>>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
         let mut out = Vec::new();
         for row in rows {
             let (name, digest, len) = row?;
             let bad = || invariant("a blob_chunk row does not read back");
             out.push(Ref {
-                name: Name::from_hex(&name).map_err(|_| bad())?,
-                digest: Digest::from_hex(&digest).map_err(|_| bad())?,
+                name: name_from_bytes(&name).map_err(|_| bad())?,
+                digest: digest_from_bytes(&digest).map_err(|_| bad())?,
                 len: u32::try_from(len).map_err(|_| bad())?,
                 class,
             });
@@ -1094,8 +1152,10 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn remove_blob_chunks(&self, hash: &PlaintextHash) -> Result<()> {
-        self.connection
-            .execute("DELETE FROM blob_chunk WHERE hash = ?1", [hash.to_hex()])?;
+        self.connection.execute(
+            "DELETE FROM blob_chunk WHERE hash = ?1",
+            [hash.as_bytes().as_slice()],
+        )?;
         Ok(())
     }
 
@@ -1210,7 +1270,7 @@ impl DeviceState {
             self.connection.execute(
                 "INSERT INTO undone (gateway_id, name, until_ms) VALUES (?1, ?2, ?3)
                  ON CONFLICT (gateway_id, name) DO UPDATE SET until_ms = excluded.until_ms",
-                params![gateway_id, name.to_hex(), signed(until_ms)],
+                params![gateway_id, name.as_bytes().as_slice(), signed(until_ms)],
             )?;
         }
         Ok(())
@@ -1229,9 +1289,9 @@ impl DeviceState {
             .connection
             .prepare("SELECT name FROM undone WHERE gateway_id = ?1")?;
         let names = statement
-            .query_map([gateway_id], |row| row.get::<_, String>(0))?
+            .query_map([gateway_id], |row| row.get::<_, Vec<u8>>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        names.iter().map(|name| name_of(name)).collect()
+        names.iter().map(|name| name_from_bytes(name)).collect()
     }
 
     // ── OS background bundles ──
@@ -1245,7 +1305,7 @@ impl DeviceState {
         self.connection.execute(
             "INSERT INTO os_bundle (name, path) VALUES (?1, ?2)
              ON CONFLICT (name) DO UPDATE SET path = excluded.path",
-            params![name.to_hex(), path],
+            params![name.as_bytes().as_slice(), path],
         )?;
         Ok(())
     }
@@ -1260,11 +1320,11 @@ impl DeviceState {
             .prepare("SELECT name, path FROM os_bundle ORDER BY name")?;
         let rows = statement
             .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
-            .map(|(name, path)| Ok((name_of(&name)?, PathBuf::from(path))))
+            .map(|(name, path)| Ok((name_from_bytes(&name)?, PathBuf::from(path))))
             .collect()
     }
 
@@ -1288,7 +1348,7 @@ impl DeviceState {
             transaction.execute(
                 "INSERT INTO os_bundle (name, path) VALUES (?1, ?2)
                  ON CONFLICT (name) DO UPDATE SET path = excluded.path",
-                params![name.to_hex(), path.to_string_lossy().as_ref()],
+                params![name.as_bytes().as_slice(), path.to_string_lossy().as_ref()],
             )?;
         }
         transaction.commit()?;

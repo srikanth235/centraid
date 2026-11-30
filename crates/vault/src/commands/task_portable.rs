@@ -93,7 +93,9 @@ fn filed(
         let Some(id) = home.take() else { break };
         let found: Option<(String, String, Option<String>)> = connection
             .prepare_cached("SELECT kind, title, parent_id FROM entity WHERE id = ?1")?
-            .query_map([&id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .query_map([crate::id::parse_id_bytes(&id)?], |row| {
+                Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?))
+            })?
             .next()
             .transpose()?;
         let Some((kind, title, above)) = found else {
@@ -128,32 +130,40 @@ fn tasks(connection: &Connection, list: Option<&str>, one: Option<&str>) -> Resu
           ORDER BY t.due IS NULL, t.due, t.position, e.created_at, e.id",
     )?;
     let rows = statement
-        .query_map(rusqlite::params![list, one], |row| {
-            Ok((
-                Task {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    stamp: row.get(2)?,
-                    status: row.get(3)?,
-                    priority: row.get(4)?,
-                    due: row.get(5)?,
-                    due_timing: row.get(6)?,
-                    zone: row.get(7)?,
-                    scheduled_on: row.get(8)?,
-                    done_at: row.get(9)?,
-                    rule: row.get(10)?,
-                    series_id: row.get(11)?,
-                    url: row.get(12)?,
-                    description: row.get(13)?,
-                    parent_task: None,
-                    list: None,
-                    tags: Vec::new(),
-                    starred: row.get(15)?,
-                    leads: Vec::new(),
-                },
-                row.get::<_, Option<String>>(14)?,
-            ))
-        })?
+        .query_map(
+            rusqlite::params![
+                crate::id::parse_opt_id_bytes(list)?,
+                crate::id::parse_opt_id_bytes(one)?,
+            ],
+            |row| {
+                Ok((
+                    Task {
+                        id: crate::id::get_id(row, 0)?,
+                        title: row.get(1)?,
+                        stamp: crate::clock::format_iso_ms(row.get::<_, i64>(2)?),
+                        status: row.get(3)?,
+                        priority: row.get(4)?,
+                        due: row.get(5)?,
+                        due_timing: row.get(6)?,
+                        zone: row.get(7)?,
+                        scheduled_on: row.get(8)?,
+                        done_at: row
+                            .get::<_, Option<i64>>(9)?
+                            .map(crate::clock::format_iso_ms),
+                        rule: row.get(10)?,
+                        series_id: crate::id::get_opt_id(row, 11)?,
+                        url: row.get(12)?,
+                        description: row.get(13)?,
+                        parent_task: None,
+                        list: None,
+                        tags: Vec::new(),
+                        starred: row.get(15)?,
+                        leads: Vec::new(),
+                    },
+                    crate::id::get_opt_id(row, 14)?,
+                ))
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut labels = connection.prepare_cached(
         "SELECT t.title FROM edge a JOIN entity t ON t.id = a.to_id
@@ -164,7 +174,7 @@ fn tasks(connection: &Connection, list: Option<&str>, one: Option<&str>) -> Resu
     for (mut task, home) in rows {
         (task.list, task.parent_task) = filed(connection, home)?;
         task.tags = labels
-            .query_map([&task.id], |row| row.get(0))?
+            .query_map([crate::id::parse_id_bytes(&task.id)?], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         task.leads = crate::commands::reminder::list(connection, &task.id)?
             .into_iter()
@@ -274,12 +284,16 @@ fn export_ics(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let list = ctx.optional_str("list_id");
     let one = ctx.optional_str("task_id");
     let mut file_name = "Reminders".to_owned();
-    if let Some(id) = one.or(list) {
+    if let Some(id) = one.or(list)
+        && let Some(id_bytes) = crate::id::try_parse_id_bytes(id)
+    {
         let title: Option<String> = ctx
             .connection()
-            .query_row("SELECT title FROM entity WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT title FROM entity WHERE id = ?1",
+                [id_bytes],
+                |row| row.get(0),
+            )
             .ok();
         file_name = title.map_or_else(
             || "Reminders".to_owned(),

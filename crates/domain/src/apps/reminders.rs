@@ -3,10 +3,12 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, desc, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc_id, desc_int, param, read,
+};
 
 use super::calendar::{AlertRow, SnoozeRow};
-use super::{Item, Trashed, trash};
+use super::{Item, Trashed, id, instant, instant_or_text, opt_id, opt_instant, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSummary {
@@ -29,20 +31,20 @@ pub struct TaskSummary {
 impl TaskSummary {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            parent_id: row.get("parent_id")?,
+            parent_id: opt_id(row, "parent_id")?,
             status: row.get("status")?,
             priority: row.get("priority")?,
             due: row.get("due")?,
             due_timing: row.get("due_timing")?,
             zone: row.get("zone")?,
             scheduled_on: row.get("scheduled_on")?,
-            done_at: row.get("done_at")?,
+            done_at: opt_instant(row, "done_at")?,
             rule: row.get("rule")?,
-            series_id: row.get("series_id")?,
-            starred_at: row.get("starred_at")?,
-            at: row.get("at")?,
+            series_id: opt_id(row, "series_id")?,
+            starred_at: opt_instant(row, "starred_at")?,
+            at: instant_or_text(row, "at")?,
         })
     }
 }
@@ -73,25 +75,25 @@ pub struct TaskDetail {
 impl TaskDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            parent_id: row.get("parent_id")?,
+            parent_id: opt_id(row, "parent_id")?,
             status: row.get("status")?,
             priority: row.get("priority")?,
             due: row.get("due")?,
             due_timing: row.get("due_timing")?,
             zone: row.get("zone")?,
             scheduled_on: row.get("scheduled_on")?,
-            done_at: row.get("done_at")?,
+            done_at: opt_instant(row, "done_at")?,
             rule: row.get("rule")?,
             anchor: row.get("anchor")?,
-            series_id: row.get("series_id")?,
+            series_id: opt_id(row, "series_id")?,
             url: row.get("url")?,
             description: row.get("description")?,
-            starred_at: row.get("starred_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
-            created_at: row.get("created_at")?,
+            created_at: instant(row, "created_at")?,
         })
     }
 }
@@ -121,7 +123,7 @@ pub const INBOX: Read<TaskSummary> = read(
         reads: &["task", "entity"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title", "a"), asc("id", "b")],
+        cursor: &[asc("title", "a"), asc_id("id", "b")],
     },
     TaskSummary::of,
 );
@@ -215,7 +217,7 @@ pub const TRASH_COUNT: Read<i64> = read(
 impl TaskListRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
@@ -250,7 +252,7 @@ pub const TODAY_DUE: Read<Item> = read(
         reads: &["task"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("at", "a"), asc("id", "b")],
+        cursor: &[asc("at", "a"), asc_id("id", "b")],
     },
     Item::of,
 );
@@ -268,7 +270,7 @@ pub const TODAY_SCHEDULED: Read<Item> = read(
         reads: &["task"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("id", "a")],
+        cursor: &[asc_id("id", "a")],
     },
     Item::of,
 );
@@ -287,7 +289,7 @@ pub const OPEN_BY_DUE: Read<TaskSummary> = read(
         reads: &["task"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("at", "a"), asc("id", "b")],
+        cursor: &[asc("at", "a"), asc_id("id", "b")],
     },
     TaskSummary::of,
 );
@@ -306,7 +308,7 @@ pub const OPEN_UNDATED: Read<TaskSummary> = read(
         reads: &["task"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("id", "a")],
+        cursor: &[asc_id("id", "a")],
     },
     TaskSummary::of,
 );
@@ -325,7 +327,7 @@ pub const COMPLETED: Read<TaskSummary> = read(
         reads: &["task"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     TaskSummary::of,
 );
@@ -344,7 +346,7 @@ pub const STARRED: Read<TaskSummary> = read(
         reads: &["task"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     TaskSummary::of,
 );
@@ -363,7 +365,7 @@ pub const IN_LIST: Read<TaskSummary> = read(
         reads: &["task"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     TaskSummary::of,
 );
@@ -439,7 +441,7 @@ pub const LISTS: Read<TaskListRow> = read(
         reads: &[],
         across: &["container", "entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("id", "a")],
+        cursor: &[asc_id("id", "a")],
     },
     TaskListRow::of,
 );
@@ -467,7 +469,7 @@ pub const REMINDERS: Read<AlertRow> = read(
         name: "reminders.reminders",
         shape: Shape::BoundedChild,
         sql: "SELECT id, offset_min FROM reminder \
-              WHERE entity_id = :task_id AND ifnull(date_id, '') = '' AND ifnull(field_id, '') = '' \
+              WHERE entity_id = :task_id AND ifnull(date_id, x'') = x'' AND ifnull(field_id, x'') = x'' \
               ORDER BY offset_min ASC LIMIT 21",
         params: &[param("task_id", ParamTy::Id)],
         reads: &["reminder"],
@@ -481,13 +483,14 @@ pub const REMINDERS: Read<AlertRow> = read(
 pub const SNOOZE: Read<SnoozeRow> = read(
     ReadDecl {
         name: "reminders.snooze",
-        shape: Shape::ByKey,
-        sql: "SELECT until FROM snooze \
-              WHERE entity_id = :id AND ifnull(date_id, '') = '' AND ifnull(field_id, '') = ''",
+        shape: Shape::BoundedChild,
+        sql: "SELECT snoozed_until AS until FROM reminder \
+              WHERE entity_id = :id AND ifnull(date_id, x'') = x'' AND ifnull(field_id, x'') = x'' \
+                AND snoozed_until IS NOT NULL LIMIT 17",
         params: &[param("id", ParamTy::Id)],
-        reads: &["snooze"],
+        reads: &["reminder"],
         across: &[],
-        bound: 1,
+        bound: 16,
         cursor: &[],
     },
     SnoozeRow::of,

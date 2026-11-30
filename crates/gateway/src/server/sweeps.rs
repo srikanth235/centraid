@@ -27,7 +27,10 @@ use crate::rules::ids::{Name, VaultId};
 use crate::rules::limits::{LIST_LIMIT, ORPHAN_MIN_AGE_MS};
 use crate::rules::state::{Fault, State as _, StoreFault};
 use crate::server::state::PackObjectRow;
-use crate::server::store::{ObjectStore, PackId, PackLocation, StagedPack, StoredPack};
+use crate::server::store::{
+    ObjectStore, PACK_ENTRY_HEADER_BYTES, PACK_MAGIC, PackId, PackLocation, StagedPack, StoredPack,
+    encode_pack_entry_header,
+};
 use crate::server::{Handle, Shared};
 
 /// One hour.
@@ -105,12 +108,8 @@ impl Finished {
     ///
     /// If the data directory cannot be written.
     pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
-        let staged = data_dir.join(format!("{SWEEPS_FILE}.tmp"));
-        std::fs::write(
-            &staged,
-            serde_json::to_string(self).map_err(std::io::Error::other)?,
-        )?;
-        std::fs::rename(&staged, data_dir.join(SWEEPS_FILE))
+        let text = serde_json::to_string(self).map_err(std::io::Error::other)?;
+        crate::server::atomic_write_synced(&data_dir.join(SWEEPS_FILE), text.as_bytes(), None)
     }
 }
 
@@ -256,7 +255,11 @@ pub fn compact_packs_once(shared: &Shared) -> Result<u64, Fault> {
             if row_count == 0 {
                 continue;
             }
-            let is_sparse = pack.len > 0 && live_bytes.saturating_mul(2) <= pack.len;
+            let body_len = pack.len.saturating_sub(PACK_MAGIC.len() as u64);
+            let live_entries = row_count
+                .saturating_mul(PACK_ENTRY_HEADER_BYTES)
+                .saturating_add(live_bytes);
+            let is_sparse = body_len > 0 && live_entries.saturating_mul(2) <= body_len;
             let is_small = pack.len < SMALL_PACK_BYTES;
             if is_sparse || is_small {
                 candidates.push(PackCandidate {
@@ -358,6 +361,8 @@ fn compact_bucket(
     let mut out_offset = 0_u64;
 
     let copy_outcome = (|| -> std::io::Result<()> {
+        writer.write_all(PACK_MAGIC)?;
+        out_offset = PACK_MAGIC.len() as u64;
         for (candidate, rows) in &usable {
             let src_file = std::fs::File::open(store.pack_path(vault, &candidate.pack_id))?;
             for row in rows {
@@ -365,9 +370,11 @@ fn compact_bucket(
                     pack_id: candidate.pack_id,
                     pack_offset: row.pack_offset,
                 };
+                let entry_header = encode_pack_entry_header(&row.name, &row.digest, row.size);
+                writer.write_all(&entry_header)?;
                 let new_loc = PackLocation {
                     pack_id: new_pack_id,
-                    pack_offset: out_offset,
+                    pack_offset: out_offset + PACK_ENTRY_HEADER_BYTES,
                 };
                 let mut pos = row.pack_offset;
                 let mut remaining = row.size;
@@ -379,7 +386,9 @@ fn compact_bucket(
                     pos = pos.saturating_add(want as u64);
                     remaining -= want as u64;
                 }
-                out_offset = out_offset.saturating_add(row.size);
+                out_offset = out_offset
+                    .saturating_add(PACK_ENTRY_HEADER_BYTES)
+                    .saturating_add(row.size);
                 remaps.push((row.name, old_loc, new_loc));
             }
         }
@@ -447,7 +456,7 @@ fn compact_bucket(
 ///
 /// A store fault, or a directory read error.
 pub fn orphans_once(shared: &Shared) -> Result<u64, Fault> {
-    if shared.commits_in_flight() {
+    if shared.commits_in_flight() || shared.bundles_in_flight() {
         return Ok(0);
     }
     let now = shared.now();

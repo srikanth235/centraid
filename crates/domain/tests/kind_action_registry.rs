@@ -984,7 +984,9 @@ fn undo_pairs_put_a_whole_set_back_in_one_commit() {
         connection
             .query_row(
                 "SELECT deleted_at IS NOT NULL FROM entity WHERE id = ?1",
-                [id],
+                [centraid_vault::id::parse_id_bytes(id)
+                    .expect("id")
+                    .as_slice()],
                 |row| row.get(0),
             )
             .expect("a row")
@@ -1020,7 +1022,9 @@ fn the_flag_tag_edge_and_task_pairs_run_both_ways() {
         connection()
             .query_row(
                 "SELECT starred_at IS NOT NULL FROM entity WHERE id = ?1",
-                [id],
+                [centraid_vault::id::parse_id_bytes(id)
+                    .expect("id")
+                    .as_slice()],
                 |row| row.get(0),
             )
             .expect("a row")
@@ -1040,7 +1044,9 @@ fn the_flag_tag_edge_and_task_pairs_run_both_ways() {
         connection()
             .query_row(
                 "SELECT count(*) FROM edge WHERE from_id = ?1 AND rel = 'tagged'",
-                [&note],
+                [centraid_vault::id::parse_id_bytes(&note)
+                    .expect("id")
+                    .as_slice()],
                 |row| row.get(0),
             )
             .expect("a count")
@@ -1059,7 +1065,14 @@ fn the_flag_tag_edge_and_task_pairs_run_both_ways() {
         connection()
             .query_row(
                 "SELECT count(*) FROM edge WHERE from_id = ?1 AND to_id = ?2 AND rel = 'about'",
-                [&note, &other],
+                [
+                    centraid_vault::id::parse_id_bytes(&note)
+                        .expect("id")
+                        .as_slice(),
+                    centraid_vault::id::parse_id_bytes(&other)
+                        .expect("id")
+                        .as_slice(),
+                ],
                 |row| row.get(0),
             )
             .expect("a count")
@@ -1074,7 +1087,9 @@ fn the_flag_tag_edge_and_task_pairs_run_both_ways() {
         connection()
             .query_row(
                 "SELECT done_at IS NOT NULL FROM task WHERE id = ?1",
-                [&task],
+                [centraid_vault::id::parse_id_bytes(&task)
+                    .expect("id")
+                    .as_slice()],
                 |row| row.get(0),
             )
             .expect("a row")
@@ -1099,7 +1114,9 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
         connection
             .query_row(
                 "SELECT currency, opening_minor FROM account WHERE id = ?1",
-                [&account],
+                [centraid_vault::id::parse_id_bytes(&account)
+                    .expect("id")
+                    .as_slice()],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .expect("a row")
@@ -1134,7 +1151,9 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
         connection
             .query_row(
                 "SELECT min(seq) FROM revision WHERE entity_id = ?1",
-                [&account],
+                [centraid_vault::id::parse_id_bytes(&account)
+                    .expect("id")
+                    .as_slice()],
                 |row| row.get::<_, i64>(0),
             )
             .expect("a revision")

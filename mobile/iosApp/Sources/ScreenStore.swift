@@ -725,10 +725,6 @@ final class ScreenStore: ObservableObject {
         vault.originalsWithheld
     }
 
-    static func searchChromeLabels(_ chrome: Centraid_Core_V1_HomeSearchChrome) -> (scope: String, close: String, loading: String) {
-        (chrome.scopeLabel, chrome.closeLabel, chrome.loading)
-    }
-
     #if os(iOS)
     /// Reports pending background upload counts and handles core upload requests.
     private static func uploadsOp(_ op: Centraid_Core_V1_UploadsOp) -> Centraid_Core_V1_EffectResult.OneOf_Outcome {
@@ -763,25 +759,52 @@ final class ScreenStore: ObservableObject {
             read[kSecMatchLimit as String] = kSecMatchLimitOne
             var item: CFTypeRef?
             let status = SecItemCopyMatching(read as CFDictionary, &item)
-            var value = Centraid_Core_V1_KeychainValue()
-            if status == errSecSuccess, let data = item as? Data {
-                value.found = true
-                value.value = data
-            }
-            return .keychain(value)
+            return keychainReadOutcome(status: status, data: item as? Data, key: operation.key)
         case .set:
-            SecItemDelete(query as CFDictionary)
+            let deleteStatus = SecItemDelete(query as CFDictionary)
+            if deleteStatus != errSecSuccess && deleteStatus != errSecItemNotFound {
+                NSLog("centraid: keychain replace-delete failed for %@ (OSStatus %d)", operation.key, deleteStatus)
+            }
             var add = query
             add[kSecValueData as String] = operation.value
             add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             let status = SecItemAdd(add as CFDictionary, nil)
-            return status == errSecSuccess ? .done(Centraid_Core_V1_EffectDone()) : .failed(failure(EffectReason.failed))
+            if status == errSecSuccess {
+                return .done(Centraid_Core_V1_EffectDone())
+            }
+            NSLog("centraid: keychain write failed for %@ (OSStatus %d)", operation.key, status)
+            let reason = status == errSecInteractionNotAllowed ? EffectReason.unavailable : EffectReason.unwritable
+            return .failed(failure(reason))
         case .delete:
-            SecItemDelete(query as CFDictionary)
-            return .done(Centraid_Core_V1_EffectDone())
+            let status = SecItemDelete(query as CFDictionary)
+            if status == errSecSuccess || status == errSecItemNotFound {
+                return .done(Centraid_Core_V1_EffectDone())
+            }
+            NSLog("centraid: keychain delete failed for %@ (OSStatus %d)", operation.key, status)
+            let reason = status == errSecInteractionNotAllowed ? EffectReason.unavailable : EffectReason.unwritable
+            return .failed(failure(reason))
         default:
             return .failed(failure(EffectReason.unsupported))
         }
+    }
+
+    static func keychainReadOutcome(
+        status: OSStatus,
+        data: Data?,
+        key: String
+    ) -> Centraid_Core_V1_EffectResult.OneOf_Outcome {
+        if status == errSecItemNotFound {
+            return .keychain(Centraid_Core_V1_KeychainValue())
+        }
+        if status == errSecSuccess, let data {
+            var value = Centraid_Core_V1_KeychainValue()
+            value.found = true
+            value.value = data
+            return .keychain(value)
+        }
+        NSLog("centraid: keychain read failed for %@ (OSStatus %d)", key, status)
+        let reason = status == errSecInteractionNotAllowed ? EffectReason.unavailable : EffectReason.unreadable
+        return .failed(failure(reason))
     }
 
     #if os(iOS)

@@ -7,13 +7,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value as Json};
 
+use super::Settling;
 use super::shape::{BLOB_SLOTS, Part, SHAPE_VERSION, Shape, SlotName, shape};
-use super::{SEEN, STATE_VIEW, Settling};
 use crate::canonical::canonical_json;
 use crate::error::{Result, VaultError};
+use crate::model::Kind;
 
 /// The most versions one page returns.
 pub const MAX_PAGE: usize = 100;
@@ -133,7 +135,7 @@ struct Row {
 
 const ROW: &str = "seq, at, cause, actor,
     (SELECT o.system FROM origin o WHERE o.id = revision.origin_id), shape, state, body,
-    (SELECT json_group_array(json_array(rb.slot, rb.blob, rb.media_type)) FROM revision_blob rb
+    (SELECT json_group_array(json_array(rb.slot, lower(hex(rb.blob)), rb.media_type)) FROM revision_blob rb
       WHERE rb.entity_id = revision.entity_id AND rb.seq = revision.seq)";
 
 fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
@@ -142,7 +144,7 @@ fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         serde_json::from_str(&blobs).unwrap_or_default();
     Ok(Row {
         seq: row.get(0)?,
-        at: row.get(1)?,
+        at: crate::clock::format_iso_ms(row.get::<_, i64>(1)?),
         cause: row.get(2)?,
         actor: row.get(3)?,
         system: row.get(4)?,
@@ -208,26 +210,105 @@ fn assemble(row: &Row) -> Result<Json> {
     Ok(state)
 }
 
+/// Open a read-only connection to the same database file, seeing the last committed WAL state
+/// (i.e. the exact pre-commit snapshot while `connection` holds an uncommitted write transaction).
+/// Returns `Ok(None)` for in-memory databases that have no file path.
+pub(crate) fn open_snapshot(connection: &Connection) -> Result<Option<Connection>> {
+    let Some(path) = connection.path() else {
+        return Ok(None);
+    };
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let snapshot = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    snapshot.pragma_update(None, "query_only", "ON")?;
+    snapshot.pragma_update(None, "wal_autocheckpoint", 0)?;
+    snapshot.busy_timeout(std::time::Duration::from_secs(5))?;
+    Ok(Some(snapshot))
+}
+
+fn value_ref_to_json(value: ValueRef<'_>) -> rusqlite::Result<Json> {
+    Ok(match value {
+        ValueRef::Null => Json::Null,
+        ValueRef::Integer(i) => Json::Number(i.into()),
+        ValueRef::Real(f) => serde_json::Number::from_f64(f).map_or(Json::Null, Json::Number),
+        ValueRef::Text(bytes) => Json::String(String::from_utf8_lossy(bytes).into_owned()),
+        ValueRef::Blob(bytes) if bytes.len() == 16 => {
+            let formatted = crate::id::format_id_bytes(bytes).map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Blob,
+                    Box::new(err),
+                )
+            })?;
+            Json::String(formatted)
+        }
+        ValueRef::Blob(bytes) => Json::String(crate::blob::encode_hash(bytes)),
+    })
+}
+
+fn read_part_row(row: &rusqlite::Row<'_>, columns: &[String]) -> rusqlite::Result<Json> {
+    let mut map = Map::with_capacity(columns.len());
+    for (index, column) in columns.iter().enumerate() {
+        map.insert(column.clone(), value_ref_to_json(row.get_ref(index)?)?);
+    }
+    Ok(Json::Object(map))
+}
+
 /// The state of an entity now, as the history keeps states: `None` when there is no such entity.
 ///
 /// # Errors
 /// A database error.
 pub fn current_state(connection: &Connection, id: &str) -> Result<Option<Json>> {
-    let text: Option<Option<String>> = connection
-        .query_row(
-            &format!("SELECT state FROM temp.{STATE_VIEW} WHERE entity_id = ?1"),
-            [id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    text.flatten()
-        .map(|text| {
-            serde_json::from_str(&text).map_err(|source| VaultError::Json {
-                context: "an entity's state".to_owned(),
-                source,
-            })
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let entity: Option<(String, String, Option<String>)> = connection
+        .prepare_cached("SELECT kind, title, parent_id FROM entity WHERE id = ?1")?
+        .query_row([id_bytes], |row| {
+            Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?))
         })
-        .transpose()
+        .optional()?;
+    let Some((kind_str, title, parent_id)) = entity else {
+        return Ok(None);
+    };
+    let Some(kind) = Kind::parse(&kind_str) else {
+        return Ok(None);
+    };
+    let shape = shape(connection)?;
+    let Some(host) = shape.part(kind.host()) else {
+        return Ok(None);
+    };
+    let mut root = Map::new();
+    let mut entity_map = Map::with_capacity(2);
+    entity_map.insert("title".to_owned(), Json::String(title));
+    entity_map.insert(
+        "parent_id".to_owned(),
+        parent_id.map_or(Json::Null, Json::String),
+    );
+    root.insert("entity".to_owned(), Json::Object(entity_map));
+    let host_row: Option<Json> = connection
+        .prepare_cached(&host.select_sql)?
+        .query_row([id_bytes], |row| read_part_row(row, &host.columns))
+        .optional()?;
+    root.insert(host.name.to_owned(), host_row.unwrap_or(Json::Null));
+    for child in shape.children_of(host.name) {
+        let mut statement = connection.prepare_cached(&child.select_sql)?;
+        let value = if child.is_one() {
+            statement
+                .query_row([id_bytes], |row| read_part_row(row, &child.columns))
+                .optional()?
+                .unwrap_or(Json::Null)
+        } else {
+            let rows = statement
+                .query_map([id_bytes], |row| read_part_row(row, &child.columns))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Json::Array(rows)
+        };
+        root.insert(child.name.to_owned(), value);
+    }
+    Ok(Some(Json::Object(root)))
 }
 
 /// The state version `seq` of an entity holds, whole: `None` when the entity has no such version.
@@ -235,10 +316,11 @@ pub fn current_state(connection: &Connection, id: &str) -> Result<Option<Json>> 
 /// # Errors
 /// A database error.
 pub fn version_state(connection: &Connection, id: &str, seq: i64) -> Result<Option<Json>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let row = connection
         .query_row(
             &format!("SELECT {ROW} FROM revision WHERE entity_id = ?1 AND seq = ?2"),
-            rusqlite::params![id, seq],
+            rusqlite::params![id_bytes, seq],
             row_of,
         )
         .optional()?;
@@ -260,11 +342,12 @@ fn fill_body(connection: &Connection, id: &str, seq: i64, state: &mut Json) -> R
     if !elided {
         return Ok(());
     }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let newer: Option<String> = connection
         .query_row(
             "SELECT body FROM revision WHERE entity_id = ?1 AND seq > ?2 AND body IS NOT NULL
               ORDER BY seq LIMIT 1",
-            rusqlite::params![id, seq],
+            rusqlite::params![id_bytes, seq],
             |row| row.get(0),
         )
         .optional()?;
@@ -286,9 +369,10 @@ fn fill_body(connection: &Connection, id: &str, seq: i64, state: &mut Json) -> R
 /// # Errors
 /// A database error.
 pub fn head(connection: &Connection, id: &str) -> Result<i64> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(connection.query_row(
         "SELECT COALESCE(MAX(seq), 0) FROM revision WHERE entity_id = ?1",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?)
 }
@@ -309,20 +393,21 @@ pub fn head_after(
     settling: &Settling,
 ) -> Result<i64> {
     let head_now = head(connection, id)?;
-    let changed: Option<(String, String)> = connection
-        .query_row(
-            &format!(
-                "SELECT s.state, v.state FROM temp.{SEEN} s
-                   JOIN temp.{STATE_VIEW} v ON v.entity_id = s.entity_id
-                  WHERE s.entity_id = ?1 AND s.state IS NOT NULL AND s.state IS NOT v.state"
-            ),
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((before, after)) = changed else {
+    if connection.is_autocommit() {
+        return Ok(head_now);
+    }
+    let Some(snapshot) = open_snapshot(connection)? else {
         return Ok(head_now);
     };
+    let (Some(before), Some(after)) = (
+        current_state(&snapshot, id)?,
+        current_state(connection, id)?,
+    ) else {
+        return Ok(head_now);
+    };
+    if canonical_json(&before)? == canonical_json(&after)? {
+        return Ok(head_now);
+    }
     if settling.quiet && super::folds(connection, id, &before, &after, now, settling)? {
         return Ok(head_now);
     }
@@ -335,9 +420,10 @@ pub fn head_after(
 /// # Errors
 /// A database error.
 pub fn count(connection: &Connection, id: &str) -> Result<u32> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let held: i64 = connection.query_row(
         "SELECT COUNT(*) FROM revision WHERE entity_id = ?1",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?;
     Ok(u32::try_from(held).unwrap_or(u32::MAX))
@@ -349,9 +435,10 @@ pub fn count(connection: &Connection, id: &str) -> Result<u32> {
 /// # Errors
 /// A database error.
 pub fn offered(connection: &Connection, id: &str) -> Result<u32> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let trashed: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND deleted_at IS NOT NULL)",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?;
     if trashed {
@@ -373,6 +460,7 @@ pub fn earlier_versions(
     before: Option<i64>,
     limit: usize,
 ) -> Result<Earlier> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let limit = limit.clamp(1, MAX_PAGE);
     let shape = shape(connection)?;
     let rows: Vec<Row> = {
@@ -383,7 +471,7 @@ pub fn earlier_versions(
         statement
             .query_map(
                 rusqlite::params![
-                    id,
+                    id_bytes,
                     before.unwrap_or(i64::MAX),
                     i64::try_from(limit + 1).unwrap_or(i64::MAX)
                 ],
@@ -412,9 +500,11 @@ pub fn earlier_versions(
         ),
         None => (
             connection
-                .query_row("SELECT created_at FROM entity WHERE id = ?1", [id], |row| {
-                    row.get(0)
-                })
+                .query_row(
+                    "SELECT created_at FROM entity WHERE id = ?1",
+                    [id_bytes],
+                    |row| Ok(crate::clock::format_iso_ms(row.get::<_, i64>(0)?)),
+                )
                 .optional()?
                 .unwrap_or_default(),
             Who::Member,
@@ -760,8 +850,9 @@ pub fn titles(connection: &Connection, ids: &[String]) -> Result<Vec<(String, St
         .prepare_cached("SELECT title FROM entity WHERE id = ?1 AND kind <> 'locker_item'")?;
     let mut found = Vec::new();
     for id in ids {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
         if let Some(title) = statement
-            .query_row([id], |row| row.get::<_, String>(0))
+            .query_row([id_bytes], |row| row.get::<_, String>(0))
             .optional()?
         {
             found.push((id.clone(), title));

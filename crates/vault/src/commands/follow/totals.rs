@@ -36,10 +36,13 @@ pub fn write_day_totals(
         name: name.to_owned(),
         detail,
     };
+    let Some(origin_bytes) = crate::id::try_parse_id_bytes(origin) else {
+        return Err(invalid("origin", format!("there is no store `{origin}`")));
+    };
     let held: Option<(String, bool)> = connection
         .query_row(
             "SELECT system, retired_at IS NOT NULL FROM origin WHERE id = ?1",
-            [origin],
+            [origin_bytes],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -63,6 +66,7 @@ pub fn write_day_totals(
             "that health store is not followed now".to_owned(),
         ));
     }
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut statement = connection.prepare_cached(
         "INSERT INTO measurement (person_id, day, metric, value, origin_id, stated)
          VALUES (?1, ?2, ?3, ?4, ?5, ?4)
@@ -74,7 +78,13 @@ pub fn write_day_totals(
     )?;
     let mut written = 0;
     for (metric, value) in totals {
-        written += statement.execute(rusqlite::params![person, day, metric, value, origin])?;
+        written += statement.execute(rusqlite::params![
+            person_bytes,
+            day,
+            metric,
+            value,
+            origin_bytes
+        ])?;
     }
     Ok(written)
 }

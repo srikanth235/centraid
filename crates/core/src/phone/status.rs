@@ -565,9 +565,6 @@ pub fn backup_status(
         confirmed_bytes: counted.confirmed_bytes,
         left_out_items: counted.left_out_items,
         left_out_bytes: counted.left_out_bytes,
-        // THE PER-APP ROWS WENT WITH THE VAULT'S PER-APP COUNTS (#1209): the Backup screen's
-        // "In this backup" is drawn from `classes`: the three rows, with their counts.
-        apps: Vec::new(),
         oldest_waiting_ms: counted.oldest_waiting_ms,
         first_item_ms: vault.and_then(first_item_ms),
         classes,

@@ -3036,7 +3036,7 @@ mod failed_world_reload_tests {
 
     use super::*;
     use crate::native::door::{AtomicDone, AtomicFailure, AtomicPlan, Door, Inverse, Ran};
-    use centraid_domain::row::{Cell, Row as VaultRow};
+    use crate::native::door::{Cell, Row as VaultRow};
 
     struct FailingDoor(Arc<AtomicBool>);
 

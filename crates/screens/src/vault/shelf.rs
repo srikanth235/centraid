@@ -1362,7 +1362,6 @@ impl Vaults for Shelf {
                     foreground: inner.foreground.as_ref() == Some(&holding.vault_id),
                     resting: holding.core.is_none(),
                     keyed: holding.keyed,
-                    own_words: self.secrets.own_seed_of(&holding.vault_id).is_some(),
                     frozen: holding.moved.as_ref().map(|moved| wire::HeldFrozen {
                         since: moved.at_iso.chars().take(DATE_CHARS).collect(),
                         unacked: moved.unacked,

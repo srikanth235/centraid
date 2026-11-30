@@ -11,7 +11,9 @@ thread_local! {
 }
 
 pub fn reg(kind: &str, label: &str) -> String {
-    let id = format!("{kind}:{label}");
+    let raw = format!("{kind}:{label}");
+    let bytes = centraid_vault::id::parse_id_bytes(&raw).expect("valid test id");
+    let id = centraid_vault::id::format_id_bytes(&bytes).expect("16-byte test id");
     LABELS.with(|labels| labels.borrow_mut().insert(label.to_owned(), id.clone()));
     id
 }

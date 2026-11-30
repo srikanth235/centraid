@@ -543,7 +543,7 @@ pub const KINDS: &[ChatKind] = &[
             ChatField {
                 name: "transfer",
                 kind: "text",
-                source: ("transfer", "b"),
+                source: ("txn", "transfer_peer_id"),
                 unit: None,
                 values: &[],
             },
@@ -786,7 +786,7 @@ pub const KINDS: &[ChatKind] = &[
         entity: "rule",
         table: "rule",
         pk: "id",
-        name_source: ("rule", "pattern"),
+        name_source: ("rule", "match_text"),
         date: Some(("created", ("rule", "created_at"))),
         fields: &[
             ChatField {

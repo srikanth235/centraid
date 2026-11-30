@@ -84,7 +84,8 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
     let (_dir, state) = open();
     let c = state.connection();
     state.add_gateway(&paired(GATEWAY, 1)).expect("pairs");
-    let hex = "ab".repeat(32);
+    let raw = [0xab_u8; 32];
+    let blob: &[u8] = &raw;
 
     // gateway
     assert!(
@@ -116,25 +117,21 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         "an epoch needs moved"
     );
     assert!(
-        refused(c, "UPDATE gateway SET conf = ?1", [&hex]),
+        refused(c, "UPDATE gateway SET conf = ?1", [blob]),
         "a confirmation needs its time"
     );
     assert!(
-        refused(
-            c,
-            "UPDATE gateway SET troot = ?1, troot_ms = 1",
-            ["NOT-HEX"]
-        ),
-        "a name is 64 hex"
+        refused(c, "UPDATE gateway SET troot = x'0102', troot_ms = 1", []),
+        "a name is 32 bytes"
     );
     assert!(
-        refused(c, "UPDATE gateway SET oroot = ?1", [&hex]),
+        refused(c, "UPDATE gateway SET oroot = ?1", [blob]),
         "a confirmation needs its time"
     );
     assert!(refused(c, "UPDATE gateway SET sample_counter = -1", []));
     assert!(refused(c, "UPDATE gateway SET generation = -1", []));
     assert!(refused(c, "UPDATE gateway SET directory_dirty = 2", []));
-    assert!(refused(c, "UPDATE gateway SET scrub_cursor = 'x'", []));
+    assert!(refused(c, "UPDATE gateway SET scrub_cursor = x'01'", []));
     assert!(refused(c, "UPDATE gateway SET regressed = 2", []));
     assert!(
         refused(c, "UPDATE gateway SET collected_ms = -1", []),
@@ -151,14 +148,14 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
     // node
     assert!(refused(
         c,
-        "INSERT INTO node (name, plaintext) VALUES ('short', x'01')",
+        "INSERT INTO node (name, plaintext) VALUES (x'0102', x'01')",
         []
     ));
     assert!(
         refused(
             c,
             "INSERT INTO node (name, plaintext) VALUES (?1, x'')",
-            [&hex]
+            [blob]
         ),
         "a node has bytes"
     );
@@ -166,12 +163,12 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
     assert!(refused(
         c,
         "INSERT INTO staged (name, path, size) VALUES (?1, 'p', -1)",
-        [&hex]
+        [blob]
     ));
     assert!(refused(
         c,
         "INSERT INTO staged (name, path, size) VALUES (?1, '', 1)",
-        [&hex]
+        [blob]
     ));
     // device
     assert!(
@@ -179,7 +176,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         "one row"
     );
     assert!(
-        refused(c, "UPDATE device SET newest = ?1", [&hex]),
+        refused(c, "UPDATE device SET newest = ?1", [blob]),
         "a root needs its time"
     );
     assert!(
@@ -199,7 +196,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
     assert!(
         c.execute(
             "INSERT INTO undone (gateway_id, name, until_ms) VALUES ('nobody', ?1, 1)",
-            [&hex]
+            [blob]
         )
         .is_err(),
         "an undone name belongs to a paired gateway"
@@ -209,7 +206,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO local_bytes (hash, source) VALUES (?1, 'os')",
-            [&hex]
+            [blob]
         ),
         "a library row needs its reference"
     );
@@ -217,7 +214,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO local_bytes (hash, source, ref) VALUES (?1, 'store', 'x')",
-            [&hex]
+            [blob]
         ),
         "a store row has none"
     );
@@ -225,7 +222,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO local_bytes (hash, source, edited) VALUES (?1, 'store', 1)",
-            [&hex]
+            [blob]
         ),
         "only a library item is edited"
     );
@@ -233,16 +230,16 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
     assert!(
         refused(
             c,
-            "INSERT INTO os_bundle (name, path) VALUES ('short', '/tmp/x')",
+            "INSERT INTO os_bundle (name, path) VALUES (x'0102', '/tmp/x')",
             []
         ),
-        "an os_bundle name is 64 hex"
+        "an os_bundle name is 32 bytes"
     );
     assert!(
         refused(
             c,
             "INSERT INTO os_bundle (name, path) VALUES (?1, '')",
-            [&hex]
+            [blob]
         ),
         "an os_bundle path is non-empty"
     );
@@ -251,7 +248,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 1, 0, ?1, ?1, 100)",
-            [&hex]
+            [blob]
         ),
         "blob_chunk class is only 2 (Thumbnails) or 3 (Originals)"
     );
@@ -259,7 +256,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 4, 0, ?1, ?1, 100)",
-            [&hex]
+            [blob]
         ),
         "blob_chunk class rejects out-of-range values"
     );
@@ -267,7 +264,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 2, -1, ?1, ?1, 100)",
-            [&hex]
+            [blob]
         ),
         "blob_chunk idx >= 0"
     );
@@ -275,7 +272,7 @@ fn every_constraint_the_code_states_is_in_the_database_too() {
         refused(
             c,
             "INSERT INTO blob_chunk (hash, class, idx, name, digest, len) VALUES (?1, 3, 0, ?1, ?1, 0)",
-            [&hex]
+            [blob]
         ),
         "blob_chunk len > 0"
     );

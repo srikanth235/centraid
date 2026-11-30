@@ -53,29 +53,6 @@ struct VaultWordsView: View {
             ) {
                 WordsHead(title: state.title, lead: state.body)
 
-                // CHOOSE (R-1047-E18): the vault's name, and whether it is
-                // kept on its own 24 words.
-                if !state.nameLabel.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(state.nameLabel)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                        MachineTextField(placeholder: "", value: state.name) { text in
-                            send(Self.event { $0.name = .with { $0.text = text } })
-                        }
-                        .textInputAutocapitalization(.words)
-                        .kitType(.row)
-                        .wordsFieldBox()
-                        .accessibilityLabel(state.nameLabel)
-                        .accessibilityIdentifier("words-make-name")
-                    }
-                }
-                if !state.ownLabel.isEmpty {
-                    WordsCheckbox(label: state.ownLabel, on: state.ownOn, identifier: "words-make-own") { on in
-                        send(Self.event { $0.own = .with { $0.on = on } })
-                    }
-                }
-
                 if !state.words.isEmpty {
                     ShownWords(cells: state.words)
                 }
@@ -259,20 +236,6 @@ struct WordsEntryView: View {
                         }
                     }
                     .disabled(working)
-                }
-
-                // A HELD RESTORE NAMES the vaults on their own words it
-                // will also bring back (R-1047-E18).
-                if !state.heldKeysLabel.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(state.heldKeysLabel)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                            .fixedSize(horizontal: false, vertical: true)
-                        WordsHeldKeys(names: state.heldKeys)
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("words-held-keys")
                 }
 
                 if !state.progress.isEmpty {

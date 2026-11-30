@@ -223,6 +223,26 @@ struct Writer<'a, 'tx, 'conn> {
     kept: Vec<String>,
 }
 
+fn sql_of_column(part: &Part, column: &str, value: &Json) -> Sql {
+    let is_blob = part
+        .references
+        .get(column)
+        .is_some_and(|(table, to)| table == "blob" && to == "hash");
+    if is_blob
+        && let Json::String(text) = value
+        && let Some(bytes) = crate::blob::decode_hash(text)
+    {
+        return Sql::Blob(bytes.to_vec());
+    }
+    if crate::id::is_id_column(part.name, column)
+        && let Json::String(text) = value
+        && let Some(bytes) = crate::id::try_parse_id_bytes(text)
+    {
+        return Sql::Blob(bytes.to_vec());
+    }
+    sql_of(value)
+}
+
 fn sql_of(value: &Json) -> Sql {
     match value {
         Json::Null => Sql::Null,
@@ -283,7 +303,7 @@ impl Writer<'_, '_, '_> {
                 crate::log::quoted(table),
                 crate::log::quoted(to)
             ),
-            [sql_of(value)],
+            [sql_of_column(part, column, value)],
             |row| row.get(0),
         )?;
         Ok(found)
@@ -314,7 +334,7 @@ impl Writer<'_, '_, '_> {
                 self.kept.push(format!("{}.{column}", part.name));
                 continue;
             }
-            values.push(sql_of(value));
+            values.push(sql_of_column(part, column, value));
             sets.push(format!(
                 "{} = ?{}",
                 crate::log::quoted(column),
@@ -329,7 +349,7 @@ impl Writer<'_, '_, '_> {
             crate::log::quoted(part.via()),
             values.len() + 1
         )];
-        values.push(Sql::Text(self.id.to_owned()));
+        values.push(Sql::Blob(crate::id::parse_id_bytes(self.id)?.to_vec()));
         for (column, value) in key {
             values.push(value.clone());
             wheres.push(format!(
@@ -396,7 +416,7 @@ impl Writer<'_, '_, '_> {
 
     fn delete(&mut self, part: &Part, row: &Json) -> Result<()> {
         let keyed = key_values(part, row);
-        let mut values: Vec<Sql> = vec![Sql::Text(self.id.to_owned())];
+        let mut values: Vec<Sql> = vec![Sql::Blob(crate::id::parse_id_bytes(self.id)?.to_vec())];
         let mut wheres = vec![format!("{} = ?1", crate::log::quoted(part.via()))];
         for (column, value) in keyed {
             values.push(value);
@@ -420,7 +440,7 @@ impl Writer<'_, '_, '_> {
 
     fn insert(&mut self, part: &Part, row: &Json) -> Result<()> {
         let mut names = vec![crate::log::quoted(part.via())];
-        let mut values: Vec<Sql> = vec![Sql::Text(self.id.to_owned())];
+        let mut values: Vec<Sql> = vec![Sql::Blob(crate::id::parse_id_bytes(self.id)?.to_vec())];
         for column in &part.columns {
             let Some(value) = row.get(column) else {
                 continue;
@@ -432,7 +452,7 @@ impl Writer<'_, '_, '_> {
                 return Ok(());
             }
             names.push(crate::log::quoted(column));
-            values.push(sql_of(value));
+            values.push(sql_of_column(part, column, value));
         }
         // A stamp a state does not keep (`OMITTED`: a child's `updated_at`) is the time of the
         // restore, from the vault's clock; the schema has no default for it.
@@ -441,7 +461,9 @@ impl Writer<'_, '_, '_> {
             .any(|(table, column, _)| *table == part.name && *column == "updated_at")
         {
             names.push(crate::log::quoted("updated_at"));
-            values.push(Sql::Text(self.ctx.now.clone()));
+            values.push(Sql::Integer(
+                crate::clock::parse_iso_ms(&self.ctx.now).unwrap_or_default(),
+            ));
         }
         let marks: Vec<String> = (1..=values.len()).map(|n| format!("?{n}")).collect();
         self.ctx.connection().execute(
@@ -465,7 +487,7 @@ fn key_values(part: &Part, row: &Json) -> Vec<(String, Sql)> {
         .map(|column| {
             (
                 column.clone(),
-                sql_of(row.get(column).unwrap_or(&Json::Null)),
+                sql_of_column(part, column, row.get(column).unwrap_or(&Json::Null)),
             )
         })
         .collect()

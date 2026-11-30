@@ -63,10 +63,13 @@ pub(crate) struct Found {
 
 /// The entity with this id, if there is one.
 pub(crate) fn find(connection: &Connection, id: &str) -> Result<Option<Found>> {
-    let row: Option<(String, String, Option<String>)> = connection
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(None);
+    };
+    let row: Option<(String, String, Option<i64>)> = connection
         .query_row(
             "SELECT kind, title, deleted_at FROM entity WHERE id = ?1",
-            [id],
+            [id_bytes],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
@@ -75,7 +78,7 @@ pub(crate) fn find(connection: &Connection, id: &str) -> Result<Option<Found>> {
             id: id.to_owned(),
             kind,
             title,
-            deleted_at,
+            deleted_at: deleted_at.map(crate::clock::format_iso_ms),
         })
     }))
 }
@@ -210,20 +213,27 @@ pub(crate) fn require(connection: &Connection, id: &str) -> Result<Found> {
 /// follow, trash, merge away or purge. Every path that could take the owner
 /// asks here, so there is one answer ([#1146](https://github.com/srikanth235/centraid/issues/1146)).
 pub(crate) fn is_self(connection: &Connection, id: &str) -> Result<bool> {
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(false);
+    };
     Ok(connection
-        .query_row("SELECT self_id = ?1 FROM vault", [id], |row| row.get(0))
+        .query_row("SELECT self_id = ?1 FROM vault", [id_bytes], |row| {
+            row.get(0)
+        })
         .optional()?
         .unwrap_or(false))
 }
 
 pub(crate) fn count(connection: &Connection, sql: &str, id: &str) -> Result<i64> {
-    Ok(connection.query_row(sql, [id], |row| row.get(0))?)
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    Ok(connection.query_row(sql, [id_bytes], |row| row.get(0))?)
 }
 
 fn ids(connection: &Connection, sql: &str, id: &str) -> Result<Vec<String>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(connection
         .prepare_cached(sql)?
-        .query_map([id], |row| row.get::<_, String>(0))?
+        .query_map([id_bytes], |row| crate::id::get_id(row, 0))?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -329,10 +339,12 @@ pub fn held_count(connection: &Connection, id: &str) -> Result<i64> {
 /// # Errors
 /// SQLite's refusal.
 pub(crate) fn repoint_homes(ctx: &CommandCtx<'_, '_>, loser: &str, winner: &str) -> Result<usize> {
+    let loser_bytes = crate::id::parse_id_bytes(loser)?;
+    let winner_bytes = crate::id::parse_id_bytes(winner)?;
     let connection = ctx.connection();
-    let (parent, parent_kind): (Option<String>, Option<String>) = connection.query_row(
+    let (parent, parent_kind): (Option<Vec<u8>>, Option<String>) = connection.query_row(
         "SELECT parent_id, parent_kind FROM entity WHERE id = ?1",
-        [loser],
+        [loser_bytes],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let under: bool = connection.query_row(
@@ -341,13 +353,13 @@ pub(crate) fn repoint_homes(ctx: &CommandCtx<'_, '_>, loser: &str, winner: &str)
            UNION SELECT e.parent_id FROM entity e JOIN up ON e.id = up.id
             WHERE e.parent_id IS NOT NULL)
          SELECT EXISTS (SELECT 1 FROM up WHERE id = ?2)",
-        [winner, loser],
+        [winner_bytes, loser_bytes],
         |row| row.get(0),
     )?;
     if under {
         connection.execute(
             "UPDATE entity SET parent_id = ?2, parent_kind = ?3 WHERE id = ?1",
-            rusqlite::params![winner, parent, parent_kind],
+            rusqlite::params![winner_bytes, parent, parent_kind],
         )?;
         ctx.touch(winner)?;
     }
@@ -359,7 +371,7 @@ pub(crate) fn repoint_homes(ctx: &CommandCtx<'_, '_>, loser: &str, winner: &str)
     connection.execute(
         "UPDATE entity SET parent_id = ?2, parent_kind = (SELECT kind FROM entity WHERE id = ?2)
           WHERE parent_id = ?1",
-        [loser, winner],
+        [loser_bytes, winner_bytes],
     )?;
     for id in &moved {
         ctx.touch(id)?;
@@ -387,11 +399,10 @@ pub(crate) fn home_refusal(
         if may_be_top {
             return Ok(None);
         }
-        let homes = ids(
-            connection,
-            "SELECT home_kind FROM home_shape WHERE kind = ?1 ORDER BY home_kind",
-            kind.as_str(),
-        )?;
+        let homes: Vec<String> = connection
+            .prepare_cached("SELECT home_kind FROM home_shape WHERE kind = ?1 ORDER BY home_kind")?
+            .query_map([kind.as_str()], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         let homes: Vec<String> = homes
             .iter()
             .map(|home| Kind::parse(home).map_or_else(|| home.clone(), Kind::noun))
@@ -406,6 +417,7 @@ pub(crate) fn home_refusal(
         Ok(parent) => parent,
         Err(sentence) => return Ok(Some(sentence)),
     };
+    let parent_bytes = crate::id::parse_id_bytes(parent_id)?;
     let allowed: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM home_shape WHERE kind = ?1 AND home_kind = ?2)",
         [kind.as_str(), parent.kind.as_str()],
@@ -430,7 +442,7 @@ pub(crate) fn home_refusal(
             "SELECT EXISTS (SELECT 1 FROM entity p JOIN home_shape h
                               ON h.kind = p.kind AND h.home_kind = p.parent_kind AND h.shallow = 1
                              WHERE p.id = ?1)",
-            [parent_id],
+            [parent_bytes],
             |row| row.get(0),
         )?;
         if parent_is_nested {
@@ -440,11 +452,12 @@ pub(crate) fn home_refusal(
             )));
         }
         if let Some(id) = id {
+            let id_bytes = crate::id::parse_id_bytes(id)?;
             let has_nested: bool = connection.query_row(
                 "SELECT EXISTS (SELECT 1 FROM entity c JOIN home_shape h
                                   ON h.kind = c.kind AND h.home_kind = c.parent_kind AND h.shallow = 1
                                  WHERE c.parent_id = ?1 AND c.deleted_at IS NULL)",
-                [id],
+                [id_bytes],
                 |row| row.get(0),
             )?;
             if has_nested {
@@ -455,13 +468,14 @@ pub(crate) fn home_refusal(
         }
     }
     if let Some(id) = id {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
         // Climb from the new home: finding the row itself means it would end up inside itself.
         let inside: bool = connection.query_row(
             "WITH RECURSIVE up(id) AS (
                SELECT ?1 UNION SELECT e.parent_id FROM entity e JOIN up ON e.id = up.id
                 WHERE e.parent_id IS NOT NULL)
              SELECT EXISTS (SELECT 1 FROM up WHERE id = ?2)",
-            [parent_id, id],
+            [parent_bytes, id_bytes],
             |row| row.get(0),
         )?;
         if inside {
@@ -476,17 +490,19 @@ pub(crate) fn home_refusal(
 /// is [`home_refusal`]'s (the database says the same). Returns whether the home changed; a move to
 /// where the row already is writes nothing.
 pub(crate) fn move_home(ctx: &CommandCtx<'_, '_>, id: &str, parent: Option<&str>) -> Result<bool> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let parent_bytes = crate::id::parse_opt_id_bytes(parent)?;
     let changed = ctx.connection().execute(
         "UPDATE entity
             SET parent_id = ?2, parent_kind = (SELECT kind FROM entity WHERE id = ?2)
           WHERE id = ?1 AND parent_id IS NOT ?2",
-        rusqlite::params![id, parent],
+        rusqlite::params![id_bytes, parent_bytes],
     )?;
     if changed > 0 {
         ctx.touch(id)?;
         let note: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",
-            [id],
+            [id_bytes],
             |row| row.get(0),
         )?;
         if note {
@@ -637,12 +653,13 @@ fn purge_refusal(connection: &Connection, found: &Found) -> Result<Option<String
         return Ok(Some(sentence));
     }
     if found.kind == Kind::Category {
+        let found_bytes = crate::id::parse_id_bytes(&found.id)?;
         let live_group: Option<String> = connection
             .query_row(
                 "SELECT g.id FROM entity c JOIN entity g ON g.id = c.parent_id
                   WHERE c.id = ?1 AND g.deleted_at IS NULL",
-                [&found.id],
-                |row| row.get(0),
+                [found_bytes],
+                |row| crate::id::get_id(row, 0),
             )
             .optional()?;
         if live_group.is_none() {
@@ -685,14 +702,8 @@ fn purge_refusal(connection: &Connection, found: &Found) -> Result<Option<String
     Ok(None)
 }
 
-pub(crate) fn trash_stamp(ctx: &CommandCtx<'_, '_>) -> Result<(String, String)> {
-    let at = crate::clock::parse_iso_ms(&ctx.now).ok_or_else(|| VaultError::Invariant {
-        context: format!("`{}` is not an instant this vault writes", ctx.now),
-    })?;
-    Ok((
-        ctx.now.clone(),
-        crate::clock::format_iso_ms(at + TRASH_DAYS * 86_400_000),
-    ))
+pub(crate) fn trash_stamp(ctx: &CommandCtx<'_, '_>) -> Result<(i64, i64)> {
+    Ok((ctx.now_ms, ctx.now_ms + TRASH_DAYS * 86_400_000))
 }
 
 /// Trash one entity at `(deleted_at, purge_at)`; what it holds follows it, each row naming its own
@@ -704,7 +715,7 @@ pub(crate) fn trash_stamp(ctx: &CommandCtx<'_, '_>) -> Result<(String, String)> 
 pub(crate) fn trash_one(
     ctx: &CommandCtx<'_, '_>,
     id: &str,
-    stamp: &(String, String),
+    stamp: &(i64, i64),
     trashed: &mut Vec<String>,
 ) -> Result<()> {
     if is_self(ctx.connection(), id)? {
@@ -720,13 +731,15 @@ fn trash_row(
     ctx: &CommandCtx<'_, '_>,
     id: &str,
     by: Option<&str>,
-    stamp: &(String, String),
+    stamp: &(i64, i64),
     trashed: &mut Vec<String>,
 ) -> Result<()> {
     let found = require(ctx.connection(), id)?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let by_bytes = crate::id::parse_opt_id_bytes(by)?;
     ctx.connection().execute(
         "UPDATE entity SET deleted_at = ?2, purge_at = ?3, trashed_by = ?4 WHERE id = ?1",
-        rusqlite::params![id, stamp.0, stamp.1, by],
+        rusqlite::params![id_bytes, stamp.0, stamp.1, by_bytes],
     )?;
     trashed.push(id.to_owned());
     // Only what is still live follows: a row trashed on its own earlier stays what it was, and
@@ -747,14 +760,15 @@ fn purge_children(
     found: &Found,
     stop_after: Option<usize>,
 ) -> Result<Vec<String>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let query_ids = |sql: &str| -> Result<Vec<String>> {
         if let Some(limit) = stop_after {
             let sql = format!("{sql} LIMIT ?2");
             Ok(connection
                 .prepare_cached(&sql)?
                 .query_map(
-                    rusqlite::params![id, limit.saturating_add(1) as i64],
-                    |row| row.get(0),
+                    rusqlite::params![id_bytes, limit.saturating_add(1) as i64],
+                    |row| crate::id::get_id(row, 0),
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?)
         } else {
@@ -794,19 +808,20 @@ fn purge_children(
                         .prepare_cached(sql)?
                         .query_map(
                             rusqlite::params![
-                                id,
+                                id_bytes,
                                 found.deleted_at.is_some(),
                                 limit.saturating_add(1) as i64
                             ],
-                            |row| row.get(0),
+                            |row| crate::id::get_id(row, 0),
                         )?
                         .collect::<rusqlite::Result<_>>()?
                 } else {
                     connection
                         .prepare_cached(sql)?
-                        .query_map(rusqlite::params![id, found.deleted_at.is_some()], |row| {
-                            row.get(0)
-                        })?
+                        .query_map(
+                            rusqlite::params![id_bytes, found.deleted_at.is_some()],
+                            |row| crate::id::get_id(row, 0),
+                        )?
                         .collect::<rusqlite::Result<_>>()?
                 };
                 extend_unique(&mut children, &mut seen, held);
@@ -862,13 +877,16 @@ fn purge_person_reading_prefix(
     limit: usize,
     purged: &mut Vec<String>,
 ) -> Result<()> {
+    let person_bytes = crate::id::parse_id_bytes(person_id)?;
     let readings: Vec<String> = ctx
         .connection()
         .prepare_cached(
             "SELECT id FROM reading INDEXED BY reading_by_person
               WHERE person_id = ?1 ORDER BY metric, at, id LIMIT ?2",
         )?
-        .query_map(rusqlite::params![person_id, limit as i64], |row| row.get(0))?
+        .query_map(rusqlite::params![person_bytes, limit as i64], |row| {
+            crate::id::get_id(row, 0)
+        })?
         .collect::<rusqlite::Result<_>>()?;
     for reading_id in readings {
         purge_one(ctx, &reading_id, purged)?;
@@ -906,6 +924,7 @@ pub(crate) fn purge_one(
         }
 
         let id = current.as_str();
+        let id_bytes = crate::id::parse_id_bytes(id)?;
         for (table, columns, rule) in PURGE_RULES {
             let first = columns.split(',').next().unwrap_or_default();
             match rule {
@@ -919,7 +938,7 @@ pub(crate) fn purge_one(
                     // detached referrer.
                     connection.execute(
                         &format!("UPDATE {table} SET {set} WHERE {first} = ?1"),
-                        [id],
+                        [id_bytes],
                     )?;
                 }
                 // These referrers were scheduled above and have now been purged before this row.
@@ -931,7 +950,7 @@ pub(crate) fn purge_one(
                         ids(connection, "SELECT id FROM entity WHERE parent_id = ?1", id)?;
                     connection.execute(
                     "UPDATE entity SET parent_id = NULL, parent_kind = NULL WHERE parent_id = ?1",
-                    [id],
+                    [id_bytes],
                 )?;
                     for row in &detached {
                         ctx.touch(row)?;
@@ -942,7 +961,10 @@ pub(crate) fn purge_one(
                     if *table == "txn_split" {
                         crate::commands::txn::refile_parts_of(ctx, id)?;
                     }
-                    connection.execute(&format!("DELETE FROM {table} WHERE {first} = ?1"), [id])?;
+                    connection.execute(
+                        &format!("DELETE FROM {table} WHERE {first} = ?1"),
+                        [id_bytes],
+                    )?;
                 }
                 // WHAT AN ORIGIN FILLS IS THE TARGET OF ITS FOLLOW, for whatever kind it is (an
                 // account, a calendar, a folder): the follow stops with it, as `follow.stop` stops
@@ -952,9 +974,9 @@ pub(crate) fn purge_one(
                 PurgeRule::Forget => {
                     connection.execute(
                     "DELETE FROM source WHERE origin_id IN (SELECT id FROM origin WHERE fills = ?1)",
-                    [id],
+                    [id_bytes],
                 )?;
-                    connection.execute("DELETE FROM origin WHERE fills = ?1", [id])?;
+                    connection.execute("DELETE FROM origin WHERE fills = ?1", [id_bytes])?;
                 }
                 PurgeRule::Refuse => {}
             }
@@ -967,9 +989,10 @@ pub(crate) fn purge_one(
                 "SELECT DISTINCT event_id FROM event_guest WHERE person_id = ?1 AND address IS NULL",
                 id,
             )? {
+                let event_bytes = crate::id::parse_id_bytes(&event)?;
                 connection.execute(
                 "DELETE FROM event_guest WHERE event_id = ?1 AND person_id = ?2 AND address IS NULL",
-                [event.as_str(), id],
+                [event_bytes, id_bytes],
             )?;
                 ctx.touch(&event)?;
             }
@@ -980,7 +1003,7 @@ pub(crate) fn purge_one(
             connection.execute(
                 "UPDATE container SET cover = NULL
               WHERE cover = (SELECT blob FROM photo WHERE id = ?1)",
-                [id],
+                [id_bytes],
             )?;
         }
         // The people and things a note was about lose its words from their search
@@ -1014,11 +1037,18 @@ pub(crate) fn purge_one(
         // deletes only keep the order plain: sidecars, then the item row, then the entity.
         if found.kind == Kind::LockerItem {
             for table in ["locker_item_field", "locker_item_passkey"] {
-                connection.execute(&format!("DELETE FROM {table} WHERE item_id = ?1"), [id])?;
+                connection.execute(
+                    &format!("DELETE FROM {table} WHERE item_id = ?1"),
+                    [id_bytes],
+                )?;
             }
-            connection.execute("DELETE FROM locker_item WHERE id = ?1", [id])?;
+            connection.execute("DELETE FROM locker_item WHERE id = ?1", [id_bytes])?;
         }
-        connection.execute("DELETE FROM entity WHERE id = ?1", [id])?;
+        connection.execute(
+            "DELETE FROM edge WHERE label_id = ?1 AND label_id <> x''",
+            [id_bytes],
+        )?;
+        connection.execute("DELETE FROM entity WHERE id = ?1", [id_bytes])?;
         purged.push(id.to_owned());
     }
     Ok(())
@@ -1089,24 +1119,28 @@ struct ByIdInput {
 /// the mentions waiting for the new title resolve ([`crate::commands::note::resolve_waiting`]).
 /// Returns whether the title changed.
 pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<bool> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let changed = ctx.connection().execute(
         "UPDATE entity SET title = ?2 WHERE id = ?1 AND title <> ?2",
-        [id, title],
+        rusqlite::params![id_bytes, title],
     )?;
     if changed > 0 {
         let kind: Option<String> = ctx
             .connection()
-            .query_row("SELECT kind FROM entity WHERE id = ?1", [id], |row| {
+            .query_row("SELECT kind FROM entity WHERE id = ?1", [id_bytes], |row| {
                 row.get(0)
             })
             .optional()?;
         if kind.as_deref() == Some(Kind::Category.as_str()) {
             crate::commands::money::retitle_category_keys(ctx.connection(), id, title)?;
         }
+        if kind.as_deref() == Some(Kind::Note.as_str()) {
+            crate::commands::note::sync_sort_title(ctx.connection(), id)?;
+        }
         crate::commands::note::resolve_waiting(ctx, id)?;
         let note: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",
-            [id],
+            [id_bytes],
             |row| row.get(0),
         )?;
         if note {
@@ -1157,7 +1191,12 @@ fn trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             trash_one(ctx, &id, &stamp, &mut trashed)?;
         }
     }
-    Ok(serde_json::json!({ "trashed": trashed, "purge_at": stamp.1 }))
+    for id in &trashed {
+        if find(ctx.connection(), id)?.is_some_and(|found| found.kind == Kind::Touch) {
+            crate::commands::touch::refresh_last_touch_for_touch(ctx.connection(), id)?;
+        }
+    }
+    Ok(serde_json::json!({ "trashed": trashed, "purge_at": crate::clock::format_iso_ms(stamp.1) }))
 }
 
 fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -1192,21 +1231,23 @@ fn is_capture(connection: &Connection, found: &Found) -> Result<bool> {
     if !matches!(found.kind, Kind::Photo | Kind::Document) {
         return Ok(false);
     }
+    let id_bytes = crate::id::parse_id_bytes(&found.id)?;
     Ok(connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.parent_kind
                          WHERE e.id = ?1 AND e.parent_kind NOT IN (SELECT code FROM vocab WHERE domain = 'container_kind'))",
-        [&found.id],
+        [id_bytes],
         |row| row.get(0),
     )?)
 }
 
 /// The title of this row's home when the home is in the trash.
 fn trashed_home(connection: &Connection, id: &str) -> Result<Option<String>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(connection
         .query_row(
             "SELECT h.title FROM entity e JOIN entity h ON h.id = e.parent_id
               WHERE e.id = ?1 AND h.deleted_at IS NOT NULL",
-            [id],
+            [id_bytes],
             |row| row.get(0),
         )
         .optional()?)
@@ -1226,12 +1267,18 @@ pub(crate) fn restore_one(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Vec<Stri
     let mut restored = Vec::new();
     // Out of a trashed home it comes back at the top level; a live home is where it returns to.
     if trashed_home(ctx.connection(), id)?.is_some() {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
         ctx.connection().execute(
             "UPDATE entity SET parent_id = NULL, parent_kind = NULL WHERE id = ?1",
-            [id],
+            [id_bytes],
         )?;
     }
     restore_row(ctx, id, &mut restored)?;
+    for restored_id in &restored {
+        if find(ctx.connection(), restored_id)?.is_some_and(|found| found.kind == Kind::Touch) {
+            crate::commands::touch::refresh_last_touch_for_touch(ctx.connection(), restored_id)?;
+        }
+    }
     Ok(restored)
 }
 
@@ -1243,9 +1290,10 @@ fn restore_row(ctx: &CommandCtx<'_, '_>, id: &str, restored: &mut Vec<String>) -
         "SELECT id FROM entity WHERE trashed_by = ?1 ORDER BY n",
         id,
     )?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     ctx.connection().execute(
         "UPDATE entity SET deleted_at = NULL, purge_at = NULL, trashed_by = NULL WHERE id = ?1",
-        [id],
+        [id_bytes],
     )?;
     restored.push(id.to_owned());
     for member in with_it {
@@ -1288,8 +1336,17 @@ fn pre_purge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 fn purge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: ByIdInput = ctx.parse_input()?;
+    let touch_people = if find(ctx.connection(), &input.id)?.is_some_and(|f| f.kind == Kind::Touch)
+    {
+        crate::commands::touch::people_of_touch(ctx.connection(), &input.id)?
+    } else {
+        Vec::new()
+    };
     let mut purged = Vec::new();
     purge_one(ctx, &input.id, &mut purged)?;
+    for person_id in touch_people {
+        crate::commands::touch::refresh_last_touch(ctx.connection(), &person_id)?;
+    }
     // What nothing names any more is released with it: its bytes, and a
     // thumbnail only it had.
     let released = crate::blob::collect(ctx.connection())?;
@@ -1376,18 +1433,27 @@ struct EmptyTrashInput {
     after: Option<String>,
 }
 
-fn parse_empty_trash_cursor(after: Option<&str>) -> Result<Option<(String, i64, bool)>> {
+fn parse_empty_trash_cursor(after: Option<&str>) -> Result<Option<(i64, i64, bool)>> {
     let Some(after) = after.filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
     let mut fields = after.split('\u{1f}');
-    let (Some(at), Some(raw_n), Some(raw_deferred)) = (fields.next(), fields.next(), fields.next())
+    let (Some(raw_at), Some(raw_n), Some(raw_deferred)) =
+        (fields.next(), fields.next(), fields.next())
     else {
         return Err(VaultError::InvalidInput {
             name: "after".to_owned(),
             detail: "the trash cursor is not valid".to_owned(),
         });
     };
+    let at = raw_at
+        .parse::<i64>()
+        .ok()
+        .filter(|at| *at >= 0)
+        .ok_or_else(|| VaultError::InvalidInput {
+            name: "after".to_owned(),
+            detail: "the trash cursor is not valid".to_owned(),
+        })?;
     let n = raw_n
         .parse::<i64>()
         .ok()
@@ -1412,10 +1478,10 @@ fn parse_empty_trash_cursor(after: Option<&str>) -> Result<Option<(String, i64, 
             detail: "the trash cursor is not valid".to_owned(),
         });
     }
-    Ok(Some((at.to_owned(), n, deferred)))
+    Ok(Some((at, n, deferred)))
 }
 
-fn empty_trash_cursor(at: &str, n: i64, deferred: bool) -> String {
+fn empty_trash_cursor(at: i64, n: i64, deferred: bool) -> String {
     format!("{at}\u{1f}{n}\u{1f}{}", u8::from(deferred))
 }
 
@@ -1441,11 +1507,7 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     }
     // A pass that empties only what is overdue trusts the clock only within bounds of the vault's
     // last commit (#1191, V19): otherwise nothing is overdue.
-    if due_only
-        && !crate::time::recurrence::parse_instant_ms(&ctx.now).map_or(Ok(true), |now_ms| {
-            crate::clock::is_credible(ctx.connection(), now_ms)
-        })?
-    {
+    if due_only && !crate::clock::is_credible(ctx.connection(), ctx.now_ms)? {
         return Ok(serde_json::json!({ "purged": 0, "released": [], "more": false }));
     }
     let kinds = input
@@ -1471,12 +1533,12 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     // what it purges, not for what is left).
     'pass: loop {
         let paged = limit.is_some();
-        let mut chunk: Vec<(String, String, i64)>;
+        let mut chunk: Vec<(String, i64, i64)>;
         let page_has_more;
         if paged {
             let mut candidate_params = vec![
                 rusqlite::types::Value::Integer(i64::from(due_only)),
-                rusqlite::types::Value::Text(ctx.now.clone()),
+                rusqlite::types::Value::Integer(ctx.now_ms),
                 rusqlite::types::Value::Null,
                 rusqlite::types::Value::Integer(0),
                 rusqlite::types::Value::Integer(DOOMED_CHUNK + 1),
@@ -1484,12 +1546,12 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             candidate_params.extend(kinds.iter().cloned().map(rusqlite::types::Value::Text));
             let read_candidates = |sql: &str,
                                    params: Vec<rusqlite::types::Value>|
-             -> Result<Vec<(String, String, i64)>> {
+             -> Result<Vec<(String, i64, i64)>> {
                 Ok(ctx
                     .connection()
                     .prepare(sql)?
                     .query_map(rusqlite::params_from_iter(params), |row| {
-                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                        Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?))
                     })?
                     .collect::<rusqlite::Result<_>>()?)
             };
@@ -1503,7 +1565,7 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                         AND (?1 = 0 OR e.purge_at <= ?2) {kind_filter_scan}
                       ORDER BY e.n LIMIT ?5"
                 );
-                candidate_params[2] = after_at.clone().into();
+                candidate_params[2] = (*after_at).into();
                 candidate_params[3] = (*after_n).into();
                 chunk = read_candidates(&equal_sql, candidate_params.clone())?;
                 let equal_has_more = chunk.len() > DOOMED_CHUNK as usize;
@@ -1540,10 +1602,10 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             );
             let mut params = vec![
                 rusqlite::types::Value::Integer(i64::from(due_only)),
-                rusqlite::types::Value::Text(ctx.now.clone()),
+                rusqlite::types::Value::Integer(ctx.now_ms),
                 after
                     .as_ref()
-                    .map_or(rusqlite::types::Value::Null, |(at, _, _)| at.clone().into()),
+                    .map_or(rusqlite::types::Value::Null, |(at, _, _)| (*at).into()),
                 rusqlite::types::Value::Integer(after.as_ref().map_or(0, |(_, n, _)| *n)),
                 rusqlite::types::Value::Integer(DOOMED_CHUNK),
             ];
@@ -1552,7 +1614,7 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 .connection()
                 .prepare(&sql)?
                 .query_map(rusqlite::params_from_iter(params), |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?))
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             page_has_more = false;
@@ -1564,22 +1626,22 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             }
             break;
         }
-        let mut page_cursor = after.clone();
+        let mut page_cursor = after;
         for (id, order_at, n) in &chunk {
             // Gone already: it went with a holder purged earlier in this pass.
             let Some(found) = find(ctx.connection(), id)? else {
-                page_cursor = Some((order_at.clone(), *n, deferred));
+                page_cursor = Some((*order_at, *n, deferred));
                 continue;
             };
             if limit.is_some_and(|limit| purged.len() >= limit) {
                 more = true;
                 next_cursor = page_cursor
                     .as_ref()
-                    .map(|(at, n, deferred)| empty_trash_cursor(at, *n, *deferred))
+                    .map(|(at, n, deferred)| empty_trash_cursor(*at, *n, *deferred))
                     .or_else(|| Some(String::new()));
                 break 'pass;
             }
-            page_cursor = Some((order_at.clone(), *n, deferred));
+            page_cursor = Some((*order_at, *n, deferred));
             if purge_refusal(ctx.connection(), &found)?.is_some() {
                 continue;
             }
@@ -1591,7 +1653,7 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 let remaining = limit.saturating_sub(purged.len());
                 if !purge_closure_fits(ctx.connection(), id, remaining)? {
                     deferred = true;
-                    page_cursor = Some((order_at.clone(), *n, true));
+                    page_cursor = Some((*order_at, *n, true));
                     if found.kind == Kind::Person && remaining > 0 {
                         // A due Person authorizes purging all of its reading rows. Remove only
                         // the bounded FK-index prefix now; the Person remains due for a later
@@ -1608,7 +1670,7 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 more = true;
                 next_cursor = page_cursor
                     .as_ref()
-                    .map(|(at, n, deferred)| empty_trash_cursor(at, *n, *deferred));
+                    .map(|(at, n, deferred)| empty_trash_cursor(*at, *n, *deferred));
             } else if deferred {
                 more = true;
                 next_cursor = Some(String::new());
@@ -1618,7 +1680,7 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         let Some((_, last_at, last_n)) = chunk.last() else {
             break;
         };
-        after = Some((last_at.clone(), *last_n, false));
+        after = Some((*last_at, *last_n, false));
     }
     // A pass in batches collects once at its end (`defer_collect`): collecting is one walk of
     // every blob, and a batch that paid it each time paid the whole library for a handful of rows.
@@ -1788,6 +1850,7 @@ mod purge_bound_tests {
 
     fn account_with_lines(vault: &Vault, count: usize) -> String {
         let account = vault.ids().next();
+        let account_bytes = crate::id::parse_id_bytes(&account).expect("account bytes");
         let lines: Vec<_> = (0..count).map(|_| vault.ids().next()).collect();
         let now = vault.clock().now_text();
         vault
@@ -1795,14 +1858,15 @@ mod purge_bound_tests {
                 tx.insert_entity(&account, Kind::Account, "Statement", &now)?;
                 tx.connection().execute(
                     "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
-                    [&account],
+                    [account_bytes],
                 )?;
                 for id in &lines {
+                    let id_bytes = crate::id::parse_id_bytes(id)?;
                     tx.insert_entity(id, Kind::Txn, "Line", &now)?;
                     tx.connection().execute(
                         "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered)
                          VALUES (?1, ?2, '2026-03-01', -1, 'statement')",
-                        rusqlite::params![id, account],
+                        rusqlite::params![id_bytes, account_bytes],
                     )?;
                 }
                 Ok(())
@@ -1888,27 +1952,30 @@ mod purge_bound_tests {
             .as_str()
             .expect("person id")
             .to_owned();
+        let person_bytes = crate::id::parse_id_bytes(&person).expect("person bytes");
         let readings: Vec<_> = (0..count).map(|_| vault.ids().next()).collect();
-        let now = vault.clock().now_text();
+        let now_ms = vault.clock().now_ms();
+        let now = crate::clock::format_iso_ms(now_ms);
         vault
             .commit(|tx| {
                 for id in &readings {
+                    let id_bytes = crate::id::parse_id_bytes(id)?;
                     tx.insert_entity(id, Kind::Reading, "", &now)?;
                     tx.connection().execute(
                         "INSERT INTO reading (id, person_id, metric, at, value)
-                         VALUES (?1, ?2, 'weight_kg', '2026-01-01T00:00:00.000Z', 60.0)",
-                        rusqlite::params![id, person],
+                         VALUES (?1, ?2, 'weight_kg', 1767225600000, 60.0)",
+                        rusqlite::params![id_bytes, person_bytes],
                     )?;
                 }
                 Ok(())
             })
             .expect("seeded reading rows");
-        let due = vault.clock().now_text();
+        let due_ms = vault.clock().now_ms();
         vault
             .commit(|tx| {
                 tx.connection().execute(
                     "UPDATE entity SET deleted_at = ?2, purge_at = ?2 WHERE id = ?1",
-                    rusqlite::params![person, due],
+                    rusqlite::params![person_bytes, due_ms],
                 )?;
                 Ok(())
             })
@@ -1923,15 +1990,17 @@ mod purge_bound_tests {
         count: usize,
     ) {
         let folders: Vec<_> = (0..count).map(|_| vault.ids().next()).collect();
-        let now = vault.clock().now_text();
+        let now_ms = vault.clock().now_ms();
+        let now = crate::clock::format_iso_ms(now_ms);
         vault
             .commit(|tx| {
                 for (index, id) in folders.iter().enumerate() {
                     let parent = index.checked_sub(1).map(|parent| folders[parent].as_str());
+                    let id_bytes = crate::id::parse_id_bytes(id)?;
                     tx.insert_entity_in(id, Kind::Folder, "Folder", parent, &now)?;
                     tx.connection().execute(
                         "INSERT INTO container (id, kind) VALUES (?1, 'folder')",
-                        [id],
+                        [id_bytes],
                     )?;
                 }
                 Ok(())
@@ -1946,13 +2015,19 @@ mod purge_bound_tests {
             )
             .expect("trashed folder chain");
         assert_eq!(trash.status, CommandStatus::Executed);
-        let folders_json = serde_json::to_string(&folders).expect("serialized folder ids");
+        let folders_hex_json = serde_json::to_string(
+            &folders
+                .iter()
+                .map(|id| hex::encode(crate::id::parse_id_bytes(id).expect("folder bytes")))
+                .collect::<Vec<_>>(),
+        )
+        .expect("serialized folder ids");
         vault
             .commit(|tx| {
                 tx.connection().execute(
                     "UPDATE entity SET purge_at = ?1
-                     WHERE id IN (SELECT value FROM json_each(?2))",
-                    rusqlite::params![now, folders_json],
+                     WHERE id IN (SELECT unhex(value) FROM json_each(?2))",
+                    rusqlite::params![now_ms, folders_hex_json],
                 )?;
                 Ok(())
             })
@@ -1963,6 +2038,7 @@ mod purge_bound_tests {
     fn limited_empty_trash_statement_count_is_bounded_for_a_two_thousand_line_holder() {
         let (_directory, vault, registry, principal) = world();
         let account = account_with_lines(&vault, 2_000);
+        let account_bytes = crate::id::parse_id_bytes(&account).expect("account bytes");
         execute(
             &vault,
             &registry,
@@ -1988,7 +2064,7 @@ mod purge_bound_tests {
                 .read(|connection| {
                     Ok(connection.query_row(
                         "SELECT COUNT(*) FROM entity WHERE trashed_by = ?1",
-                        [&account],
+                        [account_bytes],
                         |row| row.get::<_, i64>(0),
                     )?)
                 })

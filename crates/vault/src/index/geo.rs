@@ -62,7 +62,7 @@ pub fn viewport(
             ],
             |row| {
                 Ok(GeoPoint {
-                    id: row.get(0)?,
+                    id: crate::id::get_id(row, 0)?,
                     kind: row.get(1)?,
                     lat: row.get(2)?,
                     lon: row.get(3)?,
@@ -79,9 +79,10 @@ pub(super) fn sync(connection: &Connection, n: i64, id: &str, kind: Kind) -> Res
         Kind::Place => "SELECT lat, lon FROM place WHERE id = ?1",
         _ => return Ok(()),
     };
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let point: Option<(Option<f64>, Option<f64>)> = connection
         .prepare_cached(sql)?
-        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_row([id_bytes], |row| Ok((row.get(0)?, row.get(1)?)))
         .map(Some)
         .or_else(|error| match error {
             rusqlite::Error::QueryReturnedNoRows => Ok(None),

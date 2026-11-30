@@ -97,7 +97,7 @@ fn id_for(world: &World, kind: &str) -> String {
             Ok(connection.query_row(
                 "SELECT id FROM entity WHERE kind = ?1 AND deleted_at IS NULL ORDER BY id LIMIT 1",
                 [kind],
-                |row| row.get(0),
+                |row| centraid_vault::id::get_id(row, 0),
             )?)
         })
         .unwrap_or_else(|error| panic!("fixture has no live {kind}: {error}"))
@@ -110,7 +110,7 @@ fn id_at(world: &World, kind: &str, offset: usize) -> String {
             Ok(connection.query_row(
                 "SELECT id FROM entity WHERE kind = ?1 AND deleted_at IS NULL ORDER BY id LIMIT 1 OFFSET ?2",
                 (kind, offset as i64),
-                |row| row.get(0),
+                |row| centraid_vault::id::get_id(row, 0),
             )?)
         })
         .unwrap_or_else(|error| panic!("fixture has no live {kind} at {offset}: {error}"))
@@ -135,19 +135,23 @@ fn seed_scoped_page_boundaries(
     let tx = connection
         .unchecked_transaction()
         .expect("begin scoped document fixture rows");
+    let folder_b = centraid_vault::id::parse_id_bytes(folder).expect("folder id");
     for index in 0..55 {
         let id = format!("02000000-0000-7000-8000-{index:012x}");
+        let id_b = centraid_vault::id::parse_id_bytes(&id).expect("document id");
         let title = format!("Scoped document {index:02}");
-        let timestamp = format!("2026-04-01T00:00:{index:02}.000Z");
+        let timestamp =
+            centraid_vault::clock::parse_iso_ms(&format!("2026-04-01T00:00:{index:02}.000Z"))
+                .expect("iso");
         tx.execute(
             "INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated_at, starred_at, pinned_at) \
              VALUES (?1, 'document', ?2, ?3, 'folder', ?4, ?4, ?4, NULL)",
-            rusqlite::params![id, title, folder, timestamp],
+            rusqlite::params![id_b.as_slice(), title, folder_b.as_slice(), timestamp],
         )
         .expect("valid scoped document entity");
         tx.execute(
             "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, 'application/pdf')",
-            rusqlite::params![id, "a".repeat(64)],
+            rusqlite::params![id_b.as_slice(), [0xaa_u8; 32].as_slice()],
         )
         .expect("valid scoped document content reference");
     }
@@ -175,7 +179,7 @@ fn seed_scoped_page_boundaries(
                 "SELECT id FROM entity WHERE kind = 'person' AND deleted_at IS NULL ORDER BY id LIMIT 60",
             )?;
             Ok(statement
-                .query_map([], |row| row.get::<_, String>(0))?
+                .query_map([], |row| centraid_vault::id::get_id(row, 0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .expect("read fixture people through the founded vault");
@@ -193,7 +197,7 @@ fn seed_scoped_page_boundaries(
                 "SELECT id FROM entity WHERE kind = 'photo' AND deleted_at IS NULL ORDER BY id LIMIT 60",
             )?;
             Ok(statement
-                .query_map([], |row| row.get::<_, String>(0))?
+                .query_map([], |row| centraid_vault::id::get_id(row, 0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .expect("read fixture photos through the founded vault");
@@ -226,6 +230,12 @@ fn parameter_value(
             "year" => 2026,
             "days" => 90,
             "pending_only" | "uncategorized_only" | "offset_min" => 0,
+            "from_iso" => {
+                centraid_vault::clock::parse_iso_ms("2025-01-01T00:00:00.000Z").expect("from_iso")
+            }
+            "to_iso" => {
+                centraid_vault::clock::parse_iso_ms("2027-01-01T00:00:00.000Z").expect("to_iso")
+            }
             _ => 1,
         }),
         ParamTy::Id => {
@@ -255,7 +265,7 @@ fn parameter_value(
                             Ok(connection.query_row(
                                 "SELECT id FROM entity WHERE kind = 'tag' AND title = 'audit-pages'",
                                 [],
-                                |row| row.get::<_, String>(0),
+                                |row| centraid_vault::id::get_id(row, 0),
                             )?)
                         })
                         .expect("a seeded overflow note tag"),
@@ -268,7 +278,7 @@ fn parameter_value(
                             Ok(connection.query_row(
                                 "SELECT id FROM entity WHERE title = 'Audit recurring event'",
                                 [],
-                                |row| row.get::<_, String>(0),
+                                |row| centraid_vault::id::get_id(row, 0),
                             )?)
                         })
                         .expect("a seeded recurring event"),
@@ -283,6 +293,7 @@ fn parameter_value(
                 Bound::Text(id_for(world, "person"))
             }
         }
+        ParamTy::OptId => Bound::Text(String::new()),
         ParamTy::Text => {
             let value = match name {
                 "kind" if decl.name.contains("container_matches") => "folder".to_owned(),
@@ -308,8 +319,8 @@ fn parameter_value(
                 "metric" => ids.reading_metric.clone(),
                 "low" | "from_day" => "2020-01-01".to_owned(),
                 "high" | "to_day" => "2035-12-31".to_owned(),
-                "from" | "floating_from" => "2020-01-01T00:00".to_owned(),
-                "to" | "floating_to" => "2035-12-31T23:59".to_owned(),
+                "from" | "floating_from" | "from_iso" => "2020-01-01T00:00".to_owned(),
+                "to" | "floating_to" | "to_iso" => "2035-12-31T23:59".to_owned(),
                 "md" => "06-15".to_owned(),
                 "from_md" => "01-01".to_owned(),
                 "to_md" => "12-31".to_owned(),
@@ -331,6 +342,10 @@ fn args_for(world: &World, ids: &common::Year3Ids, decl: &ReadDecl) -> (Args, Ve
         args = match &value {
             Bound::Text(text) => args.text(parameter.name, text.clone()),
             Bound::Int(number) => args.int(parameter.name, *number),
+            Bound::Blob(bytes) => args.text(
+                parameter.name,
+                centraid_vault::id::format_label_id_bytes(bytes).expect("blob id"),
+            ),
         };
         values.push(value);
     }
@@ -346,6 +361,7 @@ fn bind_raw(
         match value {
             Bound::Text(text) => statement.raw_bind_parameter(index, text)?,
             Bound::Int(number) => statement.raw_bind_parameter(index, number)?,
+            Bound::Blob(bytes) => statement.raw_bind_parameter(index, bytes.as_slice())?,
         }
     }
     Ok(())
@@ -356,9 +372,21 @@ fn independent_rows(
     decl: &ReadDecl,
     params: &[Bound],
 ) -> rusqlite::Result<Vec<Vec<Value>>> {
+    use centraid_domain::read::ParamTy;
     let mut statement = connection.prepare(decl.sql)?;
     for (parameter, value) in decl.params.iter().zip(params) {
-        bind_raw(&mut statement, parameter.name, value)?;
+        let bound = match (parameter.ty, value) {
+            (ParamTy::Id, Bound::Text(text)) => Bound::Blob(
+                centraid_vault::id::parse_id_bytes(text)
+                    .expect("valid id")
+                    .to_vec(),
+            ),
+            (ParamTy::OptId, Bound::Text(text)) => {
+                Bound::Blob(centraid_vault::id::parse_label_id_bytes(text).expect("valid opt id"))
+            }
+            _ => value.clone(),
+        };
+        bind_raw(&mut statement, parameter.name, &bound)?;
     }
     for (key, term) in decl
         .cursor
@@ -368,6 +396,7 @@ fn independent_rows(
         let value = match term {
             centraid_domain::read::cursor::Term::Text(text) => Bound::Text(text),
             centraid_domain::read::cursor::Term::Int(number) => Bound::Int(number),
+            centraid_domain::read::cursor::Term::Blob(bytes) => Bound::Blob(bytes),
         };
         bind_raw(&mut statement, key.param, &value)?;
     }
@@ -469,7 +498,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             Ok(connection.query_row(
                 "SELECT id FROM entity WHERE kind = 'document' ORDER BY id LIMIT 1 OFFSET 1",
                 [],
-                |row| row.get::<_, String>(0),
+                |row| centraid_vault::id::get_id(row, 0),
             )?)
         })
         .expect("a second document for the person's links");
@@ -572,7 +601,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             Ok(connection.query_row(
                 "SELECT id FROM account ORDER BY id LIMIT 1 OFFSET 1",
                 [],
-                |row| row.get::<_, String>(0),
+                |row| centraid_vault::id::get_id(row, 0),
             )?)
         })
         .expect("a second account for the transfer pair");
@@ -656,7 +685,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             Ok(connection.query_row(
                 "SELECT entity_id FROM source WHERE external_id = 'audit-match-1'",
                 [],
-                |row| row.get::<_, Option<String>>(0),
+                |row| centraid_vault::id::get_opt_id(row, 0),
             )?)
         })
         .expect("the imported match source row")
@@ -684,18 +713,22 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     fixture_db
         .pragma_update(None, "foreign_keys", "ON")
         .expect("keep founding foreign keys enabled");
+    let origin_at_ms =
+        centraid_vault::clock::parse_iso_ms("2026-03-10T12:00:00.000Z").expect("iso");
+    let origin_b = centraid_vault::id::parse_id_bytes("origin:audit-files").expect("origin id");
+    let source_b = centraid_vault::id::parse_id_bytes("source:audit-file").expect("source id");
     fixture_db
         .execute(
             "INSERT INTO origin (id, system, ref, label, device_id, fills, fills_kind, config, created_at) \
-             VALUES ('origin:audit-files', 'files', 'audit-files', 'Audit files', 'review-phone', NULL, NULL, NULL, '2026-03-10T12:00:00.000Z')",
-            [],
+             VALUES (?1, 'files', 'audit-files', 'Audit files', 'review-phone', NULL, NULL, NULL, ?2)",
+            rusqlite::params![origin_b.as_slice(), origin_at_ms],
         )
         .expect("found an enrolled Files origin");
     fixture_db
         .execute(
             "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at) \
-             VALUES ('source:audit-file', 'origin:audit-files', 'files', '/audit/report.pdf', 'review-phone', NULL, NULL, '{\"title\":\"Report\"}', '2026-03-10T12:00:00.000Z')",
-            [],
+             VALUES (?1, ?2, 'files', '/audit/report.pdf', 'review-phone', NULL, NULL, '{\"title\":\"Report\"}', ?3)",
+            rusqlite::params![source_b.as_slice(), origin_b.as_slice(), origin_at_ms],
         )
         .expect("seed a valid Files source record with the origin device binding");
     drop(fixture_db);
@@ -752,7 +785,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         );
     }
     assert_eq!(
-        checked, 97,
+        checked, 95,
         "all registered PagedList declarations were visited"
     );
     assert!(
@@ -774,6 +807,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "entity.titles_by_kind_page",
                 "entity.title_matches_by_kind_page",
                 "health.workouts",
+                "health.workouts_in_range",
                 "health.readings_by_metric",
                 "money.txn_activity",
                 "money.txn_activity_filtered",

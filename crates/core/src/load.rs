@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 use centraid_api_proto::core_v1 as wire;
 use centraid_vault::Vault;
 
-use crate::app_query::{self, VaultDoor};
+use crate::app_query::{self, SearchFailure};
 use crate::catalog;
 use crate::error::{CoreError, Result};
 
@@ -48,10 +48,10 @@ pub fn load(vault: &Vault, request: &wire::LoadRequest) -> Result<wire::LoadResp
     }
     let mut params = Params::new(request);
     let now = vault.clock().now_text();
-    let door = VaultDoor::new(vault);
+    let failure = SearchFailure::new();
     let Some(answer) = read(
         vault,
-        &door,
+        &failure,
         &now,
         &request.app,
         &request.query,
@@ -66,12 +66,11 @@ pub fn load(vault: &Vault, request: &wire::LoadRequest) -> Result<wire::LoadResp
         });
     };
     params.finish()?;
-    let tables: BTreeSet<String> = door.take_tables();
     Ok(wire::LoadResponse {
         answer: Some(wire::AppQueryResponse {
             answer: Some(answer),
         }),
-        tables: tables.into_iter().collect(),
+        tables: Vec::new(),
     })
 }
 
@@ -179,7 +178,7 @@ impl<'a> Params<'a> {
 #[allow(clippy::too_many_lines)]
 fn read(
     vault: &Vault,
-    door: &VaultDoor<'_>,
+    failure: &SearchFailure,
     _now: &str,
     app: &str,
     query: &str,
@@ -189,7 +188,7 @@ fn read(
     let answer = match (app, query) {
         ("shell", "chats") => app_query::chat::threads(
             vault,
-            door,
+            failure,
             &wire::ChatThreadsRequest {
                 limit: p.limit(0),
                 term: p.text("term")?,

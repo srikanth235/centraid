@@ -565,22 +565,6 @@ pub fn tiles(tiles: Vec<wire::RoomTile>) -> wire::RoomBlock {
     block(B::Tiles(wire::RoomTiles { tiles }))
 }
 
-pub fn glance(
-    sel: &mut Sel,
-    id: &str,
-    title: &str,
-    lines: &[&str],
-    glyph: wire::RoomGlyph,
-    handler: Handler,
-) -> wire::RoomBlock {
-    block(B::Glance(wire::RoomGlance {
-        selector_id: sel.on(id, handler),
-        title: title.to_owned(),
-        lines: lines.iter().map(|line| (*line).to_owned()).collect(),
-        glyph: Some(glyph),
-    }))
-}
-
 #[must_use]
 pub fn intro(
     title: &str,

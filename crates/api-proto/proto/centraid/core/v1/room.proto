@@ -168,6 +168,8 @@ message RoomPlace {
 }
 
 message RoomBlock {
+  reserved 14, 19;
+  reserved "glance";
   oneof kind {
     RoomHero hero = 1;
     RoomSection section = 2;
@@ -182,7 +184,6 @@ message RoomBlock {
     RoomEmpty empty = 11;
     RoomWall wall = 12;
     RoomTiles tiles = 13;
-    RoomGlance glance = 14;
     RoomWidgets widgets = 18;
     RoomTrash trash = 15;
     RoomConfirm confirm = 16;
@@ -679,13 +680,6 @@ message RoomTile {
 
 message RoomTiles {
   repeated RoomTile tiles = 1;
-}
-
-message RoomGlance {
-  string selector_id = 1;
-  string title = 2;
-  repeated string lines = 3;
-  RoomGlyph glyph = 4;
 }
 
 // HOME'S WIDGETS: a grid of one widget per app (two for Calendar and Reminders), like the phone's own.
@@ -1496,9 +1490,9 @@ message ShellClipboardCopy {
 // Delete originals from the phone's photo library. A successful reply is the exact
 // `ShellPhotoDeleted` receipt; cancellation or failure is `ShellFailed{cancelled}`.
 message ShellPhotoDelete {
-  // Legacy path-free identifiers. New callers send `items` with the expected
-  // hash and byte size so the shell can prove the library copy is unchanged.
-  repeated string ids = 1;
+  // 1 was `ids`, replaced by `items` carrying hash and byte size.
+  reserved 1;
+  reserved "ids";
   repeated ShellPhotoDeleteItem items = 2;
 }
 

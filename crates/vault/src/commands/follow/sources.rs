@@ -44,6 +44,9 @@ pub fn move_sources(connection: &Connection, from: &str, to: &str) -> Result<usi
     }
     Ok(connection.execute(
         "UPDATE source SET entity_id = ?2 WHERE entity_id = ?1",
-        [from, to],
+        [
+            crate::id::parse_id_bytes(from)?,
+            crate::id::parse_id_bytes(to)?,
+        ],
     )?)
 }

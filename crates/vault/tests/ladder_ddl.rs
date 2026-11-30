@@ -69,7 +69,6 @@ fn the_ddl_fixture_is_not_vacuous() {
         "CREATE TABLE entity ",
         "CREATE TABLE edge ",
         "CREATE TABLE entity_kind ",
-        "CREATE TABLE link ",
         "CREATE TABLE mention ",
         "entity_kind_is_fixed",
         "edge_has_a_shape",
@@ -110,6 +109,9 @@ fn nothing_the_model_deleted_is_founded() {
         "social_thread",
         "fts_core_party",
         "blob_staging",
+        "CREATE TABLE link ",
+        "CREATE TABLE snooze ",
+        "CREATE TABLE transfer ",
     ] {
         assert!(
             !fixture.contains(gone),

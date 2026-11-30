@@ -54,7 +54,7 @@ fn kind_for(ctx: &CommandCtx<'_, '_>, label: &str) -> Result<String> {
               WHERE c.kind = 'touch_kind' AND e.title = ?1 COLLATE NOCASE
               ORDER BY e.created_at, e.id LIMIT 1",
             [label.trim()],
-            |row| row.get(0),
+            |row| crate::id::get_id(row, 0),
         )
         .optional()?;
     match by_title {
@@ -131,10 +131,12 @@ fn starts_of(ctx: &CommandCtx<'_, '_>) -> String {
 fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let connection = ctx.connection();
     let kind = kind_for(ctx, ctx.required_str("kind")?)?;
-    let title: String =
-        connection.query_row("SELECT title FROM entity WHERE id = ?1", [&kind], |row| {
-            row.get(0)
-        })?;
+    let kind_bytes = crate::id::parse_id_bytes(&kind)?;
+    let title: String = connection.query_row(
+        "SELECT title FROM entity WHERE id = ?1",
+        [kind_bytes],
+        |row| row.get(0),
+    )?;
     let id = match ctx.optional_str("id") {
         Some(id) => {
             ctx.insert_entity_as(id, Kind::Touch, &title)?;
@@ -142,14 +144,21 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
         None => ctx.insert_entity(Kind::Touch, &title)?,
     };
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let place_bytes = crate::id::parse_opt_id_bytes(ctx.optional_str("place_id"))?;
+    let starts_ms = crate::clock::parse_iso_ms(&starts_of(ctx)).unwrap_or(ctx.now_ms);
+    let ends_ms = ctx
+        .optional_str("ends")
+        .and_then(instant)
+        .and_then(|s| crate::clock::parse_iso_ms(&s));
     connection.execute(
         "INSERT INTO touch (id, type_id, starts, ends, place_id, notes) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
-            id,
-            kind,
-            starts_of(ctx),
-            ctx.optional_str("ends").and_then(instant),
-            ctx.optional_str("place_id"),
+            id_bytes,
+            kind_bytes,
+            starts_ms,
+            ends_ms,
+            place_bytes,
             ctx.optional_str("notes")
                 .map(str::trim)
                 .filter(|notes| !notes.is_empty()),
@@ -157,8 +166,45 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     )?;
     for person in people_of(ctx) {
         edge::put(ctx, &id, Rel::With, &person, None, &Extras::default())?;
+        refresh_last_touch(connection, &person)?;
     }
     Ok(json!({ "id": id, "touch_id": id }))
+}
+
+/// Recompute `person.last_touch_at` from live touches linked `'with'` this person.
+pub(crate) fn refresh_last_touch(connection: &Connection, person_id: &str) -> Result<()> {
+    let person_bytes = crate::id::parse_id_bytes(person_id)?;
+    connection.execute(
+        "UPDATE person
+            SET last_touch_at = (
+              SELECT MAX(t.starts)
+                FROM edge x
+                JOIN touch t ON t.id = x.from_id
+                JOIN entity te ON te.id = t.id
+               WHERE x.rel = 'with' AND x.to_id = ?1 AND te.deleted_at IS NULL
+            )
+          WHERE id = ?1",
+        [person_bytes],
+    )?;
+    Ok(())
+}
+
+/// Return all person IDs linked `'with'` a touch.
+pub(crate) fn people_of_touch(connection: &Connection, touch_id: &str) -> Result<Vec<String>> {
+    let touch_bytes = crate::id::parse_id_bytes(touch_id)?;
+    let people = connection
+        .prepare_cached("SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'with'")?
+        .query_map([touch_bytes], |row| crate::id::get_id(row, 0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(people)
+}
+
+/// Recompute `person.last_touch_at` for every person linked `'with'` this touch.
+pub(crate) fn refresh_last_touch_for_touch(connection: &Connection, touch_id: &str) -> Result<()> {
+    for person_id in people_of_touch(connection, touch_id)? {
+        refresh_last_touch(connection, &person_id)?;
+    }
+    Ok(())
 }
 
 fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -182,11 +228,12 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.input.get("people").is_some() && people_of(ctx).is_empty() {
         return Ok(Some("a touch is with someone".to_owned()));
     }
+    let found_bytes = crate::id::parse_id_bytes(&found.id)?;
     // The end is judged against the start it will have.
     let held_start: String = ctx.connection().query_row(
         "SELECT starts FROM touch WHERE id = ?1",
-        [&found.id],
-        |row| row.get(0),
+        [found_bytes],
+        |row| Ok(crate::clock::format_iso_ms(row.get::<_, i64>(0)?)),
     )?;
     let starts = ctx.optional_str("starts").unwrap_or(&held_start);
     if let Some(sentence) = shared_refusal(ctx, Some(starts))? {
@@ -198,8 +245,12 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         let held_end: Option<String> = ctx.connection().query_row(
             "SELECT ends FROM touch WHERE id = ?1",
-            [&found.id],
-            |row| row.get(0),
+            [found_bytes],
+            |row| {
+                Ok(row
+                    .get::<_, Option<i64>>(0)?
+                    .map(crate::clock::format_iso_ms))
+            },
         )?;
         if held_end.is_some_and(|end| end < start) {
             return Ok(Some("a touch cannot end before it starts".to_owned()));
@@ -225,44 +276,57 @@ struct EditInput {
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditInput = ctx.parse_input()?;
     let (connection, id) = (ctx.connection(), input.id.as_str());
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     if let Some(label) = input.kind.as_deref() {
         let kind = kind_for(ctx, label)?;
-        let title: String =
-            connection.query_row("SELECT title FROM entity WHERE id = ?1", [&kind], |row| {
-                row.get(0)
-            })?;
+        let kind_bytes = crate::id::parse_id_bytes(&kind)?;
+        let title: String = connection.query_row(
+            "SELECT title FROM entity WHERE id = ?1",
+            [kind_bytes],
+            |row| row.get(0),
+        )?;
         connection.execute(
             "UPDATE touch SET type_id = ?2 WHERE id = ?1",
-            [id, kind.as_str()],
+            rusqlite::params![id_bytes, kind_bytes],
         )?;
         connection.execute(
             "UPDATE entity SET title = ?2 WHERE id = ?1",
-            [id, title.as_str()],
+            rusqlite::params![id_bytes, title.as_str()],
         )?;
     }
-    if let Some(starts) = input.starts.as_deref().and_then(instant) {
+    if let Some(starts_ms) = input
+        .starts
+        .as_deref()
+        .and_then(instant)
+        .and_then(|s| crate::clock::parse_iso_ms(&s))
+    {
         connection.execute(
             "UPDATE touch SET starts = ?2 WHERE id = ?1",
-            [id, starts.as_str()],
+            rusqlite::params![id_bytes, starts_ms],
         )?;
     }
     if let Some(ends) = input.ends {
+        let ends_ms = ends
+            .as_deref()
+            .and_then(instant)
+            .and_then(|s| crate::clock::parse_iso_ms(&s));
         connection.execute(
             "UPDATE touch SET ends = ?2 WHERE id = ?1",
-            rusqlite::params![id, ends.as_deref().and_then(instant)],
+            rusqlite::params![id_bytes, ends_ms],
         )?;
     }
     if let Some(place) = input.place_id {
+        let place_bytes = crate::id::parse_opt_id_bytes(place.as_deref())?;
         connection.execute(
             "UPDATE touch SET place_id = ?2 WHERE id = ?1",
-            rusqlite::params![id, place],
+            rusqlite::params![id_bytes, place_bytes],
         )?;
     }
     if let Some(notes) = input.notes {
         connection.execute(
             "UPDATE touch SET notes = ?2 WHERE id = ?1",
             rusqlite::params![
-                id,
+                id_bytes,
                 notes
                     .as_deref()
                     .map(str::trim)
@@ -270,21 +334,33 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             ],
         )?;
     }
+    let mut refresh_people: BTreeSet<String> = BTreeSet::new();
+    if input.starts.is_some() {
+        for person_id in people_of_touch(connection, id)? {
+            refresh_people.insert(person_id);
+        }
+    }
     if input.people.is_some() {
         let wanted: BTreeSet<String> = people_of(ctx).into_iter().collect();
         let held: BTreeSet<String> = connection
             .prepare_cached("SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'with'")?
-            .query_map([id], |row| row.get(0))?
+            .query_map([id_bytes], |row| crate::id::get_id(row, 0))?
             .collect::<rusqlite::Result<_>>()?;
         for gone in held.difference(&wanted) {
+            let gone_bytes = crate::id::parse_id_bytes(gone)?;
             connection.execute(
                 "DELETE FROM edge WHERE from_id = ?1 AND rel = 'with' AND to_id = ?2",
-                [id, gone.as_str()],
+                rusqlite::params![id_bytes, gone_bytes],
             )?;
+            refresh_people.insert(gone.clone());
         }
         for new in wanted.difference(&held) {
             edge::put(ctx, id, Rel::With, new, None, &Extras::default())?;
+            refresh_people.insert(new.clone());
         }
+    }
+    for person_id in refresh_people {
+        refresh_last_touch(connection, &person_id)?;
     }
     ctx.touch(id)?;
     entity::with_rev(ctx, id, json!({ "id": id }))
@@ -314,6 +390,7 @@ pub struct TouchRow {
 /// # Errors
 /// SQLite's refusal.
 pub fn touches_of(connection: &Connection, person: &str, limit: usize) -> Result<Vec<TouchRow>> {
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut statement = connection.prepare_cached(
         "SELECT t.id, t.type_id, k.title, t.starts, t.ends, t.place_id, t.notes
            FROM edge w JOIN touch t ON t.id = w.from_id
@@ -324,15 +401,17 @@ pub fn touches_of(connection: &Connection, person: &str, limit: usize) -> Result
     )?;
     let mut rows = statement
         .query_map(
-            rusqlite::params![person, i64::try_from(limit).unwrap_or(i64::MAX)],
+            rusqlite::params![person_bytes, i64::try_from(limit).unwrap_or(i64::MAX)],
             |row| {
                 Ok(TouchRow {
-                    id: row.get(0)?,
-                    kind_id: row.get(1)?,
+                    id: crate::id::get_id(row, 0)?,
+                    kind_id: crate::id::get_id(row, 1)?,
                     kind: row.get(2)?,
-                    starts: row.get(3)?,
-                    ends: row.get(4)?,
-                    place_id: row.get(5)?,
+                    starts: crate::clock::format_iso_ms(row.get::<_, i64>(3)?),
+                    ends: row
+                        .get::<_, Option<i64>>(4)?
+                        .map(crate::clock::format_iso_ms),
+                    place_id: crate::id::get_opt_id(row, 5)?,
                     notes: row.get(6)?,
                     people: Vec::new(),
                 })
@@ -344,8 +423,9 @@ pub fn touches_of(connection: &Connection, person: &str, limit: usize) -> Result
           WHERE w.from_id = ?1 AND w.rel = 'with' ORDER BY e.title COLLATE NOCASE, e.id",
     )?;
     for row in &mut rows {
+        let touch_bytes = crate::id::parse_id_bytes(&row.id)?;
         row.people = who
-            .query_map([&row.id], |r| r.get(0))?
+            .query_map([touch_bytes], |r| crate::id::get_id(r, 0))?
             .collect::<rusqlite::Result<_>>()?;
     }
     Ok(rows)
@@ -357,13 +437,19 @@ pub fn touches_of(connection: &Connection, person: &str, limit: usize) -> Result
 /// # Errors
 /// SQLite's refusal.
 pub fn last_contacted(connection: &Connection, person: &str, now: &str) -> Result<Option<String>> {
+    let person_bytes = crate::id::parse_id_bytes(person)?;
+    let now_ms = crate::clock::parse_iso_ms(now).unwrap_or(i64::MAX);
     Ok(connection.query_row(
         "SELECT max(t.starts)
            FROM edge w JOIN touch t ON t.id = w.from_id
            JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL
           WHERE w.to_id = ?1 AND w.rel = 'with' AND t.starts <= ?2",
-        [person, now],
-        |row| row.get(0),
+        rusqlite::params![person_bytes, now_ms],
+        |row| {
+            Ok(row
+                .get::<_, Option<i64>>(0)?
+                .map(crate::clock::format_iso_ms))
+        },
     )?)
 }
 
@@ -385,6 +471,7 @@ pub struct Due {
 /// # Errors
 /// SQLite's refusal.
 pub fn due(connection: &Connection, now: &str) -> Result<Vec<Due>> {
+    let now_ms = crate::clock::parse_iso_ms(now).unwrap_or(i64::MAX);
     let mut statement = connection.prepare_cached(
         "SELECT e.id, e.title, p.cadence_days, e.created_at,
                 (SELECT max(t.starts) FROM edge w JOIN touch t ON t.id = w.from_id
@@ -395,28 +482,26 @@ pub fn due(connection: &Connection, now: &str) -> Result<Vec<Due>> {
             AND e.id IS NOT (SELECT self_id FROM vault)",
     )?;
     let rows = statement
-        .query_map([now], |row| {
+        .query_map([now_ms], |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                crate::id::get_id(row, 0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, Option<String>>(4)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Option<i64>>(4)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let now_ms = crate::clock::parse_iso_ms(now).unwrap_or(i64::MAX);
     let mut due: Vec<Due> = rows
         .into_iter()
-        .filter_map(|(person_id, person, cadence_days, created, last)| {
-            let since = last.as_deref().unwrap_or(&created);
-            let due_ms = crate::clock::parse_iso_ms(since)?
-                .checked_add(cadence_days.checked_mul(86_400_000)?)?;
+        .filter_map(|(person_id, person, cadence_days, created_ms, last_ms)| {
+            let since_ms = last_ms.unwrap_or(created_ms);
+            let due_ms = since_ms.checked_add(cadence_days.checked_mul(86_400_000)?)?;
             (due_ms <= now_ms).then(|| Due {
                 person_id,
                 person,
                 cadence_days,
-                last_contacted: last,
+                last_contacted: last_ms.map(crate::clock::format_iso_ms),
                 due_at: crate::clock::format_iso_ms(due_ms),
             })
         })
@@ -435,7 +520,7 @@ pub fn kinds(connection: &Connection) -> Result<Vec<(String, String)>> {
           WHERE c.kind = 'touch_kind' AND e.deleted_at IS NULL ORDER BY e.title COLLATE NOCASE, e.id",
     )?;
     Ok(statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([], |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
 }
 

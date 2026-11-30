@@ -12,14 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use centraid_assist::native::door::{Row, row_from_image};
 use centraid_assist::native::{Flags, Session};
-use centraid_domain::reads::{FanOutBound, read_pages};
-use centraid_domain::row::Row;
-use centraid_domain::statement::{PageBindValue, PageOrder, PageQuery};
-use centraid_domain::testdoor::TestDoor;
-use centraid_vault::access::Principal;
 use centraid_vault::bytes::FsBlobStore;
-use centraid_vault::{Clock, Command, CommandStatus, Registry, SeededIds, Vault};
+use centraid_vault::{Clock, Command, CommandStatus, Principal, Registry, SeededIds, Vault};
 
 pub use centraid_assist::native::door::{
     AtomicDone, AtomicFailure, AtomicPlan, AtomicStep, Call, DocumentDetail, Door, Inverse, Ran,
@@ -294,7 +290,7 @@ impl Handle {
         }
     }
 
-    /// Every row of one table, through the kit's paged read.
+    /// Every row of one table, through the vault's read-only table reader.
     pub fn table(
         &self,
         table: &str,
@@ -302,23 +298,26 @@ impl Handle {
         sort: &str,
         pk: &str,
     ) -> Result<Vec<Row>, String> {
-        self.vault
-            .read(|connection| {
-                let door = TestDoor::new(connection);
-                let query = PageQuery::new(
-                    &format!("nativetools.{table}"),
-                    columns,
-                    table,
-                    PageOrder::asc(sort, pk),
-                );
-                Ok(read_pages(&door, &query, FanOutBound::new(500, 200)))
+        let (rows, more) = self
+            .vault
+            .read_table_window(&centraid_vault::page::TableWindowQuery {
+                table,
+                columns,
+                sort,
+                pk,
+                predicate: None,
+                binds: &[],
+                limit: 100_000,
+                descending: false,
             })
-            .map_err(|error| error.to_string())?
-            .map_err(|error| format!("reading {table}: {error}"))
+            .map_err(|error| format!("reading {table}: {error}"))?;
+        if more {
+            return Err(format!("reading {table}: exceeded 100000 rows"));
+        }
+        Ok(rows.into_iter().map(row_from_image).collect())
     }
 
-    /// The rows of one table that satisfy `predicate` (`?` placeholders, text `binds`), through
-    /// the kit's paged read.
+    /// The rows of one table that satisfy `predicate` (`?` placeholders, text `binds`).
     pub fn table_where(
         &self,
         table: &str,
@@ -328,23 +327,28 @@ impl Handle {
         predicate: &str,
         binds: &[String],
     ) -> Result<Vec<Row>, String> {
-        self.vault
-            .read(|connection| {
-                let door = TestDoor::new(connection);
-                let query = PageQuery::new(
-                    &format!("nativetools.{table}"),
-                    columns,
-                    table,
-                    PageOrder::asc(sort, pk),
-                )
-                .filter(
-                    predicate,
-                    binds.iter().cloned().map(PageBindValue::Text).collect(),
-                );
-                Ok(read_pages(&door, &query, FanOutBound::new(500, 200)))
+        let values: Vec<centraid_vault::Value> = binds
+            .iter()
+            .cloned()
+            .map(centraid_vault::Value::Text)
+            .collect();
+        let (rows, more) = self
+            .vault
+            .read_table_window(&centraid_vault::page::TableWindowQuery {
+                table,
+                columns,
+                sort,
+                pk,
+                predicate: Some(predicate),
+                binds: &values,
+                limit: 100_000,
+                descending: false,
             })
-            .map_err(|error| error.to_string())?
-            .map_err(|error| format!("reading {table}: {error}"))
+            .map_err(|error| format!("reading {table}: {error}"))?;
+        if more {
+            return Err(format!("reading {table}: exceeded 100000 rows"));
+        }
+        Ok(rows.into_iter().map(row_from_image).collect())
     }
 
     /// Run a search through the vault's FTS door.

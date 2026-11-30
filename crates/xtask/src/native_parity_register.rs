@@ -130,7 +130,6 @@ pub const REGISTER: &[Entry] = &[
     ("HeldFrozen.since", gap("F", Missing::Android)),
     ("HeldFrozen.unacked", gap("F", Missing::Both)),
     ("HeldVault.keyed", gap("F", Missing::Both)),
-    ("HeldVault.own_words", gap("F", Missing::Both)),
     // Rust only: Rust writes it and reads it back, or hands it from one screen or service to another.
     (
         "ChatCard.qualifier",

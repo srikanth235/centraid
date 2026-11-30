@@ -29,8 +29,8 @@ use super::custody::{
     invalid, sentence_of,
 };
 use super::schema::{
-    FIELD_KINDS, SEALED_PLACEHOLDER, built_in, field_id_of, is_derived_field_id, is_month_key,
-    is_sealed_kind, normalise_date, position_of,
+    FIELD_KINDS, SEALED_PLACEHOLDER, built_in, field_id_of, is_derived_field_id,
+    is_derived_field_id_for, is_month_key, is_sealed_kind, normalise_date, position_of,
 };
 use super::{count, definition};
 
@@ -96,9 +96,9 @@ struct Existing {
     value_sealed: Option<String>,
     value_blob: Option<String>,
     key_id: Option<String>,
-    value_set_at: Option<String>,
+    value_set_at: Option<i64>,
     position: f64,
-    created_at: String,
+    created_at: i64,
 }
 
 /// What a planned write does to the field's row.
@@ -112,7 +112,7 @@ pub(super) enum Write {
         value_sealed: Option<String>,
         value_blob: Option<String>,
         key_id: Option<String>,
-        value_set_at: Option<String>,
+        value_set_at: Option<i64>,
     },
 }
 
@@ -128,19 +128,28 @@ pub(super) struct Plan {
     pub label: String,
     pub kind: String,
     pub position: f64,
-    created_at: Option<String>,
+    created_at: Option<i64>,
     pub write: Write,
 }
 
 fn existing_of(ctx: &CommandCtx<'_, '_>, item_id: &str, id: &str) -> Result<Option<Existing>> {
+    let (Some(id_bytes), Some(item_id_bytes)) = (
+        crate::id::try_parse_id_bytes(id),
+        crate::id::try_parse_id_bytes(item_id),
+    ) else {
+        return Ok(None);
+    };
     Ok(ctx
         .connection()
         .query_row(
             "SELECT field_key, section, label, kind, value_text, value_sealed, value_blob, key_id,
                     value_set_at, position, created_at
                FROM locker_item_field WHERE id = ?1 AND item_id = ?2",
-            [id, item_id],
+            [id_bytes.as_slice(), item_id_bytes.as_slice()],
             |row| {
+                let value_blob = row
+                    .get::<_, Option<Vec<u8>>>(6)?
+                    .map(|b| crate::blob::encode_hash(&b));
                 Ok(Existing {
                     field_key: row.get(0)?,
                     section: row.get(1)?,
@@ -148,7 +157,7 @@ fn existing_of(ctx: &CommandCtx<'_, '_>, item_id: &str, id: &str) -> Result<Opti
                     kind: row.get(3)?,
                     value_text: row.get(4)?,
                     value_sealed: row.get(5)?,
-                    value_blob: row.get(6)?,
+                    value_blob,
                     key_id: row.get(7)?,
                     value_set_at: row.get(8)?,
                     position: row.get(9)?,
@@ -282,7 +291,7 @@ pub(super) fn plan(
     if found.is_none() {
         match id.as_deref() {
             Some(new) => {
-                if !single && is_derived_field_id(new) {
+                if !single && (is_derived_field_id(new) || is_derived_field_id_for(item_id, new)) {
                     refuse!(
                         "that id is the one a built-in field of an item takes; mint a fresh one"
                     );
@@ -313,7 +322,7 @@ pub(super) fn plan(
         label,
         kind: kind.clone(),
         position,
-        created_at: found.as_ref().map(|row| row.created_at.clone()),
+        created_at: found.as_ref().map(|row| row.created_at),
         write: Write::Delete,
     };
 
@@ -351,7 +360,7 @@ pub(super) fn plan(
                     value_sealed: row.value_sealed.clone(),
                     value_blob: row.value_blob.clone(),
                     key_id: row.key_id.clone(),
-                    value_set_at: row.value_set_at.clone(),
+                    value_set_at: row.value_set_at,
                 };
                 return Ok(Ok(plan));
             }
@@ -384,18 +393,18 @@ pub(super) fn plan(
                 let replaced_bytes =
                     blob.is_some() && found.as_ref().is_some_and(|row| row.value_blob != blob);
                 let set_at = match &found {
-                    None => ctx.now.clone(),
+                    None => ctx.now_ms,
                     Some(row) => match input.changed {
                         None => refuse!(
                             "say whether the {} changed: the vault cannot compare two sealed \
                              values, and only a real change moves the date it was last set",
                             plan.label
                         ),
-                        Some(true) => ctx.now.clone(),
+                        Some(true) => ctx.now_ms,
                         Some(false) if replaced_bytes => {
                             refuse!("a file with new bytes is a changed file: say so")
                         }
-                        Some(false) => row.value_set_at.clone().unwrap_or_else(|| ctx.now.clone()),
+                        Some(false) => row.value_set_at.unwrap_or(ctx.now_ms),
                     },
                 };
                 plan.write = Write::Row {
@@ -470,10 +479,11 @@ pub(super) fn plan(
         if !well_formed {
             refuse!("an alias is 1 to 64 letters, digits, `.`, `_` or `-`");
         }
+        let plan_id_bytes = crate::id::parse_opt_id_bytes(plan.id.as_deref())?;
         let taken: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM locker_item_field
               WHERE claimed = 1 AND value_text = ?1 COLLATE NOCASE AND id IS NOT ?2)",
-            rusqlite::params![value, plan.id],
+            rusqlite::params![value, plan_id_bytes.as_ref().map(<[u8; 16]>::as_slice)],
             |row| row.get(0),
         )?;
         if taken {
@@ -493,11 +503,13 @@ pub(super) fn plan(
 /// Make a planned write. The first half of every field write the handlers share.
 pub(super) fn apply(ctx: &CommandCtx<'_, '_>, item_id: &str, planned: &Plan) -> Result<String> {
     let id = planned.id.clone().unwrap_or_else(|| ctx.next_id());
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let item_id_bytes = crate::id::parse_id_bytes(item_id)?;
     match &planned.write {
         Write::Delete => {
             ctx.connection().execute(
                 "DELETE FROM locker_item_field WHERE id = ?1 AND item_id = ?2",
-                [id.as_str(), item_id],
+                [id_bytes.as_slice(), item_id_bytes.as_slice()],
             )?;
         }
         Write::Row {
@@ -507,6 +519,10 @@ pub(super) fn apply(ctx: &CommandCtx<'_, '_>, item_id: &str, planned: &Plan) -> 
             key_id,
             value_set_at,
         } => {
+            let value_blob_bytes = value_blob
+                .as_deref()
+                .map(|hex| crate::blob::require_hash("blob", hex))
+                .transpose()?;
             if let Some(hash) = value_blob {
                 let size = ctx
                     .blobs()
@@ -535,8 +551,8 @@ pub(super) fn apply(ctx: &CommandCtx<'_, '_>, item_id: &str, planned: &Plan) -> 
                    position = excluded.position,
                    updated_at = excluded.updated_at",
                 rusqlite::params![
-                    id,
-                    item_id,
+                    id_bytes.as_slice(),
+                    item_id_bytes.as_slice(),
                     planned.field_key,
                     planned.single,
                     planned.claimed,
@@ -545,15 +561,12 @@ pub(super) fn apply(ctx: &CommandCtx<'_, '_>, item_id: &str, planned: &Plan) -> 
                     planned.kind,
                     value_text,
                     value_sealed,
-                    value_blob,
+                    value_blob_bytes.as_ref().map(<[u8; 32]>::as_slice),
                     key_id,
                     value_set_at,
                     planned.position,
-                    planned
-                        .created_at
-                        .clone()
-                        .unwrap_or_else(|| ctx.now.clone()),
-                    ctx.now,
+                    planned.created_at.unwrap_or(ctx.now_ms),
+                    ctx.now_ms,
                 ],
             )?;
         }
@@ -696,9 +709,11 @@ pub(super) fn remove_field() -> CommandDefinition {
         NONE,
         |ctx| {
             let input: RemoveFieldInput = ctx.parse_input()?;
+            let field_id_bytes = crate::id::parse_id_bytes(&input.field_id)?;
+            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
             ctx.connection().execute(
                 "DELETE FROM locker_item_field WHERE id = ?1 AND item_id = ?2",
-                [&input.field_id, &input.item_id],
+                [field_id_bytes.as_slice(), item_id_bytes.as_slice()],
             )?;
             ctx.touch(&input.item_id)?;
             Ok(serde_json::json!({ "field_id": input.field_id, "item_id": input.item_id }))

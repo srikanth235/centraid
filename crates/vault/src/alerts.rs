@@ -208,17 +208,18 @@ pub struct ReminderRow {
 /// # Errors
 /// SQLite's refusal.
 pub fn reminders_of(connection: &Connection, entity_id: &str) -> Result<Vec<ReminderRow>> {
+    let entity_id_bytes = crate::id::parse_id_bytes(entity_id)?;
     connection
         .prepare_cached(
             "SELECT id, entity_id, date_id, field_id, offset_min FROM reminder
               WHERE entity_id = ?1 ORDER BY offset_min, id",
         )?
-        .query_map([entity_id], |row| {
+        .query_map([entity_id_bytes], |row| {
             Ok(ReminderRow {
-                id: row.get(0)?,
-                entity_id: row.get(1)?,
-                date_id: row.get(2)?,
-                field_id: row.get(3)?,
+                id: crate::id::get_id(row, 0)?,
+                entity_id: crate::id::get_id(row, 1)?,
+                date_id: crate::id::get_opt_id(row, 2)?,
+                field_id: crate::id::get_opt_id(row, 3)?,
                 offset_min: row.get(4)?,
             })
         })?
@@ -237,9 +238,11 @@ pub fn sync(connection: &Connection, n: i64, now: i64) -> Result<()> {
     connection
         .prepare_cached("DELETE FROM alert WHERE n = ?1")?
         .execute([n])?;
-    let row: Option<(String, String, Option<String>)> = connection
+    let row: Option<(String, String, Option<i64>)> = connection
         .prepare_cached("SELECT id, kind, deleted_at FROM entity WHERE n = ?1")?
-        .query_row([n], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .query_row([n], |row| {
+            Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?))
+        })
         .optional()?;
     let Some((id, kind, None)) = row else {
         return Ok(());
@@ -274,8 +277,9 @@ pub fn sync(connection: &Connection, n: i64, now: i64) -> Result<()> {
         {
             continue;
         }
+        let reminder_bytes = crate::id::parse_id_bytes(&reminder)?;
         insert.execute(params![
-            reminder,
+            reminder_bytes,
             n,
             fire.space.as_str(),
             fire.space.key_of(fire.at),
@@ -296,20 +300,25 @@ fn snoozed(
     mut fires: Vec<(String, Fire)>,
     refs: Refs,
 ) -> Result<Vec<(String, Fire)>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let held = connection
-        .prepare_cached("SELECT date_id, field_id, until FROM snooze WHERE entity_id = ?1")?
-        .query_map([id], |row| {
+        .prepare_cached(
+            "SELECT DISTINCT date_id, field_id, snoozed_until
+               FROM reminder
+              WHERE entity_id = ?1 AND snoozed_until IS NOT NULL",
+        )?
+        .query_map([id_bytes], |row| {
             Ok((
-                row.get::<_, Option<String>>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, String>(2)?,
+                crate::id::get_opt_id(row, 0)?,
+                crate::id::get_opt_id(row, 1)?,
+                row.get::<_, i64>(2)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (date_id, field_id, until) in held {
-        let Some(at) = parse_instant_ms(&until).filter(|at| *at > refs.fixed) else {
+    for (date_id, field_id, at) in held {
+        if at <= refs.fixed {
             continue;
-        };
+        }
         let target: Vec<&ReminderRow> = reminders
             .iter()
             .filter(|r| r.date_id == date_id && r.field_id == field_id)
@@ -436,6 +445,7 @@ fn phone_holds(
     if kind != "event" && kind != "task" {
         return Ok(false);
     }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let stated = connection
         .prepare_cached(
             "SELECT s.stated FROM source s
@@ -444,7 +454,7 @@ fn phone_holds(
               WHERE s.entity_id = ?1 AND y.on_device = 1
                 AND s.gone_at IS NULL",
         )?
-        .query_map([id], |row| row.get::<_, String>(0))?
+        .query_map([id_bytes], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if stated.is_empty() {
         return Ok(false);
@@ -456,7 +466,7 @@ fn phone_holds(
     };
     let moment: Option<String> = connection
         .prepare_cached(sql)?
-        .query_row([id], |row| row.get(0))
+        .query_row([id_bytes], |row| row.get(0))
         .optional()?
         .flatten();
     let mut leads: Vec<i64> = reminders
@@ -536,11 +546,12 @@ fn event_fires(
     reminders: &[ReminderRow],
     refs: Refs,
 ) -> Result<Vec<(String, Fire)>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let row: Option<EventRow> = connection
         .prepare_cached(
             "SELECT starts, timing, zone, rule, status, rule_supported, ends FROM event WHERE id = ?1",
         )?
-        .query_row([id], |row| {
+        .query_row([id_bytes], |row| {
             Ok((
                 row.get(0)?,
                 row.get(1)?,
@@ -631,11 +642,12 @@ fn series_starts(
         Timing::Floating
     };
     let expanded = expand_series(rule, starts, timing, zone, refs.of(space));
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let rows = connection
         .prepare_cached(
             "SELECT original_start, cancelled, starts, timing FROM occurrence WHERE series_id = ?1",
         )?
-        .query_map([id], |row| {
+        .query_map([id_bytes], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, i64>(1)?,
@@ -688,12 +700,13 @@ fn task_fires(
     reminders: &[ReminderRow],
     refs: Refs,
 ) -> Result<Vec<(String, Fire)>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let row: Option<TaskRow> = connection
         .prepare_cached(
             "SELECT due, due_timing, zone, rule, anchor FROM task
               WHERE id = ?1 AND status = 'open'",
         )?
-        .query_row([id], |row| {
+        .query_row([id_bytes], |row| {
             Ok((
                 row.get(0)?,
                 row.get(1)?,
@@ -823,9 +836,10 @@ fn date_fires(
             ),
         };
         let Some(child) = child else { continue };
+        let child_bytes = crate::id::parse_id_bytes(child)?;
         let text: Option<String> = connection
             .prepare_cached(sql)?
-            .query_row([child], |row| row.get::<_, Option<String>>(0))
+            .query_row([child_bytes], |row| row.get::<_, Option<String>>(0))
             .optional()?
             .flatten();
         let Some(date) = text.as_deref().and_then(parse_date) else {
@@ -942,7 +956,7 @@ pub fn advance(connection: &Connection, now: i64) -> Result<usize> {
 
 fn alert_of(row: &rusqlite::Row<'_>, timing: Timing) -> rusqlite::Result<Alert> {
     Ok(Alert {
-        reminder_id: row.get(0)?,
+        reminder_id: crate::id::get_id(row, 0)?,
         n: row.get(1)?,
         timing,
         fire_key: row.get(2)?,
@@ -1064,54 +1078,64 @@ type NoticeRow = (
 /// # Errors
 /// SQLite's refusal.
 pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notice>> {
+    let reminder_id_bytes = crate::id::parse_id_bytes(reminder_id)?;
     let row: Option<NoticeRow> = connection
         .prepare_cached(
             "SELECT r.entity_id, e.kind, e.title, a.fire_key, r.offset_min, r.date_id, r.field_id
                    FROM alert a JOIN reminder r ON r.id = a.reminder_id
                    JOIN entity e ON e.id = r.entity_id WHERE a.reminder_id = ?1",
         )?
-        .query_row([reminder_id], |row| {
+        .query_row([reminder_id_bytes], |row| {
             Ok((
-                row.get(0)?,
+                crate::id::get_id(row, 0)?,
                 row.get(1)?,
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
+                crate::id::get_opt_id(row, 5)?,
+                crate::id::get_opt_id(row, 6)?,
             ))
         })
         .optional()?;
     let Some((entity_id, kind, title, fire_key, offset_min, date_id, field_id)) = row else {
         return Ok(None);
     };
+    let entity_id_bytes = crate::id::parse_id_bytes(&entity_id)?;
+    let date_id_bytes = crate::id::parse_opt_id_bytes(date_id.as_deref())?;
+    let field_id_bytes = crate::id::parse_opt_id_bytes(field_id.as_deref())?;
     let timing_of_alert: String = connection
         .prepare_cached("SELECT timing FROM alert WHERE reminder_id = ?1")?
-        .query_row([reminder_id], |row| row.get(0))?;
+        .query_row([reminder_id_bytes], |row| row.get(0))?;
     let space = if timing_of_alert == "fixed" {
         Timing::Fixed
     } else {
         Timing::Floating
     };
     let shifted = ms_in(space, &fire_key).map(|ms| space.key_of(ms + offset_min * MINUTE_MS));
-    let snoozed: bool = connection
-        .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM snooze
-                             WHERE entity_id = ?1 AND ifnull(date_id, '') = ifnull(?2, '')
-                               AND ifnull(field_id, '') = ifnull(?3, '') AND until = ?4)",
-        )?
-        .query_row(params![entity_id, date_id, field_id, fire_key], |row| {
-            row.get(0)
-        })?;
+    let fire_ms = crate::clock::parse_iso_ms(&fire_key);
+    let snoozed: bool = match fire_ms {
+        Some(fire_ms) => connection
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM reminder
+                                 WHERE entity_id = ?1 AND ifnull(date_id, x'') = ifnull(?2, x'')
+                                   AND ifnull(field_id, x'') = ifnull(?3, x'') AND snoozed_until = ?4)",
+            )?
+            .query_row(
+                params![entity_id_bytes, date_id_bytes, field_id_bytes, fire_ms],
+                |row| row.get(0),
+            )?,
+        None => false,
+    };
     let shifted = shifted.filter(|_| !snoozed);
     let (at, timing, what) = match kind.as_str() {
         "person" => {
-            let what: Option<(String, Option<String>)> = connection
-                .prepare_cached("SELECT kind, label FROM person_date WHERE id = ?1")?
-                .query_row([date_id.as_deref().unwrap_or("")], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })
-                .optional()?;
+            let what: Option<(String, Option<String>)> = match date_id_bytes {
+                Some(bytes) => connection
+                    .prepare_cached("SELECT kind, label FROM person_date WHERE id = ?1")?
+                    .query_row([bytes], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()?,
+                None => None,
+            };
             (
                 shifted.map(|text| text[..10].to_owned()),
                 "date".to_owned(),
@@ -1119,10 +1143,13 @@ pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notic
             )
         }
         "locker_item" => {
-            let label: Option<String> = connection
-                .prepare_cached("SELECT label FROM locker_item_field WHERE id = ?1")?
-                .query_row([field_id.as_deref().unwrap_or("")], |row| row.get(0))
-                .optional()?;
+            let label: Option<String> = match field_id_bytes {
+                Some(bytes) => connection
+                    .prepare_cached("SELECT label FROM locker_item_field WHERE id = ?1")?
+                    .query_row([bytes], |row| row.get(0))
+                    .optional()?,
+                None => None,
+            };
             (
                 shifted.map(|text| text[..10].to_owned()),
                 "date".to_owned(),
@@ -1132,7 +1159,7 @@ pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notic
         "event" => {
             let timing: String = connection
                 .prepare_cached("SELECT timing FROM event WHERE id = ?1")?
-                .query_row([&entity_id], |row| row.get(0))?;
+                .query_row([entity_id_bytes], |row| row.get(0))?;
             let at = if timing == "all-day" {
                 shifted.map(|text| text[..10].to_owned())
             } else {
@@ -1143,7 +1170,7 @@ pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notic
         _ => {
             let row: (Option<String>, Option<String>) = connection
                 .prepare_cached("SELECT due, due_timing FROM task WHERE id = ?1")?
-                .query_row([&entity_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                .query_row([entity_id_bytes], |row| Ok((row.get(0)?, row.get(1)?)))?;
             let timing = row.1.unwrap_or_else(|| "zoned".to_owned());
             let at = if snoozed {
                 row.0

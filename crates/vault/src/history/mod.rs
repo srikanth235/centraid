@@ -19,21 +19,22 @@
 //!
 //! ## How the door sees it
 //!
-//! Temp triggers on this connection (installed once per connection, like the `WITHOUT ROWID`
-//! census in [`crate::log::guard`]) fire before the first change to an entity's rows in a commit
-//! and record its state in a scratch table: `BEFORE UPDATE`/`DELETE` on the entity's title, its
-//! kind row and its child rows, `BEFORE INSERT` on a child row. An entity born in the commit is
-//! marked so it is never recorded, and one being deleted is marked so its purge computes nothing.
-//! Before `COMMIT` the guard ([`settle`]) reads each recorded state, reads the entity's state now,
-//! and writes a `revision` only when the two differ: a commit that moved nothing a member can see
-//! (a follow pass that restates what is held, a stamp) writes no history. Trash, restore and
-//! purge move `deleted_at`/`purge_at`, which are not captured: a trashed record is the same
-//! record, and a purge takes its history with it (`revision.entity_id` cascades).
+//! No TEMP triggers or views are compiled on vault open. While a commit is open, the commit guard's
+//! `update_hook` records `(action, table, rowid)` for tracked tables (`entity`, hosts, children,
+//! `edge`, `occurrence`, `source`). Before `COMMIT`, [`resolve_touched`] resolves those rowids
+//! against the uncommitted writer connection and a read-only WAL snapshot connection (which sees
+//! the exact pre-commit database state), computing `updated_at` stamps, search/alert re-index ids,
+//! and the entities whose state may have changed. [`settle`] then reads each touched entity's
+//! `before` state from the snapshot connection and `after` state from the writer connection via
+//! targeted per-kind queries ([`current_state`]), writing a `revision` only when the two differ.
+//! A commit that moved nothing a member can see (a follow pass that restates what is held, a
+//! stamp) writes no history. Trash, restore and purge move `deleted_at`/`purge_at`, which are not
+//! captured: a trashed record is the same record, and a purge takes its history with it
+//! (`revision.entity_id` cascades).
 //!
-//! The state is computed by one temp view, generated from the schema ([`Shape`]): every column of
-//! a kind's row and its children is captured unless [`OMITTED`] says why not, so a column added
-//! to the baseline is kept from its first edit with no code, and a table or kind the
-//! classification in [`TABLES`] does not know fails a test.
+//! Every column of a kind's row and its children is captured from the schema ([`Shape`]) unless
+//! [`OMITTED`] says why not, so a column added to the baseline is kept from its first edit with no
+//! code, and a table or kind the classification in [`TABLES`] does not know fails a test.
 //!
 //! ## The form
 //!
@@ -93,33 +94,28 @@ mod restore;
 mod shape;
 mod write;
 
+pub(crate) use read::open_snapshot;
 pub use read::{
     Change, Earlier, MASK, Record, Version, Who, changed_since, changes_by, count, current_state,
     earlier_versions, head, head_after, offered, record, titles, version_state,
 };
 pub use restore::{Restored, Scope, restore_changes, restore_version};
+pub(crate) use shape::tracked_table;
 pub use shape::{
     BLOB_SLOTS, BlobSlot, CONTENT, OMITTED, Part, Role, SHAPE_VERSION, Shape, SlotName, TABLES,
     blob_slot, is_sealed, shape,
 };
 pub use write::{Kept, keep_overlay, overlay_refusal};
 
+use std::collections::{BTreeSet, HashMap};
+
+use rusqlite::hooks::Action;
+use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
 
 use crate::canonical::canonical_json;
 use crate::error::Result;
-
-/// The scratch table the triggers fill: one row per entity the commit touched, holding its state
-/// before the commit (`NULL` for one born or being deleted in it).
-pub(crate) const SEEN: &str = "centraid_history_seen";
-
-/// The scratch table the commit-touch triggers fill: every entity whose own row, host row,
-/// child row or edge changed in this commit.
-pub(crate) const COMMIT_TOUCHED: &str = "centraid_commit_touched";
-
-/// The view of every entity's state now.
-pub(crate) const STATE_VIEW: &str = "centraid_entity_state";
 
 /// WHO MADE A COMMIT (B4). Said by the caller that opens the commit (the door a command came
 /// through, a follow pass), never inferred from a command's name or from `cause`: it is written
@@ -166,95 +162,396 @@ pub struct Settling {
     pub quiet: bool,
 }
 
-/// Entities whose rows changed during a commit, as collected by the TEMP triggers.
+/// Entities whose rows changed during a commit, derived from the commit's `update_hook` events.
 #[derive(Debug, Default)]
 pub(crate) struct CommitTouched {
     /// Entities whose `updated_at` should be stamped (changed and not born in this commit).
-    pub stamp: std::collections::BTreeSet<String>,
+    pub stamp: BTreeSet<String>,
     /// Entities owed a search re-index and alert refresh.
-    pub reindex: std::collections::BTreeSet<String>,
+    pub reindex: BTreeSet<String>,
+    /// Entities whose canonical history state may have changed (or that were born).
+    pub history: BTreeSet<String>,
 }
 
-/// Drain `temp.centraid_commit_touched`, returning the entities touched by SQL in this commit.
-/// Returns empty when the temp table is not installed yet (e.g. a commit before founding).
-pub(crate) fn take_touched(connection: &Connection) -> Result<CommitTouched> {
-    let exists: bool = connection
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_temp_master WHERE type = 'table' AND name = ?1)",
-            [COMMIT_TOUCHED],
-            |row| row.get(0),
-        )
-        .unwrap_or(false);
-    if !exists {
+#[derive(Default, Clone, Copy)]
+struct RowEvents {
+    inserted: bool,
+    updated: bool,
+    deleted: bool,
+}
+
+fn read_entity_id(connection: &Connection, sql: &str, rowid: i64) -> Result<Option<String>> {
+    Ok(connection
+        .prepare_cached(sql)?
+        .query_row([rowid], |row| crate::id::get_id(row, 0))
+        .optional()?)
+}
+
+fn read_touch_row(
+    connection: &Connection,
+    sql: &str,
+    rowid: i64,
+    touch_count: usize,
+) -> Result<Option<(String, Vec<SqlValue>)>> {
+    Ok(connection
+        .prepare_cached(sql)?
+        .query_row([rowid], |row| {
+            let id = crate::id::get_id(row, 0)?;
+            let mut values = Vec::with_capacity(touch_count);
+            for i in 0..touch_count {
+                values.push(row.get(i + 1)?);
+            }
+            Ok((id, values))
+        })
+        .optional()?)
+}
+
+fn mark_edge(rel: &str, from_id: String, to_id: String, reindex: &mut BTreeSet<String>) {
+    match rel {
+        "contains" | "about" | "with" => {
+            reindex.insert(to_id);
+        }
+        "tagged" => {
+            reindex.insert(from_id);
+        }
+        "related" => {
+            reindex.insert(from_id);
+            reindex.insert(to_id);
+        }
+        _ => {}
+    }
+}
+
+/// Resolve row-level `update_hook` events recorded during a commit into `updated_at` stamps,
+/// search/alert re-index ids, and history candidates, using `writer` (uncommitted post-state)
+/// and `snapshot` (read-only WAL pre-commit state).
+pub(crate) fn resolve_touched(
+    writer: &Connection,
+    snapshot: &Connection,
+    rows: &[(Action, &'static str, i64)],
+) -> Result<CommitTouched> {
+    if rows.is_empty() {
         return Ok(CommitTouched::default());
     }
-    let rows: Vec<(String, bool, bool)> = {
-        let mut statement = connection.prepare_cached(&format!(
-            "SELECT entity_id, stamp != 0, born != 0 FROM temp.{COMMIT_TOUCHED}"
-        ))?;
-        statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    connection.execute_batch(&format!("DELETE FROM temp.{COMMIT_TOUCHED}"))?;
-    let mut out = CommitTouched::default();
-    for (id, stamp, born) in rows {
-        if stamp && !born {
-            out.stamp.insert(id.clone());
+    let mut grouped: HashMap<(&'static str, i64), RowEvents> = HashMap::new();
+    for &(action, table, rowid) in rows {
+        let entry = grouped.entry((table, rowid)).or_default();
+        match action {
+            Action::SQLITE_INSERT => entry.inserted = true,
+            Action::SQLITE_UPDATE => entry.updated = true,
+            Action::SQLITE_DELETE => entry.deleted = true,
+            _ => {}
         }
-        out.reindex.insert(id);
+    }
+    let shape = shape(writer)?;
+    let mut out = CommitTouched::default();
+    let mut born = BTreeSet::new();
+
+    for ((table, rowid), events) in grouped {
+        match table {
+            "entity" => {
+                if events.inserted
+                    && let Some(id) =
+                        read_entity_id(writer, "SELECT id FROM entity WHERE rowid = ?1", rowid)?
+                {
+                    born.insert(id.clone());
+                    out.reindex.insert(id.clone());
+                    out.history.insert(id);
+                }
+                if events.deleted
+                    && let Some(id) =
+                        read_entity_id(snapshot, "SELECT id FROM entity WHERE rowid = ?1", rowid)?
+                {
+                    out.reindex.insert(id.clone());
+                    out.history.insert(id);
+                }
+                if events.updated {
+                    type EntityCols = (String, String, Option<String>, Option<i64>, Option<i64>);
+                    let query = |conn: &Connection| -> Result<Option<EntityCols>> {
+                        Ok(conn
+                            .prepare_cached(
+                                "SELECT id, title, parent_id, deleted_at, purge_at
+                                   FROM entity WHERE rowid = ?1",
+                            )?
+                            .query_row([rowid], |row| {
+                                Ok((
+                                    crate::id::get_id(row, 0)?,
+                                    row.get(1)?,
+                                    crate::id::get_opt_id(row, 2)?,
+                                    row.get(3)?,
+                                    row.get(4)?,
+                                ))
+                            })
+                            .optional()?)
+                    };
+                    match (query(snapshot)?, query(writer)?) {
+                        (Some(s), Some(w)) => {
+                            if s.1 != w.1 || s.2 != w.2 {
+                                out.history.insert(w.0.clone());
+                                out.stamp.insert(w.0.clone());
+                                out.reindex.insert(w.0);
+                            } else if s.3 != w.3 || s.4 != w.4 {
+                                out.stamp.insert(w.0.clone());
+                                out.reindex.insert(w.0);
+                            }
+                        }
+                        (None, Some(w)) => {
+                            born.insert(w.0.clone());
+                            out.reindex.insert(w.0.clone());
+                            out.history.insert(w.0);
+                        }
+                        (Some(s), None) => {
+                            out.reindex.insert(s.0.clone());
+                            out.history.insert(s.0);
+                        }
+                        (None, None) => {}
+                    }
+                }
+            }
+            "edge" => {
+                type EdgeRow = (String, String, String, String);
+                let query = |conn: &Connection| -> Result<Option<EdgeRow>> {
+                    Ok(conn
+                        .prepare_cached(
+                            "SELECT rel, from_id, to_id, label_id FROM edge WHERE rowid = ?1",
+                        )?
+                        .query_row([rowid], |row| {
+                            Ok((
+                                row.get(0)?,
+                                crate::id::get_id(row, 1)?,
+                                crate::id::get_id(row, 2)?,
+                                crate::id::get_label_id(row, 3)?,
+                            ))
+                        })
+                        .optional()?)
+                };
+                if events.inserted
+                    && let Some((rel, from_id, to_id, _)) = query(writer)?
+                {
+                    mark_edge(&rel, from_id, to_id, &mut out.reindex);
+                }
+                if events.deleted
+                    && let Some((rel, from_id, to_id, _)) = query(snapshot)?
+                {
+                    mark_edge(&rel, from_id, to_id, &mut out.reindex);
+                }
+                if events.updated
+                    && let (Some(s), Some(w)) = (query(snapshot)?, query(writer)?)
+                    && w.0 == "related"
+                    && s.3 != w.3
+                {
+                    out.reindex.insert(w.1);
+                    out.reindex.insert(w.2);
+                }
+            }
+            "occurrence" => {
+                if (events.inserted || events.updated)
+                    && let Some(id) = read_entity_id(
+                        writer,
+                        "SELECT series_id FROM occurrence WHERE rowid = ?1",
+                        rowid,
+                    )?
+                {
+                    out.reindex.insert(id);
+                }
+                if (events.deleted || events.updated)
+                    && let Some(id) = read_entity_id(
+                        snapshot,
+                        "SELECT series_id FROM occurrence WHERE rowid = ?1",
+                        rowid,
+                    )?
+                {
+                    out.reindex.insert(id);
+                }
+            }
+            "source" => {
+                type SourceRow = (Option<String>, Option<i64>, Option<String>);
+                let query = |conn: &Connection| -> Result<Option<SourceRow>> {
+                    Ok(conn
+                        .prepare_cached(
+                            "SELECT stated, gone_at, entity_id FROM source WHERE rowid = ?1",
+                        )?
+                        .query_row([rowid], |row| {
+                            Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?))
+                        })
+                        .optional()?)
+                };
+                if events.inserted
+                    && let Some((_, _, Some(eid))) = query(writer)?
+                {
+                    out.reindex.insert(eid);
+                }
+                if events.deleted
+                    && let Some((_, _, Some(eid))) = query(snapshot)?
+                {
+                    out.reindex.insert(eid);
+                }
+                if events.updated
+                    && let Some(w) = query(writer)?
+                    && let Some(eid) = w.2.clone()
+                    && query(snapshot)?.as_ref() != Some(&w)
+                {
+                    out.reindex.insert(eid);
+                }
+            }
+            _ => {
+                let Some(part) = shape.part(table) else {
+                    continue;
+                };
+                match part.role {
+                    Role::Host => {
+                        if events.inserted
+                            && let Some(id) = read_entity_id(writer, &part.via_by_rowid_sql, rowid)?
+                        {
+                            out.history.insert(id);
+                        }
+                        if events.deleted
+                            && let Some(id) =
+                                read_entity_id(snapshot, &part.via_by_rowid_sql, rowid)?
+                        {
+                            out.history.insert(id);
+                        }
+                        if events.updated {
+                            let touch_n = part.touch_columns.len();
+                            let snap =
+                                read_touch_row(snapshot, &part.touch_by_rowid_sql, rowid, touch_n)?;
+                            let writ =
+                                read_touch_row(writer, &part.touch_by_rowid_sql, rowid, touch_n)?;
+                            if let Some((ref id, _)) = snap {
+                                out.history.insert(id.clone());
+                            }
+                            if let Some((ref id, _)) = writ {
+                                out.history.insert(id.clone());
+                            }
+                            if !part.touch_columns.is_empty()
+                                && let (Some(s), Some(w)) = (snap, writ)
+                                && s.1 != w.1
+                            {
+                                out.stamp.insert(w.0.clone());
+                                out.reindex.insert(w.0);
+                            }
+                        }
+                    }
+                    Role::Child { .. } => {
+                        if events.inserted
+                            && let Some(id) = read_entity_id(writer, &part.via_by_rowid_sql, rowid)?
+                        {
+                            out.history.insert(id.clone());
+                            out.stamp.insert(id.clone());
+                            out.reindex.insert(id);
+                        }
+                        if events.deleted
+                            && let Some(id) =
+                                read_entity_id(snapshot, &part.via_by_rowid_sql, rowid)?
+                        {
+                            out.history.insert(id.clone());
+                            out.stamp.insert(id.clone());
+                            out.reindex.insert(id);
+                        }
+                        if events.updated {
+                            let touch_n = part.touch_columns.len();
+                            let snap =
+                                read_touch_row(snapshot, &part.touch_by_rowid_sql, rowid, touch_n)?;
+                            let writ =
+                                read_touch_row(writer, &part.touch_by_rowid_sql, rowid, touch_n)?;
+                            if let Some((ref id, _)) = snap {
+                                out.history.insert(id.clone());
+                            }
+                            if let Some((ref id, _)) = writ {
+                                out.history.insert(id.clone());
+                            }
+                            if snap != writ
+                                && let Some((id, _)) = writ.or(snap)
+                            {
+                                out.stamp.insert(id.clone());
+                                out.reindex.insert(id);
+                            }
+                        }
+                    }
+                    Role::Entity | Role::Outside(_) => {}
+                }
+            }
+        }
+    }
+
+    for id in &born {
+        out.stamp.remove(id);
     }
     Ok(out)
 }
 
-/// Install the history's door on a connection: the scratch table, the state view and the
-/// triggers. Idempotent. Tables the schema does not have yet are skipped (a file at an earlier
-/// rung is opened before its rungs run).
-pub(crate) fn install(connection: &Connection) -> Result<()> {
-    let shape = Shape::read(connection)?;
-    connection.execute_batch(&shape.install_sql())?;
-    Ok(())
+/// Whether `hash` is named by a [`BLOB_SLOTS`] column on `snapshot` (pre-commit state) for an
+/// entity that still exists in `writer` (post-commit state). Such a blob will be claimed by a
+/// `revision_blob` row when the commit settles, so mid-commit collection must not delete it.
+pub(crate) fn is_pending_blob(
+    writer: &Connection,
+    snapshot: &Connection,
+    hash: &str,
+) -> Result<bool> {
+    let Some(hash_bytes) = crate::blob::decode_hash(hash) else {
+        return Ok(false);
+    };
+    let shape = shape(writer)?;
+    for slot in BLOB_SLOTS {
+        let Some(part) = shape.part(slot.table) else {
+            continue;
+        };
+        let via = part.via();
+        let sql = format!(
+            "SELECT \"{via}\" FROM \"{}\" WHERE \"{}\" = ?1",
+            slot.table, slot.column
+        );
+        let mut statement = snapshot.prepare_cached(&sql)?;
+        let ids: Vec<Vec<u8>> = statement
+            .query_map([hash_bytes.as_slice()], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in ids {
+            let alive: bool = writer
+                .prepare_cached("SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1)")?
+                .query_row([id.as_slice()], |row| row.get(0))?;
+            if alive {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
-/// Close the history of a commit: for each entity the commit recorded, keep its earlier state
-/// if it is not the state it has now. Called with the body's writes made, before `COMMIT`.
+/// Close the history of a commit: for each entity the commit touched, keep its earlier state
+/// (read from `snapshot`) if it is not the state it has now (read from `writer`). Called with the
+/// body's writes made, before `COMMIT`.
 ///
 /// Returns actual changed entities and their settled revision heads. Born rows have head zero;
 /// no-op writes and entities deleted by this commit are omitted.
 pub(crate) fn settle(
-    connection: &Connection,
+    writer: &Connection,
+    snapshot: &Connection,
+    entities: &BTreeSet<String>,
     now: &str,
     settling: &Settling,
 ) -> Result<Vec<crate::log::SettledEntity>> {
-    let seen: Vec<(String, Option<String>, Option<String>)> = {
-        let mut statement = connection.prepare_cached(&format!(
-            "SELECT s.entity_id, s.state,
-                    (SELECT v.state FROM temp.{STATE_VIEW} v WHERE v.entity_id = s.entity_id)
-               FROM temp.{SEEN} s"
-        ))?;
-        statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    // Cleared whether or not anything is kept: the next commit starts with an empty list.
-    connection.execute_batch(&format!("DELETE FROM temp.{SEEN}"))?;
     let mut settled_entities = Vec::new();
-    for (id, before, after) in seen {
+    for id in entities {
         // An entity that is gone (a purge) has no history to add: its rows go with it.
-        let Some(after) = after else { continue };
-        if before.as_ref() == Some(&after) {
+        let Some(after) = current_state(writer, id)? else {
+            continue;
+        };
+        let before = current_state(snapshot, id)?;
+        if let Some(ref before_val) = before
+            && canonical_json(before_val)? == canonical_json(&after)?
+        {
             continue;
         }
         let created = before.is_none();
         if let Some(before) = before
-            && !(settling.quiet && folds(connection, &id, &before, &after, now, settling)?)
+            && !(settling.quiet && folds(writer, id, &before, &after, now, settling)?)
         {
-            keep(connection, &id, &before, &after, now, settling)?;
+            keep(writer, id, &before, &after, now, settling)?;
         }
         settled_entities.push(crate::log::SettledEntity {
             id: id.clone(),
             created,
-            revision_head: head(connection, &id)?,
+            revision_head: head(writer, id)?,
         });
     }
     Ok(settled_entities)
@@ -280,26 +577,27 @@ pub const SESSION_CAP_MS: i64 = 60 * 60 * 1000;
 pub(crate) fn folds(
     connection: &Connection,
     id: &str,
-    before: &str,
-    after: &str,
+    before: &Json,
+    after: &Json,
     now: &str,
     settling: &Settling,
 ) -> Result<bool> {
     type Newest = (
         i64,
-        String,
-        Option<String>,
+        i64,
+        Option<i64>,
         String,
         String,
         Option<String>,
         bool,
         bool,
     );
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let newest: Option<Newest> = connection
         .query_row(
             "SELECT seq, at, touched_at, cause, actor, origin_id, autosave, body IS NULL
                FROM revision WHERE entity_id = ?1 ORDER BY seq DESC LIMIT 1",
-            [id],
+            [id_bytes],
             |row| {
                 Ok((
                     row.get(0)?,
@@ -307,14 +605,14 @@ pub(crate) fn folds(
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
-                    row.get(5)?,
+                    crate::id::get_opt_id(row, 5)?,
                     row.get(6)?,
                     row.get(7)?,
                 ))
             },
         )
         .optional()?;
-    let Some((seq, began, touched, newest_cause, actor, origin_id, quiet, body_elided)) = newest
+    let Some((seq, first, touched, newest_cause, actor, origin_id, quiet, body_elided)) = newest
     else {
         return Ok(false);
     };
@@ -323,14 +621,10 @@ pub(crate) fn folds(
     if !quiet || newest_cause != settling.cause || !same_actor {
         return Ok(false);
     }
-    let ms = |text: &str| crate::time::recurrence::parse_instant_ms(text);
-    let (Some(at_now), Some(first), Some(last)) = (
-        ms(now),
-        ms(&began),
-        ms(touched.as_deref().unwrap_or(&began)),
-    ) else {
+    let Some(at_now) = crate::clock::parse_iso_ms(now) else {
         return Ok(false);
     };
+    let last = touched.unwrap_or(first);
     if at_now - last > SESSION_IDLE_MS || at_now - first > SESSION_CAP_MS {
         return Ok(false);
     }
@@ -342,7 +636,7 @@ pub(crate) fn folds(
     }
     connection.execute(
         "UPDATE revision SET touched_at = ?3 WHERE entity_id = ?1 AND seq = ?2",
-        rusqlite::params![id, seq, now],
+        rusqlite::params![id_bytes, seq, at_now],
     )?;
     Ok(true)
 }
@@ -350,14 +644,10 @@ pub(crate) fn folds(
 /// A note's body can be elided from a title-only version because the live note still has those
 /// words. If a later body edit tried to fold into that session, the body would no longer be live
 /// and could not be reconstructed. Keep that edit as a new version instead.
-fn note_body_would_be_lost(before: &str, after: &str, body_elided: bool) -> bool {
+fn note_body_would_be_lost(before: &Json, after: &Json, body_elided: bool) -> bool {
     if !body_elided {
         return false;
     }
-    let parse = |state: &str| serde_json::from_str::<Json>(state).ok();
-    let (Some(before), Some(after)) = (parse(before), parse(after)) else {
-        return false;
-    };
     let (Some(old_body), Some(new_body)) = (
         before.pointer("/note/body").and_then(Json::as_str),
         after.pointer("/note/body").and_then(Json::as_str),
@@ -369,11 +659,7 @@ fn note_body_would_be_lost(before: &str, after: &str, body_elided: bool) -> bool
 
 /// Whether a sealed cell (a Locker secret) differs between two states: a changed secret is
 /// always a version of its own.
-fn sealed_changed(connection: &Connection, before: &str, after: &str) -> Result<bool> {
-    let (before, after): (Json, Json) = (
-        serde_json::from_str(before).unwrap_or(Json::Null),
-        serde_json::from_str(after).unwrap_or(Json::Null),
-    );
+fn sealed_changed(connection: &Connection, before: &Json, after: &Json) -> Result<bool> {
     let shape = shape::shape(connection)?;
     for part in &shape.parts {
         let sealed: Vec<&String> = part
@@ -405,37 +691,37 @@ fn sealed_changed(connection: &Connection, before: &str, after: &str) -> Result<
                     .collect(),
             )
         };
-        if cells(&before) != cells(&after) {
+        if cells(before) != cells(after) {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-/// Write one version: `state` is the entity's state as the view spells it, `after` what the
-/// commit left. A note's words the commit did not change are not copied (a title-only edit keeps
-/// no body): the version carries no `note.body`, and a reader takes the words from the next newer
-/// version that holds them, else from the note as it is ([`read::fill_body`]). Every blob the state
-/// names leaves the JSON for a `revision_blob` row ([`BLOB_SLOTS`]).
+/// Write one version: `state` is the entity's state before the commit, `after` what the commit
+/// left. A note's words the commit did not change are not copied (a title-only edit keeps no
+/// body): the version carries no `note.body`, and a reader takes the words from the next newer
+/// version that holds them, else from the note as it is ([`read::fill_body`]). Every blob the
+/// state names leaves the JSON for a `revision_blob` row ([`BLOB_SLOTS`]).
 pub(crate) fn keep(
     connection: &Connection,
     id: &str,
-    state: &str,
-    after: &str,
+    state: &Json,
+    after: &Json,
     now: &str,
     settling: &Settling,
 ) -> Result<()> {
-    let parse = |text: &str| -> Result<Json> {
-        serde_json::from_str(text).map_err(|source| crate::error::VaultError::Json {
-            context: "an entity's state as the history captured it".to_owned(),
-            source,
-        })
-    };
-    let mut parsed = parse(state)?;
+    let now_ms =
+        crate::clock::parse_iso_ms(now).ok_or_else(|| crate::error::VaultError::InvalidInput {
+            name: "at".to_owned(),
+            detail: "not an ISO-8601 UTC instant".to_owned(),
+        })?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let origin_bytes = crate::id::parse_opt_id_bytes(settling.actor.origin_id())?;
+    let mut parsed = state.clone();
     let words_unchanged = {
-        let words = |state: &Json| state.pointer("/note/body").cloned();
-        let now_words = words(&parse(after)?);
-        now_words.is_some() && words(&parsed) == now_words
+        let now_words = after.pointer("/note/body");
+        now_words.is_some() && parsed.pointer("/note/body") == now_words
     };
     if words_unchanged && let Some(row) = parsed.get_mut("note").and_then(Json::as_object_mut) {
         row.remove("body");
@@ -454,18 +740,18 @@ pub(crate) fn keep(
     let blobs = lift_blobs(&mut parsed);
     let seq: i64 = connection
         .prepare_cached("SELECT COALESCE(MAX(seq), 0) + 1 FROM revision WHERE entity_id = ?1")?
-        .query_row([id], |row| row.get(0))?;
+        .query_row([id_bytes], |row| row.get(0))?;
     connection
         .prepare_cached(
             "INSERT INTO revision (entity_id, seq, at, actor, origin_id, cause, shape, state, body, autosave)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )?
         .execute(rusqlite::params![
-            id,
+            id_bytes,
             seq,
-            now,
+            now_ms,
             settling.actor.code(),
-            settling.actor.origin_id(),
+            origin_bytes,
             settling.cause,
             SHAPE_VERSION,
             canonical_json(&parsed)?,
@@ -477,11 +763,12 @@ pub(crate) fn keep(
          VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     for lifted in &blobs {
+        let hash_bytes = crate::blob::require_hash("blob", &lifted.hash)?;
         claim.execute(rusqlite::params![
-            id,
+            id_bytes,
             seq,
             lifted.slot,
-            lifted.hash,
+            hash_bytes.as_slice(),
             lifted.media_type
         ])?;
     }

@@ -140,10 +140,13 @@ fn is_day(connection: &rusqlite::Connection, text: &str) -> Result<bool> {
 
 /// A live person (a person row that is not in the trash).
 fn is_live_person(connection: &rusqlite::Connection, id: &str) -> Result<bool> {
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(false);
+    };
     Ok(connection
         .query_row(
             "SELECT 1 FROM entity WHERE id = ?1 AND kind = 'person' AND deleted_at IS NULL",
-            [id],
+            [id_bytes],
             |_| Ok(true),
         )
         .optional()?
@@ -156,7 +159,9 @@ fn subject(ctx: &CommandCtx<'_, '_>) -> Result<String> {
         Some(person) => person.to_owned(),
         None => ctx
             .connection()
-            .query_row("SELECT self_id FROM vault", [], |row| row.get(0))?,
+            .query_row("SELECT self_id FROM vault", [], |row| {
+                crate::id::get_id(row, 0)
+            })?,
     })
 }
 
@@ -300,7 +305,7 @@ fn record(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .query_row(
             "SELECT id FROM origin WHERE system = ?1 AND ref = ?2",
             [&input.origin.system, &input.origin.reference],
-            |row| row.get(0),
+            |row| crate::id::get_id(row, 0),
         )
         .optional()?
         .ok_or_else(|| VaultError::InvalidInput {
@@ -315,6 +320,7 @@ fn record(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         Some(person) => person,
         None => subject(ctx)?,
     };
+    let person_bytes = crate::id::parse_id_bytes(&person)?;
     let mut held = connection.prepare_cached(
         "SELECT stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
     )?;
@@ -322,9 +328,10 @@ fn record(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let mut by_day: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
     for entry in input.days {
         let was: Option<(Option<f64>, Option<String>)> = held
-            .query_row(rusqlite::params![person, entry.day, entry.metric], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
+            .query_row(
+                rusqlite::params![person_bytes, entry.day, entry.metric],
+                |row| Ok((row.get(0)?, crate::id::get_opt_id(row, 1)?)),
+            )
             .optional()?;
         if was.is_some_and(|(stated, by)| {
             stated.is_some_and(|stated| stated.to_bits() == entry.value.to_bits())
@@ -419,12 +426,13 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         Some(person) => person,
         None => subject(ctx)?,
     };
+    let person_bytes = crate::id::parse_id_bytes(&person)?;
     let connection = ctx.connection();
     let before: Option<(f64, Option<f64>, Option<String>)> = connection
         .query_row(
             "SELECT value, stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-            rusqlite::params![person, day, metric],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            rusqlite::params![person_bytes, day, metric],
+            |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
         )
         .optional()?;
     let replaced = before.as_ref().map(|(value, _, _)| *value);
@@ -436,15 +444,15 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             "INSERT INTO measurement (person_id, day, metric, value, origin_id)
              VALUES (?1, ?2, ?3, ?4, NULL)
              ON CONFLICT (person_id, day, metric) DO UPDATE SET value = excluded.value",
-            rusqlite::params![person, day, metric, input.value],
+            rusqlite::params![person_bytes, day, metric, input.value],
         )?;
         ctx.touch(&person)?;
     }
     let current: Option<(f64, Option<f64>, Option<String>)> = connection
         .query_row(
             "SELECT value, stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-            rusqlite::params![person, day, metric],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            rusqlite::params![person_bytes, day, metric],
+            |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
         )
         .optional()?;
     // `replaced` is the figure this one took the place of, `null` when the day held none: a
@@ -470,7 +478,7 @@ fn pre_clear(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     };
     let held: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3)",
-        rusqlite::params![subject(ctx)?, day, metric],
+        rusqlite::params![crate::id::parse_id_bytes(&subject(ctx)?)?, day, metric],
         |row| row.get(0),
     )?;
     Ok((!held).then(|| format!("There is no {metric} figure for {day}.")))
@@ -498,12 +506,13 @@ fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         Some(person) => person,
         None => subject(ctx)?,
     };
+    let person_bytes = crate::id::parse_id_bytes(&person)?;
     let before: Option<(f64, Option<f64>, Option<String>)> = ctx
         .connection()
         .query_row(
             "SELECT value, stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-            rusqlite::params![person, day, metric],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            rusqlite::params![person_bytes, day, metric],
+            |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
         )
         .optional()?;
     let replaced = before.as_ref().map(|(value, _, _)| *value);
@@ -511,7 +520,7 @@ fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         origin.is_none() || stated.is_some_and(|stated| stated.to_bits() != value.to_bits())
     });
     if changed {
-        let key = rusqlite::params![person, day, metric];
+        let key = rusqlite::params![person_bytes, day, metric];
         ctx.connection().execute(
             "UPDATE measurement SET value = stated
               WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NOT NULL",
@@ -528,8 +537,8 @@ fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .connection()
         .query_row(
             "SELECT value, stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-            rusqlite::params![person, day, metric],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            rusqlite::params![person_bytes, day, metric],
+            |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
         )
         .optional()?;
     // The figure that went, so taking the clearing back logs it again.
@@ -588,20 +597,23 @@ pub fn trend(
 ) -> Result<Vec<Point>> {
     let mut statement = connection.prepare_cached(TREND_SQL)?;
     let rows = statement
-        .query_map(rusqlite::params![metric, person, from, to], |row| {
-            let (value, unit): (f64, String) = (row.get(2)?, row.get(3)?);
-            Ok(Point {
-                day: row.get(0)?,
-                metric: row.get(1)?,
-                value,
-                shown: units.show(&unit, value, None),
-                origin_id: row.get(4)?,
-                stated: row
-                    .get::<_, Option<f64>>(5)?
-                    .filter(|stated| stated.to_bits() != value.to_bits())
-                    .map(|stated| units.show(&unit, stated, None)),
-            })
-        })?
+        .query_map(
+            rusqlite::params![metric, crate::id::parse_id_bytes(person)?, from, to],
+            |row| {
+                let (value, unit): (f64, String) = (row.get(2)?, row.get(3)?);
+                Ok(Point {
+                    day: row.get(0)?,
+                    metric: row.get(1)?,
+                    value,
+                    shown: units.show(&unit, value, None),
+                    origin_id: crate::id::get_opt_id(row, 4)?,
+                    stated: row
+                        .get::<_, Option<f64>>(5)?
+                        .filter(|stated| stated.to_bits() != value.to_bits())
+                        .map(|stated| units.show(&unit, stated, None)),
+                })
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -625,20 +637,23 @@ pub fn totals_on(
 ) -> Result<Vec<Point>> {
     let mut statement = connection.prepare_cached(TOTALS_ON_SQL)?;
     let rows = statement
-        .query_map(rusqlite::params![person, day], |row| {
-            let (value, unit): (f64, String) = (row.get(2)?, row.get(3)?);
-            Ok(Point {
-                day: row.get(0)?,
-                metric: row.get(1)?,
-                value,
-                shown: units.show(&unit, value, None),
-                origin_id: row.get(4)?,
-                stated: row
-                    .get::<_, Option<f64>>(5)?
-                    .filter(|stated| stated.to_bits() != value.to_bits())
-                    .map(|stated| units.show(&unit, stated, None)),
-            })
-        })?
+        .query_map(
+            rusqlite::params![crate::id::parse_id_bytes(person)?, day],
+            |row| {
+                let (value, unit): (f64, String) = (row.get(2)?, row.get(3)?);
+                Ok(Point {
+                    day: row.get(0)?,
+                    metric: row.get(1)?,
+                    value,
+                    shown: units.show(&unit, value, None),
+                    origin_id: crate::id::get_opt_id(row, 4)?,
+                    stated: row
+                        .get::<_, Option<f64>>(5)?
+                        .filter(|stated| stated.to_bits() != value.to_bits())
+                        .map(|stated| units.show(&unit, stated, None)),
+                })
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }

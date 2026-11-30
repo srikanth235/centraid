@@ -1454,7 +1454,7 @@ fn notify_launch_on_a_core_without_a_vault_returns_rebootstrap_required() {
     assert!(matches!(error, centraid_core::CoreError::Unpaired));
     assert_eq!(
         error.code(),
-        wire::ErrorCode::RebootstrapRequired,
+        wire::ErrorCode::NoVault,
         "the shell can distinguish this authoritative no-vault refusal from an empty schedule"
     );
     assert_eq!(device.get("widget.today").unwrap(), None);

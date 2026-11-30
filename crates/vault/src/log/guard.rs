@@ -177,15 +177,20 @@ impl<'conn> CommitTx<'conn> {
     /// # Errors
     /// [`VaultError::Invariant`] when there is no such entity.
     pub fn touch(&self, id: &str, now: &str) -> Result<()> {
+        let now_ms = crate::clock::parse_iso_ms(now).ok_or_else(|| VaultError::InvalidInput {
+            name: "updated_at".to_owned(),
+            detail: "not an ISO-8601 UTC instant".to_owned(),
+        })?;
         self.pending
             .borrow_mut()
             .instant
             .get_or_insert_with(|| now.to_owned());
         let first = self.pending.borrow_mut().stamped.insert(id.to_owned());
         if first {
+            let id_bytes = crate::id::parse_id_bytes(id)?;
             let changed = self.connection.execute(
                 "UPDATE entity SET updated_at = ?2 WHERE id = ?1",
-                rusqlite::params![id, now],
+                rusqlite::params![id_bytes, now_ms],
             )?;
             if changed != 1 {
                 self.pending.borrow_mut().stamped.remove(id);
@@ -228,15 +233,40 @@ impl<'conn> CommitTx<'conn> {
         parent: Option<&str>,
         now: &str,
     ) -> Result<()> {
+        self.insert_entity_in_inner(id, kind, title, parent, now, true)
+    }
+
+    pub(crate) fn insert_entity_in_inner(
+        &self,
+        id: &str,
+        kind: Kind,
+        title: &str,
+        parent: Option<&str>,
+        now: &str,
+        stamp_first_item: bool,
+    ) -> Result<()> {
+        let now_ms = crate::clock::parse_iso_ms(now).ok_or_else(|| VaultError::InvalidInput {
+            name: "created_at".to_owned(),
+            detail: "not an ISO-8601 UTC instant".to_owned(),
+        })?;
         self.pending
             .borrow_mut()
             .instant
             .get_or_insert_with(|| now.to_owned());
+        let id_bytes = crate::id::parse_id_bytes(id)?;
+        let parent_bytes = crate::id::parse_opt_id_bytes(parent)?;
         self.connection.execute(
             "INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?5, (SELECT kind FROM entity WHERE id = ?5), ?4, ?4)",
-            rusqlite::params![id, kind.as_str(), title, now, parent],
+            rusqlite::params![id_bytes, kind.as_str(), title, now_ms, parent_bytes],
         )?;
+        if stamp_first_item && Kind::MEMBER_ITEMS.contains(&kind) {
+            self.connection.execute(
+                "UPDATE vault SET first_member_item_at = ?1
+                 WHERE id = 1 AND first_member_item_at IS NULL AND self_id <> ?2",
+                rusqlite::params![now_ms, id_bytes],
+            )?;
+        }
         self.born(id);
         Ok(())
     }
@@ -307,6 +337,8 @@ struct Tally {
     rows: usize,
     /// While the guard writes the write counter: the bump is not a change to report.
     muted: bool,
+    /// Row-level mutations on history / auto-touch tracked tables during this commit.
+    touched_rows: Vec<(Action, &'static str, i64)>,
 }
 
 /// The tally the hook fills and the guard reads.
@@ -376,18 +408,33 @@ impl Vault {
                 let stamp_now = pending.instant.clone().unwrap_or_else(|| now.clone());
                 (now, stamp_now)
             };
-            // Entities the triggers found take the instant the handlers already stamped with.
-            // Auto-derive touched entities from the connection's TEMP triggers: every direct
-            // mutation to an entity, host row, child row, or edge stamps `updated_at` (when
-            // appropriate) and joins `owed` for search + alerts automatically.
-            let auto = crate::history::take_touched(&connection)?;
+            // Auto-derive touched entities from the commit's `update_hook` events resolved against
+            // the uncommitted writer connection and the read-only WAL pre-commit snapshot: every
+            // direct mutation to an entity, host row, child row, edge, occurrence, or source
+            // stamps `updated_at` (when appropriate), joins `owed` for search + alerts, and
+            // settles history automatically.
+            let touched_rows = census
+                .lock()
+                .map_err(|_| VaultError::Invariant {
+                    context: "the commit census was poisoned".to_owned(),
+                })
+                .map(|mut held| std::mem::take(&mut held.touched_rows))?;
+            let auto = if touched_rows.is_empty() {
+                crate::history::CommitTouched::default()
+            } else {
+                let snapshot = self.snapshot_connection()?;
+                crate::history::resolve_touched(&connection, &snapshot, &touched_rows)?
+            };
             {
+                let stamp_now_ms =
+                    crate::clock::parse_iso_ms(&stamp_now).unwrap_or_else(|| self.clock().now_ms());
                 let mut pending = self.pending.borrow_mut();
                 let mut stamp_stmt =
                     connection.prepare_cached("UPDATE entity SET updated_at = ?2 WHERE id = ?1")?;
                 for id in auto.stamp {
                     if pending.stamped.insert(id.clone()) {
-                        stamp_stmt.execute(rusqlite::params![id, &stamp_now])?;
+                        let id_bytes = crate::id::parse_id_bytes(&id)?;
+                        stamp_stmt.execute(rusqlite::params![id_bytes, stamp_now_ms])?;
                     }
                 }
             }
@@ -401,12 +448,18 @@ impl Vault {
             // line this commit touched, whatever wrote it.
             crate::commands::txn::check_split_sums(&connection, &owed)?;
             // The alerts are written with the search rows, after the commit: the entity a reminder,
-            // a date, a field or an override changed is in `owed` already (the touch triggers).
+            // a date, a field or an override changed is in `owed` already.
             // The history is part of the commit too: the states it replaced are kept with the
             // change that replaced them, or neither lands.
             let settling = self.pending.borrow().settling();
-            let settled_entities = crate::history::settle(&connection, &now, &settling)?;
-            bump_writes(&connection, &census, &now)?;
+            let settled_entities = if auto.history.is_empty() {
+                Vec::new()
+            } else {
+                let snapshot = self.snapshot_connection()?;
+                crate::history::settle(&connection, &snapshot, &auto.history, &now, &settling)?
+            };
+            let now_ms = crate::clock::parse_iso_ms(&now).unwrap_or_else(|| self.clock().now_ms());
+            bump_writes(&connection, &census, now_ms)?;
             let released_blobs = self
                 .pending
                 .borrow()
@@ -497,8 +550,9 @@ const FTS_SHADOW_SUFFIXES: [&str; 5] = ["_content", "_data", "_docsize", "_idx",
 /// not rows a member made.
 pub(crate) fn is_index(table: &str) -> bool {
     table == "search"
+        || table == "search_doc"
         || table == "search_past"
-        || table == "search_word"
+        || table == "search_past_doc"
         || table == "search_owed"
         || table == "alert"
         || table == "geo"
@@ -524,8 +578,6 @@ pub(crate) fn is_reportable(table: &str) -> bool {
     !table.starts_with("sqlite_")
         && table != "action_key"
         && table != WITHOUT_ROWID_TOUCHED
-        && table != crate::history::SEEN
-        && table != crate::history::COMMIT_TOUCHED
         && !is_index(table)
 }
 
@@ -585,8 +637,8 @@ impl<'v> HookGuard<'v> {
         let shared = Arc::clone(census);
         vault.with_exclusive_connection(|connection| {
             connection.update_hook(Some(
-                move |_action: Action, _database: &str, table: &str, _row_id: i64| {
-                    if !is_reportable(table) {
+                move |action: Action, database: &str, table: &str, row_id: i64| {
+                    if database != "main" || !is_reportable(table) {
                         return;
                     }
                     if let Ok(mut held) = shared.lock() {
@@ -596,6 +648,9 @@ impl<'v> HookGuard<'v> {
                         held.rows += 1;
                         if !held.tables.contains(table) {
                             held.tables.insert(table.to_owned());
+                        }
+                        if let Some(tracked) = crate::history::tracked_table(table) {
+                            held.touched_rows.push((action, tracked, row_id));
                         }
                     }
                 },
@@ -641,7 +696,7 @@ impl Drop for HookGuard<'_> {
 /// The census is muted while the vault row is written, so the bump is not among the tables the
 /// commit reports and a commit with no other change is not made one. A vault with no row yet
 /// (a commit before founding) has nothing to count on, and the update matches none.
-fn bump_writes(connection: &Connection, census: &Census, now: &str) -> Result<()> {
+fn bump_writes(connection: &Connection, census: &Census, now_ms: i64) -> Result<()> {
     let changed = {
         let held = census.lock().map_err(|_| VaultError::Invariant {
             context: "the commit census was poisoned".to_owned(),
@@ -660,7 +715,7 @@ fn bump_writes(connection: &Connection, census: &Census, now: &str) -> Result<()
     set_muted(census, true);
     let bumped = connection.execute(
         "UPDATE vault SET writes = writes + 1, written_at = ?1",
-        [now],
+        [now_ms],
     );
     set_muted(census, false);
     bumped?;
@@ -711,7 +766,8 @@ mod tests {
             "search_docsize",
             "search_idx",
             "search_config",
-            "search_word",
+            "search_doc",
+            "search_past_doc",
             "search_owed",
             "alert",
             "geo",

@@ -230,8 +230,11 @@ enum NotificationOutbox {
 
     private static func bounded(_ presses: [Press], nowMs: Int64) -> [Press] {
         let fresh = presses.filter { press in
-            guard press.atMs > 0, press.atMs <= nowMs else { return false }
-            return nowMs - press.atMs <= retentionMilliseconds
+            guard press.atMs > 0 else { return false }
+            if nowMs > press.atMs, nowMs - press.atMs > retentionMilliseconds {
+                return false
+            }
+            return true
         }
         guard fresh.count > maximumPending else { return fresh }
         return Array(fresh.sorted {

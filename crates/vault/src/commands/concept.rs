@@ -52,6 +52,8 @@ fn budget_conflicts(
     source: &str,
     destination: &str,
 ) -> Result<Vec<BudgetConflict>> {
+    let source_bytes = crate::id::parse_id_bytes(source)?;
+    let destination_bytes = crate::id::parse_id_bytes(destination)?;
     Ok(connection
         .prepare_cached(
             "SELECT source.month, source.amount_minor, source.carry, \
@@ -60,7 +62,7 @@ fn budget_conflicts(
                  ON destination.month = source.month AND destination.category_id = ?2 \
               WHERE source.category_id = ?1 ORDER BY source.month",
         )?
-        .query_map([source, destination], |row| {
+        .query_map(rusqlite::params![source_bytes, destination_bytes], |row| {
             Ok(BudgetConflict {
                 month: row.get(0)?,
                 source_amount: row.get(1)?,
@@ -142,6 +144,8 @@ fn apply_budget_choices(
     destination: &str,
     choices: &[BudgetChoice],
 ) -> Result<()> {
+    let source_bytes = crate::id::parse_id_bytes(source)?;
+    let destination_bytes = crate::id::parse_id_bytes(destination)?;
     let conflicts = budget_conflicts(connection, source, destination)?;
     let by_month: BTreeMap<&str, &BudgetChoice> = choices
         .iter()
@@ -152,7 +156,7 @@ fn apply_budget_choices(
           WHERE category_id = ?1 AND NOT EXISTS ( \
             SELECT 1 FROM budget destination \
              WHERE destination.category_id = ?2 AND destination.month = budget.month)",
-        [source, destination],
+        rusqlite::params![source_bytes, destination_bytes],
     )?;
     for conflict in conflicts {
         let choice = by_month
@@ -162,17 +166,17 @@ fn apply_budget_choices(
             BudgetResolution::Source => {
                 connection.execute(
                     "DELETE FROM budget WHERE category_id = ?1 AND month = ?2",
-                    [destination, conflict.month.as_str()],
+                    rusqlite::params![destination_bytes, conflict.month.as_str()],
                 )?;
                 connection.execute(
                     "UPDATE budget SET category_id = ?2 WHERE category_id = ?1 AND month = ?3",
-                    [source, destination, conflict.month.as_str()],
+                    rusqlite::params![source_bytes, destination_bytes, conflict.month.as_str()],
                 )?;
             }
             BudgetResolution::Destination => {
                 connection.execute(
                     "DELETE FROM budget WHERE category_id = ?1 AND month = ?2",
-                    [source, conflict.month.as_str()],
+                    rusqlite::params![source_bytes, conflict.month.as_str()],
                 )?;
             }
             BudgetResolution::Combine => {
@@ -184,11 +188,11 @@ fn apply_budget_choices(
                 connection.execute(
                     "UPDATE budget SET amount_minor = ?1, carry = ?2 \
                       WHERE category_id = ?3 AND month = ?4",
-                    rusqlite::params![amount, i64::from(carry), destination, conflict.month],
+                    rusqlite::params![amount, i64::from(carry), destination_bytes, conflict.month],
                 )?;
                 connection.execute(
                     "DELETE FROM budget WHERE category_id = ?1 AND month = ?2",
-                    [source, conflict.month.as_str()],
+                    rusqlite::params![source_bytes, conflict.month.as_str()],
                 )?;
             }
         }
@@ -237,13 +241,15 @@ fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: MergeInput = ctx.parse_input()?;
     let (loser, winner) = (input.from.as_str(), input.into.as_str());
+    let loser_bytes = crate::id::parse_id_bytes(loser)?;
+    let winner_bytes = crate::id::parse_id_bytes(winner)?;
     let connection = ctx.connection();
     let kind = lookup_live(connection, loser)?
         .map_err(|sentence| crate::error::VaultError::Invariant { context: sentence })?
         .kind;
     let named: Vec<String> = connection
         .prepare_cached("SELECT from_id FROM edge WHERE to_id = ?1 OR label_id = ?1")?
-        .query_map([loser], |row| row.get(0))?
+        .query_map([loser_bytes], |row| crate::id::get_id(row, 0))?
         .collect::<rusqlite::Result<_>>()?;
     match kind {
         Kind::Category => {
@@ -251,19 +257,19 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             apply_budget_choices(connection, loser, winner, &input.budget_choices)?;
             connection.execute(
                 "UPDATE rule SET category_id = ?2 WHERE category_id = ?1",
-                [loser, winner],
+                rusqlite::params![loser_bytes, winner_bytes],
             )?;
         }
         Kind::WorkoutKind => {
             connection.execute(
                 "UPDATE workout SET type_id = ?2 WHERE type_id = ?1",
-                [loser, winner],
+                rusqlite::params![loser_bytes, winner_bytes],
             )?;
         }
         Kind::TouchKind => {
             connection.execute(
                 "UPDATE touch SET type_id = ?2 WHERE type_id = ?1",
-                [loser, winner],
+                rusqlite::params![loser_bytes, winner_bytes],
             )?;
         }
         _ => {}
@@ -274,7 +280,7 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         "UPDATE concept SET color = (SELECT color FROM concept WHERE id = ?1)
           WHERE id = ?2 AND color IS NULL AND EXISTS (
             SELECT 1 FROM concept_kind WHERE code = concept.kind AND takes_color = 1)",
-        [loser, winner],
+        rusqlite::params![loser_bytes, winner_bytes],
     )?;
     let mut purged = Vec::new();
     purge_one(ctx, loser, &mut purged)?;

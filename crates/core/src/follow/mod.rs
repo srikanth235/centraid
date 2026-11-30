@@ -229,7 +229,11 @@ impl crate::handle::HandleState {
     fn follow_set_habit(&self, store: Store, on: bool) {
         let Ok(device) = self.device() else { return };
         if on {
-            let value = json!({ "v": 1, "on": true, "chosen": HEALTH_TYPES });
+            let value = if store == Store::Health {
+                json!({ "v": 1, "on": true, "chosen": HEALTH_TYPES })
+            } else {
+                json!({ "v": 1, "on": true })
+            };
             let _ = device.put(&store.habit_key(), &value.to_string());
         } else {
             let _ = device.delete(&store.habit_key());
@@ -237,11 +241,22 @@ impl crate::handle::HandleState {
     }
 
     fn follow_install(&self) -> String {
-        self.device()
+        let Ok(device) = self.device() else {
+            return "this-phone".to_owned();
+        };
+        if let Some(id) = device
+            .get("install-id")
             .ok()
-            .and_then(|device| device.get("install-id").ok().flatten())
+            .flatten()
             .filter(|id| !id.trim().is_empty())
-            .unwrap_or_else(|| "this-phone".to_owned())
+        {
+            return id;
+        }
+        let minted = hex::encode(rand::random::<[u8; 16]>());
+        if device.put("install-id", &minted).is_ok() {
+            return minted;
+        }
+        "this-phone".to_owned()
     }
 
     fn follow_push(&self, ask: wire::ShellEffect) {

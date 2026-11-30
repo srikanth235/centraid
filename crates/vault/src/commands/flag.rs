@@ -83,9 +83,10 @@ fn set(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let (set, _) = flag_of(&input.flag)?.statements();
     let mut changed_ids = Vec::new();
     for id in ctx.target_ids() {
+        let id_bytes = crate::id::parse_id_bytes(&id)?;
         let changed = ctx
             .connection()
-            .execute(set, rusqlite::params![id, ctx.now])?;
+            .execute(set, rusqlite::params![id_bytes, ctx.now_ms])?;
         if changed > 0 {
             crate::commands::note::clear_teaching_starter(ctx, &id)?;
             changed_ids.push(id);
@@ -101,7 +102,8 @@ fn clear(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let (_, clear) = flag_of(&input.flag)?.statements();
     let mut changed_ids = Vec::new();
     for id in ctx.target_ids() {
-        if ctx.connection().execute(clear, [id.as_str()])? > 0 {
+        let id_bytes = crate::id::parse_id_bytes(&id)?;
+        if ctx.connection().execute(clear, [id_bytes])? > 0 {
             crate::commands::note::clear_teaching_starter(ctx, &id)?;
             changed_ids.push(id);
         }

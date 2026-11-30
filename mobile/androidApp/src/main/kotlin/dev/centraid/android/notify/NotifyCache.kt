@@ -1,57 +1,134 @@
 package dev.centraid.android.notify
 
+import centraid.core.v1.NotificationAction
+import centraid.core.v1.NotificationAnswered
+import centraid.core.v1.NotificationCategory
+import centraid.core.v1.NotificationVerb
+import centraid.core.v1.PendingNotification
 import centraid.core.v1.ScheduleNotifications
-import com.squareup.wire.FieldEncoding
-import com.squareup.wire.ProtoReader
-import okio.Buffer
+import org.json.JSONArray
+import org.json.JSONObject
 
-/** This device's alarm cache only: never a vault migration or a reason to remove app data. */
 internal object NotifyCache {
     const val VERSION: Int = 1
-    private val fingerprint = Regex("[0-9a-f]{64}")
 
-    fun decode(bytes: ByteArray, version: Int): ScheduleNotifications? = runCatching {
-        when (version) {
-            VERSION -> ScheduleNotifications.ADAPTER.decode(bytes)
-            0 -> legacyAudit(bytes) ?: ScheduleNotifications.ADAPTER.decode(bytes)
-            else -> null // A future/invalid cache waits for the next authoritative schedule.
-        }
+    fun encode(record: ScheduleNotifications): String = JSONObject()
+        .put("v", VERSION)
+        .put("owner_vault_id", record.owner_vault_id)
+        .put("ask_permission", record.ask_permission)
+        .put("channel_name", record.channel_name)
+        .put("backup_channel_name", record.backup_channel_name)
+        .put("retain_delivered", record.retain_delivered)
+        .put("live_ids", encodeStrings(record.live_ids))
+        .put("cancel_delivered_ids", encodeStrings(record.cancel_delivered_ids))
+        .put("all", JSONArray().apply { record.all.forEach { put(encodePending(it)) } })
+        .put("categories", JSONArray().apply { record.categories.forEach { put(encodeCategory(it)) } })
+        .put("completed_answers", JSONArray().apply { record.completed_answers.forEach { put(encodeAnswered(it)) } })
+        .toString()
+
+    fun decode(json: String): ScheduleNotifications? = runCatching {
+        val root = JSONObject(json)
+        if (root.optInt("v", 0) != VERSION) return null
+        ScheduleNotifications(
+            all = objects(root.optJSONArray("all")).map(::decodePending),
+            categories = objects(root.optJSONArray("categories")).map(::decodeCategory),
+            ask_permission = root.optBoolean("ask_permission", false),
+            channel_name = root.string("channel_name"),
+            live_ids = strings(root.optJSONArray("live_ids")),
+            backup_channel_name = root.string("backup_channel_name"),
+            completed_answers = objects(root.optJSONArray("completed_answers")).map(::decodeAnswered),
+            retain_delivered = root.optBoolean("retain_delivered", false),
+            cancel_delivered_ids = strings(root.optJSONArray("cancel_delivered_ids")),
+            owner_vault_id = root.string("owner_vault_id"),
+        )
     }.getOrNull()
 
-    private fun legacyAudit(bytes: ByteArray): ScheduleNotifications? {
-        // Main's unversioned wire is compatible. Only the old audit's *different wire type* at
-        // field 5 AND its unmistakable misplaced fingerprints permit a cache-only conversion.
-        val reader = ProtoReader(Buffer().write(bytes))
-        val token = reader.beginMessage()
-        var retain: Boolean? = null
-        var mainLiveIds = false
-        val withdrawn = mutableListOf<String>()
-        while (true) {
-            val tag = reader.nextTag()
-            if (tag == -1) break
-            when {
-                tag == 5 && reader.peekFieldEncoding() == FieldEncoding.VARINT -> {
-                    val value = reader.readVarint32()
-                    require(value == 0 || value == 1)
-                    retain = value == 1
+    private fun encodePending(item: PendingNotification): JSONObject = JSONObject()
+        .put("notification_id", item.notification_id)
+        .put("fire_local", item.fire_local)
+        .put("zone", item.zone)
+        .put("fire_at_ms", item.fire_at_ms)
+        .put("title", item.title)
+        .put("body", item.body)
+        .put("category_id", item.category_id)
+        .put("thread_id", item.thread_id)
+        .put("immediate", item.immediate)
+        .put("channel_id", item.channel_id)
+        .put("source_fingerprint", item.source_fingerprint)
+        .put("open_url", item.open_url)
+        .put("entity_id", item.entity_id)
+        .put("date_id", item.date_id)
+        .put("field_id", item.field_id)
+        .put("owner_vault_id", item.owner_vault_id)
+
+    private fun decodePending(obj: JSONObject): PendingNotification = PendingNotification(
+        notification_id = obj.string("notification_id"),
+        fire_local = obj.string("fire_local"),
+        zone = obj.string("zone"),
+        fire_at_ms = obj.optLong("fire_at_ms", 0L),
+        title = obj.string("title"),
+        body = obj.string("body"),
+        category_id = obj.string("category_id"),
+        thread_id = obj.string("thread_id"),
+        immediate = obj.optBoolean("immediate", false),
+        channel_id = obj.string("channel_id"),
+        source_fingerprint = obj.string("source_fingerprint"),
+        open_url = obj.string("open_url"),
+        entity_id = obj.string("entity_id"),
+        date_id = obj.string("date_id"),
+        field_id = obj.string("field_id"),
+        owner_vault_id = obj.string("owner_vault_id"),
+    )
+
+    private fun encodeCategory(category: NotificationCategory): JSONObject = JSONObject()
+        .put("category_id", category.category_id)
+        .put(
+            "actions",
+            JSONArray().apply {
+                category.actions.forEach { action ->
+                    put(
+                        JSONObject()
+                            .put("verb", action.verb.value)
+                            .put("label", action.label),
+                    )
                 }
-                tag == 6 && reader.peekFieldEncoding() == FieldEncoding.LENGTH_DELIMITED -> withdrawn += reader.readString()
-                else -> {
-                    if (tag == 5) mainLiveIds = true
-                    reader.readUnknownField(tag)
-                }
-            }
-        }
-        val otherFields = reader.endMessageAndGetUnknownFields(token)
-        if (retain == null || mainLiveIds) return null
-        val record = ScheduleNotifications.ADAPTER.decode(otherFields)
-        if (record.all.none { fingerprint.matches(it.channel_id) && it.source_fingerprint.isEmpty() }) return null
-        if (record.all.any { it.source_fingerprint.isNotEmpty() || (it.channel_id.isNotEmpty() && !fingerprint.matches(it.channel_id)) }) return null
-        return record.copy(
-            all = record.all.map { it.copy(source_fingerprint = it.channel_id, channel_id = "") },
-            retain_delivered = retain,
-            cancel_delivered_ids = withdrawn,
-            backup_channel_name = "",
+            },
         )
+
+    private fun decodeCategory(obj: JSONObject): NotificationCategory = NotificationCategory(
+        category_id = obj.string("category_id"),
+        actions = objects(obj.optJSONArray("actions")).map { action ->
+            NotificationAction(
+                verb = NotificationVerb.fromValue(action.optInt("verb", 0)) ?: NotificationVerb.NOTIFICATION_VERB_UNSPECIFIED,
+                label = action.string("label"),
+            )
+        },
+    )
+
+    private fun encodeAnswered(answer: NotificationAnswered): JSONObject = JSONObject()
+        .put("notification_id", answer.notification_id)
+        .put("verb", answer.verb.value)
+        .put("press_id", answer.press_id)
+        .put("owner_vault_id", answer.owner_vault_id)
+
+    private fun decodeAnswered(obj: JSONObject): NotificationAnswered = NotificationAnswered(
+        notification_id = obj.string("notification_id"),
+        verb = NotificationVerb.fromValue(obj.optInt("verb", 0)) ?: NotificationVerb.NOTIFICATION_VERB_UNSPECIFIED,
+        press_id = obj.string("press_id"),
+        owner_vault_id = obj.string("owner_vault_id"),
+    )
+
+    private fun encodeStrings(values: List<String>): JSONArray = JSONArray().apply {
+        values.forEach(::put)
     }
+
+    private fun strings(array: JSONArray?): List<String> =
+        if (array == null) emptyList() else (0 until array.length()).mapNotNull { index ->
+            if (array.isNull(index)) null else array.optString(index, null)
+        }
+
+    private fun objects(array: JSONArray?): List<JSONObject> =
+        if (array == null) emptyList() else (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+
+    private fun JSONObject.string(key: String): String = if (isNull(key)) "" else optString(key, "")
 }

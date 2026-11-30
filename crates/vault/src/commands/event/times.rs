@@ -35,10 +35,11 @@ pub(super) struct Row {
 }
 
 pub(super) fn row_of(connection: &Connection, id: &str) -> Result<Row> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     connection
         .query_row(
             "SELECT starts, ends, timing, zone, rule, status FROM event WHERE id = ?1",
-            [id],
+            [id_bytes],
             |row| {
                 let timing: String = row.get(2)?;
                 Ok(Row {
@@ -310,7 +311,7 @@ pub(super) fn occurrence_at(times: &Times, rule: &str, original_start: &str) -> 
 pub(super) fn override_keys(connection: &Connection, id: &str) -> Result<Vec<String>> {
     Ok(connection
         .prepare("SELECT DISTINCT original_start FROM occurrence WHERE series_id = ?1 ORDER BY 1")?
-        .query_map([id], |row| row.get(0))?
+        .query_map([crate::id::parse_id_bytes(id)?], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -342,6 +343,7 @@ pub(super) fn rekey_stranded(connection: &Connection, id: &str) -> Result<()> {
     if keys.is_empty() {
         return Ok(());
     }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let row = row_of(connection, id)?;
     let live = match row.rule.as_deref() {
         None => BTreeSet::new(),
@@ -360,17 +362,17 @@ pub(super) fn rekey_stranded(connection: &Connection, id: &str) -> Result<()> {
                 connection.execute(
                     "UPDATE OR IGNORE occurrence SET original_start = ?3
                       WHERE series_id = ?1 AND original_start = ?2",
-                    rusqlite::params![id, key, target],
+                    rusqlite::params![id_bytes, key, target],
                 )?;
                 connection.execute(
                     "DELETE FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
-                    [id, key],
+                    rusqlite::params![id_bytes, key],
                 )?;
             }
             _ => {
                 connection.execute(
                     "DELETE FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
-                    [id, key],
+                    rusqlite::params![id_bytes, key],
                 )?;
             }
         }

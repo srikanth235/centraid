@@ -15,14 +15,13 @@ The screen runtime's wire (route stacks, events, view states, effects) is part o
 | File | What it defines |
 | --- | --- |
 | `value.proto` | `Value` (SQLite's five storage classes), `NullValue`, `RecordKey` |
-| `row.proto` | `RowImage`, `PriorDelta` — the absent-versus-NULL and delta-prior contracts |
 | `query.proto` | `PageQuery`, `PageOrder`, `PageCursor`, `PageRequest`, `Page`, `Row` |
-| `change.proto` | `ChangeEvent`, `HealthEvent`, `ConnectivityEvent` |
-| `handshake.proto` | `Hello`, `UpgradeRequired`, `Unsupported` |
+| `change.proto` | `ChangeEvent`, `HealthEvent` |
+| `handshake.proto` | `Hello`, `ArtifactIdentity`, `Unsupported` |
 | `error.proto` | `ErrorCode` (closed), `Error`, and `VaultMoved`, the one companion a refusal carries |
 | `envelope.proto` | `Envelope`, `Request`, `Response`, `Event`, `Cancel` |
 | `vault.proto` | `FoundRequest` — founding a vault over the ABI |
-| `phone.proto` | the phone's backup plane: pair, drain (with `os_uploads` and the `os_bundles` it answers), pins, fetch an original, restore, status per class (`ClassStatus`), `held_whole`, releasable/released, library_assets, and, deprecated in comments and answered empty, the old hand-off, settle and reconcile messages (`HandoffPart` stays: it is the shape of one bundle upload), and `TransferRule`, the member's one setting for originals ([#1080](https://github.com/srikanth235/centraid/issues/1080)) |
+| `phone.proto` | the phone's backup plane: pair, drain (with `os_uploads` and the `os_bundles` it answers), pins, fetch an original, restore, status per class (`ClassStatus`), `held_whole`, releasable/released, library_assets, `HandoffPart` (the shape of one bundle upload), and `TransferRule`, the member's one setting for originals ([#1080](https://github.com/srikanth235/centraid/issues/1080)) |
 | `originals.proto` | the originals on this phone and the albums whose originals stay |
 
 Each file carries its own reasoning in comments.

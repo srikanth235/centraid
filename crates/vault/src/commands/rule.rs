@@ -28,7 +28,6 @@
 //! `apply` and `centraid_apps_money::rules` implement ONE spec, independently,
 //! and a test in the app crate runs both against the same fixture.
 
-use rusqlite::OptionalExtension;
 use serde_json::{Value as Json, json};
 
 use crate::commands::money::{fileable, is_live};
@@ -137,55 +136,28 @@ struct Draft {
     display_name: Option<String>,
 }
 
-impl Draft {
-    fn pattern(&self) -> String {
-        let mut pattern = serde_json::Map::new();
-        pattern.insert("v".to_owned(), json!(1));
-        pattern.insert("match".to_owned(), json!(self.kind));
-        pattern.insert("text".to_owned(), json!(self.text));
-        pattern.insert("min".to_owned(), json!(self.min));
-        pattern.insert("max".to_owned(), json!(self.max));
-        pattern.insert("account".to_owned(), json!(self.account));
-        pattern.retain(|_, value| !value.is_null());
-        Json::Object(pattern).to_string()
-    }
-}
-
-fn parse(
-    id: &str,
-    pattern: &str,
-    category: String,
-    display_name: Option<String>,
-    position: f64,
-) -> Rule {
-    let pattern: Json = serde_json::from_str(pattern).unwrap_or(Json::Null);
-    let text = |key: &str| pattern.get(key).and_then(Json::as_str).map(str::to_owned);
-    Rule {
-        id: id.to_owned(),
-        kind: text("match").unwrap_or_default(),
-        text: normalise(&text("text").unwrap_or_default()),
-        min: pattern.get("min").and_then(Json::as_i64),
-        max: pattern.get("max").and_then(Json::as_i64),
-        account: text("account"),
-        category,
-        display_name,
-        position,
-    }
+fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Rule> {
+    let match_text: String = row.get(2)?;
+    Ok(Rule {
+        id: crate::id::get_id(row, 0)?,
+        kind: row.get(1)?,
+        text: normalise(&match_text),
+        min: row.get(3)?,
+        max: row.get(4)?,
+        account: None,
+        category: crate::id::get_id(row, 5)?,
+        display_name: row.get(6)?,
+        position: row.get(7)?,
+    })
 }
 
 /// Every rule, in the order they apply.
 pub fn load(connection: &rusqlite::Connection) -> Result<Vec<Rule>> {
     let mut rules: Vec<Rule> = connection
-        .prepare("SELECT id, pattern, category_id, display_name, position FROM rule")?
-        .query_map([], |row| {
-            Ok(parse(
-                &row.get::<_, String>(0)?,
-                &row.get::<_, String>(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-            ))
-        })?
+        .prepare(
+            "SELECT id, match_mode, match_text, min_minor, max_minor, category_id, display_name, position FROM rule",
+        )?
+        .query_map([], from_row)?
         .collect::<rusqlite::Result<_>>()?;
     rules.sort_by(|a, b| {
         a.specificity()
@@ -197,7 +169,7 @@ pub fn load(connection: &rusqlite::Connection) -> Result<Vec<Rule>> {
 }
 
 /// The draft a command states, over the stored one when it edits.
-fn draft(ctx: &CommandCtx<'_, '_>, base: Option<&Rule>, stored: Option<&Json>) -> Draft {
+fn draft(ctx: &CommandCtx<'_, '_>, base: Option<&Rule>, held_text: Option<&str>) -> Draft {
     let stated = |key: &str| ctx.input.get(key);
     let text = |key: &str, held: Option<String>| match stated(key) {
         None => held,
@@ -207,13 +179,9 @@ fn draft(ctx: &CommandCtx<'_, '_>, base: Option<&Rule>, stored: Option<&Json>) -
         None => held,
         Some(value) => value.as_i64(),
     };
-    let held_text = stored
-        .and_then(|pattern| pattern.get("text"))
-        .and_then(Json::as_str)
-        .map(str::to_owned);
     Draft {
         kind: text("match", base.map(|rule| rule.kind.clone())).unwrap_or_default(),
-        text: text("text", held_text).unwrap_or_default(),
+        text: text("text", held_text.map(str::to_owned)).unwrap_or_default(),
         min: int("min", base.and_then(|rule| rule.min)),
         max: int("max", base.and_then(|rule| rule.max)),
         account: text("account_id", base.and_then(|rule| rule.account.clone())),
@@ -256,20 +224,20 @@ fn judge(ctx: &CommandCtx<'_, '_>, draft: &Draft, moved: bool) -> Result<Option<
     Ok(None)
 }
 
-fn stored(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<(Rule, Json)>> {
+fn stored(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<(Rule, String)>> {
     use rusqlite::OptionalExtension;
-    let row: Option<(String, String, Option<String>, f64)> = ctx
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(None);
+    };
+    Ok(ctx
         .connection()
         .query_row(
-            "SELECT pattern, category_id, display_name, position FROM rule WHERE id = ?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            "SELECT id, match_mode, match_text, min_minor, max_minor, category_id, display_name, position
+               FROM rule WHERE id = ?1",
+            [id_bytes],
+            |row| Ok((from_row(row)?, row.get::<_, String>(2)?)),
         )
-        .optional()?;
-    Ok(row.map(|(pattern, category, display_name, position)| {
-        let json = serde_json::from_str(&pattern).unwrap_or(Json::Null);
-        (parse(id, &pattern, category, display_name, position), json)
-    }))
+        .optional()?)
 }
 
 fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -316,26 +284,44 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?,
     };
     ctx.connection().execute(
-        "INSERT INTO rule (id, pattern, category_id, display_name, position, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO rule (id, match_mode, match_text, min_minor, max_minor, category_id, display_name, position, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         rusqlite::params![
-            id,
-            draft.pattern(),
-            draft.category,
+            crate::id::parse_id_bytes(&id)?,
+            draft.kind,
+            draft.text,
+            draft.min,
+            draft.max,
+            crate::id::parse_id_bytes(&draft.category)?,
             draft.display_name,
             position,
-            ctx.now
+            ctx.now_ms
         ],
     )?;
     Ok(json!({ "id": id, "position": position }))
 }
 
 fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    let Some((rule, pattern)) = stored(ctx, ctx.required_str("id")?)? else {
+    let Some((rule, held_text)) = stored(ctx, ctx.required_str("id")?)? else {
         return Ok(Some("There is no such rule.".to_owned()));
     };
     if let Some(expected) = ctx.input.get("expected_current") {
-        let expected_pattern = expected.get("pattern").and_then(Json::as_str);
+        let expected_mode = expected.get("match_mode").and_then(Json::as_str);
+        let expected_text = expected.get("match_text").and_then(Json::as_str);
+        let expected_min = expected.get("min_minor").and_then(|v| {
+            if v.is_null() {
+                Some(None)
+            } else {
+                v.as_i64().map(Some)
+            }
+        });
+        let expected_max = expected.get("max_minor").and_then(|v| {
+            if v.is_null() {
+                Some(None)
+            } else {
+                v.as_i64().map(Some)
+            }
+        });
         let expected_category = expected.get("category_id").and_then(Json::as_str);
         let expected_name = expected.get("display_name").and_then(|value| {
             if value.is_null() {
@@ -345,21 +331,14 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             }
         });
         let expected_position = expected.get("position").and_then(Json::as_f64);
-        let held: Option<(String, String, Option<String>, f64)> = ctx
-            .connection()
-            .query_row(
-                "SELECT pattern, category_id, display_name, position FROM rule WHERE id = ?1",
-                [rule.id.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .optional()?;
-        let matches = held.is_some_and(|(pattern, category, name, position)| {
-            expected_pattern == Some(pattern.as_str())
-                && expected_category == Some(category.as_str())
-                && expected_name.is_some_and(|expected| expected == name.as_deref())
-                && expected_position
-                    .is_some_and(|expected| expected.to_bits() == position.to_bits())
-        });
+        let matches = expected_mode == Some(rule.kind.as_str())
+            && expected_text == Some(held_text.as_str())
+            && expected_min.unwrap_or(rule.min) == rule.min
+            && expected_max.unwrap_or(rule.max) == rule.max
+            && expected_category == Some(rule.category.as_str())
+            && expected_name.is_some_and(|expected| expected == rule.display_name.as_deref())
+            && expected_position
+                .is_some_and(|expected| expected.to_bits() == rule.position.to_bits());
         if !matches {
             return Ok(Some(
                 "It changed somewhere else since you opened it".to_owned(),
@@ -367,7 +346,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
     }
     let moved = ctx.input.get("category_id").is_some();
-    judge(ctx, &draft(ctx, Some(&rule), Some(&pattern)), moved)
+    judge(ctx, &draft(ctx, Some(&rule), Some(&held_text)), moved)
 }
 
 #[derive(serde::Deserialize)]
@@ -396,13 +375,9 @@ struct EditRuleInput {
 
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditRuleInput = ctx.parse_input()?;
-    let Some((rule, pattern)) = stored(ctx, &input.id)? else {
+    let Some((rule, held_text)) = stored(ctx, &input.id)? else {
         return Ok(json!({ "id": input.id, "changed": false }));
     };
-    let held_text = pattern
-        .get("text")
-        .and_then(Json::as_str)
-        .map(str::to_owned);
     let trim_opt = |v: Option<String>| v.map(|s| s.trim().to_owned());
     let draft = Draft {
         kind: input
@@ -415,7 +390,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .text
             .as_ref()
             .map(|v| trim_opt(v.clone()))
-            .unwrap_or(held_text)
+            .unwrap_or_else(|| Some(held_text.clone()))
             .unwrap_or_default(),
         min: input.min.unwrap_or(rule.min),
         max: input.max.unwrap_or(rule.max),
@@ -437,18 +412,24 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .unwrap_or_else(|| rule.display_name.clone()),
     };
     let position = input.position.unwrap_or(rule.position);
-    let current_pattern = draft.pattern();
     let current_category = draft.category.clone();
     let current_display_name = draft.display_name.clone();
     let changed = ctx.connection().execute(
-        "UPDATE rule SET pattern = ?2, category_id = ?3, display_name = ?5, position = ?4
-          WHERE id = ?1 AND (pattern, category_id, display_name, position) IS NOT (?2, ?3, ?5, ?4)",
+        "UPDATE rule
+            SET match_mode = ?2, match_text = ?3, min_minor = ?4, max_minor = ?5,
+                category_id = ?6, display_name = ?7, position = ?8
+          WHERE id = ?1
+            AND (match_mode, match_text, min_minor, max_minor, category_id, display_name, position)
+                IS NOT (?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         rusqlite::params![
-            &input.id,
-            &current_pattern,
-            &current_category,
+            crate::id::parse_id_bytes(&input.id)?,
+            &draft.kind,
+            &draft.text,
+            draft.min,
+            draft.max,
+            crate::id::parse_id_bytes(&current_category)?,
+            &current_display_name,
             position,
-            &current_display_name
         ],
     )? > 0;
     // A rule is no record, so the history keeps none: the answer names what each field the
@@ -459,10 +440,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             map.insert("match".to_owned(), json!(rule.kind));
         }
         if input.text.is_some() {
-            map.insert(
-                "text".to_owned(),
-                pattern.get("text").cloned().unwrap_or(Json::Null),
-            );
+            map.insert("text".to_owned(), json!(held_text));
         }
         if input.min.is_some() {
             map.insert("min".to_owned(), json!(rule.min));
@@ -485,7 +463,10 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         map.insert(
             "expected_current".to_owned(),
             json!({
-                "pattern": current_pattern,
+                "match_mode": draft.kind,
+                "match_text": draft.text,
+                "min_minor": draft.min,
+                "max_minor": draft.max,
                 "category_id": current_category,
                 "display_name": current_display_name,
                 "position": position
@@ -517,10 +498,14 @@ fn delete(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         })
     });
     // Deleting what is not there is the same end state as deleting it.
-    let deleted = ctx
-        .connection()
-        .execute("DELETE FROM rule WHERE id = ?1", [input.id.as_str()])?
-        > 0;
+    let deleted = match crate::id::try_parse_id_bytes(&input.id) {
+        Some(id_bytes) => {
+            ctx.connection()
+                .execute("DELETE FROM rule WHERE id = ?1", [id_bytes])?
+                > 0
+        }
+        None => false,
+    };
     Ok(json!({ "deleted": deleted, "replaced": before.filter(|_| deleted) }))
 }
 
@@ -560,10 +545,10 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?
         .query_map([], |row| {
             Ok((
-                row.get(0)?,
-                row.get(1)?,
+                crate::id::get_id(row, 0)?,
+                crate::id::get_id(row, 1)?,
                 row.get(2)?,
-                row.get(3)?,
+                crate::id::get_opt_id(row, 3)?,
                 row.get(4)?,
                 row.get(5)?,
                 row.get(6)?,
@@ -600,10 +585,10 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         if let Some(name) = named
             && (overwrite || title == words)
             && title != name
-            && ctx
-                .connection()
-                .execute("UPDATE entity SET title = ?2 WHERE id = ?1", [&id, name])?
-                > 0
+            && ctx.connection().execute(
+                "UPDATE entity SET title = ?2 WHERE id = ?1",
+                rusqlite::params![crate::id::parse_id_bytes(&id)?, name],
+            )? > 0
         {
             renamed += 1;
         }
@@ -616,11 +601,12 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 /// words (the statement states them in `source.stated`, which this never touches). Only an ADDED
 /// line runs this, so a re-import never takes a name the member has since changed.
 pub(crate) fn name_new_line(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let (account, magnitude, words): (String, i64, String) = ctx.connection().query_row(
         "SELECT t.account_id, abs(t.amount_minor), e.title
            FROM txn t JOIN entity e ON e.id = t.id WHERE t.id = ?1",
-        [id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        [id_bytes],
+        |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?)),
     )?;
     let text = normalise(&words);
     let named = load(ctx.connection())?
@@ -629,8 +615,10 @@ pub(crate) fn name_new_line(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
         .filter_map(|rule| rule.display_name)
         .next_back();
     if let Some(name) = named.filter(|name| *name != words) {
-        ctx.connection()
-            .execute("UPDATE entity SET title = ?2 WHERE id = ?1", [id, &name])?;
+        ctx.connection().execute(
+            "UPDATE entity SET title = ?2 WHERE id = ?1",
+            rusqlite::params![id_bytes, &name],
+        )?;
     }
     Ok(())
 }
@@ -662,10 +650,13 @@ const EDIT_SCHEMA: &str = concat!(
         "properties": { "id": { "type": "string", "minLength": 1 }, "#,
     rule_properties!(),
     r#", "expected_current": {
-          "type": "object", "required": ["pattern", "category_id", "display_name", "position"],
+          "type": "object", "required": ["match_mode", "match_text", "category_id", "display_name", "position"],
           "additionalProperties": false,
           "properties": {
-            "pattern": { "type": "string", "minLength": 1 },
+            "match_mode": { "enum": ["is", "contains", "matches"] },
+            "match_text": { "type": "string", "minLength": 1 },
+            "min_minor": { "type": ["integer", "null"], "minimum": 0 },
+            "max_minor": { "type": ["integer", "null"], "minimum": 0 },
             "category_id": { "type": "string", "minLength": 1 },
             "display_name": { "type": ["string", "null"] },
             "position": { "type": "number", "minimum": 0 }

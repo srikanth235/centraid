@@ -78,17 +78,12 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "kernel",
         "edge",
-        "A typed, directed join of two entities: contains, tagged, about, attached, with, related, depicts. A relation that is ordered keeps a position; a note's `about` may keep where in its words it was made.",
+        "A typed, directed join of two entities: contains, tagged, about, attached, with, related, depicts, linked. A relation that is ordered keeps a position; a note's `about` may keep where in its words it was made.",
     ),
     (
         "kernel",
         "edge_shape",
         "Which kinds each relation may join, whether it wears a label, keeps an order or takes an anchor; a trigger refuses any other pair.",
-    ),
-    (
-        "kernel",
-        "link",
-        "A link the member made by hand between two linkable things: one row per pair, the lower id first, so a link has no direction.",
     ),
     (
         "kernel",
@@ -158,17 +153,12 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "kinds",
         "event_guest",
-        "Who an event invited, by address or as a person, whether or not they are in People, and how they answered; it carries a copy of the event's start for People's timeline.",
+        "Who an event invited, by address or as a person, whether or not they are in People, and how they answered.",
     ),
     (
         "kinds",
         "reminder",
-        "One alert of an event, a task, a person's date or a Locker date: how long before, in minutes, it sounds. The one rule behind every notification.",
-    ),
-    (
-        "kinds",
-        "snooze",
-        "The instant a member asked to be reminded again about an event, a task, a person's date or a Locker date; it moves the alert and never the date.",
+        "One alert of an event, a task, a person's date or a Locker date: how long before, in minutes, it sounds, and an optional snoozed-until instant. The one rule behind every notification.",
     ),
     (
         "kinds",
@@ -219,11 +209,6 @@ pub const TABLES: &[(&str, &str, &str)] = &[
         "kinds",
         "txn_match_dismissal",
         "A hand line and a statement line the member said are not the same money: a dismissed pair is never proposed again, and goes with either line.",
-    ),
-    (
-        "kinds",
-        "transfer",
-        "Two lines that are the two halves of one movement of the member's own money: one row, the lower line first.",
     ),
     (
         "kinds",
@@ -397,8 +382,13 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     ),
     (
         "index",
-        "search_word",
-        "The words the index holds, numbered in the order they arrived: the list a correction reads whole.",
+        "search_doc",
+        "Compact copy of each live entity's indexed plain text, keyed by `entity.n`, for snippet rendering.",
+    ),
+    (
+        "index",
+        "search_past_doc",
+        "Mapping from each `search_past` rowid to `(entity_n, revision_seq)` and its indexed plain text for snippet rendering.",
     ),
     (
         "index",

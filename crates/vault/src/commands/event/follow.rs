@@ -26,16 +26,20 @@ use super::times::{
 /// is one the expander can expand. A source states the rule; it does not know
 /// the engine.
 pub(crate) fn settle(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let rule: Option<String> = ctx
         .connection()
-        .query_row("SELECT rule FROM event WHERE id = ?1", [id], |row| {
+        .query_row("SELECT rule FROM event WHERE id = ?1", [id_bytes], |row| {
             row.get(0)
         })
         .optional()?
         .flatten();
     ctx.connection().execute(
         "UPDATE event SET rule_supported = ?2 WHERE id = ?1",
-        rusqlite::params![id, rule.is_none_or(|rule| rrule::inspect(&rule).is_ok())],
+        rusqlite::params![
+            id_bytes,
+            rule.is_none_or(|rule| rrule::inspect(&rule).is_ok())
+        ],
     )?;
     // The rule or the start may have moved: no day is left that nothing reads.
     rekey_stranded(ctx.connection(), id)
@@ -137,7 +141,7 @@ fn derive(connection: &Connection, id: &str, said: &Observed) -> Result<Derived>
         let (title, description, url, location) = connection.query_row(
             "SELECT e.title, v.description, v.url, v.location FROM event v JOIN entity e ON e.id = v.id
               WHERE v.id = ?1",
-            [id],
+            [crate::id::parse_id_bytes(id)?],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
         (row.times, row.rule, title, description, url, location)
@@ -236,7 +240,7 @@ fn held(connection: &Connection, id: &str) -> Result<std::collections::BTreeMap<
                     location
                FROM occurrence WHERE series_id = ?1",
         )?
-        .query_map([id], |row| {
+        .query_map([crate::id::parse_id_bytes(id)?], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 Day {
@@ -265,7 +269,7 @@ pub(crate) fn overrides_read(connection: &Connection, id: &str) -> Result<Json> 
         .query_row(
             "SELECT stated FROM source WHERE entity_id = ?1 AND origin_id IN
                (SELECT id FROM origin WHERE retired_at IS NULL)",
-            [id],
+            [crate::id::parse_id_bytes(id)?],
             |row| row.get::<_, String>(0),
         )
         .optional()?
@@ -298,25 +302,25 @@ pub(crate) fn overrides_canon(statement: &Json) -> Json {
 /// Make one day of a series what the rule and a statement imply (`None`: no row of its own).
 fn write_day(ctx: &CommandCtx<'_, '_>, id: &str, key: &str, wanted: Option<&Day>) -> Result<()> {
     let connection = ctx.connection();
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     match wanted {
         None => {
             connection.execute(
                 "DELETE FROM occurrence WHERE series_id = ?1 AND original_start = ?2",
-                [id, key],
+                rusqlite::params![id_bytes, key],
             )?;
         }
         Some(day) => {
             connection.execute(
-                "INSERT INTO occurrence (series_id, series_timing, original_start, cancelled,
+                "INSERT INTO occurrence (series_id, original_start, cancelled,
                                          starts, ends, timing, zone, title, description, url,
                                          location)
-                 SELECT ?1, timing, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
-                   FROM event WHERE id = ?1
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT (series_id, original_start)
                  DO UPDATE SET cancelled = ?3, starts = ?4, ends = ?5, timing = ?6, zone = ?7,
                                title = ?8, description = ?9, url = ?10, location = ?11",
                 rusqlite::params![
-                    id,
+                    id_bytes,
                     key,
                     day.cancelled,
                     day.starts,
@@ -541,10 +545,11 @@ pub(crate) fn follow_home(
 ) -> Result<String> {
     let connection = ctx.connection();
     if let Some(calendar) = home.fills {
+        let cal_bytes = crate::id::parse_id_bytes(calendar)?;
         if let Some(color) = home.color {
             connection.execute(
                 "UPDATE container SET color = ?2 WHERE id = ?1 AND color IS NOT ?2",
-                [calendar, color],
+                rusqlite::params![cal_bytes, color],
             )?;
         }
         if let Some(was) = home.was
@@ -553,7 +558,7 @@ pub(crate) fn follow_home(
             let title: Option<String> = connection
                 .query_row(
                     "SELECT title FROM entity WHERE id = ?1",
-                    [calendar],
+                    [cal_bytes],
                     |row| row.get(0),
                 )
                 .optional()?;
@@ -566,7 +571,7 @@ pub(crate) fn follow_home(
     let id = ctx.insert_entity(crate::model::Kind::Calendar, home.label)?;
     connection.execute(
         "INSERT INTO container (id, kind, color) VALUES (?1, 'calendar', ?2)",
-        rusqlite::params![id, home.color],
+        rusqlite::params![crate::id::parse_id_bytes(&id)?, home.color],
     )?;
     Ok(id)
 }

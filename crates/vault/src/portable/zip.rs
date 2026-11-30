@@ -86,16 +86,8 @@ impl<W: Write + Seek> ZipWriter<W> {
         self.entries
     }
 
-    /// Add one entry named `name`, whose `size` bytes come from `data`.
-    ///
-    /// # Errors
-    /// The sink's or the reader's error; a name longer than 65 535 bytes; a reader that gives
-    /// more or fewer than `size` bytes (the entry is then not valid and the archive must be
-    /// abandoned).
-    pub fn add<R: Read>(&mut self, name: &str, size: u64, mut data: R) -> io::Result<()> {
-        let name_bytes = name.as_bytes();
+    fn write_local_header(&mut self, name_bytes: &[u8], size: u64) -> io::Result<u64> {
         let name_len = u16::try_from(name_bytes.len()).map_err(|_| invalid("name too long"))?;
-        let offset = self.pos;
         let big = size >= self.zip64_at;
         let extra: u16 = if big { 20 } else { 0 };
         let mut head = Vec::with_capacity(30 + name_bytes.len() + usize::from(extra));
@@ -119,7 +111,20 @@ impl<W: Write + Seek> ZipWriter<W> {
             head.extend_from_slice(&size.to_le_bytes());
         }
         self.out.write_all(&head)?;
-        self.pos += head.len() as u64;
+        Ok(head.len() as u64)
+    }
+
+    /// Add one entry named `name`, whose `size` bytes come from `data`.
+    ///
+    /// # Errors
+    /// The sink's or the reader's error; a name longer than 65 535 bytes; a reader that gives
+    /// more or fewer than `size` bytes (the entry is then not valid and the archive must be
+    /// abandoned).
+    pub fn add<R: Read>(&mut self, name: &str, size: u64, mut data: R) -> io::Result<()> {
+        let name_bytes = name.as_bytes();
+        let offset = self.pos;
+        let head_len = self.write_local_header(name_bytes, size)?;
+        self.pos += head_len;
 
         let mut crc = flate2::Crc::new();
         let mut copied: u64 = 0;
@@ -148,6 +153,62 @@ impl<W: Write + Seek> ZipWriter<W> {
 
         self.record(name_bytes, crc, size, offset);
         Ok(())
+    }
+
+    /// Stream one entry in a single read pass, computing CRC32 and BLAKE3 together.
+    ///
+    /// Returns `Ok(true)` if the stream produced exactly `size` bytes matching
+    /// `expected_blake3`. On a size or hash mismatch, rewinds the sink to `offset` without
+    /// recording the entry and returns `Ok(false)` so the archive remains valid; on a reader
+    /// error, rewinds to `offset` before returning `Err`.
+    ///
+    /// # Errors
+    /// A name longer than 65 535 bytes, or a reader/sink I/O error.
+    pub fn add_verified_file<R: Read>(
+        &mut self,
+        name: &str,
+        size: u64,
+        expected_blake3: &str,
+        mut data: R,
+    ) -> io::Result<bool> {
+        let name_bytes = name.as_bytes();
+        let offset = self.pos;
+        let head_len = self.write_local_header(name_bytes, size)?;
+
+        let mut crc = flate2::Crc::new();
+        let mut hasher = blake3::Hasher::new();
+        let mut copied: u64 = 0;
+        loop {
+            let read = match data.read(&mut self.buffer) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    let _ = self.out.seek(SeekFrom::Start(offset));
+                    return Err(error);
+                }
+            };
+            copied += read as u64;
+            if copied > size {
+                self.out.seek(SeekFrom::Start(offset))?;
+                return Ok(false);
+            }
+            crc.update(&self.buffer[..read]);
+            hasher.update(&self.buffer[..read]);
+            self.out.write_all(&self.buffer[..read])?;
+        }
+        if copied != size || hasher.finalize().to_hex().as_str() != expected_blake3 {
+            self.out.seek(SeekFrom::Start(offset))?;
+            return Ok(false);
+        }
+        self.pos = offset + head_len + size;
+        let crc = crc.sum();
+        self.out.seek(SeekFrom::Start(offset + 14))?;
+        self.out.write_all(&crc.to_le_bytes())?;
+        self.out.seek(SeekFrom::Start(self.pos))?;
+
+        self.record(name_bytes, crc, size, offset);
+        Ok(true)
     }
 
     /// The central directory's record of an entry that was written.
@@ -506,6 +567,41 @@ mod tests {
                 ("small".to_owned(), b"abc".to_vec()),
                 ("large.bin".to_owned(), b"twelve bytes".to_vec()),
                 ("after".to_owned(), b"ok".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn add_verified_file_streams_once_and_rolls_back_on_mismatch() {
+        let good = b"verified photo bytes";
+        let good_hash = blake3::hash(good).to_hex().to_string();
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        assert!(
+            zip.add_verified_file("good.jpg", good.len() as u64, &good_hash, &good[..])
+                .expect("adds")
+        );
+        // Same size, wrong hash: must roll back and leave archive valid.
+        let bad = b"corrupted photo data";
+        assert!(
+            !zip.add_verified_file("bad.jpg", bad.len() as u64, &good_hash, &bad[..])
+                .expect("rolls back")
+        );
+        let tail = b"after rollback";
+        let tail_hash = blake3::hash(tail).to_hex().to_string();
+        assert!(
+            zip.add_verified_file("tail.jpg", tail.len() as u64, &tail_hash, &tail[..])
+                .expect("adds tail")
+        );
+        let mut cursor = zip.finish().expect("finished");
+        let end_pos = usize::try_from(cursor.stream_position().expect("pos")).unwrap();
+        let mut bytes = cursor.into_inner();
+        bytes.truncate(end_pos);
+        let read = stored_entries(&bytes).expect("valid zip");
+        assert_eq!(
+            read,
+            vec![
+                ("good.jpg".to_owned(), good.to_vec()),
+                ("tail.jpg".to_owned(), tail.to_vec()),
             ]
         );
     }

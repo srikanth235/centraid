@@ -1063,11 +1063,6 @@ const TEXT: &[(&str, &str, Text)] = &[
         Text::Not("an instant or a wall clock the writer computed"),
     ),
     ("index_state", "built_at", Text::Not("an instant")),
-    (
-        "search_word",
-        "word",
-        Text::Not("the index's own vocabulary, kept as a list"),
-    ),
 ];
 
 #[test]
@@ -1099,9 +1094,7 @@ fn every_text_column_is_findable_sealed_or_argued_out() {
             for table in names {
                 if schema == "ix"
                     && ["geo_node", "geo_parent", "geo_rowid"].contains(&table.as_str())
-                    || table.starts_with("search_")
-                        && table != "search_word"
-                        && table != "search_owed"
+                    || table.starts_with("search_") && table != "search_owed"
                 {
                     continue;
                 }

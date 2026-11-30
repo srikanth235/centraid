@@ -6,7 +6,7 @@ mod common;
 
 use std::sync::Arc;
 
-use centraid_vault::access::Principal;
+use centraid_vault::Principal;
 use centraid_vault::action_key::KeyMark;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use centraid_vault::commands::Registry;

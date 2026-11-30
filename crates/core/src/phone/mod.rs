@@ -87,8 +87,6 @@ pub struct PhoneVaultKeys {
     pub index: u32,
     /// The vault identity used to sign requests.
     pub identity: centraid_identity::VaultIdentityKey,
-    /// The box key used for contact encryption.
-    pub box_key: centraid_identity::BoxKey,
     /// The root key used for backup sealing.
     pub root: centraid_identity::VaultRootKey,
 }
@@ -117,7 +115,6 @@ impl Keyring {
         let centraid_identity::VaultKeys {
             index,
             identity,
-            box_key,
             root,
             locker,
         } = vault;
@@ -125,7 +122,6 @@ impl Keyring {
         let vault = PhoneVaultKeys {
             index,
             identity,
-            box_key,
             root,
         };
         let backup = keys_from_root(vault.root.as_bytes());
@@ -603,7 +599,6 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         reach: wire::WaitReason::Unspecified as i32,
         rolled_back: gateway.regressed,
         paired_at_ms: i64::try_from(gateway.paired_ms).unwrap_or(0),
-        waiting_apps: Vec::new(),
         refused_limit_bytes: 0,
         reach_state: wire::DestinationReach::Unspecified as i32,
         held_count: 0,
@@ -1046,16 +1041,9 @@ fn revoke(
 pub use status::backup_status;
 pub(crate) use status::restore_progress;
 
-/// THE MEMBER'S FIRST ITEM: the earliest `created_at` of a row they made or imported. One bounded
-/// read, a `MIN` per kind over the `entity_by_created` index (nothing is scanned or counted). The
-/// starter notes and the retired starter tasks are not the member's, and nor is the founding person.
+/// THE MEMBER'S FIRST ITEM: O(1) read of `vault.first_member_item_at`.
 pub(crate) fn first_item_ms(vault: &Vault) -> Option<i64> {
-    let titles: Vec<&str> = crate::starters::NOTES
-        .iter()
-        .map(|(title, _)| *title)
-        .chain(crate::starters::RETIRED_TASKS.iter().copied())
-        .collect();
-    centraid_vault::first_item::first_item_at(vault, &titles)
+    centraid_vault::first_item::first_item_at(vault)
         .and_then(|at| centraid_vault::clock::parse_iso_ms(&at))
 }
 

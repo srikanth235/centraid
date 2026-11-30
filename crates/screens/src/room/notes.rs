@@ -53,29 +53,6 @@ fn load_pages<R: 'static>(
     Ok(Answer { rows, next })
 }
 
-fn load_title_pages(
-    b: &mut Build<'_>,
-    titled: &Read<reads::NoteRow>,
-    body_titled: &Read<reads::NoteRow>,
-    args: &Args,
-    loaded: usize,
-) -> Result<Answer<reads::NoteRow>, super::door::Refused> {
-    let mut named = load_pages(b, titled, args, loaded)?;
-    let body = load_pages(b, body_titled, args, loaded)?;
-    let more =
-        named.next.is_some() || body.next.is_some() || named.rows.len() + body.rows.len() > loaded;
-    named.rows.extend(body.rows);
-    named.rows.sort_by(|left, right| {
-        left.title
-            .to_ascii_lowercase()
-            .cmp(&right.title.to_ascii_lowercase())
-            .then_with(|| left.id.cmp(&right.id))
-    });
-    named.rows.truncate(loaded);
-    named.next = more.then(|| "more".to_owned());
-    Ok(named)
-}
-
 fn picked_name(name: &str) -> String {
     let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
     if leaf.is_empty() || leaf.chars().any(char::is_control) {
@@ -562,36 +539,18 @@ impl RoomScreen for NotesList {
 
         let answer = if only_pinned {
             if self.sort == SORT_TITLE {
-                load_title_pages(
-                    b,
-                    &reads::PINNED_BY_TITLE,
-                    &reads::PINNED_BY_BODY_TITLE,
-                    &Args::new(),
-                    self.loaded,
-                )
+                load_pages(b, &reads::PINNED_BY_TITLE, &Args::new(), self.loaded)
             } else {
                 load_pages(b, &reads::PINNED, &Args::new(), self.loaded)
             }
         } else if only_journal {
             if self.sort == SORT_TITLE {
-                load_title_pages(
-                    b,
-                    &reads::JOURNAL_BY_TITLE,
-                    &reads::JOURNAL_BY_BODY_TITLE,
-                    &Args::new(),
-                    self.loaded,
-                )
+                load_pages(b, &reads::JOURNAL_BY_TITLE, &Args::new(), self.loaded)
             } else {
                 load_pages(b, &reads::JOURNAL, &Args::new(), self.loaded)
             }
         } else if self.sort == SORT_TITLE {
-            load_title_pages(
-                b,
-                &reads::LIST_BY_TITLE,
-                &reads::LIST_BY_BODY_TITLE,
-                &Args::new(),
-                self.loaded,
-            )
+            load_pages(b, &reads::LIST_BY_TITLE, &Args::new(), self.loaded)
         } else {
             load_pages(b, &reads::LIST, &Args::new(), self.loaded)
         };

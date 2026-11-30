@@ -2253,7 +2253,9 @@ fn a_line_is_found_by_its_name_memo_category_and_account_and_by_its_earlier_word
     };
     let before = |word: &str| {
         w.one::<i64>(
-            "SELECT count(DISTINCT e.id) FROM search_past t JOIN entity e ON e.n = (t.rowid >> 24)
+            "SELECT count(DISTINCT e.id) FROM search_past t
+              JOIN search_past_doc d ON d.rowid = t.rowid
+              JOIN entity e ON e.n = d.entity_n
               WHERE search_past MATCH ?1 AND e.id = ?2",
             &[&format!("\"{word}\""), &line],
         )

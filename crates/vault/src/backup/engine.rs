@@ -315,7 +315,7 @@ impl<'a> Env<'a> {
             Class::Records => {
                 if let Some(plaintext) = self.state.get_node(&reference.name)? {
                     let sealed = sealed::seal(self.keys, Class::Records, &plaintext)?;
-                    if sealed.reference() == *reference {
+                    if sealed.name == reference.name {
                         return Ok(Some(self.remember(reference.name, sealed.object)));
                     }
                 }
@@ -325,7 +325,7 @@ impl<'a> Env<'a> {
                     self.source_reads.set(self.source_reads.get() + 1);
                     if let Some(sealed) =
                         content::seal_chunk(self.vault, self.keys, h, *index, class)?
-                        && sealed.reference() == *reference
+                        && sealed.name == reference.name
                     {
                         return Ok(Some(self.remember(reference.name, sealed.object)));
                     }
@@ -456,6 +456,7 @@ pub struct GatewayPass<'e, 's> {
     acked: BTreeSet<Name>,
     /// The records the target names, and which of them the gateway already had.
     records: BTreeMap<Name, Ref>,
+    range_indices: Option<HashMap<Name, u64>>,
     conf_refs: Option<BTreeSet<Name>>,
     after_media: Class,
     pub stats: PassStats,
@@ -492,6 +493,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
             stage: Stage::Start,
             acked: BTreeSet::new(),
             records: BTreeMap::new(),
+            range_indices: None,
             conf_refs: None,
             after_media: Class::Records,
             stats: PassStats::default(),
@@ -582,6 +584,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
             .ok_or_else(|| invariant("the newest snapshot is gone"))?;
         self.acked.clear();
         self.records.clear();
+        self.range_indices = None;
         self.conf_refs = None;
         self.stage = Stage::Start;
         Ok(Step::Restarted)
@@ -736,6 +739,55 @@ impl<'e, 's> GatewayPass<'e, 's> {
 
     // ── 2: records ──
 
+    fn range_index(&mut self, name: &Name) -> Result<Option<u64>> {
+        if self.range_indices.is_none() {
+            let root = tree::root_of(self.env.state, &self.target)?;
+            let ranges = tree::ranges_of(self.env.state, &root)?;
+            let mut map = HashMap::with_capacity(ranges.len());
+            for (index, reference) in ranges.into_iter().enumerate() {
+                map.insert(reference.name, index as u64);
+            }
+            self.range_indices = Some(map);
+        }
+        Ok(self
+            .range_indices
+            .as_ref()
+            .and_then(|map| map.get(name).copied()))
+    }
+
+    fn stream_range(
+        &mut self,
+        reference: &Ref,
+        pinned: &mut Option<crate::pagesource::PinnedPages>,
+    ) -> Result<Option<Vec<u8>>> {
+        if reference.class != Class::Records {
+            return Ok(None);
+        }
+        // Only stream ranges that were left unstaged (not tracked in `staged`).
+        // A range that was staged and then disappeared from `.staging/` must trigger `Restage`.
+        if self.env.state.staged(&reference.name)?.is_some() {
+            return Ok(None);
+        }
+        let Some(index) = self.range_index(&reference.name)? else {
+            return Ok(None);
+        };
+        let pin = match pinned {
+            Some(pin) => pin,
+            None => pinned.insert(crate::pagesource::PinnedPages::begin(
+                self.env.vault.path(),
+            )?),
+        };
+        if index >= pin.range_count() {
+            return Ok(None);
+        }
+        let range_bytes = pin.range(index)?;
+        let sealed = sealed::seal(self.env.keys, Class::Records, range_bytes)?;
+        if sealed.name != reference.name || Digest::of(&sealed.object) != reference.digest {
+            return Ok(None);
+        }
+        Ok(Some(self.env.remember(reference.name, sealed.object)))
+    }
+
     fn records_step(&mut self, mut queue: VecDeque<Ref>) -> Result<Step> {
         if queue.is_empty() {
             self.stage = Stage::Commit;
@@ -744,24 +796,37 @@ impl<'e, 's> GatewayPass<'e, 's> {
         let mut frames: Vec<Outgoing> = Vec::new();
         let mut bytes = 0_u64;
         let none = BTreeMap::new();
+        let mut pinned: Option<crate::pagesource::PinnedPages> = None;
         while let Some(reference) = queue.front().copied() {
             if frames.len() >= BUNDLE_MAX_FRAMES
                 || (bytes >= BUNDLE_TARGET_BYTES && !frames.is_empty())
             {
                 break;
             }
-            let Some(object) = self.env.rebuild(&reference, &none)? else {
+            let object = if let Some(object) = self.env.rebuild(&reference, &none)? {
+                object
+            } else if let Some(object) = self.stream_range(&reference, &mut pinned)? {
+                object
+            } else {
+                if let Some(pin) = pinned.take() {
+                    pin.end()?;
+                }
                 // A range this gateway is owed is nowhere to be read again.
                 self.stage = Stage::Records(queue);
                 return self.stop(Stop::Restage);
             };
             bytes += object.len() as u64;
+            let digest = Digest::of(&object);
             frames.push(Outgoing {
                 name: reference.name,
-                digest: reference.digest,
+                digest,
                 bytes: object,
             });
             queue.pop_front();
+        }
+        // Release the WAL read pin before any network I/O (`self.send`).
+        if let Some(pin) = pinned.take() {
+            pin.end()?;
         }
         let sent: Vec<Ref> = frames
             .iter()
@@ -1037,9 +1102,10 @@ impl<'e, 's> GatewayPass<'e, 's> {
                 continue;
             };
             bytes += object.len() as u64;
+            let digest = Digest::of(&object);
             frames.push(Outgoing {
                 name: reference.name,
-                digest: reference.digest,
+                digest,
                 bytes: object,
             });
             sent.push(reference);

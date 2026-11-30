@@ -34,13 +34,13 @@
 //! trust boundary; their declared reach is checked at build time.
 
 pub mod matching;
+pub mod page;
 pub mod snippet;
 pub mod sqlite;
 
 pub use matching::{MAX_MATCH_TOKENS, MIN_WORD_LETTERS, match_expression, title_expression};
+pub use page::{Page, PageCursor, PageRequest};
 pub use sqlite::{SqliteDoor, TAIL_ROWS};
-
-use centraid_domain::page::{Page, PageRequest};
 
 /// The most rows one MATCH can return, whatever a caller asks for.
 ///
@@ -168,12 +168,10 @@ impl EachRequest {
 }
 
 /// A search refusal, using the same payload shape as app read refusals.
-/// `revoked_at` is retained in the payload shape; personal-vault reads leave it absent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Denial {
     pub code: Option<String>,
     pub message: Option<String>,
-    pub revoked_at: Option<String>,
 }
 
 /// What a search answered. **A refusal is one of the answers.**

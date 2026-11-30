@@ -49,29 +49,6 @@ message ArtifactIdentity {
   int64 schema_version = 3;
 }
 
-// Sent INSTEAD of any other message when the window does not admit the peer.
-// Before any other message, so a seat that is too old never sees a frame it
-// cannot parse (#1020, D-1020-C6).
-message UpgradeRequired {
-  // What this build is.
-  uint32 schema_version = 1;
-  uint32 min_supported = 2;
-  // What the peer said it was, echoed so a support bundle carries both ends.
-  uint32 peer_schema_version = 3;
-  uint32 peer_min_supported = 4;
-  // Which side must move. A seat renders a different sentence for "update this
-  // app" than for "update your gateway".
-  UpgradeSide side = 5;
-}
-
-enum UpgradeSide {
-  UPGRADE_SIDE_UNSPECIFIED = 0;
-  // The peer is below this build's floor: the PEER upgrades.
-  UPGRADE_SIDE_PEER = 1;
-  // This build is below the peer's floor: THIS side upgrades.
-  UPGRADE_SIDE_LOCAL = 2;
-}
-
 // An unknown message type, answered rather than dropped (#1020 Compatibility:
 // "unknown message types are answered with `Unsupported{type}`, never dropped
 // silently").

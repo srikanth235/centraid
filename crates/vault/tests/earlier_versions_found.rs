@@ -100,7 +100,8 @@ impl World {
             .read(|connection| {
                 Ok(connection.query_row(
                     "SELECT count(DISTINCT e.id) FROM search_past t
-                       JOIN entity e ON e.n = (t.rowid >> 24)
+                       JOIN search_past_doc d ON d.rowid = t.rowid
+                       JOIN entity e ON e.n = d.entity_n
                       WHERE search_past MATCH ?1",
                     [format!("\"{word}\"")],
                     |row| row.get(0),

@@ -1,13 +1,10 @@
-//! The doctor, and the schema renderer, over files made on the spot.
+//! The schema renderer over files made on the spot.
 //!
 //! The model's own checks (kinds, edges, delete rules, the index) are
-//! `crates/vault/tests/commitments.rs`; this crate only opens, renders and asks
-//! the two engine-level soundness questions.
+//! `crates/vault/tests/commitments.rs`; this crate only opens and renders.
 
 use centraid_ontology::scratch::scratch_dir;
-use centraid_ontology::{
-    Vault, ddl_fixture, format_doctor_report, schema_objects_of, vault_doctor,
-};
+use centraid_ontology::{Vault, ddl_fixture, schema_objects_of};
 
 fn file_with(sql: &str) -> (std::path::PathBuf, Vault) {
     let dir = scratch_dir();
@@ -18,34 +15,6 @@ fn file_with(sql: &str) -> (std::path::PathBuf, Vault) {
     drop(connection);
     let vault = Vault::open(&path).expect("it opens");
     (dir, vault)
-}
-
-#[test]
-fn a_sound_file_is_clean() {
-    let (dir, vault) = file_with(
-        "CREATE TABLE parent (id TEXT PRIMARY KEY) STRICT;
-         CREATE TABLE child (id TEXT PRIMARY KEY, parent TEXT REFERENCES parent(id)) STRICT;
-         INSERT INTO parent VALUES ('p'); INSERT INTO child VALUES ('c', 'p');",
-    );
-    let report = vault_doctor(&vault).expect("the doctor runs");
-    assert!(report.ok, "{report:?}");
-    assert!(format_doctor_report(&report).contains("clean"));
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn a_dangling_key_is_one_line_per_violation() {
-    let (dir, vault) = file_with(
-        "CREATE TABLE parent (id TEXT PRIMARY KEY) STRICT;
-         CREATE TABLE child (id TEXT PRIMARY KEY, parent TEXT REFERENCES parent(id)) STRICT;
-         PRAGMA foreign_keys = OFF;
-         INSERT INTO child VALUES ('c', 'nobody');",
-    );
-    let report = vault_doctor(&vault).expect("the doctor runs");
-    assert!(!report.ok);
-    assert_eq!(report.foreign_key_violations.len(), 1);
-    assert!(format_doctor_report(&report).contains("references parent"));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

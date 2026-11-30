@@ -15,7 +15,7 @@ internal data class HealthMetric(
     val unit: String,
     val label: String,
 ) {
-    val text: String get() = listOf(value, unit).filter(String::isNotBlank).joinToString(" ")
+    val text: String get() = label.ifBlank { listOf(value, unit).filter(String::isNotBlank).joinToString(" ") }
 }
 
 internal data class HealthLine(val text: String, val url: String, val kind: String)

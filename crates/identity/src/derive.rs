@@ -76,8 +76,7 @@ pub const MAX_VAULT_INDEX: u32 = ACCOUNT_INDEX - 1;
 
 /// Level-2 index of a vault's identity key.
 const IDENTITY_INDEX: u32 = 0;
-/// Level-2 index of a vault's box key.
-const BOX_INDEX: u32 = 1;
+// Level-2 index 1 was the retired box key; ROOT_INDEX stays 2 and LOCKER_INDEX stays 3.
 /// Level-2 index of a vault's root key.
 const ROOT_INDEX: u32 = 2;
 /// Level-2 index of a vault's Locker key `K` (#1047, Q-1047-11). Changing it
@@ -174,15 +173,16 @@ fn hmac_sha512(key: &[u8], parts: &[&[u8]]) -> [u8; 64] {
 #[derive(Clone)]
 pub struct VaultIdentityKey(SigningKey);
 
-/// A vault's box key: encryption to this identity, signed by the identity key
-/// and published alongside it.
-#[derive(Clone)]
-pub struct BoxKey(x25519_dalek::StaticSecret);
-
 /// A vault's root key. Wraps the keys of backup objects and never leaves the
 /// phone (#1029 §0, §4).
 #[derive(Clone)]
 pub struct VaultRootKey([u8; KEY_BYTES]);
+
+impl Drop for VaultRootKey {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
 
 /// A vault's Locker key `K`: the AES-256-GCM key every sealed Locker cell is
 /// sealed under (`centraid_vault::custody::locker_key`). Held in memory by the
@@ -207,7 +207,6 @@ macro_rules! redacted_debug {
 }
 
 redacted_debug!(VaultIdentityKey, "VaultIdentityKey");
-redacted_debug!(BoxKey, "BoxKey");
 redacted_debug!(VaultRootKey, "VaultRootKey");
 redacted_debug!(LockerKey, "LockerKey");
 
@@ -219,18 +218,6 @@ impl VaultIdentityKey {
 
     /// The signing key, for the claims and read grants a gateway verifies.
     pub const fn signing(&self) -> &SigningKey {
-        &self.0
-    }
-}
-
-impl BoxKey {
-    /// The published half a contact seals to.
-    pub fn public(&self) -> x25519_dalek::PublicKey {
-        x25519_dalek::PublicKey::from(&self.0)
-    }
-
-    /// The secret half, for [`crate::sealed_box`].
-    pub const fn secret(&self) -> &x25519_dalek::StaticSecret {
         &self.0
     }
 }
@@ -256,8 +243,6 @@ pub struct VaultKeys {
     pub index: u32,
     /// `seed / vault'(i) / identity'`.
     pub identity: VaultIdentityKey,
-    /// `seed / vault'(i) / box'`.
-    pub box_key: BoxKey,
     /// `seed / vault'(i) / root'`.
     pub root: VaultRootKey,
     /// `seed / vault'(i) / locker'`.
@@ -329,7 +314,6 @@ impl VaultMint {
         let keys = VaultKeys {
             index,
             identity: VaultIdentityKey(SigningKey::from_bytes(&vault.child(IDENTITY_INDEX).key)),
-            box_key: BoxKey(x25519_dalek::StaticSecret::from(vault.child(BOX_INDEX).key)),
             root: VaultRootKey(vault.child(ROOT_INDEX).key),
             locker: LockerKey(vault.child(LOCKER_INDEX).key),
         };
@@ -439,13 +423,12 @@ mod tests {
     }
 
     #[test]
-    fn the_four_keys_of_a_vault_are_four_different_secrets() {
+    fn the_three_keys_of_a_vault_are_three_different_secrets() {
         let seed = seed();
         let keys = VaultMint::fresh().mint(&seed, 0).expect("vault 0");
 
         let bytes: Vec<[u8; 32]> = vec![
             keys.identity.signing().to_bytes(),
-            keys.box_key.secret().to_bytes(),
             *keys.root.as_bytes(),
             *keys.locker.as_bytes(),
         ];
@@ -454,16 +437,6 @@ mod tests {
                 assert_ne!(a, b, "two derivation paths produced one secret");
             }
         }
-    }
-
-    #[test]
-    fn the_box_key_is_not_the_identity_key_reinterpreted() {
-        let keys = VaultMint::fresh().mint(&seed(), 0).expect("vault 0");
-        assert_ne!(
-            keys.box_key.secret().to_bytes(),
-            keys.identity.signing().to_bytes(),
-            "the box key must be its own leaf, never a converted signing key"
-        );
     }
 
     #[test]
@@ -579,7 +552,6 @@ mod tests {
             format!("{:?}", keys.identity),
             "VaultIdentityKey(<redacted>)"
         );
-        assert_eq!(format!("{:?}", keys.box_key), "BoxKey(<redacted>)");
         assert_eq!(format!("{:?}", keys.root), "VaultRootKey(<redacted>)");
         assert_eq!(format!("{:?}", keys.locker), "LockerKey(<redacted>)");
     }

@@ -935,14 +935,16 @@ fn toggling_exclude_videos_after_free_up_space_preserves_video_refs_via_blob_chu
     let video_hash = centraid_media::sealed::PlaintextHash::from_hex(&video_id).expect("hash");
     let entity_id = rig.vault().ids().next();
     let now = rig.vault().clock().now_text();
+    let now_ms = rig.vault().clock().now_ms();
+    let entity_id_bytes = centraid_vault::id::parse_id_bytes(&entity_id).expect("id");
     rig.vault()
         .commit(|tx| {
             let c = tx.connection();
             centraid_vault::blob::stage(c, &video_id, video_bytes.len() as i64)?;
             tx.insert_entity(&entity_id, centraid_vault::model::Kind::Photo, "", &now)?;
             c.execute(
-                "INSERT INTO photo (id, blob, media_type, form) VALUES (?1, ?2, 'video/mp4', 'video')",
-                rusqlite::params![entity_id, video_id],
+                "INSERT INTO photo (id, blob, media_type, form, effective_at) VALUES (?1, ?2, 'video/mp4', 'video', ?3)",
+                rusqlite::params![entity_id_bytes, video_hash.as_bytes().as_slice(), now_ms],
             )?;
             Ok(())
         })
@@ -1217,15 +1219,20 @@ fn reusing_unchanged_blob_updates_taken_at_metadata() {
     let now = rig.vault().clock().now_text();
     let initial_taken_at = "2024-05-01T10:00:00.000Z";
     let updated_taken_at = "2020-01-15T08:30:00.000Z";
+    let initial_taken_at_ms =
+        centraid_vault::clock::parse_iso_ms(initial_taken_at).expect("parses");
+    let updated_taken_at_ms =
+        centraid_vault::clock::parse_iso_ms(updated_taken_at).expect("parses");
 
+    let entity_id_bytes = centraid_vault::id::parse_id_bytes(&entity_id).expect("id");
     rig.vault()
         .commit(|tx| {
             let c = tx.connection();
             centraid_vault::blob::stage(c, &blob_id, photo_bytes.len() as i64)?;
             tx.insert_entity(&entity_id, centraid_vault::model::Kind::Photo, "", &now)?;
             c.execute(
-                "INSERT INTO photo (id, blob, media_type, form, taken_at) VALUES (?1, ?2, 'image/jpeg', 'photo', ?3)",
-                rusqlite::params![entity_id, blob_id, initial_taken_at],
+                "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at) VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?3)",
+                rusqlite::params![entity_id_bytes, photo_hash.as_bytes().as_slice(), initial_taken_at_ms],
             )?;
             Ok(())
         })
@@ -1239,17 +1246,14 @@ fn reusing_unchanged_blob_updates_taken_at_metadata() {
         .iter()
         .find(|e| e.h == photo_hash)
         .expect("first entry");
-    assert_eq!(
-        first_entry.taken_at_ms,
-        centraid_vault::clock::parse_iso_ms(initial_taken_at).expect("parses")
-    );
+    assert_eq!(first_entry.taken_at_ms, initial_taken_at_ms);
 
     // Update `photo.taken_at` and `media_type` in SQLite without changing the blob bytes.
     rig.vault()
         .commit(|tx| {
             tx.connection().execute(
                 "UPDATE photo SET taken_at = ?1, media_type = 'image/heic' WHERE id = ?2",
-                rusqlite::params![updated_taken_at, entity_id],
+                rusqlite::params![updated_taken_at_ms, entity_id_bytes],
             )?;
             Ok(())
         })
@@ -1336,4 +1340,74 @@ fn the_index_file_is_in_no_snapshot_staging_or_dirty_range_record() {
         ranges_of(&rig.state, &root).expect("ranges"),
         ranges_of(&rig.state, &root_two).expect("ranges")
     );
+}
+
+#[test]
+fn snapshot_succeeds_past_staging_budget_and_refuses_below_one_range() {
+    let rig = Rig::new("overflow_snap");
+    // Insert high-entropy notes so sealed ranges stay large after compression and exceed 150 KiB.
+    for i in 0..300_u64 {
+        let mut buf = [0_u8; 1024];
+        blake3::Hasher::new()
+            .update(b"overflow_snap")
+            .update(&i.to_le_bytes())
+            .finalize_xof()
+            .fill(&mut buf);
+        backup_support::common::insert_note(rig.vault(), &hex::encode(buf)).expect("commits");
+    }
+
+    // A staging budget too small to hold even a single sealed 64 KiB range must still refuse.
+    let tiny = centraid_vault::backup::staging::Staging::open(rig.scratch.join("tiny.staging"), 1)
+        .expect("tiny staging");
+    let err = centraid_vault::backup::snapshot::take(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &tiny,
+        &rig.directory,
+        Options::at(T0),
+    );
+    assert!(
+        matches!(err, Err(centraid_vault::backup::PlaneError::StagingFull)),
+        "a budget smaller than one range must still report StagingFull: {err:?}"
+    );
+    assert_eq!(live_pins(), 0);
+
+    // A staging budget that holds ~2 sealed ranges (~150 KiB) must NOT deadlock a larger vault.
+    let small = centraid_vault::backup::staging::Staging::open(
+        rig.scratch.join("small.staging"),
+        150 * 1024,
+    )
+    .expect("small staging");
+    let taken = centraid_vault::backup::snapshot::take(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small,
+        &rig.directory,
+        Options::at(T0),
+    )
+    .expect("snapshot succeeds without StagingFull");
+    let root = root_of(&rig, &taken);
+    assert!(
+        root.range_count() > 4,
+        "vault must span more ranges than the 150 KiB staging budget: {}",
+        root.range_count()
+    );
+    assert!(
+        small.used().expect("used") <= small.budget(),
+        "staging must stay within its budget"
+    );
+    let staged_count = small.names().expect("names").len() as u64;
+    assert!(
+        staged_count > 0 && staged_count < root.range_count(),
+        "expected partial staging (0 < {staged_count} < {})",
+        root.range_count()
+    );
+    assert_eq!(
+        rig.state.staged_all().expect("staged_all").len() as u64,
+        staged_count,
+        "only staged ranges are recorded in state.staged"
+    );
+    assert_eq!(live_pins(), 0);
 }

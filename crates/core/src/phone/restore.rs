@@ -74,12 +74,10 @@
 //! restore lays it down and claims it again, rather than skipping a vault no
 //! gateway backs up while the old phone goes on as its writer.
 //!
-//! # NEVER REUSE AN INDEX, AND NEVER SKIP ONE SILENTLY
+//! # SINGLE-VAULT RESTORE (R1)
 //!
-//! Indices are scanned upward from zero and the scan stops after [`GAP`]
-//! consecutive misses — a wallet's address gap limit, for the same reason: a
-//! member who made vaults 0, 1 and 4 gets all three back.
-//! `RestoreResponse.gap_scanned` reports how far past the last hit it looked.
+//! v0 holds one vault per phone at index 0, so restore probes index 0 directly
+//! (or the explicit indices named in `RestoreRequest.indices`).
 
 use std::path::{Path, PathBuf};
 
@@ -106,11 +104,6 @@ const RESTORING: &str = "vault.db.restoring";
 
 /// What a vault this phone holds is called in its directory.
 const HELD: &str = "vault.db";
-
-/// Consecutive misses that end the scan: twenty, BIP-44's address gap limit.
-/// A member would have to skip twenty vault indices in a row for it to be
-/// wrong, and `centraid_identity::VaultMint` lets them skip none.
-pub const GAP: u32 = 20;
 
 /// How many times a claimed vault is adopted before it is answered as claimed and unfinished.
 /// The claim is already on the gateway, so this is retried rather than given up on at once.
@@ -361,17 +354,8 @@ fn run_controlled(
     };
     let mut gap_scanned = 0_u32;
     if request.indices.is_empty() {
-        let mut misses = 0_u32;
-        let mut index = 0_u32;
-        while misses < GAP {
-            if visit(index)? {
-                misses = 0;
-                gap_scanned = 0;
-            } else {
-                misses += 1;
-                gap_scanned += 1;
-            }
-            index += 1;
+        if !visit(0)? {
+            gap_scanned = 1;
         }
     } else {
         let named: std::collections::BTreeSet<u32> = request.indices.iter().copied().collect();

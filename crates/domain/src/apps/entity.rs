@@ -3,9 +3,12 @@
 
 use rusqlite::Row;
 
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, desc, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc_id, desc_int, param,
+    read,
+};
 
-use super::{Held, Item, Titled};
+use super::{Held, Item, Titled, id, instant, opt_id, opt_instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultInfo {
@@ -17,7 +20,7 @@ impl VaultInfo {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             name: row.get("name")?,
-            self_id: row.get("self_id")?,
+            self_id: id(row, "self_id")?,
         })
     }
 }
@@ -49,7 +52,7 @@ impl RevisionRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             seq: row.get("seq")?,
-            at: row.get("at")?,
+            at: instant(row, "at")?,
             actor: row.get("actor")?,
             cause: row.get("cause")?,
         })
@@ -71,14 +74,14 @@ pub struct EntityMeta {
 impl EntityMeta {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             title: row.get("title")?,
-            parent_id: row.get("parent_id")?,
-            starred_at: row.get("starred_at")?,
+            parent_id: opt_id(row, "parent_id")?,
+            starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
-            created_at: row.get("created_at")?,
+            created_at: instant(row, "created_at")?,
         })
     }
 }
@@ -93,7 +96,7 @@ pub struct EntityRef {
 impl EntityRef {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             title: row.get("title")?,
         })
@@ -111,10 +114,10 @@ pub struct EntitySearchRow {
 impl EntitySearchRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             title: row.get("title")?,
-            at: row.get("at")?,
+            at: instant(row, "at")?,
         })
     }
 }
@@ -131,7 +134,7 @@ pub struct ContainerRow {
 impl ContainerRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             title: row.get("title")?,
             color: row.get("color")?,
@@ -153,7 +156,7 @@ pub const STARRED_DECL: ReadDecl = ReadDecl {
     reads: &["entity"],
     across: &[],
     bound: DEFAULT_PAGE,
-    cursor: &[desc("at", "a"), desc("id", "b")],
+    cursor: &[desc_int("at", "a"), desc_id("id", "b")],
 };
 
 pub const IN_HOME: Read<Item> = read(
@@ -168,7 +171,7 @@ pub const IN_HOME: Read<Item> = read(
         reads: &["entity"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     Item::of,
 );
@@ -194,59 +197,13 @@ pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
     ReadDecl {
         name: "entity.live_counts_by_kind",
         shape: Shape::Aggregate,
-        sql: "SELECT 'person' AS kind, count(*) - count(CASE \
-                WHEN id = (SELECT self_id FROM vault WHERE id = 1) THEN 1 END) AS count \
-              FROM entity INDEXED BY entity_by_title_nocase \
-              WHERE kind = 'person' AND deleted_at IS NULL \
-              UNION ALL SELECT 'place', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'place' AND deleted_at IS NULL \
-              UNION ALL SELECT 'event', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'event' AND deleted_at IS NULL \
-              UNION ALL SELECT 'task', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'task' AND deleted_at IS NULL \
-              UNION ALL SELECT 'workout', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'workout' AND deleted_at IS NULL \
-              UNION ALL SELECT 'touch', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'touch' AND deleted_at IS NULL \
-              UNION ALL SELECT 'reading', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'reading' AND deleted_at IS NULL \
-              UNION ALL SELECT 'note', count(*) FROM entity e INDEXED BY entity_by_title_nocase \
-                JOIN note n ON n.id = e.id \
-                WHERE e.kind = 'note' AND e.deleted_at IS NULL AND n.teaching_starter = 0 \
-              UNION ALL SELECT 'document', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'document' AND deleted_at IS NULL \
-              UNION ALL SELECT 'photo', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'photo' AND deleted_at IS NULL \
-              UNION ALL SELECT 'account', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'account' AND deleted_at IS NULL \
-              UNION ALL SELECT 'txn', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'txn' AND deleted_at IS NULL \
-              UNION ALL SELECT 'thread', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'thread' AND deleted_at IS NULL \
-              UNION ALL SELECT 'locker_item', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'locker_item' AND deleted_at IS NULL \
-              UNION ALL SELECT 'tag', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'tag' AND deleted_at IS NULL \
-              UNION ALL SELECT 'category', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'category' AND deleted_at IS NULL \
-              UNION ALL SELECT 'workout_kind', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'workout_kind' AND deleted_at IS NULL \
-              UNION ALL SELECT 'touch_kind', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'touch_kind' AND deleted_at IS NULL \
-              UNION ALL SELECT 'relation', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'relation' AND deleted_at IS NULL \
-              UNION ALL SELECT 'notebook', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'notebook' AND deleted_at IS NULL \
-              UNION ALL SELECT 'folder', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'folder' AND deleted_at IS NULL \
-              UNION ALL SELECT 'album', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'album' AND deleted_at IS NULL \
-              UNION ALL SELECT 'list', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'list' AND deleted_at IS NULL \
-              UNION ALL SELECT 'task_list', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'task_list' AND deleted_at IS NULL \
-              UNION ALL SELECT 'calendar', count(*) FROM entity INDEXED BY entity_by_title_nocase \
-                WHERE kind = 'calendar' AND deleted_at IS NULL",
+        sql: "SELECT e.kind AS kind, count(*) AS count \
+              FROM entity e INDEXED BY entity_live_kind \
+              LEFT JOIN note n ON e.kind = 'note' AND n.id = e.id \
+              WHERE e.deleted_at IS NULL AND e.kind > '' \
+                AND NOT (e.kind = 'person' AND e.id = (SELECT self_id FROM vault WHERE id = 1)) \
+                AND NOT (e.kind = 'note' AND n.teaching_starter = 1) \
+              GROUP BY e.kind",
         params: &[],
         reads: &["entity", "note"],
         across: &["vault"],
@@ -267,7 +224,7 @@ pub const HELD: Read<String> = read(
         bound: 1,
         cursor: &[],
     },
-    |row| row.get("id"),
+    |row| id(row, "id"),
 );
 
 pub const VAULT_INFO: Read<VaultInfo> = read(
@@ -341,7 +298,7 @@ pub const ATTACHMENTS: Read<EntityRef> = read(
               ) UNION ALL
               SELECT id, kind, title FROM (
                 SELECT e.id AS id, e.kind AS kind, e.title AS title
-                FROM edge x INDEXED BY edge_key JOIN entity e ON e.id = x.to_id
+                FROM edge x JOIN entity e ON e.id = x.to_id
                 WHERE x.from_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL
                   AND (e.parent_id IS NOT :id OR e.kind NOT IN ('photo', 'document'))
                 LIMIT 41
@@ -359,21 +316,17 @@ pub const LINKED: Read<String> = read(
     ReadDecl {
         name: "entity.linked",
         shape: Shape::BoundedChild,
-        sql: "SELECT l.b AS id FROM link l \
-              WHERE l.a = :id \
-                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = l.b AND e.deleted_at IS NULL) \
-              UNION \
-              SELECT l.a AS id FROM link l \
-              WHERE l.b = :id \
-                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = l.a AND e.deleted_at IS NULL) \
-              ORDER BY id LIMIT 51",
+        sql: "SELECT x.to_id AS id FROM edge x \
+              WHERE x.from_id = :id AND x.rel = 'linked' \
+                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = x.to_id AND e.deleted_at IS NULL) \
+              ORDER BY x.to_id LIMIT 51",
         params: &[param("id", ParamTy::Id)],
-        reads: &["link"],
+        reads: &["edge"],
         across: &["entity"],
         bound: 50,
         cursor: &[],
     },
-    |row| row.get("id"),
+    |row| id(row, "id"),
 );
 
 pub const MENTIONED_IN: Read<Titled> = read(
@@ -405,7 +358,7 @@ pub const BY_KIND_RECENT: Read<EntitySearchRow> = read(
         reads: &["entity"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     EntitySearchRow::of,
 );
@@ -427,8 +380,8 @@ pub const TITLES_BY_KIND_PAGE: Read<EntitySearchRow> = read(
         bound: DEFAULT_PAGE,
         cursor: &[
             asc("title", "after_title"),
-            asc("created_at", "after_created_at"),
-            asc("id", "after_id"),
+            asc_int("created_at", "after_created_at"),
+            asc_id("id", "after_id"),
         ],
     },
     EntitySearchRow::of,
@@ -451,8 +404,8 @@ pub const TITLE_MATCHES_BY_KIND_PAGE: Read<EntitySearchRow> = read(
         bound: DEFAULT_PAGE,
         cursor: &[
             asc("title", "after_title"),
-            asc("created_at", "after_created_at"),
-            asc("id", "after_id"),
+            asc_int("created_at", "after_created_at"),
+            asc_id("id", "after_id"),
         ],
     },
     EntitySearchRow::of,
@@ -489,7 +442,7 @@ pub const CONTAINERS_BY_KIND_PAGE: Read<ContainerRow> = read(
         reads: &["container"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("id", "after_id")],
+        cursor: &[asc_id("id", "after_id")],
     },
     ContainerRow::of,
 );
@@ -509,7 +462,7 @@ pub const CONTAINER_MATCHES_BY_KIND_PAGE: Read<ContainerRow> = read(
         reads: &["container"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("id", "after_id")],
+        cursor: &[asc_id("id", "after_id")],
     },
     ContainerRow::of,
 );
@@ -531,16 +484,16 @@ pub struct FollowedStoreRow {
 impl FollowedStoreRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             system: row.get("system")?,
             r#ref: row.get("ref")?,
             label: row.get("label")?,
             device_id: row.get("device_id")?,
-            fills: row.get("fills")?,
+            fills: opt_id(row, "fills")?,
             fills_kind: row.get("fills_kind")?,
             cursor: row.get("cursor")?,
-            created_at: row.get("created_at")?,
-            retired_at: row.get("retired_at")?,
+            created_at: instant(row, "created_at")?,
+            retired_at: opt_instant(row, "retired_at")?,
         })
     }
 }
@@ -560,13 +513,13 @@ pub struct PhoneDifferenceRow {
 impl PhoneDifferenceRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            origin_id: row.get("origin_id")?,
+            id: id(row, "id")?,
+            origin_id: id(row, "origin_id")?,
             system: row.get("system")?,
             external_id: row.get("external_id")?,
             stated: row.get("stated")?,
             stated_title: row.get("stated_title")?,
-            seen_at: row.get("seen_at")?,
+            seen_at: instant(row, "seen_at")?,
             origin_label: row.get("origin_label")?,
         })
     }
@@ -588,9 +541,9 @@ impl EarlierVersionRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             seq: row.get("seq")?,
-            at: row.get("at")?,
+            at: instant(row, "at")?,
             actor: row.get("actor")?,
-            origin_id: row.get("origin_id")?,
+            origin_id: opt_id(row, "origin_id")?,
             cause: row.get("cause")?,
             state: row.get("state")?,
             body: row.get("body")?,
@@ -628,14 +581,14 @@ impl FollowedExternalId {
 impl OriginCursorRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             system: row.get("system")?,
             r#ref: row.get("ref")?,
             label: row.get("label")?,
             device_id: row.get("device_id")?,
-            fills: row.get("fills")?,
+            fills: opt_id(row, "fills")?,
             cursor: row.get("cursor")?,
-            retired_at: row.get("retired_at")?,
+            retired_at: opt_instant(row, "retired_at")?,
         })
     }
 }

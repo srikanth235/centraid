@@ -1,20 +1,20 @@
-//! The content store: a directory of files, each named by the BLAKE3 of its
-//! bytes ([#1080](https://github.com/srikanth235/centraid/issues/1080)).
+//! The content store: a sharded directory of files, each named by the BLAKE3
+//! of its bytes ([#1080](https://github.com/srikanth235/centraid/issues/1080)).
 //!
-//! `<vault stem>.bytes/<64 lowercase hex>`, one file per blob, and nothing
-//! else a reader has to know. A platform opens a path in place — a grid cell,
-//! a document viewer, the sealer that backs a file up — so a blob is a FILE,
-//! never a row in an index and never inlined (D-1025-S3-2), and its name is
-//! computable from its hash without asking anything.
+//! `<vault stem>.bytes/<2-hex>/<62-hex>`, one file per blob across 256 prefix
+//! buckets so year-3 libraries (270k+ blobs) never crowd a single directory.
+//! A platform opens a path in place — a grid cell, a document viewer, the
+//! sealer that backs a file up — so a blob is a FILE, never a row in an index
+//! and never inlined (D-1025-S3-2), and its name is computable from its hash
+//! without asking anything.
 //!
 //! ## A WRITE IS WHOLE OR IT DID NOT HAPPEN
 //!
 //! Bytes go to `incoming/` first, are hashed as they are written, are synced,
-//! and are renamed to their name only when the last byte is in; the directory
-//! is synced after the rename. A reader therefore sees a whole blob or no
-//! blob, never a prefix, and "the file exists" is the whole of "this device
-//! holds these bytes". There is no partial state to track and no index to keep
-//! in step with the files: the directory IS the index.
+//! and are renamed to their name only when the last byte is in; the bucket
+//! directory is synced after the rename. A reader therefore sees a whole blob
+//! or no blob, never a prefix, and "the file exists" is the whole of "this
+//! device holds these bytes".
 //!
 //! A write a crash cut short is a stray file in `incoming/`, never a blob, and
 //! [`ByteStore::open`] clears any that has not been written to for an hour —
@@ -24,25 +24,7 @@
 //!
 //! [`ByteStore::read`] hashes what it read and refuses bytes that are not
 //! their own name: a store whose file rotted answers [`StoreError::Corrupt`]
-//! rather than a photograph that is someone else's. A PATH handed to a
-//! platform is not re-hashed per open — a grid would hash a screenful of
-//! photographs to draw them — and the backup sealer hashes every file it reads
-//! anyway, so a rotten file is named where it would do harm.
-//!
-//! ## THE STORE BEFORE #1080, ADOPTED ONCE
-//!
-//! Until #1080 this directory held a transfer store's layout: a `blobs.db`
-//! index beside `data/<hex>.data`, with `.obao4` outboards and, for a blob
-//! held in part, `.bitfield` and `.sizes4` files. The index cannot be read
-//! without the crate that wrote it, which has left the tree, and the files
-//! hold bytes a member may have nowhere else
-//! — an edit, a document, a download — so [`ByteStore::open`] adopts them
-//! rather than leaving them stranded: every `data/<hex>.data` with no
-//! `.bitfield` beside it is hashed, and moved to its name when it hashes to
-//! it. What is left of the old layout — partial blobs, outboards, files that
-//! did not verify, the index — is then removed. The pass reads every adopted
-//! byte once, at the first open after the upgrade, and never again: a store
-//! with no `data/` directory has nothing to adopt.
+//! rather than a photograph that is someone else's.
 
 use std::collections::HashSet;
 use std::fs;
@@ -100,17 +82,6 @@ pub struct Stored {
     pub already_held: bool,
 }
 
-/// What the first open after the upgrade did with the store's old layout.
-/// See the module header.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Adopted {
-    /// Blobs moved to their name.
-    pub blobs: usize,
-    /// Old files that were not whole blobs or did not hash to their name, and
-    /// were removed with the old layout.
-    pub discarded: usize,
-}
-
 /// This device's content-addressed bytes.
 ///
 /// Cheap to clone; every clone is the same directory, and two stores opened
@@ -122,27 +93,18 @@ pub struct ByteStore {
 }
 
 impl ByteStore {
-    /// Open, creating the directory if it is not there, adopting the layout
-    /// before #1080 if it is, and clearing writes a crash cut short.
+    /// Open, creating the directory if it is not there and clearing writes a
+    /// crash cut short.
     ///
     /// # Errors
     /// [`StoreError::Io`] when the directory cannot be made or read.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
-        Ok(Self::open_adopting(root)?.0)
-    }
-
-    /// [`Self::open`], answering what the adoption of the old layout did.
-    ///
-    /// # Errors
-    /// As [`Self::open`].
-    pub fn open_adopting(root: impl AsRef<Path>) -> Result<(Self, Adopted)> {
         let root = root.as_ref().to_path_buf();
         let incoming = root.join(INCOMING);
         fs::create_dir_all(&incoming).map_err(io_at(&incoming))?;
         let store = Self { root };
-        let adopted = store.adopt_legacy_layout()?;
         store.clear_stale_incoming()?;
-        Ok((store, adopted))
+        Ok(store)
     }
 
     #[must_use]
@@ -154,7 +116,8 @@ impl ByteStore {
     /// are.
     #[must_use]
     pub fn path_for(&self, hash: ContentHash) -> PathBuf {
-        self.root.join(hash.to_hex())
+        let hex = hash.to_hex();
+        self.root.join(&hex[..2]).join(&hex[2..])
     }
 
     /// The file a blob's bytes are in, or `None` when this store does not hold
@@ -367,29 +330,53 @@ impl ByteStore {
     }
 
     /// Every blob file, with its length and mtime. Entries whose name is not a
-    /// hash — `incoming/`, anything a platform put here — are not blobs.
+    /// 2-hex bucket + 62-hex tail — `incoming/`, anything a platform put here — are not blobs.
     fn entries(&self) -> Result<Vec<Entry>> {
         let mut entries = Vec::new();
-        for item in fs::read_dir(&self.root).map_err(io_at(&self.root))? {
-            let item = item.map_err(io_at(&self.root))?;
-            let Some(hash) = item
-                .file_name()
-                .to_str()
-                .and_then(|name| ContentHash::parse_hex(name).ok())
-            else {
+        for bucket in fs::read_dir(&self.root).map_err(io_at(&self.root))? {
+            let bucket = bucket.map_err(io_at(&self.root))?;
+            let bucket_name = bucket.file_name();
+            let Some(prefix) = bucket_name.to_str() else {
                 continue;
             };
-            let Ok(metadata) = item.metadata() else {
-                continue;
-            };
-            if !metadata.is_file() {
+            if prefix.len() != 2
+                || !prefix
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            {
                 continue;
             }
-            entries.push(Entry {
-                hash,
-                bytes: metadata.len(),
-                modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-            });
+            let bucket_path = bucket.path();
+            let Ok(bucket_meta) = bucket.metadata() else {
+                continue;
+            };
+            if !bucket_meta.is_dir() {
+                continue;
+            }
+            for item in fs::read_dir(&bucket_path).map_err(io_at(&bucket_path))? {
+                let item = item.map_err(io_at(&bucket_path))?;
+                let tail_name = item.file_name();
+                let Some(tail) = tail_name.to_str() else {
+                    continue;
+                };
+                if tail.len() != 62 {
+                    continue;
+                }
+                let Ok(hash) = ContentHash::parse_hex(&format!("{prefix}{tail}")) else {
+                    continue;
+                };
+                let Ok(metadata) = item.metadata() else {
+                    continue;
+                };
+                if !metadata.is_file() {
+                    continue;
+                }
+                entries.push(Entry {
+                    hash,
+                    bytes: metadata.len(),
+                    modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                });
+            }
         }
         entries.sort_by_key(|entry| entry.hash);
         Ok(entries)
@@ -407,15 +394,7 @@ impl ByteStore {
             None => false,
         };
         if held_is_whole {
-            // THE SAME BYTES TWICE ARE ONE BLOB. The file already at the name
-            // is these bytes, verified, so the copy is dropped rather
-            // than renamed over it.
             fs::remove_file(incoming).map_err(io_at(incoming))?;
-            // STAGED AGAIN IS STAGED NOW. The launch sweep of files no row
-            // claims spares whatever was written since the process started, and
-            // an older file that a staging has just asked for again is one a
-            // command is about to name (#1146). Best effort: a file that will
-            // not take a new time is simply as old as it was.
             let _ = fs::File::options()
                 .write(true)
                 .open(&path)
@@ -428,11 +407,15 @@ impl ByteStore {
             });
         }
         if held.is_some() {
-            // The rotten file goes first: a rename over it is not allowed everywhere.
             fs::remove_file(&path).map_err(io_at(&path))?;
         }
+        if let Some(bucket) = path.parent() {
+            fs::create_dir_all(bucket).map_err(io_at(bucket))?;
+        }
         fs::rename(incoming, &path).map_err(io_at(&path))?;
-        sync_directory(&self.root)?;
+        if let Some(bucket) = path.parent() {
+            sync_directory(bucket)?;
+        }
         Ok(Stored {
             hash,
             bytes,
@@ -461,56 +444,6 @@ impl ByteStore {
             }
         }
         Ok(())
-    }
-
-    /// Adopt the layout before #1080. See the module header.
-    fn adopt_legacy_layout(&self) -> Result<Adopted> {
-        let data = self.root.join("data");
-        let mut adopted = Adopted::default();
-        if data.is_dir() {
-            for item in fs::read_dir(&data).map_err(io_at(&data))? {
-                let item = item.map_err(io_at(&data))?;
-                let name = item.file_name();
-                let Some(hex) = name.to_str().and_then(|name| name.strip_suffix(".data")) else {
-                    continue;
-                };
-                let Ok(hash) = ContentHash::parse_hex(hex) else {
-                    continue;
-                };
-                // A `.bitfield` is how that store marked a blob it held in
-                // part: not a blob, and never adopted as one.
-                if data.join(format!("{hex}.bitfield")).exists() {
-                    adopted.discarded += 1;
-                    continue;
-                }
-                if self.path_of(hash)?.is_some() {
-                    continue;
-                }
-                let path = item.path();
-                let mut file = fs::File::open(&path).map_err(io_at(&path))?;
-                let mut hasher = blake3::Hasher::new();
-                io::copy(&mut file, &mut hasher).map_err(io_at(&path))?;
-                if ContentHash::from_bytes(*hasher.finalize().as_bytes()) == hash {
-                    fs::rename(&path, self.path_for(hash)).map_err(io_at(&path))?;
-                    adopted.blobs += 1;
-                } else {
-                    adopted.discarded += 1;
-                }
-            }
-            sync_directory(&self.root)?;
-            fs::remove_dir_all(&data).map_err(io_at(&data))?;
-        }
-        let temp = self.root.join("temp");
-        if temp.is_dir() {
-            fs::remove_dir_all(&temp).map_err(io_at(&temp))?;
-        }
-        let index = self.root.join("blobs.db");
-        match fs::remove_file(&index) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(io_at(&index)(error)),
-        }
-        Ok(adopted)
     }
 }
 
@@ -697,7 +630,8 @@ mod tests {
         let stored = writer.finish().expect("it ends");
         assert_eq!(stored.hash, hash);
         assert!(!stored.already_held);
-        assert_eq!(stored.path, store.root().join(hash.to_hex()));
+        let hex = hash.to_hex();
+        assert_eq!(stored.path, store.root().join(&hex[..2]).join(&hex[2..]));
         assert_eq!(fs::read(&stored.path).expect("reads"), photograph);
         assert_eq!(
             store.path_of(hash).expect("asks"),
@@ -817,46 +751,5 @@ mod tests {
         ByteStore::open(store.root()).expect("reopens");
         assert!(!stale.exists(), "a crashed write is cleared");
         assert!(live.exists(), "a live writer is never touched");
-    }
-
-    /// THE STORE BEFORE #1080, ADOPTED: a whole blob moves to its name, and a
-    /// partial blob, a file that does not hash to its name, the outboards and
-    /// the index go with the old layout.
-    #[test]
-    fn the_layout_before_1080_is_adopted_once_and_only_whole_verified_blobs_survive() {
-        let dir = tempfile::tempdir().expect("a directory");
-        let root = dir.path().join("vault.bytes");
-        let data = root.join("data");
-        fs::create_dir_all(&data).expect("makes");
-        fs::create_dir_all(root.join("temp")).expect("makes");
-        fs::write(root.join("blobs.db"), b"an index nothing can read").expect("writes");
-
-        let document = b"an edited document, held nowhere else".to_vec();
-        let whole = ContentHash::of(&document);
-        fs::write(data.join(format!("{whole}.data")), &document).expect("writes");
-        fs::write(data.join(format!("{whole}.obao4")), b"outboard").expect("writes");
-        let partial = ContentHash::of(b"a video fetched in part");
-        fs::write(data.join(format!("{partial}.data")), b"a video").expect("writes");
-        fs::write(data.join(format!("{partial}.bitfield")), b"bits").expect("writes");
-        let rotten = ContentHash::of(b"what this file should hold");
-        fs::write(data.join(format!("{rotten}.data")), b"something else").expect("writes");
-
-        let (store, adopted) = ByteStore::open_adopting(&root).expect("opens");
-        assert_eq!(
-            adopted,
-            Adopted {
-                blobs: 1,
-                discarded: 2
-            }
-        );
-        assert_eq!(store.hashes().expect("lists"), vec![whole]);
-        assert_eq!(store.read(whole).expect("reads"), document);
-        assert!(!data.exists(), "the old layout is gone");
-        assert!(!root.join("temp").exists());
-        assert!(!root.join("blobs.db").exists());
-
-        let (_, again) = ByteStore::open_adopting(&root).expect("reopens");
-        assert_eq!(again, Adopted::default(), "adoption happens once");
-        assert_eq!(store.hashes().expect("lists"), vec![whole]);
     }
 }

@@ -13,7 +13,7 @@ pub type Shape = (
     bool,
 );
 
-pub const SHAPES: [Shape; 15] = [
+pub const SHAPES: [Shape; 16] = [
     ("contains", "album", "photo", None, true, false),
     ("contains", "list", "person", None, true, false),
     ("tagged", "*", "tag", None, false, false),
@@ -36,4 +36,5 @@ pub const SHAPES: [Shape; 15] = [
         false,
     ),
     ("depicts", "photo", "person", None, false, false),
+    ("linked", "*", "*", None, false, false),
 ];

@@ -90,6 +90,55 @@ pub struct ServeRecord {
     pub announce: Vec<String>,
 }
 
+/// Write `bytes` to `path` atomically: write a sibling `.tmp`, `sync_all()`,
+/// optionally set Unix permissions, rename into place, and sync the parent dir.
+///
+/// # Errors
+///
+/// Any I/O error creating, syncing, setting permissions, or renaming the file.
+pub(crate) fn atomic_write_synced(
+    path: &Path,
+    bytes: &[u8],
+    unix_mode: Option<u32>,
+) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid path"))?;
+    let staged = path.with_file_name(format!("{file_name}.tmp"));
+    let write_outcome = (|| -> std::io::Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        if let Some(mode) = unix_mode {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(mode);
+        }
+        let mut file = opts.open(&staged)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        if let Some(mode) = unix_mode {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        #[cfg(not(unix))]
+        let _ = unix_mode;
+        drop(file);
+        std::fs::rename(&staged, path)?;
+        if let Some(parent) = path.parent() {
+            crate::server::store::sync_dir(parent)?;
+        }
+        Ok(())
+    })();
+    if write_outcome.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    write_outcome
+}
+
 /// Record the bound address, optional gateway name, and announced addresses
 /// `serve` started with. Written whole and renamed into place, so a reader
 /// never sees half of it; it holds no key.
@@ -103,15 +152,13 @@ pub fn record_served(
     name: Option<&str>,
     announce: &[String],
 ) -> std::io::Result<()> {
-    let staged = data_dir.join(format!("{SERVE_FILE}.tmp"));
     let text = serde_json::to_string(&ServeRecord {
         bind: bound.to_string(),
         name: name.map(str::to_owned),
         announce: announce.to_vec(),
     })
     .map_err(std::io::Error::other)?;
-    std::fs::write(&staged, text)?;
-    std::fs::rename(&staged, data_dir.join(SERVE_FILE))
+    atomic_write_synced(&data_dir.join(SERVE_FILE), text.as_bytes(), None)
 }
 
 /// Record the address `serve` bound.
@@ -281,14 +328,7 @@ fn load_or_mint_nonce_key(data_dir: &Path) -> Result<[u8; 32], OpenError> {
     }
     let key = os_random::<32>()?;
     let io = |error| OpenError::Io(path.display().to_string(), error);
-    let staged = data_dir.join(format!("{NONCE_KEY_FILE}.tmp"));
-    std::fs::write(&staged, key).map_err(io)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600)).map_err(io)?;
-    }
-    std::fs::rename(&staged, &path).map_err(io)?;
+    atomic_write_synced(&path, &key, Some(0o600)).map_err(io)?;
     Ok(key)
 }
 
@@ -455,6 +495,17 @@ impl Shared {
     #[must_use]
     pub fn commits_in_flight(&self) -> bool {
         self.committing.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
+    /// Whether any bundle upload worker is currently streaming or committing.
+    #[must_use]
+    pub fn bundles_in_flight(&self) -> bool {
+        *self
+            .active_bundles
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            > 0
     }
 
     /// Track an active bundle upload / partial-pack commit worker.

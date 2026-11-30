@@ -226,29 +226,6 @@ fn remove_founding_leftovers(side: &Path) {
     }
 }
 
-/// **No plaintext copy of the vault stays beside it** (#1191, V16). An earlier build wrote a
-/// gzipped copy of the whole file, `locker_key` included, to `snapshots/` before a migration and
-/// never read or deleted it. Its files are removed at open, and the directory with them when
-/// nothing else is in it.
-fn remove_pre_migration_copies(path: &Path) {
-    let Some(dir) = path.parent().map(|parent| parent.join("snapshots")) else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with("snapshot-") && name.ends_with(".db.gz")
-            || name.starts_with("snapshot.building")
-        {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-    let _ = std::fs::remove_dir(&dir);
-}
-
 /// Flush a file's contents and length to the disk.
 fn sync_file(path: &Path) -> Result<()> {
     std::fs::File::open(path)?.sync_all()?;
@@ -297,6 +274,10 @@ pub(crate) fn quick_check(connection: &Connection) -> Result<()> {
 
 /// How a vault file was opened.
 pub struct Vault {
+    /// Lazily opened read-only WAL connection seeing the last committed state (exact pre-commit
+    /// snapshot while `connection` holds an uncommitted write transaction). Declared before
+    /// `connection` so Rust always drops it first.
+    snapshot: RefCell<Option<Connection>>,
     connection: Held,
     path: PathBuf,
     schema_version: i64,
@@ -311,10 +292,6 @@ pub struct Vault {
     /// The index's words, read through a cache that checks itself against the
     /// table ([`crate::words`]).
     words: crate::words::Words,
-    /// The statements of the page reads since [`Vault::tap_pages`], while a test
-    /// is asking what they plan to do ([`crate::plans`]); `None` otherwise, which
-    /// is every run that is not a plan test.
-    pub(crate) page_tap: RefCell<Option<Vec<crate::plans::TappedPage>>>,
     /// THE LOCAL CONTENT STORE, where bytes that are not text go.
     ///
     /// `core_content_item.content_uri` is `blob:blake3-<hex>` for anything
@@ -496,10 +473,6 @@ impl Vault {
         if found == head_version() {
             check_schema_connection(&connection, &path)?;
         }
-        // Do not collect snapshot siblings until this generation's schema
-        // identity has been accepted. An unsupported released layout is a
-        // refusal and must leave its surrounding evidence untouched too.
-        remove_pre_migration_copies(&path);
 
         Self::apply_pragmas(&connection)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -552,7 +525,9 @@ impl Vault {
         let index = index_file_path(&self.path);
         let self_id: Option<String> = self
             .connection()
-            .query_row("SELECT self_id FROM vault", [], |row| row.get(0))
+            .query_row("SELECT self_id FROM vault", [], |row| {
+                crate::id::get_id(row, 0)
+            })
             .optional()?;
         match inspect_index(&index, self_id.as_deref())? {
             IndexFile::Current => {}
@@ -638,7 +613,7 @@ impl Vault {
     }
 
     fn wrap(
-        connection: Connection,
+        mut connection: Connection,
         path: PathBuf,
         schema_version: i64,
         clock: Box<dyn Clock>,
@@ -656,12 +631,12 @@ impl Vault {
         // own, to read its pages without holding this one: `pagesource`.)
         Self::apply_pragmas(&connection)?;
         crate::log::guard::install_without_rowid_census(&connection)?;
-        crate::history::install(&connection)?;
         // The lookup tables are fixed from here on: a migration ran on this connection before it
         // was wrapped, and nothing after it may write one (K2).
-        crate::lookups::install(&connection)?;
+        crate::lookups::install(&mut connection)?;
         crate::index::install(&connection)?;
         Ok(Self {
+            snapshot: RefCell::new(None),
             connection: Held(RefCell::new(Some(connection))),
             path,
             schema_version,
@@ -671,7 +646,6 @@ impl Vault {
             pending: RefCell::default(),
             read_depth: Cell::new(0),
             words: crate::words::Words::default(),
-            page_tap: RefCell::new(None),
             blobs: None,
             sweep_listing: RefCell::new(None),
             fresh_open: Cell::new(true),
@@ -804,8 +778,27 @@ impl Vault {
         self.connection.with_exclusive(body)
     }
 
+    /// Borrow (lazily opening on first commit that touches a tracked table) the read-only WAL
+    /// connection that sees the last committed database state.
+    pub(crate) fn snapshot_connection(&self) -> Result<Ref<'_, Connection>> {
+        if self.snapshot.borrow().is_none() {
+            let conn = Connection::open_with_flags(
+                &self.path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            conn.pragma_update(None, "query_only", "ON")?;
+            conn.busy_timeout(std::time::Duration::from_secs(5))?;
+            *self.snapshot.borrow_mut() = Some(conn);
+        }
+        Ok(Ref::map(self.snapshot.borrow(), |slot| {
+            slot.as_ref().expect("snapshot connection just initialized")
+        }))
+    }
+
     /// Close the file, surfacing a failure to close rather than swallowing it.
     pub fn close(self) -> Result<()> {
+        drop(self.snapshot.into_inner());
         self.connection.close().map_err(VaultError::Sqlite)
     }
 
@@ -822,6 +815,7 @@ impl Vault {
     /// `TRUNCATE` here, which folds every frame into the database, and the
     /// connection is closed after it.
     pub fn finish(self) -> Result<()> {
+        drop(self.snapshot.borrow_mut().take());
         // The statistics first: the checkpoint folds what `PRAGMA optimize` wrote
         // into the file, so the `.db` alone carries them.
         self.connection.optimize();
@@ -1236,9 +1230,10 @@ mod tests {
             vault
                 .commit(|tx| {
                     tx.set_producer("test.reopen");
+                    let id_bytes = crate::id::parse_id_bytes(&id)?;
                     tx.insert_entity(&id, crate::model::Kind::Person, label, &now)?;
                     tx.connection()
-                        .execute("INSERT INTO person (id) VALUES (?1)", [&id])?;
+                        .execute("INSERT INTO person (id) VALUES (?1)", [id_bytes])?;
                     Ok(())
                 })
                 .unwrap_or_else(|error| {
@@ -1296,14 +1291,6 @@ mod tests {
                 .expect("a version");
             assert_eq!(rung, 0, "below the head");
         }
-        // What an earlier build left beside a vault it migrated.
-        let old = dir.join("snapshots");
-        std::fs::create_dir_all(&old).expect("a directory");
-        std::fs::write(
-            old.join("snapshot-0123456789abcdef.db.gz"),
-            b"a plaintext copy",
-        )
-        .expect("a copy");
 
         let clock = std::sync::Arc::new(FixedClock::at(1_800_000_000_000));
         let vault = Vault::open_with(
@@ -1321,13 +1308,13 @@ mod tests {
             SeededIds::new("rung").next(),
             "the first id is the injected source's"
         );
-        let stamped: String = vault
+        let stamped: i64 = vault
             .read(|connection| {
                 Ok(connection.query_row("SELECT created_at FROM vault", [], |row| row.get(0))?)
             })
             .expect("a stamp");
         assert_eq!(
-            stamped,
+            crate::clock::format_iso_ms(stamped),
             clock.now_text(),
             "the injected clock stamped the write"
         );
@@ -1360,7 +1347,6 @@ mod tests {
                 .all(|name| name.starts_with("vault.db") || name.starts_with("vault.index.db")),
             "no file other than the vault, its index file and their sidecars: {names:?}"
         );
-        assert!(!old.exists(), "the earlier build's copies are gone");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

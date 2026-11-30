@@ -16,18 +16,29 @@ CREATE VIRTUAL TABLE search USING fts5(
   tokenize = "unicode61 remove_diacritics 2");
 CREATE VIRTUAL TABLE search_vocab USING fts5vocab(search, row);
 
--- What a live item said in an EARLIER VERSION (#1185), keyed `entity.n << 24 | revision.seq`. K3:
--- a Locker item's earlier versions are searched like any app's, by their PLAIN text only; ciphertext
--- is never tokenised here or into `search_word`. A trashed entity has no row here.
+-- Compact copy of each live entity's indexed plain text (`rowid` is `entity.n`), so snippet
+-- rendering reads one row instead of rebuilding `text_of`. Never holds sealed Locker plaintext.
+CREATE TABLE search_doc (
+  rowid INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  body  TEXT NOT NULL
+) STRICT;
+
+-- What a live item said in an EARLIER VERSION (#1185), mapped by `search_past_doc` (sharing
+-- `rowid`). K3: a Locker item's earlier versions are searched like any app's, by their PLAIN text
+-- only; ciphertext is never tokenised here. A trashed entity has no row here.
 CREATE VIRTUAL TABLE search_past USING fts5(
   title, body, content = '', contentless_delete = 1, prefix = '2 3',
   tokenize = "unicode61 remove_diacritics 2");
 CREATE VIRTUAL TABLE search_past_vocab USING fts5vocab(search_past, row);
 
--- The words the index holds, in the order they first arrived: a list a correction reads whole.
-CREATE TABLE search_word (
-  n    INTEGER PRIMARY KEY,
-  word TEXT NOT NULL UNIQUE
+CREATE TABLE search_past_doc (
+  rowid        INTEGER PRIMARY KEY,
+  entity_n     INTEGER NOT NULL,
+  revision_seq INTEGER NOT NULL,
+  title        TEXT NOT NULL,
+  body         TEXT NOT NULL,
+  UNIQUE (entity_n, revision_seq)
 ) STRICT;
 
 -- ALERTS (#1188, A5): the index of "what fires next". One row per reminder (D2): the writer keeps
@@ -36,7 +47,7 @@ CREATE TABLE search_word (
 -- says how `fire_key` reads: 'fixed' is a UTC instant, 'floating' a wall clock. A repeating item holds
 -- its NEXT firing and the launch and idle passes move it on. A snoozed task's one alert is its snooze.
 CREATE TABLE alert (
-  reminder_id TEXT NOT NULL PRIMARY KEY,
+  reminder_id BLOB NOT NULL PRIMARY KEY CHECK (length(reminder_id) = 16),
   -- The owning entity's `n` (never reused, A18): a purge leaves no reminder to name, only the number.
   n           INTEGER NOT NULL,
   timing      TEXT NOT NULL CHECK (timing IN ('fixed','floating')),

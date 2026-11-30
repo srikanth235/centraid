@@ -248,9 +248,11 @@ async fn a_frame_that_is_not_its_digest_stores_nothing_and_the_next_goes_on() {
     assert_eq!(answer.stored(), 1);
     let packs = gateway.shared().store().pack_files().expect("lists");
     assert_eq!(packs.len(), 1);
+    let pack_magic = centraid_gateway::server::store::PACK_MAGIC.len() as u64;
+    let entry_hdr = centraid_gateway::server::store::PACK_ENTRY_HEADER_BYTES;
     assert_eq!(
         packs[0].len,
-        honest.bytes.len() as u64,
+        pack_magic + entry_hdr + honest.bytes.len() as u64,
         "lying frame bytes were truncated out of the packfile before commit"
     );
     assert_eq!(
@@ -403,9 +405,11 @@ async fn a_bundle_cut_mid_stream_commits_completed_frames_before_the_cut() {
 
     let packs = gateway.shared().store().pack_files().expect("lists");
     assert_eq!(packs.len(), 1);
+    let pack_magic = centraid_gateway::server::store::PACK_MAGIC.len() as u64;
+    let entry_hdr = centraid_gateway::server::store::PACK_ENTRY_HEADER_BYTES;
     assert_eq!(
         packs[0].len,
-        (f0.bytes.len() + f1.bytes.len()) as u64,
+        pack_magic + 2 * entry_hdr + (f0.bytes.len() + f1.bytes.len()) as u64,
         "partial trailing bytes of f2 were truncated before promotion"
     );
     assert!(

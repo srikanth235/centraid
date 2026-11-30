@@ -1149,7 +1149,10 @@ fn unstreamed_os_original_blocks_oroot_confirmation_until_streamed() {
         .commit(|tx| {
             tx.connection().execute(
                 "INSERT INTO blob (hash, size) VALUES (?1, ?2)",
-                centraid_vault::rusqlite::params![os_hash.to_hex(), os_bytes.len() as i64],
+                centraid_vault::rusqlite::params![
+                    os_hash.as_bytes().as_slice(),
+                    os_bytes.len() as i64
+                ],
             )?;
             Ok(())
         })
@@ -1335,4 +1338,231 @@ fn retention_collect_visits_shared_blobs_subtrees_once_across_kept_snapshots() {
     let env = rig.env(T0 + 6 * day);
     let outcome = retention::collect(&env, &store).expect("collects");
     assert!(matches!(outcome, Collected::Done { .. }));
+}
+
+#[test]
+fn vault_exceeding_staging_budget_backs_up_cleanly_via_range_streaming() {
+    struct PinCheckingStore {
+        inner: MemoryStore,
+    }
+    impl Store for PinCheckingStore {
+        fn gateway_id(&self) -> &str {
+            self.inner.gateway_id()
+        }
+        fn exists(&self, names: &[Name]) -> Result<Vec<Name>, StoreError> {
+            assert_eq!(
+                centraid_vault::pagesource::live_pins(),
+                0,
+                "pin must not be held during exists()"
+            );
+            self.inner.exists(names)
+        }
+        fn bundle(&self, parts: &[Outgoing]) -> Result<Vec<(Name, FrameAnswer)>, StoreError> {
+            assert_eq!(
+                centraid_vault::pagesource::live_pins(),
+                0,
+                "pin must not be held during bundle()"
+            );
+            self.inner.bundle(parts)
+        }
+        fn get(&self, name: &Name, sink: &mut dyn std::io::Write) -> Result<u64, StoreError> {
+            self.inner.get(name, sink)
+        }
+        fn check_name(&self, name: &Name) -> Result<NameCheck, StoreError> {
+            self.inner.check_name(name)
+        }
+        fn head(&self) -> Result<Option<Head>, StoreError> {
+            self.inner.head()
+        }
+        fn generation(&self) -> u64 {
+            self.inner.generation()
+        }
+        fn set_head(
+            &self,
+            root: &Name,
+            expected: Option<&Name>,
+            taken_at_ms: u64,
+            writes: u64,
+        ) -> Result<Head, StoreError> {
+            self.inner.set_head(root, expected, taken_at_ms, writes)
+        }
+        fn snapshots(&self) -> Result<Vec<SnapshotEntry>, StoreError> {
+            self.inner.snapshots()
+        }
+        fn list(&self, after: Option<&Name>, limit: usize) -> Result<Vec<ObjectEntry>, StoreError> {
+            self.inner.list(after, limit)
+        }
+        fn delete(
+            &self,
+            names: &[Name],
+            expected_head: Option<&Name>,
+        ) -> Result<Deleted, StoreError> {
+            self.inner.delete(names, expected_head)
+        }
+        fn held(&self, after: Option<&Name>, limit: usize) -> Result<Vec<HeldEntry>, StoreError> {
+            self.inner.held(after, limit)
+        }
+        fn undo(&self, names: Option<&[Name]>) -> Result<u64, StoreError> {
+            self.inner.undo(names)
+        }
+    }
+
+    let rig = Rig::new("overflow_engine");
+    // Insert high-entropy notes so sealed ranges stay large after compression and exceed 150 KiB.
+    for i in 0..300_u64 {
+        let mut buf = [0_u8; 1024];
+        blake3::Hasher::new()
+            .update(b"overflow_engine")
+            .update(&i.to_le_bytes())
+            .finalize_xof()
+            .fill(&mut buf);
+        backup_support::common::insert_note(rig.vault(), &hex::encode(buf)).expect("commits");
+    }
+
+    let store = PinCheckingStore {
+        inner: MemoryStore::new("home-overflow"),
+    };
+    store.inner.set_clock_ms(T0 * 2);
+    rig.pair(&store.inner);
+
+    // Staging budget holds ~2 sealed 64 KiB ranges, far smaller than the vault's dirty ranges.
+    let small_staging = centraid_vault::backup::staging::Staging::open(
+        rig.scratch.join("small.staging"),
+        150 * 1024,
+    )
+    .expect("small staging");
+
+    let taken = centraid_vault::backup::snapshot::take(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        &rig.directory,
+        centraid_vault::backup::snapshot::Options::at(T0),
+    )
+    .expect("initial snapshot succeeds past staging budget");
+    let root = tree::root_of(&rig.state, &taken.root).expect("root");
+    assert!(
+        root.range_count() > 5,
+        "expected many ranges, got {}",
+        root.range_count()
+    );
+    assert!(
+        (small_staging.names().expect("names").len() as u64) < root.range_count(),
+        "some ranges must remain unstaged for streaming"
+    );
+
+    // 1. Complete backup cleanly via staged + streamed ranges.
+    let env = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        Policy::WIFI,
+        T0,
+    );
+    let mut pass = GatewayPass::new(&env, &store).expect("pass");
+    while matches!(pass.step().expect("step"), Step::Worked | Step::Restarted) {}
+    assert!(
+        pass.is_over() && pass.stop_reason().is_none(),
+        "expected clean completion, got {:?}",
+        pass.stop_reason()
+    );
+    assert_eq!(centraid_vault::pagesource::live_pins(), 0);
+    assert_eq!(
+        gateway(&rig, &store.inner).conf.map(|(n, _)| n),
+        Some(taken.root.name)
+    );
+    engine::housekeeping(&env, &[]).expect("housekeeping");
+    assert_eq!(small_staging.used().expect("used"), 0);
+
+    // 2. If an unstaged range mutates before a new gateway streams it, the pass stops with
+    //    `Stop::Restage`, and a fresh `restage_all` snapshot + pass completes cleanly.
+    let store_b = PinCheckingStore {
+        inner: MemoryStore::new("office-overflow"),
+    };
+    store_b.inner.set_clock_ms(T0 * 2);
+    rig.pair(&store_b.inner);
+
+    let snap2 = centraid_vault::backup::snapshot::take(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        &rig.directory,
+        centraid_vault::backup::snapshot::Options {
+            restage_all: true,
+            force_full: true,
+            ..centraid_vault::backup::snapshot::Options::at(T0 + 60_000)
+        },
+    )
+    .expect("restage snapshot succeeds past staging budget");
+    // Mutate the vault broadly so unstaged ranges diverge from `snap2`.
+    rig.grow(40, "post_snap2_mutation");
+
+    let env2 = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        Policy::WIFI,
+        T0 + 60_000,
+    );
+    let mut pass_b = GatewayPass::new(&env2, &store_b).expect("pass_b");
+    let mut stopped_reason = None;
+    loop {
+        match pass_b.step().expect("step") {
+            Step::Worked | Step::Restarted => {}
+            Step::Stopped(stop) => {
+                stopped_reason = Some(stop);
+                break;
+            }
+            Step::Done => break,
+        }
+    }
+    assert_eq!(
+        stopped_reason,
+        Some(engine::Stop::Restage),
+        "diverged unstaged range must trigger Stop::Restage"
+    );
+    assert_eq!(centraid_vault::pagesource::live_pins(), 0);
+
+    // Take a fresh snapshot at the current vault state and complete backup for store_b.
+    let snap3 = centraid_vault::backup::snapshot::take(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        &rig.directory,
+        centraid_vault::backup::snapshot::Options {
+            restage_all: true,
+            force_full: true,
+            ..centraid_vault::backup::snapshot::Options::at(T0 + 120_000)
+        },
+    )
+    .expect("fresh snapshot succeeds");
+    assert_ne!(snap3.root.name, snap2.root.name);
+    let env3 = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &small_staging,
+        Policy::WIFI,
+        T0 + 120_000,
+    );
+    let mut pass_b2 = GatewayPass::new(&env3, &store_b).expect("pass_b2");
+    while matches!(
+        pass_b2.step().expect("step"),
+        Step::Worked | Step::Restarted
+    ) {}
+    assert!(
+        pass_b2.is_over() && pass_b2.stop_reason().is_none(),
+        "retry pass after Restage must complete cleanly, got {:?}",
+        pass_b2.stop_reason()
+    );
+    assert_eq!(
+        gateway(&rig, &store_b.inner).conf.map(|(n, _)| n),
+        Some(snap3.root.name)
+    );
+    assert_eq!(centraid_vault::pagesource::live_pins(), 0);
 }

@@ -3,8 +3,8 @@
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::entity as entity_reads;
-use centraid_domain::page::{PageCursor, PageRequest};
 use centraid_domain::read::Args;
+use centraid_search::page::{PageCursor, PageRequest};
 use centraid_search::{Answer as SearchAnswer, SearchRequest};
 use serde_json::json;
 

@@ -60,8 +60,6 @@ struct State {
     /// the shell learns a stall ended without ever learning it began, which is
     /// the one health report it actually needs.
     stall_unreported: bool,
-    /// The seat's distance behind the gateway, for the health event.
-    behind: u64,
 }
 
 /// The queue itself. Shared between the producer (sync, the applier) and the
@@ -89,16 +87,9 @@ impl EventQueue {
                 closed: false,
                 stalled: false,
                 stall_unreported: false,
-                behind: 0,
             }),
             signal: Condvar::new(),
         }
-    }
-
-    /// Record how far behind the gateway this seat is, for health events.
-    pub fn set_behind(&self, behind: u64) {
-        let mut state = self.lock();
-        state.behind = behind;
     }
 
     /// Offer an event. Returns `false` when the queue is full — which is the
@@ -369,28 +360,15 @@ impl ChangeFeed {
             })),
         });
     }
-
-    /// How far behind this vault's last upload is, as a display number.
-    pub fn behind(&self, behind: i64) {
-        // RECORDED, NOT PUSHED. A health event is a SAMPLE, and the queue emits
-        // one when it has something to say — a stall beginning or ending. A
-        // pass that pushed one per window would spend the bounded queue on
-        // saying "still fine" to a shell that can already see its own rows.
-        self.queue.set_behind(u64::try_from(behind).unwrap_or(0));
-    }
 }
 
 /// One health sample off the queue's current state.
-///
-/// A function so the four places that report health cannot disagree about what
-/// `queue_depth` or `behind` mean.
 fn health_event(state: &State, stalled: bool) -> Event {
     Event {
         kind: Some(event::Kind::Health(HealthEvent {
             queue_depth: u32::try_from(state.queue.len()).unwrap_or(u32::MAX),
             capacity: u32::try_from(EVENT_QUEUE_CAP).unwrap_or(u32::MAX),
             stalled,
-            behind: state.behind,
         })),
     }
 }
@@ -459,7 +437,6 @@ mod tests {
                 queue_depth: 0,
                 capacity: EVENT_QUEUE_CAP as u32,
                 stalled,
-                behind: 0,
             })),
         }
     }
@@ -619,32 +596,12 @@ mod tests {
         assert!(!queue.is_stalled());
     }
 
-    #[test]
-    fn the_health_event_carries_the_seats_distance_behind() {
-        let queue = EventQueue::new();
-        queue.set_behind(4_000);
-        queue.push(health(false));
-        for index in 0..(EVENT_QUEUE_CAP - 1) {
-            queue.push(change(&format!("t{index}"), &["k"]));
-        }
-        assert!(!queue.push(change("over", &["k"])));
-        let Next::Event(Event {
-            kind: Some(event::Kind::Health(reported)),
-        }) = queue.next(Duration::from_millis(10))
-        else {
-            panic!("the replaced health event is at the head");
-        };
-        assert!(reported.stalled);
-        assert_eq!(reported.behind, 4_000);
-    }
-
     /// A QUEUE FULL OF CHANGE EVENTS still reports its stall — later, on the
     /// first slot a drain frees. Dropping a change event to make room for the
     /// report would be the cure being the disease.
     #[test]
     fn a_stall_with_no_health_slot_is_reported_on_the_next_drain() {
         let queue = EventQueue::new();
-        queue.set_behind(77);
         for index in 0..EVENT_QUEUE_CAP {
             queue.push(change(&format!("t{index}"), &["k"]));
         }
@@ -667,7 +624,6 @@ mod tests {
         while let Next::Event(event) = queue.next(Duration::from_millis(1)) {
             if let Some(event::Kind::Health(reported)) = event.kind {
                 if reported.stalled {
-                    assert_eq!(reported.behind, 77);
                     saw_stall = true;
                 } else {
                     saw_resume = true;

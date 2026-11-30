@@ -22,7 +22,7 @@ use centraid_search::{Answer as Found, Principal, Search, SearchError, SearchReq
 use centraid_vault::Vault;
 use centraid_vault::chat::{StoredAttachment, StoredCard, StoredMessage, ThreadRow};
 
-use super::{RecordingSearch, VaultDoor, corrected_search, filled, settle};
+use super::{RecordingSearch, SearchFailure, corrected_search, filled, settle};
 use crate::error::{CoreError, Result};
 
 type Answer = wire::app_query_response::Answer;
@@ -167,7 +167,7 @@ fn limit_of(asked: &wire::ChatThreadsRequest) -> usize {
 /// `chat.threads`: the list, or — with a `term` — the threads the term finds.
 pub(crate) fn threads(
     vault: &Vault,
-    door: &VaultDoor<'_>,
+    failure: &SearchFailure,
     asked: &wire::ChatThreadsRequest,
 ) -> Result<Answer> {
     let limit = limit_of(asked);
@@ -192,7 +192,7 @@ pub(crate) fn threads(
         };
         let search = RecordingSearch {
             inner: &index,
-            door,
+            failure,
         };
         Ok(Ok(corrected_search(
             &search,
@@ -212,7 +212,6 @@ pub(crate) fn threads(
                             Some(centraid_domain::Denial {
                                 code: denial.code,
                                 message: denial.message,
-                                revoked_at: denial.revoked_at,
                             }),
                         ));
                     }
@@ -226,14 +225,14 @@ pub(crate) fn threads(
                 match vault.chat_thread_rows(&ids) {
                     Ok(rows) => Ok((rows, None)),
                     Err(error) => {
-                        door.keep(error.into());
+                        failure.keep(error.into());
                         Ok((Vec::new(), None))
                     }
                 }
             },
         )))
     })??;
-    settle(door, found, |(rows, corrected)| {
+    settle(failure, found, |(rows, corrected)| {
         Answer::ChatThreads(wire::ChatThreads {
             threads: rows.into_iter().map(row_to_wire).collect(),
             corrected,

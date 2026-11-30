@@ -1,9 +1,11 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, desc, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int, param, read,
+};
 
-use super::{Trashed, trash};
+use super::{Trashed, blob_hash, id, instant, instant_or_text, opt_id, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteRow {
@@ -20,10 +22,10 @@ pub struct NoteRow {
 impl NoteRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            parent_id: row.get("parent_id")?,
-            at: row.get("at")?,
+            parent_id: opt_id(row, "parent_id")?,
+            at: instant_or_text(row, "at")?,
             pinned: row.get("pinned")?,
             journal_on: row.get("journal_on")?,
             head: row.get::<_, Option<String>>("head")?.unwrap_or_default(),
@@ -49,11 +51,11 @@ pub struct NoteDetail {
 impl NoteDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            parent_id: row.get("parent_id")?,
-            created_at: row.get("created_at")?,
-            updated_at: row.get("updated_at")?,
+            parent_id: opt_id(row, "parent_id")?,
+            created_at: instant(row, "created_at")?,
+            updated_at: instant(row, "updated_at")?,
             pinned: row.get("pinned")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
@@ -77,9 +79,9 @@ pub struct NoteAsset {
 impl NoteAsset {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            note_id: row.get("note_id")?,
-            blob: row.get("blob")?,
+            id: id(row, "id")?,
+            note_id: id(row, "note_id")?,
+            blob: blob_hash(row, "blob")?,
             name: row.get("name")?,
             media_type: row.get("media_type")?,
             position: row.get("position")?,
@@ -101,7 +103,7 @@ impl MentionRow {
         Ok(Self {
             ordinal: row.get("ordinal")?,
             wikilink: row.get("wikilink")?,
-            to_id: row.get("to_id")?,
+            to_id: opt_id(row, "to_id")?,
             target_title: row.get("target_title")?,
             target_kind: row.get("target_kind")?,
         })
@@ -120,9 +122,9 @@ pub struct NotebookRow {
 impl NotebookRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
-            parent_id: row.get("parent_id")?,
+            parent_id: opt_id(row, "parent_id")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
         })
@@ -140,7 +142,7 @@ pub struct TagRow {
 impl TagRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             key: row.get("key")?,
             color: row.get("color")?,
@@ -158,7 +160,7 @@ pub struct SuggestCandidate {
 impl SuggestCandidate {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             kind: row.get("kind")?,
             title: row.get("title")?,
         })
@@ -180,140 +182,73 @@ pub const LIST: Read<NoteRow> = read(
         reads: &["entity", "note"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     NoteRow::of,
 );
 
-/// Notes with an explicit title, in the first stream of global display-title order.
+/// Notes in global display-title order (`note.sort_title`, indexed by `note_by_sort_title`).
 pub const LIST_BY_TITLE: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.list_by_title",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.title AS title_key, \
+        sql: "SELECT n.id, n.sort_title AS title, n.sort_title AS title_key, \
                      e.parent_id, e.updated_at AS at, e.pinned_at IS NOT NULL AS pinned, n.journal_on, \
                      substr(n.body, 1, 600) AS head \
-              FROM entity e INDEXED BY entity_note_by_title_nocase JOIN note n ON n.id = e.id \
-              WHERE e.kind = 'note' AND e.title <> '' AND e.deleted_at IS NULL \
-                AND e.title COLLATE NOCASE >= :a COLLATE NOCASE \
-                AND ((e.title COLLATE NOCASE), e.id) > (:a COLLATE NOCASE, :b) \
-              ORDER BY e.title COLLATE NOCASE ASC, e.id ASC LIMIT :n",
+              FROM note n INDEXED BY note_by_sort_title CROSS JOIN entity e ON e.id = n.id \
+              WHERE e.kind = 'note' AND e.deleted_at IS NULL \
+                AND n.sort_title COLLATE NOCASE >= :a COLLATE NOCASE \
+                AND ((n.sort_title COLLATE NOCASE), n.id) > (:a COLLATE NOCASE, :b) \
+              ORDER BY n.sort_title COLLATE NOCASE ASC, n.id ASC LIMIT :n",
         params: &[],
         reads: &["entity", "note"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title_key", "a"), asc("id", "b")],
+        cursor: &[asc("title_key", "a"), asc_id("id", "b")],
     },
     NoteRow::of,
 );
 
-/// Notes without a stored title, ordered by their bounded first-line display title.
-pub const LIST_BY_BODY_TITLE: Read<NoteRow> = read(
-    ReadDecl {
-        name: "notes.list_by_body_title",
-        shape: Shape::PagedList,
-        sql: "SELECT n.id, COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') AS title, \
-                     COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') AS title_key, \
-                     e.parent_id, e.updated_at AS at, e.pinned_at IS NOT NULL AS pinned, n.journal_on, \
-                     substr(n.body, 1, 600) AS head \
-              FROM note n INDEXED BY note_by_display_title CROSS JOIN entity e ON e.id = n.id \
-              WHERE e.kind = 'note' AND e.title = '' AND e.deleted_at IS NULL \
-                AND COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE >= :a COLLATE NOCASE \
-                AND ((COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE), n.id) > (:a COLLATE NOCASE, :b) \
-              ORDER BY COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE ASC, n.id ASC LIMIT :n",
-        params: &[],
-        reads: &["entity", "note"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[asc("title_key", "a"), asc("id", "b")],
-    },
-    NoteRow::of,
-);
-
-/// Explicitly titled pinned notes in the global display-title order.
+/// Pinned notes in global display-title order (`note.sort_title`).
 pub const PINNED_BY_TITLE: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.pinned_by_title",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.title AS title_key, \
+        sql: "SELECT n.id, n.sort_title AS title, n.sort_title AS title_key, \
                      e.parent_id, e.pinned_at AS at, 1 AS pinned, n.journal_on, \
                      substr(n.body, 1, 600) AS head \
-              FROM entity e INDEXED BY entity_note_by_title_nocase JOIN note n ON n.id = e.id \
-              WHERE e.kind = 'note' AND e.title <> '' AND e.pinned_at IS NOT NULL AND e.deleted_at IS NULL \
-                AND e.title COLLATE NOCASE >= :a COLLATE NOCASE \
-                AND ((e.title COLLATE NOCASE), e.id) > (:a COLLATE NOCASE, :b) \
-              ORDER BY e.title COLLATE NOCASE ASC, e.id ASC LIMIT :n",
+              FROM note n INDEXED BY note_by_sort_title CROSS JOIN entity e ON e.id = n.id \
+              WHERE e.kind = 'note' AND e.pinned_at IS NOT NULL AND e.deleted_at IS NULL \
+                AND n.sort_title COLLATE NOCASE >= :a COLLATE NOCASE \
+                AND ((n.sort_title COLLATE NOCASE), n.id) > (:a COLLATE NOCASE, :b) \
+              ORDER BY n.sort_title COLLATE NOCASE ASC, n.id ASC LIMIT :n",
         params: &[],
         reads: &["entity", "note"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title_key", "a"), asc("id", "b")],
+        cursor: &[asc("title_key", "a"), asc_id("id", "b")],
     },
     NoteRow::of,
 );
 
-pub const PINNED_BY_BODY_TITLE: Read<NoteRow> = read(
-    ReadDecl {
-        name: "notes.pinned_by_body_title",
-        shape: Shape::PagedList,
-        sql: "SELECT n.id, COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') AS title, \
-                     COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') AS title_key, \
-                     e.parent_id, e.pinned_at AS at, 1 AS pinned, n.journal_on, \
-                     substr(n.body, 1, 600) AS head \
-              FROM note n INDEXED BY note_by_display_title CROSS JOIN entity e ON e.id = n.id \
-              WHERE e.kind = 'note' AND e.title = '' AND e.pinned_at IS NOT NULL AND e.deleted_at IS NULL \
-                AND COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE >= :a COLLATE NOCASE \
-                AND ((COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE), n.id) > (:a COLLATE NOCASE, :b) \
-              ORDER BY COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE ASC, n.id ASC LIMIT :n",
-        params: &[],
-        reads: &["entity", "note"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[asc("title_key", "a"), asc("id", "b")],
-    },
-    NoteRow::of,
-);
-
-/// Explicitly titled journal notes in the global display-title order.
+/// Journal notes in global display-title order (`note.sort_title`).
 pub const JOURNAL_BY_TITLE: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.journal_by_title",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.title AS title_key, \
+        sql: "SELECT n.id, n.sort_title AS title, n.sort_title AS title_key, \
                      e.parent_id, n.journal_on AS at, e.pinned_at IS NOT NULL AS pinned, n.journal_on, \
                      substr(n.body, 1, 600) AS head \
-              FROM entity e INDEXED BY entity_note_by_title_nocase JOIN note n ON n.id = e.id \
-              WHERE e.kind = 'note' AND e.title <> '' AND n.journal_on IS NOT NULL AND e.deleted_at IS NULL \
-                AND e.title COLLATE NOCASE >= :a COLLATE NOCASE \
-                AND ((e.title COLLATE NOCASE), e.id) > (:a COLLATE NOCASE, :b) \
-              ORDER BY e.title COLLATE NOCASE ASC, e.id ASC LIMIT :n",
+              FROM note n INDEXED BY note_by_sort_title CROSS JOIN entity e ON e.id = n.id \
+              WHERE e.kind = 'note' AND n.journal_on IS NOT NULL AND e.deleted_at IS NULL \
+                AND n.sort_title COLLATE NOCASE >= :a COLLATE NOCASE \
+                AND ((n.sort_title COLLATE NOCASE), n.id) > (:a COLLATE NOCASE, :b) \
+              ORDER BY n.sort_title COLLATE NOCASE ASC, n.id ASC LIMIT :n",
         params: &[],
         reads: &["entity", "note"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title_key", "a"), asc("id", "b")],
-    },
-    NoteRow::of,
-);
-
-pub const JOURNAL_BY_BODY_TITLE: Read<NoteRow> = read(
-    ReadDecl {
-        name: "notes.journal_by_body_title",
-        shape: Shape::PagedList,
-        sql: "SELECT n.id, COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') AS title, \
-                     COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') AS title_key, \
-                     e.parent_id, n.journal_on AS at, e.pinned_at IS NOT NULL AS pinned, n.journal_on, \
-                     substr(n.body, 1, 600) AS head \
-              FROM note n INDEXED BY note_by_display_title CROSS JOIN entity e ON e.id = n.id \
-              WHERE e.kind = 'note' AND e.title = '' AND n.journal_on IS NOT NULL AND e.deleted_at IS NULL \
-                AND COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE >= :a COLLATE NOCASE \
-                AND ((COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE), n.id) > (:a COLLATE NOCASE, :b) \
-              ORDER BY COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled') COLLATE NOCASE ASC, n.id ASC LIMIT :n",
-        params: &[],
-        reads: &["entity", "note"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[asc("title_key", "a"), asc("id", "b")],
+        cursor: &[asc("title_key", "a"), asc_id("id", "b")],
     },
     NoteRow::of,
 );
@@ -333,7 +268,7 @@ pub const PINNED: Read<NoteRow> = read(
         reads: &["entity", "note"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     NoteRow::of,
 );
@@ -353,7 +288,7 @@ pub const IN_NOTEBOOK: Read<NoteRow> = read(
         reads: &["entity", "note"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     NoteRow::of,
 );
@@ -373,7 +308,7 @@ pub const JOURNAL: Read<NoteRow> = read(
         reads: &["note", "entity"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc("at", "a"), desc_id("id", "b")],
     },
     NoteRow::of,
 );
@@ -479,7 +414,7 @@ pub const TAGS_PAGE: Read<TagRow> = read(
         reads: &["concept", "entity"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("key", "after_key"), asc("id", "after_id")],
+        cursor: &[asc("key", "after_key"), asc_id("id", "after_id")],
     },
     TagRow::of,
 );
@@ -515,7 +450,7 @@ pub const BY_TAG: Read<NoteRow> = read(
         reads: &["edge", "entity", "note"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("id", "after")],
+        cursor: &[desc_id("id", "after")],
     },
     NoteRow::of,
 );
@@ -563,14 +498,11 @@ pub const TRASH: Read<Trashed> = trash!("notes.trash", "'note', 'notebook', 'lis
 pub const READS: &[ReadDecl] = &[
     LIST.decl,
     LIST_BY_TITLE.decl,
-    LIST_BY_BODY_TITLE.decl,
     PINNED.decl,
     PINNED_BY_TITLE.decl,
-    PINNED_BY_BODY_TITLE.decl,
     IN_NOTEBOOK.decl,
     JOURNAL.decl,
     JOURNAL_BY_TITLE.decl,
-    JOURNAL_BY_BODY_TITLE.decl,
     BY_ID.decl,
     ASSETS.decl,
     MENTIONS.decl,

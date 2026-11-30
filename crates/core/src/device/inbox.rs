@@ -272,7 +272,25 @@ fn drained(inbox: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+const MAX_TEXT_PAYLOAD_BYTES: u64 = 16 * 1024 * 1024;
+static LEDGER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static NEXT_LEDGER_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn read_text_payload(path: &Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_TEXT_PAYLOAD_BYTES {
+        return Err(format!(
+            "shared text file exceeds {} bytes",
+            MAX_TEXT_PAYLOAD_BYTES
+        ));
+    }
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
 fn remember(inbox: &Path, uuid: &str) -> Result<(), String> {
+    let _guard = LEDGER_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut seen = drained(inbox);
     if !seen.iter().any(|id| id == uuid) {
         seen.push(uuid.to_owned());
@@ -280,9 +298,26 @@ fn remember(inbox: &Path, uuid: &str) -> Result<(), String> {
     let from = seen.len().saturating_sub(LEDGER_MOST);
     let record = json!({ "v": 1, "uuids": &seen[from..] });
     let file = inbox.join(LEDGER);
-    let temp = file.with_extension("tmp");
-    std::fs::write(&temp, record.to_string()).map_err(|e| e.to_string())?;
-    std::fs::rename(&temp, &file).map_err(|e| e.to_string())
+    let seq = NEXT_LEDGER_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = inbox.join(format!(".{LEDGER}-{}-{seq}.tmp", std::process::id()));
+    let mut out = std::fs::File::create(&temp).map_err(|e| e.to_string())?;
+    if let Err(error) = std::io::Write::write_all(&mut out, record.to_string().as_bytes())
+        .and_then(|()| out.sync_all())
+    {
+        drop(out);
+        let _ = std::fs::remove_file(&temp);
+        return Err(error.to_string());
+    }
+    drop(out);
+    if let Err(error) = std::fs::rename(&temp, &file) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error.to_string());
+    }
+    #[cfg(unix)]
+    if let Ok(dir) = std::fs::File::open(inbox) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
 }
 
 fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String> {
@@ -292,7 +327,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
     let named = label(manifest, &item.uuid);
     match route {
         Route::Note => {
-            let raw = std::fs::read_to_string(&payload).map_err(|e| e.to_string())?;
+            let raw = read_text_payload(&payload)?;
             let body = raw.trim();
             let title = title_of(body, crate::words::share_in_title_shared());
             let text = if body.starts_with('#') || manifest.kind == Type::Url {
@@ -342,7 +377,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
             }
         }
         Route::Vcard => {
-            let cards = std::fs::read_to_string(&payload).map_err(|e| e.to_string())?;
+            let cards = read_text_payload(&payload)?;
             filer.command(
                 "person.import_vcf",
                 &json!({ "cards": cards, "arrived_via": "vcard", "arrived_label": named }),
@@ -350,7 +385,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
             )?;
         }
         Route::CsvPeople => {
-            let csv = std::fs::read_to_string(&payload).map_err(|e| e.to_string())?;
+            let csv = read_text_payload(&payload)?;
             filer.command(
                 "person.import_csv",
                 &json!({ "csv": csv, "arrived_via": "csv", "arrived_label": named }),
@@ -358,7 +393,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
             )?;
         }
         Route::Ics => {
-            let text = std::fs::read_to_string(&payload).map_err(|e| e.to_string())?;
+            let text = read_text_payload(&payload)?;
             let calendar = parse_ics_calendar(&text);
             if calendar.events.is_empty() {
                 return Err("no events found in calendar file".to_owned());

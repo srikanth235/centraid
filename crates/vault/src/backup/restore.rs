@@ -240,7 +240,23 @@ impl<'a> Restore<'a> {
                         body: tree::BlobsBody::Children(children),
                         ..
                     }) => stack.extend(children.into_iter().map(|(_, child)| child)),
-                    Node::Blobs(_) | Node::Leaf(_) => {}
+                    Node::Blobs(tree::BlobsNode {
+                        body: tree::BlobsBody::Entries(entries),
+                        ..
+                    }) => {
+                        for entry in entries {
+                            if let tree::ChunksRef::Indirect(chunks_ref) = entry.original {
+                                stack.push(chunks_ref);
+                            }
+                            if let tree::ChunksRef::Indirect(chunks_ref) = entry.thumbnail {
+                                stack.push(chunks_ref);
+                            }
+                        }
+                    }
+                    Node::Chunks(tree::ChunksNode {
+                        next: Some(next), ..
+                    }) => stack.push(next),
+                    Node::Chunks(tree::ChunksNode { next: None, .. }) | Node::Leaf(_) => {}
                     Node::Root(_) => return Err(invariant("a root inside a tree")),
                 }
             }
@@ -434,14 +450,16 @@ impl<'a> Restore<'a> {
             });
         }
         checks.push(Check { name: "schema" });
-        let census: BTreeMap<String, u64> = crate::pagesource::census_of(&connection)?
-            .into_iter()
-            .map(|(table, rows)| (table, u64::try_from(rows).unwrap_or(0)))
-            .collect();
-        if census != self.root.census {
-            return Err(failure("census", "the rows are not the ones the root counted").into());
+        if !self.root.census.is_empty() {
+            let census: BTreeMap<String, u64> = crate::pagesource::census_of(&connection)?
+                .into_iter()
+                .map(|(table, rows)| (table, u64::try_from(rows).unwrap_or(0)))
+                .collect();
+            if census != self.root.census {
+                return Err(failure("census", "the rows are not the ones the root counted").into());
+            }
+            checks.push(Check { name: "census" });
         }
-        checks.push(Check { name: "census" });
         Ok(RecordsReport {
             ranges: ranges.len() as u64,
             bytes: written,
@@ -457,42 +475,106 @@ impl<'a> Restore<'a> {
         Ok(entries)
     }
 
+    fn stream_entry_chunks(
+        &self,
+        entry: &Entry,
+        refs: &[Ref],
+        writer: &mut dyn Write,
+    ) -> Result<EntryFetch> {
+        let mut hasher = blake3::Hasher::new();
+        let mut written = 0_u64;
+        for reference in refs {
+            let Ok(bytes) = self.fetch_open(reference) else {
+                return Ok(EntryFetch::Missing);
+            };
+            let next = written.saturating_add(bytes.len() as u64);
+            if next > entry.size {
+                return Ok(EntryFetch::Damaged);
+            }
+            hasher.update(&bytes);
+            writer.write_all(&bytes)?;
+            written = next;
+        }
+        if written == entry.size
+            && PlaintextHash::from_bytes(*hasher.finalize().as_bytes()) == entry.h
+        {
+            Ok(EntryFetch::Verified)
+        } else {
+            Ok(EntryFetch::Damaged)
+        }
+    }
+
     fn media(
         &self,
         class: Class,
         sink: &mut dyn FnMut(&Entry, &[u8]) -> Result<()>,
     ) -> Result<MediaReport> {
+        const INITIAL_CAP_LIMIT: u64 = 4 * 1024 * 1024;
         let mut report = MediaReport::default();
         for entry in self.entries()? {
-            match (class, entry.kind) {
-                (_, tree::EntryKind::ExcludedOriginal) => continue,
-                (Class::Thumbnails, tree::EntryKind::Thumbnail)
-                | (Class::Originals, tree::EntryKind::Original) => {}
-                _ => continue,
+            if !entry_matches_class(class, entry.kind) {
+                continue;
             }
             let refs = entry.refs(class);
             if entry.size > 0 && refs.is_empty() {
                 report.missing += 1;
                 continue;
             }
-            let mut content = Vec::with_capacity(usize::try_from(entry.size).unwrap_or(0));
-            let mut missing = false;
-            for reference in refs {
-                match self.fetch_open(reference) {
-                    Ok(bytes) => content.extend_from_slice(&bytes),
-                    Err(_) => {
-                        missing = true;
-                        break;
-                    }
+            let cap = usize::try_from(entry.size.min(INITIAL_CAP_LIMIT)).unwrap_or(0);
+            let mut content = Vec::with_capacity(cap);
+            match self.stream_entry_chunks(&entry, refs, &mut content)? {
+                EntryFetch::Missing => report.missing += 1,
+                EntryFetch::Damaged => report.damaged += 1,
+                EntryFetch::Verified => {
+                    sink(&entry, &content)?;
+                    report.restored += 1;
                 }
             }
-            if missing {
+        }
+        Ok(report)
+    }
+
+    fn media_streaming(
+        &self,
+        class: Class,
+        scratch_dir: &Path,
+        sink: &mut dyn FnMut(&Entry, &Path) -> Result<()>,
+    ) -> Result<MediaReport> {
+        std::fs::create_dir_all(scratch_dir)?;
+        let mut report = MediaReport::default();
+        for entry in self.entries()? {
+            if !entry_matches_class(class, entry.kind) {
+                continue;
+            }
+            let refs = entry.refs(class);
+            if entry.size > 0 && refs.is_empty() {
                 report.missing += 1;
-            } else if PlaintextHash::of(&content) == entry.h {
-                sink(&entry, &content)?;
-                report.restored += 1;
-            } else {
-                report.damaged += 1;
+                continue;
+            }
+            let staged = scratch_dir.join(format!("{}.part", entry.h.to_hex()));
+            let fetch = {
+                let mut file = File::create(&staged)?;
+                self.stream_entry_chunks(&entry, refs, &mut file)
+            };
+            match fetch {
+                Ok(EntryFetch::Missing) => {
+                    let _ = std::fs::remove_file(&staged);
+                    report.missing += 1;
+                }
+                Ok(EntryFetch::Damaged) => {
+                    let _ = std::fs::remove_file(&staged);
+                    report.damaged += 1;
+                }
+                Ok(EntryFetch::Verified) => {
+                    let outcome = sink(&entry, &staged);
+                    let _ = std::fs::remove_file(&staged);
+                    outcome?;
+                    report.restored += 1;
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&staged);
+                    return Err(error);
+                }
             }
         }
         Ok(report)
@@ -518,6 +600,52 @@ impl<'a> Restore<'a> {
         sink: &mut dyn FnMut(&Entry, &[u8]) -> Result<()>,
     ) -> Result<MediaReport> {
         self.media(Class::Originals, sink)
+    }
+
+    /// Phase 2 (streaming): every derivative, newest first, assembled chunk-by-chunk into a
+    /// verified temporary file in `scratch_dir` so memory stays bounded by one chunk.
+    ///
+    /// # Errors
+    /// The sink's refusal, or a filesystem/node error.
+    pub fn thumbnails_streaming(
+        &self,
+        scratch_dir: &Path,
+        sink: &mut dyn FnMut(&Entry, &Path) -> Result<()>,
+    ) -> Result<MediaReport> {
+        self.media_streaming(Class::Thumbnails, scratch_dir, sink)
+    }
+
+    /// Phase 3 (streaming): every original, newest first, assembled chunk-by-chunk into a
+    /// verified temporary file in `scratch_dir` so large videos never buffer whole in memory.
+    ///
+    /// # Errors
+    /// The sink's refusal, or a filesystem/node error.
+    pub fn originals_streaming(
+        &self,
+        scratch_dir: &Path,
+        sink: &mut dyn FnMut(&Entry, &Path) -> Result<()>,
+    ) -> Result<MediaReport> {
+        self.media_streaming(Class::Originals, scratch_dir, sink)
+    }
+
+    fn restore_records_and_open(
+        &self,
+        path: &Path,
+        clock: &dyn Fn() -> (Box<dyn crate::clock::Clock>, Box<dyn crate::clock::Ids>),
+        opened: &mut dyn FnMut(&Path) -> Result<()>,
+    ) -> std::result::Result<RecordsReport, RestoreError> {
+        let records = self.records(path)?;
+        // THE INDEX FILE IS FOUNDED AND WRITTEN HERE, from the restored rows, before the vault is
+        // handed over: search, the spatial index and the alerts a restored vault answers equal
+        // the ones the backed-up vault did, with no wait for the idle pass.
+        {
+            let (clock, ids) = clock();
+            let vault =
+                crate::file::Vault::open_with(path, clock, ids).map_err(PlaneError::from)?;
+            vault.rebuild_index().map_err(PlaneError::from)?;
+        }
+        opened(path)?;
+        Ok(records)
     }
 
     /// All three phases in the order R3: the pages first, then `opened` (the caller opens the
@@ -556,28 +684,77 @@ impl<'a> Restore<'a> {
         opened: &mut dyn FnMut(&Path) -> Result<()>,
         sink: &mut dyn FnMut(&Entry, &[u8]) -> Result<()>,
     ) -> std::result::Result<(RecordsReport, MediaReport, MediaReport), RestoreError> {
-        let records = self.records(path)?;
-        // THE INDEX FILE IS FOUNDED AND WRITTEN HERE, from the restored rows, before the vault is
-        // handed over: search, the spatial index and the alerts a restored vault answers equal
-        // the ones the backed-up vault did, with no wait for the idle pass.
-        {
-            let (clock, ids) = clock();
-            let vault =
-                crate::file::Vault::open_with(path, clock, ids).map_err(PlaneError::from)?;
-            vault.rebuild_index().map_err(PlaneError::from)?;
-        }
-        opened(path)?;
+        let records = self.restore_records_and_open(path, clock, opened)?;
         let thumbnails = self.thumbnails(sink)?;
         let originals = self.originals(sink)?;
         Ok((records, thumbnails, originals))
     }
+
+    /// All three phases in R3 order, streaming media chunk-by-chunk into `scratch_dir` so large
+    /// videos never buffer whole in memory.
+    ///
+    /// # Errors
+    /// Whatever a phase refuses; `opened`'s own error stops it before any media.
+    pub fn restore_all_streaming(
+        &self,
+        path: &Path,
+        scratch_dir: &Path,
+        opened: &mut dyn FnMut(&Path) -> Result<()>,
+        sink: &mut dyn FnMut(&Entry, &Path) -> Result<()>,
+    ) -> std::result::Result<(RecordsReport, MediaReport, MediaReport), RestoreError> {
+        self.restore_all_streaming_with(
+            path,
+            scratch_dir,
+            &|| {
+                (
+                    Box::new(crate::clock::SystemClock),
+                    Box::new(crate::clock::ClockIds::system()),
+                )
+            },
+            opened,
+            sink,
+        )
+    }
+
+    /// [`Self::restore_all_streaming`] with an explicit clock and id generator for the index
+    /// rebuild.
+    ///
+    /// # Errors
+    /// As [`Self::restore_all_streaming`].
+    pub fn restore_all_streaming_with(
+        &self,
+        path: &Path,
+        scratch_dir: &Path,
+        clock: &dyn Fn() -> (Box<dyn crate::clock::Clock>, Box<dyn crate::clock::Ids>),
+        opened: &mut dyn FnMut(&Path) -> Result<()>,
+        sink: &mut dyn FnMut(&Entry, &Path) -> Result<()>,
+    ) -> std::result::Result<(RecordsReport, MediaReport, MediaReport), RestoreError> {
+        let records = self.restore_records_and_open(path, clock, opened)?;
+        let thumbnails = self.thumbnails_streaming(scratch_dir, sink)?;
+        let originals = self.originals_streaming(scratch_dir, sink)?;
+        Ok((records, thumbnails, originals))
+    }
+}
+
+enum EntryFetch {
+    Verified,
+    Missing,
+    Damaged,
+}
+
+const fn entry_matches_class(class: Class, kind: tree::EntryKind) -> bool {
+    matches!(
+        (class, kind),
+        (Class::Thumbnails, tree::EntryKind::Thumbnail)
+            | (Class::Originals, tree::EntryKind::Original)
+    )
 }
 
 /// What "Check my backup" found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckReport {
     pub records: RecordsReport,
-    /// Chunks the tree lists that the gateway does not hold, by class.
+    /// Files the tree lists that the gateway does not hold whole, by class.
     pub thumbnails_missing: u64,
     pub originals_missing: u64,
 }
@@ -600,17 +777,38 @@ pub fn check(
     std::fs::create_dir_all(scratch)?;
     let outcome = (|| -> std::result::Result<CheckReport, RestoreError> {
         let records = restore.records(&scratch.join("check.db"))?;
-        let stats = tree::stats_of(&restore, &restore.root.blobs)?;
-        let mut missing = [stats.unheld_thumb_files, stats.unheld_orig_files];
-        for (slot, class) in [Class::Thumbnails, Class::Originals]
-            .into_iter()
-            .enumerate()
+        let entries = tree::entries_of(&restore, &restore.root.blobs)?;
+        let mut missing = [0_u64; 2];
+        for (slot, (class, kind)) in [
+            (Class::Thumbnails, tree::EntryKind::Thumbnail),
+            (Class::Originals, tree::EntryKind::Original),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let names: Vec<Name> = tree::media_of(&restore, &restore.root_ref, class)?
-                .into_keys()
-                .collect();
+            let mut names_set = std::collections::BTreeSet::new();
+            for entry in &entries {
+                if entry.kind == kind {
+                    for reference in entry.refs(class) {
+                        names_set.insert(reference.name);
+                    }
+                }
+            }
+            let names: Vec<Name> = names_set.into_iter().collect();
+            let mut gone = std::collections::BTreeSet::new();
             for batch in names.chunks(super::store::NAMES_PER_CALL) {
-                missing[slot] += store.exists(batch)?.len() as u64;
+                gone.extend(store.exists(batch)?);
+            }
+            for entry in &entries {
+                if entry.kind != kind {
+                    continue;
+                }
+                let refs = entry.refs(class);
+                if (entry.size > 0 && refs.is_empty())
+                    || refs.iter().any(|reference| gone.contains(&reference.name))
+                {
+                    missing[slot] += 1;
+                }
             }
         }
         Ok(CheckReport {
@@ -854,5 +1052,31 @@ mod tests {
         let report = restore.records(&out).expect("restores");
         assert!(report.ranges > 0);
         assert!(out.exists());
+    }
+
+    #[test]
+    fn restore_all_streaming_restores_records_and_cleans_scratch() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (store, keys, head) = published(dir.path());
+        let restore = Restore::open(&keys, &[&store], &head).expect("opens");
+        let out = dir.path().join("restored-streaming.db");
+        let scratch = dir.path().join("stream-scratch");
+        let mut opened = false;
+        let (records, thumbs, origs) = restore
+            .restore_all_streaming(
+                &out,
+                &scratch,
+                &mut |path| {
+                    assert_eq!(path, out.as_path());
+                    opened = true;
+                    Ok(())
+                },
+                &mut |_, _| Ok(()),
+            )
+            .expect("streams");
+        assert!(opened);
+        assert!(records.ranges > 0);
+        assert_eq!((thumbs.missing, thumbs.damaged), (0, 0));
+        assert_eq!((origs.missing, origs.damaged), (0, 0));
     }
 }

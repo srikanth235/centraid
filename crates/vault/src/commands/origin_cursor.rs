@@ -112,7 +112,14 @@ pub fn advance(
         connection.execute(
             "INSERT INTO origin (id, system, ref, label, device_id, cursor, created_at)
              VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)",
-            rusqlite::params![ctx.next_id(), system, reference, device, cursor, ctx.now],
+            rusqlite::params![
+                crate::id::parse_id_bytes(&ctx.next_id())?,
+                system,
+                reference,
+                device,
+                cursor,
+                ctx.now_ms
+            ],
         )?;
     }
     Ok(())
@@ -128,7 +135,7 @@ pub fn advance(
 pub(crate) fn move_to(connection: &rusqlite::Connection, origin: &str, cursor: &str) -> Result<()> {
     connection.execute(
         "UPDATE origin SET cursor = ?2 WHERE id = ?1",
-        [origin, cursor],
+        rusqlite::params![crate::id::parse_id_bytes(origin)?, cursor],
     )?;
     Ok(())
 }

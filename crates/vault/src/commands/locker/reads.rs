@@ -53,7 +53,7 @@ pub fn items_for_identifier(connection: &Connection, identifier: &str) -> Result
     let mut statement = connection.prepare_cached(&items_for_urls_sql(candidates.len()))?;
     let mut found: Vec<String> = statement
         .query_map(rusqlite::params_from_iter(candidates.iter()), |row| {
-            row.get(0)
+            crate::id::get_id(row, 0)
         })?
         .collect::<rusqlite::Result<_>>()?;
     found.sort();
@@ -84,8 +84,8 @@ pub fn passkeys_for_rp(connection: &Connection, rp_id: &str) -> Result<Vec<Passk
     let mut found: Vec<PasskeyRef> = statement
         .query_map([rp_id.trim()], |row| {
             Ok(PasskeyRef {
-                passkey_id: row.get(0)?,
-                item_id: row.get(1)?,
+                passkey_id: crate::id::get_id(row, 0)?,
+                item_id: crate::id::get_id(row, 1)?,
                 credential_id: row.get(2)?,
                 user_handle: row.get(3)?,
                 display_name: row.get(4)?,
@@ -119,10 +119,13 @@ pub struct FieldView {
 /// # Errors
 /// SQLite's refusal.
 pub fn fields_of(connection: &Connection, item_id: &str) -> Result<Vec<FieldView>> {
+    let Some(item_id_bytes) = crate::id::try_parse_id_bytes(item_id) else {
+        return Ok(Vec::new());
+    };
     let item_type: Option<String> = connection
         .query_row(
             "SELECT type FROM locker_item WHERE id = ?1",
-            [item_id],
+            [item_id_bytes.as_slice()],
             |row| row.get(0),
         )
         .optional()?;
@@ -131,7 +134,7 @@ pub fn fields_of(connection: &Connection, item_id: &str) -> Result<Vec<FieldView
         "SELECT id, field_key, section, label, kind, value_text, value_set_at
            FROM locker_item_field WHERE item_id = ?1 ORDER BY position, id",
     )?;
-    let rows = statement.query_map([item_id], |row| {
+    let rows = statement.query_map([item_id_bytes.as_slice()], |row| {
         let kind: String = row.get(4)?;
         let key: Option<String> = row.get(1)?;
         let value: Option<String> = row.get(5)?;
@@ -140,7 +143,7 @@ pub fn fields_of(connection: &Connection, item_id: &str) -> Result<Vec<FieldView
             _ => value.clone(),
         };
         Ok(FieldView {
-            field_id: row.get(0)?,
+            field_id: crate::id::get_id(row, 0)?,
             field_key: key,
             section: row.get(2)?,
             label: row.get(3)?,
@@ -148,7 +151,9 @@ pub fn fields_of(connection: &Connection, item_id: &str) -> Result<Vec<FieldView
             kind,
             value,
             display,
-            value_set_at: row.get(6)?,
+            value_set_at: row
+                .get::<_, Option<i64>>(6)?
+                .map(crate::clock::format_iso_ms),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

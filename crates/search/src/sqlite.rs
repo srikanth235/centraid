@@ -75,14 +75,14 @@
 //! This door searches the personal vault. First-party apps share its trust
 //! boundary, and the index excludes sealed values regardless of the caller.
 
-use centraid_domain::page::{Page, PageCursor, page_of, probe_limit};
+use std::collections::HashSet;
+
+use crate::page::{Page, PageCursor, PageRequest, page_of, probe_limit};
 use centraid_domain::spelling::{
-    fragment_is_read, is_known, near_words_close, rank_order, try_correct_words, words,
+    fragment_is_read, near_words_close, rank_order, try_correct_words, words,
 };
-use centraid_ontology::jsvalue::js_number_to_string;
 use centraid_vault::index::SEARCHABLE;
 use centraid_vault::model::Kind;
-use centraid_vault::words::WordList;
 use centraid_vault::words::Words;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension};
@@ -112,22 +112,19 @@ pub const TAIL_ROWS: usize = 500;
 /// tier is at least this is "in an earlier version".
 pub const EARLIER_STAGE: i64 = 1_000_000;
 
-/// The door, over a connection to a vault and the word list that vault keeps.
+/// The door, over a connection to a vault and its vocabulary query handle.
 pub struct SqliteDoor<'connection> {
     connection: &'connection Connection,
-    /// The vault's cache of its words, which [`Search::correct`] reads.
+    /// Bounded query handle over `ix.search_vocab`, which [`Search::correct`] reads.
     words: &'connection Words,
 }
 
 impl<'connection> SqliteDoor<'connection> {
-    /// Open the door, checking the file carries the index and its vocabulary.
-    ///
-    /// `words` is the caller's `vault.words()`: the door holds no cache of its
-    /// own, because a cache per door is a full read of the list per search.
+    /// Open the door, checking the file carries the index, document tables, and vocabulary.
     ///
     /// # Errors
-    /// [`SearchError::IndexUnusable`] for a file with no `search` table or no
-    /// `search_vocab`: not a vault this build founded.
+    /// [`SearchError::IndexUnusable`] for a file missing the required index tables:
+    /// not a vault this build founded.
     pub fn open(
         connection: &'connection Connection,
         words: &'connection Words,
@@ -158,7 +155,7 @@ impl<'connection> SqliteDoor<'connection> {
                 detail: "the index file is not attached".to_owned(),
             });
         }
-        for table in ["search", "search_vocab"] {
+        for table in ["search", "search_vocab", "search_doc", "search_past_doc"] {
             let held: i64 = connection
                 .query_row(
                     "SELECT COUNT(*) FROM ix.sqlite_master WHERE name = ?1",
@@ -212,6 +209,12 @@ impl Binds {
     fn text(&mut self, text: impl Into<String>) -> String {
         self.push(Value::Text(text.into()))
     }
+
+    fn id(&mut self, id: &str) -> Result<String, SearchError> {
+        let bytes = centraid_vault::id::parse_id_bytes(id)
+            .map_err(|error| SearchError::Sqlite(error.to_string()))?;
+        Ok(self.push(Value::Blob(bytes.to_vec())))
+    }
 }
 
 /// The predicates every leg carries: not in the trash, labelled, of the kinds
@@ -221,7 +224,11 @@ impl Binds {
 /// row was counted makes `next` claim a continuation the caller cannot use, or
 /// withhold one it is owed. A photograph with no title is labelled by the day it
 /// was taken ([`centraid_vault::index::untitled_label`]).
-fn filters_of(kinds: &[Kind], excluded_ids: &[String], binds: &mut Binds) -> String {
+fn filters_of(
+    kinds: &[Kind],
+    excluded_ids: &[String],
+    binds: &mut Binds,
+) -> Result<String, SearchError> {
     let kind_marks: Vec<String> = kinds.iter().map(|kind| binds.text(kind.as_str())).collect();
     let mut filters = format!(
         "e.deleted_at IS NULL AND e.kind IN ({})",
@@ -230,11 +237,11 @@ fn filters_of(kinds: &[Kind], excluded_ids: &[String], binds: &mut Binds) -> Str
     if !excluded_ids.is_empty() {
         let marks: Vec<String> = excluded_ids
             .iter()
-            .map(|id| binds.text(id.clone()))
-            .collect();
+            .map(|id| binds.id(id))
+            .collect::<Result<_, _>>()?;
         filters.push_str(&format!(" AND e.id NOT IN ({})", marks.join(", ")));
     }
-    filters
+    Ok(filters)
 }
 
 /// One STAGE of the walk behind [`Search::query`], as a CTE named
@@ -260,11 +267,11 @@ fn stage_cte(
     } else {
         binds.text(tail_expression(query)?)
     };
-    let filters = filters_of(kinds, excluded_ids, binds);
+    let filters = filters_of(kinds, excluded_ids, binds)?;
     if stage == 0 {
         return Ok(format!(
-            "hits(n, tier, rank) AS (
-               SELECT search.rowid, 0, search.rank
+            "hits(n, tier, rank, doc_rowid) AS (
+               SELECT search.rowid, 0, search.rank, search.rowid
                  FROM ix.search JOIN entity e ON e.n = search.rowid
                 WHERE search MATCH {expression} AND search.rank MATCH {rank} AND {filters})"
         ));
@@ -276,9 +283,9 @@ fn stage_cte(
             .saturating_mul(stage - 1),
     ));
     Ok(format!(
-        "hits(n, tier, rank) AS (
+        "hits(n, tier, rank, doc_rowid) AS (
            SELECT * FROM (
-             SELECT search.rowid, {stage}, search.rank
+             SELECT search.rowid, {stage}, search.rank, search.rowid
                FROM ix.search JOIN entity e ON e.n = search.rowid
               WHERE search MATCH {expression} AND search.rank MATCH {rank} AND {filters}
               ORDER BY search.rowid DESC
@@ -286,7 +293,7 @@ fn stage_cte(
     ))
 }
 
-/// The two-tier match set of a query, as a CTE named `hits(n, tier, rank)`
+/// The two-tier match set of a query, as a CTE named `hits(n, tier, rank, doc_rowid)`
 /// ([module docs](self)); its parameters are added to `binds`.
 fn hits_cte(
     query: &str,
@@ -301,7 +308,7 @@ fn hits_cte(
         binds.text(RANK_FUNCTION),
     );
     let cap = binds.push(Value::Integer(i64::try_from(TAIL_ROWS).unwrap_or(i64::MAX)));
-    let filters = filters_of(kinds, excluded_ids, binds);
+    let filters = filters_of(kinds, excluded_ids, binds)?;
     let earlier = past_leg(EARLIER_STAGE + 1, 0, query, kinds, excluded_ids, binds)?;
     // **THE PLAN OF THE TAIL LEG** (`EXPLAIN QUERY PLAN`, held by
     // `the_tail_leg_streams_the_index_and_does_not_sort_its_matches`): the index
@@ -311,13 +318,13 @@ fn hits_cte(
     // filters sit INSIDE the cap, so a search over one kind among many does
     // not spend its 500 on the others.
     Ok(format!(
-        "hits(n, tier, rank) AS (
-           SELECT search.rowid, 0, search.rank
+        "hits(n, tier, rank, doc_rowid) AS (
+           SELECT search.rowid, 0, search.rank, search.rowid
              FROM ix.search JOIN entity e ON e.n = search.rowid
             WHERE search MATCH {title} AND search.rank MATCH {rank} AND {filters}
            UNION ALL
            SELECT * FROM (
-             SELECT search.rowid, 1, search.rank
+             SELECT search.rowid, 1, search.rank, search.rowid
                FROM ix.search JOIN entity e ON e.n = search.rowid
               WHERE search MATCH {tail} AND search.rank MATCH {rank} AND {filters}
               ORDER BY search.rowid DESC
@@ -344,7 +351,7 @@ fn past_leg(
 ) -> Result<String, SearchError> {
     let expression = binds.text(match_expression(query)?);
     let rank = binds.text(RANK_FUNCTION);
-    let filters = filters_of(kinds, excluded_ids, binds);
+    let filters = filters_of(kinds, excluded_ids, binds)?;
     let cap = binds.push(Value::Integer(i64::try_from(TAIL_ROWS).unwrap_or(i64::MAX)));
     let skip = binds.push(Value::Integer(
         i64::try_from(TAIL_ROWS)
@@ -352,23 +359,26 @@ fn past_leg(
             .saturating_mul(slab),
     ));
     Ok(format!(
-        "SELECT p.pn, {tier}, p.rank FROM (
-           SELECT (search_past.rowid >> 24) AS pn, search_past.rowid AS rid, search_past.rank AS rank
+        "SELECT d.entity_n, {tier}, p.rank, p.rid FROM (
+           SELECT search_past.rowid AS rid, search_past.rank AS rank
              FROM ix.search_past
             WHERE search_past MATCH {expression} AND search_past.rank MATCH {rank}
             ORDER BY search_past.rowid DESC
             LIMIT {cap} OFFSET {skip}) p
-           JOIN entity e ON e.n = p.pn
+           CROSS JOIN ix.search_past_doc d ON d.rowid = p.rid
+           CROSS JOIN entity e ON e.n = d.entity_n
           WHERE {filters}
-            AND NOT EXISTS (SELECT 1 FROM ix.search WHERE search.rowid = p.pn AND search MATCH {expression})
-            AND NOT EXISTS (SELECT 1 FROM ix.search_past q
-                             WHERE q.rowid > p.rid AND q.rowid <= ((p.pn << 24) | 16777215)
+            AND NOT EXISTS (SELECT 1 FROM ix.search WHERE search.rowid = d.entity_n AND search MATCH {expression})
+            AND NOT EXISTS (SELECT 1 FROM ix.search_past_doc d2
+                              JOIN ix.search_past q ON q.rowid = d2.rowid
+                             WHERE d2.entity_n = d.entity_n
+                               AND d2.revision_seq > d.revision_seq
                                AND search_past MATCH {expression})"
     ))
 }
 
-/// One slab of the earlier-version stage as a CTE named `hits(n, tier, rank)`; `slab` counts
-/// from zero.
+/// One slab of the earlier-version stage as a CTE named `hits(n, tier, rank, doc_rowid)`; `slab`
+/// counts from zero.
 fn past_cte(
     slab: i64,
     query: &str,
@@ -384,7 +394,7 @@ fn past_cte(
         excluded_ids,
         binds,
     )?;
-    Ok(format!("hits(n, tier, rank) AS ({leg})"))
+    Ok(format!("hits(n, tier, rank, doc_rowid) AS ({leg})"))
 }
 
 /// The tier-1 expression: the words anywhere, and not all in the title (those
@@ -396,7 +406,8 @@ fn tail_expression(query: &str) -> Result<String, SearchError> {
 
 /// What a hit's cursor says: its tier and rank.
 fn cursor_key(tier: i64, rank: f64) -> String {
-    format!("{tier}:{}", js_number_to_string(rank))
+    let rank = if rank == 0.0 { 0.0 } else { rank };
+    format!("{tier}:{rank}")
 }
 
 fn parse_cursor_key(key: &str) -> Result<(i64, f64), SearchError> {
@@ -413,32 +424,37 @@ fn parse_cursor_key(key: &str) -> Result<(i64, f64), SearchError> {
     Ok((tier, rank))
 }
 
-type Hit = (String, String, String, i64, f64);
+type Hit = (String, String, String, i64, f64, i64);
 
 impl SqliteDoor<'_> {
-    /// The text the entity was indexed from, excerpted around the words asked
-    /// for; empty when the hit was on the title alone.
+    /// Excerpt the indexed plain text around `tokens` in one lookup against `ix.search_doc` or
+    /// `ix.search_past_doc`; empty when the hit was on the title alone.
     fn snippet(
         &self,
-        id: &str,
-        kind: &str,
+        doc_rowid: i64,
         tokens: &[String],
         earlier: bool,
     ) -> Result<String, SearchError> {
         if earlier {
-            // The words that matched are in an earlier version: the newest one that says them.
-            let texts = centraid_vault::index::earlier_texts(self.connection, id)
+            let row: Option<(String, String)> = self
+                .connection
+                .prepare_cached("SELECT title, body FROM ix.search_past_doc WHERE rowid = ?1")
+                .map_err(|error| SearchError::Sqlite(error.to_string()))?
+                .query_row([doc_rowid], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()
                 .map_err(|error| SearchError::Sqlite(error.to_string()))?;
-            return Ok(texts
-                .iter()
-                .find_map(|text| snippet_of(text, tokens))
+            return Ok(row
+                .and_then(|(title, body)| snippet_of(&format!("{title}\n{body}"), tokens))
                 .unwrap_or_default());
         }
-        Ok(Kind::parse(kind)
-            .map(|kind| centraid_vault::index::text_of(self.connection, id, kind))
-            .transpose()
+        let body: Option<String> = self
+            .connection
+            .prepare_cached("SELECT body FROM ix.search_doc WHERE rowid = ?1")
             .map_err(|error| SearchError::Sqlite(error.to_string()))?
-            .flatten()
+            .query_row([doc_rowid], |row| row.get(0))
+            .optional()
+            .map_err(|error| SearchError::Sqlite(error.to_string()))?;
+        Ok(body
             .and_then(|text| snippet_of(&text, tokens))
             .unwrap_or_default())
     }
@@ -453,11 +469,12 @@ impl SqliteDoor<'_> {
         statement
             .query_map(rusqlite::params_from_iter(binds.0), |row| {
                 Ok((
-                    row.get(0)?,
+                    centraid_vault::id::get_id(row, 0)?,
                     row.get(1)?,
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             })
             .map_err(|error| SearchError::Sqlite(error.to_string()))?
@@ -493,7 +510,7 @@ impl SqliteDoor<'_> {
             )?;
             let mut keyset = String::new();
             if let Some((_, rank, id)) = after.filter(|_| stage == resumed) {
-                let (rank, id) = (binds.push(Value::Real(rank)), binds.text(id.clone()));
+                let (rank, id) = (binds.push(Value::Real(rank)), binds.id(id)?);
                 keyset = format!("WHERE (hits.rank, e.id) > ({rank}, {id})");
             }
             let limit = binds.push(Value::Integer(
@@ -501,8 +518,8 @@ impl SqliteDoor<'_> {
             ));
             let sql = format!(
                 "WITH {cte}
-                 SELECT e.id, e.kind, e.title, hits.tier, hits.rank
-                   FROM hits JOIN entity e ON e.n = hits.n
+                 SELECT e.id, e.kind, e.title, hits.tier, hits.rank, hits.doc_rowid
+                   FROM hits CROSS JOIN entity e ON e.n = hits.n
                    {keyset}
                   ORDER BY hits.rank, e.id
                   LIMIT {limit}"
@@ -530,7 +547,7 @@ impl SqliteDoor<'_> {
         tokens: &[String],
         with_snippet: bool,
     ) -> Result<Target, SearchError> {
-        let (id, kind, title, tier, _) = hit;
+        let (id, kind, title, tier, _, doc_rowid) = hit;
         let earlier = *tier >= EARLIER_STAGE;
         // A photograph with no title is answered under the day it was taken.
         let title = match Kind::parse(kind) {
@@ -547,7 +564,7 @@ impl SqliteDoor<'_> {
             id: id.clone(),
             title,
             snippet: if with_snippet {
-                self.snippet(id, kind, tokens, earlier)?
+                self.snippet(*doc_rowid, tokens, earlier)?
             } else {
                 String::new()
             },
@@ -556,15 +573,14 @@ impl SqliteDoor<'_> {
     }
 }
 
-fn unusable(error: &rusqlite::Error) -> SearchError {
+fn vocab_unusable(error: impl std::fmt::Display) -> SearchError {
     SearchError::IndexUnusable {
         detail: format!("`search_vocab` is not usable: {error}"),
     }
 }
 
 impl SqliteDoor<'_> {
-    /// The query with its mistyped words replaced by the words the vault holds.
-    /// The list is one list for every reader.
+    /// The query with its mistyped words replaced by words the vault holds in `ix.search_vocab`.
     ///
     /// `filling` is the pass over a thin, non-empty exact answer ([`Search::correct_thin`]):
     /// there a word the vault holds as a whole word in fewer than [`THIN_ANSWER`]
@@ -572,92 +588,85 @@ impl SqliteDoor<'_> {
     /// A word held only as the start of longer words (still being typed) is never
     /// corrected on that pass.
     fn corrected(&self, query: &str, filling: bool) -> Result<Option<String>, SearchError> {
-        // Read on the first word that needs it: a query of words that cannot be
-        // corrected never asks for the list.
-        let mut list: Option<std::cell::Ref<'_, WordList>> = None;
         try_correct_words(query, |folded| {
-            if list.is_none() {
-                list = Some(self.words.current(self.connection).map_err(|error| {
-                    SearchError::IndexUnusable {
-                        detail: format!("the word list is not usable: {error}"),
-                    }
-                })?);
-            }
-            let held = || list.as_deref().into_iter().flat_map(WordList::iter);
-            if is_known(folded, held()) {
+            let known = self
+                .words
+                .has_prefix(self.connection, folded)
+                .map_err(vocab_unusable)?;
+            if known {
                 if !filling {
                     return Ok(None);
                 }
-                // A whole word of the vault with few documents: the exact rows
-                // are what the typed word found, and a neighbour with more may
-                // be the word that was meant. Zero documents is not a whole word.
-                let own = self.docs_of(folded)?;
+                let own = self
+                    .words
+                    .docs_of(self.connection, folded)
+                    .map_err(vocab_unusable)?;
                 if own == 0 || own >= THIN_ANSWER as u64 {
                     return Ok(None);
                 }
-                return self.best_of(near(folded, held(), list.as_deref()), own);
+                return self.best_near(folded, own);
             }
-            self.best_of(near(folded, held(), list.as_deref()), 0)
+            self.best_near(folded, 0)
         })
     }
 
-    /// The documents that hold the whole word `term`; 0 when it is none.
-    fn docs_of(&self, term: &str) -> Result<u64, SearchError> {
-        let docs: Option<i64> = self
-            .connection
-            .prepare_cached("SELECT doc FROM ix.search_vocab WHERE term = ?1")
-            .map_err(|error| unusable(&error))?
-            .query_row([term], |row| row.get(0))
-            .optional()
-            .map_err(|error| SearchError::Sqlite(error.to_string()))?;
-        Ok(u64::try_from(docs.unwrap_or(0)).unwrap_or(0))
-    }
+    fn best_near(&self, folded: &str, beat: u64) -> Result<Option<String>, SearchError> {
+        let same = self
+            .words
+            .close_same_first(self.connection, folded)
+            .map_err(vocab_unusable)?;
+        let same_matched = filter_close(folded, &same);
+        if !same_matched.is_empty() {
+            return Ok(pick_best(same_matched, beat));
+        }
 
-    /// The candidate the most documents hold, then the shorter, then the one
-    /// that sorts first ([`rank_order`]). A word the index lists but no document
-    /// holds any more is not a correction: searching it finds nothing. Only a
-    /// candidate with more than `beat` documents counts.
-    fn best_of(&self, candidates: Vec<&str>, beat: u64) -> Result<Option<String>, SearchError> {
-        if candidates.is_empty() {
+        let other = self
+            .words
+            .close_other_first(self.connection, folded)
+            .map_err(vocab_unusable)?;
+        let other_matched = filter_close(folded, &other);
+        if !other_matched.is_empty() {
+            return Ok(pick_best(other_matched, beat));
+        }
+
+        if !fragment_is_read(folded) {
             return Ok(None);
         }
-        let mut statement = self
-            .connection
-            .prepare_cached("SELECT doc FROM ix.search_vocab WHERE term = ?1")
-            .map_err(|error| unusable(&error))?;
-        let mut best: Option<(&str, u64)> = None;
-        for candidate in candidates {
-            let docs: Option<i64> = statement
-                .query_row([candidate], |row| row.get(0))
-                .optional()
-                .map_err(|error| SearchError::Sqlite(error.to_string()))?;
-            let docs = u64::try_from(docs.unwrap_or(0)).unwrap_or(0);
-            if docs > beat
-                && best.is_none_or(|held| {
-                    rank_order((candidate, docs), held) == std::cmp::Ordering::Less
-                })
-            {
-                best = Some((candidate, docs));
-            }
-        }
-        Ok(best.map(|(word, _)| word.to_owned()))
+        let inside = self
+            .words
+            .containing(self.connection, folded)
+            .map_err(vocab_unusable)?;
+        Ok(pick_best(
+            inside.iter().map(|(term, docs)| (term.as_str(), *docs)),
+            beat,
+        ))
     }
 }
 
-/// The words a typed word may have meant, in [`centraid_domain::spelling::near_words`]'s
-/// tiers. The third tier, the typed fragment inside a
-/// longer word, is asked of the packed list ([`WordList::containing`]), which finds it in
-/// one search of its text and not one `contains` per word.
-fn near<'a>(
-    folded: &str,
-    held: impl Iterator<Item = &'a str>,
-    list: Option<&'a WordList>,
-) -> Vec<&'a str> {
-    let close = near_words_close(folded, held);
-    if !close.is_empty() || !fragment_is_read(folded) {
-        return close;
+fn filter_close<'a>(folded: &str, raw: &'a [(String, u64)]) -> Vec<(&'a str, u64)> {
+    let matched: HashSet<&str> = near_words_close(folded, raw.iter().map(|(w, _)| w.as_str()))
+        .into_iter()
+        .collect();
+    raw.iter()
+        .filter(|(w, _)| matched.contains(w.as_str()))
+        .map(|(w, d)| (w.as_str(), *d))
+        .collect()
+}
+
+fn pick_best<'a>(
+    candidates: impl IntoIterator<Item = (&'a str, u64)>,
+    beat: u64,
+) -> Option<String> {
+    let mut best: Option<(&str, u64)> = None;
+    for (candidate, docs) in candidates {
+        if docs > beat
+            && best
+                .is_none_or(|held| rank_order((candidate, docs), held) == std::cmp::Ordering::Less)
+        {
+            best = Some((candidate, docs));
+        }
     }
-    list.map(|list| list.containing(folded)).unwrap_or_default()
+    best.map(|(word, _)| word.to_owned())
 }
 
 /// The statement behind [`Search::query_each`] and its parameters.
@@ -669,11 +678,12 @@ fn each_statement(request: &EachRequest, kinds: &[Kind]) -> Result<(String, Bind
     ));
     let sql = format!(
         "WITH {cte}
-         SELECT id, kind, title, tier, rank FROM (
+         SELECT id, kind, title, tier, rank, doc_rowid FROM (
            SELECT e.id, e.kind, e.title, hits.tier AS tier, hits.rank AS rank,
+                  hits.doc_rowid AS doc_rowid,
                   row_number() OVER (
                     PARTITION BY e.kind ORDER BY hits.tier, hits.rank, e.id) AS place
-             FROM hits JOIN entity e ON e.n = hits.n)
+             FROM hits CROSS JOIN entity e ON e.n = hits.n)
           WHERE place <= {per_kind}
           ORDER BY kind, place"
     );
@@ -695,7 +705,7 @@ impl Search for SqliteDoor<'_> {
         // probe is the window plus one: the only thing separating "the window
         // filled" from "the rows ended here".
         let window = request.page.limit.min(MAX_MATCH_ROWS);
-        let clamped = centraid_domain::page::PageRequest {
+        let clamped = PageRequest {
             limit: window,
             after: request.page.after.clone(),
         };
@@ -912,13 +922,13 @@ mod tests {
             "{plan:?}"
         );
         // The two probes of the earlier leg: the live index by the item's rowid, and the
-        // earlier index above the version by the item's own rowid range.
+        // earlier index above the version by `search_past_doc`'s `(entity_n, revision_seq)` index.
         assert_eq!(
             scans("SCAN ix.search VIRTUAL TABLE INDEX 0:=M"),
             1,
             "{plan:?}"
         );
-        assert_eq!(scans("SCAN q VIRTUAL TABLE INDEX 0:M"), 1, "{plan:?}");
+        assert_eq!(scans("SCAN q VIRTUAL TABLE INDEX 0:=M"), 1, "{plan:?}");
         assert_eq!(scans("SCAN e"), 0, "{plan:?}");
     }
 }

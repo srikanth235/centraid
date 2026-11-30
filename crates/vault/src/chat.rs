@@ -200,24 +200,26 @@ pub const THREAD_LIST_SQL: &str = "SELECT e.id, e.title, t.scope, e.created_at, 
       ORDER BY e.updated_at DESC, e.id DESC LIMIT ?1";
 
 fn thread_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadRow> {
-    let updated_at: String = row.get(4)?;
+    let created_ms: i64 = row.get(3)?;
+    let updated_ms: i64 = row.get(4)?;
     Ok(ThreadRow {
-        thread_id: row.get(0)?,
+        thread_id: crate::id::get_id(row, 0)?,
         title: row.get(1)?,
         scope_app: row.get(2)?,
-        created_at: row.get(3)?,
-        updated_ms: crate::clock::parse_iso_ms(&updated_at).unwrap_or_default(),
-        updated_at,
+        created_at: crate::clock::format_iso_ms(created_ms),
+        updated_ms,
+        updated_at: crate::clock::format_iso_ms(updated_ms),
     })
 }
 
 fn messages_of(connection: &Connection, thread_id: &str) -> Result<Vec<StoredMessage>> {
+    let thread_id_bytes = crate::id::parse_id_bytes(thread_id)?;
     let mut statement = connection.prepare(
         "SELECT ordinal, role, text, outcome, refusal, notice
            FROM message WHERE thread_id = ?1 ORDER BY ordinal",
     )?;
     let mut messages = statement
-        .query_map([thread_id], |row| {
+        .query_map([thread_id_bytes], |row| {
             Ok(StoredMessage {
                 ordinal: row.get(0)?,
                 role: row.get(1)?,
@@ -237,14 +239,14 @@ fn messages_of(connection: &Connection, thread_id: &str) -> Result<Vec<StoredMes
           WHERE c.thread_id = ?1 ORDER BY c.ordinal, c.position",
     )?;
     let rows = cards
-        .query_map([thread_id], |row| {
+        .query_map([thread_id_bytes], |row| {
             let title: Option<String> = row.get(4)?;
             Ok((
                 row.get::<_, i64>(0)?,
                 StoredCard {
                     qualifier: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
                     kind: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    row_id: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    row_id: crate::id::get_opt_id(row, 3)?.unwrap_or_default(),
                     title: title.unwrap_or_else(|| DELETED_ITEM.to_owned()),
                 },
             ))
@@ -291,13 +293,20 @@ impl Vault {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        let id_bytes: Vec<[u8; 16]> = ids
+            .iter()
+            .filter_map(|id| crate::id::try_parse_id_bytes(id))
+            .collect();
+        if id_bytes.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut rows = self.read(|connection| {
-            let placeholders = vec!["?"; ids.len()].join(", ");
+            let placeholders = vec!["?"; id_bytes.len()].join(", ");
             let mut statement = connection.prepare(&format!(
                 "SELECT {THREAD_COLUMNS} {THREAD_FROM} AND e.id IN ({placeholders})"
             ))?;
             let rows = statement
-                .query_map(rusqlite::params_from_iter(ids), thread_row)?
+                .query_map(rusqlite::params_from_iter(id_bytes.iter()), thread_row)?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             Ok(rows)
         })?;
@@ -312,12 +321,15 @@ impl Vault {
     /// # Errors
     /// [`crate::error::VaultError`] when the vault itself is unreadable.
     pub fn chat_proposal_waiting(&self, thread_id: &str) -> Result<bool> {
+        let Some(thread_id_bytes) = crate::id::try_parse_id_bytes(thread_id) else {
+            return Ok(false);
+        };
         self.read(|connection| {
             let last: Option<String> = connection
                 .query_row(
                     "SELECT outcome FROM message WHERE thread_id = ?1 AND role = 'assistant'
                       ORDER BY ordinal DESC LIMIT 1",
-                    [thread_id],
+                    [thread_id_bytes],
                     |row| row.get(0),
                 )
                 .optional()?;
@@ -330,11 +342,14 @@ impl Vault {
     /// # Errors
     /// [`crate::error::VaultError`] when the vault itself is unreadable.
     pub fn chat_thread(&self, thread_id: &str) -> Result<Option<StoredThread>> {
+        let Some(thread_id_bytes) = crate::id::try_parse_id_bytes(thread_id) else {
+            return Ok(None);
+        };
         let found = self.read(|connection| {
             let thread = connection
                 .query_row(
                     &format!("SELECT {THREAD_COLUMNS} {THREAD_FROM} AND e.id = ?1"),
-                    [thread_id],
+                    [thread_id_bytes],
                     thread_row,
                 )
                 .optional()?;
@@ -358,7 +373,7 @@ impl Vault {
                   WHERE a.thread_id = ?1 ORDER BY a.ordinal, a.position",
                 )?;
                 let rows = statement
-                    .query_map([thread_id], |row| {
+                    .query_map([thread_id_bytes], |row| {
                         let form: String = row.get(1)?;
                         let own: Option<String> = row.get(2)?;
                         let title: Option<String> = row.get(4)?;
@@ -368,10 +383,11 @@ impl Vault {
                             StoredAttachment {
                                 form,
                                 label,
-                                entity_id: row.get(3)?,
+                                entity_id: crate::id::get_opt_id(row, 3)?,
                                 thumbnail_path: None,
                             },
-                            row.get(5)?,
+                            row.get::<_, Option<Vec<u8>>>(5)?
+                                .map(|b| crate::blob::encode_hash(&b)),
                         ))
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -395,16 +411,19 @@ impl Vault {
     ) -> Result<Option<String>> {
         let hash: Option<String> = match (thumb, attachment.entity_id.as_deref()) {
             (Some(hash), _) => Some(hash.to_owned()),
-            (None, Some(photo)) if attachment.form == "photo" => self.read(|connection| {
-                Ok(connection
-                    .query_row(
-                        "SELECT d.out FROM photo p JOIN derivative d ON d.blob = p.blob
-                          WHERE p.id = ?1 AND d.variant = 'thumb'",
-                        [photo],
-                        |row| row.get(0),
-                    )
-                    .optional()?)
-            })?,
+            (None, Some(photo)) if attachment.form == "photo" => {
+                let photo_bytes = crate::id::parse_id_bytes(photo)?;
+                self.read(|connection| {
+                    Ok(connection
+                        .query_row(
+                            "SELECT d.out FROM photo p JOIN derivative d ON d.blob = p.blob
+                              WHERE p.id = ?1 AND d.variant = 'thumb'",
+                            [photo_bytes],
+                            |row| Ok(crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?)),
+                        )
+                        .optional()?)
+                })?
+            }
             _ => None,
         };
         let (Some(hash), Some(blobs)) = (hash, self.blobs()) else {
@@ -425,6 +444,9 @@ impl Vault {
     /// # Errors
     /// [`crate::error::VaultError`] when the vault itself is unreadable.
     pub fn chat_history(&self, thread_id: &str, turns: usize) -> Result<Vec<StoredTurn>> {
+        let Some(thread_id_bytes) = crate::id::try_parse_id_bytes(thread_id) else {
+            return Ok(Vec::new());
+        };
         self.read(|connection| {
             let mut statement = connection.prepare(
                 "SELECT u.ordinal, u.text, a.text
@@ -444,7 +466,7 @@ impl Vault {
             )?;
             let found = statement
                 .query_map(
-                    rusqlite::params![thread_id, i64::try_from(turns).unwrap_or(i64::MAX)],
+                    rusqlite::params![thread_id_bytes, i64::try_from(turns).unwrap_or(i64::MAX)],
                     |row| {
                         Ok((
                             row.get::<_, i64>(0)?,
@@ -457,7 +479,7 @@ impl Vault {
             let mut rows = Vec::with_capacity(found.len());
             for (ordinal, question, answer) in found {
                 let attachments = held
-                    .query_map(rusqlite::params![thread_id, ordinal], |row| {
+                    .query_map(rusqlite::params![thread_id_bytes, ordinal], |row| {
                         let own: Option<String> = row.get(1)?;
                         let title: Option<String> = row.get(2)?;
                         Ok(TurnAttachment {
@@ -482,12 +504,15 @@ impl Vault {
     /// # Errors
     /// [`crate::error::VaultError`] when the vault itself is unreadable.
     pub fn chat_last_question(&self, thread_id: &str) -> Result<Option<String>> {
+        let Some(thread_id_bytes) = crate::id::try_parse_id_bytes(thread_id) else {
+            return Ok(None);
+        };
         self.read(|connection| {
             Ok(connection
                 .query_row(
                     "SELECT text FROM message WHERE thread_id = ?1 AND role = 'user'
                       ORDER BY ordinal DESC LIMIT 1",
-                    [thread_id],
+                    [thread_id_bytes],
                     |row| row.get(0),
                 )
                 .optional()?)
@@ -512,11 +537,14 @@ impl Vault {
         let Some(kind) = card_kind(entity) else {
             return Ok(true);
         };
+        let Some(row_id_bytes) = crate::id::try_parse_id_bytes(row_id) else {
+            return Ok(false);
+        };
         self.read(|connection| {
             Ok(connection
                 .query_row(
                     "SELECT 1 FROM entity WHERE id = ?1 AND kind = ?2 AND deleted_at IS NULL",
-                    rusqlite::params![row_id, kind.as_str()],
+                    rusqlite::params![row_id_bytes, kind.as_str()],
                     |_| Ok(()),
                 )
                 .optional()?
@@ -544,10 +572,10 @@ impl Vault {
             let rows = statement
                 .query_map([], |row| {
                     Ok(AttachableDocument {
-                        document_id: row.get(0)?,
+                        document_id: crate::id::get_id(row, 0)?,
                         title: row.get(1)?,
                         media_type: row.get(2)?,
-                        updated_at: row.get(3)?,
+                        updated_at: crate::clock::format_iso_ms(row.get::<_, i64>(3)?),
                     })
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -569,14 +597,17 @@ impl Vault {
     /// # Errors
     /// [`crate::error::VaultError`] when the vault itself is unreadable.
     pub fn attachment_photo(&self, photo_id: &str) -> Result<PhotoSource> {
-        type Row = (String, String, String, String, i64);
+        let Some(photo_id_bytes) = crate::id::try_parse_id_bytes(photo_id) else {
+            return Ok(PhotoSource::Missing);
+        };
+        type Row = (Vec<u8>, String, String, String, i64);
         let photo: Option<Row> = self.read(|connection| {
             Ok(connection
                 .query_row(
                     "SELECT p.blob, p.form, e.title, p.media_type, b.size
                        FROM photo p JOIN entity e ON e.id = p.id JOIN blob b ON b.hash = p.blob
                       WHERE p.id = ?1 AND e.deleted_at IS NULL",
-                    [photo_id],
+                    [photo_id_bytes],
                     |row| {
                         Ok((
                             row.get(0)?,
@@ -589,7 +620,7 @@ impl Vault {
                 )
                 .optional()?)
         })?;
-        let Some((blob, form, title, _, size)) = photo else {
+        let Some((blob_bytes, form, title, _, size)) = photo else {
             return Ok(PhotoSource::Missing);
         };
         if form == "video" {
@@ -601,13 +632,19 @@ impl Vault {
                   WHERE blob = ?1 AND variant IN ('preview', 'thumb') AND out IS NOT NULL",
             )?;
             let rows = statement
-                .query_map([&blob], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .query_map([blob_bytes.as_slice()], |row| {
+                    Ok((
+                        row.get(0)?,
+                        crate::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
+                    ))
+                })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             Ok(rows)
         })?;
         let Some(blobs) = self.blobs() else {
             return Ok(PhotoSource::NotHeld);
         };
+        let blob = crate::blob::encode_hash(&blob_bytes);
         let derivative = |variant: &str| {
             derived
                 .iter()
@@ -644,6 +681,9 @@ impl Vault {
     /// # Errors
     /// [`crate::error::VaultError`] when the vault itself is unreadable.
     pub fn attachment_document(&self, document_id: &str) -> Result<DocumentSource> {
+        let Some(document_id_bytes) = crate::id::try_parse_id_bytes(document_id) else {
+            return Ok(DocumentSource::Missing);
+        };
         type Row = (String, String, Option<String>);
         let document: Option<Row> = self.read(|connection| {
             Ok(connection
@@ -652,7 +692,7 @@ impl Vault {
                                                      WHERE x.blob = d.blob AND x.variant = 'text')
                        FROM document d JOIN entity e ON e.id = d.id
                       WHERE d.id = ?1 AND e.deleted_at IS NULL",
-                    [document_id],
+                    [document_id_bytes],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?)

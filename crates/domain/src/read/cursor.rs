@@ -19,6 +19,7 @@ const PREFIX: &str = "c1.";
 pub enum Term {
     Text(String),
     Int(i64),
+    Blob(Vec<u8>),
 }
 
 impl Term {
@@ -26,6 +27,7 @@ impl Term {
         match self {
             Self::Text(text) => Value::String(text.clone()),
             Self::Int(number) => Value::from(*number),
+            Self::Blob(bytes) => serde_json::json!({ "b": encode_hex(bytes) }),
         }
     }
 
@@ -33,9 +35,46 @@ impl Term {
         match value {
             Value::String(text) => Some(Self::Text(text.clone())),
             Value::Number(number) => number.as_i64().map(Self::Int),
+            Value::Object(map) if map.len() == 1 => map
+                .get("b")
+                .and_then(Value::as_str)
+                .and_then(decode_hex)
+                .map(Self::Blob),
             _ => None,
         }
     }
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn decode_hex(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let nibble = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    };
+    let bytes = hex.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    let mut i = 0;
+    while i < bytes.len() {
+        let hi = nibble(bytes[i])?;
+        let lo = nibble(bytes[i + 1])?;
+        out.push((hi << 4) | lo);
+        i += 2;
+    }
+    Some(out)
 }
 
 /// The cursor after the row whose key tuple is `keys`.
@@ -90,18 +129,18 @@ pub fn decode(read: &ReadDecl, cursor: &str) -> Result<Vec<Term>> {
 }
 
 /// The terms a first page binds. Empty text is below every valid ascending text key and keeps the
-/// keyset predicate indexable; integer sentinels are not interchangeable with text in SQLite.
+/// keyset predicate indexable; integer and blob sentinels match their storage classes in SQLite.
 #[must_use]
 pub fn first_page(read: &ReadDecl) -> Vec<Term> {
     read.cursor
         .iter()
         .map(|key| match (key.ascending, key.term) {
-            (true, super::ParamTy::Text | super::ParamTy::Id | super::ParamTy::Day) => {
-                Term::Text(String::new())
-            }
-            (false, super::ParamTy::Text | super::ParamTy::Id | super::ParamTy::Day) => {
+            (true, super::ParamTy::Text | super::ParamTy::Day) => Term::Text(String::new()),
+            (false, super::ParamTy::Text | super::ParamTy::Day) => {
                 Term::Text(char::MAX.to_string())
             }
+            (true, super::ParamTy::Id | super::ParamTy::OptId) => Term::Blob(Vec::new()),
+            (false, super::ParamTy::Id | super::ParamTy::OptId) => Term::Blob(vec![0xff; 17]),
             (true, super::ParamTy::Int) => Term::Int(i64::MIN),
             (false, super::ParamTy::Int) => Term::Int(i64::MAX),
         })
@@ -149,7 +188,8 @@ mod tests {
     fn term() -> impl Strategy<Value = Term> {
         prop_oneof![
             any::<String>().prop_map(Term::Text),
-            any::<i64>().prop_map(Term::Int)
+            any::<i64>().prop_map(Term::Int),
+            proptest::collection::vec(any::<u8>(), 0..32).prop_map(Term::Blob),
         ]
     }
 
@@ -233,6 +273,18 @@ mod tests {
             ..TWO
         };
         assert_eq!(first_page(&int_down), vec![Term::Int(i64::MAX)]);
+        const ID_UP: &[Key] = &[super::super::asc_id("id", "after_id")];
+        let id_up = ReadDecl {
+            cursor: ID_UP,
+            ..TWO
+        };
+        assert_eq!(first_page(&id_up), vec![Term::Blob(Vec::new())]);
+        const ID_DOWN: &[Key] = &[super::super::desc_id("id", "after_id")];
+        let id_down = ReadDecl {
+            cursor: ID_DOWN,
+            ..TWO
+        };
+        assert_eq!(first_page(&id_down), vec![Term::Blob(vec![0xff; 17])]);
     }
 
     #[test]

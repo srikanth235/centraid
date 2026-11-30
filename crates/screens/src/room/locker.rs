@@ -233,6 +233,15 @@ fn locker_band(
             0,
             blocks::menu_item(
                 sel,
+                "more/export",
+                &shared::export_entry(EN),
+                Handler::Tag("more:export".to_owned()),
+            ),
+        );
+        more_items.insert(
+            0,
+            blocks::menu_item(
+                sel,
                 "more/lock",
                 &words::lock_action(EN),
                 Handler::Tag("locker:lock".to_owned()),
@@ -726,6 +735,16 @@ impl RoomScreen for LockerItemsRoom {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = handle_band_nav(tag) {
             return outcome;
+        }
+        if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
+        if tag == "more:export" {
+            return super::export::ask(
+                "locker.export",
+                serde_json::json!({ "confirm": true, "device_passcode": true }),
+                &shared::owner_reason_export(EN),
+            );
         }
         if tag == "locker:lock" {
             return lock_outcome(e);

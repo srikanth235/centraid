@@ -99,7 +99,7 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
     let world = World::new("app-read-plans");
     let reader = world.reader();
 
-    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 9] = [
+    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 8] = [
         (
             "notes.list",
             &notes::LIST.decl,
@@ -121,13 +121,7 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
         (
             "notes.journal_by_title",
             &notes::JOURNAL_BY_TITLE.decl,
-            &["entity_note_by_title_nocase"],
-            &["SCAN e", "USE TEMP B-TREE"],
-        ),
-        (
-            "notes.journal_by_body_title",
-            &notes::JOURNAL_BY_BODY_TITLE.decl,
-            &["note_by_display_title"],
+            &["note_by_sort_title"],
             &["SCAN n", "USE TEMP B-TREE"],
         ),
         (
@@ -339,7 +333,7 @@ const BY_ID_AND_DAY: &[Param] = &[param("id", ParamTy::Id), param("day", ParamTy
 const ID_AND_KIND: &[Param] = &[param("id", ParamTy::Id), param("kind", ParamTy::Text)];
 const TITLE: &[Param] = &[param("title", ParamTy::Text)];
 
-const NULLABLE_KEYS: &[Key] = &[desc("id", "b"), desc("at", "a")];
+const NULLABLE_KEYS: &[Key] = &[centraid_domain::read::desc_id("id", "b"), desc("at", "a")];
 
 const SCANS: ReadDecl = ReadDecl {
     name: "t.scan",
@@ -782,17 +776,26 @@ fn file_source_ids_are_unique_keyset_pages_over_the_origin_device() {
         .pragma_update(None, "foreign_keys", "ON")
         .expect("foreign keys");
     let tx = connection.transaction().expect("fixture transaction");
+    let at_ms = centraid_vault::clock::parse_iso_ms("2026-03-01T09:00:00.000Z").expect("iso");
+    let origin_b = centraid_vault::id::parse_id_bytes("origin:files:pages").expect("origin id");
     tx.execute(
         "INSERT INTO origin (id, system, ref, label, device_id, created_at)
-         VALUES ('origin:files:pages', 'files', '/Docs', 'Docs', 'phone-a', '2026-03-01T09:00:00.000Z')",
-        [],
+         VALUES (?1, 'files', '/Docs', 'Docs', 'phone-a', ?2)",
+        rusqlite::params![origin_b.as_slice(), at_ms],
     )
     .expect("Files origin");
     for index in 0..111 {
+        let source_b =
+            centraid_vault::id::parse_id_bytes(&format!("source:{index:03}")).expect("source id");
         tx.execute(
             "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
-             VALUES (?1, 'origin:files:pages', 'files', ?2, 'phone-a', NULL, NULL, '{}', '2026-03-01T09:00:00.000Z')",
-            rusqlite::params![format!("source:{index:03}"), format!("/Docs/{index:03}.pdf")],
+             VALUES (?1, ?2, 'files', ?3, 'phone-a', NULL, NULL, '{}', ?4)",
+            rusqlite::params![
+                source_b.as_slice(),
+                origin_b.as_slice(),
+                format!("/Docs/{index:03}.pdf"),
+                at_ms
+            ],
         )
         .expect("source row");
     }
@@ -847,25 +850,33 @@ fn people_child_reads_page_the_complete_contact_and_date_state() {
         .pragma_update(None, "foreign_keys", "ON")
         .expect("foreign keys");
     let tx = connection.transaction().expect("fixture transaction");
+    let id_bytes = |s: &str| centraid_vault::id::parse_id_bytes(s).expect("id bytes");
+    let point_id = |index: usize| format!("01900000-0000-7000-8001-{index:012x}");
+    let date_id = |index: usize| format!("01900000-0000-7000-8002-{index:012x}");
+    let rem_id = |index: usize| format!("01900000-0000-7000-8003-{index:012x}");
+    let person_b = id_bytes(&person);
     for index in 0..111 {
         let n = format!("{index:03}");
+        let point_b = id_bytes(&point_id(index));
+        let date_b = id_bytes(&date_id(index));
+        let rem_b = id_bytes(&rem_id(index));
         tx.execute(
             "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
              VALUES (?1, ?2, 'email', ?3, ?3, ?4)",
             rusqlite::params![
-                format!("point:{n}"),
-                person,
+                point_b.as_slice(),
+                person_b.as_slice(),
                 format!("person{n}@example.test"),
                 index as f64
             ],
         )
         .expect("contact point");
         tx.execute(
-            "INSERT INTO person_date (id, person_id, kind, single, date, position)
-             VALUES (?1, ?2, 'other', 0, ?3, ?4)",
+            "INSERT INTO person_date (id, person_id, kind, date, position)
+             VALUES (?1, ?2, 'other', ?3, ?4)",
             rusqlite::params![
-                format!("date:{n}"),
-                person,
+                date_b.as_slice(),
+                person_b.as_slice(),
                 format!("2000-01-{:02}", index % 28 + 1),
                 index as f64 / 7.0
             ],
@@ -875,9 +886,9 @@ fn people_child_reads_page_the_complete_contact_and_date_state() {
             "INSERT INTO reminder (id, entity_id, entity_kind, date_id, offset_min)
              VALUES (?1, ?2, 'person', ?3, ?4)",
             rusqlite::params![
-                format!("reminder:{n}"),
-                person,
-                format!("date:{n}"),
+                rem_b.as_slice(),
+                person_b.as_slice(),
+                date_b.as_slice(),
                 index as i64
             ],
         )
@@ -929,11 +940,17 @@ fn people_child_reads_page_the_complete_contact_and_date_state() {
         111,
         |row| row.reminder_id.clone(),
     );
-    assert_eq!(point_ids.first().map(String::as_str), Some("point:000"));
-    assert_eq!(date_ids.first().map(String::as_str), Some("date:000"));
+    assert_eq!(
+        point_ids.first().map(String::as_str),
+        Some(point_id(0).as_str())
+    );
+    assert_eq!(
+        date_ids.first().map(String::as_str),
+        Some(date_id(0).as_str())
+    );
     assert_eq!(
         reminder_ids.first().map(String::as_str),
-        Some("reminder:000")
+        Some(rem_id(0).as_str())
     );
 }
 
@@ -1444,7 +1461,7 @@ fn a_keyset_key_may_not_be_null() {
             bound: 2,
             cursor: NULLABLE_KEYS,
         },
-        |row| row.get::<_, String>("id"),
+        |row| centraid_vault::id::get_id_by_name(row, "id"),
     );
     world.notebook("One");
     world.notebook("Two");
@@ -1509,7 +1526,6 @@ fn every_index_has_a_reader() {
         "locker_item_field.locker_item_field_by_url",
         "message.message_by_notice",
         "person.person_by_cadence",
-        "person_date.person_date_one_of_a_single_kind",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -1989,44 +2005,55 @@ fn photo_location_reads_have_stable_index_order_and_refuse_overflow() {
             |row| row.get(0),
         )
         .expect("photo form");
-    let blob = "a".repeat(64);
+    let blob = [0xaa_u8; 32];
     connection
-        .execute("INSERT INTO blob(hash, size) VALUES (?1, 1)", [&blob])
+        .execute(
+            "INSERT INTO blob(hash, size) VALUES (?1, 1)",
+            [blob.as_slice()],
+        )
         .expect("blob");
+    let id_bytes = |s: &str| centraid_vault::id::parse_id_bytes(s).expect("id bytes");
     let place = "place:photo-order";
-    let at = "2026-01-01T00:00:00.000Z";
+    let place_b = id_bytes(place);
+    let at = centraid_vault::clock::parse_iso_ms("2026-01-01T00:00:00.000Z").expect("iso");
     connection.execute(
         "INSERT INTO entity(id,kind,title,created_at,updated_at) VALUES (?1,'place','Place',?2,?2)",
-        params![place, at],
+        params![place_b.as_slice(), at],
     ).expect("place entity");
     connection
-        .execute("INSERT INTO place(id) VALUES (?1)", [place])
+        .execute("INSERT INTO place(id) VALUES (?1)", [place_b.as_slice()])
         .expect("place");
 
-    let insert_photo =
-        |id: &str, when: &str, burst: Option<&str>, photo_place: &str| {
-            let photo_id = format!("photo:{id}");
-            connection.execute(
+    let insert_photo = |id: &str, when: &str, burst: Option<&str>, photo_place: &str| {
+        let photo_b = id_bytes(&format!("photo:{id}"));
+        let photo_id = centraid_vault::id::format_id_bytes(&photo_b).expect("photo id");
+        let place_b = id_bytes(photo_place);
+        let when_ms = centraid_vault::clock::parse_iso_ms(when).expect("iso");
+        connection.execute(
             "INSERT INTO entity(id,kind,title,created_at,updated_at) VALUES (?1,'photo',?2,?3,?3)",
-            params![photo_id, id, at],
+            params![photo_b.as_slice(), id, at],
         ).expect("photo entity");
-            connection.execute(
-            "INSERT INTO photo(id,blob,media_type,form,taken_at,width,height,burst,place_id) \
-             VALUES (?1,?2,'image/jpeg',?3,?4,1,1,?5,?6)",
-            params![photo_id, blob, form, when, burst, photo_place],
+        connection.execute(
+            "INSERT INTO photo(id,blob,media_type,form,taken_at,effective_at,width,height,burst,place_id) \
+             VALUES (?1,?2,'image/jpeg',?3,?4,?4,1,1,?5,?6)",
+            params![photo_b.as_slice(), blob.as_slice(), form, when_ms, burst, place_b.as_slice()],
         ).expect("photo");
-            photo_id
-        };
+        photo_id
+    };
     let oldest = insert_photo("old", "2026-01-01T00:00:00.000Z", Some("burst-1"), place);
     let middle = insert_photo("middle", "2026-01-02T00:00:00.000Z", Some("burst-1"), place);
     let newest = insert_photo("new", "2026-01-03T00:00:00.000Z", Some("burst-1"), place);
     let crowded_place = "place:photo-overflow";
+    let crowded_place_b = id_bytes(crowded_place);
     connection.execute(
         "INSERT INTO entity(id,kind,title,created_at,updated_at) VALUES (?1,'place','Crowded',?2,?2)",
-        params![crowded_place, at],
+        params![crowded_place_b.as_slice(), at],
     ).expect("crowded place entity");
     connection
-        .execute("INSERT INTO place(id) VALUES (?1)", [crowded_place])
+        .execute(
+            "INSERT INTO place(id) VALUES (?1)",
+            [crowded_place_b.as_slice()],
+        )
         .expect("crowded place");
     for index in 0..51 {
         insert_photo(

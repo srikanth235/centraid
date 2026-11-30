@@ -7,6 +7,8 @@ struct ShareInboxWriter: Sendable {
     static let payloadFileName = "payload"
     static let supportedVersion = 1
     static let abandonedStagingAge: TimeInterval = 24 * 60 * 60
+    static let maxFileBytes: Int64 = 512 * 1024 * 1024
+    static let maxTextBytes: Int = 1024 * 1024
 
     enum ItemKind: String, Codable, Equatable, Sendable {
         case file
@@ -57,6 +59,7 @@ struct ShareInboxWriter: Sendable {
         case noContainer
         case invalidUUID
         case emptyPayload
+        case payloadTooLarge
         case io(String)
     }
 
@@ -182,6 +185,8 @@ struct ShareInboxWriter: Sendable {
         uuid: String = UUID().uuidString.lowercased()
     ) throws -> WrittenItem {
         guard !data.isEmpty else { throw Failure.emptyPayload }
+        let limit: Int64 = kind == .file ? Self.maxFileBytes : Int64(Self.maxTextBytes)
+        guard Int64(data.count) <= limit else { throw Failure.payloadTooLarge }
         let manifest = Manifest(
             type: kind,
             utiOrMime: utiOrMime,
@@ -204,8 +209,16 @@ struct ShareInboxWriter: Sendable {
         name: String = "",
         fromApp: String = "",
         receivedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
-        uuid: String = UUID().uuidString.lowercased()
+        uuid: String = UUID().uuidString.lowercased(),
+        maxBytes: Int64 = ShareInboxWriter.maxFileBytes
     ) throws -> WrittenItem {
+        guard maxBytes >= 0, maxBytes <= Self.maxFileBytes else {
+            throw Failure.payloadTooLarge
+        }
+        let sourceSize = try fileSize(at: sourceURL)
+        guard sourceSize <= maxBytes else {
+            throw Failure.payloadTooLarge
+        }
         let resolvedName = name.isEmpty ? sourceURL.lastPathComponent : name
         let manifest = Manifest(
             type: .file,
@@ -220,10 +233,31 @@ struct ShareInboxWriter: Sendable {
                 try fileManager.removeItem(at: payloadURL)
             }
             try fileManager.copyItem(at: sourceURL, to: payloadURL)
+            let copiedSize = try fileSize(at: payloadURL)
+            guard copiedSize <= maxBytes else {
+                throw Failure.payloadTooLarge
+            }
             try fileManager.setAttributes(
                 [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
                 ofItemAtPath: payloadURL.path
             )
+        }
+    }
+
+    private func fileSize(at url: URL) throws -> Int64 {
+        do {
+            if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                return Int64(size)
+            }
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard let number = attributes[.size] as? NSNumber else {
+                throw Failure.io("could not determine shared file size")
+            }
+            return number.int64Value
+        } catch let failure as Failure {
+            throw failure
+        } catch {
+            throw Failure.io(String(describing: error))
         }
     }
 

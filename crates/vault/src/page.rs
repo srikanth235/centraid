@@ -1,167 +1,192 @@
-//! The paged door's vault-side hook (D-1020-D1-10).
-//!
-//! **The grammar is not here.** Lane D3 ports v0's statement-as-data grammar
-//! into `crates/apps/kit`: a `FROM` of tables and equijoins, a `SELECT`/`WHERE`
-//! of column refs, placeholders, literals and a fixed operator set, with
-//! subqueries, second statements, comments and unlisted functions REFUSED
-//! rather than repaired. That belongs with the kit because the kit is what
-//! every app writes its reads in, and a grammar with two implementations is two
-//! keyset dialects.
-//!
-//! What the vault owes the kit, and the whole interface between them:
-//!
-//! - [`Vault::page_raw`] runs an already-checked statement and returns rows,
-//!   with a hard row cap SQLite itself enforces.
-//! - [`and_row_filters`] is the AND-ing hook: the authority plane's row filters
-//!   are conjoined into the statement's `WHERE`, **never ORed**, and a table
-//!   whose decision is `deny` refuses the whole page rather than being dropped
-//!   from the join. Dropping it would silently answer a different question.
-//! - **A sealed column is never projectable.** A page is a read and plaintext
-//!   takes `reveal`, so the mask is applied here and not left to the caller.
-//!
-//! Agreed with lane D3 in the receipt: the kit builds the statement text and
-//! the binds, calls `and_row_filters` with the decision it got from
-//! `evaluate_access`, and hands the result to `page_raw`. The vault never sees
-//! a `PageQuery`; the kit never sees a `Connection`.
+//! Keyset-paged reads and assistant table reads over the vault's read-only connection.
 
-use crate::access::{Decision, RowFilter};
 use crate::error::{Result, VaultError};
 use crate::file::Vault;
 use crate::value::{RowImage, Value};
 
-/// The ceiling a page is clamped to — v0's `MAX_PAGE_ROWS`.
-///
-/// A CEILING that clamps, not a policy that refuses: a caller asking for 10,000
-/// rows gets 500, because the alternative is an error at a boundary nobody
-/// tested. The `+1` probe that separates "window filled" from "rows ended" is
-/// the kit's, not the vault's.
+/// The ceiling a wire page is clamped to.
 pub const MAX_PAGE_ROWS: i64 = 500;
 
-/// An already-checked statement and its binds.
-#[derive(Debug, Clone)]
-pub struct RawPage {
-    pub sql: String,
-    pub binds: Vec<Value>,
-    pub limit: i64,
+/// Parameters for [`Vault::read_table_window`].
+#[derive(Debug, Clone, Copy)]
+pub struct TableWindowQuery<'a> {
+    pub table: &'a str,
+    pub columns: &'a str,
+    pub sort: &'a str,
+    pub pk: &'a str,
+    pub predicate: Option<&'a str>,
+    pub binds: &'a [Value],
+    pub limit: usize,
+    pub descending: bool,
+}
+
+fn is_instant_column(table: &str, column: &str) -> bool {
+    matches!(
+        (table, column),
+        (
+            "vault",
+            "created_at" | "written_at" | "first_member_item_at"
+        ) | (
+            "entity",
+            "created_at"
+                | "updated_at"
+                | "deleted_at"
+                | "purge_at"
+                | "starred_at"
+                | "pinned_at"
+                | "archived_at"
+        ) | ("edge" | "derivative" | "rule" | "locker_key", "created_at")
+            | ("origin", "created_at" | "retired_at")
+            | ("source", "seen_at" | "gone_at")
+            | ("revision", "at" | "touched_at")
+            | ("action_key" | "reading", "at")
+            | ("person", "last_touch_at")
+            | ("reminder", "snoozed_until")
+            | ("task", "done_at")
+            | ("workout" | "touch", "starts" | "ends")
+            | ("photo", "taken_at" | "effective_at")
+            | (
+                "message" | "locker_item_passkey",
+                "created_at" | "updated_at"
+            )
+            | ("locker_item", "last_used_at")
+            | (
+                "locker_item_field",
+                "value_set_at" | "created_at" | "updated_at"
+            )
+    )
+}
+
+fn is_blob_hash_column(table: &str, column: &str) -> bool {
+    matches!(
+        (table, column),
+        ("blob", "hash")
+            | ("container", "cover")
+            | ("derivative", "blob" | "out")
+            | ("revision_blob" | "note_asset" | "document", "blob")
+            | ("person", "avatar")
+            | ("photo", "blob" | "motion_blob")
+            | ("message_attachment", "thumb")
+            | ("locker_item_field", "value_blob")
+    )
 }
 
 impl Vault {
-    /// Run a checked statement, returning at most `limit` rows.
-    ///
-    /// `limit` is clamped to [`MAX_PAGE_ROWS`] and the statement runs on the
-    /// READ connection, so `query_only` refuses anything that is not a read —
-    /// which means a grammar bug that let a write through is caught by SQLite
-    /// rather than by a reviewer.
-    pub fn page_raw(&self, page: &RawPage) -> Result<Vec<RowImage>> {
-        self.tapped("(raw)", page);
-        self.page_clamped(page, MAX_PAGE_ROWS)
-    }
-
-    /// [`Self::page_raw`] with the ceiling stated. `keyset_page` reads one row
-    /// past the page it serves (the probe that says "more rows follow"), so its
-    /// ceiling is `MAX_PAGE_ROWS + 1`; clamping the probe to `MAX_PAGE_ROWS`
-    /// made a page asked at exactly the ceiling look like the last one.
-    fn page_clamped(&self, page: &RawPage, ceiling: i64) -> Result<Vec<RowImage>> {
-        if page.limit < 1 {
-            return Err(VaultError::Invariant {
-                context: "a page limit is required; a default is how an unbounded read gets written by accident".to_owned(),
-            });
-        }
-        let limit = page.limit.min(ceiling);
+    /// Execute a read-only SELECT statement on the vault's read connection, stopping at `limit` rows.
+    fn run_select_limited(
+        &self,
+        table: &str,
+        sql: &str,
+        binds: &[Value],
+        limit: usize,
+    ) -> Result<Vec<RowImage>> {
         self.read(|connection| {
-            let mut statement = connection.prepare(&page.sql)?;
+            let mut statement = connection.prepare(sql)?;
             let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
-            let binds: Vec<&dyn rusqlite::ToSql> = page
-                .binds
+            let params: Vec<&dyn rusqlite::ToSql> = binds
                 .iter()
                 .map(|value| value as &dyn rusqlite::ToSql)
                 .collect();
-            let mut rows = statement.query(binds.as_slice())?;
+            let mut rows = statement.query(params.as_slice())?;
             let mut out = Vec::new();
             while let Some(row) = rows.next()? {
-                if i64::try_from(out.len()).unwrap_or(i64::MAX) >= limit {
+                if out.len() >= limit {
                     break;
                 }
                 let mut image = RowImage::new();
                 for (index, name) in names.iter().enumerate() {
-                    image.insert(name.clone(), Value::from_ref(row.get_ref(index)?)?);
+                    let value = match Value::from_ref(row.get_ref(index)?)? {
+                        Value::Integer(ms) if is_instant_column(table, name) => {
+                            Value::Text(crate::clock::format_iso_ms(ms))
+                        }
+                        Value::Blob(bytes) if is_blob_hash_column(table, name) => {
+                            Value::Text(crate::blob::encode_hash(&bytes))
+                        }
+                        Value::Blob(bytes) if crate::id::is_id_column(table, name) => {
+                            Value::Text(crate::id::format_id_bytes(&bytes)?)
+                        }
+                        Value::Blob(bytes) if crate::id::is_label_id_column(table, name) => {
+                            Value::Text(crate::id::format_label_id_bytes(&bytes)?)
+                        }
+                        other => other,
+                    };
+                    image.insert(name.clone(), value);
                 }
                 out.push(image);
             }
             Ok(out)
         })
     }
-}
 
-/// Conjoin a decision's row filters onto a statement's `WHERE`.
-///
-/// Returns the new predicate text and the binds to append, in the order the
-/// text names them. A `deny` REFUSES: an empty answer would read as "no data"
-/// and the truth is "you may not ask".
-pub fn and_row_filters(
-    table_alias: &str,
-    existing_where: Option<&str>,
-    decision: &Decision,
-) -> Result<(Option<String>, Vec<Value>)> {
-    if let Decision::Deny { failing, .. } = decision {
-        return Err(VaultError::Invariant {
-            context: failing.clone(),
-        });
+    /// Direct read-only table/window query for the assistant door, enforcing the sealed-column wall.
+    /// Returns up to `limit` rows and whether more rows exist past `limit`.
+    pub fn read_table_window(&self, query: &TableWindowQuery<'_>) -> Result<(Vec<RowImage>, bool)> {
+        let TableWindowQuery {
+            table,
+            columns,
+            sort,
+            pk,
+            predicate,
+            binds,
+            limit,
+            descending,
+        } = *query;
+        if limit == 0 {
+            return Err(VaultError::InvalidInput {
+                name: format!("assist.native.{table}"),
+                detail: "a read limit must be > 0".to_owned(),
+            });
+        }
+        let select: Vec<String> = columns
+            .split(',')
+            .map(str::trim)
+            .filter(|column| !column.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if select.is_empty() {
+            return Err(VaultError::InvalidInput {
+                name: format!("assist.native.{table}"),
+                detail: "a table read selects nothing".to_owned(),
+            });
+        }
+        let check = KeysetPage {
+            name: format!("assist.native.{table}"),
+            select: select.clone(),
+            from: table.to_owned(),
+            predicate: predicate.map(str::to_owned),
+            binds: Vec::new(),
+            sort_column: sort.to_owned(),
+            pk_column: pk.to_owned(),
+            descending,
+            limit: 1,
+            after: None,
+            held_thumbnail: false,
+            document_size: false,
+        };
+        let clauses = served_clauses(&check)?;
+        let where_sql = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", clauses.join(" AND "))
+        };
+        let projection = select
+            .iter()
+            .map(|column| projected(column))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let direction = if descending { "DESC" } else { "ASC" };
+        let probe = limit.saturating_add(1);
+        let sql = format!(
+            "SELECT {projection} FROM {from}{where_sql} ORDER BY {sort} {direction}, {pk} {direction} LIMIT {probe}",
+            from = crate::log::quoted(table),
+            sort = crate::log::quoted(sort),
+            pk = crate::log::quoted(pk),
+        );
+        let mut rows = self.run_select_limited(table, &sql, binds, probe)?;
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        Ok((rows, more))
     }
-    let mut clauses: Vec<String> = existing_where
-        .map(|text| vec![format!("({text})")])
-        .unwrap_or_default();
-    let mut binds: Vec<Value> = Vec::new();
-    for filter in decision.row_filter() {
-        clauses.push(render_filter(table_alias, filter, &mut binds));
-    }
-    if clauses.is_empty() {
-        return Ok((None, binds));
-    }
-    Ok((Some(clauses.join(" AND ")), binds))
-}
-
-/// One filter as SQL: `=` for a single value, `IN` for a set.
-fn render_filter(table_alias: &str, filter: &RowFilter, binds: &mut Vec<Value>) -> String {
-    let column = format!(
-        "{}.{}",
-        crate::log::quoted(table_alias),
-        crate::log::quoted(&filter.column)
-    );
-    if filter.values.len() == 1 {
-        binds.push(Value::Text(filter.values[0].clone()));
-        return format!("{column} = ?");
-    }
-    for value in &filter.values {
-        binds.push(Value::Text(value.clone()));
-    }
-    format!(
-        "{column} IN ({})",
-        vec!["?"; filter.values.len()].join(", ")
-    )
-}
-
-/// Drop the columns a mask does not admit.
-///
-/// Applied to the ROWS rather than to the `SELECT` list, because a keyset page
-/// needs its sort column and its primary key in the projection whether or not
-/// the mask admits them — the cursor is read off the row by those two columns.
-#[must_use]
-pub fn apply_field_mask(rows: Vec<RowImage>, decision: &Decision) -> Vec<RowImage> {
-    let Decision::Allow {
-        field_mask: Some(mask),
-        ..
-    } = decision
-    else {
-        return rows;
-    };
-    rows.into_iter()
-        .map(|row| {
-            row.into_iter()
-                .filter(|(column, _)| mask.contains(column))
-                .collect()
-        })
-        .collect()
 }
 
 /// ONE PROJECTED COLUMN: a name, quoted — a sealed cell's PRESENCE — or one
@@ -252,72 +277,6 @@ fn json_key(column: &str) -> Option<String> {
             ))
         }
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::access::Decision;
-
-    fn allow(filters: Vec<RowFilter>) -> Decision {
-        Decision::Allow {
-            authority_id: None,
-            row_filter: filters,
-            field_mask: None,
-        }
-    }
-
-    #[test]
-    fn filters_are_anded_onto_the_existing_predicate_and_never_ored() {
-        let decision = allow(vec![RowFilter {
-            column: "group_id".to_owned(),
-            values: vec!["g1".to_owned()],
-        }]);
-        let (predicate, binds) =
-            and_row_filters("e", Some("spent_on >= ?"), &decision).expect("ANDed");
-        let predicate = predicate.expect("there is a predicate");
-        assert_eq!(predicate, "(spent_on >= ?) AND \"e\".\"group_id\" = ?");
-        assert!(!predicate.contains(" OR "));
-        assert_eq!(binds, vec![Value::Text("g1".to_owned())]);
-    }
-
-    #[test]
-    fn a_bounded_union_is_one_in_filter() {
-        let decision = allow(vec![RowFilter {
-            column: "group_id".to_owned(),
-            values: vec!["g1".to_owned(), "g2".to_owned()],
-        }]);
-        let (predicate, binds) = and_row_filters("e", None, &decision).expect("ANDed");
-        assert_eq!(
-            predicate.expect("there is a predicate"),
-            "\"e\".\"group_id\" IN (?, ?)"
-        );
-        assert_eq!(binds.len(), 2);
-    }
-
-    #[test]
-    fn a_deny_refuses_the_page_rather_than_answering_nothing() {
-        let decision = Decision::Deny {
-            failing: "nothing grants read on locker.item".to_owned(),
-            authority_id: None,
-        };
-        let error = and_row_filters("i", None, &decision).expect_err("must refuse");
-        assert!(error.to_string().contains("locker.item"), "{error}");
-    }
-
-    #[test]
-    fn a_field_mask_drops_what_it_does_not_admit() {
-        let mut row = RowImage::new();
-        row.insert("a".to_owned(), Value::Integer(1));
-        row.insert("secret".to_owned(), Value::Text("x".to_owned()));
-        let decision = Decision::Allow {
-            authority_id: None,
-            row_filter: Vec::new(),
-            field_mask: Some(["a"].into_iter().map(str::to_owned).collect()),
-        };
-        let masked = apply_field_mask(vec![row], &decision);
-        assert_eq!(masked[0].keys().collect::<Vec<_>>(), vec!["a"]);
     }
 }
 
@@ -821,8 +780,30 @@ impl Vault {
                 crate::log::quoted(&page.sort_column),
                 crate::log::quoted(&page.pk_column)
             ));
-            binds.push(Value::Text(sort_key.clone()));
-            binds.push(Value::Text(pk.clone()));
+            let sort_bind = if is_instant_column(&page.from, &page.sort_column)
+                && let Some(ms) = crate::clock::parse_iso_ms(sort_key)
+            {
+                Value::Integer(ms)
+            } else if crate::id::is_id_column(&page.from, &page.sort_column)
+                && let Some(bytes) = crate::id::try_parse_id_bytes(sort_key)
+            {
+                Value::Blob(bytes.to_vec())
+            } else if crate::id::is_label_id_column(&page.from, &page.sort_column) {
+                Value::Blob(crate::id::parse_label_id_bytes(sort_key)?)
+            } else {
+                Value::Text(sort_key.clone())
+            };
+            let pk_bind = if crate::id::is_id_column(&page.from, &page.pk_column)
+                && let Some(bytes) = crate::id::try_parse_id_bytes(pk)
+            {
+                Value::Blob(bytes.to_vec())
+            } else if crate::id::is_label_id_column(&page.from, &page.pk_column) {
+                Value::Blob(crate::id::parse_label_id_bytes(pk)?)
+            } else {
+                Value::Text(pk.clone())
+            };
+            binds.push(sort_bind);
+            binds.push(pk_bind);
         }
         let predicate = if clauses.is_empty() {
             String::new()
@@ -839,13 +820,13 @@ impl Vault {
             // THE HASHES AND THE TYPE, IN SQL; THE PATH IN RUST. See
             // [`HELD_THUMBNAIL_COLUMN`] for why the store is asked afterwards.
             format!(
-                ", COALESCE(
+                ", lower(hex(COALESCE(
                        (SELECT d.out FROM derivative d
                          WHERE d.blob = {from}.blob AND d.variant IN ('thumb', 'poster')
                          ORDER BY CASE d.variant WHEN 'thumb' THEN 0 ELSE 1 END
                          LIMIT 1),
                        {from}.blob
-                   ) AS {drawable_hash}
+                   ))) AS {drawable_hash}
                  , COALESCE(
                        (SELECT d.media_type FROM derivative d
                          WHERE d.blob = {from}.blob AND d.variant IN ('thumb', 'poster')
@@ -853,7 +834,7 @@ impl Vault {
                          LIMIT 1),
                        {from}.media_type
                    ) AS {drawable_type}
-                 , {from}.blob AS {hash_column}",
+                 , lower(hex({from}.blob)) AS {hash_column}",
                 from = crate::log::quoted(&page.from),
                 drawable_hash = crate::log::quoted(DRAWABLE_HASH_COLUMN),
                 drawable_type = crate::log::quoted(DRAWABLE_TYPE_COLUMN),
@@ -880,13 +861,8 @@ impl Vault {
             probe = limit + 1,
         );
 
-        let composed = RawPage {
-            sql,
-            binds,
-            limit: limit + 1,
-        };
-        self.tapped(&page.name, &composed);
-        let mut rows = self.page_clamped(&composed, MAX_PAGE_ROWS + 1)?;
+        let probe = usize::try_from(limit + 1).unwrap_or(usize::MAX);
+        let mut rows = self.run_select_limited(&page.from, &sql, &binds, probe)?;
         let filled = i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit;
         rows.truncate(usize::try_from(limit).unwrap_or(0));
         if page.held_thumbnail {
@@ -948,15 +924,23 @@ impl Vault {
             let mut binds: Vec<Value> = query
                 .tests
                 .iter()
-                .map(|test| Value::Text(test.value.to_owned()))
+                .map(|test| {
+                    if crate::id::is_id_column(query.table, test.column)
+                        && let Some(bytes) = crate::id::try_parse_id_bytes(test.value)
+                    {
+                        Value::Blob(bytes.to_vec())
+                    } else {
+                        Value::Text(test.value.to_owned())
+                    }
+                })
                 .collect();
             binds.push(Value::Text(query.kind.to_owned()));
             (query.table.to_owned(), clauses.join(" AND "), binds)
         };
-        self.keyset_count(&KeysetPage {
+        let check = KeysetPage {
             name: format!("assist.native.count.{}", query.kind),
             select: vec!["id".to_owned()],
-            from,
+            from: from.clone(),
             predicate: Some(predicate),
             binds,
             sort_column: "id".to_owned(),
@@ -966,31 +950,18 @@ impl Vault {
             after: None,
             held_thumbnail: false,
             document_size: false,
-        })
-    }
-
-    /// How many rows `page` reaches: its predicate under the same Locker rules as a page of it,
-    /// counted by the store (`SELECT count(*)`), never by walking pages. Its order, cursor and
-    /// limit are not read. The assistant asks it for a whole-kind figure it cannot take from the
-    /// rows it holds (#1188, C3).
-    pub fn keyset_count(&self, page: &KeysetPage) -> Result<i64> {
-        let clauses = served_clauses(page)?;
-        let predicate = if clauses.is_empty() {
+        };
+        let clauses = served_clauses(&check)?;
+        let where_sql = if clauses.is_empty() {
             String::new()
         } else {
             format!(" WHERE {}", clauses.join(" AND "))
         };
         let sql = format!(
-            "SELECT count(*) AS n FROM {from}{predicate}",
-            from = crate::log::quoted(&page.from),
+            "SELECT count(*) AS n FROM {from}{where_sql}",
+            from = crate::log::quoted(&from),
         );
-        let composed = RawPage {
-            sql,
-            binds: page.binds.clone(),
-            limit: 1,
-        };
-        self.tapped(&page.name, &composed);
-        let rows = self.page_clamped(&composed, 1)?;
+        let rows = self.run_select_limited(&from, &sql, &check.binds, 1)?;
         Ok(match rows.first().and_then(|row| row.get("n")) {
             Some(Value::Integer(n)) => *n,
             _ => 0,
@@ -1177,10 +1148,18 @@ mod keyset_tests {
                 let c = tx.connection();
                 crate::blob::stage(c, hash, size)?;
                 tx.insert_entity(id, crate::model::Kind::Photo, "", at)?;
+                let hash_bytes = crate::blob::require_hash("blob", hash)?;
+                let at_ms = crate::clock::parse_iso_ms(at).unwrap();
+                let id_bytes = crate::id::parse_id_bytes(id)?;
                 c.execute(
-                    "INSERT INTO photo (id, blob, media_type, form, taken_at)
-                     VALUES (?1, ?2, ?3, 'photo', ?4)",
-                    rusqlite::params![id, hash, media_type, at],
+                    "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at)
+                     VALUES (?1, ?2, ?3, 'photo', ?4, ?4)",
+                    rusqlite::params![
+                        id_bytes.as_slice(),
+                        hash_bytes.as_slice(),
+                        media_type,
+                        at_ms
+                    ],
                 )?;
                 if let Some((out, thumb_type)) = thumb {
                     crate::blob::write_derivative(
@@ -1536,15 +1515,17 @@ mod keyset_tests {
         vault
             .commit(|tx| {
                 for index in 0..4 {
+                    let tag_id = crate::test_ids::uuid(100 + index);
+                    let tag_bytes = crate::id::parse_id_bytes(&tag_id)?;
                     tx.insert_entity(
-                        &crate::test_ids::uuid(100 + index),
+                        &tag_id,
                         crate::model::Kind::Tag,
                         &format!("tag {index}"),
                         &now,
                     )?;
                     tx.connection().execute(
                         "INSERT INTO concept (id, kind, key) VALUES (?1, 'tag', ?2)",
-                        rusqlite::params![crate::test_ids::uuid(100 + index), format!("k{index}")],
+                        rusqlite::params![tag_bytes.as_slice(), format!("k{index}")],
                     )?;
                 }
                 Ok(())
@@ -1582,15 +1563,12 @@ mod keyset_tests {
         vault
             .commit(|tx| {
                 for index in 0..rows {
-                    tx.insert_entity(
-                        &crate::test_ids::uuid(1000 + index as u64),
-                        crate::model::Kind::Tag,
-                        "t",
-                        &now,
-                    )?;
+                    let tag_id = crate::test_ids::uuid(1000 + index as u64);
+                    let tag_bytes = crate::id::parse_id_bytes(&tag_id)?;
+                    tx.insert_entity(&tag_id, crate::model::Kind::Tag, "t", &now)?;
                     tx.connection().execute(
-                        "INSERT INTO concept (id, kind, key) VALUES (?1, 'tag', ?1)",
-                        [crate::test_ids::uuid(1000 + index as u64)],
+                        "INSERT INTO concept (id, kind, key) VALUES (?1, 'tag', ?2)",
+                        rusqlite::params![tag_bytes.as_slice(), &tag_id],
                     )?;
                 }
                 Ok(())
@@ -1689,10 +1667,12 @@ mod keyset_tests {
             .commit(|tx| {
                 crate::blob::stage(tx.connection(), &hash, 880_000)?;
                 let document = crate::test_ids::uuid(1);
+                let doc_bytes = crate::id::parse_id_bytes(&document)?;
                 tx.insert_entity(&document, crate::model::Kind::Document, "Report", &now)?;
+                let hash_bytes = crate::blob::require_hash("blob", &hash)?;
                 tx.connection().execute(
                     "INSERT INTO document (id, blob, media_type) VALUES (?1, ?2, 'application/pdf')",
-                    [&document, &hash],
+                    rusqlite::params![doc_bytes.as_slice(), hash_bytes.as_slice()],
                 )?;
                 Ok(())
             })

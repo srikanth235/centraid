@@ -259,12 +259,15 @@ pub fn position_of(item_type: &str, key: &str) -> f64 {
         .map_or(0.0, |at| at as f64)
 }
 
-/// The id of a single-instance built-in field's row: `<item id>:<field key>`. Deterministic, so
-/// the core can seal against it before the row exists (a sealed value's additional data binds it
-/// to this id).
+/// The id of a single-instance built-in field's row, deterministically derived from
+/// `<item id>:<field key>` into a canonical UUID string so it round-trips identically through
+/// 16-byte `BLOB` storage and the core can seal against it before the row exists (a sealed
+/// value's additional data binds it to this id).
 #[must_use]
 pub fn field_id_of(item_id: &str, field_key: &str) -> String {
-    format!("{item_id}:{field_key}")
+    let raw = format!("{item_id}:{field_key}");
+    let bytes = crate::id::parse_id_bytes(&raw).expect("non-empty derived field id");
+    crate::id::format_id_bytes(&bytes).expect("16-byte derived field id")
 }
 
 /// Whether `id` has the shape of a single-instance built-in's derived id (`<anything>:<key>` for a
@@ -277,6 +280,15 @@ pub fn is_derived_field_id(id: &str) -> bool {
             .flat_map(|item_type| own(item_type).iter().chain(EVERY_TYPE.iter()))
             .any(|field| field.single && field.key == key)
     })
+}
+
+/// Whether `id` matches the derived UUID of any single-instance built-in field of `item_id`.
+#[must_use]
+pub fn is_derived_field_id_for(item_id: &str, id: &str) -> bool {
+    ITEM_TYPES
+        .iter()
+        .flat_map(|item_type| own(item_type).iter().chain(EVERY_TYPE.iter()))
+        .any(|field| field.single && field_id_of(item_id, field.key) == id)
 }
 
 /// Every built-in key that holds a secret (`sealed`, `otp` or `file`) in any type, each once.

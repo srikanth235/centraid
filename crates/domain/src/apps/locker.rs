@@ -3,9 +3,9 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc, param, read};
+use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc_id, desc_int, param, read};
 
-use super::{Trashed, trash};
+use super::{Trashed, id, instant, opt_instant, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LockerItemSummary {
@@ -23,13 +23,13 @@ pub struct LockerItemSummary {
 impl LockerItemSummary {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             item_type: row.get("item_type")?,
             compromised: row.get::<_, i64>("compromised")? != 0,
-            last_used_at: row.get("last_used_at")?,
-            starred_at: row.get("starred_at")?,
-            at: row.get("at")?,
+            last_used_at: opt_instant(row, "last_used_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
+            at: instant(row, "at")?,
             username: row.get("username")?,
             has_code: row.get::<_, i64>("has_code")? != 0,
         })
@@ -52,15 +52,15 @@ pub struct LockerItemDetail {
 impl LockerItemDetail {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
+            id: id(row, "id")?,
             title: row.get("title")?,
             item_type: row.get("item_type")?,
             compromised: row.get::<_, i64>("compromised")? != 0,
-            last_used_at: row.get("last_used_at")?,
-            starred_at: row.get("starred_at")?,
+            last_used_at: opt_instant(row, "last_used_at")?,
+            starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
-            updated_at: row.get("updated_at")?,
+            updated_at: instant(row, "updated_at")?,
         })
     }
 }
@@ -81,14 +81,14 @@ pub struct LockerFieldMeta {
 impl LockerFieldMeta {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            item_id: row.get("item_id")?,
+            id: id(row, "id")?,
+            item_id: id(row, "item_id")?,
             field_key: row.get("field_key")?,
             kind: row.get("kind")?,
             section: row.get("section")?,
             label: row.get("label")?,
             value_text: row.get("value_text")?,
-            value_set_at: row.get("value_set_at")?,
+            value_set_at: opt_instant(row, "value_set_at")?,
             position: row.get("position")?,
         })
     }
@@ -107,12 +107,12 @@ pub struct LockerPasskeyMeta {
 impl LockerPasskeyMeta {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            item_id: row.get("item_id")?,
+            id: id(row, "id")?,
+            item_id: id(row, "item_id")?,
             rp_id: row.get("rp_id")?,
             user_handle: row.get("user_handle")?,
             display_name: row.get("display_name")?,
-            created_at: row.get("created_at")?,
+            created_at: instant(row, "created_at")?,
         })
     }
 }
@@ -130,12 +130,12 @@ pub struct LockerExpiryAlert {
 impl LockerExpiryAlert {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get("id")?,
-            item_id: row.get("item_id")?,
-            field_id: row.get("field_id")?,
+            id: id(row, "id")?,
+            item_id: id(row, "item_id")?,
+            field_id: id(row, "field_id")?,
             offset_min: row.get("offset_min")?,
             expires_on: row.get("expires_on")?,
-            snoozed_until: row.get("snoozed_until")?,
+            snoozed_until: opt_instant(row, "snoozed_until")?,
         })
     }
 }
@@ -158,7 +158,7 @@ pub const ITEMS: Read<LockerItemSummary> = read(
         reads: &["locker_item"],
         across: &["entity", "locker_item_field"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     LockerItemSummary::of,
 );
@@ -181,7 +181,7 @@ pub const ITEMS_BY_TYPE: Read<LockerItemSummary> = read(
         reads: &["locker_item"],
         across: &["entity", "locker_item_field"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("id", "a")],
+        cursor: &[desc_id("id", "a")],
     },
     LockerItemSummary::of,
 );
@@ -204,7 +204,7 @@ pub const STARRED: Read<LockerItemSummary> = read(
         reads: &["locker_item"],
         across: &["entity", "locker_item_field"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     LockerItemSummary::of,
 );
@@ -268,16 +268,15 @@ pub const EXPIRY_ALERTS: Read<LockerExpiryAlert> = read(
         name: "locker.expiry_alerts",
         shape: Shape::BoundedChild,
         sql: "SELECT r.id, r.entity_id AS item_id, r.field_id, r.offset_min, \
-                     f.value_text AS expires_on, s.until AS snoozed_until \
+                     f.value_text AS expires_on, r.snoozed_until AS snoozed_until \
               FROM reminder r INDEXED BY reminder_by_kind \
               JOIN entity e ON e.id = r.entity_id \
               JOIN locker_item_field f ON f.id = r.field_id \
-              LEFT JOIN snooze s ON s.field_id = r.field_id \
               WHERE r.entity_kind = 'locker_item' AND e.deleted_at IS NULL \
               ORDER BY r.entity_id ASC LIMIT 101",
         params: &[],
         reads: &["locker_item_field"],
-        across: &["reminder", "entity", "snooze"],
+        across: &["reminder", "entity"],
         bound: 100,
         cursor: &[],
     },
@@ -305,7 +304,7 @@ pub const RECENTLY_USED: Read<LockerItemSummary> = read(
         reads: &["locker_item"],
         across: &["entity", "locker_item_field"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc("at", "a"), desc("id", "b")],
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
     },
     LockerItemSummary::of,
 );

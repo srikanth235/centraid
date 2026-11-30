@@ -110,13 +110,14 @@ pub struct PersonDate {
 /// # Errors
 /// SQLite's refusal.
 pub fn of_person(connection: &Connection, person: &str) -> Result<Vec<PersonDate>> {
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut statement = connection.prepare_cached(
         "SELECT id, kind, label, date FROM person_date WHERE person_id = ?1 ORDER BY position, id",
     )?;
     Ok(statement
-        .query_map([person], |row| {
+        .query_map([person_bytes], |row| {
             Ok(PersonDate {
-                id: row.get(0)?,
+                id: crate::id::get_id(row, 0)?,
                 kind: row.get(1)?,
                 label: row.get(2)?,
                 date: row.get(3)?,
@@ -145,8 +146,8 @@ fn dates_between(connection: &Connection, from: &str, to: &str) -> Result<Vec<Da
         .query_map([from, to], |row| {
             let date: String = row.get(5)?;
             Ok(DateOn {
-                date_id: row.get(0)?,
-                person_id: row.get(1)?,
+                date_id: crate::id::get_id(row, 0)?,
+                person_id: crate::id::get_id(row, 1)?,
                 person: row.get(2)?,
                 kind: row.get(3)?,
                 label: row.get(4)?,
@@ -206,10 +207,12 @@ fn single_refusal(
     kind: &str,
     except: Option<&str>,
 ) -> Result<Option<String>> {
+    let person_bytes = crate::id::parse_id_bytes(person)?;
+    let except_bytes = crate::id::parse_opt_id_bytes(except)?;
     let held: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM person_date d JOIN person_date_kind k ON k.code = d.kind
                          WHERE d.person_id = ?1 AND d.kind = ?2 AND k.single = 1 AND d.id IS NOT ?3)",
-        rusqlite::params![person, kind, except],
+        rusqlite::params![person_bytes, kind, except_bytes],
         |row| row.get(0),
     )?;
     Ok(held.then(|| format!("a person has one date of this kind: edit the {kind} they have")))
@@ -234,14 +237,16 @@ pub fn put(
     date: &str,
 ) -> Result<String> {
     let id = ctx.next_id();
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     ctx.connection().execute(
-        "INSERT INTO person_date (id, person_id, kind, single, label, date, position)
-         SELECT ?1, ?2, k.code, k.single, ?4, ?5,
+        "INSERT INTO person_date (id, person_id, kind, label, date, position)
+         SELECT ?1, ?2, k.code, ?4, ?5,
                 (SELECT COALESCE(MAX(position), 0) + 1 FROM person_date WHERE person_id = ?2)
            FROM person_date_kind k WHERE k.code = ?3",
         rusqlite::params![
-            id,
-            person,
+            id_bytes,
+            person_bytes,
             kind,
             label.map(str::trim).filter(|label| !label.is_empty()),
             date
@@ -315,11 +320,12 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 
 /// The person a date belongs to, when it exists.
 fn owner_of(connection: &Connection, date: &str) -> Result<Option<String>> {
+    let date_bytes = crate::id::parse_id_bytes(date)?;
     Ok(connection
         .query_row(
             "SELECT person_id FROM person_date WHERE id = ?1",
-            [date],
-            |row| row.get(0),
+            [date_bytes],
+            |row| crate::id::get_id(row, 0),
         )
         .optional()?)
 }
@@ -359,19 +365,18 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditInput = ctx.parse_input()?;
     let connection = ctx.connection();
     let person = owner_of(connection, &input.date_id)?.unwrap_or_default();
+    let date_bytes = crate::id::parse_id_bytes(&input.date_id)?;
     if let Some(kind) = input.kind.as_deref() {
-        // A kind and its `single` move together: the row's composite key says so.
         connection.execute(
-            "UPDATE person_date SET kind = ?2, single = (SELECT single FROM person_date_kind WHERE code = ?2)
-              WHERE id = ?1",
-            [input.date_id.as_str(), kind],
+            "UPDATE person_date SET kind = ?2 WHERE id = ?1",
+            rusqlite::params![date_bytes, kind],
         )?;
     }
     if let Some(label) = input.label {
         connection.execute(
             "UPDATE person_date SET label = ?2 WHERE id = ?1",
             rusqlite::params![
-                input.date_id,
+                date_bytes,
                 label
                     .as_deref()
                     .map(str::trim)
@@ -382,7 +387,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     if let Some(date) = input.date.as_deref().and_then(normalize) {
         connection.execute(
             "UPDATE person_date SET date = ?2 WHERE id = ?1",
-            [input.date_id.as_str(), date.as_str()],
+            rusqlite::params![date_bytes, date.as_str()],
         )?;
     }
     ctx.touch(&person)?;
@@ -398,9 +403,10 @@ fn pre_remove(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn remove(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let date = ctx.required_str("date_id")?;
     let person = owner_of(ctx.connection(), date)?.unwrap_or_default();
+    let date_bytes = crate::id::parse_id_bytes(date)?;
     // Its reminders go with it (the key cascades).
     ctx.connection()
-        .execute("DELETE FROM person_date WHERE id = ?1", [date])?;
+        .execute("DELETE FROM person_date WHERE id = ?1", [date_bytes])?;
     ctx.touch(&person)?;
     Ok(json!({ "id": person }))
 }
@@ -462,11 +468,12 @@ fn singles(connection: &Connection) -> Result<BTreeSet<String>> {
 
 /// A person's dates as the follower states them, in one canonical order.
 pub(crate) fn read(connection: &Connection, person: &str) -> Result<Json> {
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut statement = connection.prepare_cached(
         "SELECT kind, label, date FROM person_date WHERE person_id = ?1 ORDER BY kind, date, label",
     )?;
     let dates = statement
-        .query_map([person], |row| {
+        .query_map([person_bytes], |row| {
             let label: Option<String> = row.get(1)?;
             let mut date =
                 json!({ "kind": row.get::<_, String>(0)?, "date": row.get::<_, String>(2)? });
@@ -547,13 +554,14 @@ fn put_one(
     let connection = ctx.connection();
     Ok(match (held, wants) {
         (Some((id, _)), None) => {
-            connection.execute("DELETE FROM person_date WHERE id = ?1", [id])? > 0
+            let id_bytes = crate::id::parse_id_bytes(id)?;
+            connection.execute("DELETE FROM person_date WHERE id = ?1", [id_bytes])? > 0
         }
         (Some((id, _)), Some(((kind, label), date))) => {
+            let id_bytes = crate::id::parse_id_bytes(id)?;
             connection.execute(
-                "UPDATE person_date SET kind = ?2, single = (SELECT single FROM person_date_kind WHERE code = ?2),
-                        label = ?3, date = ?4 WHERE id = ?1",
-                rusqlite::params![id, kind, label, date],
+                "UPDATE person_date SET kind = ?2, label = ?3, date = ?4 WHERE id = ?1",
+                rusqlite::params![id_bytes, kind, label, date],
             )? > 0
         }
         (None, Some(((kind, label), date))) => {

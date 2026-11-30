@@ -71,8 +71,6 @@ struct RoomBlockView: View {
             RoomPhotoShelvesBlock(shelves: shelves, callbacks: callbacks)
         case .healthMetrics(let metrics)?:
             RoomHealthMetricsBlock(metrics: metrics, onTap: callbacks.tap)
-        case .glance(let glance)?:
-            RoomGlanceBlock(glance: glance, onTap: callbacks.tap)
         case .trash(let trash)?:
             RoomTrashBlock(trash: trash, onTap: callbacks.tap)
         case .confirm(let confirm)?:
@@ -1188,50 +1186,6 @@ struct RoomTilesBlock: View {
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
-    }
-}
-
-// MARK: - Glance
-
-struct RoomGlanceBlock: View {
-    let glance: Centraid_Core_V1_RoomGlance
-    let onTap: (String) -> Void
-
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let card = VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                if glance.hasGlyph {
-                    let fill: Color? = KitHue.color(glance.glyph.hueKey, scheme: scheme)
-                    KitTile(iconKey: glance.glyph.icon, size: 24, fill: fill)
-                }
-                Text(glance.title)
-                    .kitType(.meta)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Surface.meta)
-                    .lineLimit(1)
-            }
-            ForEach(Array(glance.lines.enumerated()), id: \.offset) { _, line in
-                Text(line)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.ink)
-                    .lineLimit(2)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .kitCard()
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 4)
-
-        if !glance.selectorID.isEmpty {
-            Button { onTap(glance.selectorID) } label: { card }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(glance.selectorID)
-        } else {
-            card
-        }
     }
 }
 

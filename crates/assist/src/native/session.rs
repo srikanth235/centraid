@@ -4061,22 +4061,35 @@ fn reach_plan(kind: Kind, selector: &Selector) -> Option<ReachPlan> {
             return None;
         }
         let (start, end) = when.ends();
-        let day = |date: jiff::civil::Date, by: i64| {
-            if by < 0 {
+        let instant_sort = matches!(
+            (table, sort),
+            ("entity", "created_at")
+                | ("photo", "taken_at" | "effective_at")
+                | ("workout" | "touch", "starts" | "ends")
+                | ("reading", "at")
+                | ("task", "done_at")
+        );
+        let bound = |date: jiff::civil::Date, by: i64| -> Option<String> {
+            let shifted = if by < 0 {
                 date.checked_sub(jiff::Span::new().days(-by))
             } else {
                 date.checked_add(jiff::Span::new().days(by))
             }
-            .ok()
-            .map(|date| date.to_string())
+            .ok()?;
+            if instant_sort {
+                let iso = format!("{shifted}T00:00:00.000Z");
+                Some(centraid_vault::clock::parse_iso_ms(&iso)?.to_string())
+            } else {
+                Some(shifted.to_string())
+            }
         };
         if start.date() != jiff::civil::Date::MIN {
             clauses.push(format!("{sort} >= ?"));
-            binds.push(day(start.date(), -1)?);
+            binds.push(bound(start.date(), -1)?);
         }
         if end.date() != jiff::civil::Date::MAX {
             clauses.push(format!("{sort} < ?"));
-            binds.push(day(end.date(), 2)?);
+            binds.push(bound(end.date(), 2)?);
         }
     }
     // `order` over the date with a limit: the first rows in that order, when nothing else filters

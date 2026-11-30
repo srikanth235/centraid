@@ -2140,7 +2140,7 @@ fn self_limit(object: &Map<String, Value>) -> Option<i64> {
 mod tests {
     use super::*;
     use crate::native::door::{Call as DoorCall, Door, Ran};
-    use centraid_domain::row::{Cell, Row as VaultRow};
+    use crate::native::door::{Cell, Row as VaultRow};
 
     struct EmptyDoor;
 

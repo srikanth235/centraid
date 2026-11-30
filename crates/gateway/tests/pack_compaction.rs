@@ -75,7 +75,12 @@ async fn sparse_pack_compaction_after_purge_rewrites_live_slices_and_unlinks_old
     let initial_packs = gateway.shared().store().pack_files().expect("lists");
     assert_eq!(initial_packs.len(), 1);
     let initial_pack_id = initial_packs[0].pack_id;
-    assert_eq!(initial_packs[0].len, 4 * 128 * 1024);
+    let pack_magic = centraid_gateway::server::store::PACK_MAGIC.len() as u64;
+    let entry_hdr = centraid_gateway::server::store::PACK_ENTRY_HEADER_BYTES;
+    assert_eq!(
+        initial_packs[0].len,
+        pack_magic + 4 * (entry_hdr + 128 * 1024)
+    );
 
     // Soft-delete frames[0] and frames[2] (256 KiB = 50% of 512 KiB).
     member.generation += 1;
@@ -136,8 +141,8 @@ async fn sparse_pack_compaction_after_purge_rewrites_live_slices_and_unlinks_old
     );
     assert_eq!(
         after_packs[0].len,
-        2 * 128 * 1024,
-        "new packfile holds only the 256 KiB of live objects"
+        pack_magic + 2 * (entry_hdr + 128 * 1024),
+        "new packfile holds only the 256 KiB of live objects plus pack headers"
     );
 
     // Every surviving object's bytes, subranges, and digests remain exact.
@@ -215,7 +220,13 @@ async fn small_pack_coalescing_merges_multiple_small_packs_and_preserves_bytes()
         4,
         "four small packfiles before coalescing"
     );
-    let expected_total_bytes: u64 = all_frames.iter().map(|f| f.bytes.len() as u64).sum();
+    let pack_magic = centraid_gateway::server::store::PACK_MAGIC.len() as u64;
+    let entry_hdr = centraid_gateway::server::store::PACK_ENTRY_HEADER_BYTES;
+    let expected_total_bytes: u64 = pack_magic
+        + all_frames
+            .iter()
+            .map(|f| entry_hdr + f.bytes.len() as u64)
+            .sum::<u64>();
 
     let coalesced = compact_packs_once(gateway.shared()).expect("coalesces small packs");
     assert_eq!(

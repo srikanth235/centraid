@@ -1,7 +1,7 @@
 use super::*;
 use crate::native::dates::Stamp;
 use crate::native::door::{Call, Ran};
-use centraid_domain::row::{Cell, Row as VaultRow};
+use crate::native::door::{Cell, Row as VaultRow};
 
 struct EmptyDoor;
 

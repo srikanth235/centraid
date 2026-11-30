@@ -91,16 +91,17 @@ impl Rig {
             .expect("a content store")
             .put(bytes)
             .expect("stores");
+        let hash = PlaintextHash::from_hex(&id).expect("a hash");
         self.vault()
             .commit(|tx| {
                 tx.connection().execute(
                     "INSERT INTO blob (hash, size) VALUES (?1, ?2)",
-                    rusqlite::params![id, bytes.len() as i64],
+                    rusqlite::params![hash.as_bytes().as_slice(), bytes.len() as i64],
                 )?;
                 Ok(())
             })
             .expect("a claim");
-        PlaintextHash::from_hex(&id).expect("a hash")
+        hash
     }
 
     /// A thumbnail of `of`, made `created_at`.
@@ -116,21 +117,27 @@ impl Rig {
             .expect("a content store")
             .put(bytes)
             .expect("stores");
+        let hash = PlaintextHash::from_hex(&id).expect("a hash");
+        let created_ms = centraid_vault::clock::parse_iso_ms(created_at).expect("iso");
         self.vault()
             .commit(|tx| {
                 tx.connection().execute(
                     "INSERT INTO blob (hash, size) VALUES (?1, ?2)",
-                    rusqlite::params![id, bytes.len() as i64],
+                    rusqlite::params![hash.as_bytes().as_slice(), bytes.len() as i64],
                 )?;
                 tx.connection().execute(
                     "INSERT INTO derivative (blob, variant, out, media_type, created_at)
                      VALUES (?1, 'thumb', ?2, 'image/jpeg', ?3)",
-                    rusqlite::params![of.to_hex(), id, created_at],
+                    rusqlite::params![
+                        of.as_bytes().as_slice(),
+                        hash.as_bytes().as_slice(),
+                        created_ms
+                    ],
                 )?;
                 Ok(())
             })
             .expect("a derivative");
-        PlaintextHash::from_hex(&id).expect("a hash")
+        hash
     }
 
     /// The phone is killed and its device state and staging area are gone: a re-pair and a

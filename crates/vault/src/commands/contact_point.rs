@@ -90,12 +90,13 @@ pub(crate) fn invalid_value(kind: &str, key: &str) -> Option<&'static str> {
 
 /// A person's points as the follower states them, in one canonical order.
 pub(crate) fn read(connection: &Connection, person: &str) -> Result<Json> {
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut statement = connection.prepare_cached(
         "SELECT kind, value, label FROM contact_point WHERE person_id = ?1
           ORDER BY kind, normalized",
     )?;
     let points = statement
-        .query_map([person], |row| {
+        .query_map([person_bytes], |row| {
             Ok(json!({
                 "kind": row.get::<_, String>(0)?,
                 "value": row.get::<_, String>(1)?,
@@ -155,26 +156,28 @@ fn put_point(
     wants: Option<&(String, Option<String>)>,
 ) -> Result<bool> {
     let connection = ctx.connection();
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     Ok(match wants {
         None => {
             connection.execute(
                 "DELETE FROM contact_point WHERE person_id = ?1 AND kind = ?2 AND normalized = ?3",
-                [person, kind, normalized],
+                rusqlite::params![person_bytes, kind, normalized],
             )? > 0
         }
         Some((value, label)) if held => {
             connection.execute(
                 "UPDATE contact_point SET value = ?4, label = ?5
                   WHERE person_id = ?1 AND kind = ?2 AND normalized = ?3",
-                rusqlite::params![person, kind, normalized, value, label],
+                rusqlite::params![person_bytes, kind, normalized, value, label],
             )? > 0
         }
         Some((value, label)) => {
+            let id_bytes = crate::id::parse_id_bytes(&ctx.next_id())?;
             connection.execute(
                 "INSERT OR IGNORE INTO contact_point (id, person_id, kind, value, normalized, label, position)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6,
                          (SELECT COALESCE(MAX(position), 0) + 1 FROM contact_point WHERE person_id = ?2))",
-                rusqlite::params![ctx.next_id(), person, kind, value, normalized, label],
+                rusqlite::params![id_bytes, person_bytes, kind, value, normalized, label],
             )? > 0
         }
     })
@@ -275,13 +278,14 @@ fn pre_save(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence.to_owned()));
     }
     let point = ctx.optional_str("point_id");
-    if let Some(point) = point {
+    let point_bytes = crate::id::parse_opt_id_bytes(point)?;
+    if let Some(p_bytes) = point_bytes {
         let owner: Option<String> = ctx
             .connection()
             .query_row(
                 "SELECT person_id FROM contact_point WHERE id = ?1",
-                [point],
-                |row| row.get(0),
+                [p_bytes],
+                |row| crate::id::get_id(row, 0),
             )
             .ok();
         match owner {
@@ -294,10 +298,11 @@ fn pre_save(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             Some(_) => {}
         }
     }
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     let held: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM contact_point
-          WHERE person_id = ?1 AND kind = ?2 AND normalized = ?3 AND id <> ?4",
-        rusqlite::params![person, kind, key, point.unwrap_or_default()],
+          WHERE person_id = ?1 AND kind = ?2 AND normalized = ?3 AND id IS NOT ?4",
+        rusqlite::params![person_bytes, kind, key, point_bytes],
         |row| row.get(0),
     )?;
     Ok((held > 0).then(|| "this contact point is already saved".to_owned()))
@@ -317,6 +322,7 @@ fn save(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: SaveContactPointInput = ctx.parse_input()?;
     let connection = ctx.connection();
     let person = input.id.as_str();
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     let (kind, value) = (input.kind.as_str(), input.value.trim());
     let key = reach_key(kind, value);
     let label = input.label.as_deref().filter(|l| !l.trim().is_empty());
@@ -326,10 +332,11 @@ fn save(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     // person's); anything else is a new one.
     let point = input.point_id.as_deref();
     let id = point.map_or_else(|| ctx.next_id(), str::to_owned);
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
     if preferred == Some(true) {
         connection.execute(
             "UPDATE contact_point SET preferred = 0 WHERE person_id = ?1 AND kind = ?2 AND id <> ?3",
-            [person, kind, &id],
+            rusqlite::params![person_bytes, kind, id_bytes],
         )?;
     }
     if point.is_some() {
@@ -337,20 +344,20 @@ fn save(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         connection.execute(
             "UPDATE contact_point SET preferred = CASE WHEN kind <> ?2 THEN 0 ELSE preferred END
               WHERE id = ?1",
-            [id.as_str(), kind],
+            rusqlite::params![id_bytes, kind],
         )?;
         connection.execute(
             "UPDATE contact_point SET kind = ?2, value = ?3, normalized = ?4, label = ?5,
                     preferred = COALESCE(?6, preferred)
               WHERE id = ?1",
-            rusqlite::params![id, kind, value, key, label, preferred.map(i64::from)],
+            rusqlite::params![id_bytes, kind, value, key, label, preferred.map(i64::from)],
         )?;
     } else {
         connection.execute(
             "INSERT INTO contact_point (id, person_id, kind, value, normalized, label, preferred, position)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
                      (SELECT COALESCE(MAX(position), 0) + 1 FROM contact_point WHERE person_id = ?2))",
-            rusqlite::params![id, person, kind, value, key, label, i64::from(preferred.unwrap_or(false))],
+            rusqlite::params![id_bytes, person_bytes, kind, value, key, label, i64::from(preferred.unwrap_or(false))],
         )?;
     }
     ctx.touch(person)?;
@@ -358,9 +365,10 @@ fn save(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 }
 
 fn pre_remove(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let point_bytes = crate::id::parse_id_bytes(ctx.required_str("point_id")?)?;
     let held: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM contact_point WHERE id = ?1",
-        [ctx.required_str("point_id")?],
+        [point_bytes],
         |row| row.get(0),
     )?;
     Ok((held == 0).then(|| "there is no contact point with that id".to_owned()))
@@ -373,15 +381,14 @@ struct RemoveContactPointInput {
 
 fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: RemoveContactPointInput = ctx.parse_input()?;
+    let point_bytes = crate::id::parse_id_bytes(&input.point_id)?;
     let person: String = ctx.connection().query_row(
         "SELECT person_id FROM contact_point WHERE id = ?1",
-        [input.point_id.as_str()],
-        |row| row.get(0),
+        [point_bytes],
+        |row| crate::id::get_id(row, 0),
     )?;
-    ctx.connection().execute(
-        "DELETE FROM contact_point WHERE id = ?1",
-        [input.point_id.as_str()],
-    )?;
+    ctx.connection()
+        .execute("DELETE FROM contact_point WHERE id = ?1", [point_bytes])?;
     ctx.touch(&person)?;
     Ok(json!({ "id": person }))
 }
@@ -395,7 +402,9 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 pub fn people_with(connection: &Connection, kind: &str, value: &str) -> Result<Vec<String>> {
     let mut statement = connection.prepare_cached(PEOPLE_WITH_SQL)?;
     Ok(statement
-        .query_map([kind, reach_key(kind, value).as_str()], |row| row.get(0))?
+        .query_map([kind, reach_key(kind, value).as_str()], |row| {
+            crate::id::get_id(row, 0)
+        })?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -415,12 +424,13 @@ pub fn person_of_email(connection: &Connection, address: &str) -> Result<Option<
 }
 
 fn pre_prefer(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let point_bytes = crate::id::parse_id_bytes(ctx.required_str("point_id")?)?;
     let owner: Option<String> = ctx
         .connection()
         .query_row(
             "SELECT person_id FROM contact_point WHERE id = ?1",
-            [ctx.required_str("point_id")?],
-            |row| row.get(0),
+            [point_bytes],
+            |row| crate::id::get_id(row, 0),
         )
         .ok();
     match owner {
@@ -432,6 +442,7 @@ fn pre_prefer(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 /// Make this the one preferred point of its kind (or, with `preferred: false`, none).
 fn prefer(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let point = ctx.required_str("point_id")?;
+    let point_bytes = crate::id::parse_id_bytes(point)?;
     let on = ctx
         .input
         .get("preferred")
@@ -439,18 +450,19 @@ fn prefer(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         .unwrap_or(true);
     let (person, kind): (String, String) = ctx.connection().query_row(
         "SELECT person_id, kind FROM contact_point WHERE id = ?1",
-        [point],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        [point_bytes],
+        |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
     )?;
+    let person_bytes = crate::id::parse_id_bytes(&person)?;
     if on {
         ctx.connection().execute(
             "UPDATE contact_point SET preferred = 0 WHERE person_id = ?1 AND kind = ?2 AND id <> ?3",
-            [&person, &kind, point],
+            rusqlite::params![person_bytes, kind, point_bytes],
         )?;
     }
     ctx.connection().execute(
         "UPDATE contact_point SET preferred = ?2 WHERE id = ?1",
-        rusqlite::params![point, i64::from(on)],
+        rusqlite::params![point_bytes, i64::from(on)],
     )?;
     ctx.touch(&person)?;
     Ok(json!({ "id": person, "point_id": point }))
@@ -465,10 +477,11 @@ fn pre_reorder(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .as_array()
         .map(|items| items.iter().filter_map(serde_json::Value::as_str).collect())
         .unwrap_or_default();
+    let person_bytes = crate::id::parse_id_bytes(person)?;
     let held: std::collections::BTreeSet<String> = ctx
         .connection()
         .prepare_cached("SELECT id FROM contact_point WHERE person_id = ?1")?
-        .query_map([person], |row| row.get(0))?
+        .query_map([person_bytes], |row| crate::id::get_id(row, 0))?
         .collect::<rusqlite::Result<_>>()?;
     let once: std::collections::BTreeSet<&str> = listed.iter().copied().collect();
     Ok((once.len() != listed.len()
@@ -487,9 +500,10 @@ fn reorder(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         .filter_map(serde_json::Value::as_str)
         .enumerate()
     {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
         ctx.connection().execute(
             "UPDATE contact_point SET position = ?2 WHERE id = ?1",
-            rusqlite::params![id, place as f64 + 1.0],
+            rusqlite::params![id_bytes, place as f64 + 1.0],
         )?;
     }
     ctx.touch(person)?;

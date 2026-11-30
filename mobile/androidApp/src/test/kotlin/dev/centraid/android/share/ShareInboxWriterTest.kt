@@ -267,6 +267,36 @@ class ShareInboxWriterTest {
         }
     }
 
+    @Test
+    fun sweepsAbandonedStagingDirectoriesOlderThan24HoursAndIgnoresStagingAsPending() {
+        val inbox = tempInbox()
+        try {
+            val now = 1_796_000_000_000L
+            val staleStaging = File(inbox, ".staging-old").apply {
+                mkdirs()
+                File(this, ShareInboxWriter.MANIFEST_FILE).writeText("""{"v":1}""")
+                setLastModified(now - ShareInboxWriter.ABANDONED_STAGING_AGE_MS - 1_000L)
+            }
+            val recentStaging = File(inbox, ".staging-recent").apply {
+                mkdirs()
+                File(this, ShareInboxWriter.MANIFEST_FILE).writeText("""{"v":1}""")
+                setLastModified(now - ShareInboxWriter.ABANDONED_STAGING_AGE_MS + 60_000L)
+            }
+
+            assertFalse(ShareInboxWriter.hasPendingItems(inbox, nowMs = now))
+            assertFalse(staleStaging.exists())
+            assertTrue(recentStaging.exists())
+
+            val committed = ShareInboxWriter.writeText(inbox, "hello", receivedAtMs = now)
+            committed.setLastModified(now - ShareInboxWriter.ABANDONED_STAGING_AGE_MS - 1_000L)
+            assertEquals(0, ShareInboxWriter.sweepAbandonedStaging(inbox, nowMs = now))
+            assertTrue(committed.exists())
+            assertTrue(ShareInboxWriter.hasPendingItems(inbox, nowMs = now))
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
     private fun isUuidV7(id: String): Boolean {
         if (id.length != 36) return false
         return id.indices.all { index ->

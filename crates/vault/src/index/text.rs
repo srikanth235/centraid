@@ -69,10 +69,9 @@ pub fn text_of(connection: &Connection, id: &str, kind: Kind) -> Result<Option<S
              UNION ALL SELECT met FROM person WHERE id = ?1
              UNION ALL SELECT value FROM contact_point WHERE person_id = ?1
              UNION ALL SELECT label FROM contact_point WHERE person_id = ?1
-             UNION ALL SELECT r.title FROM (
-                 SELECT label_id FROM edge WHERE rel = 'related' AND from_id = ?1
-                 UNION SELECT label_id FROM edge WHERE rel = 'related' AND to_id = ?1) l
-               JOIN entity r ON r.id = l.label_id AND r.deleted_at IS NULL",
+             UNION ALL SELECT r.title FROM edge l
+               JOIN entity r ON r.id = l.label_id AND r.deleted_at IS NULL
+               WHERE l.from_id = ?1 AND l.rel = 'related'",
             id,
         )?,
         Kind::Place => joined(
@@ -276,9 +275,10 @@ pub fn text_of(connection: &Connection, id: &str, kind: Kind) -> Result<Option<S
 
 /// The non-empty text cells of a one-parameter query, one per line.
 fn joined(connection: &Connection, sql: &str, id: &str) -> Result<String> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let mut statement = connection.prepare_cached(sql)?;
     let cells = statement
-        .query_map([id], |row| row.get::<_, Option<String>>(0))?
+        .query_map([id_bytes], |row| row.get::<_, Option<String>>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(cells
         .into_iter()
@@ -294,9 +294,10 @@ fn joined(connection: &Connection, sql: &str, id: &str) -> Result<String> {
 /// the national part (`5551234` for `+1 (555) 123-4567`) and the index finds
 /// words by their start, so the national part has to start a word of its own.
 fn phone_digits(connection: &Connection, sql: &str, id: &str) -> Result<String> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let mut statement = connection.prepare_cached(sql)?;
     let values = statement
-        .query_map([id], |row| row.get::<_, Option<String>>(0))?
+        .query_map([id_bytes], |row| row.get::<_, Option<String>>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut forms: Vec<String> = Vec::new();
     for value in values.into_iter().flatten() {
@@ -371,17 +372,18 @@ impl Day {
 
 /// The day of a photograph with an empty title; `None` when it has a title.
 fn untitled_photo(connection: &Connection, id: &str) -> Result<Option<Day>> {
-    let row: Option<(String, Option<String>)> = connection
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let row: Option<(String, Option<i64>)> = connection
         .query_row(
             "SELECT e.title, p.taken_at FROM photo p JOIN entity e ON e.id = p.id WHERE p.id = ?1",
-            [id],
+            [id_bytes],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
     Ok(row
         .filter(|(title, _)| title.trim().is_empty())
         .map(|(_, taken_at)| Day {
-            taken: taken_at.as_deref().and_then(day_of),
+            taken: taken_at.and_then(|ms| day_of(&crate::clock::format_iso_ms(ms))),
         }))
 }
 

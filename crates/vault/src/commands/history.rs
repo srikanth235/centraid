@@ -38,17 +38,19 @@ fn newest(ctx: &CommandCtx<'_, '_>) -> Result<Option<i64>> {
 }
 
 fn newest_for(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<i64>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(ctx.connection().query_row(
         "SELECT MAX(seq) FROM revision WHERE entity_id = ?1",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?)
 }
 
 fn revision_head(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<i64> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(ctx.connection().query_row(
         "SELECT coalesce(MAX(seq), 0) FROM revision WHERE entity_id = ?1",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?)
 }
@@ -65,9 +67,10 @@ fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Opti
     if let Some(sentence) = lookup_live(ctx.connection(), id)?.err() {
         return Ok(Some(sentence));
     }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let held: i64 = ctx.connection().query_row(
         "SELECT COUNT(*) FROM revision WHERE entity_id = ?1 AND seq = ?2",
-        rusqlite::params![id, seq],
+        rusqlite::params![id_bytes, seq],
         |row| row.get(0),
     )?;
     if held == 0 {
@@ -90,7 +93,7 @@ fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Opti
     }
     let category: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND kind = 'category')",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?;
     if category
@@ -188,10 +191,11 @@ fn trash_roots(ctx: &CommandCtx<'_, '_>, items: &[TrashManyItem]) -> Result<Vec<
         items.iter().map(|item| item.id.as_str()).collect();
     let mut roots = Vec::new();
     for item in items {
+        let item_bytes = crate::id::parse_id_bytes(&item.id)?;
         let mut parent: Option<String> = ctx.connection().query_row(
             "SELECT parent_id FROM entity WHERE id = ?1",
-            [&item.id],
-            |row| row.get(0),
+            [item_bytes],
+            |row| crate::id::get_opt_id(row, 0),
         )?;
         let mut root = true;
         let mut ancestors = std::collections::BTreeSet::new();
@@ -205,10 +209,11 @@ fn trash_roots(ctx: &CommandCtx<'_, '_>, items: &[TrashManyItem]) -> Result<Vec<
                     context: "entity parent chain contains a cycle".to_owned(),
                 });
             }
+            let parent_bytes = crate::id::parse_id_bytes(&parent_id)?;
             parent = ctx.connection().query_row(
                 "SELECT parent_id FROM entity WHERE id = ?1",
-                [&parent_id],
-                |row| row.get(0),
+                [parent_bytes],
+                |row| crate::id::get_opt_id(row, 0),
             )?;
         }
         if root {
@@ -219,10 +224,11 @@ fn trash_roots(ctx: &CommandCtx<'_, '_>, items: &[TrashManyItem]) -> Result<Vec<
 }
 
 fn import_layout(connection: &rusqlite::Connection, account_id: &str) -> Result<serde_json::Value> {
+    let account_bytes = crate::id::parse_id_bytes(account_id)?;
     let stored: Option<String> = connection
         .query_row(
             "SELECT config FROM origin WHERE system = 'statement' AND fills = ?1",
-            [account_id],
+            [account_bytes],
             |row| row.get(0),
         )
         .optional()?
@@ -294,9 +300,10 @@ fn pre_import_metadata(
         if entity.kind != crate::model::Kind::Account || entity.deleted_at.is_some() {
             return Ok(Some("That account is no longer here.".to_owned()));
         }
+        let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
         let origin_exists: bool = ctx.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM origin WHERE system = 'statement' AND fills = ?1)",
-            [&item.account_id],
+            [account_bytes],
             |row| row.get(0),
         )?;
         if !origin_exists {
@@ -324,11 +331,12 @@ fn pre_import_metadata(
         if entity.kind != crate::model::Kind::Account || entity.deleted_at.is_some() {
             return Ok(Some("That account is no longer here.".to_owned()));
         }
+        let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
         let held: Option<i64> = ctx
             .connection()
             .query_row(
                 "SELECT balance_minor FROM checkpoint WHERE account_id = ?1 AND day = ?2",
-                rusqlite::params![item.account_id, item.day],
+                rusqlite::params![account_bytes, item.day],
                 |row| row.get(0),
             )
             .optional()?;
@@ -376,9 +384,10 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 "A daily figure was included more than once.".to_owned(),
             ));
         }
+        let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
         let live_person: bool = ctx.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM entity WHERE id = ?1 AND kind = 'person' AND deleted_at IS NULL)",
-            [&item.person_id],
+            [person_bytes],
             |row| row.get(0),
         )?;
         let valid_day: bool =
@@ -396,8 +405,8 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             .connection()
             .query_row(
                 "SELECT value, stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-                rusqlite::params![item.person_id, item.day, item.metric],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                rusqlite::params![person_bytes, item.day, item.metric],
+                |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
             )
             .optional()?;
         let expected = item
@@ -427,11 +436,12 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         {
             return Ok(Some(CHANGED_SINCE.to_owned()));
         }
+        let category_bytes = crate::id::parse_id_bytes(&item.category_id)?;
         let held: Option<(i64, bool)> = ctx
             .connection()
             .query_row(
                 "SELECT amount_minor, carry FROM budget WHERE category_id = ?1 AND month = ?2",
-                rusqlite::params![item.category_id, item.month],
+                rusqlite::params![category_bytes, item.month],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
@@ -561,6 +571,7 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     }
     let mut layouts = Vec::new();
     for item in &input.statement_layouts {
+        let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
         let stored = if item.restore_layout.is_null() {
             None
         } else {
@@ -572,60 +583,59 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         };
         ctx.connection().execute(
             "UPDATE origin SET config = ?2 WHERE system = 'statement' AND fills = ?1",
-            rusqlite::params![item.account_id, stored],
+            rusqlite::params![account_bytes, stored],
         )?;
         layouts.push(item.account_id.clone());
     }
     let mut checkpoints = Vec::new();
     for item in &input.checkpoints {
+        let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
         if let Some(balance) = item.restore_balance_minor {
             ctx.connection().execute(
                 "INSERT INTO checkpoint(account_id, day, balance_minor) VALUES (?1, ?2, ?3)
                  ON CONFLICT(account_id, day) DO UPDATE SET balance_minor = excluded.balance_minor",
-                rusqlite::params![item.account_id, item.day, balance],
+                rusqlite::params![account_bytes, item.day, balance],
             )?;
         } else {
             ctx.connection().execute(
                 "DELETE FROM checkpoint WHERE account_id = ?1 AND day = ?2",
-                rusqlite::params![item.account_id, item.day],
+                rusqlite::params![account_bytes, item.day],
             )?;
         }
         checkpoints.push(serde_json::json!({ "account_id": item.account_id, "day": item.day }));
     }
     for item in &input.measurements {
+        let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
         if let Some(state) = &item.restore {
+            let origin_bytes = crate::id::parse_opt_id_bytes(state.origin_id.as_deref())?;
             ctx.connection().execute(
                 "INSERT INTO measurement (person_id, day, metric, value, stated, origin_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(person_id, day, metric) DO UPDATE SET
                    value = excluded.value, stated = excluded.stated, origin_id = excluded.origin_id",
-                rusqlite::params![item.person_id, item.day, item.metric, state.value, state.stated, state.origin_id],
+                rusqlite::params![person_bytes, item.day, item.metric, state.value, state.stated, origin_bytes],
             )?;
         } else {
             ctx.connection().execute(
                 "DELETE FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-                rusqlite::params![item.person_id, item.day, item.metric],
+                rusqlite::params![person_bytes, item.day, item.metric],
             )?;
         }
     }
     for item in &input.budgets {
+        let category_bytes = crate::id::parse_id_bytes(&item.category_id)?;
         if let Some(state) = &item.restore {
             ctx.connection().execute(
                 "INSERT INTO budget (category_id, month, amount_minor, carry)
                  VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(category_id, month) DO UPDATE SET
                    amount_minor = excluded.amount_minor, carry = excluded.carry",
-                rusqlite::params![
-                    item.category_id,
-                    item.month,
-                    state.amount_minor,
-                    state.carry
-                ],
+                rusqlite::params![category_bytes, item.month, state.amount_minor, state.carry],
             )?;
         } else {
             ctx.connection().execute(
                 "DELETE FROM budget WHERE category_id = ?1 AND month = ?2",
-                rusqlite::params![item.category_id, item.month],
+                rusqlite::params![category_bytes, item.month],
             )?;
         }
     }
@@ -649,9 +659,10 @@ const STATEMENT_LINE_SAYS: &str =
     "The bank stated this line, so its day, amount and account stay the bank's.";
 
 fn is_statement_line(connection: &rusqlite::Connection, id: &str) -> Result<bool> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM txn WHERE id = ?1 AND entered = 'statement')",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?)
 }
@@ -695,9 +706,10 @@ fn pre_undo(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some(wanted) = history::version_state(ctx.connection(), id, seq)? else {
         return Ok(Some(CHANGED_SINCE.to_owned()));
     };
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let category: bool = ctx.connection().query_row(
         "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND kind = 'category')",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?;
     let Some(now) = history::current_state(ctx.connection(), id)? else {

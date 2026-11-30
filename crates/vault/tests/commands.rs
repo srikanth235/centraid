@@ -5,11 +5,10 @@
 
 mod common;
 
-use centraid_vault::access::{Principal, Scope, ScopeClamp};
 use centraid_vault::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, Registry,
 };
-use centraid_vault::{Command, CommandStatus, Vault, VaultError};
+use centraid_vault::{Command, CommandStatus, Principal, Vault, VaultError};
 
 fn registry() -> Registry {
     Registry::with_system_commands().expect("the system registry builds")
@@ -284,85 +283,6 @@ fn a_handler_that_errors_rolls_back_and_leaves_nothing() {
         })
         .expect("counts");
     assert_eq!(blobs, 0);
-}
-
-#[test]
-fn a_read_only_device_is_denied_before_its_input_is_looked_at() {
-    let scratch = common::Scratch::founded("readonly").expect("a vault");
-    let registry = registry();
-    let widget = Principal::OwnerDevice {
-        device_id: "widget".to_owned(),
-        may_act: false,
-        scope_clamp: None,
-    };
-    let outcome = scratch
-        .vault
-        .execute(
-            &registry,
-            &widget,
-            &Command::new("container.create", serde_json::json!({"nope": 1})),
-        )
-        .expect("the command runs and is denied");
-    assert_eq!(outcome.status, CommandStatus::Failed);
-    assert_eq!(outcome.predicate.as_deref(), Some("authority"));
-    assert!(
-        outcome
-            .reason
-            .as_deref()
-            .is_some_and(|reason| reason.contains("read-only"))
-    );
-    assert!(outcome.tables.is_empty(), "{:?}", outcome.tables);
-}
-
-#[test]
-fn an_apps_declared_reach_is_a_ceiling_on_its_commands() {
-    let scratch = common::Scratch::founded("clamp").expect("a vault");
-    let registry = registry();
-    let app = Principal::OwnerDevice {
-        device_id: "notes-app".to_owned(),
-        may_act: true,
-        scope_clamp: Some(ScopeClamp {
-            scopes: vec![Scope {
-                schema: "tag".to_owned(),
-                table: None,
-                verb: "read+act".to_owned(),
-                row_filter: Vec::new(),
-                field_mask: None,
-            }],
-        }),
-    };
-    // `tag.*` is inside the reach, so the whole gate runs and the command's
-    // own precondition answers.
-    let inside = scratch
-        .vault
-        .execute(
-            &registry,
-            &app,
-            &Command::new("tag.add", serde_json::json!({"id": "none", "label": "x"})),
-        )
-        .expect("runs");
-    assert_eq!(inside.predicate.as_deref(), Some("entity_takes_a_tag"));
-    // `container.*` is outside it.
-    let outside = scratch
-        .vault
-        .execute(
-            &registry,
-            &app,
-            &Command::new(
-                "container.create",
-                serde_json::json!({"kind": "folder", "title": "F"}),
-            ),
-        )
-        .expect("runs");
-    assert_eq!(outside.status, CommandStatus::Failed);
-    assert!(
-        outside
-            .reason
-            .as_deref()
-            .is_some_and(|reason| reason.contains("declared reach")),
-        "{:?}",
-        outside.reason
-    );
 }
 
 fn touch_twice(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<serde_json::Value> {

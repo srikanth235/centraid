@@ -69,6 +69,7 @@ pub fn refusal(
             "a reminder names one date or one field, not both".to_owned(),
         ));
     }
+    let entity_bytes = crate::id::parse_id_bytes(entity_id)?;
     match found.kind {
         Kind::Event | Kind::Task if date_id.is_some() || field_id.is_some() => {
             return Ok(Some(format!(
@@ -87,11 +88,14 @@ pub fn refusal(
                      their dates (a birthday, an anniversary)"
                 )));
             };
-            let own: bool = connection.query_row(
-                "SELECT EXISTS (SELECT 1 FROM person_date WHERE id = ?1 AND person_id = ?2)",
-                [date, entity_id],
-                |row| row.get(0),
-            )?;
+            let own: bool = match crate::id::try_parse_id_bytes(date) {
+                Some(date_bytes) => connection.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM person_date WHERE id = ?1 AND person_id = ?2)",
+                    [date_bytes, entity_bytes],
+                    |row| row.get(0),
+                )?,
+                None => false,
+            };
             if !own {
                 return Ok(Some(format!("that date is not one of “{title}”'s dates")));
             }
@@ -109,13 +113,16 @@ pub fn refusal(
                      expiry, a renewal)"
                 )));
             };
-            let label: Option<(String, String)> = connection
-                .query_row(
-                    "SELECT label, kind FROM locker_item_field WHERE id = ?1 AND item_id = ?2",
-                    [field, entity_id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
+            let label: Option<(String, String)> = match crate::id::try_parse_id_bytes(field) {
+                Some(field_bytes) => connection
+                    .query_row(
+                        "SELECT label, kind FROM locker_item_field WHERE id = ?1 AND item_id = ?2",
+                        [field_bytes, entity_bytes],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?,
+                None => None,
+            };
             match label {
                 None => {
                     return Ok(Some(format!("that field is not one of “{title}”'s fields")));
@@ -135,7 +142,7 @@ pub fn refusal(
     if found.kind == Kind::Task {
         let dated: bool = connection.query_row(
             "SELECT due IS NOT NULL FROM task WHERE id = ?1",
-            [entity_id],
+            [entity_bytes],
             |row| row.get(0),
         )?;
         if !dated {
@@ -146,9 +153,14 @@ pub fn refusal(
     }
     let held: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM reminder WHERE entity_id = ?1
-            AND ifnull(date_id, '') = ifnull(?2, '') AND ifnull(field_id, '') = ifnull(?3, '')
+            AND ifnull(date_id, x'') = ifnull(?2, x'') AND ifnull(field_id, x'') = ifnull(?3, x'')
             AND offset_min = ?4)",
-        rusqlite::params![entity_id, date_id, field_id, offset_min],
+        rusqlite::params![
+            entity_bytes,
+            crate::id::parse_opt_id_bytes(date_id)?,
+            crate::id::parse_opt_id_bytes(field_id)?,
+            offset_min,
+        ],
         |row| row.get(0),
     )?;
     if held {
@@ -181,7 +193,13 @@ pub fn add(
     ctx.connection().execute(
         "INSERT INTO reminder (id, entity_id, entity_kind, date_id, field_id, offset_min)
          SELECT ?1, id, kind, ?3, ?4, ?5 FROM entity WHERE id = ?2",
-        rusqlite::params![id, entity_id, date_id, field_id, offset_min],
+        rusqlite::params![
+            crate::id::parse_id_bytes(&id)?,
+            crate::id::parse_id_bytes(entity_id)?,
+            crate::id::parse_opt_id_bytes(date_id)?,
+            crate::id::parse_opt_id_bytes(field_id)?,
+            offset_min,
+        ],
     )?;
     ctx.touch(entity_id)?;
     Ok(id)
@@ -201,8 +219,10 @@ pub fn set_leads(ctx: &CommandCtx<'_, '_>, entity_id: &str, leads: &[i64]) -> Re
     let mut changed = false;
     for (id, offset) in &held {
         if !leads.contains(offset) {
-            ctx.connection()
-                .execute("DELETE FROM reminder WHERE id = ?1", [id])?;
+            ctx.connection().execute(
+                "DELETE FROM reminder WHERE id = ?1",
+                [crate::id::parse_id_bytes(id)?],
+            )?;
             changed = true;
         }
     }
@@ -252,9 +272,12 @@ fn add_command(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 
 fn pre_remove(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let id = ctx.required_str("id")?;
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(Some(format!("there is no reminder with the id `{id}`")));
+    };
     let held: bool = ctx.connection().query_row(
         "SELECT EXISTS (SELECT 1 FROM reminder WHERE id = ?1)",
-        [id],
+        [id_bytes],
         |row| row.get(0),
     )?;
     Ok((!held).then(|| format!("there is no reminder with the id `{id}`")))
@@ -262,16 +285,17 @@ fn pre_remove(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 fn remove_command(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let id = ctx.required_str("id")?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let entity: Option<String> = ctx
         .connection()
         .query_row(
             "SELECT entity_id FROM reminder WHERE id = ?1",
-            [id],
-            |row| row.get(0),
+            [id_bytes],
+            |row| crate::id::get_id(row, 0),
         )
         .optional()?;
     ctx.connection()
-        .execute("DELETE FROM reminder WHERE id = ?1", [id])?;
+        .execute("DELETE FROM reminder WHERE id = ?1", [id_bytes])?;
     if let Some(entity) = entity {
         ctx.touch(&entity)?;
     }

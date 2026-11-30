@@ -1,12 +1,13 @@
 //! THE DOOR A READ RUNS THROUGH: one read-only connection to the vault file, the authorizer on it
 //! for as long as it lives, and nothing that writes.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use super::authorizer::Policy;
 use super::cursor::{self, Term};
@@ -19,6 +20,7 @@ use super::{ParamTy, RELOAD_CAP, Read, ReadDecl, Shape};
 pub enum Bound {
     Text(String),
     Int(i64),
+    Blob(Vec<u8>),
 }
 
 /// The arguments of one read: a value per declared parameter, and for a page the cursor of the
@@ -85,10 +87,52 @@ enum Mode {
     InspectSchema,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct VerifiedKey {
+    name: &'static str,
+    sql: &'static str,
+    shape: u8,
+    reads: &'static [&'static str],
+    across: &'static [&'static str],
+    params_ptr: usize,
+    params_len: usize,
+    cursor_ptr: usize,
+    cursor_len: usize,
+}
+
+impl VerifiedKey {
+    fn of(read: &ReadDecl) -> Self {
+        let shape = match read.shape {
+            Shape::ByKey => 0,
+            Shape::BoundedChild => 1,
+            Shape::Aggregate => 2,
+            Shape::PagedList => 3,
+        };
+        Self {
+            name: read.name,
+            sql: read.sql,
+            shape,
+            reads: read.reads,
+            across: read.across,
+            params_ptr: read.params.as_ptr() as usize,
+            params_len: read.params.len(),
+            cursor_ptr: read.cursor.as_ptr() as usize,
+            cursor_len: read.cursor.len(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct VerifiedCache {
+    keys: HashSet<VerifiedKey>,
+    sql: HashSet<&'static str>,
+}
+
 /// A read-only door onto the vault file.
 pub struct Reader {
     connection: Connection,
     active: Arc<Mutex<Option<Mode>>>,
+    verified: Mutex<VerifiedCache>,
 }
 
 /// Ends a read's policy when it drops, so a failure cannot leave one installed.
@@ -112,6 +156,8 @@ impl Reader {
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        connection
+            .set_prepared_statement_cache_capacity(crate::READS.len().saturating_add(32).max(128));
         connection.pragma_update(None, "query_only", "ON")?;
         connection.create_scalar_function(
             "centraid_title_matches",
@@ -149,7 +195,11 @@ impl Reader {
             });
             judged.unwrap_or(rusqlite::hooks::Authorization::Deny)
         }))?;
-        Ok(Self { connection, active })
+        Ok(Self {
+            connection,
+            active,
+            verified: Mutex::default(),
+        })
     }
 
     /// The connection, for the registry's own checks.
@@ -165,14 +215,11 @@ impl Reader {
         Ok((Scope(&self.active), policy))
     }
 
-    fn prepare<'c>(&'c self, read: &ReadDecl, policy: &Policy) -> Result<rusqlite::Statement<'c>> {
-        if let Some(why) = super::authorizer::clock_source(read) {
-            return Err(ReadError::Refused {
-                read: read.name,
-                why,
-            });
-        }
-        let prepared = self.connection.prepare(read.sql);
+    fn validate_statement(
+        read: &ReadDecl,
+        policy: &Policy,
+        statement: &rusqlite::Statement<'_>,
+    ) -> Result<()> {
         let seen = policy.seen();
         if let Some(why) = seen.refusal {
             return Err(ReadError::Refused {
@@ -180,7 +227,6 @@ impl Reader {
                 why,
             });
         }
-        let statement = prepared?;
         let declared: std::collections::BTreeSet<&str> = read.tables().collect();
         let touched: std::collections::BTreeSet<&str> =
             seen.tables.iter().map(String::as_str).collect();
@@ -208,6 +254,48 @@ impl Reader {
                 why: format!("declares parameters {wanted:?} and the statement takes {named:?}"),
             });
         }
+        Ok(())
+    }
+
+    fn prepare<'c>(&'c self, read: &ReadDecl, policy: &Policy) -> Result<rusqlite::Statement<'c>> {
+        if let Some(why) = super::authorizer::clock_source(read) {
+            return Err(ReadError::Refused {
+                read: read.name,
+                why,
+            });
+        }
+        let prepared = self.connection.prepare(read.sql);
+        if let Some(why) = policy.seen().refusal {
+            return Err(ReadError::Refused {
+                read: read.name,
+                why,
+            });
+        }
+        let statement = prepared?;
+        Self::validate_statement(read, policy, &statement)?;
+        Ok(statement)
+    }
+
+    fn prepare_cached_verified<'c>(
+        &'c self,
+        read: &ReadDecl,
+        policy: &Policy,
+    ) -> Result<rusqlite::CachedStatement<'c>> {
+        if let Some(why) = super::authorizer::clock_source(read) {
+            return Err(ReadError::Refused {
+                read: read.name,
+                why,
+            });
+        }
+        let prepared = self.connection.prepare_cached(read.sql);
+        if let Some(why) = policy.seen().refusal {
+            return Err(ReadError::Refused {
+                read: read.name,
+                why,
+            });
+        }
+        let statement = prepared?;
+        Self::validate_statement(read, policy, &statement)?;
         Ok(statement)
     }
 
@@ -267,10 +355,54 @@ impl Reader {
     ) -> Result<Answer<R>> {
         let decl = &read.decl;
         let keys = cursor_keys(decl, after)?;
+        let key = VerifiedKey::of(decl);
+        let (already_verified, sql_cached) = {
+            let cache = self.verified.lock().map_err(|_| ReadError::StaleCursor)?;
+            (cache.keys.contains(&key), cache.sql.contains(decl.sql))
+        };
+        if already_verified {
+            match self.connection.prepare_cached(decl.sql) {
+                Ok(mut statement) => {
+                    match execute(&mut statement, read, args, keys.as_deref(), n) {
+                        Err(ReadError::Sql(ref err)) if is_auth_denied(err) => {}
+                        other => return other,
+                    }
+                }
+                Err(ref err) if is_auth_denied(err) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
         let (_scope, policy) = self.enter(decl)?;
-        let mut statement = self.prepare(decl, &policy)?;
-        execute(&mut statement, read, args, keys.as_deref(), n)
+        if sql_cached {
+            let mut statement = self.prepare(decl, &policy)?;
+            self.verified
+                .lock()
+                .map_err(|_| ReadError::StaleCursor)?
+                .keys
+                .insert(key);
+            execute(&mut statement, read, args, keys.as_deref(), n)
+        } else {
+            let mut statement = self.prepare_cached_verified(decl, &policy)?;
+            let mut cache = self.verified.lock().map_err(|_| ReadError::StaleCursor)?;
+            cache.keys.insert(key);
+            cache.sql.insert(decl.sql);
+            drop(cache);
+            execute(&mut statement, read, args, keys.as_deref(), n)
+        }
     }
+}
+
+const fn is_auth_denied(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: ErrorCode::AuthorizationForStatementDenied,
+                ..
+            },
+            _
+        )
+    )
 }
 
 pub fn run_on<R>(connection: &Connection, read: &Read<R>, args: &Args) -> Result<Answer<R>> {
@@ -282,7 +414,7 @@ pub fn run_on<R>(connection: &Connection, read: &Read<R>, args: &Args) -> Result
     }
     let decl = &read.decl;
     let keys = cursor_keys(decl, args.after.as_deref())?;
-    let mut statement = connection.prepare(decl.sql)?;
+    let mut statement = connection.prepare_cached(decl.sql)?;
     execute(&mut statement, read, args, keys.as_deref(), decl.bound)
 }
 
@@ -332,7 +464,32 @@ fn execute<R>(
             });
         }
         if let Some(at) = statement.parameter_index(&format!(":{}", declared.name))? {
-            bind(statement, at, given)?;
+            match (declared.ty, given) {
+                (ParamTy::Id, Bound::Text(text)) => {
+                    let bytes =
+                        centraid_vault::id::parse_id_bytes(text).map_err(|_| ReadError::Param {
+                            read: decl.name,
+                            name: declared.name.to_owned(),
+                            why: "is not of its declared type",
+                        })?;
+                    bind(statement, at, &Bound::Blob(bytes.to_vec()))?;
+                }
+                (ParamTy::OptId, Bound::Text(text)) => {
+                    let blob = if text.is_empty() {
+                        Vec::new()
+                    } else {
+                        centraid_vault::id::parse_id_bytes(text)
+                            .map_err(|_| ReadError::Param {
+                                read: decl.name,
+                                name: declared.name.to_owned(),
+                                why: "is not of its declared type",
+                            })?
+                            .to_vec()
+                    };
+                    bind(statement, at, &Bound::Blob(blob))?;
+                }
+                _ => bind(statement, at, given)?,
+            }
         }
     }
     if let Some(extra) = args
@@ -396,6 +553,7 @@ fn execute<R>(
                         Ok(Term::Text(String::from_utf8_lossy(text).into_owned()))
                     }
                     ValueRef::Integer(number) => Ok(Term::Int(number)),
+                    ValueRef::Blob(bytes) => Ok(Term::Blob(bytes.to_vec())),
                     _ => Err(ReadError::Declared {
                         read: decl.name,
                         why: "a cursor key is NULL, and a keyset cannot continue over one"
@@ -424,6 +582,7 @@ impl From<&Term> for Bound {
         match term {
             Term::Text(text) => Self::Text(text.clone()),
             Term::Int(number) => Self::Int(*number),
+            Term::Blob(bytes) => Self::Blob(bytes.clone()),
         }
     }
 }
@@ -432,12 +591,18 @@ fn bind(statement: &mut rusqlite::Statement<'_>, at: usize, value: &Bound) -> ru
     match value {
         Bound::Text(text) => statement.raw_bind_parameter(at, text.as_str()),
         Bound::Int(number) => statement.raw_bind_parameter(at, *number),
+        Bound::Blob(bytes) => statement.raw_bind_parameter(at, bytes.as_slice()),
     }
 }
 
 fn fits(ty: ParamTy, value: &Bound) -> bool {
     match (ty, value) {
         (ParamTy::Id, Bound::Text(text)) => !text.is_empty() && !text.contains(char::is_whitespace),
+        (ParamTy::Id, Bound::Blob(bytes)) => bytes.len() == 16,
+        (ParamTy::OptId, Bound::Text(text)) => {
+            text.is_empty() || !text.contains(char::is_whitespace)
+        }
+        (ParamTy::OptId, Bound::Blob(bytes)) => bytes.is_empty() || bytes.len() == 16,
         (ParamTy::Text, Bound::Text(_)) | (ParamTy::Int, Bound::Int(_)) => true,
         (ParamTy::Day, Bound::Text(text)) => is_day(text),
         _ => false,
@@ -484,19 +649,94 @@ fn placeholder(read: &ReadDecl, name: &str) -> Bound {
     {
         Some(ParamTy::Int) => Bound::Int(1),
         Some(ParamTy::Day) => Bound::Text("2026-01-01".to_owned()),
-        Some(ParamTy::Id) => Bound::Text("00000000-0000-7000-8000-000000000000".to_owned()),
+        Some(ParamTy::Id) => Bound::Blob(vec![0u8; 16]),
+        Some(ParamTy::OptId) => Bound::Blob(Vec::new()),
         _ => Bound::Text("x".to_owned()),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_day;
+    use super::super::{ParamTy, Read, ReadDecl, Shape, param, read};
+    use super::{Args, Reader, is_day};
+    use crate::read::ReadError;
 
     #[test]
     fn a_day_is_a_calendar_day() {
         assert!(is_day("2026-02-28") && is_day("2024-02-29"));
         assert!(!is_day("2026-02-29") && !is_day("2026-13-01") && !is_day("2026-1-1"));
         assert!(!is_day("2026-01-01T09:00"));
+    }
+
+    #[test]
+    fn reader_caches_verified_statements_and_inspect_still_validates() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("cache.db");
+        let setup = rusqlite::Connection::open(&path).expect("open setup db");
+        setup
+            .execute_batch("CREATE TABLE item (id BLOB PRIMARY KEY, label TEXT NOT NULL);")
+            .expect("create table");
+        setup
+            .execute(
+                "INSERT INTO item (id, label) VALUES (?1, 'alpha'), (?2, 'beta')",
+                rusqlite::params![
+                    centraid_vault::id::parse_id_bytes("a")
+                        .expect("id a")
+                        .as_slice(),
+                    centraid_vault::id::parse_id_bytes("b")
+                        .expect("id b")
+                        .as_slice(),
+                ],
+            )
+            .expect("seed table");
+        drop(setup);
+
+        const BY_ID: Read<String> = read(
+            ReadDecl {
+                name: "test.item_by_id",
+                shape: Shape::ByKey,
+                sql: "SELECT label FROM item WHERE id = :id",
+                params: &[param("id", ParamTy::Id)],
+                reads: &["item"],
+                across: &[],
+                bound: 1,
+                cursor: &[],
+            },
+            |row| row.get(0),
+        );
+
+        const WRONG_TABLES_SAME_SQL: Read<String> = read(
+            ReadDecl {
+                name: "test.item_wrong_tables",
+                shape: Shape::ByKey,
+                sql: "SELECT label FROM item WHERE id = :id",
+                params: &[param("id", ParamTy::Id)],
+                reads: &["other"],
+                across: &[],
+                bound: 1,
+                cursor: &[],
+            },
+            |row| row.get(0),
+        );
+
+        let reader = Reader::open(&path).expect("reader opens");
+        let first = reader
+            .run(&BY_ID, &Args::new().text("id", "a"))
+            .expect("first run validates and caches");
+        assert_eq!(first.rows, vec!["alpha"]);
+        assert_eq!(reader.verified.lock().expect("lock").keys.len(), 1);
+
+        let second = reader
+            .run(&BY_ID, &Args::new().text("id", "b"))
+            .expect("second run uses cached statement");
+        assert_eq!(second.rows, vec!["beta"]);
+
+        // `inspect` always runs full Policy validation even after `run` cached the statement.
+        let inspected = reader.inspect(&BY_ID.decl).expect("inspect succeeds");
+        assert_eq!(inspected.touched, vec!["item"]);
+
+        // A different declaration sharing the same SQL string is still checked by Policy.
+        let refused = reader.run(&WRONG_TABLES_SAME_SQL, &Args::new().text("id", "a"));
+        assert!(matches!(refused, Err(ReadError::Refused { .. })));
     }
 }

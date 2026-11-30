@@ -64,6 +64,9 @@ pub(crate) fn live_links<'m>(
     maps: &'m [SystemMap],
     id: &str,
 ) -> Result<Vec<Link<'m>>> {
+    let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
+        return Ok(Vec::new());
+    };
     let rows: Vec<(String, String, String, String)> = connection
         .prepare(
             "SELECT s.origin_id, s.system, s.entity_kind, s.stated
@@ -74,8 +77,13 @@ pub(crate) fn live_links<'m>(
                 AND o.retired_at IS NULL
               ORDER BY s.seen_at, s.id",
         )?
-        .query_map([id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        .query_map([id_bytes.as_slice()], |row| {
+            Ok((
+                crate::id::get_id(row, 0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+            ))
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows
@@ -496,7 +504,7 @@ fn stop(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let stopped = connection.execute(
         "UPDATE origin SET retired_at = ?3, cursor = NULL
           WHERE system = ?1 AND ref = ?2 AND retired_at IS NULL",
-        rusqlite::params![input.system, input.reference, ctx.now],
+        rusqlite::params![input.system, input.reference, ctx.now_ms],
     )?;
     Ok(serde_json::json!({ "stopped": stopped > 0 }))
 }
@@ -572,11 +580,14 @@ fn pre_take<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
     }
     if map.claims == Some(field) {
-        let held: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM blob WHERE hash = ?1",
-            [stated[field].as_str().unwrap_or_default()],
-            |row| row.get(0),
-        )?;
+        let held: i64 = match stated[field].as_str().and_then(crate::blob::decode_hash) {
+            Some(bytes) => connection.query_row(
+                "SELECT COUNT(*) FROM blob WHERE hash = ?1",
+                [bytes.as_slice()],
+                |row| row.get(0),
+            )?,
+            None => 0,
+        };
         if held == 0 {
             return Ok(Some(
                 "the file the phone last stated is no longer held".to_owned(),

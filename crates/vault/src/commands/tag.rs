@@ -26,7 +26,7 @@ pub(crate) fn find_concept(
         .query_row(
             "SELECT id FROM concept WHERE kind = ?1 AND key = ?2",
             [kind.as_str(), fold_label(label).as_str()],
-            |row| row.get(0),
+            |row| crate::id::get_id(row, 0),
         )
         .optional()?)
 }
@@ -67,9 +67,10 @@ pub(crate) fn ensure_concept(ctx: &CommandCtx<'_, '_>, kind: Kind, label: &str) 
     }
     let title = label.split_whitespace().collect::<Vec<_>>().join(" ");
     let id = ctx.insert_entity(kind, &title)?;
+    let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
         "INSERT INTO concept (id, kind, key) VALUES (?1, ?2, ?3)",
-        [id.as_str(), kind.as_str(), key.as_str()],
+        rusqlite::params![id_bytes, kind.as_str(), key.as_str()],
     )?;
     Ok(id)
 }
@@ -140,19 +141,22 @@ pub(crate) fn set_tagged(
     on: bool,
 ) -> Result<bool> {
     require(ctx.connection(), id)?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let concept_bytes = crate::id::parse_id_bytes(concept)?;
     let changed = if on {
         ctx.connection().execute(
             "INSERT INTO edge (from_id, rel, to_id, created_at) VALUES (?1, 'tagged', ?2, ?3)
              ON CONFLICT DO NOTHING",
-            rusqlite::params![id, concept, ctx.now],
+            rusqlite::params![id_bytes, concept_bytes, ctx.now_ms],
         )?
     } else {
         ctx.connection().execute(
             "DELETE FROM edge WHERE from_id = ?1 AND rel = 'tagged' AND to_id = ?2",
-            [id, concept],
+            rusqlite::params![id_bytes, concept_bytes],
         )?
     };
     if changed > 0 {
+        crate::index::queue_id(ctx.connection(), id)?;
         crate::commands::note::clear_teaching_starter(ctx, id)?;
     }
     Ok(changed > 0)
@@ -174,9 +178,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             Some(color) => color,
             None => next_color(ctx)?,
         };
+        let tag_bytes = crate::id::parse_id_bytes(&tag)?;
         ctx.connection().execute(
             "UPDATE concept SET color = ?2 WHERE id = ?1",
-            [tag.as_str(), color],
+            rusqlite::params![tag_bytes, color],
         )?;
     }
     let mut added_ids = Vec::new();
@@ -223,19 +228,20 @@ fn recolor(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             context: "a precondition said the label exists".to_owned(),
         }
     })?;
+    let tag_bytes = crate::id::parse_id_bytes(&tag)?;
     // The colour it wore, so the act can be taken back: the one value this command replaces.
     let replaced: Option<String> = ctx
         .connection()
         .query_row(
             "SELECT color FROM concept WHERE id = ?1",
-            [tag.as_str()],
+            [tag_bytes],
             |row| row.get(0),
         )
         .optional()?
         .flatten();
     let changed = ctx.connection().execute(
         "UPDATE concept SET color = ?2 WHERE id = ?1 AND color IS NOT ?2",
-        [tag.as_str(), input.color.as_str()],
+        rusqlite::params![tag_bytes, input.color.as_str()],
     )?;
     Ok(serde_json::json!({
         "tag": tag,

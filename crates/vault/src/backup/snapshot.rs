@@ -423,26 +423,36 @@ pub fn take_unlocked(
 
     let mut ranges: Vec<Ref> = Vec::with_capacity(usize::try_from(range_count).unwrap_or(0));
     let mut ranges_new = 0;
+    let mut ranges_staged = 0;
+    let mut stage_range = |sealed: &sealed::Sealed| -> Result<()> {
+        let size = sealed.object.len() as u64;
+        if size > staging.budget() {
+            return Err(super::PlaneError::StagingFull);
+        }
+        match staging.put_unsynced(&sealed.name, &sealed.object) {
+            Ok(staged) => {
+                state.stage(&sealed.name, &staged.to_string_lossy(), size)?;
+                ranges_staged += 1;
+            }
+            Err(super::PlaneError::StagingFull) => {
+                // Staging hit its byte budget for this snapshot; leave overflow ranges unstaged
+                // (not recorded in `state.staged`) so `GatewayPass::records_step` streams them
+                // directly from `vault.db` in bounded bundles instead of deadlocking.
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    };
     let mut seal_range = |index: u64, bytes: &[u8], ranges: &mut Vec<Ref>| -> Result<()> {
         let sealed = sealed::seal(keys, Class::Records, bytes)?;
         let slot = usize::try_from(index).unwrap_or(usize::MAX);
         if prior_ranges.get(slot).map(|prior| prior.name) == Some(sealed.name) {
             ranges.push(prior_ranges[slot]);
             if options.restage_all {
-                let staged = staging.put(&sealed.name, &sealed.object)?;
-                state.stage(
-                    &sealed.name,
-                    &staged.to_string_lossy(),
-                    sealed.object.len() as u64,
-                )?;
+                stage_range(&sealed)?;
             }
         } else {
-            let staged = staging.put(&sealed.name, &sealed.object)?;
-            state.stage(
-                &sealed.name,
-                &staged.to_string_lossy(),
-                sealed.object.len() as u64,
-            )?;
+            stage_range(&sealed)?;
             ranges.push(sealed.reference());
             ranges_new += 1;
         }
@@ -462,7 +472,11 @@ pub fn take_unlocked(
         }
         None
     };
-    let census = pinned.census()?;
+    let census = if full {
+        pinned.census()?
+    } else {
+        BTreeMap::new()
+    };
     let claims = pinned.blobs()?;
     let live: BTreeMap<PlaintextHash, files::ContentFile> = pinned
         .content_files(now_text, now_clock_ms)?
@@ -471,9 +485,14 @@ pub fn take_unlocked(
         .collect();
     let user_version = pinned.user_version()?;
     let (writes, _) = pinned.history()?;
-    pinned.quick_check()?;
+    if full {
+        pinned.quick_check()?;
+    }
     let ranges_read = pinned.reads();
     pinned.end()?;
+    if ranges_staged > 0 {
+        staging.sync_dir()?;
+    }
     if ranges.len() as u64 != range_count {
         return Err(invariant(
             "a snapshot named a different number of ranges than the vault has",
@@ -513,10 +532,25 @@ pub fn take_unlocked(
         entries.push(entry);
     }
 
+    let mut dirty_blobs = BTreeSet::new();
+    if prior.is_some() {
+        let mut seen = BTreeSet::new();
+        for entry in &entries {
+            seen.insert(entry.h);
+            if prior_entries.get(&entry.h) != Some(entry) {
+                dirty_blobs.insert(entry.h);
+            }
+        }
+        for h in prior_entries.keys() {
+            if !seen.contains(h) {
+                dirty_blobs.insert(*h);
+            }
+        }
+    }
+
     let directory_json = directory.to_json()?;
     let directory_object = sealed::seal(keys, Class::Records, &directory_json)?;
-    state.put_node(&directory_object.name, &directory_json)?;
-    let assembled: Assembled = tree::assemble(
+    let assembled: Assembled = tree::assemble_incremental(
         keys,
         Header {
             writes,
@@ -533,10 +567,19 @@ pub fn take_unlocked(
         &ranges,
         &entries,
         directory_object.reference(),
+        prior
+            .as_ref()
+            .map(|(_, root)| (state as &dyn tree::NodeSource, root)),
+        prior.as_ref().map(|_| &dirty_blobs),
     )?;
-    for made in &assembled.nodes {
-        state.put_node(&made.sealed.name, &made.plaintext)?;
-    }
+    state.put_nodes(
+        std::iter::once((&directory_object.name, directory_json.as_slice())).chain(
+            assembled
+                .nodes
+                .iter()
+                .map(|made| (&made.sealed.name, made.plaintext.as_slice())),
+        ),
+    )?;
 
     // The device row first (clearing `disk_mark`), the checkpoint after, then `disk_mark` once the
     // checkpoint finishes: a crash anywhere in between leaves `disk_mark = None` and only makes

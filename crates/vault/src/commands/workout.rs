@@ -103,11 +103,14 @@ fn shape(
         .and_then(|kind| kind.as_str().map(str::to_owned))
         .ok_or("a workout states its kind")?;
     let kind = ensure_concept(ctx, Kind::WorkoutKind, &word).map_err(|error| error.to_string())?;
+    let kind_bytes = crate::id::parse_id_bytes(&kind).map_err(|error| error.to_string())?;
     let connection = ctx.connection();
     let named: String = connection
-        .query_row("SELECT title FROM entity WHERE id = ?1", [&kind], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT title FROM entity WHERE id = ?1",
+            [kind_bytes],
+            |row| row.get(0),
+        )
         .map_err(|error| error.to_string())?;
     fields.entry("title").or_insert_with(|| Json::String(named));
     fields.insert("type_id".to_owned(), Json::String(kind));
@@ -268,14 +271,15 @@ struct LogWorkoutInput {
 /// Make the people a workout is `with` exactly `people`: the others are joined, the rest let go.
 fn set_with(ctx: &CommandCtx<'_, '_>, id: &str, people: &[String]) -> Result<()> {
     let connection = ctx.connection();
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let held = connection
         .prepare_cached("SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'with'")?
-        .query_map([id], |row| row.get::<_, String>(0))?
+        .query_map([id_bytes], |row| crate::id::get_id(row, 0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for gone in held.iter().filter(|held| !people.contains(held)) {
         connection.execute(
             "DELETE FROM edge WHERE from_id = ?1 AND rel = 'with' AND to_id = ?2",
-            [id, gone.as_str()],
+            [id_bytes, crate::id::parse_id_bytes(gone)?],
         )?;
     }
     for person in people.iter().filter(|person| !held.contains(person)) {
@@ -289,10 +293,12 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let connection = ctx.connection();
     let word = input.workout_type.as_deref().unwrap_or("workout");
     let kind = ensure_concept(ctx, Kind::WorkoutKind, word)?;
-    let named: String =
-        connection.query_row("SELECT title FROM entity WHERE id = ?1", [&kind], |row| {
-            row.get(0)
-        })?;
+    let kind_bytes = crate::id::parse_id_bytes(&kind)?;
+    let named: String = connection.query_row(
+        "SELECT title FROM entity WHERE id = ?1",
+        [kind_bytes],
+        |row| row.get(0),
+    )?;
     let title = input
         .title
         .as_deref()
@@ -312,8 +318,16 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         detail,
     };
     let starts = instant(connection, &input.starts)?.map_err(|detail| invalid("starts", detail))?;
-    let ends = match input.ends.as_deref() {
-        Some(ends) => Some(instant(connection, ends)?.map_err(|detail| invalid("ends", detail))?),
+    let starts_ms = crate::clock::parse_iso_ms(&starts)
+        .ok_or_else(|| invalid("starts", "not an ISO-8601 UTC instant".to_owned()))?;
+    let ends_ms = match input.ends.as_deref() {
+        Some(ends) => {
+            let text = instant(connection, ends)?.map_err(|detail| invalid("ends", detail))?;
+            Some(
+                crate::clock::parse_iso_ms(&text)
+                    .ok_or_else(|| invalid("ends", "not an ISO-8601 UTC instant".to_owned()))?,
+            )
+        }
         None => None,
     };
     connection.execute(
@@ -321,11 +335,11 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                               distance_m, energy_kcal, heart_bpm, climb_m, notes)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         rusqlite::params![
-            id,
-            kind,
-            starts,
-            ends,
-            input.place_id,
+            crate::id::parse_id_bytes(&id)?,
+            kind_bytes,
+            starts_ms,
+            ends_ms,
+            crate::id::parse_opt_id_bytes(input.place_id.as_deref())?,
             input.recorded_by,
             input.moving_s,
             input.distance_m,
@@ -367,8 +381,14 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     // NOTHING HERE REFUSES A FOLLOWED WORKOUT (L6): the merge keeps the member's figure.
     let (starts, ends): (String, Option<String>) = connection.query_row(
         "SELECT starts, ends FROM workout WHERE id = ?1",
-        [id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        [crate::id::parse_id_bytes(id)?],
+        |row| {
+            Ok((
+                crate::clock::format_iso_ms(row.get::<_, i64>(0)?),
+                row.get::<_, Option<i64>>(1)?
+                    .map(crate::clock::format_iso_ms),
+            ))
+        },
     )?;
     let starts = match ctx.optional_str("starts") {
         Some(text) => match instant(connection, text)? {
@@ -435,9 +455,10 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     }
     let mut sets: Vec<(&str, Sql)> = Vec::new();
     if let Some(word) = input.workout_type.as_deref() {
+        let kind = ensure_concept(ctx, Kind::WorkoutKind, word)?;
         sets.push((
             "type_id",
-            Sql::Text(ensure_concept(ctx, Kind::WorkoutKind, word)?),
+            Sql::Blob(crate::id::parse_id_bytes(&kind)?.to_vec()),
         ));
     }
     for (column, value) in [("starts", input.starts.as_deref())] {
@@ -446,20 +467,40 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 name: column.to_owned(),
                 detail,
             })?;
-            sets.push((column, Sql::Text(held)));
+            let held_ms =
+                crate::clock::parse_iso_ms(&held).ok_or_else(|| VaultError::InvalidInput {
+                    name: column.to_owned(),
+                    detail: "not an ISO-8601 UTC instant".to_owned(),
+                })?;
+            sets.push((column, Sql::Integer(held_ms)));
         }
     }
     if let Some(ends) = &input.ends {
         let held = match ends {
-            Some(text) => Sql::Text(instant(connection, text)?.map_err(|detail| {
-                VaultError::InvalidInput {
-                    name: "ends".to_owned(),
-                    detail,
-                }
-            })?),
+            Some(text) => {
+                let canonical =
+                    instant(connection, text)?.map_err(|detail| VaultError::InvalidInput {
+                        name: "ends".to_owned(),
+                        detail,
+                    })?;
+                let ms = crate::clock::parse_iso_ms(&canonical).ok_or_else(|| {
+                    VaultError::InvalidInput {
+                        name: "ends".to_owned(),
+                        detail: "not an ISO-8601 UTC instant".to_owned(),
+                    }
+                })?;
+                Sql::Integer(ms)
+            }
             None => Sql::Null,
         };
         sets.push(("ends", held));
+    }
+    if let Some(place_id) = &input.place_id {
+        let val = match place_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(pid) => Sql::Blob(crate::id::parse_id_bytes(pid)?.to_vec()),
+            None => Sql::Null,
+        };
+        sets.push(("place_id", val));
     }
     let text = |value: &Option<Option<String>>| {
         value
@@ -469,9 +510,6 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 _ => Sql::Null,
             })
     };
-    if let Some(value) = text(&input.place_id) {
-        sets.push(("place_id", value));
-    }
     if let Some(value) = text(&input.notes) {
         sets.push(("notes", value));
     }
@@ -511,7 +549,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .map(|(at, (column, _))| format!("{column} = ?{}", at + 2))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut values = vec![Sql::Text(input.id.clone())];
+        let mut values = vec![Sql::Blob(crate::id::parse_id_bytes(&input.id)?.to_vec())];
         values.extend(sets.into_iter().map(|(_, value)| value));
         // One statement: the table's checks judge the row after it (a span moved whole).
         connection.execute(
@@ -583,16 +621,24 @@ pub fn on_day(
     to: &str,
     units: crate::commands::measurement::Units,
 ) -> Result<Vec<DayWorkout>> {
+    let (Some(from_ms), Some(to_ms)) = (
+        crate::clock::parse_iso_ms(from),
+        crate::clock::parse_iso_ms(to),
+    ) else {
+        return Ok(Vec::new());
+    };
     let mut statement = connection.prepare_cached(ON_DAY_SQL)?;
     let rows = statement
-        .query_map([from, to], |row| {
+        .query_map([from_ms, to_ms], |row| {
             Ok(DayWorkout {
-                id: row.get(0)?,
+                id: crate::id::get_id(row, 0)?,
                 title: row.get(1)?,
                 kind: row.get(2)?,
-                starts: row.get(3)?,
-                ends: row.get(4)?,
-                place_id: row.get(5)?,
+                starts: crate::clock::format_iso_ms(row.get::<_, i64>(3)?),
+                ends: row
+                    .get::<_, Option<i64>>(4)?
+                    .map(crate::clock::format_iso_ms),
+                place_id: crate::id::get_opt_id(row, 5)?,
                 moving_s: row.get(6)?,
                 distance: row
                     .get::<_, Option<f64>>(7)?
@@ -648,14 +694,25 @@ pub fn what_happened(
     units: crate::commands::measurement::Units,
 ) -> Result<WhatHappened> {
     let workouts = on_day(connection, from, to, units)?;
+    let (Some(from_ms), Some(to_ms)) = (
+        crate::clock::parse_iso_ms(from),
+        crate::clock::parse_iso_ms(to),
+    ) else {
+        return Ok(WhatHappened {
+            workouts,
+            touches: Vec::new(),
+        });
+    };
     let touches = connection
         .prepare_cached(TOUCHES_ON_DAY_SQL)?
-        .query_map([from, to], |row| {
+        .query_map([from_ms, to_ms], |row| {
             Ok(DayTouch {
-                id: row.get(0)?,
+                id: crate::id::get_id(row, 0)?,
                 kind: row.get(1)?,
-                starts: row.get(2)?,
-                ends: row.get(3)?,
+                starts: crate::clock::format_iso_ms(row.get::<_, i64>(2)?),
+                ends: row
+                    .get::<_, Option<i64>>(3)?
+                    .map(crate::clock::format_iso_ms),
                 notes: row.get(4)?,
             })
         })?
@@ -675,7 +732,9 @@ pub fn people_with(connection: &rusqlite::Connection, id: &str) -> Result<Vec<St
               WHERE e.from_id = ?1 AND e.rel = 'with' AND p.deleted_at IS NULL
               ORDER BY e.created_at, e.to_id",
         )?
-        .query_map([id], |row| row.get::<_, String>(0))?
+        .query_map([crate::id::parse_id_bytes(id)?], |row| {
+            crate::id::get_id(row, 0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -691,7 +750,7 @@ pub fn followed_by(connection: &rusqlite::Connection, id: &str) -> Result<Option
             "SELECT o.label FROM source s JOIN origin o ON o.id = s.origin_id
               WHERE s.entity_id = ?1 AND o.retired_at IS NULL
               ORDER BY o.created_at LIMIT 1",
-            [id],
+            [crate::id::parse_id_bytes(id)?],
             |row| row.get(0),
         )
         .optional()?)
