@@ -4,7 +4,6 @@ room editor key="people/new"
     form
       text #field/name "Name"  rev=0 required focused
       text #field/role "Role"  rev=0
-      text #field/org "Organisation"  rev=0
       text #field/nickname "Nickname"  rev=0
       text #field/met "How you met"  rev=0
       text #field/cadence "Catch-up days"  rev=0

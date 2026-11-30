@@ -1158,3 +1158,43 @@ fn people_trash_restore_and_purge_have_observable_results() {
     let after_purge = send(&handle, confirm.instance, tap("confirm/yes")).remove(0);
     assert!(snapshot::render(after_purge.room.as_ref().unwrap()).contains("Trash is empty."));
 }
+
+#[test]
+fn role_is_one_line_and_organisation_shows_only_when_set() {
+    const ADA_ID: &str = "01900000-0000-7000-8000-0000000000a1";
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+    cmd(
+        &handle,
+        "person.add",
+        json!({ "id": ADA_ID, "title": "Ada Lovelace", "role": "Friend · London" }),
+        "seed-ada",
+    );
+
+    let ada = open(&handle, &format!("person/{ADA_ID}/edit"), "home", true);
+    let ada_text = snapshot::render(ada.room.as_ref().unwrap());
+    assert!(ada_text.contains("\"Friend · London\""), "{ada_text}");
+    assert!(!ada_text.contains("#field/org"), "{ada_text}");
+    let saved = send(&handle, ada.instance, tap("form/save")).remove(0);
+    assert!(
+        !saved
+            .room
+            .as_ref()
+            .unwrap()
+            .status_line
+            .as_ref()
+            .unwrap()
+            .refused
+    );
+    let detail = open(&handle, &format!("person/{ADA_ID}"), "home", true);
+    assert!(snapshot::render(detail.room.as_ref().unwrap()).contains("Friend · London"));
+
+    let priya = open(&handle, &format!("person/{PRIYA_ID}/edit"), "home", true);
+    let priya_text = snapshot::render(priya.room.as_ref().unwrap());
+    assert!(priya_text.contains("#field/org"), "{priya_text}");
+    assert!(priya_text.contains("\"Studio North\""), "{priya_text}");
+
+    let new = open(&handle, "people/new", "home", true);
+    assert!(!snapshot::render(new.room.as_ref().unwrap()).contains("#field/org"));
+}
