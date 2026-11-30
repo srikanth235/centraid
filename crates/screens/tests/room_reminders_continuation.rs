@@ -344,5 +344,38 @@ fn a_list_shows_the_open_tasks_its_main_count_names() {
     assert!(root_text.contains("trailing=\"2\""), "{root_text}");
     let list = open(&handle, &format!("reminders/list/{LIST}"), false);
     let (rows, _) = rows_and_next(&list, "section/list-tasks", "list-task/");
-    assert_eq!(rows.len(), 2, "the list shows the two open errands Main counts");
+    assert_eq!(
+        rows.len(),
+        2,
+        "the list shows the two open errands Main counts"
+    );
+}
+
+#[test]
+fn move_offers_lists_not_other_records() {
+    let dir = tempfile::tempdir().expect("temporary vault");
+    let handle = phone(dir.path());
+    const LIST: &str = "01910000-0000-7000-8000-777777777777";
+    cmd(
+        &handle,
+        "container.create",
+        json!({"id":LIST, "kind":"task_list", "title":"Errands"}),
+        "errands",
+    );
+    for index in 0..2 {
+        cmd(
+            &handle,
+            "task.add",
+            json!({"id": task_id(index), "title": format!("Errand {index}")}),
+            &format!("errand-{index}"),
+        );
+    }
+
+    let organizer = open(&handle, &format!("organize/{}", task_id(0)), false);
+    let text = snapshot::render(organizer.room.as_ref().expect("organizer"));
+    assert!(text.contains(&format!("organize/move/{LIST}")), "{text}");
+    assert!(
+        !text.contains(&format!("organize/move/{}", task_id(1))),
+        "another reminder is not a destination: {text}"
+    );
 }
