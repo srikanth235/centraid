@@ -1314,13 +1314,38 @@ fn restore_many_takes_back_one_bulk_move_atomically() {
     assert_eq!(restored["items"].as_array().unwrap().len(), 2);
     assert_eq!(w.home(&first).as_deref(), Some(a.as_str()));
     assert_eq!(w.home(&second).as_deref(), Some(a.as_str()));
-    assert_eq!(
-        w.revisions(&first).last().unwrap().cause,
-        "history.restore_many"
+    assert!(
+        w.revisions(&first).is_empty() && w.revisions(&second).is_empty(),
+        "the undone move took its versions with it"
     );
+}
+
+#[test]
+fn an_undo_takes_back_its_version_and_a_restore_adds_one() {
+    let w = World::new("undo-unwinds");
+    let blob = w.blob("words");
+    let doc = document(&w, "First", None, &blob);
+    w.ok("entity.retitle", json!({"id": doc, "title": "Second"}));
+    let kept = w.revisions(&doc).len();
+    w.ok("entity.retitle", json!({"id": doc, "title": "Third"}));
+    let head = w.revisions(&doc).last().unwrap().seq;
+    w.ok(
+        "history.restore_many",
+        json!({ "items": [{ "id": doc, "seq": head, "expected_rev": head }] }),
+    );
+    assert_eq!(w.state(&doc)["entity"]["title"], "Second");
     assert_eq!(
-        w.revisions(&second).last().unwrap().cause,
-        "history.restore_many"
+        w.revisions(&doc).len(),
+        kept,
+        "an undo leaves no version behind"
+    );
+
+    w.ok("history.restore_version", json!({"id": doc, "seq": 1}));
+    assert_eq!(w.state(&doc)["entity"]["title"], "First");
+    assert_eq!(
+        w.revisions(&doc).len(),
+        kept + 1,
+        "a restore is one version"
     );
 }
 

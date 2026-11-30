@@ -200,8 +200,13 @@ pub fn read_check() -> wire::SecretOp {
 #[must_use]
 pub fn kept_check(answer: Option<&wire::SecretAnswer>) -> Option<KeptCheck> {
     let answer = answer.filter(|answer| answer.ok && answer.found)?;
-    let text = String::from_utf8_lossy(&answer.value);
-    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
+    kept_check_of(&String::from_utf8_lossy(&answer.value))
+}
+
+/// The kept check from the stored text; a value this build cannot read is no verdict.
+#[must_use]
+pub fn kept_check_of(text: &str) -> Option<KeptCheck> {
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) {
         if parsed.get("v").and_then(serde_json::Value::as_u64) != Some(1) {
             return None;
         }

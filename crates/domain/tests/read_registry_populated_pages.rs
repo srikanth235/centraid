@@ -513,6 +513,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     world.ok("entity.move", json!({ "id": document, "parent": folder }));
     world.ok("flag.set", json!({ "id": document, "flag": "starred" }));
     world.ok("flag.set", json!({ "id": photo, "flag": "starred" }));
+    world.ok("flag.set", json!({ "id": photo, "flag": "archived" }));
     world.ok("flag.set", json!({ "id": locker_item, "flag": "starred" }));
     world.ok("locker.mark_used", json!({ "item_id": locker_item }));
     world.ok(
@@ -785,7 +786,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         );
     }
     assert_eq!(
-        checked, 95,
+        checked, 96,
         "all registered PagedList declarations were visited"
     );
     assert!(

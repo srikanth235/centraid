@@ -60,7 +60,7 @@ pub fn registry() -> Registry {
 fn chat_band(sel: &mut Sel) -> wire::RoomBand {
     let tabs = vec![
         frame::tab(sel, "tab/home", &home_words::band_home(EN), "Home", false),
-        frame::tab(sel, "tab/chat", &words::title(EN), "Sparkle", true),
+        frame::tab(sel, "tab/chat", &words::title(EN), "Star4", true),
         frame::tab(
             sel,
             "tab/backup",
@@ -86,12 +86,29 @@ fn entity_route(kind: &str, id: &str) -> Option<String> {
     (route != super::shell::HOME).then_some(route)
 }
 
+/// A thread's scope (an app key) as the app's name: `money` reads `Money`.
+fn scope_words(scope: &str) -> String {
+    use crate::strings::room as apps;
+    match scope {
+        "people" => apps::home_people_tile(EN),
+        "money" => apps::home_money_tile(EN),
+        "calendar" => apps::home_calendar_tile(EN),
+        "reminders" => apps::home_reminders_tile(EN),
+        "notes" => apps::home_notes_tile(EN),
+        "docs" | "files" => apps::home_docs_tile(EN),
+        "photos" => apps::home_photos_tile(EN),
+        "health" => apps::home_health_tile(EN),
+        "locker" => apps::home_locker_tile(EN),
+        other => crate::strings::enum_words(other),
+    }
+}
+
 /// The composer under a conversation. Sending is off while the assistant isn't available, and
 /// `note` says so.
 fn composer(scope: Option<&str>) -> wire::RoomChatComposer {
     wire::RoomChatComposer {
         placeholder: words::composer_placeholder(EN),
-        scope_label: scope.map_or_else(|| words::composer_scope_all(EN), str::to_owned),
+        scope_label: scope.map_or_else(|| words::composer_scope_all(EN), scope_words),
         attach_label: words::composer_attach(EN),
         send_label: words::composer_send(EN),
         enabled: false,
@@ -121,7 +138,7 @@ fn chat_item(
     }
 }
 
-fn app_of_kind(kind: &str) -> (&'static str, String) {
+pub(crate) fn app_of_kind(kind: &str) -> (&'static str, String) {
     match kind {
         "event" | "calendar" => ("calendar", home_words::app_calendar(EN)),
         "task" | "task_list" | "list" => ("reminders", home_words::app_reminders(EN)),
@@ -260,7 +277,8 @@ impl RoomScreen for ThreadsListRoom {
                 .iter()
                 .map(|t| {
                     let day = super::said::day(EN, b.door, &t.at);
-                    let meta = t.scope.as_deref().unwrap_or(&day);
+                    let scope = t.scope.as_deref().map(scope_words);
+                    let meta = scope.as_deref().unwrap_or(&day);
                     blocks::row(
                         &mut b.sel,
                         &format!("thread/{}", t.id),
@@ -277,9 +295,7 @@ impl RoomScreen for ThreadsListRoom {
                     .into_block()
                 })
                 .collect();
-            let mut section =
-                blocks::section(&mut b.sel, "section/threads", &words::threads_title(EN))
-                    .blocks(rows);
+            let mut section = blocks::section(&mut b.sel, "section/threads", "").blocks(rows);
             if page.next.is_some() && term.is_empty() {
                 section = section.next_page(&mut b.sel, "section/threads/next");
             }
@@ -548,7 +564,7 @@ impl RoomScreen for ThreadDetailRoom {
             &mut b.sel,
             "menu/trash",
             &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] }))),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
         );
         trash_item.destructive = true;
         let menu = blocks::menu(
@@ -562,7 +578,7 @@ impl RoomScreen for ThreadDetailRoom {
             .back(&mut b.sel, &words::threads_title(EN))
             .menu_key(&mut b.sel, "key/menu", &words::title(EN), menu);
         if let Some(scope) = thread.scope.as_deref() {
-            frame = frame.subtitle(scope);
+            frame = frame.subtitle(&scope_words(scope));
         }
         let mut frame = frame.ready(blocks_out);
         if !self.revealed.is_empty() {
@@ -987,5 +1003,14 @@ impl RoomScreen for ConceptMergeConfirm {
             Ok(_) => Outcome::replace(CONCEPTS),
             Err(refused) => Outcome::refuse(&refused.0),
         }
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    #[test]
+    fn a_scope_reads_as_the_app_name() {
+        assert_eq!(super::scope_words("money"), "Money");
+        assert_eq!(super::scope_words("health"), "Health");
     }
 }

@@ -879,6 +879,15 @@ impl crate::rooms::RoomCtx for HandleState {
         HandleState::command(self, name, input, invoke_key)
     }
 
+    fn autosave_command(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+        invoke_key: &str,
+    ) -> Result<centraid_vault::commands::CommandOutcome> {
+        HandleState::command_as(self, name, input, invoke_key, true)
+    }
+
     fn stage_room_file(&self, bytes: &[u8]) -> Result<String> {
         if let Some(front) = self.foreground_if_shelved() {
             return ScreenCtx::stage_room_file(&*front, bytes);

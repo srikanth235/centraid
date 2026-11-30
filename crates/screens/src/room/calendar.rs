@@ -14,6 +14,7 @@ use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler};
+use crate::kit::civil;
 use crate::strings::{Locale, calendar as words, fill, home as home_words, shared};
 
 pub const CALENDAR: &str = "calendar";
@@ -53,6 +54,11 @@ pub fn registry() -> Registry {
             {
                 return Some(Box::new(TrashCalendarConfirm { id: id.to_owned() }));
             }
+            if let Some(rest) = key.strip_prefix("calendar/calendar/")
+                && let Some(id) = rest.strip_suffix("/edit")
+            {
+                return Some(Box::new(NewCalendarForm::editing(id)));
+            }
             if let Some(rest) = key.strip_prefix("calendar/event/") {
                 if let Some(id) = rest.strip_suffix("/cancel-confirm") {
                     return Some(Box::new(EventCancelConfirm {
@@ -85,12 +91,10 @@ pub fn registry() -> Registry {
                         words::app_title(EN),
                     )));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(super::versions::page(
-                        &format!("calendar/event/{id}/versions"),
-                        id,
-                        &words::app_title(EN),
-                    ));
+                if let Some(page) =
+                    super::versions::resolve("calendar/event", rest, &words::app_title(EN))
+                {
+                    return Some(page);
                 }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(EventForm::edit_event(id.to_owned())));
@@ -293,34 +297,26 @@ fn calendar_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             active_tab == CALENDARS,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
-    let mut more_items = vec![
-        blocks::menu_item(
+    let more_items = vec![
+        super::more::row(
             sel,
             "more/import-ics",
             &words::more_import_ics(EN),
+            &words::more_import_ics_meta(EN),
+            "CalendarPlus",
             Handler::Open(IMPORT_ICS.to_owned()),
         ),
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            "",
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    more_items.splice(0..0, follow_rows);
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::app_title(EN), follow_rows, more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -427,28 +423,6 @@ fn local_wall(door: &dyn Door, value: &str, timing: &str) -> Option<String> {
     }
 }
 
-fn wall_in_named_zone(value: &str, zone_name: &str) -> Option<String> {
-    let millis = centraid_vault::time::recurrence::parse_instant_ms(value)?;
-    let zone = centraid_vault::time::FireZone::named(zone_name).ok()?;
-    Some(centraid_domain::civil::civil_minute(
-        zone.zoned_parts(millis),
-    ))
-}
-
-fn local_wall_in_zone(
-    door: &dyn Door,
-    value: &str,
-    timing: &str,
-    zone: Option<&str>,
-) -> Option<String> {
-    if timing == "zoned" {
-        zone.and_then(|name| wall_in_named_zone(value, name))
-            .or_else(|| zone.is_none().then(|| door.wall_time(value)).flatten())
-    } else {
-        Some(value.to_owned())
-    }
-}
-
 fn inherited_occurrence_end(
     start: &str,
     series_start: &str,
@@ -466,25 +440,6 @@ fn task_local_due(task: &task_reads::TaskSummary, door: &dyn Door) -> Option<Str
     } else {
         Some(due.to_owned())
     }
-}
-
-fn resolve_wall_in_zone(
-    door: &dyn Door,
-    wall: &str,
-    zone_name: Option<&str>,
-) -> Result<String, Refused> {
-    let zone = if let Some(name) = zone_name {
-        centraid_vault::time::FireZone::named(name)
-            .map_err(|_| Refused(shared::date_invalid(EN)))?
-    } else {
-        door.time_zone()
-            .ok_or_else(|| Refused(shared::date_invalid(EN)))?
-    };
-    let wall = centraid_vault::time::zone::parse_wall_iso(wall)
-        .ok_or_else(|| Refused(shared::date_invalid(EN)))?;
-    zone.resolve_wall_time(wall)
-        .map(|resolved| resolved.instant)
-        .ok_or_else(|| Refused(shared::date_invalid(EN)))
 }
 
 fn event_segment(
@@ -911,7 +866,6 @@ fn recurrence_span(
 
 struct SelectionRow<'a> {
     id: &'a str,
-    kind: &'a str,
     title: &'a str,
     meta: &'a str,
     open: String,
@@ -922,7 +876,6 @@ struct SelectionRow<'a> {
 fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire::RoomBlock {
     let SelectionRow {
         id,
-        kind,
         title,
         meta,
         open,
@@ -936,14 +889,6 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
         Handler::Open(open.clone()),
     )];
     if !selecting {
-        if super::organize::can_organize(kind) {
-            menu_items.push(blocks::menu_item(
-                sel,
-                &format!("row/{id}/menu/organize"),
-                &shared::organize(EN),
-                Handler::Open(super::organize::route(std::slice::from_ref(&id))),
-            ));
-        }
         menu_items.push(blocks::menu_item(
             sel,
             &format!("row/{id}/menu/select"),
@@ -1662,7 +1607,7 @@ impl RoomScreen for CalendarRoot {
         let selected_count = shared::selected_count(EN, picked.len() as u64);
         list_rows.sort_by(|a, b| (&a.0, &a.4).cmp(&(&b.0, &b.4)));
         let mut day_sections: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
-        for (date, id, kind, title, meta, open) in list_rows {
+        for (date, id, _kind, title, meta, open) in list_rows {
             if day_sections.last().is_none_or(|(day, _)| *day != date) {
                 day_sections.push((date.clone(), Vec::new()));
             }
@@ -1673,7 +1618,6 @@ impl RoomScreen for CalendarRoot {
                 &mut b.sel,
                 SelectionRow {
                     id: &id,
-                    kind,
                     title: &title,
                     meta: &meta,
                     open,
@@ -1894,19 +1838,24 @@ impl RoomScreen for CalendarsPage {
                         vec![blocks::menu_section("", vec![trash])],
                         &mut b.sel,
                     );
-                    blocks::still_row(&mut b.sel, &format!("cal/{}", cal.id), &cal.title)
-                        .mark(blocks::glyph_mark(
-                            cal.icon.as_deref().unwrap_or("Calendar"),
-                            cal.color.as_deref().unwrap_or(""),
-                        ))
-                        .menu(menu)
-                        .swipe(
-                            &mut b.sel,
-                            &format!("cal/{}/swipe", cal.id),
-                            &shared::trash_move(EN),
-                            Handler::Open(format!("calendar/calendar/{}/trash-confirm", cal.id)),
-                        )
-                        .into_block()
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("cal/{}", cal.id),
+                        &cal.title,
+                        Handler::Open(format!("calendar/calendar/{}/edit", cal.id)),
+                    )
+                    .mark(blocks::glyph_mark(
+                        cal.icon.as_deref().unwrap_or("Calendar"),
+                        cal.color.as_deref().unwrap_or(""),
+                    ))
+                    .menu(menu)
+                    .swipe(
+                        &mut b.sel,
+                        &format!("cal/{}/swipe", cal.id),
+                        &shared::trash_move(EN),
+                        Handler::Open(format!("calendar/calendar/{}/trash-confirm", cal.id)),
+                    )
+                    .into_block()
                 })
                 .collect();
             vec![
@@ -1945,6 +1894,8 @@ struct NewCalendarForm {
     error: Option<String>,
     loaded_draft: bool,
     drafted: bool,
+    editing: Option<String>,
+    saved: Option<(String, String)>,
 }
 
 fn calendar_draft_key(door: &dyn Door) -> Option<String> {
@@ -1953,7 +1904,17 @@ fn calendar_draft_key(door: &dyn Door) -> Option<String> {
 }
 
 impl NewCalendarForm {
+    fn editing(id: &str) -> Self {
+        Self {
+            editing: Some(id.to_owned()),
+            ..Self::default()
+        }
+    }
+
     fn save_draft(&mut self, e: &Event<'_>) {
+        if self.editing.is_some() {
+            return;
+        }
         let Some(key) = calendar_draft_key(e.door) else {
             return;
         };
@@ -1971,6 +1932,9 @@ impl NewCalendarForm {
     }
 
     fn clear_draft(&self, door: &dyn Door) {
+        if self.editing.is_some() {
+            return;
+        }
         if let Some(key) = calendar_draft_key(door) {
             let _ = door.device_delete(&key);
         }
@@ -1979,10 +1943,36 @@ impl NewCalendarForm {
 
 impl RoomScreen for NewCalendarForm {
     fn key(&self) -> String {
-        NEW_CALENDAR.to_owned()
+        match &self.editing {
+            Some(id) => format!("calendar/calendar/{id}/edit"),
+            None => NEW_CALENDAR.to_owned(),
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(id) = self.editing.clone()
+            && self.saved.is_none()
+        {
+            let calendar = match b.run(&reads::CALENDARS, &Args::new()) {
+                Ok(answer) => answer.rows.into_iter().find(|row| row.id == id),
+                Err(err) => {
+                    return room(wire::RoomKind::Editor, &self.key())
+                        .title(&words::edit_calendar(EN))
+                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
+            let Some(calendar) = calendar else {
+                return room(wire::RoomKind::Editor, &self.key())
+                    .title(&words::edit_calendar(EN))
+                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                    .build();
+            };
+            b.ui.fields.get_or("title", &calendar.title);
+            self.color = calendar.color.clone().unwrap_or_default();
+            self.saved = Some((calendar.title, self.color.clone()));
+            self.loaded_draft = true;
+        }
         if !self.loaded_draft {
             self.loaded_draft = true;
             if let Some(key) = calendar_draft_key(b.door)
@@ -2041,7 +2031,11 @@ impl RoomScreen for NewCalendarForm {
                 ),
             ],
         );
-        let dirty = !b.ui.fields.value("title").unwrap_or("").trim().is_empty();
+        let typed = b.ui.fields.value("title").unwrap_or("").trim().to_owned();
+        let dirty = match &self.saved {
+            Some((title, color)) => typed != *title || self.color != *color,
+            None => !typed.is_empty(),
+        };
         let save_spec = form::explicit(
             &mut b.sel,
             Explicit {
@@ -2059,8 +2053,13 @@ impl RoomScreen for NewCalendarForm {
             Vec::new(),
             Save::Explicit(save_spec),
         );
-        room(wire::RoomKind::Editor, NEW_CALENDAR)
-            .title(&words::add_calendar(EN))
+        let heading = if self.editing.is_some() {
+            words::edit_calendar(EN)
+        } else {
+            words::add_calendar(EN)
+        };
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&heading)
             .ready(vec![form_block])
             .build()
     }
@@ -2089,6 +2088,9 @@ impl RoomScreen for NewCalendarForm {
                     return Outcome::default();
                 }
                 self.error = None;
+                if let (Some(id), Some((was_title, was_color))) = (&self.editing, &self.saved) {
+                    return save_calendar(e, id, (&title, &self.color), (was_title, was_color));
+                }
                 let act = Act::new(
                     "container.create",
                     json!({
@@ -2116,6 +2118,46 @@ impl RoomScreen for NewCalendarForm {
             }
             _ => Outcome::default(),
         }
+    }
+}
+
+fn save_calendar(
+    e: &mut Event<'_>,
+    id: &str,
+    (title, color): (&str, &str),
+    (was_title, was_color): (&str, &str),
+) -> Outcome {
+    let mut acts = Vec::new();
+    if title != was_title {
+        acts.push(Act::new(
+            "entity.retitle",
+            json!({ "id": id, "title": title }),
+        ));
+    }
+    if color != was_color {
+        acts.push(Act::new(
+            "container.style",
+            json!({ "id": id, "color": color }),
+        ));
+    }
+    let mut last = None;
+    for act in &acts {
+        match e.door.act(act) {
+            Ok(done) => last = Some(done),
+            Err(refused) => return Outcome::refuse(&refused.0),
+        }
+    }
+    match last {
+        Some(done) => Outcome {
+            nav: super::screen::Nav::Pop,
+            status: Some(super::screen::Status {
+                sentence: done.sentence,
+                undo: done.undo,
+                refused: false,
+            }),
+            ..Outcome::default()
+        },
+        None => Outcome::pop(),
     }
 }
 
@@ -2627,8 +2669,8 @@ impl RoomScreen for EventDetailRoom {
         if let Some(sn) = &snooze {
             facts.push(blocks::fact(
                 &words::fact_snoozed(EN),
-                &sn.until,
-                wire::RoomFactKind::Date,
+                &super::said::moment(EN, b.door, &sn.until),
+                wire::RoomFactKind::Text,
             ));
         }
 
@@ -2728,16 +2770,15 @@ impl RoomScreen for EventDetailRoom {
             let rows: Vec<wire::RoomRow> = attachments
                 .iter()
                 .map(|att| {
-                    blocks::still_row(&mut b.sel, &format!("att/{}", att.id), &att.title)
-                        .meta(&att.kind)
-                        .build()
+                    super::attachments::item(
+                        &mut b.sel,
+                        att,
+                        Handler::Open(super::home::route_for_entity(&att.kind, &att.id)),
+                        "calendar",
+                    )
                 })
                 .collect();
-            content.push(blocks::attachments(
-                &words::section_attachments(EN),
-                rows,
-                None,
-            ));
+            content.push(blocks::attachments(rows, None));
         }
 
         {
@@ -2768,7 +2809,7 @@ impl RoomScreen for EventDetailRoom {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            content.push(blocks::linked(&words::section_linked(EN), rows, Some(add)));
+            content.push(blocks::linked(rows, Some(add)));
         }
 
         if !mentioned.is_empty() {
@@ -3005,7 +3046,7 @@ struct EventForm {
     starts_error: Option<String>,
     ends_error: Option<String>,
     confirm_discard: bool,
-    dirty: bool,
+    loaded_values: Vec<String>,
 }
 
 struct OccurrenceTimeForm {
@@ -3019,7 +3060,7 @@ struct OccurrenceTimeForm {
     series_timing: String,
     zone: Option<String>,
     all_day: bool,
-    dirty: bool,
+    loaded_values: Vec<String>,
     starts_before: String,
     ends_changed: bool,
     starts_error: Option<String>,
@@ -3039,12 +3080,20 @@ impl OccurrenceTimeForm {
             series_timing: "zoned".to_owned(),
             zone: None,
             all_day: false,
-            dirty: false,
+            loaded_values: Vec::new(),
             starts_before: String::new(),
             ends_changed: false,
             starts_error: None,
             ends_error: None,
         }
+    }
+}
+
+impl OccurrenceTimeForm {
+    fn values(&self, fields: &super::field::Fields) -> Vec<String> {
+        let mut values = fields.values(&["starts", "ends"]);
+        values.push(self.all_day.to_string());
+        values
     }
 }
 
@@ -3099,17 +3148,25 @@ impl RoomScreen for OccurrenceTimeForm {
                 Ok(values) => values,
                 Err(error) => return failed(b, &error.0),
             };
-            let starts =
-                local_wall_in_zone(b.door, &effective.0, &effective.2, effective.3.as_deref())
-                    .unwrap_or_else(|| effective.0.clone());
-            let ends = effective
+            let wall = |value: &str| {
+                civil::editor_wall(
+                    value,
+                    &effective.2,
+                    effective.3.as_deref(),
+                    b.door.time_zone(),
+                )
+            };
+            let Some(starts) = wall(&effective.0) else {
+                return failed(b, &shared::date_invalid(EN));
+            };
+            let Some(ends) = effective
                 .1
                 .as_deref()
-                .map(|value| {
-                    local_wall_in_zone(b.door, value, &effective.2, effective.3.as_deref())
-                        .unwrap_or_else(|| value.to_owned())
-                })
-                .unwrap_or_default();
+                .map(wall)
+                .unwrap_or(Some(String::new()))
+            else {
+                return failed(b, &shared::date_invalid(EN));
+            };
             self.expected_rev = Some(revision.seq);
             self.expected_current = occurrence_expected_current(exception.as_ref());
             self.event_title.clone_from(&event.title);
@@ -3120,6 +3177,7 @@ impl RoomScreen for OccurrenceTimeForm {
             b.ui.fields.reset("starts", &starts);
             b.ui.fields.reset("ends", &ends);
             self.starts_before.clone_from(&starts);
+            self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
         }
 
@@ -3194,7 +3252,7 @@ impl RoomScreen for OccurrenceTimeForm {
         if let Some(error) = &self.ends_error {
             ends = ends.error(error);
         }
-        let dirty = self.dirty;
+        let dirty = self.values(&b.ui.fields) != self.loaded_values;
         let save = form::explicit(
             &mut b.sel,
             Explicit {
@@ -3248,7 +3306,8 @@ impl RoomScreen for OccurrenceTimeForm {
                     } else if timing == "floating" {
                         centraid_vault::time::zone::parse_wall_iso(&value).is_some()
                     } else {
-                        resolve_wall_in_zone(e.door, &value, self.zone.as_deref()).is_ok()
+                        civil::editor_instant(&value, self.zone.as_deref(), e.door.time_zone())
+                            .is_some()
                     };
                     if value.is_empty() || !valid {
                         self.starts_error = Some(shared::date_invalid(EN));
@@ -3270,7 +3329,6 @@ impl RoomScreen for OccurrenceTimeForm {
                     self.starts_before.clone_from(&value);
                     self.starts_error = None;
                 }
-                self.dirty = true;
                 Outcome::default()
             }
             "ends" => {
@@ -3293,7 +3351,8 @@ impl RoomScreen for OccurrenceTimeForm {
                     } else if timing == "floating" {
                         centraid_vault::time::zone::parse_wall_iso(&value).is_some()
                     } else {
-                        resolve_wall_in_zone(e.door, &value, self.zone.as_deref()).is_ok()
+                        civil::editor_instant(&value, self.zone.as_deref(), e.door.time_zone())
+                            .is_some()
                     };
                     if !valid {
                         self.ends_error = Some(shared::date_invalid(EN));
@@ -3305,7 +3364,6 @@ impl RoomScreen for OccurrenceTimeForm {
                     self.ends_error = None;
                 }
                 self.ends_changed = true;
-                self.dirty = true;
                 Outcome::default()
             }
             "all_day" => {
@@ -3331,7 +3389,6 @@ impl RoomScreen for OccurrenceTimeForm {
                         "zoned".to_owned()
                     };
                     self.starts_before = e.ui.fields.value("starts").unwrap_or("").to_owned();
-                    self.dirty = true;
                 }
                 Outcome::default()
             }
@@ -3354,7 +3411,8 @@ impl RoomScreen for OccurrenceTimeForm {
                     } else if target_timing == "floating" {
                         centraid_vault::time::zone::parse_wall_iso(value).is_some()
                     } else {
-                        resolve_wall_in_zone(e.door, value, self.zone.as_deref()).is_ok()
+                        civil::editor_instant(value, self.zone.as_deref(), e.door.time_zone())
+                            .is_some()
                     }
                 };
                 if !valid(starts) {
@@ -3375,8 +3433,8 @@ impl RoomScreen for OccurrenceTimeForm {
                     "expected_current": self.expected_current,
                     "preserve_exact": true,
                     "timing": target_timing,
-                    "starts": if self.all_day { starts.get(..10).unwrap_or(starts).to_owned() } else if target_timing == "floating" { starts.to_owned() } else { match resolve_wall_in_zone(e.door, starts, self.zone.as_deref()) { Ok(value) => value, Err(error) => return Outcome::refuse(&error.0) } },
-                    "ends": if ends.is_empty() { Value::Null } else if self.all_day { json!(ends.get(..10).unwrap_or(ends)) } else if target_timing == "floating" { json!(ends) } else { match resolve_wall_in_zone(e.door, ends, self.zone.as_deref()) { Ok(value) => json!(value), Err(error) => return Outcome::refuse(&error.0) } },
+                    "starts": if self.all_day { starts.get(..10).unwrap_or(starts).to_owned() } else if target_timing == "floating" { starts.to_owned() } else { match civil::editor_instant(starts, self.zone.as_deref(), e.door.time_zone()) { Some(value) => value, None => return Outcome::refuse(&shared::date_invalid(EN)) } },
+                    "ends": if ends.is_empty() { Value::Null } else if self.all_day { json!(ends.get(..10).unwrap_or(ends)) } else if target_timing == "floating" { json!(ends) } else { match civil::editor_instant(ends, self.zone.as_deref(), e.door.time_zone()) { Some(value) => json!(value), None => return Outcome::refuse(&shared::date_invalid(EN)) } },
                     "zone": if target_timing == "zoned" { self.zone.clone().or_else(|| e.door.time_zone().map(|zone| zone.name().to_owned())) } else { None },
                 });
                 if payload["expected_rev"].is_null() || payload["expected_current"].is_null() {
@@ -3442,7 +3500,7 @@ impl EventForm {
             starts_error: None,
             ends_error: None,
             confirm_discard: false,
-            dirty: false,
+            loaded_values: Vec::new(),
         }
     }
 
@@ -3478,7 +3536,7 @@ impl EventForm {
             starts_error: None,
             ends_error: None,
             confirm_discard: false,
-            dirty: false,
+            loaded_values: Vec::new(),
         }
     }
 
@@ -3516,6 +3574,24 @@ impl EventForm {
             "saved_at": e.door.now_ms(),
         });
         let _ = e.door.device_put(&key, &payload.to_string());
+    }
+
+    fn values(&self, fields: &super::field::Fields) -> Vec<String> {
+        let mut values = fields.values(&[
+            "title", "starts", "ends", "location", "url", "guest", "notes",
+        ]);
+        values.extend([
+            self.all_day.to_string(),
+            self.calendar_id.clone(),
+            self.repeat.clone(),
+            self.alert.clone(),
+            self.guest_person_id.clone().unwrap_or_default(),
+        ]);
+        values
+    }
+
+    fn is_dirty(&self, fields: &super::field::Fields) -> bool {
+        self.drafted || self.values(fields) != self.loaded_values
     }
 
     fn clear_draft(&self, door: &dyn Door) {
@@ -3620,19 +3696,25 @@ impl RoomScreen for EventForm {
                     self.original_zone = ev.zone.clone();
                     self.recurring_edit = ev.rule.is_some();
                     b.ui.fields.reset("title", &ev.title);
-                    let starts =
-                        local_wall_in_zone(b.door, &ev.starts, &ev.timing, ev.zone.as_deref())
-                            .unwrap_or_else(|| ev.starts.clone());
-                    b.ui.fields.reset("starts", &starts);
-                    let ends = ev
-                        .ends
-                        .as_deref()
-                        .map(|value| {
-                            local_wall_in_zone(b.door, value, &ev.timing, ev.zone.as_deref())
-                                .unwrap_or_else(|| value.to_owned())
-                        })
-                        .unwrap_or_default();
-                    b.ui.fields.reset("ends", &ends);
+                    let wall = |value: &str| {
+                        civil::editor_wall(
+                            value,
+                            &ev.timing,
+                            ev.zone.as_deref(),
+                            b.door.time_zone(),
+                        )
+                    };
+                    let starts = wall(&ev.starts);
+                    if starts.is_none() {
+                        self.starts_error = Some(shared::date_invalid(EN));
+                    }
+                    let ends = ev.ends.as_deref().map(wall);
+                    if matches!(ends, Some(None)) {
+                        self.ends_error = Some(shared::date_invalid(EN));
+                    }
+                    b.ui.fields.reset("starts", starts.unwrap_or_default());
+                    b.ui.fields
+                        .reset("ends", ends.flatten().unwrap_or_default());
                     b.ui.fields
                         .reset("location", ev.location.as_deref().unwrap_or(""));
                     b.ui.fields.reset("url", ev.url.as_deref().unwrap_or(""));
@@ -3653,6 +3735,7 @@ impl RoomScreen for EventForm {
                         [1440] => "1440".to_owned(),
                         _ => "custom".to_owned(),
                     };
+                    self.loaded_values = self.values(&b.ui.fields);
                     self.loaded = true;
                 }
             } else {
@@ -3717,6 +3800,7 @@ impl RoomScreen for EventForm {
                 {
                     self.calendar_id.clone_from(&first.id);
                 }
+                self.loaded_values = self.values(&b.ui.fields);
                 self.loaded = true;
             }
         }
@@ -3747,9 +3831,7 @@ impl RoomScreen for EventForm {
         let starts_display = if self.all_day {
             crate::kit::civil::short_day(EN, starts_day)
         } else {
-            b.door
-                .wall_time(starts_value)
-                .unwrap_or_else(|| starts_value.to_owned())
+            starts_value.to_owned()
         };
         let mut starts = form::moment(
             &mut b.sel,
@@ -3785,9 +3867,7 @@ impl RoomScreen for EventForm {
         } else if self.all_day {
             ends_day.to_owned()
         } else {
-            b.door
-                .wall_time(ends_value)
-                .unwrap_or_else(|| ends_value.to_owned())
+            ends_value.to_owned()
         };
         let mut ends = form::moment(
             &mut b.sel,
@@ -3997,7 +4077,7 @@ impl RoomScreen for EventForm {
             .build(),
         );
 
-        let dirty = self.dirty || self.drafted;
+        let dirty = self.is_dirty(&b.ui.fields);
         let save_spec = form::explicit(
             &mut b.sel,
             Explicit {
@@ -4029,7 +4109,6 @@ impl RoomScreen for EventForm {
         }
         match tag {
             "all_day" => {
-                self.dirty = true;
                 if let Input::Flag(on) = input {
                     if *on != self.all_day {
                         for (name, default_time) in [("starts", "09:00"), ("ends", "10:00")] {
@@ -4051,7 +4130,6 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "calendar_id" => {
-                self.dirty = true;
                 if let Input::Option(opt) = input {
                     opt.clone_into(&mut self.calendar_id);
                 }
@@ -4059,7 +4137,6 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "repeat" => {
-                self.dirty = true;
                 if let Input::Option(opt) = input {
                     self.repeat_changed = true;
                     opt.clone_into(&mut self.repeat);
@@ -4068,7 +4145,6 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "alert" => {
-                self.dirty = true;
                 if let Input::Option(opt) = input {
                     self.alert_changed = true;
                     opt.clone_into(&mut self.alert);
@@ -4104,13 +4180,11 @@ impl RoomScreen for EventForm {
                     if let Some(address) = e.ui.fields.get_mut("guest") {
                         address.set("");
                     }
-                    self.dirty = true;
                     self.save_draft(e);
                 }
                 Outcome::default()
             }
             "starts" | "ends" => {
-                self.dirty = true;
                 if let Input::Moment(moment) = input {
                     let raw = moment.trim();
                     let value = if self.all_day {
@@ -4127,7 +4201,7 @@ impl RoomScreen for EventForm {
                             .original_zone
                             .as_deref()
                             .filter(|_| self.original_timing.as_deref() == Some("zoned"));
-                        resolve_wall_in_zone(e.door, &value, zone).is_ok()
+                        civil::editor_instant(&value, zone, e.door.time_zone()).is_some()
                     };
                     if value.is_empty() || !valid {
                         if tag == "starts" {
@@ -4164,7 +4238,6 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "title" | "location" | "url" | "guest" | "notes" => {
-                self.dirty = true;
                 match tag {
                     "location" => self.location_changed = true,
                     "url" => self.url_changed = true,
@@ -4179,8 +4252,7 @@ impl RoomScreen for EventForm {
                 Outcome::default()
             }
             "form:cancel" => {
-                let dirty = self.dirty || self.drafted;
-                if dirty {
+                if self.is_dirty(&e.ui.fields) {
                     self.confirm_discard = true;
                     Outcome::default()
                 } else {
@@ -4215,14 +4287,14 @@ impl RoomScreen for EventForm {
                     } else if self.original_timing.as_deref() == Some("floating") {
                         centraid_vault::time::zone::parse_wall_iso(raw).is_some()
                     } else {
-                        resolve_wall_in_zone(
-                            e.door,
+                        civil::editor_instant(
                             raw,
                             self.original_zone
                                 .as_deref()
                                 .filter(|_| self.original_timing.as_deref() == Some("zoned")),
+                            e.door.time_zone(),
                         )
-                        .is_ok()
+                        .is_some()
                     }
                 };
                 if !raw_starts.is_empty() && !valid_timing(&raw_starts) {
@@ -4278,11 +4350,11 @@ impl RoomScreen for EventForm {
                             .clone()
                             .or_else(|| e.door.time_zone().map(|zone| zone.name().to_owned()))
                             .unwrap_or_else(|| "Etc/UTC".to_owned());
-                        let starts =
-                            match resolve_wall_in_zone(e.door, &raw_starts, Some(&zone_name)) {
-                                Ok(value) => value,
-                                Err(error) => return Outcome::refuse(&error.0),
-                            };
+                        let Some(starts) =
+                            civil::editor_instant(&raw_starts, Some(&zone_name), None)
+                        else {
+                            return Outcome::refuse(&shared::date_invalid(EN));
+                        };
                         payload.insert("starts".to_owned(), Value::String(starts));
                         payload.insert("timing".to_owned(), Value::String("zoned".to_owned()));
                         payload.insert("zone".to_owned(), Value::String(zone_name.clone()));
@@ -4291,11 +4363,11 @@ impl RoomScreen for EventForm {
                                 payload.insert("ends".to_owned(), Value::Null);
                             }
                         } else {
-                            let ends =
-                                match resolve_wall_in_zone(e.door, &raw_ends, Some(&zone_name)) {
-                                    Ok(value) => value,
-                                    Err(error) => return Outcome::refuse(&error.0),
-                                };
+                            let Some(ends) =
+                                civil::editor_instant(&raw_ends, Some(&zone_name), None)
+                            else {
+                                return Outcome::refuse(&shared::date_invalid(EN));
+                            };
                             payload.insert("ends".to_owned(), Value::String(ends));
                         }
                     }
@@ -4562,7 +4634,7 @@ impl RoomScreen for CalendarTrash {
             Ok(rows) => rows,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&words::trash_title(EN))
+                    .title(&shared::trash_title(EN))
                     .back(&mut b.sel, &words::app_title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
@@ -4612,13 +4684,13 @@ impl RoomScreen for CalendarTrash {
             );
             blocks::trash_block(blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("CalendarBlank", "calendar"),
                 rows,
                 Some(empty_action),
             ))
         };
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&words::trash_title(EN))
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::app_title(EN))
             .ready(vec![block])
             .build()
@@ -4726,7 +4798,7 @@ impl RoomScreen for PurgeConfirm {
 
 #[cfg(test)]
 mod occurrence_time_tests {
-    use super::{Act, Door, Refused, event_segment, inherited_occurrence_end, wall_in_named_zone};
+    use super::{Act, Door, Refused, event_segment, inherited_occurrence_end};
     use crate::room::door::Done;
     use centraid_domain::apps::calendar::EventSummary;
 
@@ -4791,7 +4863,13 @@ mod occurrence_time_tests {
             None
         );
         assert_eq!(
-            wall_in_named_zone("2026-11-01T05:30:00.000Z", "America/New_York").as_deref(),
+            crate::kit::civil::editor_wall(
+                "2026-11-01T05:30:00.000Z",
+                "zoned",
+                Some("America/New_York"),
+                None
+            )
+            .as_deref(),
             Some("2026-11-01T01:30")
         );
     }

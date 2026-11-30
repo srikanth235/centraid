@@ -58,20 +58,20 @@ room app_place key="everything"
       widget calendar "Calendar" size=medium tall state=content app="calendar" sym="Calendar" hue="calendar" #tile/calendar
         day "Wednesday" date="4" foot="Calendar"
           event "Lunch" span="11:15 – 12:30" hue="blue"
-    trash "Trash · 1" retention="30 days, then erased"
-      row #trash/1 "Old note" meta="Deleted today · Erased in 30 days" restore=#trash/1/restore purge=#trash/1/purge
+    trash "Trash · 1"
+      row #trash/1 "Old note" meta="Deleted today · Erased in 30 days" mark=glyph:FileText restore=#trash/1/restore purge=#trash/1/purge
       empty_trash "Empty Trash" destructive #trash/empty
     confirm outlined "Erase this note?" body="It cannot come back." yes="Erase"#confirm/yes no="Cancel"#confirm/no
     menu #more
       section
         item "Sort"
           item "Title" #more/sort/title
-    attachments "Attachments"
+    attachments "Attachments · 1"
       row #att/1 "Item"
       menu #att/add
         section
           item "Scan" #att/add/scan
-    linked "Linked"
+    linked "Linked to"
       row #lnk/1 "Item"
       add "Link" #lnk/add
     mentioned_in "Mentioned in"

@@ -195,14 +195,14 @@ struct KitPillShape: InsettableShape {
     }
 }
 
-/// A PILL THAT HUGS ITS LABEL, in the app's fill under a white label: an empty state's one
+/// A PILL THAT HUGS ITS LABEL, in ink under a light label (ruling O-1): an empty state's one
 /// action, a permission's "Allow". The full-width one is `KitInkButton`.
 struct KitPillButton: View {
     let label: String
     var iconKey: String = ""
     let action: () -> Void
 
-    @Environment(\.appAccent) private var accent
+    private let accent = AppAccent.shell
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {

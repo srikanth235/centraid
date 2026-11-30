@@ -477,7 +477,8 @@ fn reminders_smart_lists_subtasks_typed_date_chips_and_holder_confirm() {
         false,
     );
     assert!(snapshot::render(room_of(&versions)).contains("Restore"));
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     assert_eq!(
         room_of(&restored)
             .status_line
@@ -762,7 +763,8 @@ fn restore_inverse_undo_restores_edited_event_and_refuses_when_changed_since() {
         false,
     );
     assert!(snapshot::render(room_of(&versions)).contains("Restore"));
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     assert_eq!(
         room_of(&restored)
             .status_line
@@ -850,5 +852,187 @@ fn restore_inverse_undo_restores_edited_event_and_refuses_when_changed_since() {
     assert_eq!(
         rline.sentence,
         "This can no longer be undone: it has changed since."
+    );
+}
+
+fn moment_field(shown: &wire::RoomShown, selector: &str) -> wire::RoomMoment {
+    let Some(wire::room::State::Ready(ready)) = room_of(shown).state.as_ref() else {
+        panic!("ready form: {shown:?}");
+    };
+    ready
+        .blocks
+        .iter()
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Form(form)) => Some(&form.fields),
+            _ => None,
+        })
+        .flatten()
+        .find(|field| field.selector_id == selector)
+        .and_then(|field| match field.input.as_ref() {
+            Some(wire::room_field::Input::Moment(moment)) => Some(moment.clone()),
+            _ => None,
+        })
+        .expect("moment field")
+}
+
+fn moment_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
+    wire::room_event::Kind::Change(wire::RoomChange {
+        selector_id: id.to_owned(),
+        seq,
+        value: Some(wire::room_change::Value::Moment(value.to_owned())),
+    })
+}
+
+#[test]
+fn a_timed_due_keeps_its_time_through_edit_and_a_day_change() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    const FLOATING: &str = "01900000-0000-7000-8000-000000000611";
+    const ZONED: &str = "01900000-0000-7000-8000-000000000612";
+    cmd(
+        &handle,
+        "task.add",
+        json!({ "id": FLOATING, "title": "Send the lease", "due": "2026-11-30T11:00" }),
+        "seed-floating-due",
+    );
+    cmd(
+        &handle,
+        "task.add",
+        json!({
+            "id": ZONED, "title": "Call the bank",
+            "due": "2026-11-30T05:30:00Z", "zone": "Asia/Kolkata"
+        }),
+        "seed-zoned-due",
+    );
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    let stored = |id: &str| {
+        Reader::open(&path)
+            .expect("reader")
+            .run(&reminder_reads::BY_ID, &Args::new().text("id", id))
+            .expect("task read")
+            .rows
+            .into_iter()
+            .next()
+            .expect("task row")
+    };
+
+    for (id, expected_due, expected_zone) in [
+        (FLOATING, "2026-12-01T11:00", None),
+        (ZONED, "2026-12-01T05:30:00.000Z", Some("Asia/Kolkata")),
+    ] {
+        let form = open(
+            &handle,
+            &format!("reminders/task/{id}/edit"),
+            "reminders",
+            false,
+        );
+        let due = moment_field(&form, "field/due");
+        assert_eq!(due.kind, wire::RoomMomentKind::DayTime as i32);
+        assert_eq!(due.value, "2026-11-30T11:00");
+        assert!(due.display.contains("11:00"), "{}", due.display);
+
+        let untouched = send(&handle, form.instance, tap("form/save")).remove(0);
+        let status = room_of(&untouched).status_line.as_ref().expect("status");
+        assert!(!status.refused, "{}", status.sentence);
+        assert_eq!(
+            stored(id).due_timing.as_deref(),
+            Some(if expected_zone.is_some() {
+                "zoned"
+            } else {
+                "floating"
+            })
+        );
+
+        let form = open(
+            &handle,
+            &format!("reminders/task/{id}/edit"),
+            "reminders",
+            false,
+        );
+        let _ = send(
+            &handle,
+            form.instance,
+            moment_change("field/due", 1, "2026-12-01T11:00"),
+        );
+        let saved = send(&handle, form.instance, tap("form/save")).remove(0);
+        let status = room_of(&saved).status_line.as_ref().expect("status");
+        assert!(!status.refused, "{}", status.sentence);
+        let task = stored(id);
+        assert_eq!(task.due.as_deref(), Some(expected_due));
+        assert_eq!(task.zone.as_deref(), expected_zone);
+    }
+}
+
+#[test]
+fn a_reminder_added_from_the_inbox_is_filed_in_the_inbox() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    cmd(
+        &handle,
+        "container.create",
+        json!({ "id": LIST_WORK, "kind": "task_list", "title": "Work" }),
+        "seed-list",
+    );
+    let abandoned = open(
+        &handle,
+        &format!("reminders/new/list/{LIST_WORK}"),
+        "reminders",
+        false,
+    );
+    let _ = send(
+        &handle,
+        abandoned.instance,
+        text_change("field/title", 1, "Half-typed for Work"),
+    );
+
+    let inbox = open(&handle, "reminders/inbox", "reminders", true);
+    let form = send(&handle, inbox.instance, tap("key/add")).remove(0);
+    let form_text = snapshot::render(room_of(&form));
+    assert!(
+        form_text.contains("option \"Inbox\" selected"),
+        "{form_text}"
+    );
+    let _ = send(
+        &handle,
+        form.instance,
+        text_change("field/title", 2, "Buy stamps"),
+    );
+    let saved = send(&handle, form.instance, tap("form/save")).remove(0);
+    let status = room_of(&saved).status_line.as_ref().expect("status");
+    assert!(!status.refused, "{}", status.sentence);
+
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    let inbox = Reader::open(path)
+        .expect("reader")
+        .run(&reminder_reads::INBOX, &Args::new())
+        .expect("inbox read");
+    assert!(
+        inbox.rows.iter().any(|task| task.title == "Buy stamps"),
+        "{:?}",
+        inbox.rows
+    );
+}
+
+#[test]
+fn the_home_reminders_widget_counts_what_today_counts() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+
+    let home = snapshot::render(room_of(&open(&handle, "home", "home", true)));
+    let reminders = snapshot::render(room_of(&open(&handle, "reminders", "reminders", true)));
+    let today = reminders
+        .lines()
+        .find(|line| line.contains("#smart/today"))
+        .and_then(|line| line.split("count=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .expect("the Today tile has a count");
+    assert!(
+        home.contains(&format!("hue=\"reminders\" count=\"{today}\"")),
+        "Home's Reminders widget counts Today's {today}: {home}"
     );
 }

@@ -5,7 +5,7 @@ room home key="home"
     key tool sym="Settings" "Settings" #tile/settings
   band
     tab "Home" sym="Home" selected #tab/home
-    tab "Chat" sym="Sparkle" #tab/chat
+    tab "Chat" sym="Star4" #tab/chat
     tab "Backup" sym="Backup" #tab/backup
   ready
     widgets
@@ -16,8 +16,9 @@ room home key="home"
       widget calendar "Calendar" size=medium tall state=content holds app="calendar" sym="Calendar" hue="calendar" say="Open Calendar, Monday 15, Design review" #tile/calendar
         day "Monday" date="15" foot="Calendar"
           event "Design review" span="14:00 – 15:00" hue="petrol"
-      widget reminders "Reminders" size=medium tall state=content holds app="reminders" sym="Check" hue="reminders" count="1" say="Open Reminders, 1 due" #tile/reminders
+      widget reminders "Reminders" size=medium tall state=content holds app="reminders" sym="Check" hue="reminders" count="2" say="Open Reminders, 2 due" #tile/reminders
         checklist caption="Today"
+          item "Renew passport"
           item "Send invoice"
       widget photos "Photos" size=large tall state=empty app="photos" sym="Image" hue="photos" invite="Import your camera roll" say="Open Photos, Import your camera roll" #tile/photos
       widget money "Money" size=small state=empty app="money" sym="Coin" hue="money" invite="Import a statement" say="Open Money, Import a statement" #tile/money

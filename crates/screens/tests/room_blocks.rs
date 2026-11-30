@@ -371,7 +371,7 @@ fn everything() -> (wire::Room, Sel) {
     )];
     let trash_block = blocks::trash_block(blocks::trash(
         "Trash · 1",
-        "30 days, then erased",
+        blocks::glyph("FileText", "notes"),
         trash_rows,
         Some(blocks::destructive(
             s,
@@ -413,7 +413,6 @@ fn everything() -> (wire::Room, Sel) {
     let item_row =
         |s: &mut Sel, id: &str| blocks::row(s, id, "Item", Handler::Tag("open".into())).build();
     let attachments = blocks::attachments(
-        "Attachments",
         vec![item_row(s, "att/1")],
         Some(blocks::menu(
             "att/add",
@@ -430,7 +429,6 @@ fn everything() -> (wire::Room, Sel) {
         )),
     );
     let linked = blocks::linked(
-        "Linked",
         vec![item_row(s, "lnk/1")],
         Some(blocks::action(
             s,
@@ -638,4 +636,36 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
 fn the_room_with_every_block_reads_as_text() {
     let (room, _) = everything();
     snapshot::assert_room("every_block", &room);
+}
+
+#[test]
+fn a_row_draws_a_chevron_only_when_its_builder_asks() {
+    let mut sel = Sel::default();
+    let plain = blocks::row(
+        &mut sel,
+        "plain",
+        "Taxes 2025",
+        Handler::Tag("plain".to_owned()),
+    )
+    .build();
+    let opens = blocks::row(
+        &mut sel,
+        "opens",
+        "Family",
+        Handler::Tag("opens".to_owned()),
+    )
+    .chevron()
+    .build();
+    assert!(!plain.chevron);
+    assert!(opens.chevron);
+    let shown = snapshot::render(
+        &room(wire::RoomKind::PushedPage, "rows")
+            .ready(vec![
+                blocks::block(B::Row(plain)),
+                blocks::block(B::Row(opens)),
+            ])
+            .build(),
+    );
+    assert!(shown.contains("\"Family\" chevron"), "{shown}");
+    assert!(!shown.contains("\"Taxes 2025\" chevron"), "{shown}");
 }

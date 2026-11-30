@@ -2,16 +2,15 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
   header title="Priya Nair"
     back "People" #back
     key menu sym="MoreHoriz" "More" #key/more
-      menu #menu/more
+      menu title="More" sheet #menu/more
         section
-          item "Move or tag" #menu/organize
-          item "Edit" #menu/edit
-          item "Unstar" #menu/star
-          item "Share" #menu/share
-          item "Merge" #menu/merge
-          item "Move to trash" destructive #menu/trash
+          item "Unstar" sym="Star" #menu/star
+          item "Share" sym="Share" #menu/share
+          item "Merge" sym="Copy" #menu/merge
+          item "Move to trash" sym="Trash" destructive #menu/trash
+    key verb "Edit" #key/edit
   ready
-    hero "Priya Nair" noun="person" mark=initials:PN/rose/round chips="Starred"
+    hero "Priya Nair" mark=initials:PN/rose/round chips="Starred"
       line "Architect · Studio North"
       line "Pri"
       line "Design week 2024"
@@ -33,18 +32,19 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
       row #with/notes/01900000-0000-7000-8000-000000000060 "Kitchen plans"
     section #with/catch_ups "Touches"
       row #with/catch_ups/01900000-0000-7000-8000-000000000080 "Call"
-    linked "Linked"
-      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="note"
+    linked "Linked to"
+      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note"
         menu #linked/01900000-0000-7000-8000-000000000090/menu
           section
             item "Remove link" #linked/01900000-0000-7000-8000-000000000090/unlink
       add "Add link" sym="Link" #footer/linked/add
     mentioned_in "Mentioned in"
       row #mentioned/01900000-0000-7000-8000-000000000060 "Kitchen plans"
-    attachments "Attachments"
-      menu #footer/attach/menu
+    attachments
+      menu #attach/add
         section
-          item "Scan" #attach/scan
-          item "Choose file" #attach/file
-          item "Photo" #attach/photo
+          item "Add photo" sym="Image" #attach/add/photo
+          item "Add file" sym="Paperclip" #attach/add/file
+        section
+          item "Scan" sym="Camera" #attach/add/scan
     earlier_versions "4 earlier versions" count=4 #earlier

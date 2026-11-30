@@ -6,19 +6,18 @@ room pushed_page key="docs/doc/01900000-0000-7000-8000-000000002030"
         section
           item "Edit" #header/menu/edit
           item "Star" #header/menu/star
-          item "Move or tag" #header/menu/organize
           item "Download original" #header/menu/download
           item "Earlier versions" #header/menu/versions
           item "Share" #header/menu/share
           item "Move to trash" destructive #header/menu/trash
   ready
+    prose "Monthly rent due on the first. Renewal in May."
     section #section/details "Details"
       facts
         fact "Type" "Document" kind=text
         fact "Size" "1 KB" kind=text
         fact "Updated" "Today" kind=date
         fact "Added" "Today" kind=date
-    prose "Monthly rent due on the first. Renewal in May."
     earlier_versions "1 earlier version" count=1 #earlier
-    linked "Linked"
+    linked
       add "Add link" #footer/linked/add

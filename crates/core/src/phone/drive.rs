@@ -617,7 +617,7 @@ pub(crate) fn run_cancellable(
             }
             if read_back_allowed && let Ok(report) = engine::read_back(&env, &reached.store) {
                 plane.note(gateway_id, |notes| {
-                    notes.sample_checked = u32::try_from(report.read).unwrap_or(u32::MAX);
+                    notes.sample_checked = u32::try_from(report.drawn).unwrap_or(u32::MAX);
                     notes.sample_of = u32::try_from(report.population).unwrap_or(u32::MAX);
                     notes.damaged = !report.damaged.is_empty();
                 });

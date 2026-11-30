@@ -7,7 +7,8 @@
 //! carries COMPLETED), priority, link, one alert (VALARM, minutes before it is due) per reminder
 //! row, and RRULE when it repeats. A sub-task names its parent (`RELATED-TO;RELTYPE=PARENT`), tags
 //! are CATEGORIES, and what RFC 5545 has no property
-//! for is `X-CENTRAID-LIST` (the task list it is in), `X-CENTRAID-STARRED`,
+//! for is `X-CENTRAID-LIST` (the task list it is in), `X-CENTRAID-SECTION` (the heading of the
+//! list's section it is under), `X-CENTRAID-STARRED`,
 //! `X-CENTRAID-SCHEDULED` (the day the member plans it) and `X-CENTRAID-SERIES` (the repeat's
 //! stable identity).
 //!
@@ -42,6 +43,8 @@ struct Task {
     /// The task this one is a subtask of.
     parent_task: Option<String>,
     list: Option<String>,
+    /// The heading of its list's section.
+    section: Option<String>,
     tags: Vec<String>,
     starred: bool,
     /// Minutes before the due, one alert each.
@@ -122,8 +125,9 @@ fn tasks(connection: &Connection, list: Option<&str>, one: Option<&str>) -> Resu
            UNION ALL SELECT e.id FROM entity e JOIN under u ON e.parent_id = u.id)
          SELECT e.id, e.title, e.updated_at, t.status, t.priority, t.due, t.due_timing, t.zone,
                 t.scheduled_on, t.done_at, t.rule, t.series_id, t.url, t.description,
-                e.parent_id, e.starred_at IS NOT NULL
+                e.parent_id, e.starred_at IS NOT NULL, s.title
            FROM task t JOIN entity e ON e.id = t.id
+           LEFT JOIN task_section s ON s.id = t.section_id
           WHERE e.deleted_at IS NULL
             AND (?1 IS NULL OR e.id IN (SELECT id FROM under))
             AND (?2 IS NULL OR e.id = ?2)
@@ -156,6 +160,7 @@ fn tasks(connection: &Connection, list: Option<&str>, one: Option<&str>) -> Resu
                         description: row.get(13)?,
                         parent_task: None,
                         list: None,
+                        section: row.get(16)?,
                         tags: Vec::new(),
                         starred: row.get(15)?,
                         leads: Vec::new(),
@@ -237,6 +242,9 @@ fn file(tasks: &[Task]) -> String {
         }
         if let Some(list) = task.list.as_deref() {
             writer.text("X-CENTRAID-LIST", list);
+        }
+        if let Some(section) = task.section.as_deref() {
+            writer.text("X-CENTRAID-SECTION", section);
         }
         if task.starred {
             writer.line("X-CENTRAID-STARRED:TRUE");

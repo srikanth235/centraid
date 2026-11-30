@@ -4,38 +4,103 @@ struct RoomAttachmentsBlock: View {
     let attachments: Centraid_Core_V1_RoomAttachments
     let onTap: (String) -> Void
 
+    private var pills: [Centraid_Core_V1_RoomMenuItem] {
+        guard attachments.hasAdd, let first = attachments.add.sections.first else { return [] }
+        return first.items
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                if !attachments.heading.isEmpty {
+            if !attachments.heading.isEmpty {
+                HStack {
                     Text(attachments.heading)
                         .kitType(.group)
                         .foregroundStyle(Surface.meta)
                         .accessibilityAddTraits(.isHeader)
-                }
-                Spacer(minLength: 0)
-                if attachments.hasAdd, !attachments.add.sections.isEmpty {
-                    Menu {
-                        RoomMenuContent(menu: attachments.add, onTap: onTap)
-                    } label: {
-                        CentraidIconView(iconKey: "Plus", tint: Surface.ink, size: 16)
-                            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                    Spacer(minLength: 0)
+                    if attachments.hasAdd, !attachments.add.sections.isEmpty {
+                        Menu {
+                            RoomMenuContent(menu: attachments.add, onTap: onTap)
+                        } label: {
+                            CentraidIconView(iconKey: "Plus", tint: Surface.ink, size: 16)
+                                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                        }
+                        .accessibilityLabel(KitWords.ADD_ATTACHMENT)
+                        .accessibilityIdentifier(attachments.add.selectorID)
                     }
-                    .accessibilityLabel(KitWords.ADD_ATTACHMENT)
-                    .accessibilityIdentifier(attachments.add.selectorID)
                 }
-            }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.top, 16)
-            .padding(.bottom, 6)
-
-            ForEach(Array(attachments.items.enumerated()), id: \.offset) { _, row in
-                RoomRowBlock(row: row, onTap: onTap)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.top, 16)
+                .padding(.bottom, 2)
+                FooterCard(rows: attachments.items, onTap: onTap)
             }
             if !attachments.nextPageSelectorID.isEmpty {
                 ShowMoreFooter(visible: true) { onTap(attachments.nextPageSelectorID) }
             }
+            if !pills.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(pills.enumerated()), id: \.offset) { _, item in
+                        FooterAddPill(item: item, onTap: onTap)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, attachments.heading.isEmpty ? 16 : 10)
+            }
         }
+    }
+}
+
+private struct FooterAddPill: View {
+    let item: Centraid_Core_V1_RoomMenuItem
+    let onTap: (String) -> Void
+
+    var body: some View {
+        Button { onTap(item.selectorID) } label: {
+            HStack(spacing: 8) {
+                if !item.icon.isEmpty {
+                    CentraidIconView(iconKey: item.icon, tint: Surface.ink, size: 18)
+                }
+                Text(item.label)
+                    .kitType(.row)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Surface.ink)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: CentraidGeometry.targetMinCoarse)
+            .background(Surface.card, in: KitPillShape())
+            .overlay(KitPillShape().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+            .contentShape(KitPillShape())
+        }
+        .buttonStyle(.plain)
+        .disabled(!item.enabled)
+        .accessibilityIdentifier(item.selectorID)
+    }
+}
+
+private struct FooterCard<Trailing: View>: View {
+    let rows: [Centraid_Core_V1_RoomRow]
+    let onTap: (String) -> Void
+    var hasTrailing = false
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                RoomRowBlock(row: row, onTap: onTap)
+                    .environment(\.rowInCard, index < rows.count - 1 || hasTrailing ? .middle : .last)
+            }
+            trailing()
+        }
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+}
+
+extension FooterCard where Trailing == EmptyView {
+    init(rows: [Centraid_Core_V1_RoomRow], onTap: @escaping (String) -> Void) {
+        self.init(rows: rows, onTap: onTap, hasTrailing: false) { EmptyView() }
     }
 }
 
@@ -43,29 +108,42 @@ struct RoomLinkedBlock: View {
     let linked: Centraid_Core_V1_RoomLinked
     let onTap: (String) -> Void
 
+    @Environment(\.appAccent) private var accent
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                if !linked.heading.isEmpty {
-                    Text(linked.heading)
-                        .kitType(.group)
-                        .foregroundStyle(Surface.meta)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                Spacer(minLength: 0)
-                if linked.hasAdd, !linked.add.label.isEmpty {
-                    KitLink(label: linked.add.label, dense: true, identifier: linked.add.selectorID) {
-                        onTap(linked.add.selectorID)
-                    }
-                    .disabled(!linked.add.enabled)
-                }
+            if !linked.heading.isEmpty {
+                Text(linked.heading)
+                    .kitType(.group)
+                    .foregroundStyle(Surface.meta)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.top, 16)
+                    .padding(.bottom, 6)
             }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.top, 16)
-            .padding(.bottom, 6)
-
-            ForEach(Array(linked.items.enumerated()), id: \.offset) { _, row in
-                RoomRowBlock(row: row, onTap: onTap)
+            if !linked.items.isEmpty || (linked.hasAdd && !linked.add.label.isEmpty) {
+                FooterCard(rows: linked.items, onTap: onTap, hasTrailing: linked.hasAdd && !linked.add.label.isEmpty) {
+                    if linked.hasAdd, !linked.add.label.isEmpty {
+                        Button { onTap(linked.add.selectorID) } label: {
+                            HStack(spacing: 12) {
+                                CentraidIconView(iconKey: "Plus", tint: accent.text, size: 18)
+                                    .frame(width: 32, height: 32)
+                                Text(linked.add.label)
+                                    .kitType(.row)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(accent.text)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(KitRowPress())
+                        .disabled(!linked.add.enabled)
+                        .accessibilityIdentifier(linked.add.selectorID)
+                    }
+                }
+                .padding(.top, linked.heading.isEmpty ? 16 : 0)
             }
             if !linked.nextPageSelectorID.isEmpty {
                 ShowMoreFooter(visible: true) { onTap(linked.nextPageSelectorID) }

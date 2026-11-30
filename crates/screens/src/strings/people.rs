@@ -44,7 +44,7 @@ catalog! {
     plain sort_recent = ("Recently updated", "Recently updated");
 
     plain more_following = ("Phone contacts", "Phone contacts");
-    plain more_import = ("Import vCard or CSV", "Import vCard or CSV");
+    plain more_import = ("Import", "Import");
     plain more_export = ("Export", "Export");
 
     plain empty_title = ("No people yet", "No people yet");
@@ -101,15 +101,10 @@ catalog! {
     plain copied = ("Copied", "Copied");
     plain shared = ("Ready to share", "Ready to share");
 
-    plain footer_linked = ("Linked", "Linked");
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
-    plain footer_attachments = ("Attachments", "Attachments");
     plain footer_versions = ("Earlier versions", "Earlier versions");
     counted versions_summary = ("1 earlier version", "{n} earlier versions");
-    plain attach_scan = ("Scan", "Scan");
-    plain attach_file = ("Choose file", "Choose file");
-    plain attach_photo = ("Photo", "Photo");
 
     plain field_name = ("Name", "Name");
     plain field_given = ("Given name", "Given name");

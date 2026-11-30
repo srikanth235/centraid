@@ -79,7 +79,7 @@ fn free_space_releases_only_the_exact_os_confirmed_live_photo_part() {
         .expect("review room");
     let summary = snapshot::render(&shown.room);
     assert!(
-        summary.contains("1 photo, 50 bytes in this review batch"),
+        summary.contains("1 photo, 1 KB in this review batch"),
         "{summary}"
     );
     assert!(!summary.contains("exabyte"), "{summary}");

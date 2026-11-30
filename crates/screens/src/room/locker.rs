@@ -209,50 +209,41 @@ fn locker_band(
         sel,
         "tab/items",
         &words::tab_items(EN),
-        "Lock",
+        "Key",
         active_tab == LOCKER,
     )];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
     let mut more_items = vec![
-        blocks::menu_item(
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
+        super::more::row(
             sel,
             "more/alerts",
             &words::more_alerts(EN),
+            &words::more_alerts_meta(EN),
+            "Bell",
             Handler::Open(ALERTS.to_owned()),
         ),
-        more_trash,
     ];
     if allow_lock {
-        more_items.insert(
-            0,
-            blocks::menu_item(
-                sel,
-                "more/export",
-                &shared::export_entry(EN),
-                Handler::Tag("more:export".to_owned()),
-            ),
+        more_items.push(super::more::row(
+            sel,
+            "more/export",
+            &shared::export_entry(EN),
+            "",
+            "Upload",
+            Handler::Tag("more:export".to_owned()),
+        ));
+        let mut lock = super::more::row(
+            sel,
+            "more/lock",
+            &words::lock_action(EN),
+            &words::more_lock_meta(EN),
+            "Lock",
+            Handler::Tag("locker:lock".to_owned()),
         );
-        more_items.insert(
-            0,
-            blocks::menu_item(
-                sel,
-                "more/lock",
-                &words::lock_action(EN),
-                Handler::Tag("locker:lock".to_owned()),
-            ),
-        );
+        lock.chevron = false;
+        more_items.push(lock);
     }
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), Vec::new(), more_items);
     let search_handler = allow_search.then_some(Handler::SearchOpen);
     let mut band = frame::band(
         tabs,
@@ -334,12 +325,6 @@ fn item_row_marked(
         Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
     );
     trash_item.destructive = true;
-    let organize_item = blocks::menu_item(
-        sel,
-        &format!("row/{id}/menu/organize"),
-        &shared::organize(EN),
-        Handler::Open(super::organize::route(std::slice::from_ref(id))),
-    );
     let menu = blocks::menu(
         &format!("row/{id}/menu"),
         vec![blocks::menu_section(
@@ -379,7 +364,6 @@ fn item_row_marked(
                     &words::menu_select(EN),
                     Handler::SelectMode(true),
                 ),
-                organize_item,
                 trash_item,
             ],
         )],
@@ -948,9 +932,11 @@ impl RoomScreen for LockerDetailRoom {
                     if let Ok(code) = b.door.locker_otp_code(&self.id, &f.id) {
                         code_blocks.push(code_block(&mut b.sel, &f.id, &code));
                     } else {
-                        let mut fact = blocks::fact(&f.label, "", wire::RoomFactKind::Secret);
-                        fact.sealed = true;
-                        plain_and_sealed_facts.push(fact);
+                        plain_and_sealed_facts.push(blocks::fact(
+                            &f.label,
+                            &shared::read_failed(EN),
+                            wire::RoomFactKind::Text,
+                        ));
                     }
                 }
                 "sealed" => {
@@ -1117,16 +1103,15 @@ impl RoomScreen for LockerDetailRoom {
                 .rows
                 .iter()
                 .map(|a| {
-                    blocks::still_row(&mut b.sel, &format!("att/{}", a.id), &a.title)
-                        .meta(&a.kind)
-                        .build()
+                    super::attachments::item(
+                        &mut b.sel,
+                        a,
+                        Handler::Open(super::home::route_for_entity(&a.kind, &a.id)),
+                        "locker",
+                    )
                 })
                 .collect();
-            blocks_out.push(blocks::attachments(
-                &words::attachments_heading(EN),
-                rows,
-                None,
-            ));
+            blocks_out.push(blocks::attachments(rows, None));
         }
 
         if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
@@ -1155,7 +1140,7 @@ impl RoomScreen for LockerDetailRoom {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            blocks_out.push(blocks::linked(&words::linked_heading(EN), rows, Some(add)));
+            blocks_out.push(blocks::linked(rows, Some(add)));
         }
 
         if let Ok(mentions) = b.run(
@@ -1203,7 +1188,7 @@ impl RoomScreen for LockerDetailRoom {
             &mut b.sel,
             "menu/trash",
             &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] }))),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
         );
         trash_item.destructive = true;
         let menu = blocks::menu(
@@ -1238,12 +1223,6 @@ impl RoomScreen for LockerDetailRoom {
                             words::item_menu_star(EN)
                         },
                         Handler::Act(star_act),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/organize",
-                        &shared::organize(EN),
-                        Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
                     ),
                     blocks::menu_item(
                         &mut b.sel,
@@ -2177,13 +2156,23 @@ impl RoomScreen for EarlierVersionsRoom {
                 None,
             )]
         } else {
-            let mut rows = Vec::new();
-            for version in &versions {
-                let meta = format!(
-                    "{} · {}",
-                    &version.at[..10.min(version.at.len())],
-                    version.actor
-                );
+            let created = b
+                .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+                .ok()
+                .and_then(|answer| answer.rows.into_iter().next())
+                .map(|meta| meta.created_at);
+            let mut rows = vec![
+                blocks::still_row(
+                    &mut b.sel,
+                    "rev/current",
+                    &super::versions::when(b.door, &versions[0].at),
+                )
+                .trailing(&shared::version_current(EN), wire::RoomTone::Neutral)
+                .into_block(),
+            ];
+            for (at, version) in versions.iter().enumerate() {
+                let since = super::versions::began(&versions, at, created.as_deref())
+                    .unwrap_or_else(|| version.at.clone());
                 let preview = match b.door.locker_earlier_preview(&self.id, version.seq) {
                     Ok(preview) => preview,
                     Err(refused) => {
@@ -2196,29 +2185,22 @@ impl RoomScreen for EarlierVersionsRoom {
                     }
                 };
                 let route = format!("locker/item/{}/versions/{}", self.id, version.seq);
-                let restore = blocks::menu_item(
-                    &mut b.sel,
-                    &format!("rev/{}/restore", version.seq),
-                    &words::version_restore(EN),
-                    Handler::Act(Act::new(
-                        "history.restore_version",
-                        json!({ "id": self.id, "seq": version.seq }),
-                    )),
-                );
-                let menu = blocks::menu(
-                    &format!("rev/{}/menu", version.seq),
-                    vec![blocks::menu_section("", vec![restore])],
-                    &mut b.sel,
-                );
+                let meta = preview
+                    .fields
+                    .iter()
+                    .filter(|field| field.changed)
+                    .map(|field| format!("{} changed", field.label))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
                 rows.push(
                     blocks::row(
                         &mut b.sel,
                         &format!("rev/{}", version.seq),
-                        &format!("v{}", version.seq),
+                        &super::versions::when(b.door, &since),
                         Handler::Open(route),
                     )
                     .meta(&meta)
-                    .menu(menu)
+                    .trailing(&words::version_restore(EN), wire::RoomTone::Accent)
                     .into_block(),
                 );
                 for field in preview.fields.iter().filter(|field| {
@@ -2256,9 +2238,10 @@ impl RoomScreen for EarlierVersionsRoom {
                 }
             }
             vec![
-                blocks::section(&mut b.sel, "section/versions", &words::versions_title(EN))
+                blocks::section(&mut b.sel, "section/versions", "")
                     .blocks(rows)
                     .into_block(),
+                blocks::prose(&words::versions_hidden_note(EN)),
             ]
         };
 
@@ -2356,12 +2339,45 @@ impl RoomScreen for LockerVersionPreviewRoom {
                     .build();
             }
         };
-        let mut content = vec![
-            blocks::hero(&preview.title)
-                .noun(&type_label(&preview.item_type))
-                .line(&format!("v{}", self.seq))
-                .block(),
-        ];
+        let versions = b
+            .run(
+                &entity_reads::EARLIER_VERSIONS,
+                &Args::new().text("id", &self.id),
+            )
+            .map(|answer| answer.rows)
+            .unwrap_or_default();
+        let created = b
+            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next())
+            .map(|meta| meta.created_at);
+        let mut hero = blocks::hero(&preview.title).noun(&type_label(&preview.item_type));
+        if let Some(since) = versions
+            .iter()
+            .position(|version| version.seq == self.seq)
+            .and_then(|at| super::versions::began(&versions, at, created.as_deref()))
+        {
+            hero = hero.line(&crate::strings::fill(
+                &shared::version_as_it_was(EN),
+                &[("when", &super::versions::when(b.door, &since))],
+            ));
+        }
+        hero = hero
+            .line(&words::version_read_only(EN))
+            .primary(blocks::action(
+                &mut b.sel,
+                "restore",
+                &shared::version_restore_this(EN),
+                "",
+                Handler::Act(
+                    Act::new(
+                        "history.restore_version",
+                        json!({ "id": self.id, "seq": self.seq }),
+                    )
+                    .then_back(),
+                ),
+            ));
+        let mut content = vec![hero.block()];
         let mut fields = Vec::new();
         let protected_file = words::item_file_hidden(EN);
         for field in &preview.fields {
@@ -2428,17 +2444,14 @@ impl RoomScreen for LockerVersionPreviewRoom {
         content.push(
             blocks::row(
                 &mut b.sel,
-                "restore",
-                &words::version_restore(EN),
-                Handler::Act(Act::new(
-                    "history.restore_version",
-                    json!({ "id": self.id, "seq": self.seq }),
-                )),
+                "close",
+                &shared::version_close(EN),
+                Handler::Back,
             )
             .into_block(),
         );
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::versions_title(EN))
+            .title(&shared::version_title(EN))
             .secure()
             .back(&mut b.sel, &words::versions_title(EN))
             .ready(content)
@@ -2497,13 +2510,8 @@ impl RoomScreen for LockerTrash {
                     } else {
                         item.title.clone()
                     };
-                    let meta = format!(
-                        "{} {} · {} {}",
-                        shared::trash_deleted(EN),
-                        &item.deleted_at[..10.min(item.deleted_at.len())],
-                        shared::trash_erased(EN),
-                        &item.purge_at[..10.min(item.purge_at.len())],
-                    );
+                    let meta =
+                        super::said::trash_line(EN, b.door, &item.deleted_at, &item.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", item.id),
@@ -2522,7 +2530,7 @@ impl RoomScreen for LockerTrash {
                 Handler::Open("locker/trash/empty".to_owned()),
             ));
             let mut trash =
-                blocks::trash(&heading, &shared::trash_entry_meta(EN), rows, empty_action);
+                blocks::trash(&heading, blocks::glyph("Key", "locker"), rows, empty_action);
             if page.next.is_some() {
                 trash.next_page_selector_id = b
                     .sel
@@ -2532,7 +2540,7 @@ impl RoomScreen for LockerTrash {
         };
 
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .secure()
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)

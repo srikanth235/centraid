@@ -237,13 +237,9 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
         if state == State::Refused {
             rows.push(blocks::menu_item(
                 &mut b.sel,
-                &format!("more/follow-{slug}-again"),
-                &if system == "files" {
-                    words::follow_files_row(EN)
-                } else {
-                    with_store(words::follow_row(EN))
-                },
-                tag("enrol"),
+                &format!("more/follow-{slug}-settings"),
+                &words::open_settings_row(EN),
+                tag("settings"),
             ));
         }
     } else if status.enrolled {
@@ -311,7 +307,12 @@ pub fn handle(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
                 system: system.to_owned(),
             }),
         ),
-        "settled" => Outcome::default(),
+        // The phone never asks twice once refused; back from Settings, a grant made there is
+        // picked up by asking again, which no longer prompts.
+        "settled" => ask(e.door, wire::FollowVerb::Enrol, system).map_or_else(
+            |refused| Outcome::refuse(&refused.0),
+            |()| Outcome::default(),
+        ),
         "note" => {
             let status = status(e.door, system).unwrap_or_default();
             let blocked = wire::FollowGrant::try_from(status.blocked).unwrap_or_default();
@@ -370,7 +371,7 @@ impl RoomScreen for StopConfirm {
         let confirm = blocks::confirm(
             &mut b.sel,
             Confirm {
-                class: wire::RoomConfirmClass::Outlined,
+                class: wire::RoomConfirmClass::Filled,
                 title: &title,
                 body: &body,
                 warning: "",

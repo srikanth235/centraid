@@ -113,6 +113,8 @@ pub enum Footing {
     TooLarge,
     /// It refused a write for another reason (a code this build does not know).
     Refusing,
+    /// It no longer knows this phone's token: nothing it acknowledged before counts.
+    PairAgain,
     /// It holds an older backup than this phone sent.
     RolledBack,
     /// Whoever runs it paused it (#1191).
@@ -134,6 +136,8 @@ impl Destination {
             Footing::Paused
         } else if self.rolled_back {
             Footing::RolledBack
+        } else if self.pair_again || self.reach == wire::WaitReason::PairAgain as i32 {
+            Footing::PairAgain
         } else if self.reach == wire::WaitReason::Refused as i32 {
             Footing::Full
         } else if self.reach == wire::WaitReason::TooLarge as i32 {

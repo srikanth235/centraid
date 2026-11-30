@@ -304,8 +304,14 @@ CREATE INDEX task_by_due       ON task(status, due, id);
 -- index task_by_scheduled on task
 CREATE INDEX task_by_scheduled ON task(scheduled_on, id) WHERE scheduled_on IS NOT NULL;
 
+-- index task_by_section on task
+CREATE INDEX task_by_section   ON task(section_id, position, id) WHERE section_id IS NOT NULL;
+
 -- index task_by_series on task
 CREATE INDEX task_by_series    ON task(series_id, due, id) WHERE series_id IS NOT NULL;
+
+-- index task_section_by_list on task_section
+CREATE INDEX task_section_by_list ON task_section(list_id, position, id);
 
 -- index touch_by_place on touch
 CREATE INDEX touch_by_place ON touch(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
@@ -773,6 +779,8 @@ CREATE TABLE note (
   teaching_starter INTEGER NOT NULL DEFAULT 0 CHECK (teaching_starter IN (0,1)),
   journal_on TEXT CHECK (date(journal_on) IS journal_on),
   sort_title TEXT NOT NULL DEFAULT 'Untitled',
+  -- O-18: a journal entry's mood, the member's own word; only an entry has one.
+  mood       TEXT CHECK (mood IS NULL OR (length(trim(mood)) > 0 AND journal_on IS NOT NULL)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 
@@ -1082,11 +1090,24 @@ CREATE TABLE task (
   url           TEXT CHECK (url IS NULL OR length(trim(url)) > 0),
   description   TEXT,
   position      REAL NOT NULL DEFAULT 0,
+  section_id    BLOB REFERENCES task_section(id) ON DELETE SET NULL CHECK (section_id IS NULL OR length(section_id) = 16),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   CHECK ((due IS NULL) = (due_timing IS NULL)),
   CHECK ((due_timing IS 'zoned') = (zone IS NOT NULL)),
   CHECK (due IS NULL OR CASE due_timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', due) IS due WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', due) IS due ELSE date(due) IS due END),
   CHECK (rule IS NULL OR due IS NOT NULL)
+) STRICT;
+
+-- table task_section on task_section
+CREATE TABLE task_section (
+  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
+  list_id    BLOB NOT NULL CHECK (length(list_id) = 16),
+  list_kind  TEXT GENERATED ALWAYS AS ('task_list') VIRTUAL,
+  title      TEXT NOT NULL CHECK (length(trim(title)) > 0),
+  position   REAL NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL CHECK (created_at >= 0),
+  updated_at INTEGER NOT NULL CHECK (updated_at >= 0),
+  FOREIGN KEY (list_id, list_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 
 -- table thread on thread
@@ -1391,6 +1412,11 @@ CREATE TRIGGER task_edit_clears_its_snooze AFTER UPDATE OF due, rule, status ON 
   WHEN new.due IS NOT old.due OR new.rule IS NOT old.rule OR (new.status IS NOT old.status AND new.status <> 'open')
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND snoozed_until IS NOT NULL; END;
 
+-- trigger task_leaves_its_section_with_its_list on entity
+CREATE TRIGGER task_leaves_its_section_with_its_list AFTER UPDATE OF parent_id ON entity
+  WHEN new.parent_id IS NOT old.parent_id
+  BEGIN UPDATE task SET section_id = NULL WHERE id = new.id AND section_id IS NOT NULL; END;
+
 -- trigger task_one_level_of_subtasks on entity
 CREATE TRIGGER task_one_level_of_subtasks BEFORE INSERT ON entity
   WHEN new.parent_id IS NOT NULL
@@ -1408,6 +1434,20 @@ CREATE TRIGGER task_one_level_of_subtasks_on_update BEFORE UPDATE OF parent_id O
         OR EXISTS (SELECT 1 FROM entity c JOIN home_shape h ON h.kind = c.kind AND h.home_kind = c.parent_kind AND h.shallow = 1
                     WHERE c.parent_id = new.id))
   BEGIN SELECT RAISE(ABORT, 'a subtask cannot have subtasks of its own'); END;
+
+-- trigger task_section_is_its_lists on task
+CREATE TRIGGER task_section_is_its_lists BEFORE INSERT ON task
+  WHEN new.section_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM task_section s JOIN entity e ON e.id = new.id
+     WHERE s.id = new.section_id AND s.list_id IS e.parent_id)
+  BEGIN SELECT RAISE(ABORT, 'that section is not in the list this task is in'); END;
+
+-- trigger task_section_is_its_lists_on_update on task
+CREATE TRIGGER task_section_is_its_lists_on_update BEFORE UPDATE OF section_id ON task
+  WHEN new.section_id IS NOT NULL AND new.section_id IS NOT old.section_id AND NOT EXISTS (
+    SELECT 1 FROM task_section s JOIN entity e ON e.id = new.id
+     WHERE s.id = new.section_id AND s.list_id IS e.parent_id)
+  BEGIN SELECT RAISE(ABORT, 'that section is not in the list this task is in'); END;
 
 -- trigger task_without_a_due_has_no_reminders on task
 CREATE TRIGGER task_without_a_due_has_no_reminders AFTER UPDATE OF due ON task

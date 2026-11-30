@@ -764,3 +764,56 @@ fn an_unproven_newest_is_an_ask_and_the_yes_goes_ahead() {
     assert!(matches!(restored, Restored::Done { .. }));
     assert!(phone.log.iter().any(|line| line == "confirm_unproven"));
 }
+
+/// **#1214, S-2.** A restore from the keychain's key that finds only an older backup, or a newest
+/// it cannot prove, asks the member like the words path does; the yes asks for it.
+#[test]
+fn a_held_restore_offers_an_older_or_unproven_backup_and_the_yes_asks_for_it() {
+    let mut phone = Phone::new();
+    let seed = phone.seed_of(&words_a());
+    phone.arrive_by_sync(&seed);
+    phone.answer = Some(RestoreAnswer {
+        offers: vec![door::OfferAt {
+            index: 0,
+            newest_taken_at_ms: 2_000,
+            offered_taken_at_ms: 1_000,
+            device: "Office Mac".to_owned(),
+        }],
+        ..RestoreAnswer::default()
+    });
+    let Restored::Offer(offers) = phone.held("code") else {
+        panic!("an offer came back");
+    };
+    assert_eq!(offers.len(), 1);
+    assert_eq!(phone.standing(), Standing::Unsettled);
+    phone.answer = Some(answer(vec![at("/v/a/vault.db", 0, 0)]));
+    let restored = match phone.run(Job::held_older("code")) {
+        Out::Restored(restored) => restored,
+        other => panic!("held restore answered {other:?}"),
+    };
+    assert!(matches!(restored, Restored::Done { .. }));
+    assert!(phone.log.iter().any(|line| line == "use_older"));
+
+    let mut phone = Phone::new();
+    let seed = phone.seed_of(&words_a());
+    phone.arrive_by_sync(&seed);
+    phone.answer = Some(RestoreAnswer {
+        unproven: vec![door::UnprovenAt {
+            index: 0,
+            taken_at_ms: 1_000,
+            label: "Office Mac".to_owned(),
+        }],
+        ..RestoreAnswer::default()
+    });
+    let Restored::Unproven(newest) = phone.held("code") else {
+        panic!("an ask came back");
+    };
+    assert_eq!(newest.len(), 1);
+    phone.answer = Some(answer(vec![at("/v/a/vault.db", 0, 0)]));
+    let restored = match phone.run(Job::held_unproven("code")) {
+        Out::Restored(restored) => restored,
+        other => panic!("held restore answered {other:?}"),
+    };
+    assert!(matches!(restored, Restored::Done { .. }));
+    assert!(phone.log.iter().any(|line| line == "confirm_unproven"));
+}

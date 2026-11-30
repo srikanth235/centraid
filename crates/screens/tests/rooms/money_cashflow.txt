@@ -3,23 +3,23 @@ room app_place key="money/cashflow"
     key tool sym="ChevronLeft" "Previous month" #key/prev
     key tool sym="ChevronRight" "Next month" #key/next
   band home=#band/home search=#band/search more=#band/more
-    tab "Activity" sym="Activity" #tab/activity
-    tab "Spending" sym="BarChart2" #tab/spending
-    tab "Cash flow" sym="Coin" selected #tab/cashflow
-    menu #band/more/menu
+    tab "Activity" sym="ListDots" #tab/activity
+    tab "Spending" sym="Pie" #tab/spending
+    tab "Cash flow" sym="BarChart2" selected #tab/cashflow
+    menu title="Money" sheet #band/more/menu
       section
-        item "Add transaction" #more/new-txn
-        item "Accounts" #more/accounts
-        item "Budgets" #more/budgets
-        item "Rules" #more/rules
-        item "Categories" #more/categories
-        item "Transfers" #more/transfers
-        item "Match dismissals" #more/dismissals
-        item "Match lines" #more/match-lines
-        item "Recurring" #more/recurring
-        item "Import CSV" #more/import-csv
-        item "Export" #more/export
-        item "Trash" secondary="30 days, then erased" #more/trash
+        item "Accounts" secondary="Balances and statement checks" sym="Receipt" chevron #more/accounts
+        item "Categories" secondary="Groups and categories" sym="Tag" chevron #more/categories
+        item "Rules" secondary="Name and file rows" sym="Sliders" chevron #more/rules
+        item "Budgets" secondary="Monthly plans by category" sym="BarChart2" chevron #more/budgets
+        item "Recurring" secondary="Bills and income that repeat" sym="Repeat" chevron #more/recurring
+        item "Transfers" secondary="Moves between your accounts" sym="SwitchVert" chevron #more/transfers
+        item "Add transaction" secondary="Enter one by hand" sym="Plus" chevron #more/new-txn
+        item "Match lines" secondary="Pair statement lines with entries" sym="List" chevron #more/match-lines
+        item "Match dismissals" secondary="Pairs you turned down" sym="X" chevron #more/dismissals
+        item "Import statement" secondary="CSV, OFX or QFX" sym="Download" chevron #more/import-csv
+        item "Export" secondary="Transactions as a spreadsheet" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     section #section/currency/USD "USD"
       figure "Net" "+$4,055.50" caption="Income $4,200.00 · Spending $144.50" tone=net

@@ -1,11 +1,11 @@
 room app_place key="locker" secure
   header title="Locker" subtitle="Locked"
   band home=#band/home more=#band/more
-    tab "Items" sym="Lock" selected #tab/items
-    menu #band/more/menu
+    tab "Items" sym="Key" selected #tab/items
+    menu title="Locker" sheet #band/more/menu
       section
-        item "Expiry alerts" #more/alerts
-        item "Trash" secondary="30 days, then erased" #more/trash
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+        item "Expiry alerts" secondary="Before a card or document expires" sym="Bell" chevron #more/alerts
   ready
     wall "Locker is locked" body="Confirm it's you to view your saved items."
       unlock "Unlock Locker" sym="Lock" #wall/unlock

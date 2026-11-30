@@ -435,7 +435,7 @@ fn new_place_form_draft_survives_reopen() {
 }
 
 #[test]
-fn duplicate_album_add_keeps_the_prior_photo_undo() {
+fn a_duplicate_album_add_changes_nothing_and_refuses_nothing() {
     let dir = tempfile::tempdir().expect("temporary vault dir");
     let handle = phone(dir.path());
     call(
@@ -480,32 +480,18 @@ fn duplicate_album_add_keeps_the_prior_photo_undo() {
         returned.room.as_ref().unwrap().key,
         format!("photos/photo/{PHOTO_B}")
     );
-    assert_eq!(
+    assert!(
         returned
             .room
             .as_ref()
             .and_then(|room| room.status_line.as_ref())
-            .map(|line| line.action_label.as_str()),
-        Some("Undo"),
-        "a duplicate add must not replace the earlier actionable status"
+            .is_none_or(|line| !line.refused),
+        "a duplicate add says nothing went wrong"
     );
     assert_eq!(album_member_count(&handle, ALBUM_ID), members_before);
     assert!(
         read_photo(&handle, PHOTO_B).starred,
         "the duplicate add must leave the starred state intact"
-    );
-
-    let undone = tap(&handle, returned.instance, "status/undo")
-        .pop()
-        .expect("prior star Undo remains available");
-    assert_eq!(
-        undone.room.as_ref().unwrap().key,
-        format!("photos/photo/{PHOTO_B}")
-    );
-    let after_undo = read_photo(&handle, PHOTO_B);
-    assert!(
-        !after_undo.starred,
-        "the earlier Undo must still clear its own star; after_undo={undone:#?}, photo={after_undo:#?}"
     );
     assert_eq!(album_member_count(&handle, ALBUM_ID), members_before);
 }

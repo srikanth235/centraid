@@ -8,7 +8,6 @@ room pushed_page key="money/txn/b1325743-ba29-7670-846c-cecdcf8c7cb5"
           item "Star" #menu/star
           item "Share" #menu/share
           item "Move to trash" destructive #menu/trash
-          item "Move or tag" #menu/organize
   ready
     hero "Corner Co-op" noun="Transaction"
       line "-$60.00"
@@ -25,13 +24,14 @@ room pushed_page key="money/txn/b1325743-ba29-7670-846c-cecdcf8c7cb5"
       field "Payee" stated="CORNER COOP #44" mine="Corner Co-op" #says/title
       field "Amount" stated="-$62.00" mine="-$60.00" #says/amount
       field "Date" stated="Thu 19 November" mine="Fri 20 November" #says/date
-    attachments "Attachments"
-      menu #attachments/add
+    attachments
+      menu #attach/add
         section
-          item "Scan" #attachments/scan
-          item "Choose file" #attachments/file
-          item "Photo" #attachments/photo
-    linked "Linked"
+          item "Add photo" sym="Image" #attach/add/photo
+          item "Add file" sym="Paperclip" #attach/add/file
+        section
+          item "Scan" sym="Camera" #attach/add/scan
+    linked
       add "Add link" sym="Link" #linked/add
     earlier_versions "3 earlier versions" count=3 #earlier
     origin "From statement"

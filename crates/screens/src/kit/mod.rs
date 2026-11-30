@@ -10,6 +10,7 @@ pub mod owner;
 pub mod permission;
 pub mod quantity;
 pub mod read;
+pub mod rich_text;
 pub mod secret;
 pub mod transfer;
 pub mod undo;

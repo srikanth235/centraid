@@ -292,6 +292,22 @@ fn latest_revision(
     Ok(answer.rows.first().map(|row| row.seq))
 }
 
+/// The title a toast names one record by, while it is live; `None` for none or an untitled one.
+fn live_title(ctx: &dyn RoomCtx, entity_id: &str) -> Option<String> {
+    let reader = ctx.reader().ok()?;
+    reader
+        .run(
+            &centraid_domain::apps::entity::META_BY_ID,
+            &centraid_domain::read::Args::new().text("id", entity_id),
+        )
+        .ok()?
+        .rows
+        .into_iter()
+        .next()
+        .map(|row| row.title)
+        .filter(|title| !title.trim().is_empty())
+}
+
 impl CtxDoor<'_> {
     fn key(&self) -> String {
         format!(
@@ -306,7 +322,13 @@ impl CtxDoor<'_> {
         command: &str,
         input: &serde_json::Value,
     ) -> std::result::Result<centraid_vault::commands::CommandOutcome, Refused> {
-        match self.ctx.command(command, input, &self.key()) {
+        Self::settle(self.ctx.command(command, input, &self.key()))
+    }
+
+    fn settle(
+        outcome: Result<centraid_vault::commands::CommandOutcome>,
+    ) -> std::result::Result<centraid_vault::commands::CommandOutcome, Refused> {
+        match outcome {
             Ok(outcome) if outcome.status == CommandStatus::Executed => Ok(outcome),
             Ok(outcome) => Err(Refused(
                 outcome
@@ -496,7 +518,24 @@ impl Door for CtxDoor<'_> {
 
     fn act(&self, act: &Act) -> std::result::Result<Done, Refused> {
         let decl = decl_of(&act.name).ok_or_else(|| Refused(words::act_refused(Locale::En)))?;
-        let outcome = self.run_command_outcome(decl.command, &act.input)?;
+        let only_id = act
+            .input
+            .get("ids")
+            .and_then(serde_json::Value::as_array)
+            .filter(|ids| ids.len() == 1)
+            .and_then(|ids| ids[0].as_str())
+            .map(str::to_owned);
+        let trashed_title = (decl.verb == "trash")
+            .then(|| only_id.as_deref().and_then(|id| live_title(self.ctx, id)))
+            .flatten();
+        let outcome = if act.quiet {
+            Self::settle(
+                self.ctx
+                    .autosave_command(decl.command, &act.input, &self.key()),
+            )?
+        } else {
+            self.run_command_outcome(decl.command, &act.input)?
+        };
         let reported_inverse_change = [
             "changed_ids",
             "updated_items",
@@ -823,6 +862,9 @@ impl Door for CtxDoor<'_> {
             }
             Inverse::None => None,
         };
+        // An autosave folds into its session's version, so no revision head names what it
+        // replaced; the session is taken back from Earlier versions instead.
+        let record = record.filter(|_| !act.quiet);
         let undo = record.is_some();
         if supersedes_undo {
             *self
@@ -836,9 +878,22 @@ impl Door for CtxDoor<'_> {
                 |generation| Some(generation.saturating_add(1)),
             );
         }
+        let named = |template: String, title: Option<String>, generic: String| {
+            title.map_or(generic, |title| {
+                crate::strings::fill(&template, &[("title", &title)])
+            })
+        };
         let sentence = match decl.verb {
-            "trash" => words::act_trashed(Locale::En),
-            "restore" => words::act_restored(Locale::En),
+            "trash" => named(
+                crate::strings::shared::trash_moved(Locale::En),
+                trashed_title,
+                words::act_trashed(Locale::En),
+            ),
+            "restore" => named(
+                crate::strings::shared::trash_restored(Locale::En),
+                only_id.as_deref().and_then(|id| live_title(self.ctx, id)),
+                words::act_restored(Locale::En),
+            ),
             _ => words::act_done(Locale::En),
         };
         Ok(Done {

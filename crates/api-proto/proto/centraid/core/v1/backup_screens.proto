@@ -319,6 +319,10 @@ message BackupHomeData {
   string pair_again_label = 53;
   // Where it goes: the same pairing page as `add_destination`.
   Route pair_again = 54;
+  // MOVING THE RECOVERY KEY ASKS FIRST (owner, 2026-11-30, board BackupKeyMove): set while the
+  // member has tapped the keychain link and not yet answered. "Move" sends `KeyMoveConfirmed`,
+  // Cancel or a swipe away `KeyMoveCancelled`.
+  optional Confirm key_move = 55;
 }
 
 // "Not backed up yet", what it means, and how to pair.
@@ -404,7 +408,13 @@ message BackupHomeEvent {
     NotifyOpenSettings notify_open_settings = 11;
     // Undo the deletes this phone made on that backup device and it still holds (#1191).
     UndoHeld undo_held = 12;
+    KeyMoveConfirmed key_move_confirmed = 13;
+    KeyMoveCancelled key_move_cancelled = 14;
   }
+
+  message KeyMoveConfirmed {}
+
+  message KeyMoveCancelled {}
 
   message KeyPromptAnswered {}
 
@@ -430,6 +440,7 @@ message BackupHomeEvent {
     string gateway_id = 1;
   }
 
+  // Asks to move the key (`key_move`); nothing moves until `KeyMoveConfirmed`.
   message SetKeySync {
     bool on = 1;
   }

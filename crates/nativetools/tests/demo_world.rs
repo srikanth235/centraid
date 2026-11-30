@@ -4,21 +4,26 @@
 
 use std::path::{Path, PathBuf};
 
-use centraid_identity::derive::derive_locker_key;
-use centraid_identity::phrase::Seed;
-use centraid_nativetools::seed::{Options, seed_with};
+use centraid_identity::derive::{derive_locker_key, restore_vault_keys};
+use centraid_identity::phrase::{RecoveryPhrase, Seed};
+use centraid_nativetools::seed::{DEMO_VAULT_INDEX, DEMO_WORDS, Options, seed_with};
 use centraid_nativetools::vaultio::{Handle, SetClock, int, text};
 use centraid_vault::custody::locker_key::decrypt_under_locker_key;
 use serde_json::Value;
 
-const DEMO_SEED: &str = "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4";
 const HARNESS_KEY: &[u8] = b"centraid-nativetools-harness-key";
+/// The id a backup of the demo vault is kept under and a restore from [`DEMO_WORDS`] looks for:
+/// the identity key of the vault at [`DEMO_VAULT_INDEX`] (`Keyring::vault_hex`).
+const DEMO_VAULT_HEX: &str = "f2ee1ee5284af1a30f9db9bf045dde9a6e85191768356b4fd9d6c28fad7c5d18";
+
+fn words_seed() -> Seed {
+    RecoveryPhrase::parse(DEMO_WORDS)
+        .expect("the demo words are a recovery phrase the app accepts")
+        .seed()
+}
 
 fn demo_seed() -> [u8; 64] {
-    hex::decode(DEMO_SEED)
-        .expect("hex")
-        .try_into()
-        .expect("64 bytes")
+    centraid_nativetools::seed::demo_seed().expect("the demo words parse")
 }
 
 fn world() -> Value {
@@ -75,6 +80,7 @@ fn the_world_has_what_its_boards_draw_and_its_secrets_open_under_the_demo_key() 
         );
     }
     assert!(starts_at(&handle, "2026-11-04T11:15"));
+    has_the_audits_gaps(&handle);
 
     let photos = handle
         .table("photo", "id, width", "id", "id")
@@ -95,7 +101,7 @@ fn the_world_has_what_its_boards_draw_and_its_secrets_open_under_the_demo_key() 
         "every photograph has a thumbnail"
     );
 
-    let key = derive_locker_key(&Seed::from_bytes(demo_seed()), 0).expect("derives");
+    let key = derive_locker_key(&words_seed(), DEMO_VAULT_INDEX).expect("derives");
     let key_id = handle.vault.locker_generation().expect("founded");
     let sealed = handle
         .table_where(
@@ -118,9 +124,106 @@ fn the_world_has_what_its_boards_draw_and_its_secrets_open_under_the_demo_key() 
     }
 }
 
+fn count(handle: &Handle, table: &str, predicate: &str, binds: &[&str]) -> usize {
+    let binds: Vec<String> = binds.iter().map(|bind| (*bind).to_owned()).collect();
+    handle
+        .table_where(table, "id", "id", "id", predicate, &binds)
+        .expect("reads")
+        .len()
+}
+
+fn titled(handle: &Handle, kind: &str, title: &str) -> String {
+    let rows = handle
+        .table_where(
+            "entity",
+            "id",
+            "id",
+            "id",
+            "kind = ? AND title = ? AND deleted_at IS NULL",
+            &[kind.to_owned(), title.to_owned()],
+        )
+        .expect("reads");
+    assert_eq!(rows.len(), 1, "one live {kind} titled {title}");
+    text(&rows[0], "id").expect("id")
+}
+
+/// What the boards need that the audit found missing (#1214 U-1, MO-10).
+fn has_the_audits_gaps(handle: &Handle) {
+    let taxes = titled(handle, "folder", "Taxes 2025");
+    let filled = "kind = 'document' AND deleted_at IS NULL AND parent_id = ?";
+    assert_eq!(count(handle, "entity", filled, &[&taxes]), 12);
+    assert_eq!(
+        count(
+            handle,
+            "origin",
+            "system = 'files' AND fills = ?",
+            &[&taxes]
+        ),
+        1,
+        "Taxes 2025 is followed"
+    );
+    let drafts = titled(handle, "folder", "Drafts");
+    assert_eq!(count(handle, "entity", "parent_id = ?", &[&drafts]), 0);
+    titled(handle, "document", "Packing list.txt");
+
+    let invoice = titled(handle, "task", "Send the invoice");
+    let versions = handle
+        .table_where(
+            "revision",
+            "entity_id, seq",
+            "seq",
+            "seq",
+            "entity_id = ?",
+            &[invoice],
+        )
+        .expect("reads");
+    assert!(versions.len() >= 3, "{} versions", versions.len());
+
+    let ada = titled(handle, "person", "Ada Lovelace");
+    assert_eq!(count(handle, "source", "entity_id = ?", &[&ada]), 1);
+
+    let stated = "entered = 'statement' AND amount_minor < 0";
+    assert!(count(handle, "txn", stated, &[]) >= 15);
+
+    let categories = handle
+        .table_where(
+            "entity",
+            "id, title",
+            "id",
+            "id",
+            "kind = 'category' AND deleted_at IS NULL",
+            &[],
+        )
+        .expect("reads");
+    let names: Vec<String> = categories
+        .iter()
+        .filter_map(|row| text(row, "title"))
+        .collect();
+    for gone in ["Dining out", "Health care"] {
+        assert!(!names.iter().any(|name| name == gone), "{gone} overlaps");
+    }
+    for kept in ["Eating out", "Groceries", "Health"] {
+        assert!(
+            names.iter().any(|name| name == kept),
+            "{kept} is the boards' word"
+        );
+    }
+}
+
 #[test]
 fn the_world_moves_with_the_day_it_is_seeded() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = seeded(dir.path(), "2028-02-29");
     assert!(starts_at(&handle, "2028-02-29T11:15"));
+}
+
+#[test]
+fn the_demo_words_are_twenty_four_and_name_the_vault_a_backup_restores() {
+    assert_eq!(DEMO_WORDS.split_whitespace().count(), 24);
+    assert_eq!(&demo_seed(), words_seed().as_bytes());
+    let keys = restore_vault_keys(&words_seed(), DEMO_VAULT_INDEX).expect("derives");
+    assert_eq!(
+        hex::encode(keys.identity.public().to_bytes()),
+        DEMO_VAULT_HEX
+    );
 }

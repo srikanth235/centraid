@@ -113,7 +113,7 @@ pub(super) fn kind_label(kind: &str) -> String {
         "notebook" => shared::search_kind_notebook(EN),
         "folder" => shared::search_kind_folder(EN),
         "album" => shared::search_kind_album(EN),
-        _ => kind.to_owned(),
+        _ => crate::strings::enum_words(kind),
     }
 }
 
@@ -294,9 +294,6 @@ impl Home {
 
     fn reminders_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
         let day = b.door.today();
-        let next = b.door.shift_day(&day, 1);
-        let from = b.door.day_start(&day);
-        let to = b.door.day_start(&next);
         let handler = self.widget_handler(b, "reminders", has, reminders::REMINDERS);
         let widget = self.widget(
             b,
@@ -306,21 +303,15 @@ impl Home {
             "Check",
             handler,
         );
-        let owed = match b.run(
-            &task_reads::TODAY_DUE,
-            &Args::new()
-                .day("day", &day)
-                .text("from", &from)
-                .text("to", &to)
-                .text("floating_from", format!("{day}T00:00"))
-                .text("floating_to", format!("{day}T23:59"))
-                .text("low", &day)
-                .text("high", &to),
-        ) {
-            Ok(answer) => answer.rows,
+        let owed = match b.run(&task_reads::SMART_COUNTS, &Args::new().text("today", &day)) {
+            Ok(answer) => answer.rows.first().map_or(0, |counts| counts.today),
             Err(_) => return self.unknown(widget),
         };
-        if owed.is_empty() {
+        let titles = match reminders::today_tasks(b, &day, 0) {
+            Ok((rows, _)) => rows.into_iter().take(DUE_TITLES).map(|t| t.title).collect(),
+            Err(_) => return self.unknown(widget),
+        };
+        if owed == 0 {
             let by_hand = if b.door.reminders_source() {
                 home_words::tile_empty_reminders(EN)
             } else {
@@ -336,9 +327,8 @@ impl Home {
                 &home_words::tile_reminders_refused(EN),
             );
         }
-        let count = owed.len().to_string();
+        let count = owed.to_string();
         let said = format!("{count} {}", home_words::tile_reminders_due(EN));
-        let titles = owed.into_iter().take(DUE_TITLES).map(|t| t.title).collect();
         Self::content(
             widget,
             count,
@@ -483,7 +473,8 @@ impl Home {
             } else {
                 home_words::tile_empty_health_connect(EN)
             };
-            return Self::empty(b, widget, "health", false, &teach, &teach, &teach);
+            let quiet = words::home_health_tile(EN);
+            return Self::empty(b, widget, "health", false, &quiet, &teach, &teach);
         }
         let caption = if figure.is_empty() {
             String::new()
@@ -676,7 +667,7 @@ impl Home {
     ) -> String {
         if !has && first::refused(b.door, store) {
             refused.to_owned()
-        } else if has {
+        } else if has || first::following(b.door, store) {
             quiet.to_owned()
         } else {
             teach.to_owned()
@@ -692,7 +683,7 @@ impl Home {
             Handler::Open(app.to_owned())
         } else if first::refused(b.door, store) {
             first::settings(store)
-        } else if self.importable(b, store) {
+        } else if self.importable(b, store) && !first::following(b.door, store) {
             first::import(store)
         } else {
             Handler::Open(app.to_owned())
@@ -774,7 +765,13 @@ impl RoomScreen for Home {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         b.watch(&BACKUP_TABLES);
-        b.watch(&["entity", centraid_core::vaults::SHELF_TABLE]);
+        // A follow pass announces itself as `follow`, not by the tables it filled, and the
+        // store tiles must redraw when one lands.
+        b.watch(&[
+            "entity",
+            super::follow::WATCH,
+            centraid_core::vaults::SHELF_TABLE,
+        ]);
         if !b.door.founded() {
             return first::welcome(b);
         }
@@ -824,7 +821,7 @@ impl RoomScreen for Home {
                 &mut b.sel,
                 "tab/chat",
                 &home_words::band_chat(EN),
-                "Sparkle",
+                "Star4",
                 false,
             ),
             frame::tab(
@@ -972,17 +969,7 @@ impl RoomScreen for Home {
                     &[("corrected", b.ui.search_corrected())],
                 );
             }
-            search_slot.ask = Some(
-                blocks::row(
-                    &mut b.sel,
-                    "search/ask",
-                    &fill(&shared::search_ask_about(EN), &[("term", &term)]),
-                    Handler::Ask(term.clone()),
-                )
-                .mark(blocks::glyph_mark("NewChat", ""))
-                .build(),
-            );
-
+            search_slot.ask = super::search_view::ask_row(&mut b.sel, &term);
             if b.ui.search_hits().is_empty() && search_slot.containers.is_empty() {
                 vec![blocks::empty(
                     glyph("Search", ""),
@@ -994,80 +981,38 @@ impl RoomScreen for Home {
                     None,
                 )]
             } else {
-                let mut by_kind: BTreeMap<String, Vec<centraid_search::Target>> = BTreeMap::new();
-                for row in b.ui.search_hits().iter().cloned() {
-                    if matches!(
-                        row.entity.as_str(),
-                        "notebook" | "folder" | "album" | "calendar" | "task_list" | "list"
-                    ) {
-                        continue;
-                    }
-                    by_kind.entry(row.entity.clone()).or_default().push(row);
-                }
-                let mut sections = Vec::new();
-                let kinds: Vec<String> = by_kind.keys().cloned().collect();
-                for (section_index, (kind, rows)) in by_kind.into_iter().enumerate() {
-                    let heading = kind_label(&kind);
-                    let row_blocks: Vec<wire::RoomBlock> = rows
-                        .into_iter()
-                        .map(|r| {
-                            blocks::row(
-                                &mut b.sel,
-                                &format!("search/hit/{}", r.id),
-                                &r.title,
-                                Handler::Open(if r.in_earlier_version {
-                                    route_for_versions(&r.entity, &r.id)
-                                } else {
-                                    route_for_entity(&r.entity, &r.id)
-                                }),
-                            )
-                            .meta(if r.in_earlier_version {
-                                "In an earlier version"
-                            } else if r.snippet.is_empty() {
-                                heading.as_str()
-                            } else {
-                                &r.snippet
-                            })
-                            .into_block()
-                        })
-                        .collect();
-                    let section =
-                        blocks::section(&mut b.sel, &format!("search/section/{kind}"), &heading)
-                            .blocks(row_blocks);
-                    let section =
-                        if section_index + 1 == kinds.len() && b.ui.search_next().is_some() {
-                            section.next_page(&mut b.sel, "search/more")
-                        } else {
-                            section
-                        };
-                    sections.push(section.into_block());
-                }
-                sections
+                super::search_view::everywhere(&mut b.sel, b.ui)
             }
         } else {
             self.widgets(b, live_counts.as_ref())
         };
 
-        let builder = room(wire::RoomKind::Home, HOME)
-            .title(&vault_title)
-            .lockup(lockup)
-            .key(
-                &mut b.sel,
-                "home/search",
-                wire::RoomKeyRole::Tool,
-                "Search",
-                &home_words::home_search_placeholder(EN),
-                Handler::SearchOpen,
-            )
-            .key(
-                &mut b.sel,
-                "tile/settings",
-                wire::RoomKeyRole::Tool,
-                "Settings",
-                &settings_words::settings_title(EN),
-                Handler::Open(SETTINGS.to_owned()),
-            )
-            .band(band);
+        let builder = if b.ui.search_open() {
+            room(wire::RoomKind::Home, HOME)
+                .title(&shared::kit_search(EN))
+                .subtitle(&home_words::search_scope_all(EN))
+        } else {
+            room(wire::RoomKind::Home, HOME)
+                .title(&vault_title)
+                .lockup(lockup)
+                .key(
+                    &mut b.sel,
+                    "home/search",
+                    wire::RoomKeyRole::Tool,
+                    "Search",
+                    &home_words::home_search_placeholder(EN),
+                    Handler::SearchOpen,
+                )
+                .key(
+                    &mut b.sel,
+                    "tile/settings",
+                    wire::RoomKeyRole::Tool,
+                    "Settings",
+                    &settings_words::settings_title(EN),
+                    Handler::Open(SETTINGS.to_owned()),
+                )
+        };
+        let builder = builder.band(band);
         let mut built = if let Some(sentence) = search_failure.as_deref() {
             builder
                 .failed(&mut b.sel, sentence, &shared::kit_retry(EN))

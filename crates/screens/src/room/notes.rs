@@ -13,6 +13,7 @@ use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use crate::kit::rich_text;
 use crate::strings::{Locale, fill, home as home_words, notes as words, shared};
 
 pub const NOTES: &str = "notes";
@@ -91,8 +92,13 @@ pub fn registry() -> Registry {
                         words::title(EN),
                     )));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(Box::new(NoteVersions { id: id.to_owned() }));
+                if let Some(page) = super::versions::resolve_restoring(
+                    "notes/note",
+                    rest,
+                    &words::title(EN),
+                    "note.restore_version",
+                ) {
+                    return Some(page);
                 }
                 return Some(Box::new(NoteEditor::existing(rest.to_owned())));
             }
@@ -196,7 +202,7 @@ fn notes_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
             sel,
             "tab/notes",
             &words::tab_notes(EN),
-            "Journal",
+            "FileText",
             active_tab == NOTES,
         ),
         frame::tab(
@@ -210,43 +216,38 @@ fn notes_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
             sel,
             "tab/journal",
             &words::tab_journal(EN),
-            "Calendar",
+            "PenLine",
             active_tab == JOURNAL,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
     let more_items = vec![
-        blocks::menu_item(
-            sel,
-            "more/tags",
-            &words::more_tags(EN),
-            Handler::Open(TAGS.to_owned()),
-        ),
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/import",
             &words::more_import(EN),
+            "",
+            "Download",
             Handler::Tag("more:import".to_owned()),
         ),
-        blocks::menu_item(
+        super::more::row(
+            sel,
+            "more/tags",
+            &words::more_tags(EN),
+            &words::more_tags_meta(EN),
+            "Tag",
+            Handler::Open(TAGS.to_owned()),
+        ),
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            "",
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), Vec::new(), more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -308,12 +309,6 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
             &format!("{prefix}/{id}/menu/open"),
             &words::menu_open(EN),
             Handler::Open(format!("notes/note/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/organize"),
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(id))),
         ),
         blocks::menu_item(
             sel,
@@ -399,8 +394,63 @@ fn build_note_row(
     row.into_block()
 }
 
+/// The body read into lines, each `[[title]]` resolved through the note's mention rows: a person
+/// is a mention chip, another item a link in its app's colour, a title nothing carries a missing
+/// link. A title the rows do not hold yet (words not saved) is a plain link.
+fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::RoomRichLine> {
+    let mut targets: BTreeMap<String, Option<(String, String)>> = BTreeMap::new();
+    if let Some(id) = id
+        && let Ok(rows) = b.run(&reads::MENTIONS, &Args::new().text("id", id))
+    {
+        for row in rows.rows {
+            let target = row.to_id.zip(row.target_kind);
+            let slot = targets
+                .entry(row.wikilink.to_ascii_lowercase())
+                .or_insert(None);
+            if slot.is_none() {
+                *slot = target;
+            }
+        }
+    }
+    let mut check = |sel: &mut Sel, line: usize| -> String {
+        sel.on(
+            format!("check/{line}"),
+            Handler::Tag(format!("check:{line}")),
+        )
+    };
+    rich_text::wire_lines(
+        &mut b.sel,
+        body,
+        |sel, title| match targets.get(&title.to_ascii_lowercase()) {
+            Some(Some((to_id, kind))) => rich_text::LinkTarget {
+                kind: if kind == "person" {
+                    wire::RoomRichSpanKind::Mention
+                } else {
+                    wire::RoomRichSpanKind::Link
+                },
+                hue_key: super::chat::app_of_kind(kind).0.to_owned(),
+                selector_id: sel.on(
+                    format!("link/{to_id}"),
+                    Handler::Open(super::home::route_for_entity(kind, to_id)),
+                ),
+            },
+            Some(None) => rich_text::LinkTarget {
+                kind: wire::RoomRichSpanKind::Missing,
+                hue_key: String::new(),
+                selector_id: String::new(),
+            },
+            None => rich_text::LinkTarget {
+                kind: wire::RoomRichSpanKind::Link,
+                hue_key: String::new(),
+                selector_id: String::new(),
+            },
+        },
+        Some(&mut check),
+    )
+}
+
 /// The first line of the body that is not the title, as plain words: list, checklist, quote
-/// and heading marks and `[[` `]]` dropped.
+/// and heading marks dropped, a `[[link]]` as its words.
 fn snippet_of(head: &str, title: &str) -> String {
     head.lines()
         .map(|line| {
@@ -411,10 +461,7 @@ fn snippet_of(head: &str, title: &str) -> String {
                     break;
                 }
             }
-            line.trim_start_matches('#')
-                .trim()
-                .replace("[[", "")
-                .replace("]]", "")
+            super::search_view::unlinked(line.trim_start_matches('#').trim())
         })
         .filter(|line| !line.is_empty())
         .find(|line| line != title.trim())
@@ -454,10 +501,12 @@ fn note_display_title(title: &str, body: &str) -> String {
     if !title.is_empty() {
         return title.chars().take(MAX_NAME_CHARS).collect();
     }
-    let fallback: String = body
-        .split('\n')
-        .next()
+    let first = body.split('\n').next().unwrap_or_default();
+    let fallback: String = rich_text::parse(first)
+        .first()
+        .map(rich_text::Line::words)
         .unwrap_or_default()
+        .trim()
         .chars()
         .take(MAX_NAME_CHARS)
         .collect();
@@ -1487,56 +1536,20 @@ impl RoomScreen for NoteEditor {
             }
 
             if let Ok(att) = b.run(&entity_reads::ATTACHMENTS, &Args::new().text("id", &id)) {
-                let attached: std::collections::BTreeMap<String, (String, String)> = att
+                let items: Vec<_> = att
                     .rows
-                    .into_iter()
-                    .map(|item| (item.id, (item.kind, item.title)))
-                    .collect();
-                let items: Vec<_> = attached
-                    .into_iter()
-                    .map(|(item_id, (kind, title))| {
-                        blocks::row(
+                    .iter()
+                    .map(|item| {
+                        super::attachments::item(
                             &mut b.sel,
-                            &format!("attach/{item_id}"),
-                            &title,
-                            Handler::Open(super::home::route_for_entity(&kind, &item_id)),
+                            item,
+                            Handler::Open(super::home::route_for_entity(&item.kind, &item.id)),
+                            "notes",
                         )
-                        .meta(&kind_noun(&kind))
-                        .build()
                     })
                     .collect();
-                let add_menu = blocks::menu(
-                    "attach/add",
-                    vec![blocks::menu_section(
-                        "",
-                        vec![
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "attach/add/scan",
-                                &words::attach_scan(EN),
-                                Handler::Tag("attach:scan".to_owned()),
-                            ),
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "attach/add/file",
-                                &words::attach_file(EN),
-                                Handler::Tag("attach:file".to_owned()),
-                            ),
-                            blocks::menu_item(
-                                &mut b.sel,
-                                "attach/add/photo",
-                                &words::attach_photo(EN),
-                                Handler::Tag("attach:photo".to_owned()),
-                            ),
-                        ],
-                    )],
-                    &mut b.sel,
-                );
-                footer_blocks.push(blocks::attachments(
-                    &words::footer_attachments(EN),
-                    items,
-                    Some(add_menu),
-                ));
+                let add_menu = super::attachments::add_menu(&mut b.sel);
+                footer_blocks.push(blocks::attachments(items, Some(add_menu)));
             }
 
             if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &id)) {
@@ -1570,11 +1583,7 @@ impl RoomScreen for NoteEditor {
                     "",
                     Handler::Tag("footer:add_link".to_owned()),
                 );
-                footer_blocks.push(blocks::linked(
-                    &words::footer_linked(EN),
-                    linked_rows,
-                    Some(add_link),
-                ));
+                footer_blocks.push(blocks::linked(linked_rows, Some(add_link)));
             }
 
             if let Ok(backlinks) = b.run(&entity_reads::MENTIONED_IN, &Args::new().text("id", &id))
@@ -1634,6 +1643,7 @@ impl RoomScreen for NoteEditor {
             }
         });
 
+        let rich = rich_lines(b, self.id.as_deref(), &self.body);
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
         let editor_block = blocks::note_editor(wire::RoomNoteEditor {
             selector_id: editor_sel,
@@ -1642,7 +1652,7 @@ impl RoomScreen for NoteEditor {
             rev: self.rev,
             base_revision_id: base_rev,
             read_only: false,
-            focused: true,
+            focused: self.body.is_empty(),
             autosave: Some(wire::RoomAutosave {
                 phase: self.autosave_phase as i32,
                 label: self.autosave_label.clone(),
@@ -1652,6 +1662,7 @@ impl RoomScreen for NoteEditor {
             }),
             suggest,
             assets: assets_blocks,
+            rich,
         });
 
         let mut blocks_out = vec![editor_block];
@@ -1688,40 +1699,57 @@ impl RoomScreen for NoteEditor {
             } else {
                 words::menu_pin(EN)
             };
-            let menu = blocks::menu(
+            trash.icon = "Trash".to_owned();
+            let icon = |mut item: wire::RoomMenuItem, icon: &str| {
+                item.icon = icon.to_owned();
+                item
+            };
+            let mut menu = blocks::menu(
                 "header/menu",
-                vec![blocks::menu_section(
-                    "",
-                    vec![
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/pin",
-                            &pin_label,
-                            Handler::Act(pin_act),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/organize",
-                            &shared::organize(EN),
-                            Handler::Open(super::organize::route(std::slice::from_ref(id))),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/versions",
-                            &words::menu_versions(EN),
-                            Handler::Open(format!("notes/note/{id}/versions")),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/share",
-                            &words::menu_share(EN),
-                            Handler::Tag("share".to_owned()),
-                        ),
-                        trash,
-                    ],
-                )],
+                vec![
+                    blocks::menu_section(
+                        "",
+                        vec![
+                            icon(
+                                blocks::menu_item(
+                                    &mut b.sel,
+                                    "header/menu/pin",
+                                    &pin_label,
+                                    Handler::Act(pin_act),
+                                ),
+                                "Pin",
+                            ),
+                            icon(
+                                blocks::menu_item(
+                                    &mut b.sel,
+                                    "header/menu/versions",
+                                    &words::menu_versions(EN),
+                                    Handler::Open(format!("notes/note/{id}/versions")),
+                                ),
+                                "History",
+                            ),
+                        ],
+                    ),
+                    blocks::menu_section(
+                        "",
+                        vec![
+                            icon(
+                                blocks::menu_item(
+                                    &mut b.sel,
+                                    "header/menu/share",
+                                    &words::menu_share(EN),
+                                    Handler::Tag("share".to_owned()),
+                                ),
+                                "Share",
+                            ),
+                            trash,
+                        ],
+                    ),
+                ],
                 &mut b.sel,
             );
+            menu.title.clone_from(&page_title);
+            menu.sheet = true;
             frame = frame.menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu);
         }
 
@@ -1772,6 +1800,18 @@ impl RoomScreen for NoteEditor {
                 }
                 _ => {}
             }
+        }
+        if let Some(line) = tag.strip_prefix("check:") {
+            let flipped = line
+                .parse()
+                .ok()
+                .and_then(|line| rich_text::toggle(&self.body, line));
+            let Some(body) = flipped else {
+                return Outcome::refuse(&shared::read_failed(EN));
+            };
+            self.body = body;
+            self.rev += 1;
+            return self.autosave(e);
         }
         if let Some(title) = tag.strip_prefix("suggest:") {
             if let Some((trigger, query)) = self.trigger.take() {
@@ -1828,7 +1868,7 @@ impl NoteEditor {
             if let Some(day) = &self.journal_on {
                 input["journal_on"] = json!(day);
             }
-            match e.door.act(&Act::new("note.edit", input)) {
+            match e.door.act(&Act::new("note.edit", input).quiet()) {
                 Ok(done) => {
                     if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64())
                     {
@@ -1872,67 +1912,6 @@ impl NoteEditor {
                 }
             }
         }
-    }
-}
-
-struct NoteVersions {
-    id: String,
-}
-
-impl RoomScreen for NoteVersions {
-    fn key(&self) -> String {
-        format!("notes/note/{}/versions", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let revisions = match b.run(&entity_reads::REVISIONS, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::versions_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let mut content = Vec::new();
-        if revisions.is_empty() {
-            content.push(blocks::empty(
-                glyph("History", "notes"),
-                &words::empty_versions_title(EN),
-                &words::empty_versions_body(EN),
-                None,
-            ));
-        } else {
-            let rows: Vec<_> = revisions
-                .iter()
-                .map(|rev| {
-                    let seq = rev.seq;
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("rev/{seq}"),
-                        &short_day(b.door, &rev.at),
-                        Handler::Act(Act::new(
-                            "note.restore_version",
-                            json!({ "id": self.id, "seq": seq }),
-                        )),
-                    )
-                    .meta(&rev.actor)
-                    .trailing(&words::menu_restore_version(EN), wire::RoomTone::Accent)
-                    .into_block()
-                })
-                .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/versions", &words::section_versions(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
-        }
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::versions_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(content)
-            .build()
     }
 }
 
@@ -2392,13 +2371,7 @@ impl RoomScreen for NotesTrash {
                     } else {
                         row.title.clone()
                     };
-                    let meta = format!(
-                        "{} {} · {} {}",
-                        shared::trash_deleted(EN),
-                        &short_day(b.door, &row.deleted_at),
-                        shared::trash_erased(EN),
-                        short_day(b.door, &row.purge_at)
-                    );
+                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
@@ -2418,7 +2391,7 @@ impl RoomScreen for NotesTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("FileText", "notes"),
                 rows,
                 Some(empty_btn),
             );
@@ -2430,7 +2403,7 @@ impl RoomScreen for NotesTrash {
             content.push(blocks::trash_block(trash));
         }
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(content)
             .build()

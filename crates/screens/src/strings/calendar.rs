@@ -43,6 +43,7 @@ catalog! {
     plain empty_search_body = ("No event or task matches “{term}”.", "No event or task matches “{term}”.");
     plain add_event = ("New event", "New event");
     plain add_calendar = ("New calendar", "New calendar");
+    plain edit_calendar = ("Edit calendar", "Edit calendar");
     plain edit_event = ("Edit event", "Edit event");
     plain edit_occurrence_day = ("Edit this day", "Edit this day");
     plain occurrence_timing_scope = ("Time changes for this day only. Guests, reminders, links, and calendar stay with the series.", "Time changes for this day only. Guests, reminders, links, and calendar stay with the series.");
@@ -51,6 +52,7 @@ catalog! {
     plain recurring_time_edit_blocked = ("Choose an event day to change its time.", "Choose an event day to change its time.");
     plain more_following = ("Phone calendar", "Phone calendar");
     plain more_import_ics = ("Import .ics", "Import .ics");
+    plain more_import_ics_meta = ("Events from a calendar file", "Events from a calendar file");
     plain more_export = ("Export", "Export");
     plain follow_note = ("Calendar follows your phone calendar on the next pass.", "Calendar follows your phone calendar on the next pass.");
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");
@@ -140,8 +142,6 @@ catalog! {
     plain guest_status_unknown = ("Invitation status unavailable", "Invitation status unavailable");
     plain section_alerts = ("Alerts", "Alerts");
     plain section_notes = ("Notes", "Notes");
-    plain section_attachments = ("Attachments", "Attachments");
-    plain section_linked = ("Linked", "Linked");
     plain section_mentioned = ("Mentioned in", "Mentioned in");
     plain earlier_versions_label = ("Earlier versions", "Earlier versions");
     plain fact_when = ("When", "When");
@@ -181,7 +181,6 @@ catalog! {
     plain error_ics_empty = ("No events found in that file.", "No events found in that file.");
     plain error_ics_invalid = ("That calendar file contains events this app cannot import safely.", "That calendar file contains events this app cannot import safely.");
     plain error_not_found = ("Event not found.", "Event not found.");
-    plain trash_title = ("Calendar trash", "Calendar trash");
     plain purge_title = ("Erase forever?", "Erase forever?");
     plain purge_body = ("This item leaves this vault for good.", "This item leaves this vault for good.");
     plain trash_calendar_title = ("Move calendar to trash?", "Move calendar to trash?");

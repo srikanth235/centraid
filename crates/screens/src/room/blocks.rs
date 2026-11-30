@@ -4,6 +4,9 @@ use centraid_api_proto::core_v1 as wire;
 use wire::room_block::Kind as B;
 
 use super::selector::{Handler, Sel};
+use crate::strings::{Locale, shared};
+
+const EN: Locale = Locale::En;
 
 #[must_use]
 pub fn block(kind: B) -> wire::RoomBlock {
@@ -142,6 +145,7 @@ pub fn menu(id: &str, sections: Vec<wire::RoomMenuSection>, sel: &mut Sel) -> wi
     wire::RoomMenu {
         selector_id: sel.anchor(id),
         sections,
+        ..wire::RoomMenu::default()
     }
 }
 
@@ -214,6 +218,12 @@ pub fn section(sel: &mut Sel, id: &str, heading: &str) -> Section {
 }
 
 impl Section {
+    #[must_use]
+    pub fn hue(mut self, hue_key: &str) -> Self {
+        self.0.hue_key = hue_key.to_owned();
+        self
+    }
+
     #[must_use]
     pub fn count_label(mut self, label: &str) -> Self {
         self.0.count_label = label.to_owned();
@@ -315,6 +325,13 @@ impl Row {
         self
     }
 
+    /// A chevron at the trailing edge, where the board draws one.
+    #[must_use]
+    pub fn chevron(mut self) -> Self {
+        self.0.chevron = true;
+        self
+    }
+
     #[must_use]
     pub fn dimmed(mut self) -> Self {
         self.0.dimmed = true;
@@ -336,6 +353,14 @@ impl Row {
     #[must_use]
     pub fn menu(mut self, menu: wire::RoomMenu) -> Self {
         self.0.menu = Some(menu);
+        self
+    }
+
+    /// The row's menu behind a trailing "…" key as well as a long-press.
+    #[must_use]
+    pub fn menu_key(mut self, menu: wire::RoomMenu) -> Self {
+        self.0.menu = Some(menu);
+        self.0.menu_key = true;
         self
     }
 
@@ -459,6 +484,17 @@ pub fn prose(text: &str) -> wire::RoomBlock {
     block(B::Prose(wire::RoomProse {
         text: text.to_owned(),
         spans: Vec::new(),
+        rich: Vec::new(),
+    }))
+}
+
+/// Prose read as Markdown: `text` is the source, `rich` its lines.
+#[must_use]
+pub fn rich_prose(text: &str, rich: Vec<wire::RoomRichLine>) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        spans: Vec::new(),
+        rich,
     }))
 }
 
@@ -479,6 +515,7 @@ pub fn prose_with_links(
     block(B::Prose(wire::RoomProse {
         text: text.to_owned(),
         spans,
+        rich: Vec::new(),
     }))
 }
 
@@ -621,13 +658,24 @@ pub fn trash_row(
 #[must_use]
 pub fn trash(
     heading: &str,
-    retention: &str,
+    tile: wire::RoomGlyph,
     rows: Vec<wire::RoomTrashRow>,
     empty_trash: Option<wire::RoomAction>,
 ) -> wire::RoomTrash {
+    let rows = rows
+        .into_iter()
+        .map(|mut row| {
+            if row.mark.is_none() {
+                row.mark = Some(wire::RoomMark {
+                    kind: Some(wire::room_mark::Kind::Glyph(tile.clone())),
+                });
+            }
+            row
+        })
+        .collect();
     wire::RoomTrash {
         heading: heading.to_owned(),
-        retention: retention.to_owned(),
+        retention: String::new(),
         rows,
         empty_trash,
         next_page_selector_id: String::new(),
@@ -666,13 +714,14 @@ pub fn confirm(sel: &mut Sel, spec: Confirm<'_>) -> wire::RoomBlock {
 }
 
 #[must_use]
-pub fn attachments(
-    heading: &str,
-    items: Vec<wire::RoomRow>,
-    add: Option<wire::RoomMenu>,
-) -> wire::RoomBlock {
+pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wire::RoomBlock {
+    let heading = if items.is_empty() {
+        String::new()
+    } else {
+        shared::footer_attachments_count(EN, items.len() as u64)
+    };
     block(B::Attachments(wire::RoomAttachments {
-        heading: heading.to_owned(),
+        heading,
         items,
         add,
         next_page_selector_id: String::new(),
@@ -680,13 +729,14 @@ pub fn attachments(
 }
 
 #[must_use]
-pub fn linked(
-    heading: &str,
-    items: Vec<wire::RoomRow>,
-    add: Option<wire::RoomAction>,
-) -> wire::RoomBlock {
+pub fn linked(items: Vec<wire::RoomRow>, add: Option<wire::RoomAction>) -> wire::RoomBlock {
+    let heading = if items.is_empty() {
+        String::new()
+    } else {
+        shared::footer_linked_to(EN)
+    };
     block(B::Linked(wire::RoomLinked {
-        heading: heading.to_owned(),
+        heading,
         items,
         add,
         next_page_selector_id: String::new(),

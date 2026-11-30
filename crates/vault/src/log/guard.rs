@@ -94,6 +94,8 @@ pub struct Pending {
     quiet: bool,
     /// Who made the commit: see [`CommitTx::set_actor`].
     actor: crate::history::Actor,
+    /// Entities whose newest version was unwound by an undo, so settling skips them.
+    unwound: BTreeSet<String>,
 }
 
 impl Pending {
@@ -168,6 +170,10 @@ impl<'conn> CommitTx<'conn> {
     /// leaves asks the history with the same facts ([`crate::history::head_after`]).
     pub(crate) fn settling_as(&self) -> crate::history::Settling {
         self.pending.borrow().settling()
+    }
+
+    pub(crate) fn mark_unwound(&self, id: &str) {
+        self.pending.borrow_mut().unwound.insert(id.to_owned());
     }
 
     /// Stamp an entity as changed: `updated_at`, and a place on the
@@ -452,11 +458,18 @@ impl Vault {
             // The history is part of the commit too: the states it replaced are kept with the
             // change that replaced them, or neither lands.
             let settling = self.pending.borrow().settling();
-            let settled_entities = if auto.history.is_empty() {
+            let history_ids: BTreeSet<String> = {
+                let pending = self.pending.borrow();
+                auto.history
+                    .into_iter()
+                    .filter(|id| !pending.unwound.contains(id))
+                    .collect()
+            };
+            let settled_entities = if history_ids.is_empty() {
                 Vec::new()
             } else {
                 let snapshot = self.snapshot_connection()?;
-                crate::history::settle(&connection, &snapshot, &auto.history, &now, &settling)?
+                crate::history::settle(&connection, &snapshot, &history_ids, &now, &settling)?
             };
             let now_ms = crate::clock::parse_iso_ms(&now).unwrap_or_else(|| self.clock().now_ms());
             bump_writes(&connection, &census, now_ms)?;

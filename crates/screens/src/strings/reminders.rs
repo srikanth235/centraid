@@ -27,8 +27,6 @@ catalog! {
     plain alert_at_due_time = ("At due time", "At due time");
     counted alert_minutes_before = ("{n} min before", "{n} min before");
     plain section_series = ("Series", "Series");
-    plain section_attachments = ("Attachments", "Attachments");
-    plain section_linked = ("Linked", "Linked");
     plain section_mentioned = ("Mentioned in", "Mentioned in");
     plain earlier_versions_label = ("Earlier versions", "Earlier versions");
     plain search_placeholder = ("Search Reminders", "Search Reminders");
@@ -99,7 +97,6 @@ catalog! {
     plain discard_confirm = ("Discard", "Discard");
     plain discard_keep = ("Keep editing", "Keep editing");
     plain error_not_found = ("Reminder not found.", "Reminder not found.");
-    plain trash_title = ("Reminders trash", "Reminders trash");
     plain purge_title = ("Erase forever?", "Erase forever?");
     plain purge_body = ("This item leaves this vault for good.", "This item leaves this vault for good.");
     plain trash_list_title = ("Move list to trash?", "Move list to trash?");

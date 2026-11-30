@@ -64,7 +64,7 @@ final class ScreenStore: ObservableObject {
     var onOpenRoute: ((Centraid_Core_V1_Route) -> Void)?
     /// Receives Home's appearance setting.
     var onHomeScheme: ((Centraid_Core_V1_HomeScheme) -> Void)?
-    /// Called after Home's first view arrives.
+    /// Called once Home is on the navigation stack.
     var onHomeAppeared: (() -> Void)?
     /// Called when the core closes screen instances.
     var onClosed: (([UInt64]) -> Void)?
@@ -349,6 +349,10 @@ final class ScreenStore: ObservableObject {
         for view in update.views
         where !closed.contains(view.instance) && view.revision > (views[view.instance]?.revision ?? 0) {
             views[view.instance] = view
+        }
+        if let home = homeInstance, homeTold != home {
+            homeTold = home
+            onHomeAppeared?()
         }
         for effect in update.effects { enqueue(effect) }
     }

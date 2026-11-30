@@ -93,12 +93,12 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
                         action,
                     )
                     .selected(selected)
-                    .meta(if target.in_earlier_version {
-                        "In an earlier version"
+                    .meta(&if target.in_earlier_version {
+                        shared::search_in_earlier_version(EN)
                     } else if target.snippet.is_empty() {
-                        heading.as_str()
+                        String::new()
                     } else {
-                        &target.snippet
+                        excerpt(&target.snippet)
                     })
                     .into_block()
                 })
@@ -113,6 +113,170 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
             section.into_block()
         })
         .collect()
+}
+
+const APP_ORDER: [&str; 10] = [
+    "photos",
+    "docs",
+    "calendar",
+    "reminders",
+    "notes",
+    "people",
+    "money",
+    "health",
+    "locker",
+    "chat",
+];
+
+fn app_of(kind: &str) -> &'static str {
+    match kind {
+        "thread" => "chat",
+        _ => centraid_domain::KINDS
+            .iter()
+            .find(|decl| decl.id == kind)
+            .map_or("", |decl| decl.app),
+    }
+}
+
+fn app_label(app: &str) -> String {
+    use crate::strings::{home as home_words, room as room_words};
+    match app {
+        "photos" => home_words::app_photos(EN),
+        "docs" => home_words::app_docs(EN),
+        "calendar" => home_words::app_calendar(EN),
+        "reminders" => home_words::app_reminders(EN),
+        "notes" => home_words::app_notes(EN),
+        "people" => home_words::app_people(EN),
+        "money" => room_words::home_money_tile(EN),
+        "health" => home_words::app_health(EN),
+        "locker" => room_words::home_locker_tile(EN),
+        "chat" => home_words::band_chat(EN),
+        _ => crate::strings::enum_words(app),
+    }
+}
+
+fn kind_icon(kind: &str) -> &'static str {
+    match kind {
+        "note" => "FileText",
+        "document" => "FileEdit",
+        "event" => "CalendarBlank",
+        "task" => "CheckCircle",
+        "person" => "User",
+        "locker_item" => "Key",
+        "txn" | "account" => "Coin",
+        "workout" => "Gym",
+        "thread" => "MessageCircle",
+        _ => "Search",
+    }
+}
+
+pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
+    let mut by_app: BTreeMap<usize, (&str, Vec<centraid_search::Target>)> = BTreeMap::new();
+    for target in ui.search_hits().iter().cloned() {
+        if is_container(&target.entity) {
+            continue;
+        }
+        let app = app_of(&target.entity);
+        let rank = APP_ORDER
+            .iter()
+            .position(|known| *known == app)
+            .unwrap_or(APP_ORDER.len());
+        by_app
+            .entry(rank)
+            .or_insert_with(|| (app, Vec::new()))
+            .1
+            .push(target);
+    }
+    let last = by_app.len();
+    by_app
+        .into_values()
+        .enumerate()
+        .map(|(index, (app, targets))| {
+            let count = targets.len().to_string();
+            let rows = targets
+                .into_iter()
+                .map(|target| {
+                    let route = if target.in_earlier_version {
+                        home::route_for_versions(&target.entity, &target.id)
+                    } else {
+                        home::route_for_entity(&target.entity, &target.id)
+                    };
+                    let kind = home::kind_label(&target.entity);
+                    let meta = if target.in_earlier_version {
+                        fill(&shared::search_kind_earlier(EN), &[("kind", &kind)])
+                    } else {
+                        kind
+                    };
+                    let mark = if target.entity == "photo" {
+                        blocks::thumb_mark(&target.id, &target.title, app)
+                    } else {
+                        blocks::glyph_mark(kind_icon(&target.entity), app)
+                    };
+                    blocks::row(
+                        sel,
+                        &format!("search/hit/{}", target.id),
+                        &target.title,
+                        Handler::Open(route),
+                    )
+                    .meta(&meta)
+                    .mark(mark)
+                    .into_block()
+                })
+                .collect::<Vec<_>>();
+            let section = blocks::section(sel, &format!("search/section/{app}"), &app_label(app))
+                .count_label(&count)
+                .hue(app)
+                .blocks(rows);
+            let section = if index + 1 == last && ui.search_next().is_some() {
+                section.next_page(sel, "search/more")
+            } else {
+                section
+            };
+            section.into_block()
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn ask_row(sel: &mut Sel, term: &str) -> Option<wire::RoomRow> {
+    let term = term.trim();
+    if term.is_empty() {
+        return None;
+    }
+    Some(
+        blocks::row(
+            sel,
+            "search/ask",
+            &fill(&shared::search_ask_about(EN), &[("term", term)]),
+            Handler::Ask(term.to_owned()),
+        )
+        .mark(blocks::glyph_mark("NewChat", ""))
+        .build(),
+    )
+}
+
+/// A search excerpt as a member reads it: the match markers `⟦…⟧` and a note link's `[[…]]`
+/// dropped, the words kept.
+#[must_use]
+pub fn excerpt(snippet: &str) -> String {
+    unlinked(&snippet.replace(['⟦', '⟧'], ""))
+}
+
+/// `[[Lisbon]]` as `Lisbon`; a `[[` with no `]]` after it is a word a member typed and stays.
+#[must_use]
+pub fn unlinked(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find("[[") {
+        let Some(close) = rest[open + 2..].find("]]") else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        out.push_str(&rest[open + 2..open + 2 + close]);
+        rest = &rest[open + 2 + close + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Add the Ask row and any correction to the shared search field.
@@ -138,20 +302,7 @@ pub fn decorate(sel: &mut Sel, search: &mut wire::RoomSearch, ui: &Ui) {
             &[("corrected", ui.search_corrected())],
         );
     }
-    if !ui.search_term().trim().is_empty() {
-        search.ask = Some(
-            blocks::row(
-                sel,
-                "search/ask",
-                &fill(
-                    &shared::search_ask_about(EN),
-                    &[("term", ui.search_term().trim())],
-                ),
-                Handler::Ask(ui.search_term().trim().to_owned()),
-            )
-            .build(),
-        );
-    }
+    search.ask = ask_row(sel, ui.search_term());
 }
 
 /// Resolve matching titles for kinds intentionally left out of FTS. The registered query applies
@@ -239,4 +390,23 @@ fn is_container(kind: &str) -> bool {
 
 fn unavailable() -> String {
     "Search is unavailable right now. Try again.".to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{excerpt, unlinked};
+
+    #[test]
+    fn an_excerpt_shows_words_not_markers() {
+        assert_eq!(
+            excerpt("we drive to the ⟦cabin⟧ by the lake"),
+            "we drive to the cabin by the lake"
+        );
+        assert_eq!(excerpt("after ⟦[[Walks]]⟧ today"), "after Walks today");
+        assert_eq!(
+            unlinked("Type [[ in a note to link to another one."),
+            "Type [[ in a note to link to another one."
+        );
+        assert_eq!(unlinked("see [[A]] and [[B]]"), "see A and B");
+    }
 }

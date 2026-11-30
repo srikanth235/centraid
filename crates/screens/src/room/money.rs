@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, money as reads};
-use centraid_domain::money::{self as fmt_money, Amount};
+use centraid_domain::money as fmt_money;
 use centraid_domain::read::{Args, Read};
 use centraid_vault::commands::txn_import::{
     self as statement_import, ImportRow, SignChoice, csv as statement_csv, date::DateOrder,
@@ -181,12 +181,8 @@ pub fn registry() -> Registry {
                         words::title(EN),
                     )));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(super::versions::page(
-                        &format!("money/txn/{id}/versions"),
-                        id,
-                        &words::title(EN),
-                    ));
+                if let Some(page) = super::versions::resolve("money/txn", rest, &words::title(EN)) {
+                    return Some(page);
                 }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(TxnForm::edit_txn(id.to_owned())));
@@ -305,7 +301,10 @@ fn save_last_used_account(door: &dyn Door, account_id: &str) {
 
 pub(super) fn fmt_minor(minor: i64, currency: &str) -> String {
     let exp = u32::from(fmt_money::minor_units(currency));
-    fmt_money::format(&Amount::new(minor, currency, exp), LOCALE_TAG)
+    crate::kit::money::display(
+        &crate::kit::money::Amount::new(minor, currency, exp),
+        LOCALE_TAG,
+    )
 }
 
 fn activity_row(
@@ -536,7 +535,10 @@ fn day_words(day: &str) -> String {
 
 fn fmt_minor_signed(minor: i64, currency: &str) -> String {
     let exp = u32::from(fmt_money::minor_units(currency));
-    fmt_money::format_signed(&Amount::new(minor, currency, exp), LOCALE_TAG)
+    crate::kit::money::display_signed(
+        &crate::kit::money::Amount::new(minor, currency, exp),
+        LOCALE_TAG,
+    )
 }
 
 fn epoch_ms_to_ymd(ms: i64) -> (i32, u32, u32) {
@@ -614,7 +616,14 @@ pub(super) fn month_spend(
         return Ok(None);
     }
     Ok(Some((
-        format!("{currency} {}", fmt_minor(outflow, &currency)),
+        crate::kit::money::compact(
+            &crate::kit::money::Amount::new(
+                outflow,
+                &currency,
+                u32::from(fmt_money::minor_units(&currency)),
+            ),
+            LOCALE_TAG,
+        ),
         crate::kit::civil::month_name(EN, m),
     )))
 }
@@ -651,10 +660,10 @@ fn account_type_label(code: &str) -> String {
     match code {
         "checking" => words::type_checking(EN),
         "savings" => words::type_savings(EN),
-        "credit" => words::type_credit(EN),
+        "credit" | "credit_card" => words::type_credit(EN),
         "cash" => words::type_cash(EN),
         "investment" => words::type_investment(EN),
-        other => other.to_owned(),
+        other => crate::strings::enum_words(other),
     }
 }
 
@@ -664,105 +673,117 @@ pub(super) fn money_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
             sel,
             "tab/activity",
             &words::tab_activity(EN),
-            "Activity",
+            "ListDots",
             active_tab == MONEY,
         ),
         frame::tab(
             sel,
             "tab/spending",
             &words::tab_spending(EN),
-            "BarChart2",
+            "Pie",
             active_tab == SPENDING,
         ),
         frame::tab(
             sel,
             "tab/cashflow",
             &words::tab_cashflow(EN),
-            "Coin",
+            "BarChart2",
             active_tab == CASHFLOW,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
+    use super::more::row;
     let more_items = vec![
-        blocks::menu_item(
-            sel,
-            "more/new-txn",
-            &words::add_txn(EN),
-            Handler::Open(NEW_TXN.to_owned()),
-        ),
-        blocks::menu_item(
+        row(
             sel,
             "more/accounts",
             &words::more_accounts(EN),
+            &words::more_accounts_meta(EN),
+            "Receipt",
             Handler::Open(ACCOUNTS.to_owned()),
         ),
-        blocks::menu_item(
-            sel,
-            "more/budgets",
-            &words::more_budgets(EN),
-            Handler::Open(BUDGETS.to_owned()),
-        ),
-        blocks::menu_item(
-            sel,
-            "more/rules",
-            &words::more_rules(EN),
-            Handler::Open(RULES.to_owned()),
-        ),
-        blocks::menu_item(
+        row(
             sel,
             "more/categories",
             &words::more_categories(EN),
+            &words::more_categories_meta(EN),
+            "Tag",
             Handler::Open(CATEGORIES.to_owned()),
         ),
-        blocks::menu_item(
+        row(
             sel,
-            "more/transfers",
-            &words::more_transfers(EN),
-            Handler::Open(TRANSFERS.to_owned()),
+            "more/rules",
+            &words::more_rules(EN),
+            &words::more_rules_meta(EN),
+            "Sliders",
+            Handler::Open(RULES.to_owned()),
         ),
-        blocks::menu_item(
+        row(
             sel,
-            "more/dismissals",
-            &words::more_dismissals(EN),
-            Handler::Open(DISMISSALS.to_owned()),
+            "more/budgets",
+            &words::more_budgets(EN),
+            &words::more_budgets_meta(EN),
+            "BarChart2",
+            Handler::Open(BUDGETS.to_owned()),
         ),
-        blocks::menu_item(
-            sel,
-            "more/match-lines",
-            &words::more_match_lines(EN),
-            Handler::Open(super::money_metrics::MATCH_ACCOUNTS.to_owned()),
-        ),
-        blocks::menu_item(
+        row(
             sel,
             "more/recurring",
             &words::more_recurring(EN),
+            &words::more_recurring_meta(EN),
+            "Repeat",
             Handler::Open(super::money_metrics::RECURRING.to_owned()),
         ),
-        blocks::menu_item(
+        row(
+            sel,
+            "more/transfers",
+            &words::more_transfers(EN),
+            &words::more_transfers_meta(EN),
+            "SwitchVert",
+            Handler::Open(TRANSFERS.to_owned()),
+        ),
+        row(
+            sel,
+            "more/new-txn",
+            &words::add_txn(EN),
+            &words::more_add_txn_meta(EN),
+            "Plus",
+            Handler::Open(NEW_TXN.to_owned()),
+        ),
+        row(
+            sel,
+            "more/match-lines",
+            &words::more_match_lines(EN),
+            &words::more_match_lines_meta(EN),
+            "List",
+            Handler::Open(super::money_metrics::MATCH_ACCOUNTS.to_owned()),
+        ),
+        row(
+            sel,
+            "more/dismissals",
+            &words::more_dismissals(EN),
+            &words::more_dismissals_meta(EN),
+            "X",
+            Handler::Open(DISMISSALS.to_owned()),
+        ),
+        row(
             sel,
             "more/import-csv",
             &words::more_import_csv(EN),
+            &words::more_import_meta(EN),
+            "Download",
             Handler::Open(IMPORT_CSV.to_owned()),
         ),
-        blocks::menu_item(
+        row(
             sel,
             "more/export",
             &words::more_export(EN),
+            &words::more_export_meta(EN),
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), Vec::new(), more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -832,12 +853,6 @@ fn txn_row_menu(sel: &mut Sel, txn: &reads::TxnSummary) -> wire::RoomMenu {
                 words::menu_star(EN)
             },
             Handler::Act(star_act),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/organize"),
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(id))),
         ),
         blocks::menu_item(
             sel,
@@ -2090,7 +2105,7 @@ impl RoomScreen for TxnDetailRoom {
         let transfers = required_rows!(&reads::TXN_TRANSFER, Args::new().text("txn", &self.id));
         let linked_ids = required_rows!(&reads::LINKED, Args::new().text("id", &self.id));
         let mentioned = required_rows!(&reads::MENTIONED_IN, Args::new().text("id", &self.id));
-        let attached = required_rows!(&reads::ATTACHMENTS, Args::new().text("id", &self.id));
+        let attached = required_rows!(&entity_reads::ATTACHMENTS, Args::new().text("id", &self.id));
         let rev_count = match b.run(&reads::REVISIONS_COUNT, &Args::new().text("id", &self.id)) {
             Ok(answer) => answer.rows.into_iter().next().map_or(0, |count| count.0),
             Err(_) => {
@@ -2119,7 +2134,7 @@ impl RoomScreen for TxnDetailRoom {
             &mut b.sel,
             "menu/trash",
             &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] }))),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
         );
         trash_item.destructive = true;
         let mut menu_items = vec![
@@ -2155,12 +2170,6 @@ impl RoomScreen for TxnDetailRoom {
             ));
         }
         menu_items.push(trash_item);
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
-            "menu/organize",
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
-        ));
         let page_menu = blocks::menu(
             "txn/menu",
             vec![blocks::menu_section("", menu_items)],
@@ -2355,41 +2364,16 @@ impl RoomScreen for TxnDetailRoom {
         let att_rows: Vec<wire::RoomRow> = attached
             .iter()
             .map(|item| {
-                blocks::still_row(&mut b.sel, &format!("attached/{}", item.id), &item.title).build()
+                super::attachments::item(
+                    &mut b.sel,
+                    item,
+                    Handler::Open(super::home::route_for_entity(&item.kind, &item.id)),
+                    "money",
+                )
             })
             .collect();
-        let attach_menu = blocks::menu(
-            "attachments/add",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "attachments/scan",
-                        &words::attach_scan(EN),
-                        Handler::Tag("attach:scan".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "attachments/file",
-                        &words::attach_file(EN),
-                        Handler::Tag("attach:file".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "attachments/photo",
-                        &words::attach_photo(EN),
-                        Handler::Tag("attach:photo".to_owned()),
-                    ),
-                ],
-            )],
-            &mut b.sel,
-        );
-        blocks_out.push(blocks::attachments(
-            &words::footer_attachments(EN),
-            att_rows,
-            Some(attach_menu),
-        ));
+        let attach_menu = super::attachments::add_menu(&mut b.sel);
+        blocks_out.push(blocks::attachments(att_rows, Some(attach_menu)));
 
         let mut linked_rows = Vec::new();
         for link in &linked_ids {
@@ -2410,7 +2394,6 @@ impl RoomScreen for TxnDetailRoom {
             }
         }
         blocks_out.push(blocks::linked(
-            &words::footer_linked(EN),
             linked_rows,
             Some(blocks::action(
                 &mut b.sel,
@@ -4489,7 +4472,7 @@ impl RoomScreen for AccountDetailRoom {
         let trash_handler = if line_count > 0 {
             Handler::Open(format!("money/account/{}/trash-confirm", self.id))
         } else {
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })))
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back())
         };
         let mut trash_item = blocks::menu_item(
             &mut b.sel,
@@ -5061,6 +5044,7 @@ struct BudgetsRoom {
     category_id: String,
     amount_minor: i64,
     carry: bool,
+    shown: Vec<(String, i64, bool)>,
 }
 
 impl BudgetsRoom {
@@ -5121,6 +5105,10 @@ impl RoomScreen for BudgetsRoom {
             self.category_id = first.id.clone();
         }
 
+        self.shown = budgets
+            .iter()
+            .map(|bg| (bg.category_id.clone(), bg.amount_minor, bg.carry))
+            .collect();
         let mut blocks_out = Vec::new();
         if budgets.is_empty() {
             blocks_out.push(blocks::empty(
@@ -5175,14 +5163,7 @@ impl RoomScreen for BudgetsRoom {
                     &mut b.sel,
                     &format!("budget/{}", bg.category_id),
                     &bg.category_title,
-                    Handler::Act(Act::new(
-                        "budget.set_carry",
-                        json!({
-                            "category_id": bg.category_id,
-                            "month": bg.month,
-                            "carry": !bg.carry,
-                        }),
-                    )),
+                    Handler::Tag(format!("budget:open:{}", bg.category_id)),
                 )
                 .meta(&format!(
                     "{} / {}",
@@ -5260,6 +5241,16 @@ impl RoomScreen for BudgetsRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(category) = tag.strip_prefix("budget:open:") {
+            if let Some((id, amount, carry)) =
+                self.shown.iter().find(|(id, _, _)| id == category).cloned()
+            {
+                self.category_id = id;
+                self.amount_minor = amount;
+                self.carry = carry;
+            }
+            return Outcome::default();
+        }
         match tag {
             "category" => {
                 if let Input::Option(opt) = input {
@@ -5471,16 +5462,22 @@ impl RoomScreen for RulesRoom {
                         )],
                         &mut b.sel,
                     );
-                    blocks::still_row(&mut b.sel, &format!("rule/{}", r.id), title)
-                        .meta(&format!("{text} → {}", r.category_title))
-                        .menu(menu)
-                        .swipe(
-                            &mut b.sel,
-                            &format!("rule/{}/delete", r.id),
-                            &shared::kit_delete(EN),
-                            Handler::Act(Act::new("rule.delete", json!({ "id": r.id }))),
-                        )
-                        .into_block()
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("rule/{}", r.id),
+                        title,
+                        Handler::Open(format!("money/rule/{}/edit", r.id)),
+                    )
+                    .meta(&format!("{text} → {}", r.category_title))
+                    .chevron()
+                    .menu(menu)
+                    .swipe(
+                        &mut b.sel,
+                        &format!("rule/{}/delete", r.id),
+                        &shared::kit_delete(EN),
+                        Handler::Act(Act::new("rule.delete", json!({ "id": r.id }))),
+                    )
+                    .into_block()
                 })
                 .collect();
             blocks_out.push(
@@ -5763,7 +5760,7 @@ impl RoomScreen for CategoriesRoom {
                         &mut b.sel,
                     );
                     blocks::still_row(&mut b.sel, &format!("cat/{}", c.id), &c.title)
-                        .menu(menu)
+                        .menu_key(menu)
                         .into_block()
                 })
                 .collect();
@@ -6796,13 +6793,7 @@ impl RoomScreen for MoneyTrash {
                 .rows
                 .iter()
                 .map(|row| {
-                    let deleted = row.deleted_at.get(..10).unwrap_or(&row.deleted_at);
-                    let erased = row.purge_at.get(..10).unwrap_or(&row.purge_at);
-                    let meta = format!(
-                        "{} {deleted} · {} {erased}",
-                        shared::trash_deleted(EN),
-                        shared::trash_erased(EN)
-                    );
+                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
@@ -6822,7 +6813,7 @@ impl RoomScreen for MoneyTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("Coin", "money"),
                 rows,
                 Some(empty_action),
             );
@@ -6834,7 +6825,7 @@ impl RoomScreen for MoneyTrash {
             vec![blocks::trash_block(trash)]
         };
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
             .build()

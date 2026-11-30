@@ -9,7 +9,7 @@
 //! seed is kept without a word at creation: in the synchronised store (iCloud Keychain, Google's
 //! Block Store) when it will take it, else on this phone alone, and the first backup raises
 //! `RecoveryKeyPrompt` (`backup::home`) when no synchronised copy exists. Only a vault on its own
-//! key SHOWS the words once on a secure screen and waits for "I've saved it". A phone whose seed
+//! key SHOWS the words once on a secure screen and waits for "I’ve saved it". A phone whose seed
 //! is its own makes the vault at the next index with no words at all. A phone
 //! holding a seed that arrived from elsewhere is sent to restore first.
 //!

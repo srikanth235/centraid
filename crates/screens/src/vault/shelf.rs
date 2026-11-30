@@ -70,8 +70,8 @@ use crate::custody::secrets::{VaultKey, VaultSecrets};
 use crate::passes::{Held, Holdings};
 use crate::strings::{self, Locale, custody as custody_words, fill};
 
-/// What the demo seed's vaults are indexed at: `seed-demo-vault` seals under the
-/// public all-`abandon` words at index 0.
+/// What the demo seed's vaults are indexed at: `demo-vault.sh` seals under the
+/// public 24 demo words (`DEMO_WORDS` in `centraid-nativetools`) at index 0.
 pub const DEV_INDEX: u32 = 0;
 
 /// How a freshly opened core is made ready (its byte store, an engine): the
@@ -296,7 +296,8 @@ impl Shelf {
                 named
             });
             let Some((vault_id, name)) = named else {
-                if marker.is_some() {
+                // A DAMAGED FILE IS THE MEMBER'S DATA (#1214, S-1), kept for the restore over it.
+                if marker.is_some() && !damaged(&file) {
                     files::delete_vault(&front.dir, &file);
                     writes.extend(self.released(marker.as_ref()));
                 }
@@ -1457,6 +1458,13 @@ fn identify(core: &Handle) -> Option<(String, String)> {
 /// Close a core and fold its log into the file, so what is on disk is the whole
 /// vault and a directory about to be deleted or a file about to be reopened has
 /// no other connection open on it.
+fn damaged(file: &Path) -> bool {
+    matches!(
+        centraid_vault::Vault::open(file),
+        Err(centraid_vault::VaultError::Damaged { .. })
+    )
+}
+
 fn shut(core: &Handle) {
     core.close();
     let _ = core.close_file();

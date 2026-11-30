@@ -12,6 +12,7 @@ use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use crate::kit::rich_text;
 use crate::strings::{Locale, docs as words, fill, home as home_words, shared};
 
 pub const DOCS: &str = "docs";
@@ -98,8 +99,13 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(TextDocForm::edit_doc(id.to_owned())));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(Box::new(DocVersions { id: id.to_owned() }));
+                if let Some(page) = super::versions::resolve_restoring(
+                    "docs/doc",
+                    rest,
+                    &words::title(EN),
+                    "document.restore_version",
+                ) {
+                    return Some(page);
                 }
                 return Some(Box::new(DocDetail {
                     id: rest.to_owned(),
@@ -179,34 +185,26 @@ fn docs_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             active_tab == FOLDERS,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
-    let mut more_items = vec![
-        blocks::menu_item(
+    let more_items = vec![
+        super::more::row(
             sel,
             "more/followed",
             &words::more_followed(EN),
+            &words::more_followed_meta(EN),
+            "Folder",
             Handler::Open(FOLLOWED.to_owned()),
         ),
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            &words::more_export_meta(EN),
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    more_items.splice(0..0, follow_rows);
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -266,12 +264,6 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
             &format!("{prefix}/{id}/menu/open"),
             &words::menu_open(EN),
             Handler::Open(format!("docs/doc/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/organize"),
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(id))),
         ),
         blocks::menu_item(
             sel,
@@ -1422,7 +1414,7 @@ impl TextDocForm {
         if self.body_dirty {
             input["body_text"] = json!(e.ui.fields.value("body").unwrap_or(""));
         }
-        match e.door.act(&Act::new("document.edit", input)) {
+        match e.door.act(&Act::new("document.edit", input).quiet()) {
             Ok(done) => {
                 if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64()) {
                     self.expected_rev = Some(rev);
@@ -1443,6 +1435,51 @@ impl TextDocForm {
 
 struct DocDetail {
     id: String,
+}
+
+/// A document whose text is Markdown, read as such; any other text is drawn as written.
+fn is_markdown(media_type: &str, title: &str) -> bool {
+    let lower = title.to_ascii_lowercase();
+    media_type.to_ascii_lowercase().contains("markdown")
+        || lower.ends_with(".md")
+        || lower.ends_with(".markdown")
+}
+
+impl DocDetail {
+    /// Flip one checklist item in the document's text and save it as an edit of the document.
+    fn toggle(&mut self, e: &mut Event<'_>, line: &str) -> Outcome {
+        let Ok(reader) = e.door.reader() else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let doc = reader
+            .run(&reads::BY_ID, &Args::new().text("id", &self.id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next());
+        let rev = reader
+            .run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            )
+            .ok()
+            .and_then(|answer| answer.rows.first().map(|row| row.seq));
+        let flipped = doc.as_ref().and_then(|doc| {
+            let body = doc.body_text.as_deref()?;
+            rich_text::toggle(body, line.parse().ok()?)
+        });
+        let (Some(doc), Some(rev), Some(body)) = (doc, rev, flipped) else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let input = json!({
+            "id": self.id,
+            "title": doc.title,
+            "body_text": body,
+            "expected_rev": rev,
+        });
+        match e.door.act(&Act::new("document.edit", input).quiet()) {
+            Ok(done) => Outcome::done(&words::doc_saved(EN), done.undo),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
 }
 
 impl RoomScreen for DocDetail {
@@ -1475,6 +1512,34 @@ impl RoomScreen for DocDetail {
         };
 
         let mut content = Vec::new();
+        let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
+        let mut text_block = None;
+        if let Some(body) = doc.body_text.as_deref().filter(|s| !s.is_empty()) {
+            if is_markdown(&doc.media_type, &doc.title) {
+                let mut check = |sel: &mut Sel, line: usize| -> String {
+                    sel.on(
+                        format!("check/{line}"),
+                        Handler::Tag(format!("check:{line}")),
+                    )
+                };
+                let rich = rich_text::wire_lines(
+                    &mut b.sel,
+                    body,
+                    |_, _| rich_text::LinkTarget {
+                        kind: wire::RoomRichSpanKind::Link,
+                        hue_key: String::new(),
+                        selector_id: String::new(),
+                    },
+                    text_doc.then_some(&mut check as rich_text::CheckSelector<'_>),
+                );
+                text_block = Some(blocks::rich_prose(body, rich));
+            } else {
+                text_block = Some(blocks::prose(body));
+            }
+        }
+        if text_doc {
+            content.extend(text_block.take());
+        }
         let facts = vec![
             blocks::fact(
                 &words::fact_type(EN),
@@ -1502,10 +1567,7 @@ impl RoomScreen for DocDetail {
                 .block(blocks::facts(facts))
                 .into_block(),
         );
-
-        if let Some(body) = doc.body_text.as_deref().filter(|s| !s.is_empty()) {
-            content.push(blocks::prose(body));
-        }
+        content.extend(text_block);
 
         if let Ok(head) = b.run(
             &entity_reads::REVISION_HEAD,
@@ -1550,11 +1612,7 @@ impl RoomScreen for DocDetail {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            content.push(blocks::linked(
-                &words::footer_linked(EN),
-                linked_rows,
-                Some(add_link),
-            ));
+            content.push(blocks::linked(linked_rows, Some(add_link)));
         }
 
         if let Ok(backlinks) = b.run(
@@ -1616,12 +1674,6 @@ impl RoomScreen for DocDetail {
         ));
         menu_items.push(blocks::menu_item(
             &mut b.sel,
-            "header/menu/organize",
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
-        ));
-        menu_items.push(blocks::menu_item(
-            &mut b.sel,
             "header/menu/download",
             &words::menu_download(EN),
             Handler::Tag("download".to_owned()),
@@ -1671,6 +1723,9 @@ impl RoomScreen for DocDetail {
         if let Some(out) = super::export::handle(e, tag, input) {
             return out;
         }
+        if let Some(line) = tag.strip_prefix("check:") {
+            return self.toggle(e, line);
+        }
         match tag {
             "download" => {
                 let reader = match e.door.reader() {
@@ -1718,67 +1773,6 @@ impl RoomScreen for DocDetail {
             }
             _ => Outcome::default(),
         }
-    }
-}
-
-struct DocVersions {
-    id: String,
-}
-
-impl RoomScreen for DocVersions {
-    fn key(&self) -> String {
-        format!("docs/doc/{}/versions", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let revisions = match b.run(&entity_reads::REVISIONS, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::versions_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let mut content = Vec::new();
-        if revisions.is_empty() {
-            content.push(blocks::empty(
-                glyph("History", "docs"),
-                &words::empty_versions_title(EN),
-                &words::empty_versions_body(EN),
-                None,
-            ));
-        } else {
-            let rows: Vec<_> = revisions
-                .iter()
-                .map(|rev| {
-                    let seq = rev.seq;
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("rev/{seq}"),
-                        &short_day(b.door, &rev.at),
-                        Handler::Act(Act::new(
-                            "document.restore_version",
-                            json!({ "id": self.id, "seq": seq }),
-                        )),
-                    )
-                    .meta(&rev.actor)
-                    .trailing(&words::menu_restore_version(EN), wire::RoomTone::Accent)
-                    .into_block()
-                })
-                .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/versions", &words::section_versions(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
-        }
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::versions_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(content)
-            .build()
     }
 }
 
@@ -1911,13 +1905,7 @@ impl RoomScreen for DocsTrash {
                     } else {
                         row.title.clone()
                     };
-                    let meta = format!(
-                        "{} {} · {} {}",
-                        shared::trash_deleted(EN),
-                        &short_day(b.door, &row.deleted_at),
-                        shared::trash_erased(EN),
-                        short_day(b.door, &row.purge_at)
-                    );
+                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
@@ -1937,7 +1925,7 @@ impl RoomScreen for DocsTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("FileEdit", "docs"),
                 rows,
                 Some(empty_btn),
             );
@@ -1949,7 +1937,7 @@ impl RoomScreen for DocsTrash {
             content.push(blocks::trash_block(trash));
         }
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(content)
             .build()

@@ -3,6 +3,8 @@ catalog! {
     plain tab_items = ("Items", "Items");
     plain tab_starred = ("Starred", "Starred");
     plain more_alerts = ("Expiry alerts", "Expiry alerts");
+    plain more_alerts_meta = ("Before a card or document expires", "Before a card or document expires");
+    plain more_lock_meta = ("Cover every item now", "Cover every item now");
     counted selected_count = ("1 selected", "{n} selected");
     plain menu_select = ("Select", "Select");
 
@@ -107,8 +109,6 @@ catalog! {
     plain field_kind_sealed = ("Secret", "Secret");
     plain field_kind_otp = ("One-time code", "One-time code");
 
-    plain linked_heading = ("Linked", "Linked");
-    plain attachments_heading = ("Attachments", "Attachments");
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
     plain earlier_versions_summary = ("Earlier versions", "Earlier versions");
     plain versions_title = ("Earlier versions", "Earlier versions");
@@ -116,5 +116,7 @@ catalog! {
     plain versions_empty_body = ("Changes to this item appear here.", "Changes to this item appear here.");
     plain version_restore = ("Restore", "Restore");
     plain version_restored = ("Version restored", "Version restored");
+    plain versions_hidden_note = ("Earlier passwords stay hidden until you reveal them.", "Earlier passwords stay hidden until you reveal them.");
+    plain version_read_only = ("Read only. Restore this version to use it.", "Read only. Restore this version to use it.");
     plain trash_purge_body = ("It leaves this vault for good. This cannot be undone.", "It leaves this vault for good. This cannot be undone.");
 }

@@ -396,6 +396,8 @@ final class RoomStore: ObservableObject {
         return masked
     }
 
+    private var sendChain: Task<Void, Never>?
+
     func send(instance: UInt64, event: Centraid_Core_V1_RoomEvent.OneOf_Kind) {
         var roomEvent = Centraid_Core_V1_RoomEvent()
         roomEvent.kind = event
@@ -404,7 +406,11 @@ final class RoomStore: ObservableObject {
         send.event = roomEvent
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .send(send)
-        Task { [weak self] in
+        // In order, one at a time: a form's last field change must reach the core before the Save
+        // tap that follows it, or the save reads the field as it was.
+        let previous = sendChain
+        sendChain = Task { [weak self] in
+            await previous?.value
             await self?.sendRoomRequest(roomReq, instance: send.instance)
         }
     }

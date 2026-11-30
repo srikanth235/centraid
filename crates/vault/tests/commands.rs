@@ -120,6 +120,9 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "thread.save_turn",
         "thread.settle_proposal",
         "thread.clear",
+        "task_list.section_add",
+        "task_list.section_edit",
+        "task_list.section_remove",
     ] {
         assert!(names.contains(&expected), "`{expected}` is not registered");
     }
@@ -146,6 +149,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
                 "alert",
                 "event",
                 "task",
+                "task_list",
                 "person",
                 "touch",
                 "account",

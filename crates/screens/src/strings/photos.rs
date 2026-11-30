@@ -93,7 +93,6 @@ catalog! {
     plain fact_address = ("Address", "Address");
     plain fact_locality = ("Area", "Area");
 
-    plain footer_linked = ("Linked", "Linked");
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
 

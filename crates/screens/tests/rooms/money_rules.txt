@@ -4,7 +4,7 @@ room pushed_page key="money/rules"
   ready
     section #section/rules "Rules"
       trailing "Apply rules" sym="CheckCircle" #rules/apply
-      row #rule/01900000-0000-7000-8000-000000000401 "Market Fresh" meta="MKT FRESH → Groceries" swipe="Delete" #rule/01900000-0000-7000-8000-000000000401/delete
+      row #rule/01900000-0000-7000-8000-000000000401 "Market Fresh" meta="MKT FRESH → Groceries" chevron swipe="Delete" #rule/01900000-0000-7000-8000-000000000401/delete
         menu #rule/01900000-0000-7000-8000-000000000401/menu
           section
             item "Edit" #rule/01900000-0000-7000-8000-000000000401/edit

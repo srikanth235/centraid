@@ -1135,3 +1135,26 @@ fn a_canvas_event_is_routed_to_its_screen_with_its_typed_payload() {
         "a selector the room does not hold changes nothing"
     );
 }
+
+#[test]
+fn a_status_line_is_dismissed_once_the_member_navigates_away() {
+    let (mut rooms, _) = rooms();
+    let list = rooms.open("notes", "t", true).unwrap();
+    let trashed = rooms
+        .event(list.instance, &tap("row/n1/trash"))
+        .unwrap()
+        .unwrap();
+    assert!(trashed.room.status_line.is_some());
+    let child = rooms
+        .event(trashed.instance, &tap("row/n2"))
+        .unwrap()
+        .unwrap();
+    assert!(child.room.status_line.is_none());
+    let back = rooms.event(child.instance, &tap("back")).unwrap().unwrap();
+    assert_eq!(back.room.key, "notes");
+    assert!(
+        back.room.status_line.is_none(),
+        "the line lingered after navigation: {:?}",
+        back.room.status_line
+    );
+}

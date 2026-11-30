@@ -1566,3 +1566,17 @@ fn vault_exceeding_staging_budget_backs_up_cleanly_via_range_streaming() {
     );
     assert_eq!(centraid_vault::pagesource::live_pins(), 0);
 }
+
+#[test]
+fn a_read_back_says_how_many_it_drew_at_random_apart_from_the_walk() {
+    let rig = Rig::new("drawn");
+    rig.grow(40, "drawn");
+    photos(&rig, 4);
+    let (store, _) = front(&rig);
+    run(&rig, &[&store], Policy::WIFI, T0);
+    for turn in 0..6 {
+        let report = engine::read_back(&rig.env(T0 + 10 + turn), &store).expect("reads back");
+        let drawn = engine::SAMPLE_CHUNKS.min(usize::try_from(report.population).expect("fits"));
+        assert_eq!(report.drawn, drawn as u64, "turn {turn}");
+    }
+}

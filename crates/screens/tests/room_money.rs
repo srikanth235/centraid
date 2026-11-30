@@ -510,7 +510,14 @@ fn home_tile_opens_money_activity_and_list_flows_work() {
             .action_label,
         "Undo"
     );
-    assert!(!snapshot::render(trashed.room.as_ref().unwrap()).contains("Payroll"));
+    assert!(
+        !snapshot::render(&{
+            let mut room = trashed.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Payroll")
+    );
     let undone = send(&handle, activity.instance, tap("status/undo")).remove(0);
     assert!(snapshot::render(undone.room.as_ref().unwrap()).contains("Payroll"));
 
@@ -1066,7 +1073,7 @@ fn spending_and_cashflow_keep_foreign_currencies_and_uncategorized_rows_separate
 
     let home = open(&handle, "home", "home", true);
     let home_text = snapshot::render(home.room.as_ref().unwrap());
-    assert!(home_text.contains("USD $"), "{home_text}");
+    assert!(!home_text.contains("USD $"), "{home_text}");
     assert!(!home_text.contains("EUR €"), "{home_text}");
 }
 
@@ -1143,7 +1150,8 @@ fn txn_detail_shows_splits_statement_says_and_footers() {
         false,
     );
     assert!(snapshot::render(versions.room.as_ref().unwrap()).contains("Restore"));
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     let status = restored
         .room
         .as_ref()
@@ -1180,7 +1188,8 @@ fn txn_detail_shows_splits_statement_says_and_footers() {
         "home",
         false,
     );
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     let status = restored
         .room
         .as_ref()
@@ -1996,7 +2005,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
         wire::room_request::Kind::Send(wire::RoomSend {
             instance: detail.instance,
             event: Some(wire::RoomEvent {
-                kind: Some(tap("attachments/photo")),
+                kind: Some(tap("attach/add/photo")),
             }),
         }),
     );
@@ -2044,7 +2053,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
     let receipts = Reader::open(handle.path())
         .unwrap()
         .run(
-            &money_reads::ATTACHMENTS,
+            &centraid_domain::apps::entity::ATTACHMENTS,
             &Args::new().text("id", TXN_GROCERY_ID),
         )
         .unwrap()
@@ -2091,7 +2100,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
     let both = Reader::open(handle.path())
         .unwrap()
         .run(
-            &money_reads::ATTACHMENTS,
+            &centraid_domain::apps::entity::ATTACHMENTS,
             &Args::new().text("id", TXN_GROCERY_ID),
         )
         .unwrap()
@@ -2113,7 +2122,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
     let after_edge_undo = Reader::open(handle.path())
         .unwrap()
         .run(
-            &money_reads::ATTACHMENTS,
+            &centraid_domain::apps::entity::ATTACHMENTS,
             &Args::new().text("id", TXN_GROCERY_ID),
         )
         .unwrap()
@@ -2139,7 +2148,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
         Reader::open(handle.path())
             .unwrap()
             .run(
-                &money_reads::ATTACHMENTS,
+                &centraid_domain::apps::entity::ATTACHMENTS,
                 &Args::new().text("id", TXN_GROCERY_ID)
             )
             .unwrap()
@@ -2836,4 +2845,106 @@ fn category_merge_requires_every_budget_choice_and_preserves_resolved_amounts() 
     assert!(budgets_text.contains("Dining"), "{budgets_text}");
     assert!(budgets_text.contains("$620.00"), "{budgets_text}");
     assert!(budgets_text.contains("Carry over"), "{budgets_text}");
+}
+
+#[test]
+fn moving_a_transaction_to_the_trash_from_its_page_returns_to_the_list_with_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let activity = open(&handle, "money", "home", true);
+    let detail = open(
+        &handle,
+        &format!("money/txn/{TXN_GROCERY_ID}"),
+        "home",
+        false,
+    );
+    let shown = send(&handle, detail.instance, tap("menu/trash"))
+        .pop()
+        .expect("the trash shows a page");
+    assert_eq!(shown.instance, activity.instance, "the list is shown again");
+    let status = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("a status line");
+    assert!(!status.refused);
+    assert_eq!(status.action_label, "Undo");
+    assert!(
+        !snapshot::render(&{
+            let mut room = shown.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Market Fresh")
+    );
+}
+
+#[test]
+fn a_version_opens_read_only_and_only_restore_this_version_restores_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let before = txn_row(&handle, TXN_GROCERY_ID).title;
+    cmd(
+        &handle,
+        "entity.retitle",
+        serde_json::json!({ "id": TXN_GROCERY_ID, "title": "Corner shop" }),
+        "retitle-grocery",
+    );
+    let list = open(
+        &handle,
+        &format!("money/txn/{TXN_GROCERY_ID}/versions"),
+        "home",
+        false,
+    );
+    let listed = snapshot::render(list.room.as_ref().unwrap());
+    assert!(listed.contains("Current"), "{listed}");
+    assert!(!listed.contains("member"), "{listed}");
+
+    let preview = send(&handle, list.instance, tap("version/1")).remove(0);
+    let room = preview.room.as_ref().unwrap();
+    assert_eq!(room.key, format!("money/txn/{TXN_GROCERY_ID}/versions/1"));
+    let shown = snapshot::render(room);
+    assert!(shown.contains(&before), "{shown}");
+    assert!(shown.contains("Restore this version"), "{shown}");
+    assert_eq!(
+        txn_row(&handle, TXN_GROCERY_ID).title,
+        "Corner shop",
+        "a tap restores nothing"
+    );
+
+    let restored = send(&handle, preview.instance, tap("version/restore"))
+        .pop()
+        .expect("the list again");
+    assert_eq!(restored.instance, list.instance);
+    assert_eq!(txn_row(&handle, TXN_GROCERY_ID).title, before);
+}
+
+#[test]
+fn a_budget_row_tap_opens_the_budget_and_leaves_carry_over_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let before = budget_rows(&handle);
+    assert!(before.iter().all(|row| row.carry), "seeded with carry on");
+
+    let budgets = open(&handle, "money/budgets", "home", true);
+    let shown = send(
+        &handle,
+        budgets.instance,
+        tap(&format!("budget/{CAT_GROCERIES_ID}")),
+    )
+    .remove(0);
+
+    assert_eq!(budget_rows(&handle), before, "a row tap must not write");
+    let text = snapshot::render(shown.room.as_ref().unwrap());
+    assert!(
+        text.contains("money #field/amount \"Amount\" \"$400.00\""),
+        "the tapped budget opens in the form: {text}"
+    );
+    assert!(
+        text.contains("toggle #field/carry \"Carry over\" on"),
+        "{text}"
+    );
 }

@@ -384,6 +384,23 @@ impl<'a> Sampler<'a> {
         self.facts.of_kind(kind).collect()
     }
 
+    /// The name of a live row of `kind` that no other live row of it shares: the runtime resolves
+    /// a create's `account` or `category` by name and refuses a name that matches more than one.
+    fn unique_live_name(&self, kind: &str, rng: &mut Rng) -> Option<String> {
+        let rows = self.live_rows(kind);
+        let unique: Vec<&str> = rows
+            .iter()
+            .map(|r| r.name.as_str())
+            .filter(|name| {
+                rows.iter()
+                    .filter(|r| r.name.to_lowercase() == name.to_lowercase())
+                    .count()
+                    == 1
+            })
+            .collect();
+        (!unique.is_empty()).then(|| (*rng.pick(&unique)).to_owned())
+    }
+
     fn constraints(&self, rng: &mut Rng) -> usize {
         *rng.weighted(CONSTRAINTS)
     }
@@ -1280,6 +1297,20 @@ impl<'a> Sampler<'a> {
                 field: "type".into(),
                 value: Val::Text(made_type.unwrap_or("checking").into()),
             }),
+            "rule" => fields.push(Change {
+                field: "category".into(),
+                value: Val::Text(self.unique_live_name("category", rng)?),
+            }),
+            "transaction" => {
+                fields.push(Change {
+                    field: "account".into(),
+                    value: Val::Text(self.unique_live_name("account", rng)?),
+                });
+                fields.push(Change {
+                    field: "amount".into(),
+                    value: Val::Num(-(rng.range(3, 200) as f64)),
+                });
+            }
             _ => {}
         }
         let repair = roll >= REPAIR_FROM;

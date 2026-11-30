@@ -327,7 +327,7 @@ fn the_verdict_speaks_in_order_the_count_an_unknown_word_by_place_then_the_check
     let state = unknown.enter();
     assert_eq!(
         state.notice,
-        "Word 5 isn't a recovery key word. Check the spelling."
+        "Word 5 isn’t a recovery key word. Check the spelling."
     );
     assert_eq!(state.cells[4].mark, Mark::Unknown as i32);
     assert!(state.cells[4].suggestions.contains(&"abandon".to_owned()));
@@ -338,7 +338,7 @@ fn the_verdict_speaks_in_order_the_count_an_unknown_word_by_place_then_the_check
     typed(&mut bad, 1, &vec!["abandon"; 24].join(" "));
     assert_eq!(
         bad.enter().notice,
-        "Those words don't match. Check the order and spelling."
+        "Those words don’t match. Check the order and spelling."
     );
 
     let mut many = open(routes::restore());
@@ -462,7 +462,7 @@ fn an_unreachable_gateway_or_an_empty_one_keeps_the_words_on_screen_with_the_sen
     let cases = [
         (
             restore_refused(wire::ErrorCode::BackupUnreadable),
-            "This version of Centraid can't open this backup.",
+            "This version of Centraid can’t open this backup.",
         ),
         (
             restore_refused(wire::ErrorCode::BackupFromNewerBuild),
@@ -470,21 +470,21 @@ fn an_unreachable_gateway_or_an_empty_one_keeps_the_words_on_screen_with_the_sen
         ),
         (
             restore_refused(wire::ErrorCode::PeerUnreachable),
-            "Couldn't reach your backup device. Check it is on and connected, or paste a new pairing code.",
+            "Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.",
         ),
         (
             restore_answer(&[], &[]),
-            "Your backup device has no backup for that recovery key. Check it's the right one.",
+            "Your backup device has no backup for that recovery key. Check it’s the right one.",
         ),
         (
             restore_refused(wire::ErrorCode::Unauthorized),
-            "Your backup device refused the restore. Try again, and check it's the one you paired.",
+            "Your backup device refused the restore. Try again, and check it’s the one you paired.",
         ),
         // A CLAIM THAT LANDED says the old phone has stopped and to restore again; it never says
         // "unclaimed" and never implies the old phone still works.
         (
             restore_claimed_unfinished(),
-            "Your old phone has stopped, but this phone couldn't finish restoring. Restore again to finish.",
+            "Your old phone has stopped, but this phone couldn’t finish restoring. Restore again to finish.",
         ),
         // A BACKUP THIS PHONE WOULD NOT ACCEPT says so, never "could not reach".
         (
@@ -518,7 +518,7 @@ fn an_older_backup_is_offered_and_taken_only_on_a_yes() {
     deliver(&mut phone, restore_offer(newest, older));
     let state = phone.enter();
     assert_eq!(state.phase, Phase::Offer as i32);
-    assert_eq!(state.title, "Newest backup won't open");
+    assert_eq!(state.title, "Newest backup won’t open");
     assert!(state.body.contains("4 days older"), "{}", state.body);
     assert!(
         state
@@ -572,7 +572,7 @@ fn a_restore_that_cannot_prove_the_newest_asks_before_it_claims() {
     assert!(
         state
             .body
-            .contains("A newer one may be on a backup device that didn't answer."),
+            .contains("A newer one may be on a backup device that didn’t answer."),
         "{}",
         state.body
     );
@@ -634,11 +634,11 @@ fn a_re_key_explains_itself_in_its_doors_words_pairings_lockers_and_a_restores_o
     );
     assert_eq!(
         pairing.enter().body,
-        "Type your recovery key's 24 words, then pair with your backup device."
+        "Type your recovery key’s 24 words, then pair with your backup device."
     );
     assert_eq!(
         open(routes::rekey_for_locker()).enter().body,
-        "Type your recovery key's 24 words to open Locker again."
+        "Type your recovery key’s 24 words to open Locker again."
     );
     // Locker's wall was the first door: an unnamed one reads as it.
     assert_eq!(
@@ -648,7 +648,7 @@ fn a_re_key_explains_itself_in_its_doors_words_pairings_lockers_and_a_restores_o
         ))
         .enter()
         .body,
-        "Type your recovery key's 24 words to open Locker again."
+        "Type your recovery key’s 24 words to open Locker again."
     );
     // A restore has one door, whoever opened it.
     assert_eq!(
@@ -718,7 +718,7 @@ fn a_held_seed_restore_waits_for_the_code_then_restores_and_nothing_held_goes_ba
     assert_eq!(state.phase, Phase::Entering as i32);
     assert_eq!(
         state.notice,
-        "Your backup device has no backup for that recovery key. Check it's the right one."
+        "Your backup device has no backup for that recovery key. Check it’s the right one."
     );
     primary(&mut phone);
     deliver(
@@ -729,6 +729,31 @@ fn a_held_seed_restore_waits_for_the_code_then_restores_and_nothing_held_goes_ba
     // The seed is settled once vaults came back; no words are kept.
     assert!(phone.shell.device.contains_key(secrets::SEED_SETTLED));
     assert!(!phone.shell.device.contains_key(secrets::LOCAL_WORDS));
+}
+
+/// **#1214, S-2.** A restore from the keychain's key asks before an unproven newest or an older
+/// backup, as a typed one does, and the yes restores from the same key.
+#[test]
+fn a_held_seed_restore_asks_before_an_unproven_or_older_backup_and_the_yes_restores() {
+    for older in [false, true] {
+        let mut phone = held_phone(routes::restore_held());
+        code(&mut phone, " ab ");
+        primary(&mut phone);
+        let asked = if older {
+            restore_offer(1_794_346_800_000, 1_794_260_400_000)
+        } else {
+            restore_unproven(1_794_346_800_000)
+        };
+        deliver(&mut phone, asked);
+        assert_eq!(phone.enter().phase, Phase::Offer as i32);
+        phone.send_enter(K::Primary(wire::WordsPrimary {}));
+        assert_eq!(phone.enter().phase, Phase::Working as i32);
+        deliver(
+            &mut phone,
+            restore_answer(&[("/v/a/vault.db", 0, 3, "")], &[]),
+        );
+        assert!(phone.enter().finished);
+    }
 }
 
 #[test]

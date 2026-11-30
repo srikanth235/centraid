@@ -2,12 +2,12 @@ room app_place key="reminders"
   header title="Reminders"
     key add sym="Plus" "New reminder" #key/add
   band home=#band/home search=#band/search more=#band/more
-    tab "Reminders" sym="Check" selected #tab/reminders
-    menu #band/more/menu
+    tab "Reminders" sym="Bullets" selected #tab/reminders
+    menu title="Reminders" sheet #band/more/menu
       section
-        item "Follow Reminders" #more/follow-reminders
-        item "Export" #more/export
-        item "Trash" secondary="30 days, then erased" #more/trash
+        item "Follow Reminders" sym="Refresh" chevron #more/follow-reminders
+        item "Export" sym="Upload" chevron #more/export
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     category_grid
       tile "Today" count="0" sym="Calendar" hue="blue" say="Today, 0" #smart/today

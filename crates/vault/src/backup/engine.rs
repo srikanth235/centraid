@@ -1573,6 +1573,9 @@ pub struct ReadBack {
     pub damaged: Vec<Name>,
     /// The population drawn from.
     pub population: u64,
+    /// How many of `read` the keyed random draw chose. `read` also counts the scrub walk, whose
+    /// overlap with the draw changes from one read-back to the next, so a rate is stated from this.
+    pub drawn: u64,
 }
 
 /// Draw `k` indices below `n` with the keyed draw of E10 (no clock): the counter and the keys pin it.
@@ -1634,6 +1637,7 @@ pub fn read_back(env: &Env<'_>, store: &dyn Store) -> Result<ReadBack> {
         .into_iter()
         .map(|index| usize::try_from(index).unwrap_or(0))
         .collect();
+    let drawn = chosen.len() as u64;
     // The scrub walk: the next names after the cursor, wrapping.
     let start = gateway
         .scrub_cursor
@@ -1646,6 +1650,7 @@ pub fn read_back(env: &Env<'_>, store: &dyn Store) -> Result<ReadBack> {
     }
     let mut report = ReadBack {
         population: all.len() as u64,
+        drawn,
         ..ReadBack::default()
     };
     for index in chosen {

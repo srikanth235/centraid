@@ -32,7 +32,18 @@ catalog! {
     plain more_dismissals = ("Match dismissals", "Match dismissals");
     plain more_recurring = ("Recurring", "Recurring");
     plain more_match_lines = ("Match lines", "Match lines");
-    plain more_import_csv = ("Import CSV", "Import CSV");
+    plain more_import_csv = ("Import statement", "Import statement");
+    plain more_accounts_meta = ("Balances and statement checks", "Balances and statement checks");
+    plain more_categories_meta = ("Groups and categories", "Groups and categories");
+    plain more_rules_meta = ("Name and file rows", "Name and file rows");
+    plain more_budgets_meta = ("Monthly plans by category", "Monthly plans by category");
+    plain more_recurring_meta = ("Bills and income that repeat", "Bills and income that repeat");
+    plain more_transfers_meta = ("Moves between your accounts", "Moves between your accounts");
+    plain more_add_txn_meta = ("Enter one by hand", "Enter one by hand");
+    plain more_match_lines_meta = ("Pair statement lines with entries", "Pair statement lines with entries");
+    plain more_dismissals_meta = ("Pairs you turned down", "Pairs you turned down");
+    plain more_import_meta = ("CSV, OFX or QFX", "CSV, OFX or QFX");
+    plain more_export_meta = ("Transactions as a spreadsheet", "Transactions as a spreadsheet");
     plain more_export = ("Export", "Export");
 
     plain recurring_title = ("Recurring", "Recurring");
@@ -137,15 +148,10 @@ catalog! {
     plain section_transfer = ("Transfer", "Transfer");
     plain says_heading = ("Statement says", "Statement says");
     plain says_take = ("Use statement", "Use statement");
-    plain footer_attachments = ("Attachments", "Attachments");
-    plain footer_linked = ("Linked", "Linked");
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
     plain footer_versions = ("Earlier versions", "Earlier versions");
     counted versions_summary = ("1 earlier version", "{n} earlier versions");
-    plain attach_scan = ("Scan", "Scan");
-    plain attach_file = ("Choose file", "Choose file");
-    plain attach_photo = ("Photo", "Photo");
     plain origin_csv = ("Imported from CSV", "Imported from CSV");
     plain origin_csv_file = ("Imported from {file}", "Imported from {file}");
     plain origin_statement = ("From statement", "From statement");

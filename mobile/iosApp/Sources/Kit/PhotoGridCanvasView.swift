@@ -462,7 +462,7 @@ private struct PhotoTileView: View {
                 if tile.selected {
                     CentraidIconView(iconKey: "Check", tint: Color.white, size: 12)
                         .frame(width: 22, height: 22)
-                        .background(accent.fill, in: Circle())
+                        .background(Surface.ink, in: Circle())
                         .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
                         .padding(6)
                 }
@@ -470,7 +470,7 @@ private struct PhotoTileView: View {
             .overlay {
                 if tile.selected {
                     Rectangle()
-                        .strokeBorder(accent.fill, lineWidth: 2)
+                        .strokeBorder(Surface.ink, lineWidth: 2)
                 }
             }
             .contentShape(Rectangle())

@@ -246,7 +246,50 @@ fn make(seeder: &Seeder, spec: &Value) -> Result<Made, String> {
     })
 }
 
+/// A followed file's bytes: `records[].fields.blob` may be a `$blob`, and the record's size, media
+/// type and stat follow from the bytes made.
+fn record_blobs(seeder: &Seeder, input: &mut Value) -> Result<(), String> {
+    let Some(records) = input.get_mut("records").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    for record in records {
+        let Some(spec) = record.pointer("/fields/blob/$blob").cloned() else {
+            continue;
+        };
+        let made = make(seeder, &spec)?;
+        record["size"] = json!(made.size);
+        let fields = &mut record["fields"];
+        fields["blob"] = json!(made.hash);
+        if fields.get("media_type").is_none() {
+            fields["media_type"] = json!(made.media_type);
+        }
+        if fields.get("stat").is_none() {
+            fields["stat"] = json!(format!("{}:1", made.size));
+        }
+    }
+    Ok(())
+}
+
+/// A statement line's category is the member's, never stated: `records[].category_id` is taken
+/// out before the pass and filed after it with `txn.categorize`.
+fn take_categories(input: &mut Value) -> Vec<(String, String)> {
+    let Some(records) = input.get_mut("records").and_then(Value::as_array_mut) else {
+        return Vec::new();
+    };
+    records
+        .iter_mut()
+        .filter_map(|record| {
+            let category = record.as_object_mut()?.remove("category_id")?;
+            let external = record.get("external_id")?.as_str()?.to_owned();
+            Some((external, category.as_str()?.to_owned()))
+        })
+        .collect()
+}
+
 fn blobs(seeder: &Seeder, command: &str, input: &mut Value) -> Result<(), String> {
+    if command == "follow.files" {
+        return record_blobs(seeder, input);
+    }
     let Some(object) = input.as_object_mut() else {
         return Ok(());
     };
@@ -304,6 +347,11 @@ pub fn run(seeder: &mut Seeder, step: &Value) -> Result<(), String> {
     let mut input = step.get("input").cloned().unwrap_or_else(|| json!({}));
     refs(seeder, &mut input)?;
     blobs(seeder, command, &mut input)?;
+    let categories = if command == "follow.statement" {
+        take_categories(&mut input)
+    } else {
+        Vec::new()
+    };
     if command == "link.add" {
         order_pair(&mut input);
     }
@@ -315,6 +363,13 @@ pub fn run(seeder: &mut Seeder, step: &Value) -> Result<(), String> {
         input[id_field] = json!(id);
     }
     let output = seeder.run(command, input)?;
+    for (external, category) in categories {
+        let id = seeder.handle.followed(&external)?;
+        seeder.run(
+            "txn.categorize",
+            json!({"ids": [id], "category_id": category}),
+        )?;
+    }
     if let Some(key) = key {
         let id = match (&minted, bound) {
             (Some(id), _) => id.clone(),

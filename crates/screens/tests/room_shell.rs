@@ -163,7 +163,7 @@ fn settings_shows_the_choices_the_device_keeps_and_saves_a_pick() {
     snapshot::assert_room("shell_settings_dark", &dark.room);
 
     rooms
-        .event(&phone, settings.instance, &pick("choice/details", "off"))
+        .event(&phone, settings.instance, &tap("row/details"))
         .unwrap();
     assert_eq!(
         phone.device.lock().unwrap()[DETAILS_KEY],
@@ -230,4 +230,55 @@ fn back_from_settings_returns_to_home_where_it_was() {
         .unwrap()
         .unwrap();
     assert_eq!((back.instance, back.movement), (home.instance, Move::Pop));
+}
+
+#[test]
+fn settings_reads_as_the_board_and_its_backup_rows_go_somewhere() {
+    let phone = Phone::default();
+    *phone.status.lock().unwrap() = Some(paired());
+    let mut rooms = Rooms::new(shell::registry());
+    let _home = rooms.open(&phone, "home", "home", true).unwrap();
+    let settings = rooms.open(&phone, "settings", "home", false).unwrap();
+    assert_eq!(settings.room.kind, wire::RoomKind::PushedPage as i32);
+    let rendered = snapshot::render(&settings.room);
+    for once in ["\"Appearance\"", "\"Units\""] {
+        assert_eq!(
+            rendered.matches(once).count(),
+            1,
+            "{once} twice: {rendered}"
+        );
+    }
+    for row in [
+        "#row/details \"Show details on the lock screen\"",
+        "#row/download \"Download settings\"",
+        "#row/export \"Export everything\"",
+        "#row/recovery-key \"Show recovery key\"",
+        "#row/version \"Version\"",
+    ] {
+        assert!(rendered.contains(row), "{row} is missing: {rendered}");
+    }
+
+    rooms
+        .event(&phone, settings.instance, &tap("row/details"))
+        .unwrap();
+    assert_eq!(
+        phone.device.lock().unwrap()[DETAILS_KEY],
+        r#"{"v":1,"value":"off"}"#
+    );
+
+    rooms.take_effects();
+    rooms
+        .event(&phone, settings.instance, &tap("row/export"))
+        .unwrap();
+    let opened: Vec<String> = rooms
+        .take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect.kind {
+            Some(wire::shell_effect::Kind::OpenScreen(open)) => {
+                open.route.map(|route| route.screen)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, ["home.export"]);
 }

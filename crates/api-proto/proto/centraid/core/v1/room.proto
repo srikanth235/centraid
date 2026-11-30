@@ -284,6 +284,10 @@ message RoomChip {
 message RoomMenu {
   string selector_id = 1;
   repeated RoomMenuSection sections = 2;
+  // The sheet's title when the menu is drawn as a sheet: the app's name on a More sheet.
+  string title = 3;
+  // Drawn as a sheet of icon rows rather than the platform's popover menu.
+  bool sheet = 4;
 }
 
 message RoomMenuSection {
@@ -300,6 +304,8 @@ message RoomMenuItem {
   bool checked = 6;
   bool enabled = 7;
   repeated RoomMenuItem submenu = 8;
+  // The row opens a page or another sheet, so a sheet draws a trailing chevron.
+  bool chevron = 9;
 }
 
 message RoomFilterMenu {
@@ -370,6 +376,11 @@ message RoomRow {
   RoomSwipe swipe = 13;
   // One line of the body under the title ("Passport, charger, the blue jacket"), above `meta`.
   string snippet = 30;
+  // The board draws a chevron at the trailing edge: a row that opens a list of its own (a people
+  // list, a rule). Item rows that open their item draw none.
+  bool chevron = 31;
+  // A trailing "…" key opens `menu`, so long-press is not the only way in (Money's categories).
+  bool menu_key = 32;
 }
 
 message RoomSection {
@@ -380,6 +391,8 @@ message RoomSection {
   repeated RoomBlock blocks = 5;
   string next_page_selector_id = 6;
   RoomSectionStyle style = 19;
+  // An app's results on Search: the heading in the app's colour, in words, not small caps.
+  string hue_key = 50;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
@@ -389,6 +402,8 @@ enum RoomSectionStyle {
   ROOM_SECTION_STYLE_UNSPECIFIED = 0;
   ROOM_SECTION_STYLE_TITLE = 1;
   ROOM_SECTION_STYLE_DAY = 2;
+  // The small caps eyebrow over a card of rows (Settings).
+  ROOM_SECTION_STYLE_EYEBROW = 50;
 }
 
 message RoomHero {
@@ -614,6 +629,47 @@ message RoomLinkSpan {
 message RoomProse {
   string text = 1;
   repeated RoomLinkSpan spans = 2;
+  repeated RoomRichLine rich = 3;
+}
+
+enum RoomRichLineKind {
+  ROOM_RICH_LINE_KIND_UNSPECIFIED = 0;
+  ROOM_RICH_LINE_KIND_PARAGRAPH = 1;
+  ROOM_RICH_LINE_KIND_HEADING = 2;
+  ROOM_RICH_LINE_KIND_BULLET = 3;
+  ROOM_RICH_LINE_KIND_NUMBERED = 4;
+  ROOM_RICH_LINE_KIND_CHECK = 5;
+  ROOM_RICH_LINE_KIND_QUOTE = 6;
+  ROOM_RICH_LINE_KIND_BLANK = 7;
+}
+
+enum RoomRichSpanKind {
+  ROOM_RICH_SPAN_KIND_UNSPECIFIED = 0;
+  ROOM_RICH_SPAN_KIND_TEXT = 1;
+  ROOM_RICH_SPAN_KIND_CODE = 2;
+  ROOM_RICH_SPAN_KIND_LINK = 3;
+  ROOM_RICH_SPAN_KIND_MENTION = 4;
+  ROOM_RICH_SPAN_KIND_MISSING = 5;
+}
+
+message RoomRichSpan {
+  RoomRichSpanKind kind = 1;
+  string text = 2;
+  bool bold = 3;
+  bool italic = 4;
+  string hue_key = 5;
+  string selector_id = 6;
+}
+
+message RoomRichLine {
+  RoomRichLineKind kind = 1;
+  uint32 level = 2;
+  uint32 depth = 3;
+  string marker = 4;
+  bool done = 5;
+  string toggle_selector_id = 6;
+  string a11y_label = 7;
+  repeated RoomRichSpan spans = 8;
 }
 
 enum RoomMediaKind {
@@ -819,6 +875,8 @@ enum RoomConfirmClass {
   ROOM_CONFIRM_CLASS_UNSPECIFIED = 0;
   ROOM_CONFIRM_CLASS_OUTLINED = 1;
   ROOM_CONFIRM_CLASS_OWNER = 2;
+  // Cancel and a filled destructive button side by side (stop following).
+  ROOM_CONFIRM_CLASS_FILLED = 3;
 }
 
 message RoomConfirm {
@@ -1115,6 +1173,7 @@ message RoomNoteEditor {
   RoomAutosave autosave = 8;
   RoomNoteMentionSuggest suggest = 9;
   repeated RoomMedia assets = 10;
+  repeated RoomRichLine rich = 11;
 }
 
 enum RoomChartMark {

@@ -4,7 +4,7 @@ room pushed_page key="people/lists"
     key add sym="Plus" "New list" #key/add
   ready
     section #section/lists "Lists"
-      row #row/01900000-0000-7000-8000-000000000040 "Studio" meta="0 people" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000040/trash
+      row #row/01900000-0000-7000-8000-000000000040 "Studio" meta="0 people" chevron swipe="Move to trash" #row/01900000-0000-7000-8000-000000000040/trash
         menu #list/01900000-0000-7000-8000-000000000040/menu
           section
             item "Open" #list/01900000-0000-7000-8000-000000000040/open

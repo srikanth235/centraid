@@ -16,8 +16,8 @@
 //! phone holds** (#1191, E4) — otherwise it is a refusal like any other,
 //! `HEAD_CONFLICT` is [`StoreError::HeadConflict`], `NOT_FOUND` is
 //! [`StoreError::Missing`], `NO_HEAD` is a `head()` of `None`, and the
-//! gateway's own fault (`INTERNAL`) is [`StoreError::Unreachable`], retried
-//! later. `NAME_TAKEN` carries the digest the gateway holds and the name's
+//! gateway's own fault (`INTERNAL`) is a refusal: it answered, so it is never
+//! said to be silent, and the next pass tries again. `NAME_TAKEN` carries the digest the gateway holds and the name's
 //! state, and is an acknowledgement only when that digest is the one sent
 //! (decision 30). Every other code is a [`Refusal`] by its spelling.
 //!
@@ -111,9 +111,11 @@ pub(crate) fn gateway_of(gateway_id: &str) -> Result<GatewayId> {
 fn plain_error(error: ClientError) -> StoreError {
     match error {
         ClientError::Refused(refusal) => error_of_wire_refusal(&refusal),
-        ClientError::GatewayFault => {
-            StoreError::Unreachable("INTERNAL: the gateway's own store failed".to_owned())
-        }
+        ClientError::GatewayFault => StoreError::Refused(Refusal::Other(
+            centraid_gateway::rules::code::Code::Internal
+                .as_str()
+                .to_owned(),
+        )),
         ClientError::Unreachable(detail) => StoreError::Unreachable(detail),
         ClientError::Untrusted => {
             StoreError::Untrusted("the machine that answered is not the pinned gateway".to_owned())
@@ -956,6 +958,16 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gateway_that_answered_with_its_own_fault_answered_and_refused() {
+        let error = plain_error(ClientError::GatewayFault);
+        assert!(
+            matches!(&error, StoreError::Refused(Refusal::Other(code)) if code == "INTERNAL"),
+            "{error:?}"
+        );
+        assert_eq!(reach_of(&error), None);
+    }
 
     fn answer(time_ms: i64) -> std::result::Result<Info, StoreError> {
         Ok(Info {

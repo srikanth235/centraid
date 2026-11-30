@@ -141,7 +141,25 @@ struct BackupHomeView: View {
 
     private func page(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         if model.hasUnpaired { return AnyView(unpairedPage(model)) }
-        return AnyView(pagePaired(model))
+        return AnyView(
+            pagePaired(model)
+                // MOVING THE RECOVERY KEY ASKS FIRST (BackupKeyMove): Rust holds the ask; a swipe
+                // away is Cancel.
+                .sheet(
+                    isPresented: Binding(
+                        get: { model.hasKeyMove },
+                        set: { open in
+                            if !open { send(event { $0.keyMoveCancelled = .init() }) }
+                        }
+                    )
+                ) {
+                    ConfirmSheet(
+                        model.keyMove,
+                        onConfirm: { send(event { $0.keyMoveConfirmed = .init() }) },
+                        onDismiss: { send(event { $0.keyMoveCancelled = .init() }) }
+                    )
+                }
+        )
     }
 
     private func pagePaired(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
@@ -224,18 +242,15 @@ struct BackupHomeView: View {
                     .background(tint(model).opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
+                    Text(model.line.sentence)
+                        .kitType(.section)
+                        .foregroundStyle(Surface.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                     if !model.line.detail.isEmpty { sentence(model.line.detail) }
                     if !model.lastGood.isEmpty { sentence(model.lastGood, id: "backup-last-good") }
                 }
-            }
-            // The state sentence occupies the full card width below the detail row, as in
-            // BackupStatusWrap. This lets the exact system-authored sentence wrap instead of
-            // being squeezed into the icon's remaining column.
-            Text(model.line.sentence)
-                .kitType(.section)
-                .foregroundStyle(Surface.ink)
-                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
             // THE ONE-TIME PROMPT after the first confirmed backup (#1188, NB5): dismissible, no checkbox.
             if model.hasKeyPrompt {
                 VStack(alignment: .leading, spacing: 8) {

@@ -189,12 +189,10 @@ pub fn registry() -> Registry {
                         source_id: id.to_owned(),
                     }));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(super::versions::page(
-                        &format!("photos/photo/{id}/versions"),
-                        id,
-                        &words::title(EN),
-                    ));
+                if let Some(page) =
+                    super::versions::resolve("photos/photo", rest, &words::title(EN))
+                {
+                    return Some(page);
                 }
                 if let Some(id) = rest.strip_suffix("/albums") {
                     return Some(Box::new(PickAlbumForPhoto {
@@ -631,39 +629,31 @@ fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             active_tab == COLLECTIONS,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
     let mut more_items = vec![
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            "",
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
     if b.door.photo_delete_supported() {
         more_items.insert(
             1,
-            blocks::menu_item(
+            super::more::row(
                 sel,
                 "more/free-space",
                 &words::free_up_space_review(EN),
+                "",
+                "Archive",
                 Handler::Open(FREE_SPACE.to_owned()),
             ),
         );
     }
-    more_items.splice(0..0, follow_rows);
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -855,7 +845,7 @@ impl RoomScreen for LibraryPage {
                 content.push(blocks::empty(
                     glyph("Image", "photos"),
                     &words::empty_filtered_photos(EN),
-                    &words::empty_filtered_photos(EN),
+                    "",
                     Some(clear_filters),
                 ));
             } else if term.is_empty() {
@@ -1133,11 +1123,7 @@ impl RoomScreen for PhotoViewer {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            details_blocks.push(blocks::linked(
-                &words::footer_linked(EN),
-                linked_rows,
-                Some(add),
-            ));
+            details_blocks.push(blocks::linked(linked_rows, Some(add)));
         }
 
         if let Ok(backlinks) = b.run(
@@ -3397,21 +3383,17 @@ impl RoomScreen for PhotosTrash {
                     } else {
                         row.title.clone()
                     };
-                    let meta = format!(
-                        "{} {} · {} {}",
-                        shared::trash_deleted(EN),
-                        day_words(&row.deleted_at),
-                        shared::trash_erased(EN),
-                        day_words(&row.purge_at)
-                    );
-                    blocks::trash_row(
+                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
+                    let mut trashed = blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
                         &title,
                         &meta,
                         Handler::Act(Act::new("entity.restore", json!({ "ids": [&row.id] }))),
                         Handler::Open(format!("photos/trash/purge/{}", row.id)),
-                    )
+                    );
+                    trashed.mark = Some(blocks::thumb_mark(&row.id, &title, "photos"));
+                    trashed
                 })
                 .collect();
             let empty_btn = blocks::destructive(
@@ -3423,7 +3405,7 @@ impl RoomScreen for PhotosTrash {
             );
             let mut trash = blocks::trash(
                 &heading,
-                &shared::trash_entry_meta(EN),
+                blocks::glyph("Image", "photos"),
                 rows,
                 Some(empty_btn),
             );
@@ -3435,7 +3417,7 @@ impl RoomScreen for PhotosTrash {
             content.push(blocks::trash_block(trash));
         }
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(content)
             .build()

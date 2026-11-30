@@ -1,27 +1,26 @@
-room system_place key="settings"
+room pushed_page key="settings"
   header title="Settings"
     back "Home" #back
   ready
-    section #section/appearance "Appearance"
-      choice segmented "Appearance" #choice/appearance
+    section #section/appearance "Appearance" style=eyebrow
+      choice segmented #choice/appearance
         option "System" id="system" selected
         option "Light" id="light"
         option "Dark" id="dark"
       prose "System follows your phone. Text follows your phone's text size."
-    section #section/units "Units"
-      choice segmented "Units" #choice/units
+    section #section/units "Units" style=eyebrow
+      choice segmented #choice/units
         option "Phone's setting" id="phone" selected
         option "Metric" id="metric"
         option "Imperial" id="imperial"
       prose "Distances, weights and temperatures. Phone's setting follows your region."
-    section #section/notifications "Notifications"
-      choice segmented "Show details on the lock screen" #choice/details
-        option "On" id="on" selected
-        option "Off" id="off"
-      prose "Off shows only that a reminder or an event is due."
-    section #section/backup "Backup"
-      row #row/backup "Backup" meta="Backed up 5 minutes ago."
-      row #row/recovery-key "Recovery key" meta="Show recovery key"
-    section #section/about "About"
-      facts
-        fact "Version" "1.0.0-alpha.0" kind=text
+    section #section/notifications "Notifications" style=eyebrow
+      row #row/details "Show details on the lock screen" trailing="On" mark=glyph:Bell chevron
+    section #section/backup "Backup" style=eyebrow
+      row #row/backup "Backup" meta="Backed up 5 minutes ago." mark=glyph:Backup chevron
+      row #row/download "Download settings" mark=glyph:Download chevron
+      row #row/export "Export everything" mark=glyph:Upload chevron
+    section #section/recovery-key "Recovery key" style=eyebrow
+      row #row/recovery-key "Show recovery key" mark=glyph:Key chevron
+    section #section/about "About" style=eyebrow
+      row #row/version "Version" trailing="1.0.0-alpha.0"

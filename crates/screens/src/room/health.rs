@@ -84,12 +84,10 @@ pub fn registry() -> Registry {
                         words::workouts_title(EN),
                     )));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(super::versions::page(
-                        &format!("health/workout/{id}/versions"),
-                        id,
-                        &words::workouts_title(EN),
-                    ));
+                if let Some(page) =
+                    super::versions::resolve("health/workout", rest, &words::workouts_title(EN))
+                {
+                    return Some(page);
                 }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(WorkoutForm::edit_workout(id.to_owned())));
@@ -273,44 +271,38 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             sel,
             "tab/workouts",
             &words::tab_workouts(EN),
-            "Activity",
+            "Gym",
             active_tab == WORKOUTS,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
-    let mut more_items = vec![
-        blocks::menu_item(
+    let more_items = vec![
+        super::more::row(
             sel,
             "more/vitals",
             &words::tab_vitals(EN),
+            &words::more_vitals_meta(EN),
+            "Heart",
             Handler::Open(VITALS.to_owned()),
         ),
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/kinds",
             &words::more_workout_kinds(EN),
+            &words::more_workout_kinds_meta(EN),
+            "Gym",
             Handler::Open(KINDS.to_owned()),
         ),
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            &words::more_export_meta(EN),
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    more_items.splice(0..0, follow_rows);
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
     let mut band = frame::band(tabs, Some(Handler::Tag("nav:home".to_owned())), None, sel);
     band.more_selector_id = sel.anchor("band/more");
     band.more = Some(more_menu);
@@ -1591,14 +1583,6 @@ impl RoomScreen for WorkoutsRoom {
                         ),
                     ];
                     if !selecting {
-                        if super::organize::can_organize("workout") {
-                            menu_items.push(blocks::menu_item(
-                                &mut b.sel,
-                                &format!("row/{id}/menu/organize"),
-                                &shared::organize(EN),
-                                Handler::Open(super::organize::route(std::slice::from_ref(id))),
-                            ));
-                        }
                         menu_items.push(blocks::menu_item(
                             &mut b.sel,
                             &format!("row/{id}/menu/select"),
@@ -1785,7 +1769,7 @@ impl RoomScreen for WorkoutDetailRoom {
 
         let mut blocks_out = vec![
             blocks::hero(title)
-                .noun(&type_title)
+                .noun(if title == type_title { "" } else { &type_title })
                 .mark(blocks::glyph_mark("Activity", "app.health"))
                 .block(),
             blocks::facts(facts),
@@ -1837,16 +1821,15 @@ impl RoomScreen for WorkoutDetailRoom {
                 .rows
                 .iter()
                 .map(|a| {
-                    blocks::still_row(&mut b.sel, &format!("att/{}", a.id), &a.title)
-                        .meta(&a.kind)
-                        .build()
+                    super::attachments::item(
+                        &mut b.sel,
+                        a,
+                        Handler::Open(super::home::route_for_entity(&a.kind, &a.id)),
+                        "health",
+                    )
                 })
                 .collect();
-            blocks_out.push(blocks::attachments(
-                &words::attachments_heading(EN),
-                rows,
-                None,
-            ));
+            blocks_out.push(blocks::attachments(rows, None));
         }
 
         if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
@@ -1877,7 +1860,7 @@ impl RoomScreen for WorkoutDetailRoom {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            blocks_out.push(blocks::linked(&words::linked_heading(EN), rows, Some(add)));
+            blocks_out.push(blocks::linked(rows, Some(add)));
         }
 
         if let Ok(mentions) = b.run(
@@ -1930,15 +1913,9 @@ impl RoomScreen for WorkoutDetailRoom {
             &mut b.sel,
             "menu/trash",
             &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] }))),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
         );
         trash_item.destructive = true;
-        let organizer = blocks::menu_item(
-            &mut b.sel,
-            "menu/organize",
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
-        );
         let menu = blocks::menu(
             "header/menu",
             vec![blocks::menu_section(
@@ -1960,7 +1937,6 @@ impl RoomScreen for WorkoutDetailRoom {
                         },
                         Handler::Act(star_act),
                     ),
-                    organizer,
                     trash_item,
                 ],
             )],
@@ -2143,7 +2119,10 @@ impl RoomScreen for WorkoutForm {
                     self.selected_type.clone_from(&k.key);
                 }
                 b.ui.fields.get_or("title", &w.title);
-                b.ui.fields.get_or("starts", &w.starts);
+                let starts =
+                    crate::kit::civil::editor_wall(&w.starts, "zoned", None, b.door.time_zone())
+                        .unwrap_or_else(|| w.starts.clone());
+                b.ui.fields.get_or("starts", &starts);
                 let dur = w.moving_s.map(|s| (s / 60).to_string()).unwrap_or_default();
                 b.ui.fields.get_or("duration", &dur);
                 let dist = w
@@ -2177,7 +2156,7 @@ impl RoomScreen for WorkoutForm {
                 }
                 self.drafted = true;
             } else {
-                let default_start = b.door.at_time(&b.door.today(), 7, 0);
+                let default_start = format!("{}T07:00", b.door.today());
                 b.ui.fields.get_or("starts", &default_start);
             }
             if self.id.is_some() {
@@ -2225,16 +2204,23 @@ impl RoomScreen for WorkoutForm {
             )
             .focused()
             .build(),
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
-                "starts",
-                &words::workout_starts_label(EN),
-                wire::RoomTextKind::Line,
-                "",
-                64,
-            )
-            .build(),
+            {
+                let starts = b.ui.fields.value("starts").unwrap_or_default().to_owned();
+                let display = crate::kit::civil::editor_instant(&starts, None, b.door.time_zone())
+                    .map_or_else(|| starts.clone(), |at| super::said::moment(EN, b.door, &at));
+                form::moment(
+                    &mut b.sel,
+                    "starts",
+                    &words::workout_starts_label(EN),
+                    wire::RoomMoment {
+                        kind: wire::RoomMomentKind::DayTime as i32,
+                        value: starts,
+                        display,
+                        ..wire::RoomMoment::default()
+                    },
+                )
+                .build()
+            },
             form::text(
                 &mut b.sel,
                 &mut b.ui.fields,
@@ -2362,6 +2348,8 @@ impl RoomScreen for WorkoutForm {
         if starts.is_empty() {
             return Outcome::refuse(&words::workout_starts_required(EN));
         }
+        let starts =
+            crate::kit::civil::editor_instant(&starts, None, e.door.time_zone()).unwrap_or(starts);
         let mut obj = Map::new();
         obj.insert("type".to_owned(), Value::String(self.selected_type.clone()));
         obj.insert("starts".to_owned(), Value::String(starts));
@@ -2861,7 +2849,9 @@ impl RoomScreen for ReadingForm {
                 if let Some(v2) = r.value2 {
                     b.ui.fields.get_or("value2", &fmt_num(v2));
                 }
-                b.ui.fields.get_or("at", &r.at);
+                let at = crate::kit::civil::editor_wall(&r.at, "zoned", None, b.door.time_zone())
+                    .unwrap_or_else(|| r.at.clone());
+                b.ui.fields.get_or("at", &at);
                 b.ui.fields
                     .get_or("context", r.context.as_deref().unwrap_or_default());
             } else {
@@ -2888,7 +2878,10 @@ impl RoomScreen for ReadingForm {
                 }
                 if !restored {
                     let now_iso = centraid_vault::clock::format_iso_ms(b.door.now_ms());
-                    b.ui.fields.get_or("at", &now_iso);
+                    let now =
+                        crate::kit::civil::editor_wall(&now_iso, "zoned", None, b.door.time_zone())
+                            .unwrap_or(now_iso);
+                    b.ui.fields.get_or("at", &now);
                 }
             }
             self.loaded = true;
@@ -2938,18 +2931,26 @@ impl RoomScreen for ReadingForm {
                 .build(),
             );
         }
-        form_fields.push(
-            form::text(
+        form_fields.push({
+            let at = b.ui.fields.value("at").unwrap_or_default().to_owned();
+            let display = crate::kit::civil::editor_instant(&at, None, b.door.time_zone())
+                .map_or_else(
+                    || at.clone(),
+                    |instant| super::said::moment(EN, b.door, &instant),
+                );
+            form::moment(
                 &mut b.sel,
-                &mut b.ui.fields,
                 "at",
                 &words::reading_at_label(EN),
-                wire::RoomTextKind::Line,
-                "",
-                64,
+                wire::RoomMoment {
+                    kind: wire::RoomMomentKind::DayTime as i32,
+                    value: at,
+                    display,
+                    ..wire::RoomMoment::default()
+                },
             )
-            .build(),
-        );
+            .build()
+        });
         form_fields.push(
             form::text(
                 &mut b.sel,
@@ -3054,6 +3055,7 @@ impl RoomScreen for ReadingForm {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
+        let at = crate::kit::civil::editor_instant(&at, None, e.door.time_zone()).unwrap_or(at);
         let mut obj = Map::new();
         obj.insert("at".to_owned(), Value::String(at));
         if let Some(value) = stored_val {
@@ -3428,19 +3430,8 @@ impl RoomScreen for HealthTrash {
                     } else {
                         item.title.clone()
                     };
-                    let meta = format!(
-                        "{} {} · {} {}",
-                        shared::trash_deleted(EN),
-                        crate::kit::civil::day_month(
-                            EN,
-                            item.deleted_at.get(..10).unwrap_or(&item.deleted_at)
-                        ),
-                        shared::trash_erased(EN),
-                        crate::kit::civil::day_month(
-                            EN,
-                            item.purge_at.get(..10).unwrap_or(&item.purge_at)
-                        ),
-                    );
+                    let meta =
+                        super::said::trash_line(EN, b.door, &item.deleted_at, &item.purge_at);
                     blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", item.id),
@@ -3459,7 +3450,7 @@ impl RoomScreen for HealthTrash {
                 Handler::Open("health/trash/empty".to_owned()),
             ));
             let mut trash =
-                blocks::trash(&heading, &shared::trash_entry_meta(EN), rows, empty_action);
+                blocks::trash(&heading, blocks::glyph("Gym", "health"), rows, empty_action);
             if page.next.is_some() {
                 trash.next_page_selector_id = b
                     .sel
@@ -3468,7 +3459,7 @@ impl RoomScreen for HealthTrash {
             vec![blocks::trash_block(trash)]
         };
         room(wire::RoomKind::PushedPage, TRASH)
-            .title(&heading)
+            .title(&shared::trash_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
             .build()

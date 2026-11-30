@@ -464,6 +464,9 @@ impl Core {
             // implied.
             _ => None,
         };
+        if !without_vault && let Some(shelf) = shelf_config.as_ref() {
+            refuse_a_damaged_shelf(&shelf.dir)?;
+        }
         let founded = path.exists();
         // NO FILE AND NO PERMISSION TO MAKE ONE IS A STATE (#1029 §1). The
         // shell asked to open a vault that is not there — the ordinary shape
@@ -1588,9 +1591,24 @@ impl HandleState {
         input: &serde_json::Value,
         invoke_key: &str,
     ) -> Result<centraid_vault::commands::CommandOutcome> {
+        self.command_as(name, input, invoke_key, false)
+    }
+
+    /// [`Self::command`], said to be an editor's autosave when `quiet`: the vault folds it into
+    /// the edit session's one version.
+    ///
+    /// # Errors
+    /// As [`Self::command`].
+    pub fn command_as(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+        invoke_key: &str,
+        quiet: bool,
+    ) -> Result<centraid_vault::commands::CommandOutcome> {
         self.check_open()?;
         if let Some(front) = self.foreground_if_shelved() {
-            return front.command(name, input, invoke_key);
+            return front.command_as(name, input, invoke_key, quiet);
         }
         let call = crate::api::Invocation {
             name: name.to_owned(),
@@ -1598,7 +1616,7 @@ impl HandleState {
                 context: format!("a command's input is not JSON: {error}"),
             })?,
             invoke_key: invoke_key.to_owned(),
-            quiet: false,
+            quiet,
             actor: None,
         };
         let changes = crate::events::ChangeFeed::new(self.events());
@@ -3196,6 +3214,32 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             RequestKind::Unbounded
         }
     }
+}
+
+/// **A DAMAGED VAULT ON A SHELF WITH NONE THAT OPENS IS THE OPEN'S ANSWER** (#1214, S-1): the
+/// shelf skips a file that will not open, and a shelf with nothing on it is first run, which would
+/// found a new vault over the member's. So the door answers `Damaged`, the shell draws the damaged
+/// screen, and `without_vault` is the handle its restore asks for. A shelf holding a vault that
+/// opens launches as before.
+fn refuse_a_damaged_shelf(dir: &std::path::Path) -> Result<()> {
+    let Ok(listing) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    let mut damaged = None;
+    for home in listing.flatten() {
+        let file = home.path().join("vault.db");
+        if !file.is_file() {
+            continue;
+        }
+        match centraid_vault::Vault::open(&file) {
+            Ok(_) => return Ok(()),
+            Err(error @ centraid_vault::VaultError::Damaged { .. }) => {
+                damaged.get_or_insert(error);
+            }
+            Err(_) => {}
+        }
+    }
+    damaged.map_or(Ok(()), |error| Err(CoreError::Vault(error)))
 }
 
 #[cfg(test)]

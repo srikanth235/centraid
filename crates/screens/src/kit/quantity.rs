@@ -282,6 +282,9 @@ impl Quantity {
     fn byte_phrase(&self) -> String {
         if self.unit == Unit::BytesFloor {
             format_byte_size_floor(round(self.value))
+        } else if round(self.value) < 1_000 {
+            // A FILE IS NEVER SAID IN BYTES: anything under a kilobyte reads `1 KB`, nothing `0 KB`.
+            format!("{} KB", i64::from(round(self.value) > 0))
         } else {
             format_byte_size(round(self.value))
         }

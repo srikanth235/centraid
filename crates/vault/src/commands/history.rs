@@ -19,6 +19,12 @@
 //!   changed go back and the rest stays. A record whose same fields were changed again since is
 //!   refused ([`CHANGED_SINCE`]) rather than losing the later change.
 //!
+//! `history.restore_many` is Undo: it puts several records back in one commit, a holder before what
+//! it holds (a list's sections come back before the tasks that sit under them, whatever order Undo
+//! names them in). An item naming the record's newest version (`seq` = `expected_rev`, the version
+//! the undone change wrote) takes that version back with the change: an Undo leaves no version of
+//! its own, while a restore from Earlier versions is one.
+//!
 //! The versions are read with [`crate::history::earlier_versions`] through [`crate::Vault::read`].
 
 use rusqlite::OptionalExtension;
@@ -542,10 +548,34 @@ fn same_optional_float(left: Option<f64>, right: Option<f64>) -> bool {
     }
 }
 
+/// The items, each holder before the items of the batch it holds (stable otherwise): a record
+/// restored before its holder would find what it points at inside the holder still gone.
+fn holders_first<'a>(
+    ctx: &CommandCtx<'_, '_>,
+    items: &'a [RestoreManyItem],
+) -> Result<Vec<&'a RestoreManyItem>> {
+    let mut home = ctx
+        .connection()
+        .prepare_cached("SELECT parent_id FROM entity WHERE id = ?1")?;
+    let mut holders = std::collections::BTreeSet::new();
+    for item in items {
+        if let Some(parent) = home
+            .query_row([&item.id], |row| row.get::<_, Option<String>>(0))
+            .optional()?
+            .flatten()
+        {
+            holders.insert(parent);
+        }
+    }
+    let mut ordered: Vec<&RestoreManyItem> = items.iter().collect();
+    ordered.sort_by_key(|item| !holders.contains(&item.id));
+    Ok(ordered)
+}
+
 fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: RestoreManyInput = ctx.parse_input()?;
     let mut restored = Vec::new();
-    for chunk in input.items.chunks(RESTORE_MANY_CHUNK) {
+    for chunk in holders_first(ctx, &input.items)?.chunks(RESTORE_MANY_CHUNK) {
         for item in chunk {
             let result = history::restore_version(ctx, &item.id, item.seq, Scope::All)?.unwrap_or(
                 history::Restored {
@@ -553,6 +583,9 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                     kept_current: Vec::new(),
                 },
             );
+            if item.seq == item.expected_rev {
+                history::unwind(ctx.tx, &item.id, item.seq)?;
+            }
             restored.push(serde_json::json!({
                 "id": item.id,
                 "seq": item.seq,

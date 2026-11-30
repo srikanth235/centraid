@@ -570,7 +570,11 @@ impl Rooms {
     ) -> Result<Option<Shown>, Refusal> {
         let (tab, at) = match self.locate(instance) {
             Ok(located) => located,
-            Err(Refusal::NoInstance(_)) if matches!(&event.kind, Some(E::EffectResult(_))) => {
+            Err(Refusal::NoInstance(_))
+                if instance < self.next || matches!(&event.kind, Some(E::EffectResult(_))) =>
+            {
+                // A page the core already closed (a Save that popped its editor) still hears the
+                // shell's last field edit or scroll; it has nothing left to change.
                 return Ok(None);
             }
             Err(error) => return Err(error),
@@ -655,6 +659,17 @@ impl Rooms {
             // matches the status that offered it.
             self.stacks.get_mut(&tab).expect("located")[at].status_undo_generation =
                 prior_status_generation;
+        }
+        // The line is dismissed by navigation the member made (owner, W-8); only a line this
+        // event wrote travels with it. The Undo slot itself stays in the core.
+        if let Then::Go(nav) = &then
+            && !matches!(nav, Nav::Stay)
+            && next_undo_generation == undo_generation
+            && self.stacks[&tab][at].status == prior_status
+        {
+            let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
+            entry.status = None;
+            entry.status_undo_generation = None;
         }
         match then {
             Then::Nothing => Ok(None),
@@ -1311,7 +1326,9 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                     });
                     entry.status_undo_generation = None;
                 }
-                if supersedes_undo {
+                if act.back {
+                    Then::Go(Nav::Pop)
+                } else if supersedes_undo {
                     Then::RebuildAfterCommit
                 } else {
                     Then::Rebuild

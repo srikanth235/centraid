@@ -74,6 +74,7 @@ pub struct MatchCandidate {
     pub statement_id: String,
     pub statement_title: String,
     pub statement_day: String,
+    pub statement_amount_minor: i64,
 }
 
 impl MatchProposalRow {
@@ -94,6 +95,7 @@ impl MatchCandidate {
             statement_id: id(row, "statement_id")?,
             statement_title: row.get("statement_title")?,
             statement_day: row.get("statement_day")?,
+            statement_amount_minor: row.get("statement_amount_minor")?,
         })
     }
 }
@@ -1469,32 +1471,6 @@ pub const MENTIONED_IN: Read<Titled> = read(
     Titled::of,
 );
 
-pub const ATTACHMENTS: Read<EntityRef> = read(
-    ReadDecl {
-        name: "money.attachments",
-        shape: Shape::BoundedChild,
-        sql: "SELECT id, kind, title FROM (
-                SELECT e.id AS id, e.kind AS kind, e.title AS title
-                FROM entity e INDEXED BY entity_by_home
-                WHERE e.parent_id = :id AND e.kind IN ('photo', 'document')
-                  AND e.deleted_at IS NULL LIMIT 41
-              ) UNION ALL
-              SELECT id, kind, title FROM (
-                SELECT e.id AS id, e.kind AS kind, e.title AS title
-                FROM edge x JOIN entity e ON e.id = x.to_id
-                WHERE x.from_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL
-                  AND (e.parent_id IS NOT :id OR e.kind NOT IN ('photo', 'document'))
-                LIMIT 41
-              ) LIMIT 41",
-        params: BY_ID_PARAM,
-        reads: &[],
-        across: &["edge", "entity"],
-        bound: 40,
-        cursor: &[],
-    },
-    EntityRef::of,
-);
-
 pub const REVISIONS_COUNT: Read<Count> = read(
     ReadDecl {
         name: "money.revisions_count",
@@ -1559,7 +1535,6 @@ pub const READS: &[ReadDecl] = &[
     MATCH_DISMISSALS.decl,
     LINKED.decl,
     MENTIONED_IN.decl,
-    ATTACHMENTS.decl,
     REVISIONS_COUNT.decl,
     ENTITY_REF.decl,
     TRASH.decl,

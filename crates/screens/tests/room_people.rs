@@ -334,7 +334,14 @@ fn home_tile_opens_people_and_list_flows_work() {
     )
     .remove(0);
     assert!(snapshot::render(searched.room.as_ref().unwrap()).contains("Priya Nair"));
-    assert!(!snapshot::render(searched.room.as_ref().unwrap()).contains("Rohan Patel"));
+    assert!(
+        !snapshot::render(&{
+            let mut room = searched.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Rohan Patel")
+    );
 
     let detail = send(
         &handle,
@@ -383,7 +390,15 @@ fn home_tile_opens_people_and_list_flows_work() {
     .remove(0);
     let status = trashed.room.as_ref().unwrap().status_line.as_ref().unwrap();
     assert_eq!(status.action_label, "Undo");
-    assert!(!snapshot::render(trashed.room.as_ref().unwrap()).contains("Rohan Patel"));
+    assert_eq!(status.sentence, "Rohan Patel moved to trash");
+    assert!(
+        !snapshot::render(&{
+            let mut room = trashed.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Rohan Patel")
+    );
 
     let undone = send(&handle, people.instance, tap("status/undo")).remove(0);
     assert!(snapshot::render(undone.room.as_ref().unwrap()).contains("Rohan Patel"));
@@ -447,7 +462,8 @@ fn person_detail_shows_timeline_footers_catch_up_and_date_reminder_toggle() {
         versions_text.contains("version/"),
         "restore rows are available: {versions_text}"
     );
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     assert_eq!(
         restored
             .room
@@ -1024,7 +1040,14 @@ fn list_members_can_be_added_removed_and_survive_list_deletion() {
         tap(&format!("row/{ROHAN_ID}/remove")),
     )
     .remove(0);
-    assert!(!snapshot::render(removed.room.as_ref().unwrap()).contains("Rohan Patel"));
+    assert!(
+        !snapshot::render(&{
+            let mut room = removed.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Rohan Patel")
+    );
     assert!(snapshot::render(removed.room.as_ref().unwrap()).contains("Priya Nair"));
     assert_eq!(
         removed
@@ -1133,7 +1156,14 @@ fn people_trash_restore_and_purge_have_observable_results() {
         tap(&format!("trash/{ROHAN_ID}/restore")),
     )
     .remove(0);
-    assert!(!snapshot::render(restored.room.as_ref().unwrap()).contains("Rohan Patel"));
+    assert!(
+        !snapshot::render(&{
+            let mut room = restored.room.clone().unwrap();
+            room.status_line = None;
+            room
+        })
+        .contains("Rohan Patel")
+    );
     let people = open(&handle, "people", "home", true);
     assert!(snapshot::render(people.room.as_ref().unwrap()).contains("Rohan Patel"));
 
@@ -1157,4 +1187,106 @@ fn people_trash_restore_and_purge_have_observable_results() {
     );
     let after_purge = send(&handle, confirm.instance, tap("confirm/yes")).remove(0);
     assert!(snapshot::render(after_purge.room.as_ref().unwrap()).contains("Trash is empty."));
+}
+
+#[test]
+fn role_is_one_line_and_organisation_shows_only_when_set() {
+    const ADA_ID: &str = "01900000-0000-7000-8000-0000000000a1";
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+    cmd(
+        &handle,
+        "person.add",
+        json!({ "id": ADA_ID, "title": "Ada Lovelace", "role": "Friend · London" }),
+        "seed-ada",
+    );
+
+    let ada = open(&handle, &format!("person/{ADA_ID}/edit"), "home", true);
+    let ada_text = snapshot::render(ada.room.as_ref().unwrap());
+    assert!(ada_text.contains("\"Friend · London\""), "{ada_text}");
+    assert!(!ada_text.contains("#field/org"), "{ada_text}");
+    let saved = send(&handle, ada.instance, tap("form/save")).remove(0);
+    assert!(
+        !saved
+            .room
+            .as_ref()
+            .unwrap()
+            .status_line
+            .as_ref()
+            .unwrap()
+            .refused
+    );
+    let detail = open(&handle, &format!("person/{ADA_ID}"), "home", true);
+    assert!(snapshot::render(detail.room.as_ref().unwrap()).contains("Friend · London"));
+
+    let priya = open(&handle, &format!("person/{PRIYA_ID}/edit"), "home", true);
+    let priya_text = snapshot::render(priya.room.as_ref().unwrap());
+    assert!(priya_text.contains("#field/org"), "{priya_text}");
+    assert!(priya_text.contains("\"Studio North\""), "{priya_text}");
+
+    let new = open(&handle, "people/new", "home", true);
+    assert!(!snapshot::render(new.room.as_ref().unwrap()).contains("#field/org"));
+}
+
+#[test]
+fn touch_tab_opens_with_logged_touches() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+    cmd(
+        &handle,
+        "touch.log",
+        json!({
+            "id": TOUCH_ID,
+            "kind": "Call",
+            "people": [PRIYA_ID, ROHAN_ID],
+            "notes": "Caught up on permits"
+        }),
+        "seed-shared-touch",
+    );
+
+    let people = open(&handle, "people", "people", true);
+    let touch = send(&handle, people.instance, tap("tab/touch")).remove(0);
+    let room = touch.room.as_ref().unwrap();
+    assert_eq!(room.key, "people/touch");
+    let shown = format!("{room:?}");
+    assert!(
+        shown.contains("Caught up on permits"),
+        "the Touch page lists the logged touch: {shown}"
+    );
+    assert!(!shown.contains("Failed"), "the Touch page reads: {shown}");
+}
+
+#[test]
+fn home_people_tile_and_the_list_footer_count_the_same_people() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+
+    let home = snapshot::render(open(&handle, "home", "home", true).room.as_ref().unwrap());
+    let count = home
+        .lines()
+        .find(|line| line.contains("#tile/people"))
+        .and_then(|line| line.split("count=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .expect("the People tile has a count")
+        .to_owned();
+    let list = snapshot::render(
+        open(&handle, "people", "people", true)
+            .room
+            .as_ref()
+            .unwrap(),
+    );
+    assert!(
+        list.contains(&format!("prose \"{count} people")),
+        "the footer counts the tile's {count}: {list}"
+    );
+    let people = open(&handle, "people", "people", true);
+    let touch = send(&handle, people.instance, tap("tab/touch")).remove(0);
+    let touch = snapshot::render(touch.room.as_ref().unwrap());
+    assert!(
+        touch.contains(&format!("tile \"{count}\" subtitle=\"People\"")),
+        "Touch counts the tile's {count}: {touch}"
+    );
 }

@@ -1054,7 +1054,7 @@ NEWFILEUID:NONE
     let receipt_attached = pick_photo(
         &money,
         &money_detail,
-        "attachments/photo",
+        "attach/add/photo",
         "receipt.png",
         stage_bytes(&money, RECEIPT_PNG, "image/png"),
     );

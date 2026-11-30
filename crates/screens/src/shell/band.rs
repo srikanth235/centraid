@@ -31,7 +31,7 @@ pub fn view(locale: Locale, tabs: &[String], selected: &str) -> wire::ShellBand 
             CHAT,
             words::band_chat(locale),
             words::band_chat(locale),
-            "Sparkle",
+            "Star4",
         ),
         (
             BACKUP,
@@ -92,6 +92,6 @@ mod tests {
         assert_eq!(lit[0].spoken, "Backup and recovery key, current place");
         assert_eq!(band.tabs[0].spoken, "Home");
         assert_eq!(band.tabs[0].label, "Home");
-        assert_eq!(band.tabs[1].icon_key, "Sparkle");
+        assert_eq!(band.tabs[1].icon_key, "Star4");
     }
 }

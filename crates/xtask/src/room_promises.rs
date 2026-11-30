@@ -23,7 +23,7 @@ const APP_ROOMS: [&str; 9] = [
 
 fn missing_room_promises(source: &str) -> Vec<&'static str> {
     let mut missing = Vec::new();
-    if !source.contains("shared::trash_entry") {
+    if !source.contains("shared::trash_entry") && !source.contains("more::trash") {
         missing.push("the shared Trash entry");
     }
     if !source.contains("blocks::earlier_versions") {

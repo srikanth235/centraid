@@ -103,6 +103,13 @@ pub const TABLES: &[(&str, Role)] = &[
         },
     ),
     (
+        "task_section",
+        Role::Child {
+            hosts: &["container"],
+            via: "list_id",
+        },
+    ),
+    (
         "locker_item_field",
         Role::Child {
             hosts: &["locker_item"],
@@ -308,6 +315,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     ),
     (
         "locker_item_passkey",
+        "updated_at",
+        "a stamp, set by the command from the vault's clock; every save moves it",
+    ),
+    (
+        "task_section",
         "updated_at",
         "a stamp, set by the command from the vault's clock; every save moves it",
     ),

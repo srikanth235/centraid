@@ -44,6 +44,7 @@ import centraid.core.v1.BackupLine
 import dev.centraid.android.R
 import dev.centraid.android.kit.readableColumn
 import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.ConfirmSheet
 import dev.centraid.android.kit.KitTile
 import dev.centraid.android.kit.WholeTokensText
 import dev.centraid.android.kit.rememberLargestText
@@ -514,6 +515,14 @@ private fun BackupPage(
                         ) {
                             Text(model.key_sync_label, style = centraidType("body"), color = appAccent("").text)
                         }
+                    }
+                    // MOVING THE RECOVERY KEY ASKS FIRST (BackupKeyMove): Rust holds the ask.
+                    model.key_move?.let { asked ->
+                        ConfirmSheet(
+                            confirm = asked,
+                            onConfirm = { onEvent(BackupHomeEvent(key_move_confirmed = BackupHomeEvent.KeyMoveConfirmed())) },
+                            onDismiss = { onEvent(BackupHomeEvent(key_move_cancelled = BackupHomeEvent.KeyMoveCancelled())) },
+                        )
                     }
                 }
                 if (model.check_label.isNotEmpty()) {

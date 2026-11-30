@@ -50,6 +50,9 @@ catalog! {
     plain chart_typical = ("typical", "typical");
     plain more_following = ("Phone health", "Phone health");
     plain more_workout_kinds = ("Workout kinds", "Workout kinds");
+    plain more_vitals_meta = ("Weight, blood pressure, glucose", "Weight, blood pressure, glucose");
+    plain more_workout_kinds_meta = ("Names for your workouts", "Names for your workouts");
+    plain more_export_meta = ("Daily totals and workouts as a spreadsheet", "Daily totals and workouts as a spreadsheet");
     plain more_export = ("Export", "Export");
     plain follow_health_note = ("Follow your phone's health store from this phone.", "Follow your phone's health store from this phone.");
     plain export_title = ("Export health data", "Export health data");
@@ -145,7 +148,5 @@ catalog! {
     plain discard_confirm = ("Discard", "Discard");
     plain discard_keep = ("Keep editing", "Keep editing");
     plain earlier_versions_summary = ("Earlier versions", "Earlier versions");
-    plain linked_heading = ("Linked", "Linked");
-    plain attachments_heading = ("Attachments", "Attachments");
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
 }

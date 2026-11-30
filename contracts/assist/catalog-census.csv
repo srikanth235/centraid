@@ -72,6 +72,9 @@ task.complete,task,complete,,task.complete,one,,pair:task.reopen,none,direct:com
 task.reopen,task,reopen,,task.reopen,one,,pair:task.complete,none,direct:reopen
 task.cancel,task,cancel,,task.cancel,one,,restore,none,direct:cancel
 task.organize,task,organize,,task.organize,one,,restore,none,direct:add_to
+task_list.section_add,task_list,section_add,,task_list.section_add,one,,restore,none,handoff:open
+task_list.section_edit,task_list,section_edit,,task_list.section_edit,one,,restore,none,handoff:open
+task_list.section_remove,task_list,section_remove,,task_list.section_remove,one,,restore,none,handoff:open
 task.export_ics,task,export_ics,,task.export_ics,one,,none,owner,handoff:owner_check
 note.create,note,create,,note.create,one,home member person day,pair:entity.trash,none,direct:create
 note.edit,note,edit,,note.edit,one,,restore,none,direct:edit

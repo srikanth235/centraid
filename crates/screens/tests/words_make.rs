@@ -129,7 +129,7 @@ fn a_founding_that_is_refused_says_so_and_try_again_founds_on_the_same_words() {
     phone.serve();
     let state = phone.make();
     assert_eq!(state.phase, Phase::Failed as i32);
-    assert_eq!(state.notice, "Couldn't make the vault. Try again.");
+    assert_eq!(state.notice, "Couldn’t make the vault. Try again.");
     assert_eq!(state.primary_label, "Try again");
     assert_eq!(state.secondary_label, "Cancel");
     // The keep happened once; try again founds without keeping again.
@@ -166,7 +166,7 @@ fn a_store_that_took_nothing_refuses_the_keep_and_try_again_keeps_the_same_words
     assert_eq!(state.phase, Phase::Failed as i32);
     assert_eq!(
         state.notice,
-        "Couldn't keep your recovery key on this phone. Try again."
+        "Couldn’t keep your recovery key on this phone. Try again."
     );
     assert!(phone.keeper.log().is_empty(), "nothing is founded unkept");
     // THE WORDS ARE STILL HELD, so "Try again" keeps the same ones and founds.

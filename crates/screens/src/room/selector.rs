@@ -36,6 +36,10 @@ impl std::error::Error for RoomError {}
 pub struct Act {
     pub name: String,
     pub input: serde_json::Value,
+    /// An editor's autosave: the vault folds it into the edit session's one version.
+    pub quiet: bool,
+    /// Once it commits, the page returns to its parent (a detail whose record just left).
+    pub back: bool,
 }
 
 impl Act {
@@ -45,7 +49,23 @@ impl Act {
         Self {
             name: name.to_owned(),
             input,
+            quiet: false,
+            back: false,
         }
+    }
+
+    /// Run as an editor's autosave.
+    #[must_use]
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
+        self
+    }
+
+    /// Return to the parent page once committed.
+    #[must_use]
+    pub fn then_back(mut self) -> Self {
+        self.back = true;
+        self
     }
 
     fn check(&self) -> Result<(), RoomError> {

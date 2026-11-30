@@ -459,6 +459,42 @@ fn a_one_time_code_field_shows_the_code_and_never_the_seed() {
 }
 
 #[test]
+fn a_one_time_code_that_cannot_be_read_says_so() {
+    const OTP_ITEM: &str = "019a7711-2222-7222-8222-000000000107";
+    const OTP_FIELD: &str = "019a7711-2222-7222-8222-000000000108";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    handle.locker_unlock().expect("unlock Locker");
+    let (ciphertext, key_id) = handle
+        .locker_seal_field(OTP_FIELD, "not a seed!")
+        .expect("seal");
+    command(
+        &handle,
+        "locker.add_item",
+        json!({
+            "item_id": OTP_ITEM,
+            "type": "login",
+            "title": "Bank",
+            "fields": [{
+                "field_id": OTP_FIELD,
+                "label": "One-time code",
+                "kind": "otp",
+                "value": ciphertext,
+                "key_id": key_id
+            }]
+        }),
+        "seed-bad-otp",
+    );
+    open(&handle, "locker", true);
+    let page = open(&handle, &format!("locker/item/{OTP_ITEM}"), false);
+    let rendered = centraid_screens::room::snapshot::render(page.room.as_ref().unwrap());
+    assert!(
+        rendered.contains("\"One-time code\" \"Couldn't read this. Try again.\""),
+        "{rendered}"
+    );
+}
+
+#[test]
 fn an_idle_locker_locks_itself_and_use_keeps_it_open() {
     let dir = tempfile::tempdir().expect("tempdir");
     let clock = Arc::new(FixedClock::at(NOW));
