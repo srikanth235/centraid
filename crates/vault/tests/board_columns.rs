@@ -336,3 +336,119 @@ fn a_journal_mood_is_written_read_cleared_with_its_day_exported_and_restored() {
             .contains("journal entry")
     );
 }
+
+fn latest_version(vault: &Vault, id: &str) -> i64 {
+    vault
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT ifnull(max(seq), 0) FROM revision WHERE entity_id = ?1",
+                [id],
+                |row| row.get(0),
+            )?)
+        })
+        .expect("reads")
+}
+
+#[test]
+fn an_earlier_version_puts_a_section_and_a_tasks_place_in_it_back() {
+    let phone = Phone::new("board_sections_undo");
+    let list = |title: &str| {
+        phone.ok(
+            "container.create",
+            json!({ "kind": "task_list", "title": title }),
+        )["id"]
+            .as_str()
+            .expect("a list")
+            .to_owned()
+    };
+    let (errands, home) = (list("Errands"), list("Home"));
+    let section = |title: &str| {
+        phone.ok(
+            "task_list.section_add",
+            json!({ "id": errands, "title": title }),
+        )["section_id"]
+            .as_str()
+            .expect("a section")
+            .to_owned()
+    };
+    let produce = section("Produce");
+    let task = phone.ok(
+        "task.add",
+        json!({ "title": "Bananas", "parent_id": errands, "section_id": produce }),
+    )["id"]
+        .as_str()
+        .expect("a task")
+        .to_owned();
+    let section_of = |id: &str| {
+        text(
+            phone.rig.vault(),
+            "SELECT section_id FROM task WHERE id = ?1",
+            id,
+        )
+    };
+    let home_of = |id: &str| {
+        text(
+            phone.rig.vault(),
+            "SELECT parent_id FROM entity WHERE id = ?1",
+            id,
+        )
+    };
+
+    // Undo of a move: back in its list and in its section.
+    phone.ok("entity.move", json!({ "id": task, "parent": home }));
+    assert_eq!(section_of(&task), None);
+    let seq = latest_version(phone.rig.vault(), &task);
+    phone.ok("history.restore_version", json!({ "id": task, "seq": seq }));
+    assert_eq!(home_of(&task).as_deref(), Some(errands.as_str()));
+    assert_eq!(section_of(&task).as_deref(), Some(produce.as_str()));
+
+    // A version that names a section since removed comes back without it.
+    phone.ok("task.edit", json!({ "id": task, "title": "Ripe bananas" }));
+    let named = latest_version(phone.rig.vault(), &task);
+    phone.ok(
+        "task_list.section_remove",
+        json!({ "id": errands, "section_id": produce }),
+    );
+    assert_eq!(section_of(&task), None);
+    phone.ok(
+        "history.restore_version",
+        json!({ "id": task, "seq": named }),
+    );
+    assert_eq!(
+        text(
+            phone.rig.vault(),
+            "SELECT title FROM entity WHERE id = ?1",
+            &task
+        )
+        .as_deref(),
+        Some("Bananas")
+    );
+    assert_eq!(
+        section_of(&task),
+        None,
+        "a section that is gone is not put back"
+    );
+
+    // Undo of adding a section: the list's earlier version has none.
+    let before = latest_version(phone.rig.vault(), &errands);
+    let dairy = section("Dairy");
+    let after = latest_version(phone.rig.vault(), &errands);
+    assert!(
+        after > before,
+        "adding a section makes a version of the list"
+    );
+    phone.ok(
+        "history.restore_version",
+        json!({ "id": errands, "seq": after }),
+    );
+    assert_eq!(
+        text(
+            phone.rig.vault(),
+            "SELECT CAST(count(*) AS TEXT) FROM task_section WHERE id = ?1",
+            &dairy
+        )
+        .as_deref(),
+        Some("0"),
+        "the restored list has no Dairy section"
+    );
+}
