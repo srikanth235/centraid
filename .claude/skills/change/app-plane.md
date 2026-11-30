@@ -197,7 +197,7 @@ Twenty-six blocks sit in `RoomBlock`; with `filter`, `search` and `selection` th
 | Block | Fields (meaning) |
 | --- | --- |
 | `hero` | `title`, `noun`, `mark`, `lines[]` (finished facts), `chips[]`, `primary` (one action: Log a touch), `menu` ("…") |
-| `section` | `heading`, `count_label`, `trailing` ("Show all"), `blocks[]`, `next_page_selector_id`, `selector_id` |
+| `section` | `heading`, `count_label`, `trailing` ("Show all"), `blocks[]`, `next_page_selector_id`, `selector_id`, `style` (title, day, eyebrow: Settings' caps label), `hue_key` (an app's results on Search: the heading in the app's colour) |
 | `row` | `title`, `meta`, `trailing` + `trailing_tone`, `chips[]`, `mark` (glyph, thumb or check), `a11y_label`, `dimmed`, `pending`, `selected`, `menu` (long-press), `swipe` (trailing swipe, trash) |
 | `facts` | `facts[]`: `label`, `value`, `kind` (text, date, money, link, phone, email, address, secret), `open_selector_id`, `copy_selector_id`, `sealed` + `reveal_selector_id` (a masked value) |
 | `form` | `fields[]`, `repeats[]` (a repeatable child row with `add`), and one of `autosave` (prose) or `explicit` (Cancel/Save, `dirty`, `drafted`) |
@@ -213,11 +213,11 @@ Twenty-six blocks sit in `RoomBlock`; with `filter`, `search` and `selection` th
 | `widgets` | Home's board: `widgets[]` in board order and `rows[]` (the widgets that share a row). A widget has `widget_key`, `app_key`, `name`, `size` (small, medium, large), `tall`, `state` (loading, unknown, empty, content), `holds`, `invite`, `count_label`, `glyph` (drawn on a small glance only; a medium or large header is the name alone), `a11y_label`, `selector_id`, and one `face`: `day` (weekday, date, up to two `events` with a finished `span` and a calendar `hue_key`, `foot`), `checklist` (up to three `titles`, `caption`), `mosaic` (up to four `thumbs`, `caption`, `absent_line`), `glance` (`figure`, `caption`) or `line` (`title`, `meta`) |
 | `intro` | A whole first page (Welcome, `PartIntro`): `title`, `body`, `points[]` (`glyph`, `title`, `body`), `primary` (the ink pill) and `secondary` (the quiet verb), pinned to the foot; the room has no header title |
 | `photo_shelves` | Photos Collections' strip of shelf cards that scrolls sideways (`PartPhotoShelves`): `shelves[]` (`title`, `count_label` ("48", "Empty"), `cover` thumb or `glyph`, `a11y_label`, `selector_id`); it stacks at the largest text |
-| `trash` | `heading` ("Trash · 4"), `retention` ("30 days, then erased"), `rows[]` (`title`, `meta` "Deleted … · Erased …", `restore_selector_id`, `purge_selector_id`), `empty_trash` |
+| `trash` | `heading` ("Trash · 4"), `rows[]` (`mark` the app's tile or a photo's thumbnail, `title`, `meta` "Deleted … · Erased …", `restore_selector_id`, `purge_selector_id`), `empty_trash`; drawn as one card with Restore in the app's colour, a red bin and a red text Empty trash. `retention` is no longer filled |
 | `confirm` | `class` (outlined, owner), `title`, `body`, `warning` (one amber line), `confirm_label`, `cancel_label` |
 | `menu` | `sections[]` of items (`label`, `secondary`, `icon`, `destructive`, `checked`, `enabled`, `submenu[]`): the More sheet, a "…" menu, a long-press menu |
-| `attachments` | Footer: `items[]` (rows), `add` (a `menu`: Scan, Choose file, Photo) |
-| `linked` | Footer: `items[]`, `add`. Hand-made links only; shown on both ends; no direction |
+| `attachments` | Footer: `heading` ("Attachments · 2", empty when there are none), `items[]` (rows: kind and size "PDF · 212 KB" over a thumbnail or file tile, `room::attachments::item`), `add` (a `menu`: its first section, Add photo and Add file, is also drawn as pills; Scan stays in the + menu) |
+| `linked` | Footer: `heading` ("Linked to", empty when there are none), `items[]`, `add` (drawn as the card's last row). Hand-made links only; shown on both ends; no direction |
 | `mentioned_in` | Footer: `items[]`, the notes whose `[[…]]` resolve here |
 | `says` | Footer: `source` (`PHONE` or `STATEMENT`), `fields[]` (`label`, `stated`, `mine`, `take_selector_id`), `take_label`. "Phone says" / "Statement says" |
 | `earlier_versions` | Footer: `summary`, `count`, one `selector_id` that opens the versions page (a list of `row`s with Restore and Keep) |
