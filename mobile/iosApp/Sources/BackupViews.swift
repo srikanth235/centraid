@@ -191,9 +191,16 @@ struct BackupHomeView: View {
                     if !model.includeVideosLabel.isEmpty {
                         group("") { includeVideos(model) }
                     }
+                    // HOW BACKUP RUNS ON THIS PHONE sits with the rules it qualifies, not in the card
+                    // (BA-2): the card says only where the backup stands.
                     if !model.posture.isEmpty {
                         sentence(model.posture, id: "backup-posture")
                             .padding(.top, 8)
+                            .padding(.horizontal, 16)
+                    }
+                    if !model.backgroundNotice.isEmpty {
+                        sentence(model.backgroundNotice, id: "backup-background-notice")
+                            .padding(.top, 6)
                             .padding(.horizontal, 16)
                     }
                     if !model.backUpNowLabel.isEmpty {
@@ -298,10 +305,6 @@ struct BackupHomeView: View {
                 }
             }
             asks(model)
-            if !model.backgroundNotice.isEmpty {
-                sentence(model.backgroundNotice, id: "backup-background-notice")
-                    .multilineTextAlignment(running ? .leading : .center)
-            }
             if !model.notice.isEmpty {
                 sentence(model.notice, id: "backup-notice")
                     .multilineTextAlignment(running ? .leading : .center)
