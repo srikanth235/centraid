@@ -38,7 +38,7 @@ Six rulings sit behind the rooms and are not re-decided per screen: trash, casin
 | Band, trailing | the search key, id `band-search` on both shells; tapped, the field takes the band's place at the foot, focused and just over the keyboard, with a ✕ that closes search and brings the band back. An app with no search draws no key | a bar under the title, a More row, a header glyph, a place in the plate |
 | Band, zoom | a view of the same things (Photos' Years · Months · All) is a segmented control in the band; away while selecting | a chip, a toggle in More, a second floating bar |
 | Band, places | two to four places, then More | a filter |
-| More | one order in every app: following (with the phone's permission state), Import and Export, Trash; then alternate views: machine rows | Search, Sort, a filter |
+| More | an `OptionSheet` titled with the app's name, a tile, subtitle and chevron on each row, in the board's order: following (with the phone's permission state) first, the app's own rows, Import and Export, Trash, and the stop row last | Search, Sort, a filter |
 
 An app has one home. Calendar (`Calendar · Calendars · More`, "Needs reply" a filter) and Reminders (`Reminders · More`) are two apps with a home each, and Tasks is not an app of its own: the tasks are Reminders'. Every band ends with More; a one-shot tool is never a band tab.
 
@@ -123,9 +123,9 @@ Search says what it searched for, and offers the assistant when it found nothing
 
 | Control | Kit (iOS · Android) | Behaviour |
 | --- | --- | --- |
-| Ink button | `KitInkButton` · `InkButton` | the one thing to do: full width; destructive is the outlined state-red variant at the same width. At most one filled element per view |
+| Ink button | `KitInkButton` · `InkButton` | the one thing to do: full width, in ink in every app (ruling O-1, never an app's hue); destructive is the outlined state-red variant at the same width, or, in a stop-following confirm (`ROOM_CONFIRM_CLASS_FILLED`), the filled red key beside Cancel. At most one filled element per view |
 | Outline button | `KitOutlineButton` · `OutlineButton` | a secondary verb: hugs its label, aligns with the leading edge of the text above it |
-| Link | `KitLink` · `KitLink` | a verb that reads as words |
+| Link | `KitLink` · `KitLink` | a verb that reads as words, in the page's ink inside an app (never its hue) |
 | Choice stack | `KitChoiceStack` · `ChoiceStack` | alternatives stacked vertically (an Ink button with Cancel or Not now) in one column sharing one full width |
 | Icon key | `KitIconKey` · `IconKey` | 44 target |
 | Chip | `KitChip` · `KitChip` | a filter or a choice among several; selected is never the accent |
@@ -145,14 +145,14 @@ Width belongs to the control, not to the call: there is no per-call width switch
 - **Pressed is the one interaction state**, under the finger on the control's own rung: never a ripple, a scale or an opacity. A tappable row is a `Button`, never a tap gesture.
 - **Haptics**: one selection tick when the lit tab of an app's band changes; nothing else buzzes. A success haptic fires when the write resolves, never at the tap.
 - **Loading, empty and failure** go through the shared read-state view (`ReadStateView`, `PageReadStateView`); a bare spinner outside the kit is a finding, and an empty state with something to do carries its action.
-- **A "…" key opens the platform's own menu** (SwiftUI `Menu`, Material `DropdownMenu`), never a sheet; Rust finishes the rows and their words. The Photos viewer's (Slideshow, Add to album, Adjust location, Download) is the model.
+- **A "…" key opens the platform's own menu** (SwiftUI `Menu`, Material `DropdownMenu`), unless Rust marks the menu a sheet (`RoomMenu.sheet`, with its `title`): then it is an `OptionSheet` of icon rows, the trash row last, as a detail page's boards draw it (NoteMenu, PersonMenu). Rust finishes the rows and their words. The Photos viewer's (Slideshow, Add to album, Adjust location, Download) is the popover model. A row whose verbs would otherwise sit only behind a long-press draws a trailing "…" key (`RoomRow.menu_key`).
 - **More and Reads** sheets are `OptionSheet`s; a `NavigationStack` inside a sheet is for a sheet that pushes. An `OptionSheet` takes the height of its rows (one fitting detent on iOS, the M3 modal sheet opened at content height on Android), is one surface (the rows stand on the sheet itself, grouped by hairlines with none under the last, no inner card on the sheet's ground) and sits on the system's own sheet background. **Every sheet on iOS 26** (fit or tall, a form, a picker, a confirm, a routed sheet page) sits on the system's own sheet ground (Liquid Glass), set once in the kit's `SheetPresentation`; the cream `sheet` surface is the pre-26 fallback, and the ground of every sheet when Reduce Transparency or Increase Contrast is on (owner ruling 26, 20 November: the More and Add sheets stay compact glass for everyone else, and turn opaque for a member who asked for none; the audit excuses a flag on a sheet only per element, each with a screenshot proving its text whole and legible, never a whole screen). A grouped card or field inside a sheet takes the system's grouped fill (`sheetCardGround`), never a cream or white slab of its own. Android keeps the M3 modal bottom sheet.
 
 ## Colour
 
 **Colour has one job each.**
 
-- An app's colour marks that app: its tile, its accent (selected states in its own pages; the filled `+` and a sheet's Save are the ink pill, never a hue) and its content markers. Anything shown from another app uses that app's colour.
+- An app's colour marks that app: its tile and its content markers. Buttons, text links and selection ticks are ink (ruling O-1); the filled `+` and a sheet's Save are the ink pill, never a hue. Anything shown from another app uses that app's colour.
 - State colours only mean state: red, amber and green appear in words and badges to say overdue, pending or done, never as decoration. An app colour is chosen so it never collides with a state that appears inside the app (Calendar red is out of Calendar because overdue is red, so Calendar keeps the logo blue; Reminders is a pine teal clear of every state colour; Money is not green because income is). Inside Health every metric wears the Health colour.
 - The shell has no colour of its own (Welcome, Home, Chat, Backup): its accent is the native ink, so a primary button is the ink pill and the band's lit tab is ink, never a hue. App hues are for app identity only; state colours are for status only.
 - Lists, calendars and categories draw from one shared palette, only as dots, bars, tiles and big titles. There are no red, amber or green lists; an imported red list becomes raspberry.

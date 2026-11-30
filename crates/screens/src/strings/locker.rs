@@ -3,6 +3,8 @@ catalog! {
     plain tab_items = ("Items", "Items");
     plain tab_starred = ("Starred", "Starred");
     plain more_alerts = ("Expiry alerts", "Expiry alerts");
+    plain more_alerts_meta = ("Before a card or document expires", "Before a card or document expires");
+    plain more_lock_meta = ("Cover every item now", "Cover every item now");
     counted selected_count = ("1 selected", "{n} selected");
     plain menu_select = ("Select", "Select");
 

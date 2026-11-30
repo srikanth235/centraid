@@ -52,6 +52,7 @@ catalog! {
     plain recurring_time_edit_blocked = ("Choose an event day to change its time.", "Choose an event day to change its time.");
     plain more_following = ("Phone calendar", "Phone calendar");
     plain more_import_ics = ("Import .ics", "Import .ics");
+    plain more_import_ics_meta = ("Events from a calendar file", "Events from a calendar file");
     plain more_export = ("Export", "Export");
     plain follow_note = ("Calendar follows your phone calendar on the next pass.", "Calendar follows your phone calendar on the next pass.");
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");

@@ -4,11 +4,11 @@ room app_place key="locker" secure
     key add sym="Plus" "Add item" #key/add
   band home=#band/home search=#band/search more=#band/more
     tab "Items" sym="Key" selected #tab/items
-    menu #band/more/menu
+    menu title="Locker" sheet #band/more/menu
       section
-        item "Lock" #more/lock
-        item "Expiry alerts" #more/alerts
-        item "Trash" secondary="30 days, then erased" #more/trash
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+        item "Expiry alerts" secondary="Before a card or document expires" sym="Bell" chevron #more/alerts
+        item "Lock" secondary="Cover every item now" sym="Lock" #more/lock
   ready
     category_grid card
       tile "All" count="1" sym="Key" hue="blue" say="All, 1" #tile/all
@@ -25,7 +25,6 @@ room app_place key="locker" secure
             item "Change type" #row/019a1111-1111-7111-8111-111111111111/menu/type
             item "Star" #row/019a1111-1111-7111-8111-111111111111/menu/star
             item "Select" #row/019a1111-1111-7111-8111-111111111111/menu/select
-            item "Move or tag" #row/019a1111-1111-7111-8111-111111111111/menu/organize
             item "Move to trash" destructive #row/019a1111-1111-7111-8111-111111111111/menu/trash
   search placeholder="Search titles and usernames" #search
   selection

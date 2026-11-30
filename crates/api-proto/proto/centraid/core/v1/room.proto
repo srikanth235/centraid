@@ -283,6 +283,10 @@ message RoomChip {
 message RoomMenu {
   string selector_id = 1;
   repeated RoomMenuSection sections = 2;
+  // The sheet's title when the menu is drawn as a sheet: the app's name on a More sheet.
+  string title = 3;
+  // Drawn as a sheet of icon rows rather than the platform's popover menu.
+  bool sheet = 4;
 }
 
 message RoomMenuSection {
@@ -299,6 +303,8 @@ message RoomMenuItem {
   bool checked = 6;
   bool enabled = 7;
   repeated RoomMenuItem submenu = 8;
+  // The row opens a page or another sheet, so a sheet draws a trailing chevron.
+  bool chevron = 9;
 }
 
 message RoomFilterMenu {
@@ -372,6 +378,8 @@ message RoomRow {
   // The board draws a chevron at the trailing edge: a row that opens a list of its own (a people
   // list, a rule). Item rows that open their item draw none.
   bool chevron = 31;
+  // A trailing "…" key opens `menu`, so long-press is not the only way in (Money's categories).
+  bool menu_key = 32;
 }
 
 message RoomSection {
@@ -869,6 +877,8 @@ enum RoomConfirmClass {
   ROOM_CONFIRM_CLASS_UNSPECIFIED = 0;
   ROOM_CONFIRM_CLASS_OUTLINED = 1;
   ROOM_CONFIRM_CLASS_OWNER = 2;
+  // Cancel and a filled destructive button side by side (stop following).
+  ROOM_CONFIRM_CLASS_FILLED = 3;
 }
 
 message RoomConfirm {

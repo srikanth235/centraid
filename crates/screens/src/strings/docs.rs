@@ -10,6 +10,8 @@ catalog! {
     plain tab_folders = ("Folders", "Folders");
 
     plain more_followed = ("Followed folders", "Followed folders");
+    plain more_followed_meta = ("Folders read from Files", "Folders read from Files");
+    plain more_export_meta = ("Your files as one archive", "Your files as one archive");
     plain more_export = ("Export", "Export");
 
     plain search_placeholder = ("Search docs", "Search docs");

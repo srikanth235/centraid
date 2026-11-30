@@ -224,28 +224,18 @@ fn reminders_band(b: &mut Build<'_>) -> wire::RoomBand {
         "Bullets",
         true,
     )];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
-    let mut more_items = vec![
-        blocks::menu_item(
+    let more_items = vec![
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            "",
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    more_items.splice(0..0, follow_rows);
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::app_title(EN), follow_rows, more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -349,14 +339,6 @@ pub(super) fn task_row_in(
             &shared::menu_select(EN),
             Handler::SelectMode(true),
         ));
-        if super::organize::can_organize("task") {
-            menu_items.push(blocks::menu_item(
-                sel,
-                &format!("{prefix}/{id}/menu/organize"),
-                &shared::organize(EN),
-                Handler::Open(super::organize::route(std::slice::from_ref(id))),
-            ));
-        }
     }
     menu_items.push(trash);
     let menu = blocks::menu(
@@ -1506,12 +1488,6 @@ impl RoomScreen for TaskDetailRoom {
                 Handler::Open(format!("reminders/task/{}/edit", self.id)),
             ),
             blocks::menu_item(&mut b.sel, "menu/star", &star_label, Handler::Act(star_act)),
-            blocks::menu_item(
-                &mut b.sel,
-                "menu/organize",
-                &shared::organize(EN),
-                Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
-            ),
         ];
         if !is_done && task.due.is_some() {
             menu_items.push(blocks::menu_item(

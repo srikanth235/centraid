@@ -2,14 +2,13 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
   header title="Priya Nair"
     back "People" #back
     key menu sym="MoreHoriz" "More" #key/more
-      menu #menu/more
+      menu title="More" sheet #menu/more
         section
-          item "Move or tag" #menu/organize
-          item "Edit" #menu/edit
-          item "Unstar" #menu/star
-          item "Share" #menu/share
-          item "Merge" #menu/merge
-          item "Move to trash" destructive #menu/trash
+          item "Unstar" sym="Star" #menu/star
+          item "Share" sym="Share" #menu/share
+          item "Merge" sym="Copy" #menu/merge
+          item "Move to trash" sym="Trash" destructive #menu/trash
+    key verb "Edit" #key/edit
   ready
     hero "Priya Nair" mark=initials:PN/rose/round chips="Starred"
       line "Architect · Studio North"

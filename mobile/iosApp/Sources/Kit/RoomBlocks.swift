@@ -371,9 +371,7 @@ struct RoomHeroBlock: View {
                     .accessibilityIdentifier(hero.primary.selectorID)
                 }
                 if hero.hasMenu, !hero.menu.sections.isEmpty {
-                    Menu {
-                        RoomMenuContent(menu: hero.menu, onTap: onTap)
-                    } label: {
+                    RoomMenuKey(menu: hero.menu, onTap: onTap) {
                         CentraidIconView(iconKey: "MoreHoriz", tint: Surface.ink, size: 18)
                             .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                             .background(Surface.fill, in: Circle())
@@ -518,6 +516,21 @@ struct RoomRowBlock: View {
         .modifier(OptionalIdentifier(identifier: row.selectorID))
         .modifier(RoomContextMenuModifier(menu: row.hasMenu ? row.menu : nil, onTap: onTap))
         .modifier(RoomSwipeModifier(swipe: row.hasSwipe ? row.swipe : nil, onTap: onTap))
+        .overlay(alignment: .trailing) {
+            // THE ROW'S MENU BEHIND A "…" KEY (W-16): a long-press is never the only way in.
+            if row.menuKey, row.hasMenu {
+                RoomMenuKey(menu: row.menu, onTap: onTap) {
+                    CentraidIconView(iconKey: "MoreHoriz", tint: Surface.meta, size: 16)
+                        .frame(width: 36, height: 36)
+                        .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+                        .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(KitWords.BAND_MORE)
+                .accessibilityIdentifier(row.menu.selectorID)
+                .padding(.trailing, 8)
+            }
+        }
 
         if markSelectorID.isEmpty {
             content
@@ -587,7 +600,7 @@ struct RoomRowBlock: View {
                 }
             }
             if row.selected {
-                CentraidIconView(iconKey: "Check", tint: accent.text, size: 16)
+                CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
             }
             if opens, !stacked {
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
@@ -1425,6 +1438,7 @@ struct RoomMenuBlock: View {
                                     detail: item.secondary,
                                     destructive: item.destructive,
                                     selected: item.checked,
+                                    chevron: item.chevron,
                                     identifier: item.selectorID,
                                     onTap: { onTap(item.selectorID) }
                                 )

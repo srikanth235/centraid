@@ -4,11 +4,11 @@ room app_place key="locker" secure
     key add sym="Plus" "Add item" #key/add
   band home=#band/home search=#band/search more=#band/more
     tab "Items" sym="Key" selected #tab/items
-    menu #band/more/menu
+    menu title="Locker" sheet #band/more/menu
       section
-        item "Lock" #more/lock
-        item "Expiry alerts" #more/alerts
-        item "Trash" secondary="30 days, then erased" #more/trash
+        item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+        item "Expiry alerts" secondary="Before a card or document expires" sym="Bell" chevron #more/alerts
+        item "Lock" secondary="Cover every item now" sym="Lock" #more/lock
   ready
     empty glyph="Lock" "Add your first item." body="A password, a card, a Wi‑Fi network or a code."
       action "Add item" sym="Plus" #empty/add

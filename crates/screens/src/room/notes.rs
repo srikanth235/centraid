@@ -243,39 +243,34 @@ fn notes_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
             active_tab == JOURNAL,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
     let more_items = vec![
-        blocks::menu_item(
-            sel,
-            "more/tags",
-            &words::more_tags(EN),
-            Handler::Open(TAGS.to_owned()),
-        ),
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/import",
             &words::more_import(EN),
+            "",
+            "Download",
             Handler::Tag("more:import".to_owned()),
         ),
-        blocks::menu_item(
+        super::more::row(
+            sel,
+            "more/tags",
+            &words::more_tags(EN),
+            &words::more_tags_meta(EN),
+            "Tag",
+            Handler::Open(TAGS.to_owned()),
+        ),
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            "",
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), Vec::new(), more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),
@@ -337,12 +332,6 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
             &format!("{prefix}/{id}/menu/open"),
             &words::menu_open(EN),
             Handler::Open(format!("notes/note/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/organize"),
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(id))),
         ),
         blocks::menu_item(
             sel,
@@ -1791,40 +1780,57 @@ impl RoomScreen for NoteEditor {
             } else {
                 words::menu_pin(EN)
             };
-            let menu = blocks::menu(
+            trash.icon = "Trash".to_owned();
+            let icon = |mut item: wire::RoomMenuItem, icon: &str| {
+                item.icon = icon.to_owned();
+                item
+            };
+            let mut menu = blocks::menu(
                 "header/menu",
-                vec![blocks::menu_section(
-                    "",
-                    vec![
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/pin",
-                            &pin_label,
-                            Handler::Act(pin_act),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/organize",
-                            &shared::organize(EN),
-                            Handler::Open(super::organize::route(std::slice::from_ref(id))),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/versions",
-                            &words::menu_versions(EN),
-                            Handler::Open(format!("notes/note/{id}/versions")),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/share",
-                            &words::menu_share(EN),
-                            Handler::Tag("share".to_owned()),
-                        ),
-                        trash,
-                    ],
-                )],
+                vec![
+                    blocks::menu_section(
+                        "",
+                        vec![
+                            icon(
+                                blocks::menu_item(
+                                    &mut b.sel,
+                                    "header/menu/pin",
+                                    &pin_label,
+                                    Handler::Act(pin_act),
+                                ),
+                                "Pin",
+                            ),
+                            icon(
+                                blocks::menu_item(
+                                    &mut b.sel,
+                                    "header/menu/versions",
+                                    &words::menu_versions(EN),
+                                    Handler::Open(format!("notes/note/{id}/versions")),
+                                ),
+                                "History",
+                            ),
+                        ],
+                    ),
+                    blocks::menu_section(
+                        "",
+                        vec![
+                            icon(
+                                blocks::menu_item(
+                                    &mut b.sel,
+                                    "header/menu/share",
+                                    &words::menu_share(EN),
+                                    Handler::Tag("share".to_owned()),
+                                ),
+                                "Share",
+                            ),
+                            trash,
+                        ],
+                    ),
+                ],
                 &mut b.sel,
             );
+            menu.title.clone_from(&page_title);
+            menu.sheet = true;
             frame = frame.menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu);
         }
 

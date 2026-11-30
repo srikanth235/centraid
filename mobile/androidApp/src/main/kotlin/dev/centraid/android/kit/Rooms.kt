@@ -691,10 +691,10 @@ public fun InkButton(
     iconKey: String = "",
     onPress: () -> Unit,
 ) {
-    // THE ONE FILLED ELEMENT (#1173): a full-width pill in the app's fill under a white label; a
-    // destructive one is the outlined state-red pill at the same width. Disabled is still drawn.
+    // THE ONE FILLED ELEMENT (#1173): a full-width pill in ink under a light label in every app
+    // (ruling O-1); a destructive one is the outlined state-red pill at the same width.
     val shape = RoundedCornerShape(percent = 50)
-    val accent = appAccent()
+    val accent = appAccent("")
     val red = StateColor.Red.text
     val fill = Surface.fill
     val border = Surface.border

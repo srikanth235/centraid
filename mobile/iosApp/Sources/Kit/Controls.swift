@@ -106,8 +106,9 @@ struct KitLink: View {
     @Environment(\.appAccent) private var accent
 
     var body: some View {
-        // A link is the app's own colour inside an app's place; the shell's links keep the link blue.
-        let ink = tint ?? (accent.appId.isEmpty ? Theme.color("link", scheme) : accent.text)
+        // A link inside an app's place is the page's ink, never the app's hue (O-1, W-3); the
+        // shell's links keep the link blue.
+        let ink = tint ?? (accent.appId.isEmpty ? Theme.color("link", scheme) : Surface.ink)
         Button(action: action) {
             Text(label)
                 .centraidType(dense ? "annotLabelOn" : "smallStrong")

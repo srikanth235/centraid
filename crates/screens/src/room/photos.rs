@@ -629,39 +629,31 @@ fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             active_tab == COLLECTIONS,
         ),
     ];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
     let mut more_items = vec![
-        blocks::menu_item(
+        super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
+            "",
+            "Upload",
             Handler::Tag("more:export".to_owned()),
         ),
-        more_trash,
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
     if b.door.photo_delete_supported() {
         more_items.insert(
             1,
-            blocks::menu_item(
+            super::more::row(
                 sel,
                 "more/free-space",
                 &words::free_up_space_review(EN),
+                "",
+                "Archive",
                 Handler::Open(FREE_SPACE.to_owned()),
             ),
         );
     }
-    more_items.splice(0..0, follow_rows);
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
     let mut band = frame::band(
         tabs,
         Some(Handler::Tag("nav:home".to_owned())),

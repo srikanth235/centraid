@@ -309,7 +309,15 @@ fn band_of(out: &mut Out, band: &wire::RoomBand) {
 }
 
 fn menu_of(out: &mut Out, depth: usize, menu: &wire::RoomMenu) {
-    out.line(depth, "menu", &[("", sel(&menu.selector_id))]);
+    out.line(
+        depth,
+        "menu",
+        &[
+            ("title", q(&menu.title)),
+            ("sheet", flag(menu.sheet)),
+            ("", sel(&menu.selector_id)),
+        ],
+    );
     for section in &menu.sections {
         out.line(depth + 1, "section", &[("", q(&section.heading))]);
         for item in &section.items {
@@ -329,6 +337,7 @@ fn menu_item_of(out: &mut Out, depth: usize, item: &wire::RoomMenuItem) {
             ("destructive", flag(item.destructive)),
             ("checked", flag(item.checked)),
             ("disabled", flag(!item.enabled && item.submenu.is_empty())),
+            ("chevron", flag(item.chevron)),
             ("", sel(&item.selector_id)),
         ],
     );
@@ -517,6 +526,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("a11y", q(&row.a11y_label)),
             ("dimmed", flag(row.dimmed)),
             ("chevron", flag(row.chevron)),
+            ("menu_key", flag(row.menu_key)),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
             (

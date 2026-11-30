@@ -212,38 +212,30 @@ fn locker_band(
         "Key",
         active_tab == LOCKER,
     )];
-    let mut more_trash = blocks::menu_item(
-        sel,
-        "more/trash",
-        &shared::trash_entry(EN),
-        Handler::Open(TRASH.to_owned()),
-    );
-    more_trash.secondary = shared::trash_entry_meta(EN);
     let mut more_items = vec![
-        blocks::menu_item(
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
+        super::more::row(
             sel,
             "more/alerts",
             &words::more_alerts(EN),
+            &words::more_alerts_meta(EN),
+            "Bell",
             Handler::Open(ALERTS.to_owned()),
         ),
-        more_trash,
     ];
     if allow_lock {
-        more_items.insert(
-            0,
-            blocks::menu_item(
-                sel,
-                "more/lock",
-                &words::lock_action(EN),
-                Handler::Tag("locker:lock".to_owned()),
-            ),
+        let mut lock = super::more::row(
+            sel,
+            "more/lock",
+            &words::lock_action(EN),
+            &words::more_lock_meta(EN),
+            "Lock",
+            Handler::Tag("locker:lock".to_owned()),
         );
+        lock.chevron = false;
+        more_items.push(lock);
     }
-    let more_menu = blocks::menu(
-        "band/more/menu",
-        vec![blocks::menu_section("", more_items)],
-        sel,
-    );
+    let more_menu = super::more::sheet(sel, &words::title(EN), Vec::new(), more_items);
     let search_handler = allow_search.then_some(Handler::SearchOpen);
     let mut band = frame::band(
         tabs,
@@ -325,12 +317,6 @@ fn item_row_marked(
         Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
     );
     trash_item.destructive = true;
-    let organize_item = blocks::menu_item(
-        sel,
-        &format!("row/{id}/menu/organize"),
-        &shared::organize(EN),
-        Handler::Open(super::organize::route(std::slice::from_ref(id))),
-    );
     let menu = blocks::menu(
         &format!("row/{id}/menu"),
         vec![blocks::menu_section(
@@ -370,7 +356,6 @@ fn item_row_marked(
                     &words::menu_select(EN),
                     Handler::SelectMode(true),
                 ),
-                organize_item,
                 trash_item,
             ],
         )],
@@ -1221,12 +1206,6 @@ impl RoomScreen for LockerDetailRoom {
                             words::item_menu_star(EN)
                         },
                         Handler::Act(star_act),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/organize",
-                        &shared::organize(EN),
-                        Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
                     ),
                     blocks::menu_item(
                         &mut b.sel,

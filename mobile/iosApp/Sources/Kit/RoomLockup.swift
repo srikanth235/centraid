@@ -6,7 +6,6 @@ struct RoomLockupBar: View {
     let header: Centraid_Core_V1_RoomHeader
     let onTap: (String) -> Void
 
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.isLargestText) private var largestText
 
@@ -47,7 +46,7 @@ struct RoomLockupBar: View {
                     }
                     Text(lockup.statusVerb)
                         .centraidType("mono")
-                        .foregroundStyle(Theme.color("link", scheme))
+                        .foregroundStyle(Surface.ink)
                 }
             }
             .frame(minHeight: 24)

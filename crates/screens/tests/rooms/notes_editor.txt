@@ -2,13 +2,13 @@ room editor key="notes/note/01900000-0000-7000-8000-000000001020"
   header title="Trip Plan"
     back "Notes" #back
     key menu sym="MoreHoriz" "More" #header/more
-      menu #header/menu
+      menu title="Trip Plan" sheet #header/menu
         section
-          item "Unpin" #header/menu/pin
-          item "Move or tag" #header/menu/organize
-          item "Earlier versions" #header/menu/versions
-          item "Share" #header/menu/share
-          item "Move to trash" destructive #header/menu/trash
+          item "Unpin" sym="Pin" #header/menu/pin
+          item "Earlier versions" sym="History" #header/menu/versions
+        section
+          item "Share" sym="Share" #header/menu/share
+          item "Move to trash" sym="Trash" destructive #header/menu/trash
   ready
     note_editor #editor title="Trip Plan" base="1"
       body "Pack boots, map, and call [[Priya Nair]]."
