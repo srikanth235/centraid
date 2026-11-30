@@ -361,7 +361,7 @@ pub const IN_LIST: Read<TaskSummary> = read(
                 t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
               FROM entity e INDEXED BY entity_by_home JOIN task t ON t.id = e.id \
               WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
-                AND (e.updated_at, e.id) < (:a, :b) \
+                AND t.status = 'open' AND (e.updated_at, e.id) < (:a, :b) \
               ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
         params: &[param("list_id", ParamTy::Id)],
         reads: &["task"],

@@ -13,7 +13,7 @@ room app_place key="photos"
     menu #band/more/menu
       section
         item "Camera roll is off" secondary="Photo access is off. Turn it on in Settings." #more/follow-camera-roll
-        item "Follow Camera roll" #more/follow-camera-roll-again
+        item "Open Settings" #more/follow-camera-roll-settings
         item "Export" #more/export
         item "Trash" secondary="30 days, then erased" #more/trash
   ready

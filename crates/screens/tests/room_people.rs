@@ -1199,3 +1199,65 @@ fn role_is_one_line_and_organisation_shows_only_when_set() {
     let new = open(&handle, "people/new", "home", true);
     assert!(!snapshot::render(new.room.as_ref().unwrap()).contains("#field/org"));
 }
+
+#[test]
+fn touch_tab_opens_with_logged_touches() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+    cmd(
+        &handle,
+        "touch.log",
+        json!({
+            "id": TOUCH_ID,
+            "kind": "Call",
+            "people": [PRIYA_ID, ROHAN_ID],
+            "notes": "Caught up on permits"
+        }),
+        "seed-shared-touch",
+    );
+
+    let people = open(&handle, "people", "people", true);
+    let touch = send(&handle, people.instance, tap("tab/touch")).remove(0);
+    let room = touch.room.as_ref().unwrap();
+    assert_eq!(room.key, "people/touch");
+    let shown = format!("{room:?}");
+    assert!(
+        shown.contains("Caught up on permits"),
+        "the Touch page lists the logged touch: {shown}"
+    );
+    assert!(!shown.contains("Failed"), "the Touch page reads: {shown}");
+}
+
+#[test]
+fn home_people_tile_and_the_list_footer_count_the_same_people() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+
+    let home = snapshot::render(open(&handle, "home", "home", true).room.as_ref().unwrap());
+    let count = home
+        .lines()
+        .find(|line| line.contains("#tile/people"))
+        .and_then(|line| line.split("count=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .expect("the People tile has a count")
+        .to_owned();
+    let list = snapshot::render(
+        open(&handle, "people", "people", true)
+            .room
+            .as_ref()
+            .unwrap(),
+    );
+    assert!(
+        list.contains(&format!("prose \"{count} people")),
+        "the footer counts the tile's {count}: {list}"
+    );
+    let people = open(&handle, "people", "people", true);
+    let touch = send(&handle, people.instance, tap("tab/touch")).remove(0);
+    let touch = snapshot::render(touch.room.as_ref().unwrap());
+    assert!(
+        touch.contains(&format!("tile \"{count}\" subtitle=\"People\"")),
+        "Touch counts the tile's {count}: {touch}"
+    );
+}

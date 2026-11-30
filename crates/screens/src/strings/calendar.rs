@@ -43,6 +43,7 @@ catalog! {
     plain empty_search_body = ("No event or task matches “{term}”.", "No event or task matches “{term}”.");
     plain add_event = ("New event", "New event");
     plain add_calendar = ("New calendar", "New calendar");
+    plain edit_calendar = ("Edit calendar", "Edit calendar");
     plain edit_event = ("Edit event", "Edit event");
     plain edit_occurrence_day = ("Edit this day", "Edit this day");
     plain occurrence_timing_scope = ("Time changes for this day only. Guests, reminders, links, and calendar stay with the series.", "Time changes for this day only. Guests, reminders, links, and calendar stay with the series.");

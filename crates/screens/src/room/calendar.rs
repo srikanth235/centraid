@@ -54,6 +54,11 @@ pub fn registry() -> Registry {
             {
                 return Some(Box::new(TrashCalendarConfirm { id: id.to_owned() }));
             }
+            if let Some(rest) = key.strip_prefix("calendar/calendar/")
+                && let Some(id) = rest.strip_suffix("/edit")
+            {
+                return Some(Box::new(NewCalendarForm::editing(id)));
+            }
             if let Some(rest) = key.strip_prefix("calendar/event/") {
                 if let Some(id) = rest.strip_suffix("/cancel-confirm") {
                     return Some(Box::new(EventCancelConfirm {
@@ -1852,19 +1857,24 @@ impl RoomScreen for CalendarsPage {
                         vec![blocks::menu_section("", vec![trash])],
                         &mut b.sel,
                     );
-                    blocks::still_row(&mut b.sel, &format!("cal/{}", cal.id), &cal.title)
-                        .mark(blocks::glyph_mark(
-                            cal.icon.as_deref().unwrap_or("Calendar"),
-                            cal.color.as_deref().unwrap_or(""),
-                        ))
-                        .menu(menu)
-                        .swipe(
-                            &mut b.sel,
-                            &format!("cal/{}/swipe", cal.id),
-                            &shared::trash_move(EN),
-                            Handler::Open(format!("calendar/calendar/{}/trash-confirm", cal.id)),
-                        )
-                        .into_block()
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("cal/{}", cal.id),
+                        &cal.title,
+                        Handler::Open(format!("calendar/calendar/{}/edit", cal.id)),
+                    )
+                    .mark(blocks::glyph_mark(
+                        cal.icon.as_deref().unwrap_or("Calendar"),
+                        cal.color.as_deref().unwrap_or(""),
+                    ))
+                    .menu(menu)
+                    .swipe(
+                        &mut b.sel,
+                        &format!("cal/{}/swipe", cal.id),
+                        &shared::trash_move(EN),
+                        Handler::Open(format!("calendar/calendar/{}/trash-confirm", cal.id)),
+                    )
+                    .into_block()
                 })
                 .collect();
             vec![
@@ -1903,6 +1913,8 @@ struct NewCalendarForm {
     error: Option<String>,
     loaded_draft: bool,
     drafted: bool,
+    editing: Option<String>,
+    saved: Option<(String, String)>,
 }
 
 fn calendar_draft_key(door: &dyn Door) -> Option<String> {
@@ -1911,7 +1923,17 @@ fn calendar_draft_key(door: &dyn Door) -> Option<String> {
 }
 
 impl NewCalendarForm {
+    fn editing(id: &str) -> Self {
+        Self {
+            editing: Some(id.to_owned()),
+            ..Self::default()
+        }
+    }
+
     fn save_draft(&mut self, e: &Event<'_>) {
+        if self.editing.is_some() {
+            return;
+        }
         let Some(key) = calendar_draft_key(e.door) else {
             return;
         };
@@ -1929,6 +1951,9 @@ impl NewCalendarForm {
     }
 
     fn clear_draft(&self, door: &dyn Door) {
+        if self.editing.is_some() {
+            return;
+        }
         if let Some(key) = calendar_draft_key(door) {
             let _ = door.device_delete(&key);
         }
@@ -1937,10 +1962,36 @@ impl NewCalendarForm {
 
 impl RoomScreen for NewCalendarForm {
     fn key(&self) -> String {
-        NEW_CALENDAR.to_owned()
+        match &self.editing {
+            Some(id) => format!("calendar/calendar/{id}/edit"),
+            None => NEW_CALENDAR.to_owned(),
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(id) = self.editing.clone()
+            && self.saved.is_none()
+        {
+            let calendar = match b.run(&reads::CALENDARS, &Args::new()) {
+                Ok(answer) => answer.rows.into_iter().find(|row| row.id == id),
+                Err(err) => {
+                    return room(wire::RoomKind::Editor, &self.key())
+                        .title(&words::edit_calendar(EN))
+                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
+            let Some(calendar) = calendar else {
+                return room(wire::RoomKind::Editor, &self.key())
+                    .title(&words::edit_calendar(EN))
+                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                    .build();
+            };
+            b.ui.fields.get_or("title", &calendar.title);
+            self.color = calendar.color.clone().unwrap_or_default();
+            self.saved = Some((calendar.title, self.color.clone()));
+            self.loaded_draft = true;
+        }
         if !self.loaded_draft {
             self.loaded_draft = true;
             if let Some(key) = calendar_draft_key(b.door)
@@ -1999,7 +2050,11 @@ impl RoomScreen for NewCalendarForm {
                 ),
             ],
         );
-        let dirty = !b.ui.fields.value("title").unwrap_or("").trim().is_empty();
+        let typed = b.ui.fields.value("title").unwrap_or("").trim().to_owned();
+        let dirty = match &self.saved {
+            Some((title, color)) => typed != *title || self.color != *color,
+            None => !typed.is_empty(),
+        };
         let save_spec = form::explicit(
             &mut b.sel,
             Explicit {
@@ -2017,8 +2072,13 @@ impl RoomScreen for NewCalendarForm {
             Vec::new(),
             Save::Explicit(save_spec),
         );
-        room(wire::RoomKind::Editor, NEW_CALENDAR)
-            .title(&words::add_calendar(EN))
+        let heading = if self.editing.is_some() {
+            words::edit_calendar(EN)
+        } else {
+            words::add_calendar(EN)
+        };
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&heading)
             .ready(vec![form_block])
             .build()
     }
@@ -2047,6 +2107,9 @@ impl RoomScreen for NewCalendarForm {
                     return Outcome::default();
                 }
                 self.error = None;
+                if let (Some(id), Some((was_title, was_color))) = (&self.editing, &self.saved) {
+                    return save_calendar(e, id, (&title, &self.color), (was_title, was_color));
+                }
                 let act = Act::new(
                     "container.create",
                     json!({
@@ -2074,6 +2137,46 @@ impl RoomScreen for NewCalendarForm {
             }
             _ => Outcome::default(),
         }
+    }
+}
+
+fn save_calendar(
+    e: &mut Event<'_>,
+    id: &str,
+    (title, color): (&str, &str),
+    (was_title, was_color): (&str, &str),
+) -> Outcome {
+    let mut acts = Vec::new();
+    if title != was_title {
+        acts.push(Act::new(
+            "entity.retitle",
+            json!({ "id": id, "title": title }),
+        ));
+    }
+    if color != was_color {
+        acts.push(Act::new(
+            "container.style",
+            json!({ "id": id, "color": color }),
+        ));
+    }
+    let mut last = None;
+    for act in &acts {
+        match e.door.act(act) {
+            Ok(done) => last = Some(done),
+            Err(refused) => return Outcome::refuse(&refused.0),
+        }
+    }
+    match last {
+        Some(done) => Outcome {
+            nav: super::screen::Nav::Pop,
+            status: Some(super::screen::Status {
+                sentence: done.sentence,
+                undo: done.undo,
+                refused: false,
+            }),
+            ..Outcome::default()
+        },
+        None => Outcome::pop(),
     }
 }
 

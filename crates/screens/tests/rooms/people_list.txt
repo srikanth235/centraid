@@ -55,5 +55,5 @@ room app_place key="people"
             item "Merge" #row/01900000-0000-7000-8000-000000000020/menu/merge
             item "Select" #row/01900000-0000-7000-8000-000000000020/menu/select
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000020/menu/trash
-    prose "3 people · 0 to reconnect · 1 starred"
+    prose "2 people · 0 to reconnect · 1 starred"
   search placeholder="Search people" #search

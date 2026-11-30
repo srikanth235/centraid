@@ -1899,3 +1899,48 @@ fn edit_this_day_loads_the_occurrence_start_and_end() {
     );
     assert_eq!(form_moment(&editor, "field/ends").value, "2026-12-02T10:15");
 }
+
+#[test]
+fn a_calendar_opens_from_the_calendars_tab_and_saves_its_name_and_colour() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    const WORK: &str = "01900000-0000-7000-8000-00000000c0a1";
+    command(
+        &handle,
+        "container.create",
+        serde_json::json!({ "id": WORK, "kind": "calendar", "title": "Work", "color": "blue" }),
+        "work",
+    );
+
+    let calendars = open_room(&handle, "calendar/calendars", "UTC");
+    let editor = send(&handle, calendars.instance, tap(&format!("cal/{WORK}")));
+    let room = editor.room.as_ref().expect("the calendar opens");
+    assert_eq!(room.key, format!("calendar/calendar/{WORK}/edit"));
+    assert_eq!(form_text(&editor, "field/title"), "Work");
+
+    send(
+        &handle,
+        editor.instance,
+        change_text("field/title", 1, "Office"),
+    );
+    send(
+        &handle,
+        editor.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/color".to_owned(),
+            seq: 2,
+            value: Some(wire::room_change::Value::Option("petrol".to_owned())),
+        }),
+    );
+    send(&handle, editor.instance, tap("form/save"));
+
+    let calendar = reader(&handle)
+        .run(&calendar_reads::CALENDARS, &Args::new())
+        .expect("calendars read")
+        .rows
+        .into_iter()
+        .find(|row| row.id == WORK)
+        .expect("the calendar is still there");
+    assert_eq!(calendar.title, "Office");
+    assert_eq!(calendar.color.as_deref(), Some("petrol"));
+}

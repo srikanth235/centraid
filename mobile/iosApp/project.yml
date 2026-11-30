@@ -239,6 +239,28 @@ targets:
         # whole declaration: the launch screen is the app's own background, and
         # nothing else belongs on it.
         UILaunchScreen: {}
+        # Bank statements: no system type names OFX or QFX, so without these the
+        # picker's `application/x-ofx` is a dynamic type no `.ofx` file conforms to.
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: dev.centraid.ofx
+            UTTypeDescription: OFX bank statement
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ofx
+              public.mime-type:
+                - application/x-ofx
+                - application/ofx
+          - UTTypeIdentifier: dev.centraid.qfx
+            UTTypeDescription: QFX bank statement
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - qfx
+              public.mime-type:
+                - application/x-qfx
         # A WIDGET'S TAP OPENS `centraid://agenda?open=<key>` (#1173). The scheme is the
         # app's, and the URL names no screen: the key is the core's, opaque, and the
         # core answers with the page (`AgendaIntentOpen`). The handler ignores any

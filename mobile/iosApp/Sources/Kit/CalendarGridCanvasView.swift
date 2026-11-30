@@ -821,41 +821,38 @@ struct CalendarGridCanvasView: View {
     // MARK: - List view
 
     private var listView: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if dayLayouts.isEmpty, !grid.emptyLine.isEmpty {
-                    Text(grid.emptyLine)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.meta)
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if dayLayouts.isEmpty, !grid.emptyLine.isEmpty {
+                Text(grid.emptyLine)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.meta)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.vertical, 24)
+            }
+            ForEach(dayLayouts) { dayLayout in
+                if !dayLayout.day.items.isEmpty {
+                    Button { emitPickDay(dayLayout.day.day) } label: {
+                        HStack(spacing: 6) {
+                            Text(dayLayout.day.label)
+                                .kitType(.group)
+                                .foregroundStyle(dayLayout.day.today ? accent.text : Surface.meta)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 0)
+                        }
                         .padding(.horizontal, CentraidGeometry.pageMargin)
-                        .padding(.vertical, 24)
-                }
-                ForEach(dayLayouts) { dayLayout in
-                    if !dayLayout.day.items.isEmpty {
-                        Button { emitPickDay(dayLayout.day.day) } label: {
-                            HStack(spacing: 6) {
-                                Text(dayLayout.day.label)
-                                    .kitType(.group)
-                                    .foregroundStyle(dayLayout.day.today ? accent.text : Surface.meta)
-                                    .accessibilityAddTraits(.isHeader)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, CentraidGeometry.pageMargin)
-                            .padding(.top, 14)
-                            .padding(.bottom, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                        .padding(.top, 14)
+                        .padding(.bottom, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
 
-                        ForEach(Array(dayLayout.day.items.enumerated()), id: \.offset) { _, item in
-                            calendarItemRow(item: item)
-                        }
+                    ForEach(Array(dayLayout.day.items.enumerated()), id: \.offset) { _, item in
+                        calendarItemRow(item: item)
                     }
                 }
             }
-            .readableColumn()
-            .padding(.bottom, 24)
         }
+        .readableColumn()
     }
 
     private func calendarItemRow(item: Centraid_Core_V1_RoomCalendarItem) -> some View {

@@ -213,3 +213,86 @@ fn viewer_resolves_neighbors_for_owner_after_first_library_page() {
     assert_eq!(slide_grid.viewer.as_ref().unwrap().index, 57);
     assert!(slide_grid.viewer.as_ref().unwrap().slideshow);
 }
+
+fn send(handle: &Handle, instance: u64, selector: &str) -> Vec<wire::RoomShown> {
+    let response = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::Send(wire::RoomSend {
+                    instance,
+                    event: Some(wire::RoomEvent {
+                        kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                            selector_id: selector.to_owned(),
+                        })),
+                    }),
+                })),
+            })),
+        })
+        .expect("tap answers")
+        .kind
+        .expect("response kind");
+    let wire::response::Kind::Room(response) = response else {
+        panic!("expected room response: {response:?}")
+    };
+    response.shown
+}
+
+#[test]
+fn the_viewer_closes_after_download_original_and_add_to_album() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    const ALBUM: &str = "01900000-0000-7000-8000-00000000a1b1";
+    handle
+        .command(
+            "container.create",
+            &json!({ "id": ALBUM, "kind": "album", "title": "Walks" }),
+            "album",
+        )
+        .expect("album");
+    let ids = photo_ids(&handle);
+    open_room(&handle, "photos");
+    let viewer = open_room(&handle, &format!("photos/photo/{}", ids[0]));
+    let close = viewer
+        .room
+        .as_ref()
+        .unwrap()
+        .header
+        .as_ref()
+        .unwrap()
+        .back
+        .as_ref()
+        .unwrap()
+        .selector_id
+        .clone();
+
+    send(&handle, viewer.instance, "viewer/menu/download");
+    let sheet = send(&handle, viewer.instance, "viewer/menu/album").remove(0);
+    assert!(sheet.room.as_ref().unwrap().key.ends_with("/albums"));
+    let after = send(&handle, sheet.instance, &format!("album/{ALBUM}"));
+    let back_on_viewer = after
+        .iter()
+        .find(|shown| shown.instance == viewer.instance)
+        .expect("the add pops back onto the viewer");
+    let close_now = back_on_viewer
+        .room
+        .as_ref()
+        .unwrap()
+        .header
+        .as_ref()
+        .unwrap()
+        .back
+        .as_ref()
+        .unwrap()
+        .selector_id
+        .clone();
+    assert_eq!(close_now, close);
+
+    let closed = send(&handle, viewer.instance, &close);
+    assert_eq!(
+        closed
+            .first()
+            .map(|shown| shown.room.as_ref().unwrap().key.as_str()),
+        Some("photos"),
+        "close returns to the library: {closed:?}"
+    );
+}
