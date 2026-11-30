@@ -37,7 +37,7 @@ button{font:inherit;color:inherit}
   </div>
   <p style="margin: 6px 32px 0; font-size: 13px; color: var(--text-meta); line-height: 1.4;">System follows your phone. Text follows your phone's text size.</p>
 
-  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.4px; color: var(--text-meta); margin: 16px 32px 6px;">UNITS</div>
+  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.4px; color: var(--text-meta); margin: 12px 32px 6px;">UNITS</div>
   <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px; padding: 8px;">
     <div role="radiogroup" aria-label="Units" style="display: flex; background: var(--surface-fill); border-radius: 12px; padding: 3px; font-size: 15px;">
       <span role="radio" aria-checked="true" style="flex: 1; height: 34px; border-radius: 9px; background: var(--surface-card); border: 1px solid var(--surface-border); box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-weight: 600;">Phone's setting</span>
@@ -49,29 +49,39 @@ button{font:inherit;color:inherit}
 
   
 
-  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.4px; color: var(--text-meta); margin: 16px 32px 6px;">BACKUP</div>
+  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.4px; color: var(--text-meta); margin: 12px 32px 6px;">NOTIFICATIONS</div>
   <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
-    <a href="Backup.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--surface-line);">
+    <a href="NotifyShowDetailsDark.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 9px 14px;">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--chip-slate); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20h4"></path></svg></span>
+      <span style="flex-grow: 1; font-size: 16px;">Show details on the lock screen</span>
+      <span style="font-size: 15px; color: var(--text-meta);">On</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+    </a>
+  </div>
+
+  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.4px; color: var(--text-meta); margin: 12px 32px 6px;">BACKUP</div>
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
+    <a href="Backup.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--surface-line);">
       <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--accent); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 10-3 6.2M20 6v6h-6"></path></svg></span>
       <div style="flex-grow: 1;"><div style="font-size: 16px;">Backup</div><div style="font-size: 13px; color: var(--text-meta);">10 minutes ago to Srikanth's Mac mini</div></div>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
     </a>
-    <div style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--surface-line);">
+    <div style="display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--surface-line);">
       <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--chip-slate); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"></path></svg></span>
       <span style="flex-grow: 1; font-size: 16px;">Download settings</span>
       <span style="font-size: 15px; color: var(--text-meta);">Wi‑Fi only</span>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
     </div>
-    <div style="display: flex; align-items: center; gap: 12px; padding: 11px 14px;">
+    <div style="display: flex; align-items: center; gap: 12px; padding: 9px 14px;">
       <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--chip-slate); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"></path></svg></span>
       <span id="settings-export-everything" aria-label="Export everything, including your Journal and My card" style="flex-grow: 1; font-size: 16px;">Export everything</span>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
     </div>
   </div>
 
-  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.4px; color: var(--text-meta); margin: 16px 32px 6px;">RECOVERY KEY</div>
+  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.4px; color: var(--text-meta); margin: 12px 32px 6px;">RECOVERY KEY</div>
   <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
-    <div style="display: flex; align-items: center; gap: 12px; padding: 11px 14px;">
+    <div style="display: flex; align-items: center; gap: 12px; padding: 9px 14px;">
       <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--state-amber-fill); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9M17 6l3 3"></path></svg></span>
       <span style="flex-grow: 1; font-size: 16px;">Show recovery key</span>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
@@ -79,9 +89,9 @@ button{font:inherit;color:inherit}
   </div>
   <p style="margin: 6px 32px 0; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Your recovery key is only on this phone. Save a copy.</p>
 
-  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.4px; color: var(--text-meta); margin: 16px 32px 6px;">ABOUT</div>
+  <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.4px; color: var(--text-meta); margin: 12px 32px 6px;">ABOUT</div>
   <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
-    <div style="display: flex; align-items: center; padding: 11px 14px;">
+    <div style="display: flex; align-items: center; padding: 9px 14px;">
       <span style="flex-grow: 1; font-size: 16px;">Version</span>
       <span style="font-size: 15px; color: var(--text-meta);">1.0 (412)</span>
     </div>
