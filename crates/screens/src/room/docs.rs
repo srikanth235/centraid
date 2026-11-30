@@ -1526,6 +1526,8 @@ impl RoomScreen for DocDetail {
         };
 
         let mut content = Vec::new();
+        let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
+        let mut text_block = None;
         if let Some(body) = doc.body_text.as_deref().filter(|s| !s.is_empty()) {
             if is_markdown(&doc.media_type, &doc.title) {
                 let mut check = |sel: &mut Sel, line: usize| -> String {
@@ -1542,15 +1544,15 @@ impl RoomScreen for DocDetail {
                         hue_key: String::new(),
                         selector_id: String::new(),
                     },
-                    doc.media_type
-                        .to_ascii_lowercase()
-                        .starts_with("text/")
-                        .then_some(&mut check as rich_text::CheckSelector<'_>),
+                    text_doc.then_some(&mut check as rich_text::CheckSelector<'_>),
                 );
-                content.push(blocks::rich_prose(body, rich));
+                text_block = Some(blocks::rich_prose(body, rich));
             } else {
-                content.push(blocks::prose(body));
+                text_block = Some(blocks::prose(body));
             }
+        }
+        if text_doc {
+            content.extend(text_block.take());
         }
         let facts = vec![
             blocks::fact(
@@ -1579,6 +1581,7 @@ impl RoomScreen for DocDetail {
                 .block(blocks::facts(facts))
                 .into_block(),
         );
+        content.extend(text_block);
 
         if let Ok(head) = b.run(
             &entity_reads::REVISION_HEAD,

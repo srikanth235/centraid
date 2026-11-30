@@ -616,7 +616,6 @@ message RoomLinkSpan {
 message RoomProse {
   string text = 1;
   repeated RoomLinkSpan spans = 2;
-  // Markdown read into lines (`kit::rich_text`); when set, a shell draws these instead of `text`.
   repeated RoomRichLine rich = 3;
 }
 
