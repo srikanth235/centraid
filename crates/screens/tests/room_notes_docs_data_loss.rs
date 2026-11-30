@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{Core, CoreConfig, Handle};
-use centraid_domain::apps::{docs as doc_reads, notes as note_reads};
+use centraid_domain::apps::{docs as doc_reads, entity as entity_reads, notes as note_reads};
 use centraid_domain::read::{Args, Reader};
 use centraid_identity::RecoveryPhrase;
 use centraid_screens::room::snapshot;
@@ -488,11 +488,17 @@ fn no_op_note_autosave_does_not_borrow_an_unrelated_undo_status() {
         text_change("field/name", "Existing document"),
     );
     let document = changed_name.shown.last().expect("document edit form");
+    let back = document
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .and_then(|header| header.back.as_ref())
+        .expect("document back control");
     let unchanged_document = send(
         &handle,
         document,
         wire::room_event::Kind::Tap(wire::RoomTap {
-            selector_id: "form/save".to_owned(),
+            selector_id: back.selector_id.clone(),
         }),
     );
     let returned = unchanged_document
@@ -851,15 +857,7 @@ fn document_title_only_save_does_not_replace_missing_text_derivative_with_empty_
     assert_eq!(original.body_text, None);
 
     let editor = open(&handle, format!("docs/doc/{id}/edit"));
-    let changed = send(&handle, &editor, text_change("field/name", "Renamed only"));
-    let editor = changed.shown.last().expect("editor after name change");
-    let saved = send(
-        &handle,
-        editor,
-        wire::room_event::Kind::Tap(wire::RoomTap {
-            selector_id: "form/save".to_owned(),
-        }),
-    );
+    let saved = send(&handle, &editor, text_change("field/name", "Renamed only"));
     let stored = doc_detail(&handle, id);
     assert_eq!(stored.title, "Renamed only");
     assert_eq!(stored.blob, original_blob);
@@ -873,4 +871,99 @@ fn document_title_only_save_does_not_replace_missing_text_derivative_with_empty_
                 .as_ref()
                 .is_some_and(|line| line.sentence.contains("saved"))))
     );
+}
+
+fn text_document(handle: &Handle, id: &str, title: &str, body: &str) {
+    command(
+        handle,
+        "document.create_text",
+        json!({ "id": id, "title": title, "body_text": body, "media_type": "text/plain" }),
+        &format!("create-text-document-{id}"),
+    );
+}
+
+fn editor_text(shown: &wire::RoomShown) -> String {
+    snapshot::render(shown.room.as_ref().expect("document editor room"))
+}
+
+fn revision_head(handle: &Handle, id: &str) -> i64 {
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    Reader::open(path)
+        .expect("registered entity reader")
+        .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
+        .expect("revision head read")
+        .rows
+        .first()
+        .expect("revision head row")
+        .seq
+}
+
+#[test]
+fn text_document_body_edit_autosaves_without_a_save_action() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let id = "01900000-0000-7000-8000-000000000402";
+    text_document(&handle, id, "Trip plan", "Lisbon, 12 December.");
+
+    let editor = open(&handle, format!("docs/doc/{id}/edit"));
+    let before = editor_text(&editor);
+    assert!(!before.contains("explicit"), "{before}");
+    assert!(!before.contains("form/save"), "{before}");
+
+    let edited = send(
+        &handle,
+        &editor,
+        text_change("field/body", "Lisbon, 12 to 18 December."),
+    );
+    let stored = doc_detail(&handle, id);
+    assert_eq!(stored.title, "Trip plan");
+    assert_eq!(
+        stored.body_text.as_deref(),
+        Some("Lisbon, 12 to 18 December.")
+    );
+    let after = editor_text(edited.shown.last().expect("editor after body edit"));
+    assert!(after.contains("autosave saved"), "{after}");
+    assert!(!after.contains("form/save"), "{after}");
+}
+
+#[test]
+fn text_document_autosave_keeps_earlier_versions() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let id = "01900000-0000-7000-8000-000000000403";
+    text_document(&handle, id, "Packing list", "Passport");
+
+    let editor = open(&handle, format!("docs/doc/{id}/edit"));
+    let before = revision_head(&handle, id);
+    send(
+        &handle,
+        &editor,
+        text_change("field/body", "Passport, charger"),
+    );
+    assert!(revision_head(&handle, id) > before);
+}
+
+#[test]
+fn text_document_autosave_refuses_a_stale_editor_without_overwriting_newer_words() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let id = "01900000-0000-7000-8000-000000000404";
+    text_document(&handle, id, "Shared list", "Original words");
+    let editor = open(&handle, format!("docs/doc/{id}/edit"));
+    command(
+        &handle,
+        "document.edit",
+        json!({ "id": id, "body_text": "Newer words", "expected_rev": revision_head(&handle, id) }),
+        "concurrent-document-edit",
+    );
+
+    let response = send(&handle, &editor, text_change("field/body", "Stale words"));
+    assert_eq!(
+        doc_detail(&handle, id).body_text.as_deref(),
+        Some("Newer words")
+    );
+    let after = editor_text(response.shown.last().expect("editor after stale edit"));
+    assert!(after.contains("autosave refused"), "{after}");
 }

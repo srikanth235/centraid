@@ -545,8 +545,6 @@ struct RoomHeaderKeyView: View {
     let key: Centraid_Core_V1_RoomKey
     let onTap: (String) -> Void
 
-    @Environment(\.appAccent) private var accent
-
     var body: some View {
         switch key.role {
         case .add:
@@ -555,7 +553,6 @@ struct RoomHeaderKeyView: View {
                 label: key.label,
                 identifier: key.selectorID,
                 enabled: key.enabled,
-                accent: accent,
                 action: { onTap(key.selectorID) }
             )
         case .menu:

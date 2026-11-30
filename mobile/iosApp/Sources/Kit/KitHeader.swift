@@ -39,28 +39,25 @@ struct KitHeader: View {
     }
 }
 
-/// THE HEADER'S FILLED KEY (#1173): the app's create verb as a `+` in the app's accent, white
-/// glyph on its fill, the one filled element in the bar. The glass tool key beside it is the
+/// THE HEADER'S FILLED KEY (#1173): the app's create verb as a `+` in the ink pill, the one
+/// filled element in the bar; the shell is monochrome, so no app wears its hue here. The glass tool key beside it is the
 /// system's own. On iOS 26 the bar draws it as tinted glass; before it, a prominent circle.
 struct KitAccentKey: View {
     let iconKey: String
     let label: String
     var identifier: String = "room-action"
     var enabled: Bool = true
-    /// THE APP'S COLOUR, stated: a toolbar item is hosted by the navigation bar and does not
-    /// inherit the place's environment, so the place hands its accent in.
-    var accent: AppAccent = .shell
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 18)
+            CentraidIconView(iconKey: iconKey, tint: AppAccent.shell.onFill, size: 18)
                 .frame(width: 30, height: 30)
         }
         .buttonStyle(.borderedProminent)
         .headerKeyTarget()
         .buttonBorderShape(.circle)
-        .tint(accent.fill)
+        .tint(AppAccent.shell.fill)
         .disabled(!enabled)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
