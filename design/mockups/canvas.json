@@ -1650,18 +1650,18 @@
       "y": 13920
     },
     "DocEditorUnavailable.dc.html": {
-      "h": 915,
+      "h": 844,
       "page": "light",
       "title": "Docs · Editor unavailable",
-      "w": 412,
+      "w": 390,
       "x": 3290,
       "y": 70840
     },
     "DocEditorUnavailableDark.dc.html": {
-      "h": 915,
+      "h": 844,
       "page": "dark",
       "title": "Docs · Editor unavailable · dark",
-      "w": 412,
+      "w": 390,
       "x": 3290,
       "y": 70840
     },
@@ -1680,6 +1680,22 @@
       "w": 390,
       "x": 2820,
       "y": 15080
+    },
+    "DocViewer.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A document",
+      "w": 390,
+      "x": 940,
+      "y": 6960
+    },
+    "DocViewerDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A document · dark",
+      "w": 390,
+      "x": 940,
+      "y": 6960
     },
     "Docs.dc.html": {
       "h": 844,
@@ -1700,7 +1716,7 @@
     "DocsFolder.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "2 · A document",
+      "title": "2 · A folder",
       "w": 390,
       "x": 470,
       "y": 6960
@@ -1708,7 +1724,7 @@
     "DocsFolderDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "2 · A document · dark",
+      "title": "2 · A folder · dark",
       "w": 390,
       "x": 470,
       "y": 6960
@@ -1730,18 +1746,18 @@
       "y": 27200
     },
     "DocsMissing.dc.html": {
-      "h": 915,
+      "h": 844,
       "page": "light",
       "title": "Docs · Restored original",
-      "w": 412,
+      "w": 390,
       "x": 2820,
       "y": 70840
     },
     "DocsMissingDark.dc.html": {
-      "h": 915,
+      "h": 844,
       "page": "dark",
       "title": "Docs · Restored original · dark",
-      "w": 412,
+      "w": 390,
       "x": 2820,
       "y": 70840
     },
@@ -1762,18 +1778,18 @@
       "y": 27200
     },
     "DocsText.dc.html": {
-      "h": 915,
+      "h": 844,
       "page": "light",
       "title": "Docs · Imported text preview",
-      "w": 412,
+      "w": 390,
       "x": 470,
       "y": 70840
     },
     "DocsTextDark.dc.html": {
-      "h": 915,
+      "h": 844,
       "page": "dark",
       "title": "Docs · Imported text preview · dark",
-      "w": 412,
+      "w": 390,
       "x": 470,
       "y": 70840
     },
@@ -6086,6 +6102,7 @@
     "Person.dc.html",
     "Docs.dc.html",
     "DocsFolder.dc.html",
+    "DocViewer.dc.html",
     "Health.dc.html",
     "HealthWorkoutsSelection.dc.html",
     "HealthMetric.dc.html",
