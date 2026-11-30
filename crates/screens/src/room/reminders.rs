@@ -39,6 +39,34 @@ fn task_due_day(
     due.get(..10).map(str::to_owned)
 }
 
+/// Today's open reminders: overdue, due today, or scheduled for today. Home's Reminders widget
+/// reads the same rows so its titles never name a different set.
+pub(super) fn today_tasks(
+    b: &mut Build<'_>,
+    today: &str,
+    loaded: usize,
+) -> Result<(Vec<reads::TaskSummary>, bool), super::door::Refused> {
+    let due = b.reload(&reads::OPEN_BY_DUE, &Args::new(), loaded)?;
+    let more_due = due.next.is_some();
+    let mut rows: Vec<reads::TaskSummary> = due
+        .rows
+        .into_iter()
+        .filter(|t| {
+            task_due_day(t.due.as_deref(), t.due_timing.as_deref(), t.zone.as_deref())
+                .as_deref()
+                .is_some_and(|d| d <= today)
+                || t.scheduled_on.as_deref() == Some(today)
+        })
+        .collect();
+    let undated = b.reload(&reads::OPEN_UNDATED, &Args::new(), loaded)?;
+    for t in undated.rows {
+        if t.scheduled_on.as_deref() == Some(today) && !rows.iter().any(|row| row.id == t.id) {
+            rows.push(t);
+        }
+    }
+    Ok((rows, more_due || undated.next.is_some()))
+}
+
 fn task_due_display(
     due: Option<&str>,
     timing: Option<&str>,
@@ -718,34 +746,7 @@ impl RoomScreen for SmartListPage {
                         rows.extend(undated.rows);
                         Ok((rows, more_due || undated.next.is_some()))
                     }),
-                _ => b
-                    .reload(&reads::OPEN_BY_DUE, &Args::new(), self.loaded)
-                    .and_then(|a| {
-                        let more_due = a.next.is_some();
-                        let mut rows: Vec<reads::TaskSummary> = a
-                            .rows
-                            .into_iter()
-                            .filter(|t| {
-                                task_due_day(
-                                    t.due.as_deref(),
-                                    t.due_timing.as_deref(),
-                                    t.zone.as_deref(),
-                                )
-                                .as_deref()
-                                .is_some_and(|d| d <= today.as_str())
-                                    || t.scheduled_on.as_deref() == Some(today.as_str())
-                            })
-                            .collect();
-                        let undated = b.reload(&reads::OPEN_UNDATED, &Args::new(), self.loaded)?;
-                        for t in undated.rows {
-                            if t.scheduled_on.as_deref() == Some(today.as_str())
-                                && !rows.iter().any(|existing| existing.id == t.id)
-                            {
-                                rows.push(t);
-                            }
-                        }
-                        Ok((rows, more_due || undated.next.is_some()))
-                    }),
+                _ => today_tasks(b, &today, self.loaded),
             };
 
         let (tasks, tasks_more) = match tasks_result {

@@ -294,9 +294,6 @@ impl Home {
 
     fn reminders_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
         let day = b.door.today();
-        let next = b.door.shift_day(&day, 1);
-        let from = b.door.day_start(&day);
-        let to = b.door.day_start(&next);
         let handler = self.widget_handler(b, "reminders", has, reminders::REMINDERS);
         let widget = self.widget(
             b,
@@ -306,21 +303,15 @@ impl Home {
             "Check",
             handler,
         );
-        let owed = match b.run(
-            &task_reads::TODAY_DUE,
-            &Args::new()
-                .day("day", &day)
-                .text("from", &from)
-                .text("to", &to)
-                .text("floating_from", format!("{day}T00:00"))
-                .text("floating_to", format!("{day}T23:59"))
-                .text("low", &day)
-                .text("high", &to),
-        ) {
-            Ok(answer) => answer.rows,
+        let owed = match b.run(&task_reads::SMART_COUNTS, &Args::new().text("today", &day)) {
+            Ok(answer) => answer.rows.first().map_or(0, |counts| counts.today),
             Err(_) => return self.unknown(widget),
         };
-        if owed.is_empty() {
+        let titles = match reminders::today_tasks(b, &day, 0) {
+            Ok((rows, _)) => rows.into_iter().take(DUE_TITLES).map(|t| t.title).collect(),
+            Err(_) => return self.unknown(widget),
+        };
+        if owed == 0 {
             let by_hand = if b.door.reminders_source() {
                 home_words::tile_empty_reminders(EN)
             } else {
@@ -336,9 +327,8 @@ impl Home {
                 &home_words::tile_reminders_refused(EN),
             );
         }
-        let count = owed.len().to_string();
+        let count = owed.to_string();
         let said = format!("{count} {}", home_words::tile_reminders_due(EN));
-        let titles = owed.into_iter().take(DUE_TITLES).map(|t| t.title).collect();
         Self::content(
             widget,
             count,

@@ -1227,3 +1227,31 @@ fn touch_tab_opens_with_logged_touches() {
     );
     assert!(!shown.contains("Failed"), "the Touch page reads: {shown}");
 }
+
+#[test]
+fn home_people_tile_and_the_list_footer_count_the_same_people() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+
+    let home = snapshot::render(open(&handle, "home", "home", true).room.as_ref().unwrap());
+    let count = home
+        .lines()
+        .find(|line| line.contains("#tile/people"))
+        .and_then(|line| line.split("count=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .expect("the People tile has a count")
+        .to_owned();
+    let list = snapshot::render(open(&handle, "people", "people", true).room.as_ref().unwrap());
+    assert!(
+        list.contains(&format!("prose \"{count} people")),
+        "the footer counts the tile's {count}: {list}"
+    );
+    let people = open(&handle, "people", "people", true);
+    let touch = send(&handle, people.instance, tap("tab/touch")).remove(0);
+    let touch = snapshot::render(touch.room.as_ref().unwrap());
+    assert!(
+        touch.contains(&format!("tile \"{count}\" subtitle=\"People\"")),
+        "Touch counts the tile's {count}: {touch}"
+    );
+}

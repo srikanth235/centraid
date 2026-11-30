@@ -308,3 +308,41 @@ fn reminder_list_chooser_continues_past_500_lists_without_repeating_rows() {
     }
     assert!(next.is_empty(), "no More row remains after the last list");
 }
+
+#[test]
+fn a_list_shows_the_open_tasks_its_main_count_names() {
+    let dir = tempfile::tempdir().expect("temporary vault");
+    let handle = phone(dir.path());
+    const LIST: &str = "01910000-0000-7000-8000-888888888888";
+    cmd(
+        &handle,
+        "container.create",
+        json!({"id":LIST, "kind":"task_list", "title":"Errands"}),
+        "errands",
+    );
+    for index in 0..3 {
+        cmd(
+            &handle,
+            "task.add",
+            json!({"id": task_id(index), "title": format!("Errand {index}"), "parent_id": LIST}),
+            &format!("errand-{index}"),
+        );
+    }
+    cmd(
+        &handle,
+        "task.complete",
+        json!({"id": task_id(0)}),
+        "errand-done",
+    );
+
+    let root = open(&handle, "reminders", true);
+    let root_text = snapshot::render(root.room.as_ref().expect("root room"));
+    assert!(
+        root_text.contains(&format!("row #list/{LIST} \"Errands\"")),
+        "{root_text}"
+    );
+    assert!(root_text.contains("trailing=\"2\""), "{root_text}");
+    let list = open(&handle, &format!("reminders/list/{LIST}"), false);
+    let (rows, _) = rows_and_next(&list, "section/list-tasks", "list-task/");
+    assert_eq!(rows.len(), 2, "the list shows the two open errands Main counts");
+}

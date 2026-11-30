@@ -438,6 +438,13 @@ fn days_until_month_day(md: &str, today: &str) -> Option<i64> {
     None
 }
 
+/// Home's People figure, so the tile, this footer and Touch never disagree.
+fn counted_people(b: &mut Build<'_>, circle: &Circle) -> usize {
+    first::counts(b)
+        .and_then(|counts| counts.get("person").copied())
+        .unwrap_or(circle.people.len())
+}
+
 impl Circle {
     fn fold(b: &mut Build<'_>, window: Vec<reads::RosterPerson>, today: &str) -> Self {
         let upcoming = upcoming_dates(b, today);
@@ -524,9 +531,9 @@ impl Circle {
     }
 
     /// "12 people · 3 to reconnect · 2 starred".
-    fn footer(&self) -> String {
+    fn footer(&self, people: usize) -> String {
         [
-            words::people_count(EN, self.people.len() as u64),
+            words::people_count(EN, people as u64),
             words::to_reconnect(EN, self.overdue().len() as u64),
             words::starred_count(EN, self.starred() as u64),
         ]
@@ -752,7 +759,7 @@ impl RoomScreen for TouchPage {
             (
                 "tile/people",
                 words::tile_people(EN),
-                circle.people.len(),
+                counted_people(b, &circle),
                 glyph("Users", "people"),
                 true,
             ),
@@ -1308,7 +1315,7 @@ impl RoomScreen for PeopleList {
                     );
                 }
             }
-            out.push(blocks::prose(&circle.footer()));
+            out.push(blocks::prose(&circle.footer(counted_people(b, &circle))));
             out
         };
 

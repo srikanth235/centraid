@@ -13,7 +13,7 @@ room app_place key="people/touch"
         item "Trash" secondary="30 days, then erased" #more/trash
   ready
     tiles
-      tile "3" subtitle="People" glyph="Users" #tile/people
+      tile "2" subtitle="People" glyph="Users" #tile/people
       tile "0" subtitle="Reconnect" glyph="Activity" #tile/reconnect
       tile "0" subtitle="Upcoming" glyph="Calendar" #tile/upcoming
       tile "1" subtitle="Starred" glyph="Star" #tile/starred

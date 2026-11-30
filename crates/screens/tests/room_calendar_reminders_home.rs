@@ -1014,3 +1014,23 @@ fn a_reminder_added_from_the_inbox_is_filed_in_the_inbox() {
         inbox.rows
     );
 }
+
+#[test]
+fn the_home_reminders_widget_counts_what_today_counts() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+
+    let home = snapshot::render(room_of(&open(&handle, "home", "home", true)));
+    let reminders = snapshot::render(room_of(&open(&handle, "reminders", "reminders", true)));
+    let today = reminders
+        .lines()
+        .find(|line| line.contains("#smart/today"))
+        .and_then(|line| line.split("count=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .expect("the Today tile has a count");
+    assert!(
+        home.contains(&format!("hue=\"reminders\" count=\"{today}\"")),
+        "Home's Reminders widget counts Today's {today}: {home}"
+    );
+}
