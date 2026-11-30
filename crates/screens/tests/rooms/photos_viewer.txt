@@ -1,5 +1,5 @@
 room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
-  header title="Golden Gate Fog"
+  header title="26 November 2026"
     back "Photos" #back
     key menu sym="MoreHoriz" "More" #header/more
       menu #viewer/menu
@@ -15,8 +15,8 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
           item "Move to trash" destructive #viewer/menu/trash
   ready
     photo_grid unspecified
-      viewer index=1 count=2 tile=#tile/01900000-0000-7000-8000-000000003010 previous="01900000-0000-7000-8000-000000003020" title="Golden Gate Fog" line="10:15 · Baker Beach" close=#back
-        media image #viewer/media thumb="01900000-0000-7000-8000-000000003010" caption="Golden Gate Fog"
+      viewer index=1 count=2 tile=#tile/01900000-0000-7000-8000-000000003010 previous="01900000-0000-7000-8000-000000003020" title="26 November 2026" line="10:15 · Baker Beach" close=#back
+        media image #viewer/media thumb="01900000-0000-7000-8000-000000003010"
         verb on "Unstar" sym="Star" #viewer/verb/star
         verb "Info" sym="Info" #viewer/verb/info
         verb "Edit" sym="Pencil" #viewer/verb/edit
@@ -33,6 +33,7 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
             item "Download original" #viewer/menu/download
             item "Move to trash" destructive #viewer/menu/trash
         facts
+          fact "Caption" "Golden Gate Fog" kind=text
           fact "Taken" "Thu 26 November" kind=date
           fact "Type" "JPEG" kind=text
           fact "Size" "120 KB" kind=text

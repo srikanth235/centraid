@@ -18,6 +18,7 @@ catalog! {
     plain add_to_album = ("Add to album", "Add to album");
 
     plain verb_info = ("Info", "Info");
+    plain fact_caption = ("Caption", "Caption");
     plain verb_edit = ("Edit", "Edit");
     plain zoom_years = ("Years", "Years");
     plain zoom_months = ("Months", "Months");

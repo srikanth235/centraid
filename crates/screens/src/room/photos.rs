@@ -1023,7 +1023,15 @@ impl RoomScreen for PhotoViewer {
             }
         };
 
-        let mut facts = vec![
+        let mut facts = Vec::new();
+        if !photo.title.is_empty() {
+            facts.push(blocks::fact(
+                &words::fact_caption(EN),
+                &photo.title,
+                wire::RoomFactKind::Text,
+            ));
+        }
+        facts.extend([
             blocks::fact(
                 &words::fact_taken(EN),
                 &day_words(photo.taken_at.as_deref().unwrap_or(&photo.created_at)),
@@ -1039,7 +1047,7 @@ impl RoomScreen for PhotoViewer {
                 &format_bytes(photo.size),
                 wire::RoomFactKind::Text,
             ),
-        ];
+        ]);
         if let (Some(w), Some(h)) = (photo.width, photo.height) {
             facts.push(blocks::fact(
                 &words::fact_dimensions(EN),
@@ -1254,7 +1262,6 @@ impl RoomScreen for PhotoViewer {
             Handler::Tag("details:toggle".to_owned()),
         );
         current.aspect_milli = aspect_milli(photo.width, photo.height);
-        current.caption = photo.title.clone();
         current.duration_label = format_duration(photo.duration_s);
 
         let mut toolbar = vec![
@@ -1325,11 +1332,7 @@ impl RoomScreen for PhotoViewer {
         let raw = photo.taken_at.as_deref().unwrap_or(&photo.created_at);
         let local = b.door.wall_time(raw).unwrap_or_else(|| raw.to_owned());
         let stamp = local.as_str();
-        let page_title = if photo.title.is_empty() {
-            stamp_date(short_day(stamp))
-        } else {
-            photo.title
-        };
+        let page_title = stamp_date(short_day(stamp));
         let mut stamp_line = vec![civil::clock(stamp)];
         stamp_line.extend(photo.place_title.clone());
         let stamp_line = stamp_line
@@ -2276,6 +2279,7 @@ impl RoomScreen for Collections {
                 Handler::Open(TRASH.to_owned()),
             )
             .meta(&shared::trash_entry_meta(EN))
+            .mark(blocks::glyph_mark("Trash", "slate"))
             .into_block(),
             blocks::row(
                 &mut b.sel,
@@ -2283,6 +2287,7 @@ impl RoomScreen for Collections {
                 &words::more_export(EN),
                 Handler::Tag("more:export".to_owned()),
             )
+            .mark(blocks::glyph_mark("Upload", "slate"))
             .into_block(),
         ];
         content.push(
