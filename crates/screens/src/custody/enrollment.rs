@@ -539,7 +539,7 @@ enum Flow {
     KeepOwn(KeepOwnJob),
     Make(Make),
     Restore(Box<RestoreJob>),
-    Held(Held),
+    Held(Box<Held>),
     Rekey(RekeyJob),
     Reload(bool),
     Write(Option<Vec<wire::SecretOp>>),
@@ -651,7 +651,7 @@ impl Job {
     }
 
     fn holding(payload: &str, use_older: bool, confirm_unproven: bool) -> Self {
-        Self(Flow::Held(Held {
+        Self(Flow::Held(Box::new(Held {
             use_older,
             confirm_unproven,
             asking: None,
@@ -664,7 +664,7 @@ impl Job {
             refusal: None,
             added: 0,
             adoption: Adoption::default(),
-        }))
+        })))
     }
 
     /// Hand the words back to this phone's vaults.

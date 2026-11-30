@@ -464,6 +464,9 @@ impl Core {
             // implied.
             _ => None,
         };
+        if !without_vault && let Some(shelf) = shelf_config.as_ref() {
+            refuse_a_damaged_shelf(&shelf.dir)?;
+        }
         let founded = path.exists();
         // NO FILE AND NO PERMISSION TO MAKE ONE IS A STATE (#1029 §1). The
         // shell asked to open a vault that is not there — the ordinary shape
@@ -3235,6 +3238,32 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             RequestKind::Unbounded
         }
     }
+}
+
+/// **A DAMAGED VAULT ON A SHELF WITH NONE THAT OPENS IS THE OPEN'S ANSWER** (#1214, S-1): the
+/// shelf skips a file that will not open, and a shelf with nothing on it is first run, which would
+/// found a new vault over the member's. So the door answers `Damaged`, the shell draws the damaged
+/// screen, and `without_vault` is the handle its restore asks for. A shelf holding a vault that
+/// opens launches as before.
+fn refuse_a_damaged_shelf(dir: &std::path::Path) -> Result<()> {
+    let Ok(listing) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    let mut damaged = None;
+    for home in listing.flatten() {
+        let file = home.path().join("vault.db");
+        if !file.is_file() {
+            continue;
+        }
+        match centraid_vault::Vault::open(&file) {
+            Ok(_) => return Ok(()),
+            Err(error @ centraid_vault::VaultError::Damaged { .. }) => {
+                damaged.get_or_insert(error);
+            }
+            Err(_) => {}
+        }
+    }
+    damaged.map_or(Ok(()), |error| Err(CoreError::Vault(error)))
 }
 
 #[cfg(test)]

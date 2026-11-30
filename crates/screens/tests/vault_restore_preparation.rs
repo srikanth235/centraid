@@ -216,3 +216,29 @@ fn own_word_metadata_survives_a_blind_cold_reopen_without_spending_a_member_inde
     assert_eq!(reopened.secrets.vault_index(&id), Some(4));
     assert_eq!(reopened.secrets.next_vault_index(), 0);
 }
+
+/// **#1214, S-1.** A damaged vault beside a found marker is not a found that never finished: the
+/// survey leaves its directory whole, for the restore that replaces it.
+#[test]
+fn a_damaged_vault_beside_a_marker_is_never_deleted() {
+    let dir = scratch();
+    lay_down(&dir, "damaged", "Damaged");
+    let home = dir.join("damaged");
+    files::Marker {
+        index: 2,
+        own: None,
+    }
+    .write(&home)
+    .expect("a marker");
+    let file = home.join(files::VAULT_FILE);
+    centraid_vault::pagesource::fold_wal(&file).expect("folds");
+    let mut bytes = std::fs::read(&file).expect("reads");
+    let end = bytes.len().min(16 * 1024);
+    bytes[..end].fill(0xa5);
+    std::fs::write(&file, &bytes).expect("damages");
+    let mut phone = Phone::over_damaged(&dir);
+    phone.keep_seed();
+    phone.launch();
+    assert!(phone.holdings().vaults.is_empty());
+    assert_eq!(std::fs::read(&file).expect("still there"), bytes);
+}
