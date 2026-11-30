@@ -13,7 +13,7 @@ room app_place key="reminders"
       tile "Today" count="2" sym="Calendar" hue="blue" say="Today, 2" #smart/today
       tile "Scheduled" count="2" sym="Clock" hue="raspberry" say="Scheduled, 2" #smart/scheduled
       tile "All" count="4" sym="Inbox" hue="graphite" say="All, 4" #smart/all
-      tile "Starred" count="1" sym="Star" hue="mustard" say="Starred, 1" #smart/starred
+      tile "Starred" count="1" sym="Star" hue="app.reminders" say="Starred, 1" #smart/starred
       tile "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
     section #section/my-lists "My Lists"
       trailing "New list" sym="Plus" #lists/add

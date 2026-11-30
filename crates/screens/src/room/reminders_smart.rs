@@ -82,7 +82,7 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
             locale,
             "starred",
             Some(counts.starred),
-            ("Star", "mustard"),
+            ("Star", "app.reminders"),
         ),
     ];
     let mut completed = tile(sel, locale, "completed", None, ("Check", "graphite"));
