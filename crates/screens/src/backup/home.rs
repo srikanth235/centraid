@@ -1075,8 +1075,6 @@ impl Backup {
             } else {
                 words::backup_recovery_heading(locale)
             },
-            over_label: words::backup_over(locale),
-            over_value: self.rule.short(locale),
             key_summary,
             restore_label: if frozen {
                 String::new()
@@ -1128,7 +1126,6 @@ impl Backup {
             } else {
                 String::new()
             },
-            ..Default::default()
         }
     }
 

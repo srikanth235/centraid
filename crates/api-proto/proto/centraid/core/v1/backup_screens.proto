@@ -264,15 +264,12 @@ message BackupHomeData {
   // NOT_REACHED: "Last good backup 5 days ago" and what to check, in the member's words.
   string last_good = 31;
   string reason = 32;
-  // DEPRECATED (#1209): what waits is inside each class row of `apps`, so these two are always
-  // empty. Proto changes are additive only, so they stay.
-  string waiting_heading = 33;
-  repeated BackupAppRow apps_waiting = 34;
-  // "Wi-Fi and cellular": the heading over `rule_choices`, drawn inline
-  // (BackupSettingsEnd). `over_label`/`over_value` stay for the Android page.
+  // 33 and 34 were the per-app "Not backed up yet" list (O-17: what waits is inside each class
+  // row of `apps`); 36 and 37 the "Back up over" row the inline rules replaced.
+  reserved 33, 34, 36, 37;
+  reserved "waiting_heading", "apps_waiting", "over_label", "over_value";
+  // "Wi-Fi and cellular": the heading over `rule_choices`, drawn inline (BackupSettingsEnd).
   string travel_heading = 35;
-  string over_label = 36;
-  string over_value = 37;
   // "Saved elsewhere", "Saved in iCloud Keychain", "Only on this phone": the
   // recovery key row's second line, empty with no key section.
   string key_summary = 38;

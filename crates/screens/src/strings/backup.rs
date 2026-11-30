@@ -54,7 +54,6 @@ catalog! {
     plain backup_key_summary_saved = ("Saved elsewhere", "Saved elsewhere");
     plain backup_key_summary_synced = ("Saved in {place}", "Saved in {place}");
     plain backup_last_good = ("Last good backup {when}", "Last good backup {when}");
-    plain backup_over = ("Back up over", "Back up over");
     plain backup_unreachable = ("{name} hasn't answered. Check it's awake and on the same network as this phone.", "{name} hasn't answered. Check it's awake and on the same network as this phone.");
     plain backup_travel_heading = ("Wi-Fi and cellular", "Wi-Fi and cellular");
     plain backup_recovery_heading = ("Recovery", "Recovery");

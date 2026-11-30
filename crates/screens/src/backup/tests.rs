@@ -1951,7 +1951,6 @@ fn in_this_backup_has_one_row_per_class_in_the_order_records_previews_originals(
         "Photo previews. 1,240 photos. Backed up"
     );
     // NO SECOND LIST of what is not backed up, and none of it per app.
-    assert!(data.apps_waiting.is_empty() && data.waiting_heading.is_empty());
     // EACH BACKUP DEVICE SAYS WHAT IT HOLDS.
     assert_eq!(data.destinations[0].held, "Holds 5.1 GB \u{b7} Up to date");
 }
@@ -2209,28 +2208,19 @@ fn a_backup_device_that_has_not_answered_says_when_it_last_did_and_what_to_check
     assert_eq!(data.apps.len(), 3);
     assert_eq!(data.apps[1].note, "184 waiting for your backup device");
     assert_eq!(data.apps[2].note, "212 waiting for your backup device");
-    assert!(data.apps_waiting.is_empty() && data.waiting_heading.is_empty());
     // A healthy page carries none of it.
     let calm = Page::open(with_classes(all_held())).data();
-    assert_eq!(
-        (
-            calm.last_good.as_str(),
-            calm.reason.as_str(),
-            calm.waiting_heading.as_str()
-        ),
-        ("", "", "")
-    );
-    assert!(calm.apps_waiting.is_empty());
+    assert_eq!((calm.last_good.as_str(), calm.reason.as_str()), ("", ""));
 }
 
 #[test]
-fn what_travels_when_has_one_row_worth_the_rules_short_word_and_the_sentences_behind_it() {
+fn wi_fi_and_cellular_lists_the_three_rules_inline_with_one_picked() {
     let mut page = Page::open(both());
     let data = page.data();
     assert_eq!(data.travel_heading, "Wi-Fi and cellular");
     assert_eq!(data.recovery_heading, "Recovery");
-    assert_eq!(data.over_label, "Back up over");
-    assert_eq!(data.over_value, "Wi-Fi only");
+    assert_eq!(data.rule_choices.len(), 3);
+    assert!(data.rule_choices[0].picked, "Wi-Fi only is the default");
     // The three short words are the rule's, one for each sentence a member can pick.
     let shorts: Vec<String> = TransferRule::ALL.iter().map(|r| r.short(EN)).collect();
     assert_eq!(shorts, ["Wi-Fi only", "Wi-Fi and cellular", "On tap"]);
@@ -2241,8 +2231,13 @@ fn what_travels_when_has_one_row_worth_the_rules_short_word_and_the_sentences_be
         },
     ));
     let data = page.data();
-    assert_eq!(data.over_value, "Wi-Fi and cellular");
-    assert_eq!(data.rule_choices.iter().filter(|c| c.picked).count(), 1);
+    let picked: Vec<&str> = data
+        .rule_choices
+        .iter()
+        .filter(|c| c.picked)
+        .map(|c| c.stored.as_str())
+        .collect();
+    assert_eq!(picked, ["wifi-and-cellular-photos"]);
 }
 
 #[test]
@@ -2499,7 +2494,6 @@ mod one_device_behind {
         );
         let row = &data.destinations[1];
         assert!(row.held.ends_with("184 files behind"), "{}", row.held);
-        assert!(data.apps_waiting.is_empty() && data.waiting_heading.is_empty());
         assert_eq!(data.apps[1].note, "184 waiting for Office Mac");
         assert_eq!(data.apps[1].status, "1 of 2 devices");
         assert!(
