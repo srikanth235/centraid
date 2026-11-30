@@ -296,7 +296,8 @@ impl Shelf {
                 named
             });
             let Some((vault_id, name)) = named else {
-                if marker.is_some() {
+                // A DAMAGED FILE IS THE MEMBER'S DATA (#1214, S-1), kept for the restore over it.
+                if marker.is_some() && !damaged(&file) {
                     files::delete_vault(&front.dir, &file);
                     writes.extend(self.released(marker.as_ref()));
                 }
@@ -1458,6 +1459,13 @@ fn identify(core: &Handle) -> Option<(String, String)> {
 /// Close a core and fold its log into the file, so what is on disk is the whole
 /// vault and a directory about to be deleted or a file about to be reopened has
 /// no other connection open on it.
+fn damaged(file: &Path) -> bool {
+    matches!(
+        centraid_vault::Vault::open(file),
+        Err(centraid_vault::VaultError::Damaged { .. })
+    )
+}
+
 fn shut(core: &Handle) {
     core.close();
     let _ = core.close_file();

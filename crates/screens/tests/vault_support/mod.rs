@@ -124,6 +124,21 @@ impl Phone {
         }
     }
 
+    /// [`Self::on`] opened as a shell opens it after the open answered damaged.
+    pub fn over_damaged(dir: &Path) -> Self {
+        let secrets = VaultSecrets::new();
+        let shelf = Shelf::new(&secrets);
+        let driver = Driver::shelved_over_damaged(runtime(&shelf, &secrets), &shelf, dir);
+        Self {
+            driver,
+            shelf,
+            secrets,
+            shell: FakeShell::default(),
+            dir: dir.to_path_buf(),
+            _scratch: None,
+        }
+    }
+
     /// A phone running the standard runtime (Home, every app, the backup, the
     /// words and the shelf's service) over `dir`.
     pub fn standard(dir: &Path) -> Self {

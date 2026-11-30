@@ -344,7 +344,35 @@ impl Driver {
     ) -> Self {
         let mut config = centraid_core::ShelfConfig::new(dir);
         config.dev_seed = dev_seed.map(str::to_owned);
-        let handle = Core::open(CoreConfig::fronting(config)).expect("the front core opens");
+        Self::fronting(runtime, shelf, CoreConfig::fronting(config), prepare)
+    }
+
+    /// [`Self::shelved`] as a shell opens it after the open answered damaged: `restoreDamaged`.
+    ///
+    /// # Panics
+    /// When the core cannot be opened.
+    #[must_use]
+    pub fn shelved_over_damaged(
+        runtime: Runtime,
+        shelf: &std::sync::Arc<crate::vault::Shelf>,
+        dir: &std::path::Path,
+    ) -> Self {
+        let config = CoreConfig::fronting(centraid_core::ShelfConfig::new(dir)).without_vault();
+        Self::fronting(
+            runtime,
+            shelf,
+            config,
+            std::sync::Arc::new(crate::vault::default_prepare),
+        )
+    }
+
+    fn fronting(
+        runtime: Runtime,
+        shelf: &std::sync::Arc<crate::vault::Shelf>,
+        config: CoreConfig,
+        prepare: crate::vault::Prepare,
+    ) -> Self {
+        let handle = Core::open(config).expect("the front core opens");
         handle.attach_screens(std::sync::Arc::new(runtime));
         assert!(shelf.bind(&handle, prepare), "the shelf binds to its front");
         Self {
