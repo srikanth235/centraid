@@ -447,7 +447,8 @@ fn person_detail_shows_timeline_footers_catch_up_and_date_reminder_toggle() {
         versions_text.contains("version/"),
         "restore rows are available: {versions_text}"
     );
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     assert_eq!(
         restored
             .room

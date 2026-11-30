@@ -6,7 +6,6 @@ catalog! {
     plain new_note_title = ("New note", "New note");
     plain new_notebook_title = ("New notebook", "New notebook");
     plain rename_tag_title = ("Rename tag", "Rename tag");
-    plain versions_title = ("Earlier versions", "Earlier versions");
 
     plain tab_notes = ("Notes", "Notes");
     plain tab_notebooks = ("Notebooks", "Notebooks");
@@ -34,7 +33,6 @@ catalog! {
     plain section_entries = ("Journal", "Journal");
     plain section_tags = ("Tags", "Tags");
     plain section_mentions = ("Mentions", "Mentions");
-    plain section_versions = ("Versions", "Versions");
 
     plain empty_notes_title = ("No notes yet", "No notes yet");
     plain empty_notes_body = ("Write down what matters.", "Write down what matters.");
@@ -50,8 +48,6 @@ catalog! {
     plain empty_tag_notes_body = ("Tag a note to see it here.", "Tag a note to see it here.");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No note matches “{term}”.", "No note matches “{term}”.");
-    plain empty_versions_title = ("No earlier versions", "No earlier versions");
-    plain empty_versions_body = ("Earlier versions appear after edits.", "Earlier versions appear after edits.");
 
     plain not_found = ("This note isn't here.", "This note isn't here.");
     plain notebook_not_found = ("This notebook isn't here.", "This notebook isn't here.");
@@ -77,7 +73,6 @@ catalog! {
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
     plain menu_versions = ("Earlier versions", "Earlier versions");
-    plain menu_restore_version = ("Restore", "Restore");
 
     plain footer_attachments = ("Attachments", "Attachments");
     plain footer_linked = ("Linked", "Linked");
@@ -108,7 +103,6 @@ catalog! {
     plain notebook_created = ("Notebook created", "Notebook created");
     plain tag_renamed = ("Tag renamed", "Tag renamed");
     plain tag_merged = ("Tags merged", "Tags merged");
-    plain version_restored = ("Version restored", "Version restored");
     plain shared = ("Ready to share", "Ready to share");
     plain import_note = ("Choose Markdown files to import.", "Choose Markdown files to import.");
     plain import_summary = ("Imported {notes} notes, skipped {skipped}, ignored {ignored}.", "Imported {notes} notes, skipped {skipped}, ignored {ignored}.");

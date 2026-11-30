@@ -84,12 +84,10 @@ pub fn registry() -> Registry {
                         words::workouts_title(EN),
                     )));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(super::versions::page(
-                        &format!("health/workout/{id}/versions"),
-                        id,
-                        &words::workouts_title(EN),
-                    ));
+                if let Some(page) =
+                    super::versions::resolve("health/workout", rest, &words::workouts_title(EN))
+                {
+                    return Some(page);
                 }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(WorkoutForm::edit_workout(id.to_owned())));
@@ -1930,7 +1928,7 @@ impl RoomScreen for WorkoutDetailRoom {
             &mut b.sel,
             "menu/trash",
             &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] }))),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
         );
         trash_item.destructive = true;
         let organizer = blocks::menu_item(

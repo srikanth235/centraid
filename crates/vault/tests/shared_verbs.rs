@@ -424,8 +424,11 @@ fn a_holder_takes_its_contents_to_the_trash_naming_itself_and_a_restore_brings_b
         w.one::<String>("SELECT deleted_at FROM entity WHERE id = ?1", &[&early]),
         "the same instant, and still not the same trash"
     );
-    let trashed_stamp = w.stamp(&with);
-    assert_ne!(trashed_stamp, AT, "a trash is a change");
+    let kept_stamp = w.stamp(&with);
+    assert_eq!(
+        kept_stamp, AT,
+        "a trash is not an edit: the note keeps its own date"
+    );
 
     w.ok("entity.restore", json!({"id": &book}));
     assert!(!w.trashed(&book) && !w.trashed(&with));
@@ -434,11 +437,7 @@ fn a_holder_takes_its_contents_to_the_trash_naming_itself_and_a_restore_brings_b
         w.trashed(&early),
         "the note that was already in the trash stays there"
     );
-    assert_ne!(
-        w.stamp(&with),
-        trashed_stamp,
-        "trash and restore are two changes"
-    );
+    assert_eq!(w.stamp(&with), kept_stamp, "nor is a restore");
 }
 
 #[test]

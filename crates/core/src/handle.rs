@@ -1597,9 +1597,24 @@ impl HandleState {
         input: &serde_json::Value,
         invoke_key: &str,
     ) -> Result<centraid_vault::commands::CommandOutcome> {
+        self.command_as(name, input, invoke_key, false)
+    }
+
+    /// [`Self::command`], said to be an editor's autosave when `quiet`: the vault folds it into
+    /// the edit session's one version.
+    ///
+    /// # Errors
+    /// As [`Self::command`].
+    pub fn command_as(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+        invoke_key: &str,
+        quiet: bool,
+    ) -> Result<centraid_vault::commands::CommandOutcome> {
         self.check_open()?;
         if let Some(front) = self.foreground_if_shelved() {
-            return front.command(name, input, invoke_key);
+            return front.command_as(name, input, invoke_key, quiet);
         }
         let call = crate::api::Invocation {
             name: name.to_owned(),
@@ -1607,7 +1622,7 @@ impl HandleState {
                 context: format!("a command's input is not JSON: {error}"),
             })?,
             invoke_key: invoke_key.to_owned(),
-            quiet: false,
+            quiet,
             actor: None,
         };
         let changes = crate::events::ChangeFeed::new(self.events());

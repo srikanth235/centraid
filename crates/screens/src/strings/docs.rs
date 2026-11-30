@@ -5,7 +5,6 @@ catalog! {
     plain new_folder_title = ("New folder", "New folder");
     plain new_text_title = ("New text document", "New text document");
     plain edit_text_title = ("Edit document", "Edit document");
-    plain versions_title = ("Earlier versions", "Earlier versions");
 
     plain tab_docs = ("Docs", "Docs");
     plain tab_folders = ("Folders", "Folders");
@@ -30,7 +29,6 @@ catalog! {
     plain section_folders = ("Folders", "Folders");
     plain section_documents = ("Documents", "Documents");
     plain section_details = ("Details", "Details");
-    plain section_versions = ("Versions", "Versions");
     plain section_followed = ("Followed folders", "Followed folders");
 
     plain empty_docs_title = ("No documents yet", "No documents yet");
@@ -43,8 +41,6 @@ catalog! {
     plain empty_followed_body = ("Follow a folder on this phone to keep its files here.", "Follow a folder on this phone to keep its files here.");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No document matches “{term}”.", "No document matches “{term}”.");
-    plain empty_versions_title = ("No earlier versions", "No earlier versions");
-    plain empty_versions_body = ("Earlier versions appear after replacements or edits.", "Earlier versions appear after replacements or edits.");
 
     plain not_found = ("This document isn't here.", "This document isn't here.");
     plain folder_not_found = ("This folder isn't here.", "This folder isn't here.");
@@ -64,7 +60,6 @@ catalog! {
     plain menu_select = ("Select", "Select");
     plain menu_download = ("Download original", "Download original");
     plain menu_versions = ("Earlier versions", "Earlier versions");
-    plain menu_restore_version = ("Restore", "Restore");
     plain menu_stop_following = ("Stop following", "Stop following");
 
     plain fact_type = ("Type", "Type");
@@ -96,7 +91,6 @@ catalog! {
     plain folder_created = ("Folder created", "Folder created");
     plain doc_created = ("Document saved", "Document saved");
     plain doc_saved = ("Document saved", "Document saved");
-    plain version_restored = ("Version restored", "Version restored");
     plain shared = ("Ready to share", "Ready to share");
     plain followed_active = ("Following", "Following");
     plain followed_stopped = ("Stopped", "Stopped");

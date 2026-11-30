@@ -19,8 +19,11 @@
 //!   changed go back and the rest stays. A record whose same fields were changed again since is
 //!   refused ([`CHANGED_SINCE`]) rather than losing the later change.
 //!
-//! `history.restore_many` puts several records back in one commit, a holder before what it holds:
-//! a list's sections come back before the tasks that sit under them, whatever order Undo names them in.
+//! `history.restore_many` is Undo: it puts several records back in one commit, a holder before what
+//! it holds (a list's sections come back before the tasks that sit under them, whatever order Undo
+//! names them in). An item naming the record's newest version (`seq` = `expected_rev`, the version
+//! the undone change wrote) takes that version back with the change: an Undo leaves no version of
+//! its own, while a restore from Earlier versions is one.
 //!
 //! The versions are read with [`crate::history::earlier_versions`] through [`crate::Vault::read`].
 
@@ -570,6 +573,9 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                     kept_current: Vec::new(),
                 },
             );
+            if item.seq == item.expected_rev {
+                history::unwind(ctx.connection(), &item.id, item.seq)?;
+            }
             restored.push(serde_json::json!({
                 "id": item.id,
                 "seq": item.seq,

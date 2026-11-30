@@ -767,13 +767,19 @@ impl Shape {
         );
         touch_trigger(
             "entity_update",
-            "AFTER UPDATE OF title, parent_id, deleted_at, purge_at",
+            "AFTER UPDATE OF title, parent_id",
             "entity",
-            Some(
-                "old.title IS NOT new.title OR old.parent_id IS NOT new.parent_id
-                 OR old.deleted_at IS NOT new.deleted_at OR old.purge_at IS NOT new.purge_at",
-            ),
+            Some("old.title IS NOT new.title OR old.parent_id IS NOT new.parent_id"),
             mark_stamp("new.id"),
+        );
+        // A trip through the trash is not an edit: the item keeps its own `updated_at`, while
+        // search and alerts still follow it in and out.
+        touch_trigger(
+            "entity_trash",
+            "AFTER UPDATE OF deleted_at, purge_at",
+            "entity",
+            Some("old.deleted_at IS NOT new.deleted_at OR old.purge_at IS NOT new.purge_at"),
+            mark_reindex("new.id"),
         );
         // An edge is no part of a state (B1) but it still moves what the index file reads.
         // Re-index only the endpoint whose `index::text_of` actually reads this

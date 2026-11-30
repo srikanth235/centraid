@@ -306,7 +306,13 @@ impl CtxDoor<'_> {
         command: &str,
         input: &serde_json::Value,
     ) -> std::result::Result<centraid_vault::commands::CommandOutcome, Refused> {
-        match self.ctx.command(command, input, &self.key()) {
+        Self::settle(self.ctx.command(command, input, &self.key()))
+    }
+
+    fn settle(
+        outcome: Result<centraid_vault::commands::CommandOutcome>,
+    ) -> std::result::Result<centraid_vault::commands::CommandOutcome, Refused> {
+        match outcome {
             Ok(outcome) if outcome.status == CommandStatus::Executed => Ok(outcome),
             Ok(outcome) => Err(Refused(
                 outcome
@@ -496,7 +502,14 @@ impl Door for CtxDoor<'_> {
 
     fn act(&self, act: &Act) -> std::result::Result<Done, Refused> {
         let decl = decl_of(&act.name).ok_or_else(|| Refused(words::act_refused(Locale::En)))?;
-        let outcome = self.run_command_outcome(decl.command, &act.input)?;
+        let outcome = if act.quiet {
+            Self::settle(
+                self.ctx
+                    .autosave_command(decl.command, &act.input, &self.key()),
+            )?
+        } else {
+            self.run_command_outcome(decl.command, &act.input)?
+        };
         let reported_inverse_change = [
             "changed_ids",
             "updated_items",
@@ -823,6 +836,9 @@ impl Door for CtxDoor<'_> {
             }
             Inverse::None => None,
         };
+        // An autosave folds into its session's version, so no revision head names what it
+        // replaced; the session is taken back from Earlier versions instead.
+        let record = record.filter(|_| !act.quiet);
         let undo = record.is_some();
         if supersedes_undo {
             *self

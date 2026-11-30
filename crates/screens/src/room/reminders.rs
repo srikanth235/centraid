@@ -160,12 +160,10 @@ pub fn registry() -> Registry {
                         words::app_title(EN),
                     )));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(super::versions::page(
-                        &format!("reminders/task/{id}/versions"),
-                        id,
-                        &words::app_title(EN),
-                    ));
+                if let Some(page) =
+                    super::versions::resolve("reminders/task", rest, &words::app_title(EN))
+                {
+                    return Some(page);
                 }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(TaskForm::edit_task(id.to_owned())));

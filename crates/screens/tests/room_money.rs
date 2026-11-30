@@ -1143,7 +1143,8 @@ fn txn_detail_shows_splits_statement_says_and_footers() {
         false,
     );
     assert!(snapshot::render(versions.room.as_ref().unwrap()).contains("Restore"));
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     let status = restored
         .room
         .as_ref()
@@ -1180,7 +1181,8 @@ fn txn_detail_shows_splits_statement_says_and_footers() {
         "home",
         false,
     );
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     let status = restored
         .room
         .as_ref()
@@ -2842,4 +2844,71 @@ fn category_merge_requires_every_budget_choice_and_preserves_resolved_amounts() 
     assert!(budgets_text.contains("Dining"), "{budgets_text}");
     assert!(budgets_text.contains("$620.00"), "{budgets_text}");
     assert!(budgets_text.contains("Carry over"), "{budgets_text}");
+}
+
+#[test]
+fn moving_a_transaction_to_the_trash_from_its_page_returns_to_the_list_with_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let activity = open(&handle, "money", "home", true);
+    let detail = open(
+        &handle,
+        &format!("money/txn/{TXN_GROCERY_ID}"),
+        "home",
+        false,
+    );
+    let shown = send(&handle, detail.instance, tap("menu/trash"))
+        .pop()
+        .expect("the trash shows a page");
+    assert_eq!(shown.instance, activity.instance, "the list is shown again");
+    let status = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("a status line");
+    assert!(!status.refused);
+    assert_eq!(status.action_label, "Undo");
+    assert!(!snapshot::render(shown.room.as_ref().unwrap()).contains("Market Fresh"));
+}
+
+#[test]
+fn a_version_opens_read_only_and_only_restore_this_version_restores_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    let before = txn_row(&handle, TXN_GROCERY_ID).title;
+    cmd(
+        &handle,
+        "entity.retitle",
+        serde_json::json!({ "id": TXN_GROCERY_ID, "title": "Corner shop" }),
+        "retitle-grocery",
+    );
+    let list = open(
+        &handle,
+        &format!("money/txn/{TXN_GROCERY_ID}/versions"),
+        "home",
+        false,
+    );
+    let listed = snapshot::render(list.room.as_ref().unwrap());
+    assert!(listed.contains("Current"), "{listed}");
+    assert!(!listed.contains("member"), "{listed}");
+
+    let preview = send(&handle, list.instance, tap("version/1")).remove(0);
+    let room = preview.room.as_ref().unwrap();
+    assert_eq!(room.key, format!("money/txn/{TXN_GROCERY_ID}/versions/1"));
+    let shown = snapshot::render(room);
+    assert!(shown.contains(&before), "{shown}");
+    assert!(shown.contains("Restore this version"), "{shown}");
+    assert_eq!(
+        txn_row(&handle, TXN_GROCERY_ID).title,
+        "Corner shop",
+        "a tap restores nothing"
+    );
+
+    let restored = send(&handle, preview.instance, tap("version/restore"))
+        .pop()
+        .expect("the list again");
+    assert_eq!(restored.instance, list.instance);
+    assert_eq!(txn_row(&handle, TXN_GROCERY_ID).title, before);
 }

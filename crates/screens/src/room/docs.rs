@@ -98,8 +98,13 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(TextDocForm::edit_doc(id.to_owned())));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(Box::new(DocVersions { id: id.to_owned() }));
+                if let Some(page) = super::versions::resolve_restoring(
+                    "docs/doc",
+                    rest,
+                    &words::title(EN),
+                    "document.restore_version",
+                ) {
+                    return Some(page);
                 }
                 return Some(Box::new(DocDetail {
                     id: rest.to_owned(),
@@ -1422,7 +1427,7 @@ impl TextDocForm {
         if self.body_dirty {
             input["body_text"] = json!(e.ui.fields.value("body").unwrap_or(""));
         }
-        match e.door.act(&Act::new("document.edit", input)) {
+        match e.door.act(&Act::new("document.edit", input).quiet()) {
             Ok(done) => {
                 if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64()) {
                     self.expected_rev = Some(rev);
@@ -1718,67 +1723,6 @@ impl RoomScreen for DocDetail {
             }
             _ => Outcome::default(),
         }
-    }
-}
-
-struct DocVersions {
-    id: String,
-}
-
-impl RoomScreen for DocVersions {
-    fn key(&self) -> String {
-        format!("docs/doc/{}/versions", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let revisions = match b.run(&entity_reads::REVISIONS, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::versions_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let mut content = Vec::new();
-        if revisions.is_empty() {
-            content.push(blocks::empty(
-                glyph("History", "docs"),
-                &words::empty_versions_title(EN),
-                &words::empty_versions_body(EN),
-                None,
-            ));
-        } else {
-            let rows: Vec<_> = revisions
-                .iter()
-                .map(|rev| {
-                    let seq = rev.seq;
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("rev/{seq}"),
-                        &short_day(b.door, &rev.at),
-                        Handler::Act(Act::new(
-                            "document.restore_version",
-                            json!({ "id": self.id, "seq": seq }),
-                        )),
-                    )
-                    .meta(&rev.actor)
-                    .trailing(&words::menu_restore_version(EN), wire::RoomTone::Accent)
-                    .into_block()
-                })
-                .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/versions", &words::section_versions(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
-        }
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::versions_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(content)
-            .build()
     }
 }
 

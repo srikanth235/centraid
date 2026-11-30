@@ -570,7 +570,11 @@ impl Rooms {
     ) -> Result<Option<Shown>, Refusal> {
         let (tab, at) = match self.locate(instance) {
             Ok(located) => located,
-            Err(Refusal::NoInstance(_)) if matches!(&event.kind, Some(E::EffectResult(_))) => {
+            Err(Refusal::NoInstance(_))
+                if instance < self.next || matches!(&event.kind, Some(E::EffectResult(_))) =>
+            {
+                // A page the core already closed (a Save that popped its editor) still hears the
+                // shell's last field edit or scroll; it has nothing left to change.
                 return Ok(None);
             }
             Err(error) => return Err(error),
@@ -1311,7 +1315,9 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                     });
                     entry.status_undo_generation = None;
                 }
-                if supersedes_undo {
+                if act.back {
+                    Then::Go(Nav::Pop)
+                } else if supersedes_undo {
                     Then::RebuildAfterCommit
                 } else {
                     Then::Rebuild

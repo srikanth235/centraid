@@ -189,12 +189,10 @@ pub fn registry() -> Registry {
                         source_id: id.to_owned(),
                     }));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(super::versions::page(
-                        &format!("photos/photo/{id}/versions"),
-                        id,
-                        &words::title(EN),
-                    ));
+                if let Some(page) =
+                    super::versions::resolve("photos/photo", rest, &words::title(EN))
+                {
+                    return Some(page);
                 }
                 if let Some(id) = rest.strip_suffix("/albums") {
                     return Some(Box::new(PickAlbumForPhoto {

@@ -856,6 +856,49 @@ fn workout_edit_preserves_unmodified_precision_and_clears_notes() {
 }
 
 #[test]
+fn a_late_event_from_a_saved_editor_is_not_a_second_failure() {
+    let door = TestDoor::new("workout-edit-late-event");
+    let id = door.ok(
+        "workout.log",
+        json!({ "type": "run", "title": "Morning loop", "starts": "2026-11-26T07:00:00.000Z" }),
+    )["id"]
+        .as_str()
+        .expect("workout id")
+        .to_owned();
+    let mut rooms = Rooms::new(shell::registry());
+    rooms
+        .open(&door, &format!("health/workout/{id}"), "home", true)
+        .expect("detail opens");
+    let form = rooms
+        .open(&door, &format!("health/workout/{id}/edit"), "home", false)
+        .expect("editor opens");
+    rooms
+        .event(
+            &door,
+            form.instance,
+            &text_change("field/title", 1, "Evening loop"),
+        )
+        .expect("title edit");
+    let saved = rooms
+        .event(&door, form.instance, &tap("form/save"))
+        .expect("save event")
+        .expect("the detail is shown again");
+    assert!(saved.room.status_line.as_ref().is_some_and(|s| !s.refused));
+    // The phone's field sends its last edit as the editor leaves the screen: the page is closed,
+    // so the edit has nothing to change and is not a refusal the member sees.
+    assert!(
+        rooms
+            .event(
+                &door,
+                form.instance,
+                &text_change("field/title", 2, "Evening loop")
+            )
+            .expect("a late event to a closed page is not refused")
+            .is_none()
+    );
+}
+
+#[test]
 fn reading_edit_preserves_unmodified_imperial_conversion() {
     let door = TestDoor::new("reading-edit-precision");
     let id = door.ok(
@@ -1273,8 +1316,12 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
         )
         .unwrap();
     assert!(snapshot::render(&versions.room).contains("Restore"));
-    rooms
+    let preview = rooms
         .event(&door, versions.instance, &tap("version/1"))
+        .unwrap()
+        .expect("a version opens read only");
+    rooms
+        .event(&door, preview.instance, &tap("version/restore"))
         .unwrap();
     let restored = rooms
         .open(&door, &format!("health/workout/{workout_id}"), "home", true)
@@ -2477,4 +2524,30 @@ fn deferred_core_reads_and_shell_backup_settings_actions() {
         .unwrap()
         .unwrap();
     assert!(snapshot::render(&rec.room).contains("owner"));
+}
+
+#[test]
+fn moving_a_workout_to_the_trash_from_its_page_returns_to_the_list() {
+    let door = TestDoor::new("workout-trash-pops");
+    let id = door.ok(
+        "workout.log",
+        json!({ "type": "run", "title": "Morning loop", "starts": "2026-11-26T07:00:00.000Z" }),
+    )["id"]
+        .as_str()
+        .expect("workout id")
+        .to_owned();
+    let mut rooms = Rooms::new(shell::registry());
+    let list = rooms
+        .open(&door, "health/workouts", "home", true)
+        .expect("workouts open");
+    let detail = rooms
+        .open(&door, &format!("health/workout/{id}"), "home", false)
+        .expect("detail opens");
+    let shown = rooms
+        .event(&door, detail.instance, &tap("menu/trash"))
+        .expect("trash is handled")
+        .expect("a page is shown");
+    assert_eq!(shown.instance, list.instance, "the list is shown again");
+    assert!(shown.room.status_line.as_ref().is_some_and(|s| !s.refused));
+    assert_eq!(rooms.depth("home"), 1);
 }
