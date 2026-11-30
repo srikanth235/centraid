@@ -2,7 +2,7 @@ room app_place key="reminders"
   header title="Reminders"
     key add sym="Plus" "New reminder" #key/add
   band home=#band/home search=#band/search more=#band/more
-    tab "Reminders" sym="Check" selected #tab/reminders
+    tab "Reminders" sym="Bullets" selected #tab/reminders
     menu #band/more/menu
       section
         item "Reminders is off" secondary="Reminders access is off. Turn it on in Settings." #more/follow-reminders

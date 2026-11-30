@@ -516,6 +516,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("mark", mark_of(row.mark.as_ref())),
             ("a11y", q(&row.a11y_label)),
             ("dimmed", flag(row.dimmed)),
+            ("chevron", flag(row.chevron)),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
             (

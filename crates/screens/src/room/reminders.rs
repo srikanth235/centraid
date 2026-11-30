@@ -221,7 +221,7 @@ fn reminders_band(b: &mut Build<'_>) -> wire::RoomBand {
         sel,
         "tab/reminders",
         &words::tab_reminders(EN),
-        "Check",
+        "Bullets",
         true,
     )];
     let mut more_trash = blocks::menu_item(

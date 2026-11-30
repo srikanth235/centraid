@@ -209,7 +209,7 @@ fn locker_band(
         sel,
         "tab/items",
         &words::tab_items(EN),
-        "Lock",
+        "Key",
         active_tab == LOCKER,
     )];
     let mut more_trash = blocks::menu_item(

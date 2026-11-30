@@ -26,12 +26,9 @@ import centraid.core.v1.RoomLockup
 import centraid.core.v1.RoomTone
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
-import dev.centraid.android.kit.hueColor
 import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.theme.centraidColor
-import dev.centraid.android.theme.centraidDark
 import dev.centraid.android.theme.centraidType
-import dev.centraid.design.CentraidGeometry
 
 @Composable
 internal fun RoomLockupView(
@@ -46,19 +43,17 @@ internal fun RoomLockupView(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val hue = lockup.hue_key.takeIf { it.isNotEmpty() }?.let { hueColor(it) }
-        val share = (if (centraidDark()) CentraidGeometry.ICON_CHIP_TINT_DARK else CentraidGeometry.ICON_CHIP_TINT_LIGHT).toFloat()
         Box(
             Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(hue?.copy(alpha = share) ?: Surface.card),
+                .background(Surface.card),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 lockup.initial,
                 style = centraidType("smallStrong"),
-                color = hue ?: Surface.ink,
+                color = Surface.ink,
             )
         }
         Column(Modifier.weight(1f)) {

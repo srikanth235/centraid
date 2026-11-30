@@ -271,7 +271,7 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             sel,
             "tab/workouts",
             &words::tab_workouts(EN),
-            "Activity",
+            "Gym",
             active_tab == WORKOUTS,
         ),
     ];

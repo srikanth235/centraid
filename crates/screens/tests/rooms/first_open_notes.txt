@@ -10,9 +10,9 @@ room app_place key="notes"
           item "Recently updated" checked #sort/updated
           item "Title" #sort/title
   band home=#band/home search=#band/search more=#band/more
-    tab "Notes" sym="Journal" selected #tab/notes
+    tab "Notes" sym="FileText" selected #tab/notes
     tab "Notebooks" sym="Book" #tab/notebooks
-    tab "Journal" sym="Calendar" #tab/journal
+    tab "Journal" sym="PenLine" #tab/journal
     menu #band/more/menu
       section
         item "Tags" #more/tags

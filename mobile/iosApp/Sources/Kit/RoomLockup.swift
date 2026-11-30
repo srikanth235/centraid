@@ -12,13 +12,8 @@ struct RoomLockupBar: View {
 
     private var lockup: Centraid_Core_V1_RoomLockup { header.lockup }
 
-    private var mark: (ground: Color, ink: Color) {
-        guard let role = KitHue.role(lockup.hueKey) else {
-            return (Surface.card, Surface.ink)
-        }
-        let hue = Theme.color(role, scheme)
-        return (hue.opacity(scheme == .dark ? CentraidGeometry.iconChipTintDark : CentraidGeometry.iconChipTintLight), hue)
-    }
+    /// The vault's mark is a white tile with the letter in ink, as the boards draw it; it wears no hue.
+    private var mark: (ground: Color, ink: Color) { (Surface.card, Surface.ink) }
 
     private var dot: Color {
         switch lockup.statusTone {
@@ -85,6 +80,15 @@ struct RoomLockupBar: View {
             .accessibilityHidden(true)
     }
 
+    private var fixedMark: some View {
+        Text(lockup.initial)
+            .centraidType("smallStrong", scales: false)
+            .foregroundStyle(mark.ink)
+            .frame(width: 36, height: 36)
+            .background(mark.ground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
     private var keys: some View {
         HStack(spacing: 6) {
             ForEach(header.keys, id: \.selectorID) { key in
@@ -107,15 +111,15 @@ struct RoomLockupBar: View {
     var body: some View {
         Group {
             if largestText {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 10) {
-                        markView
-                        text
-                    }
-                    HStack(spacing: 0) {
+                // At the largest sizes the mark keeps its size and shares the top row with the keys,
+                // and the name and status take the full width under them, so the header stays short.
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .center, spacing: 10) {
+                        fixedMark
                         Spacer(minLength: 0)
                         keys
                     }
+                    text
                 }
             } else {
                 HStack(spacing: 10) {
