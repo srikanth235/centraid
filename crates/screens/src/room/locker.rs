@@ -2160,13 +2160,23 @@ impl RoomScreen for EarlierVersionsRoom {
                 None,
             )]
         } else {
-            let mut rows = Vec::new();
-            for version in &versions {
-                let meta = format!(
-                    "{} · {}",
-                    &version.at[..10.min(version.at.len())],
-                    version.actor
-                );
+            let created = b
+                .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+                .ok()
+                .and_then(|answer| answer.rows.into_iter().next())
+                .map(|meta| meta.created_at);
+            let mut rows = vec![
+                blocks::still_row(
+                    &mut b.sel,
+                    "rev/current",
+                    &super::versions::when(b.door, &versions[0].at),
+                )
+                .trailing(&shared::version_current(EN), wire::RoomTone::Neutral)
+                .into_block(),
+            ];
+            for (at, version) in versions.iter().enumerate() {
+                let since = super::versions::began(&versions, at, created.as_deref())
+                    .unwrap_or_else(|| version.at.clone());
                 let preview = match b.door.locker_earlier_preview(&self.id, version.seq) {
                     Ok(preview) => preview,
                     Err(refused) => {
@@ -2179,29 +2189,22 @@ impl RoomScreen for EarlierVersionsRoom {
                     }
                 };
                 let route = format!("locker/item/{}/versions/{}", self.id, version.seq);
-                let restore = blocks::menu_item(
-                    &mut b.sel,
-                    &format!("rev/{}/restore", version.seq),
-                    &words::version_restore(EN),
-                    Handler::Act(Act::new(
-                        "history.restore_version",
-                        json!({ "id": self.id, "seq": version.seq }),
-                    )),
-                );
-                let menu = blocks::menu(
-                    &format!("rev/{}/menu", version.seq),
-                    vec![blocks::menu_section("", vec![restore])],
-                    &mut b.sel,
-                );
+                let meta = preview
+                    .fields
+                    .iter()
+                    .filter(|field| field.changed)
+                    .map(|field| format!("{} changed", field.label))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
                 rows.push(
                     blocks::row(
                         &mut b.sel,
                         &format!("rev/{}", version.seq),
-                        &format!("v{}", version.seq),
+                        &super::versions::when(b.door, &since),
                         Handler::Open(route),
                     )
                     .meta(&meta)
-                    .menu(menu)
+                    .trailing(&words::version_restore(EN), wire::RoomTone::Accent)
                     .into_block(),
                 );
                 for field in preview.fields.iter().filter(|field| {
@@ -2239,9 +2242,10 @@ impl RoomScreen for EarlierVersionsRoom {
                 }
             }
             vec![
-                blocks::section(&mut b.sel, "section/versions", &words::versions_title(EN))
+                blocks::section(&mut b.sel, "section/versions", "")
                     .blocks(rows)
                     .into_block(),
+                blocks::prose(&words::versions_hidden_note(EN)),
             ]
         };
 
@@ -2339,12 +2343,45 @@ impl RoomScreen for LockerVersionPreviewRoom {
                     .build();
             }
         };
-        let mut content = vec![
-            blocks::hero(&preview.title)
-                .noun(&type_label(&preview.item_type))
-                .line(&format!("v{}", self.seq))
-                .block(),
-        ];
+        let versions = b
+            .run(
+                &entity_reads::EARLIER_VERSIONS,
+                &Args::new().text("id", &self.id),
+            )
+            .map(|answer| answer.rows)
+            .unwrap_or_default();
+        let created = b
+            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next())
+            .map(|meta| meta.created_at);
+        let mut hero = blocks::hero(&preview.title).noun(&type_label(&preview.item_type));
+        if let Some(since) = versions
+            .iter()
+            .position(|version| version.seq == self.seq)
+            .and_then(|at| super::versions::began(&versions, at, created.as_deref()))
+        {
+            hero = hero.line(&crate::strings::fill(
+                &shared::version_as_it_was(EN),
+                &[("when", &super::versions::when(b.door, &since))],
+            ));
+        }
+        hero = hero
+            .line(&words::version_read_only(EN))
+            .primary(blocks::action(
+                &mut b.sel,
+                "restore",
+                &shared::version_restore_this(EN),
+                "",
+                Handler::Act(
+                    Act::new(
+                        "history.restore_version",
+                        json!({ "id": self.id, "seq": self.seq }),
+                    )
+                    .then_back(),
+                ),
+            ));
+        let mut content = vec![hero.block()];
         let mut fields = Vec::new();
         let protected_file = words::item_file_hidden(EN);
         for field in &preview.fields {
@@ -2411,17 +2448,14 @@ impl RoomScreen for LockerVersionPreviewRoom {
         content.push(
             blocks::row(
                 &mut b.sel,
-                "restore",
-                &words::version_restore(EN),
-                Handler::Act(Act::new(
-                    "history.restore_version",
-                    json!({ "id": self.id, "seq": self.seq }),
-                )),
+                "close",
+                &shared::version_close(EN),
+                Handler::Back,
             )
             .into_block(),
         );
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::versions_title(EN))
+            .title(&shared::version_title(EN))
             .secure()
             .back(&mut b.sel, &words::versions_title(EN))
             .ready(content)
