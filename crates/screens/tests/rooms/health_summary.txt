@@ -1,5 +1,5 @@
 room app_place key="health"
-  header title="Health" subtitle="Thursday 26 November · read from Apple Health"
+  header title="Summary" subtitle="Thursday 26 November · read from Apple Health"
     key tool sym="ChevronLeft" "Previous day" #key/prev
     key add sym="Pencil" "Edit figures" #key/edit
   band home=#band/home more=#band/more

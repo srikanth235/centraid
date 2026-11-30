@@ -43,7 +43,45 @@ fi
 mkdir -p -- "$demo"
 printf '%s\n' "$marker" > "$demo/.centraid-demo-vault"
 echo "==> seeding $staging/$stem/vault.db"
-(cd "$root" && cargo run -q -p centraid-nativetools --bin nativetools -- seed "$world" "$staging/$stem/vault.db")
+# Health has no rows in the fixture: its Summary, Trends and metric pages compare days to the
+# weeks before them, so five weeks ending today are added here, through the same daily-total and
+# workout import the phone's store uses (`measurement.record`, `follow.health`).
+seeded_world="$staging/world.json"
+python3 - "$world" "$seeded_world" <<'PY'
+import datetime, json, math, sys
+world = json.load(open(sys.argv[1]))
+today = datetime.date.today()
+days, workouts = [], []
+for back in range(35, -1, -1):
+    day = today - datetime.timedelta(days=back)
+    wave = math.sin(back / 3.0)
+    iso = day.isoformat()
+    steps = 7600 + 1400 * wave + (1500 if back < 30 else 0) - (4800 if back == 0 else 0)
+    days += [
+        {"day": iso, "metric": "steps", "value": round(steps)},
+        {"day": iso, "metric": "active_energy_kcal", "value": round(480 + 60 * wave)},
+        {"day": iso, "metric": "exercise_min", "value": round(30 + 8 * wave)},
+        {"day": iso, "metric": "resting_hr_bpm", "value": round(58 + 2 * wave)},
+    ]
+    days.append({"day": iso, "metric": "sleep_min", "value": round(435 + 25 * wave)})
+    if back % 4 == 1:
+        start = datetime.datetime.combine(day, datetime.time(7, 0))
+        km = 5.0 + wave
+        workouts.append({
+            "key": f"demo-run-{back}",
+            "kind": "run",
+            "starts": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "ends": (start + datetime.timedelta(minutes=34)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "distance_m": round(km * 1000),
+            "moving_s": 34 * 60,
+            "energy_kcal": round(km * 62),
+        })
+days.append({"day": (today - datetime.timedelta(days=1)).isoformat(), "metric": "weight_kg", "value": 72.4})
+world["health_days"] = world.get("health_days", []) + days
+world["workouts"] = world.get("workouts", []) + workouts
+json.dump(world, open(sys.argv[2], "w"))
+PY
+(cd "$root" && cargo run -q -p centraid-nativetools --bin nativetools -- seed "$seeded_world" "$staging/$stem/vault.db")
 # The app's byte store is `vault.bytes` beside the file; the seeder keeps its
 # content store in `vault.db.blobs`, which the app's store adopts.
 if [ -d "$staging/$stem/vault.db.blobs" ]; then
