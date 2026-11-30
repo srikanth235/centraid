@@ -141,8 +141,6 @@ catalog! {
     plain guest_status_unknown = ("Invitation status unavailable", "Invitation status unavailable");
     plain section_alerts = ("Alerts", "Alerts");
     plain section_notes = ("Notes", "Notes");
-    plain section_attachments = ("Attachments", "Attachments");
-    plain section_linked = ("Linked", "Linked");
     plain section_mentioned = ("Mentioned in", "Mentioned in");
     plain earlier_versions_label = ("Earlier versions", "Earlier versions");
     plain fact_when = ("When", "When");

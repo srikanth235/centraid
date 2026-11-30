@@ -75,7 +75,6 @@ catalog! {
     plain fact_updated = ("Updated", "Updated");
     plain fact_created = ("Added", "Added");
 
-    plain footer_linked = ("Linked", "Linked");
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
 

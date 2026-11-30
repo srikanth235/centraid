@@ -4,6 +4,9 @@ use centraid_api_proto::core_v1 as wire;
 use wire::room_block::Kind as B;
 
 use super::selector::{Handler, Sel};
+use crate::strings::{Locale, shared};
+
+const EN: Locale = Locale::En;
 
 #[must_use]
 pub fn block(kind: B) -> wire::RoomBlock {
@@ -214,6 +217,12 @@ pub fn section(sel: &mut Sel, id: &str, heading: &str) -> Section {
 }
 
 impl Section {
+    #[must_use]
+    pub fn hue(mut self, hue_key: &str) -> Self {
+        self.0.hue_key = hue_key.to_owned();
+        self
+    }
+
     #[must_use]
     pub fn count_label(mut self, label: &str) -> Self {
         self.0.count_label = label.to_owned();
@@ -700,13 +709,14 @@ pub fn confirm(sel: &mut Sel, spec: Confirm<'_>) -> wire::RoomBlock {
 }
 
 #[must_use]
-pub fn attachments(
-    heading: &str,
-    items: Vec<wire::RoomRow>,
-    add: Option<wire::RoomMenu>,
-) -> wire::RoomBlock {
+pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wire::RoomBlock {
+    let heading = if items.is_empty() {
+        String::new()
+    } else {
+        shared::footer_attachments_count(EN, items.len() as u64)
+    };
     block(B::Attachments(wire::RoomAttachments {
-        heading: heading.to_owned(),
+        heading,
         items,
         add,
         next_page_selector_id: String::new(),
@@ -714,13 +724,14 @@ pub fn attachments(
 }
 
 #[must_use]
-pub fn linked(
-    heading: &str,
-    items: Vec<wire::RoomRow>,
-    add: Option<wire::RoomAction>,
-) -> wire::RoomBlock {
+pub fn linked(items: Vec<wire::RoomRow>, add: Option<wire::RoomAction>) -> wire::RoomBlock {
+    let heading = if items.is_empty() {
+        String::new()
+    } else {
+        shared::footer_linked_to(EN)
+    };
     block(B::Linked(wire::RoomLinked {
-        heading: heading.to_owned(),
+        heading,
         items,
         add,
         next_page_selector_id: String::new(),

@@ -1131,11 +1131,7 @@ impl RoomScreen for PhotoViewer {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            details_blocks.push(blocks::linked(
-                &words::footer_linked(EN),
-                linked_rows,
-                Some(add),
-            ));
+            details_blocks.push(blocks::linked(linked_rows, Some(add)));
         }
 
         if let Ok(backlinks) = b.run(

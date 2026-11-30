@@ -1555,11 +1555,7 @@ impl RoomScreen for DocDetail {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            content.push(blocks::linked(
-                &words::footer_linked(EN),
-                linked_rows,
-                Some(add_link),
-            ));
+            content.push(blocks::linked(linked_rows, Some(add_link)));
         }
 
         if let Ok(backlinks) = b.run(

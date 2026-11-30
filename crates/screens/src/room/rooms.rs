@@ -660,6 +660,15 @@ impl Rooms {
             self.stacks.get_mut(&tab).expect("located")[at].status_undo_generation =
                 prior_status_generation;
         }
+        if let Then::Go(nav) = &then
+            && !matches!(nav, Nav::Stay)
+            && next_undo_generation == undo_generation
+            && self.stacks[&tab][at].status == prior_status
+        {
+            let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
+            entry.status = None;
+            entry.status_undo_generation = None;
+        }
         match then {
             Then::Nothing => Ok(None),
             Then::RebuildAfterCommit => {

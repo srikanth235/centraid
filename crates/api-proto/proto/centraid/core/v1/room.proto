@@ -382,6 +382,8 @@ message RoomSection {
   repeated RoomBlock blocks = 5;
   string next_page_selector_id = 6;
   RoomSectionStyle style = 19;
+  // An app's results on Search: the heading in the app's colour, in words, not small caps.
+  string hue_key = 50;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
@@ -391,6 +393,8 @@ enum RoomSectionStyle {
   ROOM_SECTION_STYLE_UNSPECIFIED = 0;
   ROOM_SECTION_STYLE_TITLE = 1;
   ROOM_SECTION_STYLE_DAY = 2;
+  // The small caps eyebrow over a card of rows (Settings).
+  ROOM_SECTION_STYLE_EYEBROW = 50;
 }
 
 message RoomHero {

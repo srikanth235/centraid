@@ -107,8 +107,6 @@ catalog! {
     plain field_kind_sealed = ("Secret", "Secret");
     plain field_kind_otp = ("One-time code", "One-time code");
 
-    plain linked_heading = ("Linked", "Linked");
-    plain attachments_heading = ("Attachments", "Attachments");
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
     plain earlier_versions_summary = ("Earlier versions", "Earlier versions");
     plain versions_title = ("Earlier versions", "Earlier versions");

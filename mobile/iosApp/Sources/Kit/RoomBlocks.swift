@@ -410,11 +410,16 @@ struct RoomSectionBlock: View {
                 .fontWeight(.bold)
                 .foregroundStyle(Surface.ink)
                 .accessibilityAddTraits(.isHeader)
+        case .eyebrow:
+            Text(section.heading)
+                .kitType(.group)
+                .foregroundStyle(Surface.meta)
+                .accessibilityAddTraits(.isHeader)
         default:
             Text(section.heading)
                 .kitType(.row)
                 .fontWeight(.semibold)
-                .foregroundStyle(Surface.meta)
+                .foregroundStyle(KitHue.appId(section.hueKey).map { AppAccent($0).text } ?? Surface.meta)
                 .accessibilityAddTraits(.isHeader)
         }
     }

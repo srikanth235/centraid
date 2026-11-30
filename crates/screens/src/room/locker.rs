@@ -1100,16 +1100,15 @@ impl RoomScreen for LockerDetailRoom {
                 .rows
                 .iter()
                 .map(|a| {
-                    blocks::still_row(&mut b.sel, &format!("att/{}", a.id), &a.title)
-                        .meta(&a.kind)
-                        .build()
+                    super::attachments::item(
+                        &mut b.sel,
+                        a,
+                        Handler::Open(super::home::route_for_entity(&a.kind, &a.id)),
+                        "locker",
+                    )
                 })
                 .collect();
-            blocks_out.push(blocks::attachments(
-                &words::attachments_heading(EN),
-                rows,
-                None,
-            ));
+            blocks_out.push(blocks::attachments(rows, None));
         }
 
         if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
@@ -1138,7 +1137,7 @@ impl RoomScreen for LockerDetailRoom {
                 "",
                 Handler::Tag("link:add".to_owned()),
             );
-            blocks_out.push(blocks::linked(&words::linked_heading(EN), rows, Some(add)));
+            blocks_out.push(blocks::linked(rows, Some(add)));
         }
 
         if let Ok(mentions) = b.run(

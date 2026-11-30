@@ -2011,7 +2011,7 @@ fn transaction_receipt_picker_stages_and_undoes_a_real_photo_attachment() {
         wire::room_request::Kind::Send(wire::RoomSend {
             instance: detail.instance,
             event: Some(wire::RoomEvent {
-                kind: Some(tap("attachments/photo")),
+                kind: Some(tap("attach/add/photo")),
             }),
         }),
     );

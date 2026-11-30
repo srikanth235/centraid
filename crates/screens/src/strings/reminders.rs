@@ -27,8 +27,6 @@ catalog! {
     plain alert_at_due_time = ("At due time", "At due time");
     counted alert_minutes_before = ("{n} min before", "{n} min before");
     plain section_series = ("Series", "Series");
-    plain section_attachments = ("Attachments", "Attachments");
-    plain section_linked = ("Linked", "Linked");
     plain section_mentioned = ("Mentioned in", "Mentioned in");
     plain earlier_versions_label = ("Earlier versions", "Earlier versions");
     plain search_placeholder = ("Search Reminders", "Search Reminders");

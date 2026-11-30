@@ -712,9 +712,6 @@ private struct RoomSearchResultsHeader: View {
             ForEach(Array(search.containers.enumerated()), id: \.offset) { _, row in
                 RoomRowBlock(row: row, onTap: onTap)
             }
-            if search.hasAsk, !search.ask.title.isEmpty {
-                RoomRowBlock(row: search.ask, onTap: onTap)
-            }
         }
     }
 }
@@ -728,6 +725,16 @@ private struct RoomSearchBar: View {
     @FocusState private var focused: Bool
 
     var body: some View {
+        VStack(spacing: 0) {
+            if search.hasAsk, !search.ask.title.isEmpty {
+                RoomRowBlock(row: search.ask, onTap: callbacks.tap)
+                    .background(Surface.page)
+            }
+            field
+        }
+    }
+
+    private var field: some View {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
                 CentraidIconView(iconKey: "Search", tint: Surface.meta, size: BandMetrics.searchGlyph)
