@@ -15,7 +15,7 @@ room app_place key="people"
     menu #band/more/menu
       section
         item "Contacts is off" secondary="Contacts access is off. Turn it on in Settings." #more/follow-contacts
-        item "Follow Contacts" #more/follow-contacts-again
+        item "Open Settings" #more/follow-contacts-settings
         item "Lists" #more/lists
         item "Import vCard or CSV" #more/import
         item "Export" #more/export

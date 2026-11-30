@@ -393,8 +393,12 @@ fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
     let labels = shell.labels();
     assert!(labels.contains(&"Contacts is off".to_owned()), "{labels:?}");
     assert!(
-        labels.contains(&"Follow Contacts".to_owned()),
-        "a refusal can be tried again: {labels:?}"
+        labels.contains(&"Open Settings".to_owned()),
+        "a refusal is undone in Settings: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&"Follow Contacts".to_owned()),
+        "the phone will not ask again, so nothing offers to: {labels:?}"
     );
     let reads = shell.reads;
     for _ in 0..3 {
@@ -406,7 +410,7 @@ fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
     let shown = shell.room.clone().unwrap();
     let id = more_rows(shown.room.as_ref().unwrap())
         .into_iter()
-        .find(|(label, _)| label == "Contacts is off")
+        .find(|(label, _)| label == "Open Settings")
         .unwrap()
         .1;
     let send = |kind: wire::room_event::Kind| match handle
@@ -448,13 +452,9 @@ fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
         "the answer returns to the room that asked"
     );
 
-    shell.tap("Follow Contacts");
     let again = shell.pump();
-    assert_eq!(again.len(), 1);
-    assert!(
-        read_of(&again[0]).ask_permission,
-        "only the member's tap asks again"
-    );
+    assert_eq!(again.len(), 1, "back from Settings, the phone is asked once more");
+    assert!(read_of(&again[0]).ask_permission);
     assert_eq!(shell.permission_asks, 2);
 }
 
