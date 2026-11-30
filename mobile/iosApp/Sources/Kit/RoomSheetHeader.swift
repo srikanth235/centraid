@@ -8,8 +8,6 @@ struct RoomSheetHeader: View {
     let cancelFallback: String
     let onTap: (String) -> Void
 
-    @Environment(\.appAccent) private var accent
-
     private var cancelID: String {
         save.cancelSelectorID.isEmpty ? cancelFallback : save.cancelSelectorID
     }
@@ -43,10 +41,10 @@ struct RoomSheetHeader: View {
                         Text(save.saveLabel)
                             .kitType(.row)
                             .fontWeight(.semibold)
-                            .foregroundStyle(save.saveEnabled ? accent.onFill : Surface.meta)
+                            .foregroundStyle(save.saveEnabled ? AppAccent.shell.onFill : Surface.meta)
                             .padding(.horizontal, 18)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                            .background(save.saveEnabled ? accent.fill : Surface.fill, in: Capsule())
+                            .background(save.saveEnabled ? AppAccent.shell.fill : Surface.fill, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(!save.saveEnabled)

@@ -497,7 +497,7 @@ internal fun RoomHeaderSlot(
 @Composable
 private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
-    val accent = appAccent()
+    val ink = appAccent("")
     Box {
         when (key.role) {
             RoomKeyRole.ROOM_KEY_ROLE_ADD -> Box(
@@ -512,8 +512,8 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(38.dp).clip(CircleShape).background(accent.fill), contentAlignment = Alignment.Center) {
-                    CentraidIcon(key.icon.ifEmpty { "Plus" }, tint = accent.onFill, size = 18.dp)
+                Box(Modifier.size(38.dp).clip(CircleShape).background(ink.fill), contentAlignment = Alignment.Center) {
+                    CentraidIcon(key.icon.ifEmpty { "Plus" }, tint = ink.onFill, size = 18.dp)
                 }
             }
             RoomKeyRole.ROOM_KEY_ROLE_VERB -> KitPillButton(

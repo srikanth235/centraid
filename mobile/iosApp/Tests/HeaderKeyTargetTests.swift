@@ -18,7 +18,7 @@ final class HeaderKeyTargetTests: XCTestCase {
     }
 
     func testTheFilledCreateKeyIsAtLeast44() {
-        assertTarget(size(KitAccentKey(iconKey: "Plus", label: "Add", accent: .shell, action: {})), "the filled key")
+        assertTarget(size(KitAccentKey(iconKey: "Plus", label: "Add", action: {})), "the filled key")
     }
 
     func testABarIconKeyIsAtLeast44() {

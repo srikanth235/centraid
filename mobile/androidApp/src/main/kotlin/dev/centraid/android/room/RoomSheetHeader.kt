@@ -58,7 +58,7 @@ internal fun RoomSheetHeader(
     onTap: (String) -> Unit,
 ) {
     val cancel = save.cancel_selector_id.ifEmpty { cancelFallback }
-    val accent = appAccent()
+    val ink = appAccent("")
     Row(
         Modifier
             .fillMaxWidth()
@@ -91,7 +91,7 @@ internal fun RoomSheetHeader(
                     Modifier
                         .heightIn(min = KitGeometry.ROW_MIN)
                         .clip(shape)
-                        .background(if (save.save_enabled) accent.fill else Surface.fill)
+                        .background(if (save.save_enabled) ink.fill else Surface.fill)
                         .clickable(enabled = save.save_enabled) { onTap(save.save_selector_id) }
                         .padding(horizontal = 18.dp)
                         .testTag(save.save_selector_id.ifEmpty { "form-save" })
@@ -104,7 +104,7 @@ internal fun RoomSheetHeader(
                     KitText(
                         save.save_label,
                         KitType.Row,
-                        if (save.save_enabled) accent.onFill else Surface.meta,
+                        if (save.save_enabled) ink.onFill else Surface.meta,
                         maxLines = 1,
                     )
                 }
