@@ -1866,17 +1866,17 @@ impl RoomScreen for CalendarsPage {
                         Handler::Open(format!("calendar/calendar/{}/edit", cal.id)),
                     )
                     .mark(blocks::glyph_mark(
-                            cal.icon.as_deref().unwrap_or("Calendar"),
-                            cal.color.as_deref().unwrap_or(""),
-                        ))
-                        .menu(menu)
-                        .swipe(
-                            &mut b.sel,
-                            &format!("cal/{}/swipe", cal.id),
-                            &shared::trash_move(EN),
-                            Handler::Open(format!("calendar/calendar/{}/trash-confirm", cal.id)),
-                        )
-                        .into_block()
+                        cal.icon.as_deref().unwrap_or("Calendar"),
+                        cal.color.as_deref().unwrap_or(""),
+                    ))
+                    .menu(menu)
+                    .swipe(
+                        &mut b.sel,
+                        &format!("cal/{}/swipe", cal.id),
+                        &shared::trash_move(EN),
+                        Handler::Open(format!("calendar/calendar/{}/trash-confirm", cal.id)),
+                    )
+                    .into_block()
                 })
                 .collect();
             vec![
@@ -2150,10 +2150,16 @@ fn save_calendar(
 ) -> Outcome {
     let mut acts = Vec::new();
     if title != was_title {
-        acts.push(Act::new("entity.retitle", json!({ "id": id, "title": title })));
+        acts.push(Act::new(
+            "entity.retitle",
+            json!({ "id": id, "title": title }),
+        ));
     }
     if color != was_color {
-        acts.push(Act::new("container.style", json!({ "id": id, "color": color })));
+        acts.push(Act::new(
+            "container.style",
+            json!({ "id": id, "color": color }),
+        ));
     }
     let mut last = None;
     for act in &acts {

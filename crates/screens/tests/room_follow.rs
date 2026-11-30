@@ -453,7 +453,11 @@ fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
     );
 
     let again = shell.pump();
-    assert_eq!(again.len(), 1, "back from Settings, the phone is asked once more");
+    assert_eq!(
+        again.len(),
+        1,
+        "back from Settings, the phone is asked once more"
+    );
     assert!(read_of(&again[0]).ask_permission);
     assert_eq!(shell.permission_asks, 2);
 }
@@ -833,11 +837,19 @@ fn a_followed_store_with_nothing_yet_opens_its_app_from_home() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     handle
-        .command("task.add", &json!({ "title": "Past day one" }), "past-day-one")
+        .command(
+            "task.add",
+            &json!({ "title": "Past day one" }),
+            "past-day-one",
+        )
         .expect("a reminder ends day one");
     let mut shell = Shell::new(&handle);
     shell.open("home");
-    assert!(shell.rendered().contains("Connect Apple Health"), "{}", shell.rendered());
+    assert!(
+        shell.rendered().contains("Connect Apple Health"),
+        "{}",
+        shell.rendered()
+    );
     shell.tap_id("tile/health");
     let ask = shell.pump().remove(0);
     assert!(read_of(&ask).ask_permission);

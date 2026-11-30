@@ -1918,7 +1918,11 @@ fn a_calendar_opens_from_the_calendars_tab_and_saves_its_name_and_colour() {
     assert_eq!(room.key, format!("calendar/calendar/{WORK}/edit"));
     assert_eq!(form_text(&editor, "field/title"), "Work");
 
-    send(&handle, editor.instance, change_text("field/title", 1, "Office"));
+    send(
+        &handle,
+        editor.instance,
+        change_text("field/title", 1, "Office"),
+    );
     send(
         &handle,
         editor.instance,
