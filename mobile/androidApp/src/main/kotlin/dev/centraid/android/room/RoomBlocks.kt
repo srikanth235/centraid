@@ -77,6 +77,7 @@ import centraid.core.v1.RoomProgress
 import centraid.core.v1.RoomProse
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSection
+import centraid.core.v1.RoomSectionStyle
 import centraid.core.v1.RoomTiles
 import centraid.core.v1.RoomTone
 import centraid.core.v1.RoomTrash
@@ -137,6 +138,8 @@ internal fun RoomBlockView(
         block.glance != null -> RoomGlanceBlock(block.glance!!, onTap, modifier)
         block.widgets != null -> RoomWidgetsBlock(block.widgets!!, onTap, modifier)
         block.category_grid != null -> RoomCategoryGridBlock(block.category_grid!!, onTap, modifier)
+        block.intro != null -> RoomIntroBlock(block.intro!!, onTap, modifier)
+        block.photo_shelves != null -> RoomPhotoShelvesBlock(block.photo_shelves!!, onTap, modifier)
         block.trash != null -> RoomTrashBlock(block.trash!!, onTap, modifier)
         block.confirm != null -> RoomConfirmBlock(block.confirm!!, onTap, modifier)
         block.menu != null -> RoomMenuBlock(block.menu!!, onTap, modifier)
@@ -377,17 +380,32 @@ internal fun RoomSectionBlock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (section.heading.isNotEmpty()) {
-                    Text(
-                        text = section.heading,
-                        style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                        color = Surface.meta,
-                        modifier = Modifier.weight(1f).semantics { heading() },
-                    )
+                    when (section.style) {
+                        RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> KitText(
+                            section.heading,
+                            KitType.Section,
+                            Surface.ink,
+                            Modifier.weight(1f).padding(top = 12.dp).semantics { heading() },
+                        )
+                        RoomSectionStyle.ROOM_SECTION_STYLE_DAY -> Text(
+                            section.heading,
+                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
+                            color = Surface.ink,
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
+                        else -> Text(
+                            text = section.heading,
+                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            color = Surface.meta,
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
+                    }
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
                 if (section.count_label.isNotEmpty()) {
-                    KitText(section.count_label, KitType.Meta, Surface.meta, Modifier.padding(start = 8.dp))
+                    val rung = if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_DAY) KitType.Row else KitType.Meta
+                    KitText(section.count_label, rung, Surface.meta, Modifier.padding(start = 8.dp))
                 }
                 section.trailing?.let { trailing ->
                     KitLink(
@@ -747,8 +765,52 @@ internal fun RoomFigureBlock(
             KitText(figure.label, KitType.Meta, Surface.meta)
         }
         KitText(figure.value_, KitType.Title, roomToneColor(figure.tone))
-        if (figure.caption.isNotEmpty()) {
-            KitText(figure.caption, KitType.Meta, Surface.meta)
+        figure.plan_bp?.let { plan -> FigurePlanBar(plan, figure.pace_bp) }
+        if (figure.caption.isNotEmpty() || figure.trailing.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth()) {
+                KitText(figure.caption, KitType.Meta, Surface.meta, Modifier.weight(1f))
+                if (figure.trailing.isNotEmpty()) KitText(figure.trailing, KitType.Meta, Surface.meta)
+            }
+        }
+        if (figure.columns.isNotEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                figure.columns.forEach { column ->
+                    Column(Modifier.weight(1f)) {
+                        KitText(column.label, KitType.Meta, Surface.meta)
+                        Text(
+                            column.value_,
+                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            color = roomToneColor(column.tone),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The plan bar of a month figure: the fill in the app's colour on its tint, the pace tick in ink. */
+@Composable
+private fun FigurePlanBar(planBp: Int, paceBp: Int?) {
+    val accent = appAccent()
+    val track = accent.tint ?: accent.wash(centraidDark())
+    val ink = Surface.ink
+    androidx.compose.foundation.Canvas(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+            .height(14.dp)
+            .clearAndSetSemantics { },
+    ) {
+        val barTop = (size.height - 8.dp.toPx()) / 2
+        val radius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx())
+        drawRoundRect(track, topLeft = androidx.compose.ui.geometry.Offset(0f, barTop), size = androidx.compose.ui.geometry.Size(size.width, 8.dp.toPx()), cornerRadius = radius)
+        val fill = size.width * planBp.coerceIn(0, 10_000) / 10_000f
+        drawRoundRect(accent.fill, topLeft = androidx.compose.ui.geometry.Offset(0f, barTop), size = androidx.compose.ui.geometry.Size(fill, 8.dp.toPx()), cornerRadius = radius)
+        paceBp?.let { pace ->
+            val x = size.width * pace.coerceIn(0, 10_000) / 10_000f
+            drawRect(ink, topLeft = androidx.compose.ui.geometry.Offset(x - 1.dp.toPx(), 0f), size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height))
         }
     }
 }

@@ -7,9 +7,9 @@ room pushed_page key="money/import-csv"
       option "Checking" id="01900000-0000-7000-8000-000000000101" selected
       option "Savings" id="01900000-0000-7000-8000-000000000102"
     section #section/preview "Preview"
-      row #preview/0 "Bakery" meta="2026-11-01" trailing="-$12.50"
-      row #preview/1 "Refund" meta="2026-11-02" trailing="+$5.00":net
-      row #preview/2 "Transit" meta="2026-11-03" trailing="-$3.25"
+      row #preview/0 "Bakery" meta="Sun 1 November" trailing="-$12.50"
+      row #preview/1 "Refund" meta="Mon 2 November" trailing="+$5.00":net
+      row #preview/2 "Transit" meta="Tue 3 November" trailing="-$3.25"
     form
       text #field/csv "CSV lines" "Date,Description,Amount\n2026-11-01,Bakery,-12.50\n2026-11-02,Refund,5.00\n2026-11-03,Transit,-3.25" rev=1
       toggle #field/save-layout "Remember this CSV layout" off

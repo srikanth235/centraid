@@ -72,7 +72,7 @@ SELECT ev.id, e.title, ev.starts
  WHERE g.person_id = :person AND e.deleted_at IS NULL AND (g.starts, g.event_id) < (:after_start, :after_id)
  ORDER BY g.starts DESC, g.event_id DESC LIMIT :n;          -- event_guest_by_person_start, no temp B-tree
 
--- Payments, Workouts, Catch-ups: one read each, :kind = 'txn' | 'workout' | 'touch'
+-- Payments, Workouts, Touches: one read each, :kind = 'txn' | 'workout' | 'touch'
 SELECT e.id, e.title FROM edge x JOIN entity e ON e.id = x.from_id
  WHERE x.to_id = :person AND x.rel = 'with' AND e.kind = :kind AND e.deleted_at IS NULL AND x.from_id < :after
  ORDER BY x.from_id DESC LIMIT :n;                          -- edge_to, no temp B-tree
@@ -192,11 +192,11 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 
 ### 5.3 Blocks
 
-Twenty-four blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **27 blocks**, plus the room's `status_line`, plus four canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
+Twenty-six blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **29 blocks**, plus the room's `status_line`, plus four canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
 
 | Block | Fields (meaning) |
 | --- | --- |
-| `hero` | `title`, `noun`, `mark`, `lines[]` (finished facts), `chips[]`, `primary` (one action: the one-tap catch-up), `menu` ("…") |
+| `hero` | `title`, `noun`, `mark`, `lines[]` (finished facts), `chips[]`, `primary` (one action: Log a touch), `menu` ("…") |
 | `section` | `heading`, `count_label`, `trailing` ("Show all"), `blocks[]`, `next_page_selector_id`, `selector_id` |
 | `row` | `title`, `meta`, `trailing` + `trailing_tone`, `chips[]`, `mark` (glyph, thumb or check), `a11y_label`, `dimmed`, `pending`, `selected`, `menu` (long-press), `swipe` (trailing swipe, trash) |
 | `facts` | `facts[]`: `label`, `value`, `kind` (text, date, money, link, phone, email, address, secret), `open_selector_id`, `copy_selector_id`, `sealed` + `reveal_selector_id` (a masked value) |
@@ -211,6 +211,8 @@ Twenty-four blocks sit in `RoomBlock`; with `filter`, `search` and `selection` t
 | `tiles` | App tiles: `label`, `subtitle`, `glyph`. Home no longer builds it; `widgets` replaced it |
 | `glance` | A card: `title`, `lines[]`. Home no longer builds it; `widgets` replaced it. The OS widget snapshot (D6) is written by the core, not from this block |
 | `widgets` | Home's board: `widgets[]` in board order and `rows[]` (the widgets that share a row). A widget has `widget_key`, `app_key`, `name`, `size` (small, medium, large), `tall`, `state` (loading, unknown, empty, content), `holds`, `invite`, `count_label`, `glyph` (drawn on a small glance only; a medium or large header is the name alone), `a11y_label`, `selector_id`, and one `face`: `day` (weekday, date, up to two `events` with a finished `span` and a calendar `hue_key`, `foot`), `checklist` (up to three `titles`, `caption`), `mosaic` (up to four `thumbs`, `caption`, `absent_line`), `glance` (`figure`, `caption`) or `line` (`title`, `meta`) |
+| `intro` | A whole first page (Welcome, `PartIntro`): `title`, `body`, `points[]` (`glyph`, `title`, `body`), `primary` (the ink pill) and `secondary` (the quiet verb), pinned to the foot; the room has no header title |
+| `photo_shelves` | Photos Collections' strip of shelf cards that scrolls sideways (`PartPhotoShelves`): `shelves[]` (`title`, `count_label` ("48", "Empty"), `cover` thumb or `glyph`, `a11y_label`, `selector_id`); it stacks at the largest text |
 | `trash` | `heading` ("Trash · 4"), `retention` ("30 days, then erased"), `rows[]` (`title`, `meta` "Deleted … · Erased …", `restore_selector_id`, `purge_selector_id`), `empty_trash` |
 | `confirm` | `class` (outlined, owner), `title`, `body`, `warning` (one amber line), `confirm_label`, `cancel_label` |
 | `menu` | `sections[]` of items (`label`, `secondary`, `icon`, `destructive`, `checked`, `enabled`, `submenu[]`): the More sheet, a "…" menu, a long-press menu |
@@ -264,7 +266,7 @@ A canvas is a `RoomBlock` arm that owns the room's scrolling area. At most one p
 | Canvas | Takes | Draws | Events back | Boundary |
 | --- | --- | --- | --- | --- |
 | `calendar_grid` | `view` (day, week, month, list, year), `anchor_day`, `days[]` each with `items[]` (event, task or person date: `time_label`, `all_day`, minutes, `done`, `overdue`, `needs_reply`), `now_minute`, step and Today selectors | The time grid of the view, the now line, dated reminders inline | `calendar_day` (pick), `calendar_create` (long-press an empty slot: day, minute), taps on items and keys | The view picker, stepper and "Needs reply" filter are blocks around it; no drag-to-move in v0 |
-| `photo_grid` | `zoom` (years, months, all), `sections[]` of `tiles[]` (`thumb.ref`, `aspect_milli`, `starred`, `selected`), `next_page_selector_id`, optional `viewer` | The justified grid; the viewer (paging, pinch zoom, details sheet as `details[]` blocks, "…" `menu`, slideshow) | `photo_zoom`, `photo_page`, taps; selection through `RoomTap` | Only library photos (`parent_id IS NULL`); Places is a list of rows, not a map |
+| `photo_grid` | `zoom` (years, months, all; unspecified on album, place and viewer grids, which draw no zoom pill), `sections[]` (`heading` the month on its first run, `day` the run's day at All) of `tiles[]` (`thumb.ref`, `aspect_milli`, `starred`, `selected`), `next_page_selector_id`, optional `viewer` (`toolbar[]` verbs with `on`, "…" `menu`, `details[]`, and `title`, `subtitle`, `close_selector_id` for the viewer's own bar) | The justified grid with month and day headings and the floating zoom pill on the Library root (canvas selector `photo-grid-zoom`); the viewer (its own bar of Close, centred day and time · place, and menu in place of the system bar; paging, pinch zoom, the glass toolbar, details sheet, slideshow) | `photo_zoom`, `photo_page`, taps; selection through `RoomTap` | Only library photos (`parent_id IS NULL`); Places is a list of rows, not a map |
 | `note_editor` | `title`, `body` (Markdown text), `rev`, `base_revision_id`, `autosave`, `suggest` (`[[`/`@` candidates), `assets[]`, `read_only` | The rich text, its formatting accessory and inline attachments | `note_edit` (text, `seq`), `note_trigger`, taps on suggestions | Autosave is Rust's; the body is plain text the vault stores, nothing native keeps a second copy |
 | `chart` | `series[]` (`mark` line, bar, area or point; `points[]` with finished `x_label`/`y_label`, optional `y_low`/`y_high`), `x_ticks`, `y_ticks`, `rules[]`, `summary` (a11y), `readout_point_id` | One mark set shared by Money's charts and Health's trends | `chart_scrub` (a point id) | Every label is finished by Rust; the canvas keeps no unit or currency logic |
 

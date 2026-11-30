@@ -211,8 +211,9 @@ private fun RoomStandardLayout(
             .background(Surface.page)
             .testTag("room-${room.key.ifEmpty { room.kind.name.lowercase() }}"),
     ) {
+        val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.title?.isNotEmpty() == true
         val headerSave = if (isEditor) explicitSaveOf(readyBlocks) else null
-        room.header_?.let { header ->
+        room.header_?.takeIf { !viewerOwnsChrome }?.let { header ->
             if (headerSave != null) {
                 RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
             } else {
@@ -273,7 +274,13 @@ private fun RoomStandardLayout(
                             if (prose != null && readyBlocks.any { it.widgets != null }) {
                                 RoomProseBlock(prose, onTap, card = true)
                             } else {
-                                RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                                RoomBlockView(
+                                    block,
+                                    onTap = onTap,
+                                    onChange = onChange,
+                                    modifier = if (block.intro != null) Modifier.fillParentMaxHeight() else Modifier,
+                                    onCanvas = onCanvas,
+                                )
                             }
                         }
                         if (search != null && search.open_ && search.ask != null) {

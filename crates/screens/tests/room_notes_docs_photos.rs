@@ -113,14 +113,6 @@ fn tap(id: &str) -> wire::room_event::Kind {
     })
 }
 
-fn option_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
-    wire::room_event::Kind::Change(wire::RoomChange {
-        selector_id: id.to_owned(),
-        seq,
-        value: Some(wire::room_change::Value::Option(value.to_owned())),
-    })
-}
-
 fn text_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
     wire::room_event::Kind::Change(wire::RoomChange {
         selector_id: id.to_owned(),
@@ -702,8 +694,28 @@ fn photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning() {
     );
     snapshot::assert_room("photos_library", &room);
 
+    let collections = open(&handle, "photos/collections", "photos", true);
+    let collections = collections.room.expect("photos collections");
+    let collections_text = snapshot::render(&collections);
+    assert!(
+        collections_text.contains("tab \"Collections\""),
+        "{collections_text}"
+    );
+    snapshot::assert_room("photos_collections", &collections);
+
     // Persist zoom in D3 view.photos.
-    let zoomed = send(&handle, shown.instance, option_change("zoom", 1, "years"));
+    let zoomed = send(
+        &handle,
+        shown.instance,
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: "photo-grid-zoom".to_owned(),
+            kind: Some(wire::room_canvas_event::Kind::PhotoZoom(
+                wire::RoomPhotoZoomed {
+                    zoom: wire::RoomPhotoZoom::Years as i32,
+                },
+            )),
+        }),
+    );
     let zoomed_text = snapshot::render(zoomed[0].room.as_ref().expect("zoomed library"));
     assert!(zoomed_text.contains("photo_grid years"), "{zoomed_text}");
     let reopened = open(&handle, "photos", "home", true);

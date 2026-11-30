@@ -3793,6 +3793,22 @@
       "x": 1880,
       "y": 2008
     },
+    "PartIntro.dc.html": {
+      "h": 1040,
+      "page": "parts",
+      "title": "Part · Intro",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
+    "PartIntroDark.dc.html": {
+      "h": 1040,
+      "page": "dark",
+      "title": "Part · Intro · dark",
+      "w": 390,
+      "x": 0,
+      "y": 6100
+    },
     "PartLinked.dc.html": {
       "h": 800,
       "page": "parts",
@@ -3888,6 +3904,22 @@
       "w": 390,
       "x": 1410,
       "y": 2968
+    },
+    "PartPhotoShelves.dc.html": {
+      "h": 1100,
+      "page": "parts",
+      "title": "Part · PhotoShelves",
+      "w": 390,
+      "x": 470,
+      "y": 6100
+    },
+    "PartPhotoShelvesDark.dc.html": {
+      "h": 1100,
+      "page": "dark",
+      "title": "Part · PhotoShelves · dark",
+      "w": 390,
+      "x": 470,
+      "y": 6100
     },
     "PartProgress.dc.html": {
       "h": 800,
@@ -4193,6 +4225,22 @@
       "x": 4770,
       "y": 24000
     },
+    "PeopleTouch.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Touch",
+      "w": 390,
+      "x": 2660,
+      "y": 75360
+    },
+    "PeopleTouchDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Touch · dark",
+      "w": 390,
+      "x": 2660,
+      "y": 75360
+    },
     "PeopleTouchEmpty.dc.html": {
       "h": 844,
       "page": "light",
@@ -4400,6 +4448,22 @@
       "w": 390,
       "x": 940,
       "y": 12760
+    },
+    "PhotosCollections.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Collections",
+      "w": 390,
+      "x": 2350,
+      "y": 16240
+    },
+    "PhotosCollectionsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Collections · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 16240
     },
     "PhotosFilteredEmpty.dc.html": {
       "h": 844,

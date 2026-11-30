@@ -8,6 +8,7 @@ room app_place key="money/spending"
     tab "Cash flow" sym="Coin" #tab/cashflow
     menu #band/more/menu
       section
+        item "Add transaction" #more/new-txn
         item "Accounts" #more/accounts
         item "Budgets" #more/budgets
         item "Rules" #more/rules

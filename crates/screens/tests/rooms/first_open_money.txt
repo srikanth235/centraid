@@ -1,6 +1,6 @@
 room app_place key="money"
   header title="Money"
-    key add sym="Plus" "Add transaction" #key/add
+    key add sym="Plus" "Import statement" #key/add
     filter clear=#filter/clear
       menu #money/filter
         section "Show"
@@ -39,6 +39,7 @@ room app_place key="money"
     tab "Cash flow" sym="Coin" #tab/cashflow
     menu #band/more/menu
       section
+        item "Add transaction" #more/new-txn
         item "Accounts" #more/accounts
         item "Budgets" #more/budgets
         item "Rules" #more/rules

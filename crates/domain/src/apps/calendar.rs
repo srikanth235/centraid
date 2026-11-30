@@ -193,7 +193,7 @@ pub struct PersonDateOnDay {
 }
 
 impl PersonDateOnDay {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get("id")?,
             person_id: row.get("person_id")?,

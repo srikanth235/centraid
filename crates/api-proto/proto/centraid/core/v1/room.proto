@@ -200,6 +200,8 @@ message RoomBlock {
     RoomCategoryGrid category_grid = 50;
     RoomLockerCode locker_code = 70;
     RoomChatThread chat_thread = 71;
+    RoomIntro intro = 60;
+    RoomPhotoShelves photo_shelves = 61;
   }
 }
 
@@ -375,6 +377,16 @@ message RoomSection {
   RoomAction trailing = 4;
   repeated RoomBlock blocks = 5;
   string next_page_selector_id = 6;
+  RoomSectionStyle style = 19;
+}
+
+// How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
+// ink (Photos' months, Collections' shelves). DAY: a bold day with its count (a total) at the
+// trailing edge (Money's days).
+enum RoomSectionStyle {
+  ROOM_SECTION_STYLE_UNSPECIFIED = 0;
+  ROOM_SECTION_STYLE_TITLE = 1;
+  ROOM_SECTION_STYLE_DAY = 2;
 }
 
 message RoomHero {
@@ -575,6 +587,20 @@ message RoomFigure {
   string caption = 3;
   RoomTone tone = 4;
   string selector_id = 5;
+  // A plan bar under the value (PartFigure month): how far along, in basis points of the plan, and
+  // where the pace tick sits; absent draws no bar, no tick.
+  optional uint32 plan_bp = 18;
+  optional uint32 pace_bp = 19;
+  // A note at the trailing edge of the caption line ("9 days left").
+  string trailing = 20;
+  // Figures side by side under a hairline (In, Out, Net).
+  repeated RoomFigureColumn columns = 21;
+}
+
+message RoomFigureColumn {
+  string label = 1;
+  string value = 2;
+  RoomTone tone = 3;
 }
 
 message RoomLinkSpan {
@@ -611,6 +637,22 @@ message RoomProgress {
   uint64 total = 3;
   string count_label = 4;
   RoomAction cancel = 5;
+}
+
+// A whole first page (Welcome): the brand mark, a title, a sentence, points, and a primary pill with a
+// quiet verb pinned to the foot.
+message RoomIntro {
+  string title = 1;
+  string body = 2;
+  repeated RoomIntroPoint points = 3;
+  RoomAction primary = 4;
+  RoomAction secondary = 5;
+}
+
+message RoomIntroPoint {
+  RoomGlyph glyph = 1;
+  string title = 2;
+  string body = 3;
 }
 
 message RoomEmpty {
@@ -974,9 +1016,12 @@ message RoomPhotoTile {
   string a11y_label = 8;
 }
 
+// One run of tiles. `heading` is the month ("November 2026") on the first run of a month and empty
+// after it; `day` is the run's day ("Wed, Nov 4"), empty when the zoom has no day level.
 message RoomPhotoSection {
   string heading = 1;
   repeated RoomPhotoTile tiles = 2;
+  string day = 3;
 }
 
 message RoomPhotoViewer {
@@ -990,6 +1035,34 @@ message RoomPhotoViewer {
   repeated RoomBlock details = 8;
   bool details_open = 9;
   bool slideshow = 10;
+  // The viewer's verbs under the photo, in board order; `on` lights a toggle (Starred, Info open).
+  repeated RoomPhotoVerb toolbar = 11;
+  // The viewer draws its own bar (PhotoViewer): Close at the leading edge, the title and the line
+  // under it centred, the menu at the trailing edge.
+  string title = 12;
+  string subtitle = 13;
+  string close_selector_id = 14;
+}
+
+// A strip of shelf cards that scrolls sideways (PartPhotoShelves): an album or a pinned shelf.
+message RoomPhotoShelves {
+  repeated RoomPhotoShelf shelves = 1;
+}
+
+message RoomPhotoShelf {
+  string selector_id = 1;
+  string title = 2;
+  // "48", "Empty".
+  string count_label = 3;
+  // The cover photo; absent draws `glyph` on a quiet tile.
+  RoomThumb cover = 4;
+  RoomGlyph glyph = 5;
+  string a11y_label = 6;
+}
+
+message RoomPhotoVerb {
+  RoomAction action = 1;
+  bool on = 2;
 }
 
 message RoomPhotoGrid {

@@ -2367,11 +2367,17 @@ fn ambiguous_slash_dates_are_not_importable_until_member_chooses_order() {
     )
     .remove(0);
     let chosen_text = snapshot::render(csv.room.as_ref().unwrap());
-    assert!(chosen_text.contains("2026-03-04"), "{chosen_text}");
-    assert!(chosen_text.contains("2026-04-03"), "{chosen_text}");
+    assert!(chosen_text.contains("Wed 4 March"), "{chosen_text}");
+    assert!(chosen_text.contains("Fri 3 April"), "{chosen_text}");
     send(&handle, csv.instance, tap("form/save"));
     let activity = open(&handle, "money", "home", true);
-    let activity_text = snapshot::render(activity.room.as_ref().unwrap());
+    let march = send(
+        &handle,
+        activity.instance,
+        option_change("month", 1, "2026-03"),
+    )
+    .remove(0);
+    let activity_text = snapshot::render(march.room.as_ref().unwrap());
     assert!(activity_text.contains("Bakery"), "{activity_text}");
 }
 

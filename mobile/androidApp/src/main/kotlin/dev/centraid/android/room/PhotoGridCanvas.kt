@@ -61,6 +61,9 @@ import centraid.core.v1.RoomPhotoTile
 import centraid.core.v1.RoomPhotoTileKind
 import centraid.core.v1.RoomPhotoViewer
 import centraid.core.v1.RoomPhotoZoom
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import dev.centraid.android.kit.kitTextStyle
 import centraid.core.v1.RoomPhotoZoomed
 import centraid.core.v1.RoomShown
 import centraid.core.v1.RoomTransition
@@ -193,6 +196,9 @@ internal fun PhotoGridCanvas(
                     if (section.heading.isNotEmpty()) {
                         add(PhotoGridLayoutItem.Heading("photo-section-$sectionIndex", section.heading))
                     }
+                    if (section.day.isNotEmpty()) {
+                        add(PhotoGridLayoutItem.Day("photo-section-$sectionIndex-day", section.day))
+                    }
                     packJustifiedRows(
                         tiles = section.tiles,
                         containerWidthDp = maxWidth.value,
@@ -232,11 +238,13 @@ internal fun PhotoGridCanvas(
             val footerHeight = (if (grid.next_page_selector_id.isNotEmpty()) 60.dp else 0.dp) + 60.dp
             val estimatedContentHeight = (rows.sumOf { item ->
             when (item) {
-                is PhotoGridLayoutItem.Heading -> 26.0
+                is PhotoGridLayoutItem.Heading -> 46.0
+                is PhotoGridLayoutItem.Day -> 34.0
                 is PhotoGridLayoutItem.Tiles -> item.row.heightDp.toDouble() + GRID_GAP.value.toDouble()
             }
             }.dp + footerHeight + 32.dp).coerceAtLeast(120.dp)
             val viewportHeight = LocalConfiguration.current.screenHeightDp.dp
+            Box(Modifier.fillMaxWidth()) {
             LazyColumn(
             state = state,
             modifier = Modifier
@@ -249,7 +257,16 @@ internal fun PhotoGridCanvas(
                 when (item) {
                     is PhotoGridLayoutItem.Heading -> KitText(
                         text = item.text,
-                        rung = KitType.Group,
+                        rung = KitType.Section,
+                        color = Surface.ink,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = 12.dp)
+                            .semantics { heading() },
+                    )
+                    is PhotoGridLayoutItem.Day -> Text(
+                        text = item.text,
+                        style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
                         color = Surface.meta,
                         modifier = Modifier.padding(horizontal = KitGeometry.GUTTER).semantics { heading() },
                     )
@@ -279,20 +296,23 @@ internal fun PhotoGridCanvas(
                     }
                 }
             }
-            item(key = "photo-zoom") {
-                PhotoZoomBar(
-                    zoom = grid.zoom,
-                    onSelect = { chosen ->
-                        if (chosen != grid.zoom) {
-                            onCanvas(
-                                RoomCanvasEvent(
-                                    selector_id = "photo_grid",
-                                    photo_zoom = RoomPhotoZoomed(zoom = chosen),
-                                ),
-                            )
-                        }
-                    },
-                )
+            }
+            if (grid.zoom != RoomPhotoZoom.ROOM_PHOTO_ZOOM_UNSPECIFIED) {
+                Box(Modifier.matchParentSize().padding(bottom = 12.dp), contentAlignment = Alignment.BottomCenter) {
+                    PhotoZoomBar(
+                        zoom = grid.zoom,
+                        onSelect = { chosen ->
+                            if (chosen != grid.zoom) {
+                                onCanvas(
+                                    RoomCanvasEvent(
+                                        selector_id = "photo-grid-zoom",
+                                        photo_zoom = RoomPhotoZoomed(zoom = chosen),
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
             }
             }
         }
@@ -306,6 +326,7 @@ internal fun PhotoGridCanvas(
 
 private sealed class PhotoGridLayoutItem(val key: String) {
     class Heading(key: String, val text: String) : PhotoGridLayoutItem(key)
+    class Day(key: String, val text: String) : PhotoGridLayoutItem(key)
     class Tiles(key: String, val row: JustifiedRow) : PhotoGridLayoutItem(key)
 }
 
@@ -495,6 +516,56 @@ private fun PhotoViewerCanvas(
                 }
             }
         } else {
+            if (viewer.title.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+                        .testTag("photo-viewer-bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconKey(
+                        iconKey = "X",
+                        label = KitWords.DISMISS,
+                        testTag = viewer.close_selector_id.ifEmpty { "photo-viewer-close" },
+                        onPress = { onTap(viewer.close_selector_id) },
+                    )
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            viewer.title,
+                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            color = Surface.ink,
+                            maxLines = 1,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        if (viewer.subtitle.isNotEmpty()) {
+                            KitText(viewer.subtitle, KitType.Meta, Surface.meta, maxLines = 1)
+                        }
+                    }
+                    val menu = viewer.menu
+                    if (menu != null) {
+                        Box {
+                            IconKey(
+                                iconKey = "MoreHoriz",
+                                label = KitWords.BAND_MORE,
+                                testTag = menu.selector_id.ifEmpty { "photo-viewer-menu" },
+                                onPress = { menuOpen = true },
+                            )
+                            RoomDropdownMenu(
+                                menu = menu,
+                                expanded = menuOpen,
+                                onDismiss = { menuOpen = false },
+                                onTap = { id ->
+                                    menuOpen = false
+                                    onTap(id)
+                                },
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(44.dp))
+                    }
+                }
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -532,33 +603,21 @@ private fun PhotoViewerCanvas(
                             onPress = { pageTo(viewer.index + 1) },
                         )
                     }
-                    if (viewer.details.isNotEmpty()) {
-                        IconKey(
-                            iconKey = "Info",
-                            label = KitWords.DETAILS,
-                            testTag = "photo-viewer-info",
-                            bordered = false,
-                            onPress = { detailsOpen = !detailsOpen },
-                        )
-                    }
-                    viewer.menu?.let { menu ->
-                        Box {
-                            IconKey(
-                                iconKey = "MoreHoriz",
-                                label = KitWords.BAND_MORE,
-                                testTag = menu.selector_id.ifEmpty { "photo-viewer-menu" },
-                                bordered = false,
-                                onPress = { menuOpen = true },
-                            )
-                            RoomDropdownMenu(
-                                menu = menu,
-                                expanded = menuOpen,
-                                onDismiss = { menuOpen = false },
-                                onTap = { id ->
-                                    menuOpen = false
-                                    onTap(id)
-                                },
-                            )
+                    viewer.toolbar.forEach { verb ->
+                        val action = verb.action ?: return@forEach
+                        val tint = if (verb.on) appAccent("photos").text else Surface.ink
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clickable { onTap(action.selector_id) }
+                                .semantics {
+                                    contentDescription = action.label
+                                    selected = verb.on
+                                }
+                                .testTag(action.selector_id),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CentraidIcon(iconKey = action.icon, tint = tint, size = 22.dp)
                         }
                     }
                 }

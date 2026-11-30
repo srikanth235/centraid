@@ -302,6 +302,11 @@ fn home_tile_opens_people_and_list_flows_work() {
     let room = people.room.as_ref().unwrap();
     assert_eq!(room.key, "people");
     snapshot::assert_room("people_list", room);
+    let touch = send(&handle, people.instance, tap("tab/touch")).remove(0);
+    let touch_room = touch.room.as_ref().unwrap();
+    assert_eq!(touch_room.key, "people/touch");
+    snapshot::assert_room("people_touch", touch_room);
+    let people = send(&handle, touch.instance, tap("tab/people")).remove(0);
 
     // Search filters in place; Back from detail keeps search term.
     let opened_search = send(&handle, people.instance, tap("band/search")).remove(0);
@@ -535,7 +540,7 @@ fn person_detail_shows_timeline_footers_catch_up_and_date_reminder_toggle() {
     // One-tap Catch-up logs a touch and offers Undo.
     let caught = send(&handle, detail.instance, tap("hero/catch_up")).remove(0);
     let status = caught.room.as_ref().unwrap().status_line.as_ref().unwrap();
-    assert_eq!(status.sentence, "Catch-up logged");
+    assert_eq!(status.sentence, "Touch logged");
     assert_eq!(status.action_label, "Undo");
 
     // Share reaches the OS with the kind formatter's payload; the status appears only on ShellDone.

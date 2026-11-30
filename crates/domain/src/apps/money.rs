@@ -309,6 +309,11 @@ pub struct TxnSummary {
     pub entered: String,
     pub memo: Option<String>,
     pub starred_at: Option<String>,
+    /// The first split's category, or none when the row is uncategorised.
+    pub category_id: Option<String>,
+    pub category_title: Option<String>,
+    /// One side of a transfer: shown, not counted as spending.
+    pub transfer: bool,
 }
 
 impl TxnSummary {
@@ -325,6 +330,9 @@ impl TxnSummary {
             entered: row.get("entered")?,
             memo: row.get("memo")?,
             starred_at: row.get("starred_at")?,
+            category_id: row.get("category_id")?,
+            category_title: row.get("category_title")?,
+            transfer: row.get("transfer")?,
         })
     }
 }
@@ -669,6 +677,8 @@ const BY_ID_PARAM: &[Param] = &[param("id", ParamTy::Id)];
 const TXN_PARAM: &[Param] = &[param("txn", ParamTy::Id)];
 const CATEGORY_PARAM: &[Param] = &[param("category", ParamTy::Id)];
 const FILTERED_ACTIVITY_PARAMS: &[Param] = &[
+    param("from_day", ParamTy::Day),
+    param("to_day", ParamTy::Day),
     param("account_id", ParamTy::Text),
     param("category_id", ParamTy::Text),
     param("pending_only", ParamTy::Int),
@@ -916,7 +926,13 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
                      ae.title AS account_title, a.currency AS currency, \
                      t.posted_on AS posted_on, t.amount_minor AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
-                     e.starred_at AS starred_at \
+                     e.starred_at AS starred_at, \
+                     (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
+                      ORDER BY s.position LIMIT 1) AS category_id, \
+                     (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
+                      WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
+                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
+                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id)) AS transfer \
               FROM txn t INDEXED BY txn_by_day \
               JOIN entity e ON e.id = t.id \
               JOIN account a ON a.id = t.account_id \
@@ -924,7 +940,7 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
               WHERE e.deleted_at IS NULL AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: &[],
-        reads: &["txn", "account"],
+        reads: &["txn", "account", "txn_split", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc("id", "after_id")],
@@ -947,12 +963,19 @@ pub const TXN_ACTIVITY_FILTERED: Read<TxnSummary> = read(
                          WHERE s.txn_id = t.id AND s.category_id = :category_id \
                      ), 0) ELSE t.amount_minor END AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
-                     e.starred_at AS starred_at \
+                     e.starred_at AS starred_at, \
+                     (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
+                      ORDER BY s.position LIMIT 1) AS category_id, \
+                     (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
+                      WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
+                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
+                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id)) AS transfer \
               FROM txn t INDEXED BY txn_by_day \
               JOIN entity e ON e.id = t.id \
               JOIN account a ON a.id = t.account_id \
               JOIN entity ae ON ae.id = a.id \
               WHERE e.deleted_at IS NULL \
+                AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
                 AND (:account_id = '' OR t.account_id = :account_id) \
                 AND (:category_id = '' OR EXISTS ( \
                     SELECT 1 FROM txn_split s \
@@ -965,7 +988,7 @@ pub const TXN_ACTIVITY_FILTERED: Read<TxnSummary> = read(
                 AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: FILTERED_ACTIVITY_PARAMS,
-        reads: &["txn", "txn_split", "account"],
+        reads: &["txn", "txn_split", "account", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc("id", "after_id")],
@@ -981,7 +1004,13 @@ pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
                      ae.title AS account_title, a.currency AS currency, \
                      t.posted_on AS posted_on, t.amount_minor AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
-                     e.starred_at AS starred_at \
+                     e.starred_at AS starred_at, \
+                     (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
+                      ORDER BY s.position LIMIT 1) AS category_id, \
+                     (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
+                      WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
+                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
+                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id)) AS transfer \
               FROM txn t INDEXED BY txn_by_account_day \
               JOIN entity e ON e.id = t.id \
               JOIN account a ON a.id = t.account_id \
@@ -990,7 +1019,7 @@ pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
                 AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: ACCOUNT_PARAM,
-        reads: &["txn", "account"],
+        reads: &["txn", "account", "txn_split", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc("id", "after_id")],
@@ -1006,7 +1035,13 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
                      ae.title AS account_title, a.currency AS currency, \
                      t.posted_on AS posted_on, SUM(s.amount_minor) AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
-                     e.starred_at AS starred_at \
+                     e.starred_at AS starred_at, \
+                     (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
+                      ORDER BY s.position LIMIT 1) AS category_id, \
+                     (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
+                      WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
+                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.a = t.id) \
+                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.b = t.id)) AS transfer \
               FROM txn_split s INDEXED BY txn_split_by_category \
               JOIN txn t ON t.id = s.txn_id \
               JOIN entity e ON e.id = t.id \
@@ -1017,7 +1052,7 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
               GROUP BY s.txn_id \
               ORDER BY s.txn_id DESC LIMIT :n",
         params: CATEGORY_PARAM,
-        reads: &["txn_split", "txn", "account"],
+        reads: &["txn_split", "txn", "account", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("id", "after_id")],

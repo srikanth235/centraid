@@ -6,6 +6,19 @@ catalog! {
     plain search_placeholder = ("Search transactions", "Search transactions");
 
     plain add_txn = ("Add transaction", "Add transaction");
+    plain spent_in = ("Spent in {month}", "Spent in {month}");
+    plain planned_left = ("Planned {planned} · Left {left}", "Planned {planned} · Left {left}");
+    plain planned_over = ("Planned {planned} · Over {over}", "Planned {planned} · Over {over}");
+    counted days_left = ("1 day left", "{n} days left");
+    plain overview_in = ("In", "In");
+    plain overview_out = ("Out", "Out");
+    plain overview_net = ("Net", "Net");
+    plain need_category = ("Need a category · {amount}", "Need a category · {amount}");
+    plain need_category_review = ("Review", "Review");
+    plain no_category_chip = ("No category", "No category");
+    plain transfer_meta = ("Transfer · not counted as spending", "Transfer · not counted as spending");
+    plain month_choice = ("Month", "Month");
+    plain empty_month = ("Nothing in {month}.", "Nothing in {month}.");
     plain new_txn_title = ("New transaction", "New transaction");
     plain edit_txn_title = ("Edit transaction", "Edit transaction");
     plain txn_detail_title = ("Transaction", "Transaction");

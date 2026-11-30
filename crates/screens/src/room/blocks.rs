@@ -227,6 +227,12 @@ impl Section {
     }
 
     #[must_use]
+    pub fn style(mut self, style: wire::RoomSectionStyle) -> Self {
+        self.0.style = style as i32;
+        self
+    }
+
+    #[must_use]
     pub fn block(mut self, block: wire::RoomBlock) -> Self {
         self.0.blocks.push(block);
         self
@@ -438,7 +444,14 @@ pub fn figure(label: &str, value: &str, caption: &str, tone: wire::RoomTone) -> 
         caption: caption.to_owned(),
         tone: tone as i32,
         selector_id: String::new(),
+        ..Default::default()
     }))
+}
+
+/// A figure as it stands, for a room that fills its plan bar and columns (Money's month).
+#[must_use]
+pub fn figure_block(figure: wire::RoomFigure) -> wire::RoomBlock {
+    block(B::Figure(figure))
 }
 
 #[must_use]
@@ -566,6 +579,29 @@ pub fn glance(
         lines: lines.iter().map(|line| (*line).to_owned()).collect(),
         glyph: Some(glyph),
     }))
+}
+
+#[must_use]
+pub fn intro(
+    title: &str,
+    body: &str,
+    points: Vec<wire::RoomIntroPoint>,
+    primary: wire::RoomAction,
+    secondary: Option<wire::RoomAction>,
+) -> wire::RoomBlock {
+    block(B::Intro(wire::RoomIntro {
+        title: title.to_owned(),
+        body: body.to_owned(),
+        points,
+        primary: Some(primary),
+        secondary,
+    }))
+}
+
+/// A strip of photo shelf cards (Collections).
+#[must_use]
+pub fn photo_shelves(shelves: Vec<wire::RoomPhotoShelf>) -> wire::RoomBlock {
+    block(B::PhotoShelves(wire::RoomPhotoShelves { shelves }))
 }
 
 /// Home's widgets, folded: the widgets in board order and the rows they pack into.

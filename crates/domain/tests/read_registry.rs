@@ -285,6 +285,8 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         .run(
             &money::TXN_ACTIVITY_FILTERED,
             &Args::new()
+                .day("from_day", "2000-01-01")
+                .day("to_day", "2100-12-31")
                 .text("account_id", &account)
                 .text("category_id", &category)
                 .int("pending_only", 1)
@@ -300,6 +302,8 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         .run(
             &money::TXN_ACTIVITY_FILTERED,
             &Args::new()
+                .day("from_day", "2000-01-01")
+                .day("to_day", "2100-12-31")
                 .text("account_id", &account)
                 .text("category_id", "")
                 .int("pending_only", 1)
@@ -1049,13 +1053,6 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
         |row| row.id.clone(),
     );
     assert_eq!(contact_rows.len(), shape.contact_points);
-    assert_eq!(
-        walk_ids(&reader, &people::LIST_STARRED, Args::new(), 1, |row| row
-            .id
-            .clone())
-        .len(),
-        1
-    );
     assert_eq!(
         walk_ids(
             &reader,

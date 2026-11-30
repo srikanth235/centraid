@@ -1,0 +1,23 @@
+room app_place key="photos/collections"
+  header title="Collections"
+  band home=#band/home search=#band/search more=#band/more
+    tab "Library" sym="Image" #tab/library
+    tab "Collections" sym="Layers" selected #tab/collections
+    menu #band/more/menu
+      section
+        item "Follow Camera roll" #more/follow-camera-roll
+        item "Export" #more/export
+        item "Trash" secondary="30 days, then erased" #more/trash
+  ready
+    section #section/pinned "Pinned" style=title
+      photo_shelves
+        shelf "Starred" count="1" sym="Star" #shelf/starred
+        shelf "Videos" count="1" sym="Video" #shelf/video
+        shelf "Places" count="2" sym="MapPin" #shelf/place
+    section #section/albums "Albums" style=title
+      trailing "New album" sym="Plus" #albums/new
+      photo_shelves
+        shelf "Coastline" count="1" sym="Layers" #album/01900000-0000-7000-8000-000000003040
+    section #section/utilities "Utilities" style=title
+      row #utility/trash "Trash" meta="30 days, then erased"
+      row #utility/export "Export"

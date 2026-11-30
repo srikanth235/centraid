@@ -78,6 +78,10 @@ const MAX_NAME_CHARS: usize = 200;
 const MAX_META_CHARS: usize = 200;
 const MAX_VALUE_CHARS: usize = 300;
 const FILTER_STARRED: &str = "filter/starred";
+const FILTER_OVERDUE: &str = "filter/overdue";
+pub const TOUCH: &str = "people/touch";
+/// How far ahead a date with a reminder on is "coming up" (main's `REMINDER_CHIP_DAYS`).
+const UPCOMING_DAYS: i64 = 30;
 const SORT_NAME: &str = "sort/name";
 const SORT_RECENT: &str = "sort/recent";
 
@@ -95,6 +99,7 @@ pub fn registry() -> Registry {
     Registry::new()
         .exact(PEOPLE, || Box::new(PeopleList::default()))
         .exact(LISTS, || Box::new(ListsPage::default()))
+        .exact(TOUCH, || Box::new(TouchPage::default()))
         .exact(NEW_PERSON, || Box::new(PersonForm::new_person()))
         .exact(NEW_LIST, || Box::new(NewListForm::default()))
         .exact(TRASH, || Box::new(PeopleTrash::default()))
@@ -216,10 +221,10 @@ fn people_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         ),
         frame::tab(
             sel,
-            "tab/lists",
-            &words::tab_lists(EN),
-            "List",
-            active_tab == LISTS,
+            "tab/touch",
+            &words::tab_touch(EN),
+            "Activity",
+            active_tab == TOUCH,
         ),
     ];
     let mut more_trash = blocks::menu_item(
@@ -230,6 +235,12 @@ fn people_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
     );
     more_trash.secondary = shared::trash_entry_meta(EN);
     let mut more_items = vec![
+        blocks::menu_item(
+            sel,
+            "more/lists",
+            &words::more_lists(EN),
+            Handler::Open(LISTS.to_owned()),
+        ),
         blocks::menu_item(
             sel,
             "more/import",
@@ -268,7 +279,7 @@ fn handle_more_or_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     match tag {
         "nav:home" => Some(Outcome::replace(super::shell::HOME)),
         "tab:tab/people" => Some(Outcome::replace(PEOPLE)),
-        "tab:tab/lists" => Some(Outcome::replace(LISTS)),
+        "tab:tab/touch" => Some(Outcome::replace(TOUCH)),
         "more:import" => Some(Outcome::effect(
             "import:people:result",
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
@@ -308,9 +319,7 @@ fn summary_meta(person: &reads::PersonSummary, is_self: bool) -> String {
     parts.join(" · ")
 }
 
-fn person_row_menu(sel: &mut Sel, person: &reads::PersonSummary) -> wire::RoomMenu {
-    let id = &person.id;
-    let starred = person.starred_at.is_some();
+fn person_row_menu(sel: &mut Sel, id: &str, starred: bool) -> wire::RoomMenu {
     let star_act = if starred {
         Act::new(
             "flag.clear/starred",
@@ -340,7 +349,7 @@ fn person_row_menu(sel: &mut Sel, person: &reads::PersonSummary) -> wire::RoomMe
             sel,
             &format!("row/{id}/menu/organize"),
             &shared::organize(EN),
-            Handler::Open(super::organize::route(std::slice::from_ref(id))),
+            Handler::Open(super::organize::route(&[id.to_owned()])),
         ),
         blocks::menu_item(
             sel,
@@ -385,8 +394,553 @@ fn person_row_menu(sel: &mut Sel, person: &reads::PersonSummary) -> wire::RoomMe
     )
 }
 
+/// A person in the roster window with what the roster and Touch say about them.
+struct Folded {
+    person: reads::RosterPerson,
+    /// Days since the last touch (or since the person was added), in local days.
+    since: i64,
+    touched: bool,
+    /// Days past the cadence, when strictly over it (main's `is_overdue`).
+    overdue_by: Option<i64>,
+    /// The nearest date with a reminder on within `UPCOMING_DAYS`: label and days until it.
+    upcoming: Option<(String, i64)>,
+}
+
+/// The circle: the roster window folded once for the roster and for Touch.
+struct Circle {
+    people: Vec<Folded>,
+    upcoming: Vec<(centraid_domain::apps::calendar::PersonDateOnDay, i64)>,
+}
+
+/// Days from `from` to `to`, two civil days, or none when either is not one.
+fn days_between(from: &str, to: &str) -> Option<i64> {
+    Some(crate::kit::civil::epoch_day_of(to)? - crate::kit::civil::epoch_day_of(from)?)
+}
+
+/// Days until the next `MM-DD` on or after `today`; 29 February counts as the 28th in a year that
+/// has none.
+fn days_until_month_day(md: &str, today: &str) -> Option<i64> {
+    let year: i64 = today.get(..4)?.parse().ok()?;
+    for y in [year, year + 1] {
+        let day = format!("{y:04}-{md}");
+        let day = if crate::kit::civil::epoch_day_of(&day).is_some() {
+            day
+        } else if md == "02-29" {
+            format!("{y:04}-02-28")
+        } else {
+            return None;
+        };
+        let n = days_between(today, &day)?;
+        if n >= 0 {
+            return Some(n);
+        }
+    }
+    None
+}
+
+impl Circle {
+    fn fold(b: &mut Build<'_>, window: Vec<reads::RosterPerson>, today: &str) -> Self {
+        let upcoming = upcoming_dates(b, today);
+        let mut nearest: BTreeMap<String, (String, i64)> = BTreeMap::new();
+        for (date, days) in &upcoming {
+            let label = date
+                .label
+                .clone()
+                .unwrap_or_else(|| date_kind_label(&date.kind));
+            nearest
+                .entry(date.person_id.clone())
+                .and_modify(|held| {
+                    if *days < held.1 {
+                        *held = (label.clone(), *days);
+                    }
+                })
+                .or_insert((label, *days));
+        }
+        let people = window
+            .into_iter()
+            .map(|person| {
+                let touched = person.last_touch.is_some();
+                let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
+                let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
+                let since = days_between(local.get(..10).unwrap_or(&local), today)
+                    .unwrap_or(0)
+                    .max(0);
+                let overdue_by = person
+                    .cadence_days
+                    .filter(|cadence| *cadence > 0 && since > *cadence)
+                    .map(|cadence| since - cadence);
+                let upcoming = nearest.get(&person.id).cloned();
+                Folded {
+                    person,
+                    since,
+                    touched,
+                    overdue_by,
+                    upcoming,
+                }
+            })
+            .collect();
+        Self { people, upcoming }
+    }
+
+    fn overdue(&self) -> Vec<&Folded> {
+        let mut due: Vec<&Folded> = self
+            .people
+            .iter()
+            .filter(|p| p.overdue_by.is_some())
+            .collect();
+        due.sort_by(|a, b| {
+            b.overdue_by
+                .cmp(&a.overdue_by)
+                .then(a.person.id.cmp(&b.person.id))
+        });
+        due
+    }
+
+    fn starred(&self) -> usize {
+        self.people
+            .iter()
+            .filter(|p| p.person.starred_at.is_some())
+            .count()
+    }
+
+    /// "3 to reconnect · Dana is 26 days over", with Touch at its trailing edge.
+    fn reconnect_line(&self, sel: &mut Sel) -> Option<wire::RoomBlock> {
+        let due = self.overdue();
+        let worst = due.first()?;
+        let count = words::to_reconnect(EN, due.len() as u64);
+        let over = words::days_over(EN, worst.overdue_by.unwrap_or(0).unsigned_abs());
+        let line = format!("{count} · {} {over}", fill_is(&worst.person.title));
+        Some(
+            blocks::row(
+                sel,
+                "reconnect",
+                &line,
+                Handler::Tag("tab:tab/touch".to_owned()),
+            )
+            .trailing(&words::tab_touch(EN), wire::RoomTone::Accent)
+            .mark(blocks::glyph_mark("Activity", "people"))
+            .into_block(),
+        )
+    }
+
+    /// "12 people · 3 to reconnect · 2 starred".
+    fn footer(&self) -> String {
+        [
+            words::people_count(EN, self.people.len() as u64),
+            words::to_reconnect(EN, self.overdue().len() as u64),
+            words::starred_count(EN, self.starred() as u64),
+        ]
+        .join(" · ")
+    }
+}
+
+/// "Dana is": the person named in the reconnect line.
+fn fill_is(name: &str) -> String {
+    format!("{name} is")
+}
+
+/// The dates with a reminder on in the next `UPCOMING_DAYS`, nearest first; a window across the
+/// new year is read as two ranges.
+fn upcoming_dates(
+    b: &mut Build<'_>,
+    today: &str,
+) -> Vec<(centraid_domain::apps::calendar::PersonDateOnDay, i64)> {
+    let Some(from) = today.get(5..10) else {
+        return Vec::new();
+    };
+    let Some(end) = crate::kit::civil::plus_days(today, UPCOMING_DAYS) else {
+        return Vec::new();
+    };
+    let to = end.get(5..10).unwrap_or("12-31").to_owned();
+    let ranges = if to.as_str() >= from {
+        vec![(from.to_owned(), to)]
+    } else {
+        vec![
+            (from.to_owned(), "12-31".to_owned()),
+            ("01-01".to_owned(), to),
+        ]
+    };
+    let mut out = Vec::new();
+    for (from_md, to_md) in ranges {
+        let args = Args::new().text("from_md", &from_md).text("to_md", &to_md);
+        if let Ok(answer) = b.run(&reads::UPCOMING_DATES, &args) {
+            for date in answer.rows {
+                let md = date
+                    .date
+                    .get(date.date.len().saturating_sub(5)..)
+                    .unwrap_or("");
+                if let Some(days) = days_until_month_day(md, today)
+                    && days <= UPCOMING_DAYS
+                {
+                    out.push((date, days));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.person_id.cmp(&b.0.person_id)));
+    out
+}
+
+/// "Birthday in 5 days", "Birthday today".
+fn upcoming_words(label: &str, days: i64) -> String {
+    let template = match days {
+        0 => words::date_today(EN),
+        1 => words::date_tomorrow(EN),
+        n => words::date_in_days(EN, n.unsigned_abs()),
+    };
+    fill(&template, &[("label", label)])
+}
+
+/// "Today", "Tomorrow", "In 5 days".
+fn when_words(days: i64) -> String {
+    match days {
+        0 => words::when_today(EN),
+        1 => words::when_tomorrow(EN),
+        n => words::when_in_days(EN, n.unsigned_abs()),
+    }
+}
+
+/// "last touch 12 days ago", or "No touch logged yet".
+fn last_touch_words(person: &Folded) -> String {
+    if !person.touched {
+        return words::last_touch_never(EN);
+    }
+    match person.since {
+        0 => words::last_touch_today(EN),
+        1 => words::last_touch_yesterday(EN),
+        n => words::last_touch_days(EN, n.unsigned_abs()),
+    }
+}
+
+/// The roster's letter for a name: its first letter folded to A–Z, or `#`.
+fn letter_of(name: &str) -> String {
+    let first = name.chars().find(|c| !c.is_whitespace()).unwrap_or('#');
+    let folded: String = first.to_uppercase().collect();
+    let base = match folded.as_str() {
+        "À" | "Á" | "Â" | "Ã" | "Ä" | "Å" => "A",
+        "Ç" => "C",
+        "È" | "É" | "Ê" | "Ë" => "E",
+        "Ì" | "Í" | "Î" | "Ï" => "I",
+        "Ñ" => "N",
+        "Ò" | "Ó" | "Ô" | "Õ" | "Ö" | "Ø" => "O",
+        "Ù" | "Ú" | "Û" | "Ü" => "U",
+        "Ý" => "Y",
+        other => other,
+    };
+    if base.len() == 1 && base.chars().all(|c| c.is_ascii_uppercase()) {
+        base.to_owned()
+    } else {
+        "#".to_owned()
+    }
+}
+
+/// A roster row: the avatar, the name, "Friend · last touch 12 days ago · Birthday in 5 days",
+/// and Overdue when the person is past their cadence. My card says so instead.
+fn roster_row(
+    b: &mut Build<'_>,
+    folded: &Folded,
+    my_card: bool,
+    selecting: bool,
+) -> wire::RoomBlock {
+    let person = &folded.person;
+    let tap = if selecting {
+        Handler::Pick(person.id.clone())
+    } else {
+        Handler::Open(format!("person/{}", person.id))
+    };
+    let meta = if my_card {
+        words::my_card(EN)
+    } else {
+        let mut parts = Vec::new();
+        if let Some(role) = person.role.as_deref().filter(|s| !s.is_empty()) {
+            parts.push(role.to_owned());
+        }
+        let touch = last_touch_words(folded);
+        parts.push(if parts.is_empty() {
+            capitalised(&touch)
+        } else {
+            touch
+        });
+        if let Some((label, days)) = &folded.upcoming {
+            parts.push(upcoming_words(label, *days));
+        }
+        parts.join(" · ")
+    };
+    let mut row = blocks::row(
+        &mut b.sel,
+        &format!("row/{}", person.id),
+        &person.title,
+        tap,
+    )
+    .selected(selecting && b.ui.is_picked(&person.id))
+    .mark(avatar(&person.title, &person.id))
+    .meta(&meta);
+    if person.starred_at.is_some() {
+        row = row.chip(blocks::chip(
+            &words::starred_chip(EN),
+            wire::RoomTone::Neutral,
+        ));
+    }
+    if folded.overdue_by.is_some() && !my_card {
+        row = row.chip(blocks::chip(
+            &words::overdue_chip(EN),
+            wire::RoomTone::Warning,
+        ));
+    }
+    if !selecting {
+        let menu = person_row_menu(&mut b.sel, &person.id, person.starred_at.is_some());
+        row = row.menu(menu).swipe(
+            &mut b.sel,
+            &format!("row/{}/trash", person.id),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [person.id] }))),
+        );
+    }
+    row.into_block()
+}
+
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// Touch: who to reconnect with, what is coming up and what was logged lately.
+#[derive(Default)]
+struct TouchPage {
+    pending_import: Option<PendingPeopleImport>,
+}
+
+impl RoomScreen for TouchPage {
+    fn key(&self) -> String {
+        TOUCH.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let mut frame = room(wire::RoomKind::AppPlace, TOUCH)
+            .title(&words::title(EN))
+            .key(
+                &mut b.sel,
+                "key/add",
+                wire::RoomKeyRole::Add,
+                "Plus",
+                &words::add_person(EN),
+                Handler::Open(NEW_PERSON.to_owned()),
+            );
+        frame = frame.band(people_band(b, TOUCH));
+        let read = b.run(&reads::ROSTER, &Args::new()).and_then(|roster| {
+            let recent = b.run(&reads::RECENT_TOUCHES, &Args::new())?;
+            Ok((roster.rows, recent.rows))
+        });
+        let (window, recent) = match read {
+            Ok(read) => read,
+            Err(refused) => {
+                return frame
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        if window.is_empty() {
+            return frame.ready(vec![people_first_card(b)]).build();
+        }
+        let today = b.door.today();
+        let circle = Circle::fold(b, window, &today);
+        let due = circle.overdue();
+        let figures = [
+            (
+                "tile/people",
+                words::tile_people(EN),
+                circle.people.len(),
+                glyph("Users", "people"),
+                true,
+            ),
+            (
+                "tile/reconnect",
+                words::tile_reconnect(EN),
+                due.len(),
+                glyph("Activity", "people"),
+                false,
+            ),
+            (
+                "tile/upcoming",
+                words::tile_upcoming(EN),
+                circle.upcoming.len(),
+                glyph("Calendar", "people"),
+                false,
+            ),
+            (
+                "tile/starred",
+                words::tile_starred(EN),
+                circle.starred(),
+                glyph("Star", "people"),
+                false,
+            ),
+        ];
+        let tiles = figures
+            .into_iter()
+            .map(|(id, label, count, mark, opens_roster)| {
+                let handler = if opens_roster {
+                    Handler::Tag("tab:tab/people".to_owned())
+                } else {
+                    Handler::Tag("noop".to_owned())
+                };
+                blocks::tile(&mut b.sel, id, &count.to_string(), &label, mark, handler)
+            })
+            .collect();
+        let mut out = vec![blocks::tiles(tiles)];
+
+        let reconnect_rows: Vec<wire::RoomBlock> = due
+            .iter()
+            .map(|folded| {
+                let person = &folded.person;
+                let over = words::days_over(EN, folded.overdue_by.unwrap_or(0).unsigned_abs());
+                let meta = match person.role.as_deref().filter(|r| !r.is_empty()) {
+                    Some(role) => format!("{role} · {over}"),
+                    None => over,
+                };
+                blocks::row(
+                    &mut b.sel,
+                    &format!("reconnect/{}", person.id),
+                    &person.title,
+                    Handler::Open(format!("person/{}", person.id)),
+                )
+                .meta(&meta)
+                .mark(avatar(&person.title, &person.id))
+                .into_block()
+            })
+            .collect();
+        out.push(touch_section(
+            b,
+            "section/reconnect",
+            &words::section_reconnect(EN),
+            due.len(),
+            reconnect_rows,
+            &words::touch_none_overdue(EN),
+        ));
+
+        let upcoming_rows: Vec<wire::RoomBlock> = circle
+            .upcoming
+            .iter()
+            .map(|(date, days)| {
+                let label = date
+                    .label
+                    .clone()
+                    .unwrap_or_else(|| date_kind_label(&date.kind));
+                let meta = format!("{label} · {}", person_date(&date.date));
+                blocks::row(
+                    &mut b.sel,
+                    &format!("upcoming/{}", date.id),
+                    &date.person_name,
+                    Handler::Open(format!("person/{}", date.person_id)),
+                )
+                .meta(&meta)
+                .trailing(&when_words(*days), wire::RoomTone::Neutral)
+                .mark(avatar(&date.person_name, &date.person_id))
+                .into_block()
+            })
+            .collect();
+        out.push(touch_section(
+            b,
+            "section/upcoming",
+            &words::section_upcoming(EN),
+            circle.upcoming.len(),
+            upcoming_rows,
+            &words::touch_no_dates(EN),
+        ));
+
+        let recent_rows: Vec<wire::RoomBlock> = recent
+            .iter()
+            .take(30)
+            .map(|touch| {
+                let kind = touch
+                    .kind_title
+                    .clone()
+                    .unwrap_or_else(|| words::touch_kind(EN));
+                let meta = match touch.notes.as_deref().filter(|n| !n.is_empty()) {
+                    Some(notes) => format!("{kind} · {notes}"),
+                    None => kind,
+                };
+                let local = b
+                    .door
+                    .wall_time(&touch.starts)
+                    .unwrap_or_else(|| touch.starts.clone());
+                let when =
+                    crate::kit::civil::relative_day(EN, local.get(..10).unwrap_or(&local), &today);
+                blocks::row(
+                    &mut b.sel,
+                    &format!("recent/{}", touch.id),
+                    &touch.person_name,
+                    Handler::Open(format!("person/{}", touch.person_id)),
+                )
+                .meta(&meta)
+                .trailing(&when, wire::RoomTone::Neutral)
+                .mark(avatar(&touch.person_name, &touch.person_id))
+                .into_block()
+            })
+            .collect();
+        out.push(touch_section(
+            b,
+            "section/recent",
+            &words::section_recent(EN),
+            0,
+            recent_rows,
+            &words::touch_nothing_logged(EN),
+        ));
+        if let Some(pending) = &self.pending_import {
+            out.insert(
+                0,
+                blocks::confirm(
+                    &mut b.sel,
+                    Confirm {
+                        class: wire::RoomConfirmClass::Outlined,
+                        title: &words::import_review_title(EN),
+                        body: &pending.preview,
+                        warning: "",
+                        confirm_label: &words::import_review_confirm(EN),
+                        confirm: Handler::Tag("import:confirm".to_owned()),
+                        cancel_label: &shared::kit_cancel(EN),
+                        cancel: Handler::Tag("import:cancel".to_owned()),
+                    },
+                ),
+            );
+        }
+        frame.ready(out).build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = handle_people_import(e, tag, input, &mut self.pending_import) {
+            return outcome;
+        }
+        if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
+        handle_more_or_nav(e, tag).unwrap_or_default()
+    }
+}
+
+fn touch_section(
+    b: &mut Build<'_>,
+    id: &str,
+    heading: &str,
+    count: usize,
+    rows: Vec<wire::RoomBlock>,
+    empty: &str,
+) -> wire::RoomBlock {
+    let mut section = blocks::section(&mut b.sel, id, heading);
+    if count > 0 {
+        section = section.count_label(&count.to_string());
+    }
+    let blocks = if rows.is_empty() {
+        vec![blocks::prose(empty)]
+    } else {
+        rows
+    };
+    section.blocks(blocks).into_block()
+}
+
 struct PeopleList {
-    loaded: usize,
     pending_import: Option<PendingPeopleImport>,
 }
 
@@ -520,7 +1074,6 @@ fn handle_people_import(
 impl Default for PeopleList {
     fn default() -> Self {
         Self {
-            loaded: 50,
             pending_import: None,
         }
     }
@@ -535,13 +1088,8 @@ impl RoomScreen for PeopleList {
         let starred_only = b.ui.is_filtered(FILTER_STARRED);
         let sort_recent = b.ui.lens() == Some(SORT_RECENT);
 
-        let answer = if starred_only {
-            b.reload(&reads::LIST_STARRED, &Args::new(), self.loaded)
-        } else if sort_recent {
-            b.reload(&reads::LIST_RECENT, &Args::new(), self.loaded)
-        } else {
-            b.reload(&reads::LIST, &Args::new(), self.loaded)
-        };
+        let overdue_only = b.ui.is_filtered(FILTER_OVERDUE);
+        let answer = b.run(&reads::ROSTER, &Args::new());
         let self_id = b
             .run(&reads::SELF_ID, &Args::new())
             .ok()
@@ -557,6 +1105,13 @@ impl RoomScreen for PeopleList {
             Handler::Filter(FILTER_STARRED.to_owned()),
         );
         starred_item.checked = starred_only;
+        let mut overdue_item = blocks::menu_item(
+            &mut b.sel,
+            FILTER_OVERDUE,
+            &words::filter_overdue(EN),
+            Handler::Filter(FILTER_OVERDUE.to_owned()),
+        );
+        overdue_item.checked = overdue_only;
 
         let mut sort_name_item = blocks::menu_item(
             &mut b.sel,
@@ -577,7 +1132,10 @@ impl RoomScreen for PeopleList {
         let funnel = blocks::menu(
             "filter",
             vec![
-                blocks::menu_section(&words::filter_section_show(EN), vec![starred_item]),
+                blocks::menu_section(
+                    &words::filter_section_show(EN),
+                    vec![starred_item, overdue_item],
+                ),
                 blocks::menu_section(
                     &words::filter_section_sort(EN),
                     vec![sort_name_item, sort_recent_item],
@@ -630,19 +1188,25 @@ impl RoomScreen for PeopleList {
                 }
             }
         };
-        let visible: Vec<reads::PersonSummary> = if term.is_empty() {
-            answer.rows
+        let today = b.door.today();
+        let window = answer.rows;
+        let circle = Circle::fold(b, window, &today);
+        let mut visible: Vec<&Folded> = if term.is_empty() {
+            circle
+                .people
+                .iter()
+                .filter(|p| !starred_only || p.person.starred_at.is_some())
+                .filter(|p| !overdue_only || p.overdue_by.is_some())
+                .collect()
         } else {
             Vec::new()
         };
-
-        if !visible.is_empty() {
-            let count = u64::try_from(visible.len()).unwrap_or(u64::MAX);
-            frame = frame.subtitle(&words::people_count(EN, count));
+        if sort_recent {
+            visible.sort_by(|a, b| b.person.created_at.cmp(&a.person.created_at));
         }
 
         let ids: Vec<String> = if term.is_empty() {
-            visible.iter().map(|p| p.id.clone()).collect()
+            visible.iter().map(|p| p.person.id.clone()).collect()
         } else {
             b.ui.search_hits().iter().map(|p| p.id.clone()).collect()
         };
@@ -694,52 +1258,65 @@ impl RoomScreen for PeopleList {
             } else {
                 results
             }
-        } else if visible.is_empty() {
+        } else if circle.people.is_empty() {
             vec![people_first_card(b)]
+        } else if visible.is_empty() {
+            vec![blocks::empty(
+                glyph("Users", ""),
+                &words::empty_search_title(EN),
+                "",
+                None,
+            )]
         } else {
             let selecting = b.ui.selecting();
-            let mut rows = Vec::with_capacity(visible.len());
-            for person in &visible {
-                let is_self = self_id.as_deref() == Some(person.id.as_str());
-                let meta = summary_meta(person, is_self);
-                let tap = if selecting {
-                    Handler::Pick(person.id.clone())
-                } else {
-                    Handler::Open(format!("person/{}", person.id))
-                };
-                let mut row = blocks::row(
-                    &mut b.sel,
-                    &format!("row/{}", person.id),
-                    &person.title,
-                    tap,
-                )
-                .selected(selecting && b.ui.is_picked(&person.id));
-                if !meta.is_empty() {
-                    row = row.meta(&meta);
+            let filtered = starred_only || overdue_only || sort_recent;
+            let mut out = Vec::new();
+            if !filtered {
+                if let Some(me) = visible
+                    .iter()
+                    .find(|p| self_id.as_deref() == Some(p.person.id.as_str()))
+                {
+                    out.push(roster_row(b, me, true, selecting));
                 }
-                if person.starred_at.is_some() {
-                    row = row.chip(blocks::chip(
-                        &words::starred_chip(EN),
-                        wire::RoomTone::Neutral,
-                    ));
+                if let Some(line) = circle.reconnect_line(&mut b.sel) {
+                    out.push(line);
                 }
-                if !selecting {
-                    let menu = person_row_menu(&mut b.sel, person);
-                    row = row.menu(menu).swipe(
-                        &mut b.sel,
-                        &format!("row/{}/trash", person.id),
-                        &shared::trash_move(EN),
-                        Handler::Act(Act::new("entity.trash", json!({ "ids": [person.id] }))),
+            }
+            let rest: Vec<&&Folded> = visible
+                .iter()
+                .filter(|p| filtered || self_id.as_deref() != Some(p.person.id.as_str()))
+                .collect();
+            if sort_recent {
+                let rows: Vec<wire::RoomBlock> = rest
+                    .iter()
+                    .map(|p| roster_row(b, p, false, selecting))
+                    .collect();
+                out.push(
+                    blocks::section(&mut b.sel, "section/people", &words::title(EN))
+                        .blocks(rows)
+                        .into_block(),
+                );
+            } else {
+                let mut letters: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
+                for person in rest {
+                    let letter = letter_of(&person.person.title);
+                    let row = roster_row(b, person, false, selecting);
+                    match letters.last_mut() {
+                        Some((last, rows)) if *last == letter => rows.push(row),
+                        _ => letters.push((letter, vec![row])),
+                    }
+                }
+                letters.sort_by(|a, b| (a.0 == "#").cmp(&(b.0 == "#")).then(a.0.cmp(&b.0)));
+                for (letter, rows) in letters {
+                    out.push(
+                        blocks::section(&mut b.sel, &format!("section/letter/{letter}"), &letter)
+                            .blocks(rows)
+                            .into_block(),
                     );
                 }
-                rows.push(row.into_block());
             }
-            let mut list_section =
-                blocks::section(&mut b.sel, "section/people", &words::title(EN)).blocks(rows);
-            if answer.next.is_some() {
-                list_section = list_section.next_page(&mut b.sel, "section/people/next");
-            }
-            vec![list_section.into_block()]
+            out.push(blocks::prose(&circle.footer()));
+            out
         };
 
         let mut blocks_out = blocks_out;
@@ -782,10 +1359,6 @@ impl RoomScreen for PeopleList {
         }
         if let Some(outcome) = handle_more_or_nav(e, tag) {
             return outcome;
-        }
-        if tag == "next:section/people" {
-            self.loaded = self.loaded.saturating_add(50);
-            return Outcome::default();
         }
         if let Some(id) = tag.strip_prefix("share:") {
             let reader = match e.door.reader() {
@@ -1012,6 +1585,7 @@ impl RoomScreen for PersonDetail {
             shared::trash_noun_person(EN)
         };
         let mut hero = blocks::hero(&person.title)
+            .mark(avatar(&person.title, &person.id))
             .noun(&noun)
             .primary(blocks::action(
                 &mut b.sel,
@@ -1130,7 +1704,7 @@ impl RoomScreen for PersonDetail {
                 };
                 date_rows.push(
                     blocks::row(&mut b.sel, &format!("date/{}", date.id), &label, handler)
-                        .meta(&date.date)
+                        .meta(&person_date(&date.date))
                         .trailing(&trailing, wire::RoomTone::Neutral)
                         .into_block(),
                 );
@@ -1177,7 +1751,7 @@ impl RoomScreen for PersonDetail {
             let items: Vec<(String, String, String)> = events
                 .rows
                 .into_iter()
-                .map(|ev| (ev.id, ev.title, ev.starts))
+                .map(|ev| (ev.id, ev.title, day_words(&ev.starts)))
                 .collect();
             if let Some(sec) = Self::timeline_section(
                 b,
@@ -1707,7 +2281,7 @@ impl RoomScreen for WithSection {
                 Ok(a) => (
                     a.rows
                         .into_iter()
-                        .map(|r| (r.id, r.title, r.starts))
+                        .map(|r| (r.id, r.title, day_words(&r.starts)))
                         .collect(),
                     a.next.is_some(),
                 ),
@@ -2808,15 +3382,11 @@ impl RoomScreen for TrashPersonConfirm {
 
 struct ListsPage {
     loaded: usize,
-    pending_import: Option<PendingPeopleImport>,
 }
 
 impl Default for ListsPage {
     fn default() -> Self {
-        Self {
-            loaded: 50,
-            pending_import: None,
-        }
+        Self { loaded: 50 }
     }
 }
 
@@ -2826,8 +3396,9 @@ impl RoomScreen for ListsPage {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let mut frame = room(wire::RoomKind::AppPlace, LISTS)
+        let mut frame = room(wire::RoomKind::PushedPage, LISTS)
             .title(&words::lists_title(EN))
+            .back(&mut b.sel, &words::title(EN))
             .key(
                 &mut b.sel,
                 "key/add",
@@ -2835,8 +3406,7 @@ impl RoomScreen for ListsPage {
                 "Plus",
                 &words::new_list(EN),
                 Handler::Open(NEW_LIST.to_owned()),
-            )
-            .band(people_band(b, LISTS));
+            );
 
         let answer = match b.reload(&reads::LISTS, &Args::new(), self.loaded) {
             Ok(a) => a,
@@ -2921,33 +3491,11 @@ impl RoomScreen for ListsPage {
             vec![sec.into_block()]
         };
 
-        let mut blocks_out = blocks_out;
-        if let Some(pending) = &self.pending_import {
-            blocks_out.insert(
-                0,
-                blocks::confirm(
-                    &mut b.sel,
-                    Confirm {
-                        class: wire::RoomConfirmClass::Outlined,
-                        title: &words::import_review_title(EN),
-                        body: &pending.preview,
-                        warning: "",
-                        confirm_label: &words::import_review_confirm(EN),
-                        confirm: Handler::Tag("import:confirm".to_owned()),
-                        cancel_label: &shared::kit_cancel(EN),
-                        cancel: Handler::Tag("import:cancel".to_owned()),
-                    },
-                ),
-            );
-        }
         frame = frame.ready(blocks_out);
         frame.build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = handle_people_import(e, tag, input, &mut self.pending_import) {
-            return outcome;
-        }
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
@@ -3366,6 +3914,58 @@ fn short_day(iso: &str) -> &str {
     iso.get(..10).unwrap_or(iso)
 }
 
+/// A person's avatar: their initials on the identity hue of their id, so a person keeps one colour.
+fn avatar(name: &str, id: &str) -> wire::RoomMark {
+    blocks::initials_mark(&initials(name), centraid_design::identity_hue_key(id), true)
+}
+
+/// A person's avatar letters: the first letter of the first two words, `?` for none.
+fn initials(name: &str) -> String {
+    let letters: String = name
+        .split_whitespace()
+        .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    if letters.is_empty() {
+        "?".to_owned()
+    } else {
+        letters
+    }
+}
+
+/// `Wed 4 November` out of a stamp.
+fn day_words(iso: &str) -> String {
+    crate::kit::civil::day_month(EN, short_day(iso))
+}
+
+/// A stored person date as a member reads it: `14 August` for a yearless `--08-14`, `14 August 1990`
+/// for a full day, the stored text otherwise.
+fn person_date(stored: &str) -> String {
+    let (year, rest) = match stored.strip_prefix("--") {
+        Some(rest) => ("", rest),
+        None => match stored.split_once('-') {
+            Some((year, rest)) => (year, rest),
+            None => return stored.to_owned(),
+        },
+    };
+    let Some((month, day)) = rest.split_once('-') else {
+        return stored.to_owned();
+    };
+    let (Ok(month), Ok(day)) = (month.parse::<u32>(), day.parse::<u32>()) else {
+        return stored.to_owned();
+    };
+    let name = crate::kit::civil::month_name(EN, month);
+    if name.is_empty() {
+        return stored.to_owned();
+    }
+    if year.is_empty() {
+        format!("{day} {name}")
+    } else {
+        format!("{day} {name} {year}")
+    }
+}
+
 impl RoomScreen for PeopleTrash {
     fn key(&self) -> String {
         TRASH.to_owned()
@@ -3405,9 +4005,9 @@ impl RoomScreen for PeopleTrash {
                     let meta = format!(
                         "{} {} · {} {}",
                         shared::trash_deleted(EN),
-                        short_day(&row.deleted_at),
+                        day_words(&row.deleted_at),
                         shared::trash_erased(EN),
-                        short_day(&row.purge_at),
+                        day_words(&row.purge_at),
                     );
                     let title = if row.title.is_empty() {
                         shared::trash_untitled(EN)

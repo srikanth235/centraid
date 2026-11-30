@@ -120,28 +120,27 @@ pub fn welcome(b: &mut Build<'_>) -> wire::Room {
         (
             words::first_launch_house_title(EN),
             words::first_launch_house_body(EN),
-            "Home",
+            "Grid",
         ),
         (
             words::first_launch_assistant_title(EN),
             words::first_launch_assistant_body(EN),
-            "NewChat",
+            "Sparkle",
         ),
         (
             words::first_launch_backup_title(EN),
             words::first_launch_backup_body(EN),
-            "Backup",
+            "Lock",
         ),
     ];
-    let mut content = vec![blocks::prose(&words::first_launch_body(EN))];
-    for (i, (title, body, icon)) in facts.iter().enumerate() {
-        content.push(
-            blocks::still_row(&mut b.sel, &format!("welcome/point/{i}"), title)
-                .meta(body)
-                .mark(blocks::glyph_mark(icon, ""))
-                .into_block(),
-        );
-    }
+    let points = facts
+        .iter()
+        .map(|(title, body, icon)| wire::RoomIntroPoint {
+            glyph: Some(glyph(icon, "")),
+            title: title.clone(),
+            body: body.clone(),
+        })
+        .collect();
     let start = blocks::action(
         &mut b.sel,
         "welcome/start",
@@ -156,11 +155,14 @@ pub fn welcome(b: &mut Build<'_>) -> wire::Room {
         "",
         Handler::Tag(RESTORE.to_owned()),
     );
-    content.push(blocks::empty(glyph("Home", ""), "", "", Some(start)));
-    content.push(blocks::empty(glyph("Backup", ""), "", "", Some(restore)));
     room(wire::RoomKind::SystemPlace, WELCOME)
-        .title(&words::first_launch_title(EN))
-        .ready(content)
+        .ready(vec![blocks::intro(
+            &words::first_launch_title(EN),
+            &words::first_launch_body(EN),
+            points,
+            start,
+            Some(restore),
+        )])
         .build()
 }
 

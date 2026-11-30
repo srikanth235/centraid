@@ -436,7 +436,7 @@ fn health_day_navigation_returns_to_today_and_keeps_historical_typical_range() {
             .header
             .as_ref()
             .map(|header| header.subtitle.as_str()),
-        Some("2026-11-26")
+        Some("Thursday 26 November")
     );
     assert!(
         !snapshot::render(&returned.room).contains("key/next"),

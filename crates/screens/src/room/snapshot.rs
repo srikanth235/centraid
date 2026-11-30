@@ -568,6 +568,14 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("", q(&section.heading)),
                     ("count", q(&section.count_label)),
                     ("next", sel(&section.next_page_selector_id)),
+                    (
+                        "style",
+                        wire::RoomSectionStyle::try_from(section.style)
+                            .ok()
+                            .filter(|style| *style != wire::RoomSectionStyle::Unspecified)
+                            .map(|style| lower(style.as_str_name(), "ROOM_SECTION_STYLE_"))
+                            .unwrap_or_default(),
+                    ),
                 ],
             );
             if let Some(trailing) = &section.trailing {
@@ -601,16 +609,32 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::Form(form) => form_of(out, depth, form),
         B::Choice(choice) => choice_of(out, depth, "choice", choice),
-        B::Figure(figure) => out.line(
-            depth,
-            "figure",
-            &[
-                ("", q(&figure.label)),
-                ("", q(&figure.value)),
-                ("caption", q(&figure.caption)),
-                ("tone", tone(figure.tone)),
-            ],
-        ),
+        B::Figure(figure) => {
+            out.line(
+                depth,
+                "figure",
+                &[
+                    ("", q(&figure.label)),
+                    ("", q(&figure.value)),
+                    ("caption", q(&figure.caption)),
+                    ("tone", tone(figure.tone)),
+                    ("trailing", q(&figure.trailing)),
+                    ("plan", figure.plan_bp.map(num).unwrap_or_default()),
+                    ("pace", figure.pace_bp.map(num).unwrap_or_default()),
+                ],
+            );
+            for column in &figure.columns {
+                out.line(
+                    depth + 1,
+                    "column",
+                    &[
+                        ("", q(&column.label)),
+                        ("", q(&column.value)),
+                        ("tone", tone(column.tone)),
+                    ],
+                );
+            }
+        }
         B::Prose(prose) => {
             out.line(depth, "prose", &[("", q(&prose.text))]);
             for span in &prose.spans {
@@ -708,6 +732,61 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Widgets(board) => widgets_of(out, depth, board),
+        B::PhotoShelves(strip) => {
+            out.line(depth, "photo_shelves", &[]);
+            for shelf in &strip.shelves {
+                let cover = shelf
+                    .cover
+                    .as_ref()
+                    .map(|thumb| thumb.r#ref.clone())
+                    .unwrap_or_default();
+                let mark = shelf
+                    .glyph
+                    .as_ref()
+                    .map(|g| g.icon.clone())
+                    .unwrap_or_default();
+                out.line(
+                    depth + 1,
+                    "shelf",
+                    &[
+                        ("", q(&shelf.title)),
+                        ("count", q(&shelf.count_label)),
+                        ("cover", q(&cover)),
+                        ("sym", q(&mark)),
+                        ("", sel(&shelf.selector_id)),
+                    ],
+                );
+            }
+        }
+        B::Intro(intro) => {
+            out.line(
+                depth,
+                "intro",
+                &[("", q(&intro.title)), ("body", q(&intro.body))],
+            );
+            for point in &intro.points {
+                let mark = point
+                    .glyph
+                    .as_ref()
+                    .map(|g| g.icon.clone())
+                    .unwrap_or_default();
+                out.line(
+                    depth + 1,
+                    "point",
+                    &[
+                        ("", q(&point.title)),
+                        ("body", q(&point.body)),
+                        ("sym", q(&mark)),
+                    ],
+                );
+            }
+            if let Some(action) = &intro.primary {
+                action_of(out, depth + 1, "primary", action);
+            }
+            if let Some(action) = &intro.secondary {
+                action_of(out, depth + 1, "secondary", action);
+            }
+        }
         B::Trash(trash) => {
             out.line(
                 depth,
@@ -1028,7 +1107,11 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 &[("next", sel(&grid.next_page_selector_id))],
             );
             for section in &grid.sections {
-                out.line(depth + 1, "section", &[("", q(&section.heading))]);
+                out.line(
+                    depth + 1,
+                    "section",
+                    &[("", q(&section.heading)), ("day", q(&section.day))],
+                );
                 for tile in &section.tiles {
                     out.line(
                         depth + 2,
@@ -1065,10 +1148,19 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("next", q(&viewer.next_ref)),
                         ("details_open", flag(viewer.details_open)),
                         ("slideshow", flag(viewer.slideshow)),
+                        ("title", q(&viewer.title)),
+                        ("line", q(&viewer.subtitle)),
+                        ("close", sel(&viewer.close_selector_id)),
                     ],
                 );
                 if let Some(current) = &viewer.current {
                     media_of(out, depth + 2, current);
+                }
+                for verb in &viewer.toolbar {
+                    if let Some(action) = &verb.action {
+                        let name = if verb.on { "verb on" } else { "verb" };
+                        action_of(out, depth + 2, name, action);
+                    }
                 }
                 if let Some(menu) = &viewer.menu {
                     menu_of(out, depth + 2, menu);

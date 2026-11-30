@@ -65,6 +65,10 @@ struct RoomBlockView: View {
             RoomWidgetsBlock(widgets: widgets, callbacks: callbacks)
         case .categoryGrid(let smart)?:
             RoomCategoryGridBlock(smart: smart, onTap: callbacks.tap)
+        case .intro(let intro)?:
+            RoomIntroBlock(intro: intro, onTap: callbacks.tap)
+        case .photoShelves(let shelves)?:
+            RoomPhotoShelvesBlock(shelves: shelves, callbacks: callbacks)
         case .glance(let glance)?:
             RoomGlanceBlock(glance: glance, onTap: callbacks.tap)
         case .trash(let trash)?:
@@ -346,6 +350,30 @@ struct RoomSectionBlock: View {
     let section: Centraid_Core_V1_RoomSection
     let callbacks: RoomCallbacks
 
+    /// The heading in title case: a semibold meta label by default, a page title in ink (TITLE), or a
+    /// bold day (DAY).
+    @ViewBuilder private var heading: some View {
+        switch section.style {
+        case .title:
+            Text(section.heading)
+                .kitType(.section)
+                .foregroundStyle(Surface.ink)
+                .accessibilityAddTraits(.isHeader)
+        case .day:
+            Text(section.heading)
+                .kitType(.row)
+                .fontWeight(.bold)
+                .foregroundStyle(Surface.ink)
+                .accessibilityAddTraits(.isHeader)
+        default:
+            Text(section.heading)
+                .kitType(.row)
+                .fontWeight(.semibold)
+                .foregroundStyle(Surface.meta)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
     /// A section of rows is one card with dividers between them, as `PartRow` draws it.
     private var allRows: Bool {
         !section.blocks.isEmpty && section.blocks.allSatisfy {
@@ -359,16 +387,13 @@ struct RoomSectionBlock: View {
             if !section.heading.isEmpty || !section.countLabel.isEmpty || section.hasTrailing {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if !section.heading.isEmpty {
-                        Text(section.heading)
-                            .kitType(.row)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Surface.meta)
-                            .accessibilityAddTraits(.isHeader)
+                        heading
                     }
                     Spacer(minLength: 0)
                     if !section.countLabel.isEmpty {
                         Text(section.countLabel)
-                            .kitType(.meta)
+                            .kitType(section.style == .day ? .row : .meta)
+                            .monospacedDigit()
                             .foregroundStyle(Surface.meta)
                     }
                     if section.hasTrailing, !section.trailing.label.isEmpty {
@@ -382,8 +407,8 @@ struct RoomSectionBlock: View {
                     }
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.top, 16)
-                .padding(.bottom, 6)
+                .padding(.top, section.style == .title ? 20 : 16)
+                .padding(.bottom, section.style == .title ? 12 : 6)
             }
             if allRows {
                 VStack(spacing: 0) {
@@ -786,10 +811,43 @@ struct RoomFigureBlock: View {
                 .kitType(.title)
                 .monospacedDigit()
                 .foregroundStyle(RoomToneStyle.color(figure.tone, scheme: scheme, accent: accent))
-            if !figure.caption.isEmpty {
-                Text(figure.caption)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
+            if figure.hasPlanBp {
+                RoomFigurePlanBar(planBP: figure.planBp, paceBP: figure.hasPaceBp ? figure.paceBp : nil)
+                    .padding(.top, 6)
+            }
+            if !figure.caption.isEmpty || !figure.trailing.isEmpty {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(figure.caption)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                    Spacer(minLength: 8)
+                    if !figure.trailing.isEmpty {
+                        Text(figure.trailing)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                    }
+                }
+            }
+            if !figure.columns.isEmpty {
+                KitHairline(inset: 0)
+                    .padding(.top, 8)
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(Array(figure.columns.enumerated()), id: \.offset) { _, column in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(column.label)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                            Text(column.value)
+                                .kitType(.row)
+                                .fontWeight(.semibold)
+                                .monospacedDigit()
+                                .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -805,6 +863,36 @@ struct RoomFigureBlock: View {
         } else {
             card
         }
+    }
+}
+
+/// The plan bar of a month figure: the fill in the app's colour on its tint, and the pace tick in ink.
+private struct RoomFigurePlanBar: View {
+    let planBP: UInt32
+    let paceBP: UInt32?
+
+    @Environment(\.appAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(accent.tint ?? accent.wash(dark: scheme == .dark))
+                Capsule()
+                    .fill(accent.fill)
+                    .frame(width: width * CGFloat(min(planBP, 10_000)) / 10_000)
+                if let paceBP {
+                    Rectangle()
+                        .fill(Surface.ink)
+                        .frame(width: 2, height: 14)
+                        .offset(x: width * CGFloat(min(paceBP, 10_000)) / 10_000 - 1)
+                }
+            }
+        }
+        .frame(height: 8)
+        .padding(.vertical, 3)
+        .accessibilityHidden(true)
     }
 }
 

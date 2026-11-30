@@ -20,6 +20,7 @@ struct PhotoJustifiedRow: Equatable, Sendable, Identifiable {
 struct PhotoSectionLayout: Equatable, Sendable, Identifiable {
     let id: String
     let heading: String
+    var day: String = ""
     let rows: [PhotoJustifiedRow]
 }
 
@@ -148,7 +149,7 @@ enum PhotoGridMath {
     ) -> [PhotoSectionLayout] {
         guard containerWidth > 0 else { return [] }
         return sections.enumerated().map { index, section in
-            let id = section.heading.isEmpty ? "photo-section-\(index)" : "photo-section-\(index)-\(section.heading)"
+            let id = "photo-section-\(index)-\(section.heading)-\(section.day)"
             let prior = previous.indices.contains(index) && previous[index].id == id ? previous[index] : nil
             let priorTiles = prior?.rows.flatMap { $0.items.map(\.tile) } ?? []
             if let prior,
@@ -171,10 +172,10 @@ enum PhotoGridMath {
                     startIndex: startIndex,
                     rowOffset: stableRows.count
                 )
-                return PhotoSectionLayout(id: id, heading: section.heading, rows: stableRows + appendedRows)
+                return PhotoSectionLayout(id: id, heading: section.heading, day: section.day, rows: stableRows + appendedRows)
             }
             let rows = justify(tiles: section.tiles, containerWidth: containerWidth, zoom: zoom, sectionIndex: index)
-            return PhotoSectionLayout(id: id, heading: section.heading, rows: rows)
+            return PhotoSectionLayout(id: id, heading: section.heading, day: section.day, rows: rows)
         }
     }
 
@@ -307,10 +308,21 @@ struct PhotoGridCanvasView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 if !section.heading.isEmpty {
                                     Text(section.heading)
-                                        .kitType(.group)
+                                        .kitType(.section)
+                                        .foregroundStyle(Surface.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.5)
+                                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                                        .padding(.top, 12)
+                                        .accessibilityAddTraits(.isHeader)
+                                }
+                                if !section.day.isEmpty {
+                                    Text(section.day)
+                                        .kitType(.meta)
+                                        .fontWeight(.semibold)
                                         .foregroundStyle(Surface.meta)
                                         .padding(.horizontal, CentraidGeometry.pageMargin)
-                                        .padding(.top, 8)
+                                        .padding(.top, 4)
                                         .accessibilityAddTraits(.isHeader)
                                 }
                                 VStack(alignment: .leading, spacing: PhotoGridMath.tileGap) {
@@ -340,9 +352,11 @@ struct PhotoGridCanvasView: View {
                 }
                 .softBottomScrollEdge()
 
-                zoomControl
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .padding(.bottom, 12)
+                if grid.zoom != .unspecified {
+                    zoomControl
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                        .padding(.bottom, 12)
+                }
             }
             .onAppear {
                 updateLayout(width: geo.size.width)
@@ -521,6 +535,9 @@ private struct PhotoViewerView: View {
                 ground.ignoresSafeArea()
 
                 VStack(spacing: 0) {
+                    if !viewer.slideshow, !viewer.title.isEmpty {
+                        viewerBar
+                    }
                     mediaStage(in: geo.size)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -670,7 +687,7 @@ private struct PhotoViewerView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
             }
-            HStack(spacing: 12) {
+            HStack(spacing: 0) {
                 if viewer.count > 1 {
                     KitIconKey(
                         iconKey: "ChevronLeft",
@@ -684,32 +701,10 @@ private struct PhotoViewerView: View {
                     )
                     .disabled(viewer.index == 0)
                 }
-
-                Spacer(minLength: 0)
-
-                if !viewer.details.isEmpty {
-                    KitIconKey(
-                        iconKey: "Info",
-                        label: KitWords.DETAILS,
-                        identifier: "photo-viewer-details",
-                        action: { detailsPresented = true }
-                    )
+                ForEach(Array(viewer.toolbar.enumerated()), id: \.offset) { _, verb in
+                    toolbarKey(verb)
+                        .frame(maxWidth: .infinity)
                 }
-
-                if viewer.hasMenu, !viewer.menu.sections.isEmpty {
-                    Menu {
-                        RoomMenuContent(menu: viewer.menu, onTap: callbacks.tap)
-                    } label: {
-                        CentraidIconView(iconKey: "MoreHoriz", tint: Surface.ink, size: 18)
-                            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(KitWords.BAND_MORE)
-                    .accessibilityIdentifier(viewer.menu.selectorID.isEmpty ? "photo-viewer-menu" : viewer.menu.selectorID)
-                }
-
-                Spacer(minLength: 0)
-
                 if viewer.count > 1 {
                     KitIconKey(
                         iconKey: "ChevronRight",
@@ -724,10 +719,72 @@ private struct PhotoViewerView: View {
                     .disabled(viewer.index + 1 >= viewer.count)
                 }
             }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 56)
+            .bandGround(Capsule(), solid: "bgElev")
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
         }
-        .background(Surface.page)
+    }
+
+    /// PhotoViewer's own bar: Close at the leading edge, the day and "07:48 · place" centred, the menu
+    /// at the trailing edge.
+    private var viewerBar: some View {
+        HStack(spacing: 8) {
+            KitIconKey(
+                iconKey: "X",
+                label: KitWords.DISMISS,
+                round: true,
+                glass: true,
+                identifier: viewer.closeSelectorID.isEmpty ? "photo-viewer-close" : viewer.closeSelectorID,
+                action: { callbacks.tap(viewer.closeSelectorID) }
+            )
+            VStack(spacing: 2) {
+                Text(viewer.title)
+                    .kitType(.row)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Surface.ink)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if !viewer.subtitle.isEmpty {
+                    Text(viewer.subtitle)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            if viewer.hasMenu, !viewer.menu.sections.isEmpty {
+                Menu {
+                    RoomMenuContent(menu: viewer.menu, onTap: callbacks.tap)
+                } label: {
+                    CentraidIconView(iconKey: "MoreHoriz", tint: Surface.ink, size: 18)
+                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                        .background(Surface.card, in: Circle())
+                        .overlay(Circle().strokeBorder(Surface.border, lineWidth: 1))
+                }
+                .accessibilityLabel(KitWords.BAND_MORE)
+                .accessibilityIdentifier(viewer.menu.selectorID.isEmpty ? "photo-viewer-menu" : viewer.menu.selectorID)
+            } else {
+                Color.clear.frame(width: CentraidGeometry.targetMinCoarse, height: 1)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+    }
+
+    private func toolbarKey(_ verb: Centraid_Core_V1_RoomPhotoVerb) -> some View {
+        let tint: Color = verb.on ? AppAccent("photos").text : Surface.ink
+        return Button { callbacks.tap(verb.action.selectorID) } label: {
+            CentraidIconView(iconKey: verb.action.icon, tint: tint, size: 22)
+                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(verb.action.label)
+        .accessibilityAddTraits(verb.on ? .isSelected : [])
+        .accessibilityIdentifier(verb.action.selectorID)
     }
 
     private func toggleDoubleTapZoom() {

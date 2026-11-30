@@ -229,6 +229,130 @@ const PERSON: &[crate::read::Param] = &[param("person", ParamTy::Id)];
 const BY_ID_PARAM: &[crate::read::Param] = &[param("id", ParamTy::Id)];
 const LIST_PARAM: &[crate::read::Param] = &[param("list", ParamTy::Id)];
 
+/// One person in the roster window: what the roster and Touch fold (last touch, cadence, starred).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RosterPerson {
+    pub id: String,
+    pub title: String,
+    pub role: Option<String>,
+    pub starred_at: Option<String>,
+    pub cadence_days: Option<i64>,
+    pub created_at: String,
+    pub last_touch: Option<String>,
+}
+
+impl RosterPerson {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            title: row.get("title")?,
+            role: row.get("role")?,
+            starred_at: row.get("starred_at")?,
+            cadence_days: row.get("cadence_days")?,
+            created_at: row.get("created_at")?,
+            last_touch: row.get("last_touch")?,
+        })
+    }
+}
+
+/// A logged touch across the whole circle, newest first, with the person it was with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentTouch {
+    pub id: String,
+    pub starts: String,
+    pub notes: Option<String>,
+    pub kind_title: Option<String>,
+    pub person_id: String,
+    pub person_name: String,
+}
+
+impl RecentTouch {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            starts: row.get("starts")?,
+            notes: row.get("notes")?,
+            kind_title: row.get("kind_title")?,
+            person_id: row.get("person_id")?,
+            person_name: row.get("person_name")?,
+        })
+    }
+}
+
+/// The roster window (main's `ROSTER_MAX`): every live person in name order with their last
+/// touch, so the roster's letters, counts, overdue marks and reconnect line, and Touch's Reconnect,
+/// fold from one read. `truncated` is a 501st row.
+pub const ROSTER: Read<RosterPerson> = read(
+    ReadDecl {
+        name: "people.roster",
+        shape: Shape::Aggregate,
+        sql: "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
+                     p.cadence_days AS cadence_days, e.created_at AS created_at, \
+                     (SELECT max(t.starts) FROM edge x INDEXED BY edge_to \
+                        JOIN touch t ON t.id = x.from_id \
+                        JOIN entity te ON te.id = t.id \
+                      WHERE x.to_id = e.id AND x.rel = 'with' AND te.deleted_at IS NULL) AS last_touch \
+              FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id = e.id \
+              WHERE e.kind = 'person' AND e.deleted_at IS NULL \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT 501",
+        params: &[],
+        reads: &["person", "edge", "touch"],
+        across: &["entity"],
+        bound: 500,
+        cursor: &[],
+    },
+    RosterPerson::of,
+);
+
+/// Dates with a reminder on whose month-day (`MM-DD`) falls in `[:from_md, :to_md]`, for Touch's
+/// Upcoming; a window across the new year is asked as two ranges.
+pub const UPCOMING_DATES: Read<super::calendar::PersonDateOnDay> = read(
+    ReadDecl {
+        name: "people.upcoming_dates",
+        shape: Shape::PagedList,
+        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date, \
+                     substr(d.date, -5) AS md \
+              FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
+              WHERE substr(d.date, -5) >= :from_md AND substr(d.date, -5) <= :to_md \
+                AND (substr(d.date, -5), d.person_id) > (:after_md, :after_person) \
+                AND e.deleted_at IS NULL \
+                AND EXISTS (SELECT 1 FROM reminder r INDEXED BY reminder_key \
+                            WHERE r.entity_id = d.person_id AND r.date_id = d.id) \
+              ORDER BY substr(d.date, -5) ASC, d.person_id ASC LIMIT :n",
+        params: &[param("from_md", ParamTy::Text), param("to_md", ParamTy::Text)],
+        reads: &["reminder"],
+        across: &["person_date", "entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("md", "after_md"), asc("person_id", "after_person")],
+    },
+    super::calendar::PersonDateOnDay::of,
+);
+
+/// The newest touches across the circle (main's `RECENT_TOUCH_ROWS`), each with its person and
+/// its kind's title.
+pub const RECENT_TOUCHES: Read<RecentTouch> = read(
+    ReadDecl {
+        name: "people.recent_touches",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind_title, \
+                     x.to_id AS person_id, pe.title AS person_name \
+              FROM touch t INDEXED BY touch_by_start \
+              JOIN entity te ON te.id = t.id \
+              JOIN edge x ON x.from_id = t.id AND x.rel = 'with' \
+              JOIN entity pe ON pe.id = x.to_id \
+              LEFT JOIN entity k ON k.id = t.type_id \
+              WHERE (t.starts, t.id) < (:a, :b) \
+                AND te.deleted_at IS NULL AND pe.kind = 'person' AND pe.deleted_at IS NULL \
+              ORDER BY t.starts DESC, t.id DESC LIMIT :n",
+        params: &[],
+        reads: &["touch", "edge"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc("starts", "a"), desc("id", "b")],
+    },
+    RecentTouch::of,
+);
+
 pub const LIST: Read<PersonSummary> = read(
     ReadDecl {
         name: "people.list",
@@ -244,45 +368,6 @@ pub const LIST: Read<PersonSummary> = read(
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("title", "after_title"), asc("id", "after_id")],
-    },
-    PersonSummary::of,
-);
-
-pub const LIST_RECENT: Read<PersonSummary> = read(
-    ReadDecl {
-        name: "people.list_recent",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.title AS title, p.role AS role, p.org AS org, \
-                     e.starred_at AS starred_at, p.cadence_days AS cadence_days, p.form AS form, \
-                     e.updated_at AS updated_at \
-              FROM entity e JOIN person p ON p.id = e.id \
-              WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-                AND (e.updated_at, e.id) < (:after_at, :after_id) \
-              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
-        params: &[],
-        reads: &["person"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc("updated_at", "after_at"), desc("id", "after_id")],
-    },
-    PersonSummary::of,
-);
-
-pub const LIST_STARRED: Read<PersonSummary> = read(
-    ReadDecl {
-        name: "people.list_starred",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.title AS title, p.role AS role, p.org AS org, \
-                     e.starred_at AS starred_at, p.cadence_days AS cadence_days, p.form AS form \
-              FROM entity e JOIN person p ON p.id = e.id \
-              WHERE e.kind = 'person' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
-                AND (e.starred_at, e.id) < (:after_at, :after_id) \
-              ORDER BY e.starred_at DESC, e.id DESC LIMIT :n",
-        params: &[],
-        reads: &["person"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc("starred_at", "after_at"), desc("id", "after_id")],
     },
     PersonSummary::of,
 );
@@ -672,9 +757,10 @@ pub const TOUCHES_HELD: Read<Held> = read(
 pub const TRASH: Read<Trashed> = trash!("people.trash", "'person', 'touch'");
 
 pub const READS: &[ReadDecl] = &[
+    ROSTER.decl,
+    UPCOMING_DATES.decl,
+    RECENT_TOUCHES.decl,
     LIST.decl,
-    LIST_RECENT.decl,
-    LIST_STARRED.decl,
     BY_ID.decl,
     CONTACT_POINTS.decl,
     DATES.decl,
