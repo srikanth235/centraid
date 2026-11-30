@@ -81,14 +81,14 @@ fn stored(door: &dyn Door, scope: &str) -> Option<View> {
     })
 }
 
+/// Today keeps its own view; the home's choice is only the lists' default.
+pub(super) const TODAY: &str = "today";
+
 /// A list's view: its own choice, else the home's, else Manual with completed hidden.
 pub(super) fn load(door: &dyn Door, scope: &str, completed_by_default: bool) -> View {
+    let inherits = scope != EVERY_LIST && scope != TODAY;
     stored(door, scope)
-        .or_else(|| {
-            (scope != EVERY_LIST)
-                .then(|| stored(door, EVERY_LIST))
-                .flatten()
-        })
+        .or_else(|| inherits.then(|| stored(door, EVERY_LIST)).flatten())
         .unwrap_or(View {
             sort: Sort::Manual,
             completed: completed_by_default,

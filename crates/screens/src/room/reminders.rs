@@ -20,7 +20,7 @@ pub const NEW_TASK: &str = "reminders/new";
 pub const NEW_LIST: &str = "reminders/lists/new";
 pub const TRASH: &str = "reminders/trash";
 pub const CATCH_UP: &str = "reminders/catch-up";
-const TODAY_VIEW: &str = "today";
+const TODAY_VIEW: &str = view::TODAY;
 
 const EN: Locale = Locale::En;
 const MAX_TEXT: usize = 300;
@@ -321,6 +321,7 @@ pub(super) struct RowExtra<'a> {
     pub list: Option<&'a str>,
     pub marks: &'a [reads::TaskMark],
     pub subtasks: usize,
+    pub sections: &'a [reads::SectionRow],
 }
 
 pub(super) fn task_row_full(
@@ -403,6 +404,37 @@ pub(super) fn task_row_full(
             &shared::menu_select(EN),
             Handler::SelectMode(true),
         ));
+    }
+    if !extra.sections.is_empty() {
+        let mut moves: Vec<wire::RoomMenuItem> = extra
+            .sections
+            .iter()
+            .map(|section| {
+                let mut item = blocks::menu_item(
+                    sel,
+                    &format!("{prefix}/{id}/menu/section/{}", section.id),
+                    &section.title,
+                    Handler::Act(Act::new(
+                        "task.edit",
+                        json!({ "id": id, "section_id": section.id }),
+                    )),
+                );
+                item.checked = task.section_id.as_deref() == Some(section.id.as_str());
+                item
+            })
+            .collect();
+        let mut none = blocks::menu_item(
+            sel,
+            &format!("{prefix}/{id}/menu/section/none"),
+            &words::section_none(EN),
+            Handler::Act(Act::new(
+                "task.edit",
+                json!({ "id": id, "section_id": null }),
+            )),
+        );
+        none.checked = task.section_id.is_none();
+        moves.push(none);
+        menu_items.push(blocks::submenu(&words::move_to_section(EN), moves));
     }
     menu_items.push(trash);
     let menu = blocks::menu(
@@ -930,7 +962,7 @@ impl RoomScreen for SmartListPage {
                     RowExtra {
                         list,
                         marks: &marks,
-                        subtasks: 0,
+                        ..RowExtra::default()
                     },
                 );
                 groups[group].push(row);
@@ -1347,6 +1379,7 @@ impl RoomScreen for TaskListDetail {
                 false,
                 RowExtra {
                     subtasks: subs.map_or(0, Vec::len),
+                    sections: &sections,
                     ..RowExtra::default()
                 },
             )];

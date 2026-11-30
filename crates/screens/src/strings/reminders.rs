@@ -136,6 +136,8 @@ catalog! {
     plain priority_mark_medium = ("!!", "!!");
     plain priority_mark_low = ("!", "!");
     plain priority_spoken = ("{title}, {priority} priority", "{title}, {priority} priority");
+    plain move_to_section = ("Move to section", "Move to section");
+    plain section_none = ("No section", "No section");
     plain field_section_name = ("Heading", "Heading");
     plain field_section_hint = ("Section name", "Section name");
     plain status_section_added = ("Section added", "Section added");

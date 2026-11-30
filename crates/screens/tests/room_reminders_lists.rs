@@ -193,8 +193,8 @@ fn a_list_draws_its_sections_subtasks_and_completed_foot() {
 
     let list = open(&handle, &format!("reminders/list/{ERRANDS}"));
     let page = text(&list);
-    let produce = at(&page, "\"Produce\"");
-    let dairy = at(&page, "\"Dairy\"");
+    let produce = at(&page, &format!("#section/s/{PRODUCE}"));
+    let dairy = at(&page, &format!("#section/s/{DAIRY}"));
     assert!(
         at(&page, "\"Coffee beans\"") < produce,
         "unsectioned first:\n{page}"
@@ -325,7 +325,17 @@ fn quick_add_files_into_the_list_and_a_new_section_lands_under_it() {
     );
     let list = open(&handle, &format!("reminders/list/{ERRANDS}"));
     let page = text(&list);
-    assert!(at(&page, "\"Dairy\"") < at(&page, "\"Frozen\""), "{page}");
+    let headings: Vec<&str> = page
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("section #section/s/"))
+        .collect();
+    assert!(
+        headings
+            .last()
+            .is_some_and(|line| line.ends_with("\"Frozen\"")),
+        "a new section is last: {headings:?}"
+    );
 }
 
 #[test]
@@ -396,6 +406,15 @@ fn today_says_done_marks_priority_meta_and_catches_up() {
     assert!(page.contains("filter"), "the funnel:\n{page}");
     assert!(page.contains("#reminders-filter-show-completed"), "{page}");
 
+    let home = open(&handle, "reminders");
+    let _ = send(&handle, home.instance, tap("reminders-filter-sort-title"));
+    let after_home_sort = text(&open(&handle, "reminders/smart/today"));
+    assert!(
+        after_home_sort.contains("\"Prep standup\""),
+        "the home's sort leaves Today's Show completed alone:\n{after_home_sort}"
+    );
+    let today = open(&handle, "reminders/smart/today");
+
     let catch_up = send(&handle, today.instance, tap("overdue/catch-up"));
     let catch_page = text(&catch_up);
     assert!(catch_page.contains("\"Renew passport\""), "{catch_page}");
@@ -419,4 +438,33 @@ fn the_home_has_the_funnel_and_an_add_list_row() {
     assert!(home.contains("#reminders-filter-sort-manual"), "{home}");
     assert!(home.contains("row #lists/add \"Add List\""), "{home}");
     assert!(!home.contains("trailing \"New list\""), "{home}");
+}
+
+#[test]
+fn a_task_moves_into_a_section_from_its_row_menu() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_errands(&handle);
+    let list = open(&handle, &format!("reminders/list/{ERRANDS}"));
+    let page = text(&list);
+    assert!(
+        page.contains(&format!("#list-task/{COFFEE}/menu/section/{DAIRY}")),
+        "{page}"
+    );
+    let moved = text(&send(
+        &handle,
+        list.instance,
+        tap(&format!("list-task/{COFFEE}/menu/section/{DAIRY}")),
+    ));
+    let dairy = at(&moved, &format!("#section/s/{DAIRY}"));
+    assert!(dairy < at(&moved, "\"Coffee beans\""), "{moved}");
+    let back = text(&send(
+        &handle,
+        list.instance,
+        tap(&format!("list-task/{COFFEE}/menu/section/none")),
+    ));
+    assert!(
+        at(&back, "\"Coffee beans\"") < at(&back, &format!("#section/s/{PRODUCE}")),
+        "{back}"
+    );
 }
