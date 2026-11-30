@@ -12,8 +12,8 @@ name: gate
 #   engine             the on-device chat's llama.cpp build, too slow for the
 #                      `pr` profile (R-CHAT-10).
 #   ios                Swift 6 app/XCTest and the Rust simulator and unsigned device cores.
-#   android            the Compose shell compiled against the Android SDK, cropped Roborazzi
-#                      verification, and opt-in Robolectric review captures from Rust Core Rooms.
+#   android            the Compose shell compiled against the Android SDK, the Robolectric
+#                      unit tests, and opt-in Robolectric review captures from Rust Core Rooms.
 #                      It does not package the Android JNI libraries or run on a device.
 #   dependency-review  the PR's dependency diff, read through the API.
 #   pr-title           the squash subject, checked by `.githooks/commit-msg`.
@@ -171,32 +171,19 @@ jobs:
       - name: Run the shared-fixture tests
         working-directory: mobile
         run: ./gradlew -Pcentraid.android=true :androidApp:testDebugUnitTest --tests 'dev.centraid.android.kit.BackupCheckControlsTest' --no-daemon --stacktrace
-      # Every Roborazzi golden and the accessibility suite, compared against the committed images.
-      - name: Verify the Compose goldens and run the unit tests
+      - name: Run the Android unit tests
         working-directory: mobile
-        run: ./gradlew -Pcentraid.android=true :androidApp:testDebugUnitTest -Droborazzi.test.verify=true --no-daemon --stacktrace
-      # Save the normal cropped-golden JUnit reports before the filtered review-capture run
-      # replaces this task's test-results directory.
-      - name: Preserve cropped-golden JUnit results
+        run: ./gradlew -Pcentraid.android=true :androidApp:testDebugUnitTest --no-daemon --stacktrace
+      # Save the full unit-test reports before the filtered review-capture run replaces this task's test-results directory.
+      - name: Preserve unit-test results
         if: always()
         run: |
           set -euo pipefail
           results=mobile/androidApp/build/test-results/testDebugUnitTest
           if [ -d "$results" ]; then
-            mkdir -p mobile/androidApp/build/review/cropped-golden-test-results
-            cp -R "$results"/. mobile/androidApp/build/review/cropped-golden-test-results/
+            mkdir -p mobile/androidApp/build/review/unit-test-results
+            cp -R "$results"/. mobile/androidApp/build/review/unit-test-results/
           fi
-      - name: Upload the Roborazzi compare output
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: roborazzi-compare
-          path: |
-            mobile/androidApp/build/outputs/roborazzi
-            mobile/androidApp/build/reports/roborazzi
-            mobile/androidApp/build/reports/tests
-          retention-days: 7
-          if-no-files-found: warn
       - uses: ./.github/actions/setup
         with:
           rust: "true"
@@ -229,7 +216,7 @@ jobs:
             echo "capture= :androidApp:testDebugUnitTest --tests dev.centraid.android.room.RustRoomReviewCaptureTest -Droborazzi.test.record=true (CENTRAID_REVIEW_CAPTURE=1)"
             echo "fixture_step=${FIXTURE_OUTCOME:-not-run}"
             echo "capture_step=${CAPTURE_OUTCOME:-not-run}"
-            echo "rendering=Robolectric/Compose; not a device screenshot or committed golden"
+            echo "rendering=Robolectric/Compose; not a device screenshot"
             echo "native_owner_or_save_effects=not-performed"
           } > "$report/CI-RECEIPT.txt"
       - name: Upload real-Core Room review artifacts and test results
@@ -239,7 +226,7 @@ jobs:
           name: android-room-review-${{ github.run_id }}
           path: |
             mobile/androidApp/build/review/rooms/**
-            mobile/androidApp/build/review/cropped-golden-test-results/**
+            mobile/androidApp/build/review/unit-test-results/**
             mobile/androidApp/build/reports/review/**
             mobile/androidApp/build/test-results/testDebugUnitTest/**
             mobile/androidApp/build/reports/tests/testDebugUnitTest/**

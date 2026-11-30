@@ -22,7 +22,7 @@ There is no cached AVD RAM snapshot in the current workflow. If a future lane re
 
 ## Screenshots, iOS builds, and test fixtures
 
-Roborazzi dependencies are present, but the Gradle plugin is not applied and no `captureRoboImage` test or reference image is committed. There are no Roborazzi `record` or `verify` tasks today. If a suite is added, review recorded images for a deliberate visual change; verification should compare with committed references. Do not record over a failed verification without inspecting the image. Swift snapshot testing is also not installed; snapshot work is an owner hand-off until the dependency exists.
+No screenshot is committed or compared. The design boards in `design/mockups/` are the visual reference, and a screen is judged against its board, not against a recorded image. Roborazzi is used only by the opt-in `RustRoomReviewCaptureTest`, whose PNGs are review artifacts. Swift snapshot testing is not installed.
 
 There is no `swift test` route: the iOS sources import UIKit and link the core archive. Use the simulator test bundle on macOS. Give concurrent `xcodebuild` invocations distinct `-derivedDataPath` values. A new Swift file or proto needs XcodeGen regeneration because the project is generated and uncommitted.
 
