@@ -80,6 +80,7 @@ pub mod sealed;
 pub mod tag;
 pub mod task;
 pub mod task_portable;
+pub mod task_section;
 pub mod thread;
 pub mod touch;
 pub mod txn;
@@ -490,6 +491,7 @@ impl Registry {
             thread::definitions,
             task::definitions,
             task_portable::definitions,
+            task_section::definitions,
             touch::definitions,
             txn::definitions,
             txn_portable::definitions,

@@ -1158,6 +1158,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
             opt("scheduled_on", Ty::NullableText),
+            opt("section_id", Ty::NullableText),
             req("title", Ty::Text),
             opt("url", Ty::NullableText),
             opt("zone", Ty::NullableText),
@@ -1189,6 +1190,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
             opt("scheduled_on", Ty::NullableText),
+            opt("section_id", Ty::NullableText),
             opt("title", Ty::Text),
             opt("url", Ty::NullableText),
             opt("zone", Ty::NullableText),
@@ -1214,6 +1216,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
             opt("scheduled_on", Ty::NullableText),
+            opt("section_id", Ty::NullableText),
             opt("title", Ty::Text),
             opt("url", Ty::NullableText),
             opt("zone", Ty::NullableText),
@@ -1257,6 +1260,38 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say("add_to", &["task"]),
     act(
+        "task_list",
+        "section_add",
+        "task_list.section_add",
+        &[
+            req("id", Ty::Text),
+            opt("position", Ty::Num),
+            opt("section_id", Ty::Text),
+            req("title", Ty::Text),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "task_list",
+        "section_edit",
+        "task_list.section_edit",
+        &[
+            req("id", Ty::Text),
+            opt("position", Ty::Num),
+            req("section_id", Ty::Text),
+            opt("title", Ty::Text),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "task_list",
+        "section_remove",
+        "task_list.section_remove",
+        &[req("id", Ty::Text), req("section_id", Ty::Text)],
+    )
+    .outlined()
+    .hand(Handoff::Open),
+    act(
         "task",
         "export_ics",
         "task.export_ics",
@@ -1277,6 +1312,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("format", Ty::OneOf(&["markdown", "plain"])),
             mint("id"),
             opt("journal_on", Ty::NullableText),
+            opt("mood", Ty::NullableText),
             opt("notebook_id", Ty::NullableText),
             req("title", Ty::Text),
         ],
@@ -1300,6 +1336,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("format", Ty::OneOf(&["markdown", "plain"])),
             req("id", Ty::Text),
             opt("journal_on", Ty::NullableText),
+            opt("mood", Ty::NullableText),
             opt("title", Ty::Text),
         ],
     )

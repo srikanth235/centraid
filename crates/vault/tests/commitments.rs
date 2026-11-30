@@ -952,6 +952,14 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("task", "rule", Text::Not("an RFC 5545 rule")),
     ("task", "zone", Text::Not("a time zone name")),
     ("note", "body", Text::Found),
+    ("note", "mood", Text::Found),
+    (
+        "task_section",
+        "title",
+        Text::Not(
+            "a heading that groups a list's tasks; the list's title and the task's own words find them",
+        ),
+    ),
     (
         "note_asset",
         "name",

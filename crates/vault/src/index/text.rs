@@ -137,6 +137,7 @@ pub fn text_of(connection: &Connection, id: &str, kind: Kind) -> Result<Option<S
         Kind::Note => joined(
             connection,
             "SELECT body FROM note WHERE id = ?1
+             UNION ALL SELECT mood FROM note WHERE id = ?1
              UNION ALL SELECT b.title FROM note n JOIN entity ne ON ne.id = n.id JOIN entity b ON b.id = ne.parent_id AND b.deleted_at IS NULL WHERE n.id = ?1",
             id,
         )?,

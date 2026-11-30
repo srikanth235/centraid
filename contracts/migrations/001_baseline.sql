@@ -753,8 +753,23 @@ CREATE TABLE occurrence (
 CREATE INDEX occurrence_by_place ON occurrence(place_id) WHERE place_id IS NOT NULL;
 CREATE INDEX occurrence_by_moved ON occurrence(starts, series_id, original_start) WHERE starts IS NOT NULL;
 
+-- O-13: a heading inside a task list that groups its tasks. A child row of the list: it goes with the
+-- list, and removing it leaves its tasks in the list with no section.
+CREATE TABLE task_section (
+  id         TEXT PRIMARY KEY,
+  list_id    TEXT NOT NULL,
+  list_kind  TEXT GENERATED ALWAYS AS ('task_list') VIRTUAL,
+  title      TEXT NOT NULL CHECK (length(trim(title)) > 0),
+  position   REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
+  updated_at TEXT NOT NULL CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) IS updated_at),
+  FOREIGN KEY (list_id, list_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX task_section_by_list ON task_section(list_id, position, id);
+
 -- A task's home (`entity.parent_id`) is a task list or its parent task, one level deep. `due_timing` is set
--- exactly when `due` is and `zone` exactly when it is zoned; `scheduled_on` is a bare date.
+-- exactly when `due` is and `zone` exactly when it is zoned; `scheduled_on` is a bare date. `section_id` is a
+-- section of the list the task sits in directly (a subtask has none: it sits under its parent).
 CREATE TABLE task (
   id            TEXT PRIMARY KEY,
   kind          TEXT GENERATED ALWAYS AS ('task') VIRTUAL,
@@ -771,6 +786,7 @@ CREATE TABLE task (
   url           TEXT CHECK (url IS NULL OR length(trim(url)) > 0),
   description   TEXT,
   position      REAL NOT NULL DEFAULT 0,
+  section_id    TEXT REFERENCES task_section(id) ON DELETE SET NULL,
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   CHECK ((due IS NULL) = (due_timing IS NULL)),
   CHECK ((due_timing IS 'zoned') = (zone IS NOT NULL)),
@@ -781,6 +797,21 @@ CREATE INDEX task_by_due       ON task(status, due, id);
 CREATE INDEX task_by_done      ON task(status, done_at, id);
 CREATE INDEX task_by_scheduled ON task(scheduled_on, id) WHERE scheduled_on IS NOT NULL;
 CREATE INDEX task_by_series    ON task(series_id, due, id) WHERE series_id IS NOT NULL;
+CREATE INDEX task_by_section   ON task(section_id, position, id) WHERE section_id IS NOT NULL;
+-- A section is one of the list the task sits in; a task that leaves that list leaves the section.
+CREATE TRIGGER task_section_is_its_lists BEFORE INSERT ON task
+  WHEN new.section_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM task_section s JOIN entity e ON e.id = new.id
+     WHERE s.id = new.section_id AND s.list_id IS e.parent_id)
+  BEGIN SELECT RAISE(ABORT, 'that section is not in the list this task is in'); END;
+CREATE TRIGGER task_section_is_its_lists_on_update BEFORE UPDATE OF section_id ON task
+  WHEN new.section_id IS NOT NULL AND new.section_id IS NOT old.section_id AND NOT EXISTS (
+    SELECT 1 FROM task_section s JOIN entity e ON e.id = new.id
+     WHERE s.id = new.section_id AND s.list_id IS e.parent_id)
+  BEGIN SELECT RAISE(ABORT, 'that section is not in the list this task is in'); END;
+CREATE TRIGGER task_leaves_its_section_with_its_list AFTER UPDATE OF parent_id ON entity
+  WHEN new.parent_id IS NOT old.parent_id
+  BEGIN UPDATE task SET section_id = NULL WHERE id = new.id AND section_id IS NOT NULL; END;
 CREATE TRIGGER task_edit_clears_its_snooze AFTER UPDATE OF due, rule, status ON task
   WHEN new.due IS NOT old.due OR new.rule IS NOT old.rule OR (new.status IS NOT old.status AND new.status <> 'open')
   BEGIN DELETE FROM snooze WHERE entity_id = new.id; END;
@@ -893,6 +924,8 @@ CREATE TABLE note (
   -- A trusted Core-foundation marker; ordinary command input cannot set it. Saved edits clear it.
   teaching_starter INTEGER NOT NULL DEFAULT 0 CHECK (teaching_starter IN (0,1)),
   journal_on TEXT CHECK (date(journal_on) IS journal_on),
+  -- O-18: a journal entry's mood, the member's own word; only an entry has one.
+  mood       TEXT CHECK (mood IS NULL OR (length(trim(mood)) > 0 AND journal_on IS NOT NULL)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX note_by_journal ON note(journal_on, id) WHERE journal_on IS NOT NULL;

@@ -178,12 +178,17 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "kinds",
         "task",
-        "Something to do: status, priority, due (with how it reads), repeat and the planned day. Its home is a task list or its parent task, one level deep.",
+        "Something to do: status, priority, due (with how it reads), repeat, the planned day and the section of its list. Its home is a task list or its parent task, one level deep.",
+    ),
+    (
+        "kinds",
+        "task_section",
+        "A heading inside a task list that groups its tasks: a child of the list that goes with it; removing one leaves its tasks in the list.",
     ),
     (
         "kinds",
         "note",
-        "Words with a title: the body, its format, the day if it is a journal entry, and the notebook it is in.",
+        "Words with a title: the body, its format, the day and mood if it is a journal entry, and the notebook it is in.",
     ),
     (
         "kinds",
