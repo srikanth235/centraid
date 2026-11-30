@@ -468,6 +468,16 @@ impl Screen for Check {
                 if let Some(wire::effect_result::Outcome::Secrets(batched)) = result.outcome {
                     if let Some(write) = self.writing.take() {
                         self.secrets.absorb(&[write], &batched.answers);
+                        // A POP SENDS THE PAGE BENEATH NOTHING: Backup is told here, once the
+                        // store holds the verdict, so its row does not keep "Never checked".
+                        ctx.post(
+                            super::HOME,
+                            wire::ScreenEvent {
+                                kind: Some(E::DataChanged(wire::DataChanged {
+                                    tables: Vec::new(),
+                                })),
+                            },
+                        );
                     } else if self.done.is_none() {
                         // A VERDICT THIS VISIT ALREADY MADE is newer than what the store held.
                         self.kept = rule::kept_check(batched.answers.first());

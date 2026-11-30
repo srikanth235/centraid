@@ -3675,5 +3675,13 @@ mod one_state_one_sentence {
             .device_value(rule::CHECK_KEY)
             .expect("the verdict is in the shared cache");
         assert!(kept.starts_with("opens:"), "{kept}");
+        // THE PAGE BENEATH HEARS IT: a pop alone sends Backup nothing, so it would keep drawing
+        // "Never checked" until something else made it read again.
+        let posts = ctx.finish().posts;
+        assert!(
+            posts.iter().any(|(screen, event)| screen == super::super::HOME
+                && matches!(&event.kind, Some(E::DataChanged(changed)) if changed.tables.is_empty())),
+            "{posts:?}"
+        );
     }
 }

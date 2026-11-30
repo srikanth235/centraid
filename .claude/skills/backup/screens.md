@@ -62,7 +62,7 @@ What the Rust screens draw, and the code that keeps them honest. The wording rul
 - `backup.check` is pushed from Backup's Recovery section. It asks the core for `CheckBackup` with the member's rule, whether the link is metered (metered if unknown) and whether videos are excluded. It polls progress every second and offers Stop. The work is [`crates/core/src/phone/check.rs`](../../../crates/core/src/phone/check.rs), described in [phone.md](./phone.md).
 - Each device gets a row: opens, will not open, files missing, a file damaged, or not run (Wi-Fi, space, stopped, no backup yet, a backup running, no answer). A device that was not checked is never drawn as a pass.
 - No answer from the core is a failure with Retry, not "Not checked".
-- A verdict is kept (`opens` or `problem` plus the time, in the device store) only when a backup was actually opened. The check page folds its write into the shared `VaultSecrets` cache, and Backup's row reads that cache when it draws, so the two cannot disagree. The row reads "Checked ... ago" or "Found a problem ... ago", or "Never checked", which it also says for a verdict older than the newest pairing.
+- A verdict is kept (`opens` or `problem` plus the time, in the device store) only when a backup was actually opened. The check page folds its write into the shared `VaultSecrets` cache once the store answers, and posts Backup a `DataChanged` with no tables (a pop alone sends the page beneath nothing); Backup's row reads that cache when it draws, so the two cannot disagree. The row reads "Checked ... ago" or "Found a problem ... ago", or "Never checked", which it also says for a verdict older than the newest pairing.
 
 ## Restore entry
 
