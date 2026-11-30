@@ -427,7 +427,6 @@ internal fun RoomSectionBlock(
                         row = child.row!!,
                         onTap = onTap,
                         hairline = index < section.blocks.lastIndex,
-                        chevron = true,
                     )
                 }
             }
@@ -516,7 +515,7 @@ internal fun RoomRowBlock(
                 hairline = hairline,
                 modifier = Modifier.weight(1f),
             )
-            if (chevron && tap != null && !row.selected && row.mark?.check == null) {
+            if ((chevron || row.chevron) && tap != null && !row.selected && row.mark?.check == null) {
                 CentraidIcon(
                     "ChevronRight",
                     tint = Surface.meta,

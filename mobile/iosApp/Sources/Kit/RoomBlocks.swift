@@ -165,18 +165,7 @@ struct RoomMarkView: View {
             let fill: Color? = KitHue.color(glyph.hueKey, scheme: scheme)
             KitTile(iconKey: glyph.icon, size: size, fill: fill)
         case .thumb(let thumb)?:
-            let fill: Color = KitHue.color(thumb.hueKey, scheme: scheme) ?? Surface.fill
-            RoundedRectangle(cornerRadius: size * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
-                .fill(fill)
-                .frame(width: size, height: size)
-                .overlay {
-                    if !thumb.alt.isEmpty {
-                        Text(String(thumb.alt.prefix(1)))
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.ink)
-                    }
-                }
-                .accessibilityLabel(thumb.alt)
+            RoomThumbMark(thumb: thumb, size: size)
         case .initials(let initials)?:
             let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
             let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile
@@ -218,6 +207,60 @@ struct RoomMarkView: View {
         case .partial: return .partial
         case .off, .unspecified, .UNRECOGNIZED: return .off
         }
+    }
+}
+
+/// A ROW'S PHOTO: the picture itself, drawn from the core's content path; until it comes (or where
+/// there is none) a quiet tile with the image glyph, never a letter.
+struct RoomThumbMark: View {
+    let thumb: Centraid_Core_V1_RoomThumb
+    let size: CGFloat
+
+    @Environment(\.roomPhotoPaths) private var photoPaths
+    @State private var path: String?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
+        shape
+            .fill(Surface.fill)
+            .frame(width: size, height: size)
+            .overlay {
+                if let path {
+                    ContentImage(path: path)
+                } else {
+                    CentraidIconView(iconKey: "Image", tint: Surface.meta, size: size * 0.5)
+                }
+            }
+            .clipShape(shape)
+            .accessibilityLabel(thumb.alt)
+            .task(id: thumb.ref) {
+                guard let resolve = photoPaths, RoomStore.isOpaquePhotoReference(thumb.ref) else { return }
+                let loaded = await resolve([thumb.ref])
+                guard !Task.isCancelled else { return }
+                path = loaded[thumb.ref]
+            }
+    }
+}
+
+private struct RoomPageTitleKey: EnvironmentKey {
+    static let defaultValue = ""
+}
+
+private struct RoomPhotoPathsKey: EnvironmentKey {
+    static let defaultValue: (@MainActor ([String]) async -> [String: String])? = nil
+}
+
+extension EnvironmentValues {
+    /// The title a pushed page draws large at its head, which no section repeats.
+    var roomPageTitle: String {
+        get { self[RoomPageTitleKey.self] }
+        set { self[RoomPageTitleKey.self] = newValue }
+    }
+
+    /// How a row's photo finds its content path (the room's own resolver).
+    var roomPhotoPaths: (@MainActor ([String]) async -> [String: String])? {
+        get { self[RoomPhotoPathsKey.self] }
+        set { self[RoomPhotoPathsKey.self] = newValue }
     }
 }
 
@@ -384,11 +427,16 @@ struct RoomSectionBlock: View {
         }
     }
 
+    @Environment(\.roomPageTitle) private var pageTitle
+
+    /// The page's own title again as a heading says nothing new under the large title.
+    private var showsHeading: Bool { !section.heading.isEmpty && section.heading != pageTitle }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !section.heading.isEmpty || !section.countLabel.isEmpty || section.hasTrailing {
+            if showsHeading || !section.countLabel.isEmpty || section.hasTrailing {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if !section.heading.isEmpty {
+                    if showsHeading {
                         heading
                     }
                     Spacer(minLength: 0)
@@ -453,12 +501,8 @@ struct RoomRowBlock: View {
 
     private var inset: CGFloat { inCard == .no ? CentraidGeometry.pageMargin : 14 }
 
-    /// A row that opens something wears a chevron in a card; a row ticked in place does not.
-    private var opens: Bool {
-        guard inCard != .no, !row.selectorID.isEmpty, !row.selected else { return false }
-        if case .check? = row.mark.kind { return false }
-        return true
-    }
+    /// A chevron only where the board draws one, which the core says per row.
+    private var opens: Bool { row.chevron && !row.selected }
 
     var body: some View {
         let content = Group {

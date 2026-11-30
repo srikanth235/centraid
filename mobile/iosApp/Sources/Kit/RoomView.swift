@@ -75,6 +75,34 @@ struct RoomView: View {
 
     private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
 
+    /// A pushed page draws its title large at the top of its content, under the round back key, and
+    /// scrolls it away with the content; a hero first (a person, a workout) is the title itself.
+    private var titleInContent: Bool { room.kind == .pushedPage && room.hasHeader }
+
+    private var heroFirst: Bool {
+        guard case .ready(let ready)? = room.state, case .hero? = ready.blocks.first?.kind else { return false }
+        return true
+    }
+
+    /// What scrolls at the head of the content: Home's lockup, or a pushed page's title and scope
+    /// line. In the scroll so a large text size never pins it over the page.
+    private var contentHead: AnyView? {
+        if lockedUp {
+            return AnyView(RoomLockupBar(header: room.header, onTap: callbacks.tap))
+        }
+        guard titleInContent else { return nil }
+        let title = heroFirst ? "" : room.header.title
+        guard !title.isEmpty || !room.header.subtitle.isEmpty else { return nil }
+        return AnyView(
+            VStack(alignment: .leading, spacing: 0) {
+                KitHeader(title: title)
+                if !room.header.subtitle.isEmpty {
+                    RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
+                }
+            }
+        )
+    }
+
     /// A photo viewer that draws its own bar (Close, centred title, menu), so the system bar steps aside.
     private var ownsChrome: Bool {
         guard case .ready(let ready)? = room.state, let first = ready.blocks.first,
@@ -105,6 +133,8 @@ struct RoomView: View {
         }
         .privacySensitive(room.secure)
         .appAccent(room.hueKey)
+        .environment(\.roomPhotoPaths, callbacks.photoPaths)
+        .environment(\.roomPageTitle, titleInContent && !heroFirst ? room.header.title : "")
     }
 
     @ViewBuilder
@@ -129,10 +159,7 @@ struct RoomView: View {
 
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         VStack(spacing: 0) {
-            if lockedUp {
-                RoomLockupBar(header: room.header, onTap: callbacks.tap)
-            }
-            if room.hasHeader, !lockedUp, !room.header.subtitle.isEmpty {
+            if room.hasHeader, !lockedUp, !titleInContent, !room.header.subtitle.isEmpty {
                 RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
@@ -308,7 +335,7 @@ struct RoomView: View {
 
     @ToolbarContentBuilder
     private func roomTrailingItems(largeLeadingTitle: Bool) -> some ToolbarContent {
-        if largeLeadingTitle, !room.header.hasBack {
+        if (largeLeadingTitle && !room.header.hasBack) || titleInContent {
             ToolbarItem(placement: .principal) {
                 Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
             }
@@ -330,9 +357,13 @@ struct RoomView: View {
     private func roomBodyContent(readable: Bool) -> some View {
         switch room.state {
         case .loading?:
-            RowSkeleton()
-                .readableColumn(readable)
+            VStack(spacing: 0) {
+                if let head = contentHead { head.readableColumn(readable, alignment: .leading) }
+                RowSkeleton()
+            }
+            .readableColumn(readable)
         case .failed(let failed)?:
+            if let head = contentHead { head.readableColumn(readable, alignment: .leading) }
             FailureView(
                 sentence: failed.sentence,
                 remedy: "",
@@ -343,6 +374,7 @@ struct RoomView: View {
         case .ready(let ready)?:
             RoomReadyContent(
                 blocks: ready.blocks,
+                head: contentHead,
                 restore: room.hasRestore ? room.restore : nil,
                 restoredAnchor: $restoredAnchor,
                 readable: readable,
@@ -401,6 +433,7 @@ enum RoomMoreRoute: Equatable {
 
 private struct RoomReadyContent: View {
     let blocks: [Centraid_Core_V1_RoomBlock]
+    var head: AnyView? = nil
     let restore: Centraid_Core_V1_RoomPlace?
     @Binding var restoredAnchor: String
     let readable: Bool
@@ -428,6 +461,7 @@ private struct RoomReadyContent: View {
                 calendarCanvasScrollLayout(index: idx)
             } else {
                 VStack(spacing: 0) {
+                    if let head { head.readableColumn(readable, alignment: .leading) }
                     ForEach(0..<idx, id: \.self) { i in
                         RoomBlockView(block: blocks[i], callbacks: callbacks)
                             .readableColumn(readable)
@@ -446,6 +480,7 @@ private struct RoomReadyContent: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
+                        if let head { head }
                         ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                             let anchor = blockAnchor(block)
                             RoomBlockView(block: block, callbacks: callbacks)
@@ -470,6 +505,7 @@ private struct RoomReadyContent: View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 0) {
+                    if let head { head.readableColumn(readable, alignment: .leading) }
                     ForEach(0..<index, id: \.self) { i in
                         RoomBlockView(block: blocks[i], callbacks: callbacks)
                             .readableColumn(readable)
@@ -909,19 +945,12 @@ private struct RoomBackItem: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button {
-                onTap(back.selectorID)
-            } label: {
-                HStack(spacing: 4) {
-                    CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
-                    Text(back.label.isEmpty ? KitWords.BACK : back.label)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                        .lineLimit(1)
-                }
-            }
-            .accessibilityLabel(KitWords.backTo(parent: back.label))
-            .accessibilityIdentifier(back.selectorID)
+            ToolbarIcon(
+                iconKey: "ChevronLeft",
+                label: KitWords.backTo(parent: back.label),
+                identifier: back.selectorID,
+                action: { onTap(back.selectorID) }
+            )
         }
     }
 }

@@ -493,11 +493,12 @@ private struct BandPress: ButtonStyle {
 /// band's plate, its round keys, the search field and its ✕, and the Photos selection bars.
 /// Content (lists, cards, sheets) stays paper. A control that is a key says `interactive` so the
 /// glass answers the finger itself; a plate holding several tabs does not, because the press is
-/// each tab's. The glass draws its own edge and its own depth, so nothing is added to it: no
-/// tint, no hairline, no shadow.
+/// each tab's. The glass is tinted with the card at the boards' `glass-bar` strength (0.72), so
+/// rows scrolling under the band blur to colour and never read through it; it draws its own edge
+/// and depth, so no hairline or shadow is added.
 ///
 /// **THE FALLBACK IS ONE SIMPLE RULE, NOT A SECOND DESIGN.** iOS 17.5 to 25 has no glass, so the
-/// plate is the system's own material (`.thinMaterial`) with no tint laid over it. Reduce
+/// plate is the system's own material (`.thinMaterial`) under the same card tint. Reduce
 /// Transparency and Increase Contrast, on any OS, both mean "do not make me read through a blur",
 /// so either one puts the plate on `solid` (the token it was always drawn on, which the caller
 /// names) and `BandStrip` puts the page colour back under the strip. Either fallback keeps the
@@ -515,12 +516,14 @@ struct BandGround<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 26, *), BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast) {
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            let glass = Glass.regular.tint(BandMetrics.glassTint)
+            content.glassEffect(interactive ? glass.interactive() : glass, in: shape)
         } else {
             content
                 .background {
                     if BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast) {
                         shape.fill(.thinMaterial)
+                        shape.fill(BandMetrics.glassTint)
                     } else {
                         shape.fill(Surface.card)
                     }
@@ -582,6 +585,9 @@ extension View {
 /// The plate's geometry, the same measures Compose draws (`BandPolicy` in `BandGeometry.kt`), so
 /// the two shells draw one band.
 enum BandMetrics {
+    /// The card over the glass at the boards' `glass-bar` opacity: what keeps rows from ghosting through.
+    static let glassTint = Surface.card.opacity(0.72)
+
     /// Glass unless the member asked not to read through a blur, by either of
     /// the two settings that say so: Reduce Transparency, or Increase Contrast.
     static func isGlass(reduceTransparency: Bool, contrast: ColorSchemeContrast) -> Bool {

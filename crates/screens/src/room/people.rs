@@ -3506,6 +3506,7 @@ impl RoomScreen for ListsPage {
                     Handler::Open(format!("people/list/{}", list.id)),
                 )
                 .meta(&words::people_count(EN, n))
+                .chevron()
                 .menu(menu)
                 .swipe(
                     &mut b.sel,

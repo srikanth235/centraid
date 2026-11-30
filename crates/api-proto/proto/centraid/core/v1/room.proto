@@ -369,6 +369,9 @@ message RoomRow {
   RoomSwipe swipe = 13;
   // One line of the body under the title ("Passport, charger, the blue jacket"), above `meta`.
   string snippet = 30;
+  // The board draws a chevron at the trailing edge: a row that opens a list of its own (a people
+  // list, a rule). Item rows that open their item draw none.
+  bool chevron = 31;
 }
 
 message RoomSection {

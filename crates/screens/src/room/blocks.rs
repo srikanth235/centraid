@@ -315,6 +315,13 @@ impl Row {
         self
     }
 
+    /// A chevron at the trailing edge, where the board draws one.
+    #[must_use]
+    pub fn chevron(mut self) -> Self {
+        self.0.chevron = true;
+        self
+    }
+
     #[must_use]
     pub fn dimmed(mut self) -> Self {
         self.0.dimmed = true;

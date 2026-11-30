@@ -12,13 +12,8 @@ struct RoomLockupBar: View {
 
     private var lockup: Centraid_Core_V1_RoomLockup { header.lockup }
 
-    private var mark: (ground: Color, ink: Color) {
-        guard let role = KitHue.role(lockup.hueKey) else {
-            return (Surface.card, Surface.ink)
-        }
-        let hue = Theme.color(role, scheme)
-        return (hue.opacity(scheme == .dark ? CentraidGeometry.iconChipTintDark : CentraidGeometry.iconChipTintLight), hue)
-    }
+    /// The vault's mark is a white tile with the letter in ink, as the boards draw it; it wears no hue.
+    private var mark: (ground: Color, ink: Color) { (Surface.card, Surface.ink) }
 
     private var dot: Color {
         switch lockup.statusTone {
