@@ -731,6 +731,31 @@ fn a_held_seed_restore_waits_for_the_code_then_restores_and_nothing_held_goes_ba
     assert!(!phone.shell.device.contains_key(secrets::LOCAL_WORDS));
 }
 
+/// **#1214, S-2.** A restore from the keychain's key asks before an unproven newest or an older
+/// backup, as a typed one does, and the yes restores from the same key.
+#[test]
+fn a_held_seed_restore_asks_before_an_unproven_or_older_backup_and_the_yes_restores() {
+    for older in [false, true] {
+        let mut phone = held_phone(routes::restore_held());
+        code(&mut phone, " ab ");
+        primary(&mut phone);
+        let asked = if older {
+            restore_offer(1_794_346_800_000, 1_794_260_400_000)
+        } else {
+            restore_unproven(1_794_346_800_000)
+        };
+        deliver(&mut phone, asked);
+        assert_eq!(phone.enter().phase, Phase::Offer as i32);
+        phone.send_enter(K::Primary(wire::WordsPrimary {}));
+        assert_eq!(phone.enter().phase, Phase::Working as i32);
+        deliver(
+            &mut phone,
+            restore_answer(&[("/v/a/vault.db", 0, 3, "")], &[]),
+        );
+        assert!(phone.enter().finished);
+    }
+}
+
 #[test]
 fn a_held_seed_restore_offers_the_grid_instead_keeping_the_pasted_code() {
     let mut phone = held_phone(routes::restore_held());

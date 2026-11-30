@@ -635,7 +635,26 @@ impl Job {
     /// words the keychain carried.
     #[must_use]
     pub fn held(payload: &str) -> Self {
+        Self::holding(payload, false, false)
+    }
+
+    /// [`Self::held`] after the member said yes to the older backup it offered.
+    #[must_use]
+    pub fn held_older(payload: &str) -> Self {
+        Self::holding(payload, true, false)
+    }
+
+    /// [`Self::held`] after the member said yes to a newest it could not prove.
+    #[must_use]
+    pub fn held_unproven(payload: &str) -> Self {
+        Self::holding(payload, false, true)
+    }
+
+    fn holding(payload: &str, use_older: bool, confirm_unproven: bool) -> Self {
         Self(Flow::Held(Held {
+            use_older,
+            confirm_unproven,
+            asking: None,
             payload: payload.trim().to_owned(),
             stage: HeldStage::Start,
             targets: Vec::new(),
@@ -970,6 +989,10 @@ enum HeldStage {
 }
 
 struct Held {
+    use_older: bool,
+    confirm_unproven: bool,
+    /// An older backup offered, or a newest unproven: the member decides before anything lands.
+    asking: Option<Restored>,
     payload: String,
     stage: HeldStage,
     targets: Vec<Target>,
@@ -1012,6 +1035,9 @@ impl Held {
                 // Between targets: ask the next, or finish.
                 HeldStage::Adopted => {
                     let Some(target) = self.targets.get(self.at) else {
+                        if let Some(asking) = self.asking.take() {
+                            return done(asking);
+                        }
                         if self.answers.is_empty() {
                             return self.finish();
                         }
@@ -1020,11 +1046,13 @@ impl Held {
                     };
                     let request =
                         door::restore_request(&Source::Seed(target.seed.clone()), &self.payload);
-                    let Some(request) = request else {
+                    let Some(mut request) = request else {
                         self.refuse_target(Restored::Unreachable);
                         self.at += 1;
                         continue;
                     };
+                    request.use_older = self.use_older;
+                    request.confirm_unproven = self.confirm_unproven;
                     self.stage = HeldStage::Asked;
                     return Step::Ask(Ask::Restore(request));
                 }
@@ -1055,6 +1083,13 @@ impl Held {
                                     continue;
                                 }
                             }
+                        }
+                        Ok(answer) if !answer.offers.is_empty() => {
+                            self.asking.get_or_insert(Restored::Offer(answer.offers));
+                        }
+                        Ok(answer) if !answer.unproven.is_empty() => {
+                            self.asking
+                                .get_or_insert(Restored::Unproven(answer.unproven));
                         }
                         Ok(_) => {
                             if let Some((_, label)) = &self.targets[self.at].own {

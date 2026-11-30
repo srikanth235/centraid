@@ -372,10 +372,12 @@ impl Enter {
             let typed = self.cells.clone();
             let unproven = !self.unproven.is_empty();
             self.work();
-            let job = if unproven {
-                Job::restore_unproven(typed, &self.endpoint)
-            } else {
-                Job::restore_older(typed, &self.endpoint)
+            let held = self.purpose == Purpose::RestoreHeld;
+            let job = match (held, unproven) {
+                (true, true) => Job::held_unproven(&self.endpoint),
+                (true, false) => Job::held_older(&self.endpoint),
+                (false, true) => Job::restore_unproven(typed, &self.endpoint),
+                (false, false) => Job::restore_older(typed, &self.endpoint),
             };
             return self.begin(job, ctx);
         }
