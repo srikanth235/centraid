@@ -32,9 +32,8 @@ struct KitRichText: View {
     private func lineView(_ line: Centraid_Core_V1_RoomRichLine) -> some View {
         switch line.kind {
         case .heading:
-            words(line)
-                .kitType(line.level <= 1 ? .section : .row)
-                .fontWeight(.semibold)
+            words(line, strong: line.level > 2)
+                .kitType(line.level <= 2 ? .section : .row)
                 .foregroundStyle(Surface.ink)
                 .padding(.top, 6)
                 .accessibilityAddTraits(.isHeader)
@@ -96,11 +95,11 @@ struct KitRichText: View {
         .padding(.leading, CGFloat(line.depth) * 20)
     }
 
-    private func words(_ line: Centraid_Core_V1_RoomRichLine) -> some View {
+    private func words(_ line: Centraid_Core_V1_RoomRichLine, strong: Bool = false) -> some View {
         let tint = line.spans
             .first { !$0.selectorID.isEmpty }
             .map { AppAccent($0.hueKey).text } ?? accent.text
-        return Text(Self.attributed(line.spans, accent: accent))
+        return Text(Self.attributed(line.spans, accent: accent, strong: strong))
             .tint(tint)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -110,24 +109,29 @@ struct KitRichText: View {
 
     static func attributed(
         _ spans: [Centraid_Core_V1_RoomRichSpan],
-        accent: AppAccent
+        accent: AppAccent,
+        strong: Bool = false
     ) -> AttributedString {
+        let semibold = Font.custom(
+            centraidTypeFaces["sans"]?[600] ?? "InstrumentSans-SemiBold",
+            size: CentraidScale.rowSize,
+            relativeTo: .body
+        )
         var out = AttributedString()
         for span in spans {
             var intent: InlinePresentationIntent = []
-            if span.bold { intent.insert(.stronglyEmphasized) }
             if span.italic { intent.insert(.emphasized) }
             switch span.kind {
             case .code:
                 var run = AttributedString(span.text)
-                intent.insert(.code)
+                run.font = .system(.callout, design: .monospaced)
                 run.inlinePresentationIntent = intent
                 run.backgroundColor = Surface.fill
                 out += run
             case .link, .mention, .missing:
                 let chipAccent = AppAccent(span.hueKey)
                 var run = AttributedString("\u{00A0}\(span.text)\u{00A0}")
-                intent.insert(.stronglyEmphasized)
+                run.font = semibold
                 run.inlinePresentationIntent = intent
                 if span.kind == .missing {
                     run.foregroundColor = StateColor.red.text
@@ -147,6 +151,7 @@ struct KitRichText: View {
                 out += run
             default:
                 var run = AttributedString(span.text)
+                if span.bold || strong { run.font = semibold }
                 run.inlinePresentationIntent = intent
                 out += run
             }
