@@ -321,6 +321,33 @@ fn transaction_detail_reads_like_its_board() {
 }
 
 #[test]
+fn a_split_transaction_offers_no_one_tap_category() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed(&handle);
+    let split = "01900000-0000-7000-8000-000000000304";
+    cmd(
+        &handle,
+        "txn.add",
+        json!({
+            "id": split,
+            "account_id": HDFC,
+            "posted_on": "2026-11-20",
+            "amount_minor": -6000,
+            "title": "Corner Co-op",
+            "splits": [
+                { "category_id": "category:food.groceries", "amount_minor": -4000 },
+                { "category_id": "category:food.dining", "amount_minor": -2000 }
+            ]
+        }),
+        "seed-split",
+    );
+    let detail = text(&open(&handle, &format!("money/txn/{split}")));
+    assert!(!detail.contains("item \"Set a category\""), "{detail}");
+    assert!(detail.contains("item \"Edit\""), "{detail}");
+}
+
+#[test]
 fn set_a_category_rename_and_set_who_write_through_their_sheets() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());

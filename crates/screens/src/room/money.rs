@@ -2176,13 +2176,16 @@ impl RoomScreen for TxnDetailRoom {
             Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
         );
         trash_item.destructive = true;
-        let mut menu_items = vec![
-            blocks::menu_item(
+        let mut menu_items = Vec::new();
+        if splits.len() <= 1 {
+            menu_items.push(blocks::menu_item(
                 &mut b.sel,
                 "menu/category",
                 &words::set_category(EN),
                 Handler::Open(format!("money/txn/{}/category", self.id)),
-            ),
+            ));
+        }
+        menu_items.extend([
             blocks::menu_item(
                 &mut b.sel,
                 "menu/rename",
@@ -2217,7 +2220,7 @@ impl RoomScreen for TxnDetailRoom {
                 &words::menu_share(EN),
                 Handler::Tag("share".to_owned()),
             ),
-        ];
+        ]);
         if !transfers.is_empty() {
             menu_items.push(blocks::menu_item(
                 &mut b.sel,

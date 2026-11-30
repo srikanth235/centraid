@@ -4,7 +4,6 @@ room pushed_page key="money/txn/b1325743-ba29-7670-846c-cecdcf8c7cb5"
     key menu sym="MoreHoriz" "More" #key/menu
       menu #txn/menu
         section
-          item "Set a category" #menu/category
           item "Rename" #menu/rename
           item "Set who it was with" #menu/with
           item "Edit" #menu/edit
