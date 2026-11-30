@@ -11,8 +11,8 @@ struct KitHeader: View {
     var meta: String = ""
 
     var body: some View {
-        // AN EMPTY TITLE DRAWS ONLY THE SCOPE LINE (#1173, round 9): the title is in the bar's top
-        // row (`kitRootTitle` / the inline title of a pushed page), never on a line of its own.
+        // AN EMPTY TITLE DRAWS ONLY THE SCOPE LINE (#1173, round 9): an app root's title is in the
+        // bar's top row (`kitRootTitle`); a room's pushed page draws it here, at the head of its content.
         VStack(alignment: .leading, spacing: 2) {
             if !title.isEmpty {
                 Text(title)

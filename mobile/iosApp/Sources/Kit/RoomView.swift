@@ -332,7 +332,7 @@ struct RoomView: View {
     @ToolbarContentBuilder
     private func roomLeadingItems(largeLeadingTitle: Bool) -> some ToolbarContent {
         if room.hasHeader, room.header.hasBack {
-            RoomBackItem(back: room.header.back, onTap: callbacks.tap)
+            RoomBackItem(back: room.header.back, round: titleInContent, onTap: callbacks.tap)
         } else if room.hasHeader, room.header.hasLead {
             RoomLeadChip(key: room.header.lead, onTap: callbacks.tap)
         } else if largeLeadingTitle, room.hasHeader, !room.header.title.isEmpty {
@@ -946,18 +946,37 @@ private struct RoomBandBar: View {
     }
 }
 
+/// Back to the named parent: a round key with the chevron alone on a pushed page (its title is in
+/// the content), the chevron and the parent's name elsewhere.
 private struct RoomBackItem: ToolbarContent {
     let back: Centraid_Core_V1_RoomBack
+    let round: Bool
     let onTap: (String) -> Void
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            ToolbarIcon(
-                iconKey: "ChevronLeft",
-                label: KitWords.backTo(parent: back.label),
-                identifier: back.selectorID,
-                action: { onTap(back.selectorID) }
-            )
+            if round {
+                ToolbarIcon(
+                    iconKey: "ChevronLeft",
+                    label: KitWords.backTo(parent: back.label),
+                    identifier: back.selectorID,
+                    action: { onTap(back.selectorID) }
+                )
+            } else {
+                Button {
+                    onTap(back.selectorID)
+                } label: {
+                    HStack(spacing: 4) {
+                        CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
+                        Text(back.label.isEmpty ? KitWords.BACK : back.label)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                            .lineLimit(1)
+                    }
+                }
+                .accessibilityLabel(KitWords.backTo(parent: back.label))
+                .accessibilityIdentifier(back.selectorID)
+            }
         }
     }
 }
