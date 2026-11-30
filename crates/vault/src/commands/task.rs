@@ -50,6 +50,14 @@
 //! edges, so the successor of "call Mum" is still about Mum and still tagged. Cancelling ends the
 //! occurrence and spawns nothing.
 //!
+//! ## A section groups a list's tasks (O-13)
+//!
+//! A `task_section` is a heading inside a task list, a child row of the list
+//! (`task_list.section_add`, `section_edit`, `section_remove`). A task names one with `section_id`
+//! on `task.add` or `task.edit`; it must be a section of the list the task sits in directly, so a
+//! subtask has none. The database holds it: a task that moves to another home leaves its section,
+//! and removing a section leaves its tasks in the list with none. A successor keeps its section.
+//!
 //! ## A snooze moves the alert, not the due (#1214 S9)
 //!
 //! A snooze is a `snooze` row `alert.snooze` writes ([`crate::commands::alert`]), and this module
@@ -273,6 +281,8 @@ pub struct NewTask<'a> {
     pub done_at: Option<&'a str>,
     /// Its leads, minutes before the due; `None` takes the default (see the module).
     pub reminders: Option<&'a [i64]>,
+    /// A section of the list it is made in.
+    pub section: Option<&'a str>,
 }
 
 /// Found a task: the entity in its home, the kind row, its series when it repeats and its
@@ -312,9 +322,9 @@ pub fn found(ctx: &CommandCtx<'_, '_>, task: &NewTask<'_>) -> Result<String> {
     let done_at = task.done_at.map(temporal::canonical);
     ctx.connection().execute(
         "INSERT INTO task (id, due, due_timing, zone, scheduled_on, description, priority,
-                           rule, anchor, series_id, position, url, status, done_at)
+                           rule, anchor, series_id, position, url, status, done_at, section_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, 0), ?8, COALESCE(?9, 'scheduled'),
-                 ?10, ?11, ?12, CASE WHEN ?13 IS NULL THEN 'open' ELSE 'done' END, ?13)",
+                 ?10, ?11, ?12, CASE WHEN ?13 IS NULL THEN 'open' ELSE 'done' END, ?13, ?14)",
         rusqlite::params![
             id,
             due.as_ref().map(|d| d.at.as_str()),
@@ -329,6 +339,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, task: &NewTask<'_>) -> Result<String> {
             position,
             task.url.map(str::trim),
             done_at,
+            task.section,
         ],
     )?;
     let leads = match (task.reminders, &done_at) {
@@ -360,13 +371,14 @@ struct Held {
     priority: i64,
     description: Option<String>,
     url: Option<String>,
+    section_id: Option<String>,
 }
 
 fn held(connection: &Connection, id: &str) -> Result<Option<Held>> {
     Ok(connection
         .query_row(
             "SELECT status, due, due_timing, zone, rule, anchor, series_id, scheduled_on, priority,
-                    description, url
+                    description, url, section_id
                FROM task WHERE id = ?1",
             [id],
             |row| {
@@ -382,6 +394,7 @@ fn held(connection: &Connection, id: &str) -> Result<Option<Held>> {
                     priority: row.get(8)?,
                     description: row.get(9)?,
                     url: row.get(10)?,
+                    section_id: row.get(11)?,
                 })
             },
         )
@@ -503,6 +516,29 @@ fn model_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Result<Option
     Ok(None)
 }
 
+/// A sentence when a stated section is not one of the list the task sits in directly: `home` is
+/// the task's home as it will be.
+fn section_refusal(ctx: &CommandCtx<'_, '_>, home: Option<&str>) -> Result<Option<String>> {
+    let Some(section) = ctx.input.get("section_id").and_then(Json::as_str) else {
+        return Ok(None);
+    };
+    let list: Option<String> = ctx
+        .connection()
+        .query_row(
+            "SELECT list_id FROM task_section WHERE id = ?1",
+            [section],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match list {
+        None => Some("that section is not there".to_owned()),
+        Some(list) if Some(list.as_str()) != home => {
+            Some("that section is in another list; a subtask has none".to_owned())
+        }
+        Some(_) => None,
+    })
+}
+
 fn live_task(ctx: &CommandCtx<'_, '_>) -> Result<std::result::Result<(), String>> {
     Ok(
         match lookup_live(ctx.connection(), ctx.required_str("id")?)? {
@@ -553,6 +589,9 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     )? {
         return Ok(Some(sentence));
     }
+    if let Some(sentence) = section_refusal(ctx, ctx.optional_str("parent_id"))? {
+        return Ok(Some(sentence));
+    }
     model_refusal(ctx, None)
 }
 
@@ -566,7 +605,16 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = url_refusal(ctx) {
         return Ok(Some(sentence));
     }
-    let held = held(ctx.connection(), ctx.required_str("id")?)?;
+    let id = ctx.required_str("id")?;
+    let home: Option<String> =
+        ctx.connection()
+            .query_row("SELECT parent_id FROM entity WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })?;
+    if let Some(sentence) = section_refusal(ctx, home.as_deref())? {
+        return Ok(Some(sentence));
+    }
+    let held = held(ctx.connection(), id)?;
     model_refusal(ctx, held.as_ref())
 }
 
@@ -602,6 +650,7 @@ struct AddTaskInput {
     scheduled_on: Option<String>,
     done_at: Option<String>,
     reminders: Option<Vec<i64>>,
+    section_id: Option<String>,
 }
 
 fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
@@ -629,6 +678,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             scheduled_on: input.scheduled_on.as_deref(),
             done_at: input.done_at.as_deref(),
             reminders: leads.as_deref(),
+            section: input.section_id.as_deref(),
         },
     )?;
     let series_id: Option<String> =
@@ -653,6 +703,8 @@ struct EditTaskInput {
     #[serde(default, deserialize_with = "deserialize_patch")]
     url: Option<Option<String>>,
     reminders: Option<Vec<i64>>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    section_id: Option<Option<String>>,
 }
 
 /// The columns an edit changes, written in ONE statement: the table's CHECKs judge the row after
@@ -739,6 +791,9 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             &was.url,
             url.as_deref().map(|url| url.trim().to_owned()),
         );
+    }
+    if let Some(section) = &input.section_id {
+        sets.change("section_id", &was.section_id, section.clone());
     }
     let mut changed = sets.apply(ctx, &input.id)?;
     if let Some(title) = input.title.as_deref() {
@@ -912,9 +967,9 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     let next = ctx.insert_entity_under(Kind::Task, &title, home.as_deref())?;
     connection.execute(
         "INSERT INTO task (id, status, priority, due, due_timing, zone, rule, anchor, series_id,
-                           description, position, url)
+                           description, position, url, section_id)
          SELECT ?2, 'open', priority, ?3, due_timing, zone, rule, anchor, ?4,
-                description, position, url
+                description, position, url, section_id
            FROM task WHERE id = ?1",
         rusqlite::params![id, next, next_due, series],
     )?;
@@ -1067,6 +1122,7 @@ const ADD_SCHEMA: &str = r#"{
     "parent_id": { "type": ["string", "null"], "description": "Its home: a task list or a parent task." },
     "position": { "type": "number" },
     "url": { "type": ["string", "null"], "maxLength": 2048, "description": "A link the task points at." },
+    "section_id": { "type": ["string", "null"], "description": "A section of the list it is made in." },
     "done_at": { "type": ["string", "null"], "description": "Founds the task already done, at this instant (an import of a completed item)." }
   }
 }"#;
@@ -1085,6 +1141,7 @@ const EDIT_SCHEMA: &str = r#"{
       "description": "States the task's leads: exactly these. Omitted: they stay." },
     "rule": { "type": ["string", "null"] },
     "url": { "type": ["string", "null"], "maxLength": 2048 },
+    "section_id": { "type": ["string", "null"], "description": "A section of the list it sits in; null: none." },
     "expected_rev": { "type": "integer", "minimum": 0 }
   }
 }"#;

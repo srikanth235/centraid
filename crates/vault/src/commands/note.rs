@@ -34,7 +34,8 @@
 //! ## A journal entry is a note with a day
 //!
 //! `note.journal_on` (a date; none is an ordinary note). Being `about` the owner does not make a
-//! note one, and an entry can be backdated.
+//! note one, and an entry can be backdated. An entry may carry a `mood`, the member's own word;
+//! an ordinary note has none, so clearing the day clears it.
 //!
 //! ## An asset is a child, not an item
 //!
@@ -108,11 +109,40 @@ fn live_note(ctx: &CommandCtx<'_, '_>, key: &str) -> Result<std::result::Result<
     )
 }
 
+/// A sentence when a stated mood is blank or the note would have no journal day to carry it.
+fn mood_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let Some(mood) = ctx.input.get("mood").and_then(|mood| mood.as_str()) else {
+        return Ok(None);
+    };
+    if mood.trim().is_empty() {
+        return Ok(Some("a mood needs a word; clear it instead".to_owned()));
+    }
+    let day = match ctx.input.get("journal_on") {
+        Some(day) => day.as_str().map(str::to_owned),
+        None => match ctx.optional_str("id") {
+            Some(id) => ctx
+                .connection()
+                .query_row("SELECT journal_on FROM note WHERE id = ?1", [id], |row| {
+                    row.get(0)
+                })
+                .optional()?
+                .flatten(),
+            None => None,
+        },
+    };
+    Ok(day
+        .is_none()
+        .then(|| "only a journal entry has a mood; give it a day first".to_owned()))
+}
+
 fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = body_refusal(ctx) {
         return Ok(Some(sentence));
     }
     if let Some(sentence) = day_refusal(ctx)? {
+        return Ok(Some(sentence));
+    }
+    if let Some(sentence) = mood_refusal(ctx)? {
         return Ok(Some(sentence));
     }
     home_refusal(
@@ -130,7 +160,10 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = body_refusal(ctx) {
         return Ok(Some(sentence));
     }
-    day_refusal(ctx)
+    if let Some(sentence) = day_refusal(ctx)? {
+        return Ok(Some(sentence));
+    }
+    mood_refusal(ctx)
 }
 
 fn pre_restore_version(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -162,6 +195,8 @@ pub struct Founding<'a> {
     pub notebook: Option<&'a str>,
     /// Its day when it is a journal entry.
     pub journal_on: Option<&'a str>,
+    /// An entry's mood, the member's own word; only with `journal_on`.
+    pub mood: Option<&'a str>,
 }
 
 /// Found a note: the entity in its home, the kind row, and the mentions its words compile to.
@@ -178,14 +213,15 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
         None => ctx.insert_entity_under(Kind::Note, title, new.notebook)?,
     };
     ctx.connection().execute(
-        "INSERT INTO note (id, body, format, teaching_starter, journal_on)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO note (id, body, format, teaching_starter, journal_on, mood)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
             id,
             new.body,
             new.format.unwrap_or("markdown"),
             ctx.is_teaching_starter(),
-            new.journal_on
+            new.journal_on,
+            new.mood.map(str::trim)
         ],
     )?;
     rebuild_mentions(ctx, &id, new.body)?;
@@ -200,6 +236,7 @@ struct CreateInput {
     format: Option<String>,
     notebook_id: Option<String>,
     journal_on: Option<String>,
+    mood: Option<String>,
 }
 
 fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
@@ -213,6 +250,7 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             format: input.format.as_deref(),
             notebook: input.notebook_id.as_deref(),
             journal_on: input.journal_on.as_deref(),
+            mood: input.mood.as_deref(),
         },
     )?;
     Ok(serde_json::json!({ "id": id }))
@@ -250,6 +288,9 @@ struct EditInput {
     /// Absent: leave the day; `null`: an ordinary note again; a date: a journal entry on it.
     #[serde(default, deserialize_with = "deserialize_patch")]
     journal_on: Option<Option<String>>,
+    /// Absent: leave it; `null`: clear it; a word: the entry's mood.
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    mood: Option<Option<String>>,
 }
 
 /// `note.edit`: the words, the format, the title, the journal day. A title goes through the one
@@ -267,9 +308,17 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         )? > 0;
     }
     if let Some(day) = &input.journal_on {
+        // An ordinary note has no mood: clearing the day clears it in the same statement.
         changed |= ctx.connection().execute(
-            "UPDATE note SET journal_on = ?2 WHERE id = ?1 AND journal_on IS NOT ?2",
+            "UPDATE note SET journal_on = ?2, mood = CASE WHEN ?2 IS NULL THEN NULL ELSE mood END
+              WHERE id = ?1 AND journal_on IS NOT ?2",
             rusqlite::params![input.id, day],
+        )? > 0;
+    }
+    if let Some(mood) = &input.mood {
+        changed |= ctx.connection().execute(
+            "UPDATE note SET mood = ?2 WHERE id = ?1 AND mood IS NOT ?2",
+            rusqlite::params![input.id, mood.as_deref().map(str::trim)],
         )? > 0;
     }
     if let Some(title) = input.title.as_deref() {
@@ -837,6 +886,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 body: &note.body,
                 notebook: notebook.as_deref(),
                 journal_on: day,
+                mood: day.and(note.mood.as_deref().map(str::trim)),
                 ..Founding::default()
             },
         )?;
@@ -962,7 +1012,7 @@ pub(crate) fn markdown_entries(
            UNION
            SELECT e.id FROM entity e JOIN scope s ON e.parent_id = s.id
             WHERE e.kind = ?3 AND e.deleted_at IS NULL)
-         SELECT e.id, e.title, n.body, n.journal_on, nb.title
+         SELECT e.id, e.title, n.body, n.journal_on, nb.title, n.mood
            FROM entity e JOIN note n ON n.id = e.id
            LEFT JOIN entity nb ON nb.id = e.parent_id AND nb.deleted_at IS NULL
           WHERE e.kind = ?4 AND e.deleted_at IS NULL
@@ -984,6 +1034,7 @@ pub(crate) fn markdown_entries(
                     row.get::<_, String>(2)?,
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
                 ))
             },
         )?
@@ -1000,7 +1051,7 @@ pub(crate) fn markdown_entries(
     let mut entries: Vec<Entry> = Vec::new();
     let mut refs: Vec<AssetRef> = Vec::new();
     let notes = rows.len();
-    for (id, title, body, day, book) in rows {
+    for (id, title, body, day, book, mood) in rows {
         let labels = tags
             .query_map([id.as_str(), Kind::Tag.as_str()], |row| {
                 row.get::<_, String>(0)
@@ -1020,7 +1071,8 @@ pub(crate) fn markdown_entries(
         }
         entries.push(Entry {
             path: place(&format!("{stem_used}.md")),
-            bytes: portable::markdown_of(&title, &body, &labels, day.as_deref()).into_bytes(),
+            bytes: portable::markdown_of(&title, &body, &labels, day.as_deref(), mood.as_deref())
+                .into_bytes(),
         });
         let held = assets
             .query_map([&id], |row| {
@@ -1137,7 +1189,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "body": { "type": "string" },
                 "format": { "type": "string", "enum": ["markdown", "plain"] },
                 "notebook_id": { "type": ["string", "null"] },
-                "journal_on": { "type": ["string", "null"] }
+                "journal_on": { "type": ["string", "null"] },
+                "mood": { "type": ["string", "null"], "maxLength": 100 }
               }
             }"#,
             Idempotency::Once,
@@ -1157,6 +1210,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "body": { "type": "string" },
                 "format": { "type": "string", "enum": ["markdown", "plain"] },
                 "journal_on": { "type": ["string", "null"] },
+                "mood": { "type": ["string", "null"], "maxLength": 100 },
                 "expected_rev": { "type": "integer", "minimum": 0 }
               }
             }"#,

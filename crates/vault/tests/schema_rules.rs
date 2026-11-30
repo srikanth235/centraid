@@ -2890,3 +2890,99 @@ fn every_instant_column_carries_the_clocks_form_and_the_database_refuses_the_res
          VALUES ('{thread}', 0, 'user', 'hi', 'sent', '{AT}', 'later')"
     ));
 }
+
+// ---------------------------------------------------------------------------------------------
+// O-13, O-18: a task's section is its list's; a mood is a journal entry's
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn a_tasks_section_is_one_of_the_list_it_sits_in_and_leaving_the_list_leaves_it() {
+    let w = World::new("rules_task_section");
+    let errands = w.entity(301, "task_list", "Errands");
+    let home = w.entity(302, "task_list", "Home");
+    let section = |sid: &str, list: &str, title: &str| {
+        format!(
+            "INSERT INTO task_section (id, list_id, title, created_at, updated_at)
+             VALUES ('{sid}', '{list}', '{title}', '{AT}', '{AT}')"
+        )
+    };
+    w.takes(&section("produce", &errands, "Produce"));
+    w.takes(&section("garden", &home, "Garden"));
+    w.refuses_with(&section("blank", &errands, " "), "CHECK");
+    // A section belongs to a task list, not any entity.
+    let note = w.entity(303, "note", "N");
+    w.refuses_with(&section("odd", &note, "Odd"), "FOREIGN KEY");
+    let task = id(304);
+    w.takes(&format!(
+        "INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated_at)
+         VALUES ('{task}', 'task', 'Bananas', '{errands}', 'task_list', '{AT}', '{AT}')"
+    ));
+    w.refuses_with(
+        &format!("INSERT INTO task (id, section_id) VALUES ('{task}', 'garden')"),
+        "not in the list this task is in",
+    );
+    w.takes(&format!(
+        "INSERT INTO task (id, section_id) VALUES ('{task}', 'produce')"
+    ));
+    w.refuses_with(
+        &format!("UPDATE task SET section_id = 'garden' WHERE id = '{task}'"),
+        "not in the list this task is in",
+    );
+    // Moving to another list leaves the section.
+    w.takes(&format!(
+        "UPDATE entity SET parent_id = '{home}' WHERE id = '{task}'"
+    ));
+    let held: Option<String> = w
+        .scratch
+        .vault
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT section_id FROM task WHERE id = ?1", [&task], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .expect("the task");
+    assert_eq!(held, None, "a task that left its list left its section");
+    w.takes(&format!(
+        "UPDATE task SET section_id = 'garden' WHERE id = '{task}'"
+    ));
+    // Removing a section leaves its tasks in the list with none.
+    w.takes("DELETE FROM task_section WHERE id = 'garden'");
+    let held: Option<String> = w
+        .scratch
+        .vault
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT section_id FROM task WHERE id = ?1", [&task], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .expect("the task");
+    assert_eq!(held, None);
+}
+
+#[test]
+fn only_a_journal_entry_has_a_mood_and_a_mood_is_a_word() {
+    let w = World::new("rules_note_mood");
+    let note = w.entity(311, "note", "N");
+    w.refuses_with(
+        &format!("INSERT INTO note (id, mood) VALUES ('{note}', 'calm')"),
+        "CHECK",
+    );
+    w.refuses_with(
+        &format!("INSERT INTO note (id, journal_on, mood) VALUES ('{note}', '2026-03-01', ' ')"),
+        "CHECK",
+    );
+    w.takes(&format!(
+        "INSERT INTO note (id, journal_on, mood) VALUES ('{note}', '2026-03-01', 'calm')"
+    ));
+    w.refuses_with(
+        &format!("UPDATE note SET journal_on = NULL WHERE id = '{note}'"),
+        "CHECK",
+    );
+    w.takes(&format!(
+        "UPDATE note SET journal_on = NULL, mood = NULL WHERE id = '{note}'"
+    ));
+}

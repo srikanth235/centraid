@@ -61,6 +61,7 @@ pub struct PhotoDetail {
     pub title: String,
     pub created_at: String,
     pub starred: bool,
+    pub archived: bool,
     pub arrived_via: Option<String>,
     pub arrived_label: Option<String>,
     pub blob: String,
@@ -86,6 +87,7 @@ impl PhotoDetail {
             title: row.get("title")?,
             created_at: row.get("created_at")?,
             starred: row.get("starred")?,
+            archived: row.get("archived")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
             blob: row.get("blob")?,
@@ -264,11 +266,33 @@ pub const STARRED: Read<PhotoTile> = read(
     PhotoTile::of,
 );
 
+/// The Archived shelf (O-7): library photos the member archived, the latest archived first.
+pub const ARCHIVED: Read<PhotoTile> = read(
+    ReadDecl {
+        name: "photos.archived",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, e.archived_at AS at, e.starred_at IS NOT NULL AS starred, \
+                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+              FROM entity e INDEXED BY entity_archived JOIN photo p ON p.id = e.id \
+              WHERE e.kind = 'photo' AND e.archived_at IS NOT NULL \
+                AND e.parent_id IS NULL AND e.deleted_at IS NULL \
+                AND (e.archived_at, e.id) < (:a, :b) \
+              ORDER BY e.archived_at DESC, e.id DESC LIMIT :n",
+        params: &[],
+        reads: &["entity", "photo"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc("at", "a"), desc("id", "b")],
+    },
+    PhotoTile::of,
+);
+
 pub const BY_ID: Read<PhotoDetail> = read(
     ReadDecl {
         name: "photos.by_id",
         shape: Shape::ByKey,
         sql: "SELECT entity.id, entity.title, entity.created_at, entity.starred_at IS NOT NULL AS starred, \
+                     entity.archived_at IS NOT NULL AS archived, \
                      entity.arrived_via, entity.arrived_label, photo.blob, photo.media_type, photo.form, \
                      photo.taken_at, photo.width, photo.height, photo.duration_s, photo.lat, photo.lon, \
                      photo.place_id, photo.edited_from, \
@@ -322,7 +346,8 @@ pub const ALBUMS: Read<AlbumRow> = read(
     AlbumRow::of,
 );
 
-/// The pinned shelves' counts for Collections: `starred` and `video` library photos and `place`s.
+/// The pinned shelves' counts for Collections: `starred`, `archived` and `video` library photos
+/// and `place`s.
 pub const SHELF_COUNTS: Read<Held> = read(
     ReadDecl {
         name: "photos.shelf_counts",
@@ -330,6 +355,9 @@ pub const SHELF_COUNTS: Read<Held> = read(
         sql: "SELECT 'starred' AS kind, count(*) AS count FROM entity INDEXED BY entity_starred \
               WHERE kind = 'photo' AND starred_at IS NOT NULL \
                 AND parent_id IS NULL AND deleted_at IS NULL \
+              UNION ALL SELECT 'archived', count(*) FROM entity INDEXED BY entity_archived \
+                WHERE kind = 'photo' AND archived_at IS NOT NULL \
+                  AND parent_id IS NULL AND deleted_at IS NULL \
               UNION ALL SELECT 'video', count(*) FROM photo p INDEXED BY photo_by_form \
                 JOIN entity e ON e.id = p.id \
                 WHERE p.form = 'video' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
@@ -338,7 +366,7 @@ pub const SHELF_COUNTS: Read<Held> = read(
         params: &[],
         reads: &["entity", "photo"],
         across: &[],
-        bound: 3,
+        bound: 4,
         cursor: &[],
     },
     Held::of,
@@ -500,6 +528,7 @@ pub const READS: &[ReadDecl] = &[
     BY_TAKEN.decl,
     BY_FORM.decl,
     STARRED.decl,
+    ARCHIVED.decl,
     BY_ID.decl,
     BURST.decl,
     ALBUMS.decl,
