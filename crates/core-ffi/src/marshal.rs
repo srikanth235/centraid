@@ -126,6 +126,10 @@ pub fn config_from_json(bytes: &[u8]) -> Result<CoreConfig, CoreError> {
             .and_then(serde_json::Value::as_str)
             .filter(|digest| !digest.trim().is_empty())
             .map(str::to_owned);
+        config.without_vault = parsed
+            .get("restoreDamaged")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
         return Ok(config);
     }
     let path = parsed
@@ -369,6 +373,17 @@ mod tests {
             .expect("parses");
         assert!(damaged.without_vault);
         assert_eq!(damaged.path, std::path::PathBuf::from("/data/vault.db"));
+    }
+
+    /// #1214, S-1: the damaged screen's reopen names the shelf, and the key reaches it.
+    #[test]
+    fn restore_damaged_reaches_a_shelf() {
+        let plain = config_from_json(br#"{"shelf":"/data/vaults"}"#).expect("parses");
+        assert!(!plain.without_vault);
+        let damaged =
+            config_from_json(br#"{"shelf":"/data/vaults","restoreDamaged":true}"#).expect("parses");
+        assert!(damaged.without_vault);
+        assert!(damaged.shelf.is_some());
     }
 
     #[test]

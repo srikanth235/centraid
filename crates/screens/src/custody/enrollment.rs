@@ -1035,7 +1035,9 @@ impl Held {
                 // Between targets: ask the next, or finish.
                 HeldStage::Adopted => {
                     let Some(target) = self.targets.get(self.at) else {
-                        if let Some(asking) = self.asking.take() {
+                        if self.answers.is_empty()
+                            && let Some(asking) = self.asking.take()
+                        {
                             return done(asking);
                         }
                         if self.answers.is_empty() {
@@ -1084,12 +1086,15 @@ impl Held {
                                 }
                             }
                         }
-                        Ok(answer) if !answer.offers.is_empty() => {
-                            self.asking.get_or_insert(Restored::Offer(answer.offers));
-                        }
-                        Ok(answer) if !answer.unproven.is_empty() => {
-                            self.asking
-                                .get_or_insert(Restored::Unproven(answer.unproven));
+                        Ok(answer) if !answer.offers.is_empty() || !answer.unproven.is_empty() => {
+                            if let Some((_, label)) = &self.targets[self.at].own {
+                                self.missing.push(label.clone());
+                            }
+                            self.asking.get_or_insert(if answer.offers.is_empty() {
+                                Restored::Unproven(answer.unproven)
+                            } else {
+                                Restored::Offer(answer.offers)
+                            });
                         }
                         Ok(_) => {
                             if let Some((_, label)) = &self.targets[self.at].own {

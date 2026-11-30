@@ -6,13 +6,12 @@ import SwiftUI
 /// `cargo xtask design`), and nothing here words or decides anything. The board is
 /// `design/mockups/BackupVaultDamagedOpen.dc.html`.
 struct VaultDamagedView: View {
-    @Environment(\.colorScheme) private var scheme
     @ScaledMetric(relativeTo: .title) private var titleSize = 24
     @ScaledMetric(relativeTo: .body) private var bodySize = CentraidScale.rowSize
 
     var body: some View {
         ZStack {
-            Theme.color("bg", scheme).ignoresSafeArea()
+            Surface.page.ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 0) {
                     CentraidIconView(iconKey: "AlertCircle", tint: StateColor.amber.text, size: 32)
