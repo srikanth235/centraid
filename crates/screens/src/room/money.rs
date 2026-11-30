@@ -432,7 +432,7 @@ fn month_overview(
     let planned: i64 = b
         .run(
             &reads::BUDGETS_FOR_MONTH,
-            &Args::new().text("month", &ym_string(year, month)),
+            &Args::new().text("month", ym_string(year, month)),
         )
         .map(|answer| answer.rows.iter().map(|row| row.amount_minor).sum())
         .unwrap_or(0);
