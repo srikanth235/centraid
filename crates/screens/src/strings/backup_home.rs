@@ -38,7 +38,7 @@ catalog! {
     plain background_off_ios = ("Background App Refresh is off, so Centraid only catches up when you open it.", "Background App Refresh is off, so Centraid only catches up when you open it.");
     plain background_off_android = ("Centraid cannot catch up in the background on this phone.", "Centraid cannot catch up in the background on this phone.");
 
-    // HOW BACKUP RUNS, on the Backup page under "What travels when": it is foreground work and
+    // HOW BACKUP RUNS, on the Backup page under "Wi-Fi and cellular": it is foreground work and
     // the windows the OS grants, never continuous, and a force-quit stops it until the next launch.
     plain pass_in_flight_title = ("Backing up", "Backing up");
     plain pass_posture = ("Centraid backs up while open. Your phone keeps uploading after you leave.", "Centraid backs up while open. Your phone keeps uploading after you leave.");
