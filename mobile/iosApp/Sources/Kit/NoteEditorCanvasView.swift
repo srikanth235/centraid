@@ -248,6 +248,7 @@ struct NoteEditorCanvasView: View {
     @State private var sync = NoteEditorSync()
     @State private var lastTrigger: NoteTriggerDetector.Match?
     @FocusState private var focusedField: Field?
+    @State private var bodyEditing = false
 
     init(
         editor: Centraid_Core_V1_RoomNoteEditor,
@@ -303,7 +304,7 @@ struct NoteEditorCanvasView: View {
         .modifier(OptionalIdentifier(identifier: editor.selectorID))
         .onAppear {
             if editor.focused && !editor.readOnly {
-                focusedField = localTitle.isEmpty ? .title : .body
+                if localTitle.isEmpty { focusedField = .title } else { bodyEditing = true }
             }
         }
         .onChange(of: localTitle) { _, _ in
@@ -333,7 +334,9 @@ struct NoteEditorCanvasView: View {
                     .textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
             }
-            if !localBody.isEmpty {
+            if !editor.rich.isEmpty {
+                KitRichText(lines: editor.rich, onTap: onTap)
+            } else if !localBody.isEmpty {
                 Text(localBody)
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
@@ -352,23 +355,28 @@ struct NoteEditorCanvasView: View {
                 .kitType(.hero)
                 .foregroundStyle(Surface.ink)
                 .submitLabel(.next)
-                .onSubmit { focusedField = .body }
+                .onSubmit { bodyEditing = true }
                 .accessibilityLabel(KitWords.NOTE_EDITOR_TITLE)
                 .accessibilityIdentifier("\(editor.selectorID)-title")
 
             KitHairline()
 
-            NoteBodyTextEditor(
-                text: $localBody,
-                selection: $bodySelection,
-                isFocused: Binding(
-                    get: { focusedField == .body },
-                    set: { focusedField = $0 ? .body : nil }
-                ),
-                accessibilityID: "\(editor.selectorID)-body"
-            )
-                .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
-                .accessibilityLabel(KitWords.NOTE_EDITOR_BODY)
+            if !bodyEditing && !editor.rich.isEmpty && localBody == editor.body {
+                KitRichText(lines: editor.rich, onTap: onTap)
+                    .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { bodyEditing = true }
+                    .accessibilityIdentifier("\(editor.selectorID)-rendered")
+            } else {
+                NoteBodyTextEditor(
+                    text: $localBody,
+                    selection: $bodySelection,
+                    isFocused: $bodyEditing,
+                    accessibilityID: "\(editor.selectorID)-body"
+                )
+                    .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
+                    .accessibilityLabel(KitWords.NOTE_EDITOR_BODY)
+            }
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
     }
@@ -493,7 +501,7 @@ struct NoteEditorCanvasView: View {
         let edit = NoteMarkdownFormat.apply(action, to: localBody, selection: bodySelection)
         localBody = edit.text
         bodySelection = edit.selection
-        focusedField = .body
+        bodyEditing = true
     }
 
     private func adoptRemoteIfNeeded() {

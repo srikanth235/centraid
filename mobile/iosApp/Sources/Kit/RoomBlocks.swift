@@ -979,7 +979,9 @@ struct RoomProseBlock: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if card {
+            if !prose.rich.isEmpty {
+                KitRichText(lines: prose.rich, onTap: onTap)
+            } else if card {
                 Text(prose.text)
                     .centraidType("body")
                     .foregroundStyle(Surface.body)

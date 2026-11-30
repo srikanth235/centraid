@@ -653,15 +653,29 @@ fn the_room_with_every_block_reads_as_text() {
 #[test]
 fn a_row_draws_a_chevron_only_when_its_builder_asks() {
     let mut sel = Sel::default();
-    let plain = blocks::row(&mut sel, "plain", "Taxes 2025", Handler::Tag("plain".to_owned())).build();
-    let opens = blocks::row(&mut sel, "opens", "Family", Handler::Tag("opens".to_owned()))
-        .chevron()
-        .build();
+    let plain = blocks::row(
+        &mut sel,
+        "plain",
+        "Taxes 2025",
+        Handler::Tag("plain".to_owned()),
+    )
+    .build();
+    let opens = blocks::row(
+        &mut sel,
+        "opens",
+        "Family",
+        Handler::Tag("opens".to_owned()),
+    )
+    .chevron()
+    .build();
     assert!(!plain.chevron);
     assert!(opens.chevron);
     let shown = snapshot::render(
         &room(wire::RoomKind::PushedPage, "rows")
-            .ready(vec![blocks::block(B::Row(plain)), blocks::block(B::Row(opens))])
+            .ready(vec![
+                blocks::block(B::Row(plain)),
+                blocks::block(B::Row(opens)),
+            ])
             .build(),
     );
     assert!(shown.contains("\"Family\" chevron"), "{shown}");

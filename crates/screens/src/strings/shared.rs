@@ -44,6 +44,8 @@ catalog! {
     plain autosave_edited = ("Edited", "Edited");
     plain autosave_not_saved = ("Not saved", "Not saved");
     plain autosave_saved = ("Saved", "Saved");
+    plain check_done = ("{text}, done", "{text}, done");
+    plain check_open = ("{text}, not done", "{text}, not done");
     plain autosave_saving = ("Saving…", "Saving…");
     plain back = ("Back", "Back");
     plain clock_am = ("AM", "AM");

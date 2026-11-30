@@ -637,6 +637,11 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Prose(prose) => {
+            if !prose.rich.is_empty() {
+                out.line(depth, "prose", &[]);
+                rich_of(out, depth + 1, &prose.rich);
+                return;
+            }
             out.line(depth, "prose", &[("", q(&prose.text))]);
             for span in &prose.spans {
                 out.line(
@@ -1213,6 +1218,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ],
             );
             out.line(depth + 1, "body", &[("", q(&editor.body))]);
+            rich_of(out, depth + 2, &editor.rich);
             if let Some(autosave) = &editor.autosave {
                 autosave_of(out, depth + 1, autosave);
             }
@@ -1349,6 +1355,51 @@ fn choice_of(out: &mut Out, depth: usize, head: &str, choice: &wire::RoomChoice)
                 ("selected", flag(option.selected)),
             ],
         );
+    }
+}
+
+fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
+    for line in lines {
+        let kind = match line.kind() {
+            wire::RoomRichLineKind::Heading => "heading",
+            wire::RoomRichLineKind::Bullet => "bullet",
+            wire::RoomRichLineKind::Numbered => "numbered",
+            wire::RoomRichLineKind::Check => "check",
+            wire::RoomRichLineKind::Quote => "quote",
+            wire::RoomRichLineKind::Blank => "blank",
+            _ => "para",
+        };
+        out.line(
+            depth,
+            kind,
+            &[
+                ("", line.marker.clone()),
+                ("level", num(line.level)),
+                ("depth", num(line.depth)),
+                ("done", flag(line.done)),
+                ("", sel(&line.toggle_selector_id)),
+            ],
+        );
+        for span in &line.spans {
+            let kind = match span.kind() {
+                wire::RoomRichSpanKind::Code => "code",
+                wire::RoomRichSpanKind::Link => "link",
+                wire::RoomRichSpanKind::Mention => "mention",
+                wire::RoomRichSpanKind::Missing => "missing",
+                _ => "text",
+            };
+            out.line(
+                depth + 1,
+                kind,
+                &[
+                    ("", q(&span.text)),
+                    ("bold", flag(span.bold)),
+                    ("italic", flag(span.italic)),
+                    ("hue", span.hue_key.clone()),
+                    ("", sel(&span.selector_id)),
+                ],
+            );
+        }
     }
 }
 
