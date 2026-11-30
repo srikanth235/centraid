@@ -316,3 +316,26 @@ fn a_clock_far_ahead_purges_nothing() {
     assert_eq!(held(&w), 1);
     assert_eq!(keys(&w), keys_before);
 }
+
+#[test]
+fn a_trip_through_the_trash_keeps_the_items_own_dates() {
+    let w = World::new();
+    let (id, _) = w.document("Lease", "lease");
+    let dates = |w: &World| {
+        (
+            w.one::<String>("SELECT created_at FROM entity WHERE id = ?1", &[&id]),
+            w.one::<String>("SELECT updated_at FROM entity WHERE id = ?1", &[&id]),
+        )
+    };
+    let before = dates(&w);
+    w.scratch.clock.advance_ms(3 * DAY_MS);
+    w.ok("entity.trash", json!({ "id": id }));
+    assert_eq!(dates(&w), before, "moving to the trash is not an edit");
+    w.scratch.clock.advance_ms(DAY_MS);
+    w.ok("entity.restore", json!({ "id": id }));
+    assert_eq!(
+        dates(&w),
+        before,
+        "coming back from the trash is not an edit"
+    );
+}
