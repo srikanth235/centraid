@@ -202,6 +202,7 @@ message RoomBlock {
     RoomChatThread chat_thread = 71;
     RoomIntro intro = 60;
     RoomPhotoShelves photo_shelves = 61;
+    RoomHealthMetrics health_metrics = 62;
   }
 }
 
@@ -1058,6 +1059,31 @@ message RoomPhotoShelf {
   RoomThumb cover = 4;
   RoomGlyph glyph = 5;
   string a11y_label = 6;
+}
+
+// Health's metric cards (PartHealthMetrics): wide cards one under another, then small tiles two
+// to a row. Each opens its metric.
+message RoomHealthMetrics {
+  repeated RoomHealthMetric metrics = 1;
+}
+
+message RoomHealthMetric {
+  string selector_id = 1;
+  string label = 2;
+  string icon = 3;
+  // "So far today", "Last night", "Yesterday".
+  string when = 4;
+  string value = 5;
+  string unit = 6;
+  // "Above your typical 6,900–8,100", "Typical 520", "+12% against the 30 days before".
+  string typical = 7;
+  // The typical line reads as good news (green); otherwise meta.
+  bool good = 8;
+  // The week's bars (wide cards only), in basis points of the tallest; -1 is a day with nothing.
+  // The last is today and wears the app's colour.
+  repeated int32 spark_bp = 9;
+  bool wide = 10;
+  string a11y_label = 11;
 }
 
 message RoomPhotoVerb {

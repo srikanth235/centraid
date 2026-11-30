@@ -598,6 +598,12 @@ pub fn intro(
     }))
 }
 
+/// Health's metric cards: wide cards, then small tiles two to a row.
+#[must_use]
+pub fn health_metrics(metrics: Vec<wire::RoomHealthMetric>) -> wire::RoomBlock {
+    block(B::HealthMetrics(wire::RoomHealthMetrics { metrics }))
+}
+
 /// A strip of photo shelf cards (Collections).
 #[must_use]
 pub fn photo_shelves(shelves: Vec<wire::RoomPhotoShelf>) -> wire::RoomBlock {

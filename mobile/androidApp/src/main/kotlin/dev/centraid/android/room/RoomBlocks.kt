@@ -140,6 +140,7 @@ internal fun RoomBlockView(
         block.category_grid != null -> RoomCategoryGridBlock(block.category_grid!!, onTap, modifier)
         block.intro != null -> RoomIntroBlock(block.intro!!, onTap, modifier)
         block.photo_shelves != null -> RoomPhotoShelvesBlock(block.photo_shelves!!, onTap, modifier)
+        block.health_metrics != null -> RoomHealthMetricsBlock(block.health_metrics!!, onTap, modifier)
         block.trash != null -> RoomTrashBlock(block.trash!!, onTap, modifier)
         block.confirm != null -> RoomConfirmBlock(block.confirm!!, onTap, modifier)
         block.menu != null -> RoomMenuBlock(block.menu!!, onTap, modifier)

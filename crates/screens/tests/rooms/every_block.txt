@@ -111,6 +111,8 @@ room app_place key="everything"
       primary "Get started" #intro/start
     photo_shelves
       shelf "Summer" count="48" sym="Layers" #shelf/summer
+    health_metrics
+      metric "Steps" when="So far today" value="9,108" unit="steps" typical="Above your typical 6,900–8,100" good wide spark=5000,-1,10000 sym="Footprints" #metric/steps
   status "Done" action="Undo" #status/undo
   search placeholder="Search" #search
   selection

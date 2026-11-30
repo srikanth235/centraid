@@ -31,6 +31,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::Widgets(_) => "widgets",
         B::Intro(_) => "intro",
         B::PhotoShelves(_) => "photo_shelves",
+        B::HealthMetrics(_) => "health_metrics",
         B::Trash(_) => "trash",
         B::Confirm(_) => "confirm",
         B::Menu(_) => "menu",
@@ -313,6 +314,19 @@ fn everything() -> (wire::Room, Sel) {
         cover: None,
         glyph: Some(glyph("Layers", "photos")),
         a11y_label: "Summer, 48".to_owned(),
+    }]);
+    let health = blocks::health_metrics(vec![wire::RoomHealthMetric {
+        selector_id: s.on("metric/steps", open("health/metric/steps")),
+        label: "Steps".to_owned(),
+        icon: "Footprints".to_owned(),
+        when: "So far today".to_owned(),
+        value: "9,108".to_owned(),
+        unit: "steps".to_owned(),
+        typical: "Above your typical 6,900–8,100".to_owned(),
+        good: true,
+        spark_bp: vec![5000, -1, 10000],
+        wide: true,
+        a11y_label: "Steps, 9,108".to_owned(),
     }]);
     let intro = blocks::intro(
         "Welcome",
@@ -606,6 +620,7 @@ fn everything() -> (wire::Room, Sel) {
             chat_thread,
             intro,
             shelves,
+            health,
         ])
         .build();
     (built, sel)
@@ -620,7 +635,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 33, "29 blocks and 4 canvases: {seen:?}");
+    assert_eq!(seen.len(), 34, "30 blocks and 4 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

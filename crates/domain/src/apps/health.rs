@@ -35,6 +35,8 @@ impl DayTotalRow {
 pub struct TypicalRange {
     pub lower: f64,
     pub upper: f64,
+    /// The middle day, for a single-value "Typical 520".
+    pub median: f64,
     pub observed_days: usize,
 }
 
@@ -60,6 +62,7 @@ pub fn typical_range(today: &str, observations: &[(String, f64)]) -> Option<Typi
     Some(TypicalRange {
         lower: percentile(&values, 0.25),
         upper: percentile(&values, 0.75),
+        median: percentile(&values, 0.5),
         observed_days: values.len(),
     })
 }
