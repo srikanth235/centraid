@@ -2866,5 +2866,8 @@ fn a_budget_row_tap_opens_the_budget_and_leaves_carry_over_alone() {
         text.contains("money #field/amount \"Amount\" \"$400.00\""),
         "the tapped budget opens in the form: {text}"
     );
-    assert!(text.contains("toggle #field/carry \"Carry over\" on"), "{text}");
+    assert!(
+        text.contains("toggle #field/carry \"Carry over\" on"),
+        "{text}"
+    );
 }

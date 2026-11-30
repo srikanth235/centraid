@@ -1242,7 +1242,12 @@ fn home_people_tile_and_the_list_footer_count_the_same_people() {
         .and_then(|rest| rest.split('"').next())
         .expect("the People tile has a count")
         .to_owned();
-    let list = snapshot::render(open(&handle, "people", "people", true).room.as_ref().unwrap());
+    let list = snapshot::render(
+        open(&handle, "people", "people", true)
+            .room
+            .as_ref()
+            .unwrap(),
+    );
     assert!(
         list.contains(&format!("prose \"{count} people")),
         "the footer counts the tile's {count}: {list}"
