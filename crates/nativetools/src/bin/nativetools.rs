@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! nativetools export <dir>
-//! nativetools seed <world.json> <vault path>
+//! nativetools seed <world.json> <vault path> [--today YYYY-MM-DD] [--locker-seed <128 hex>]
 //! nativetools copy <vault path> <new vault path>
 //! nativetools session <vault path> --today <YYYY-MM-DD[THH:MM]> [--me <name>]
 //!                     [--no-directory] [--no-preground] [--no-normalize] [--no-compose] [--tools sig|compact|full]
@@ -56,7 +56,7 @@ use serde_json::{Value, json};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  nativetools export <dir>\n  nativetools seed <world.json> <vault path>\n  nativetools copy <vault> <new vault>\n  \
+        "usage:\n  nativetools export <dir>\n  nativetools seed <world.json> <vault path> [--today YYYY-MM-DD] [--locker-seed <128 hex>]\n  nativetools copy <vault> <new vault>\n  \
          nativetools session <vault path> --today <YYYY-MM-DD[THH:MM]> [--me <name>] \
          [--no-directory] [--no-preground] [--no-normalize] [--no-compose] [--tools sig|compact|full] \
          [--writes run|park|shadow] [--auto-confirm]\n  \
@@ -80,7 +80,11 @@ fn main() -> ExitCode {
             }
             Err(error) => fail(&error),
         },
-        Some("seed") if args.len() == 3 => {
+        Some("seed") if args.len() >= 3 => {
+            let options = match seed_options(&args[3..]) {
+                Ok(options) => options,
+                Err(error) => return fail(&error),
+            };
             let world = match std::fs::read_to_string(&args[1])
                 .map_err(|error| error.to_string())
                 .and_then(|text| {
@@ -89,7 +93,7 @@ fn main() -> ExitCode {
                 Ok(world) => world,
                 Err(error) => return fail(&format!("reading {}: {error}", args[1])),
             };
-            match seed::seed_report(&world, Path::new(&args[2])) {
+            match seed::seed_with(&world, Path::new(&args[2]), &options) {
                 Ok((keys, dropped)) => {
                     println!(
                         "{}",
@@ -116,6 +120,27 @@ fn main() -> ExitCode {
         Some("think") if args.len() == 1 => think(),
         _ => usage(),
     }
+}
+
+fn seed_options(rest: &[String]) -> Result<seed::Options, String> {
+    let mut options = seed::Options::default();
+    let mut iter = rest.iter();
+    while let Some(flag) = iter.next() {
+        let value = iter.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--today" => options.today = Some(value.clone()),
+            "--locker-seed" => {
+                let bytes = hex::decode(value).map_err(|error| error.to_string())?;
+                options.locker_seed = Some(
+                    bytes
+                        .try_into()
+                        .map_err(|_| "--locker-seed is 128 hex digits (64 bytes)".to_owned())?,
+                );
+            }
+            other => return Err(format!("seed has no flag {other}")),
+        }
+    }
+    Ok(options)
 }
 
 fn session(path: &str, rest: &[String]) -> ExitCode {

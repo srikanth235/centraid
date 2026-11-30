@@ -16,6 +16,7 @@
 
 pub mod export;
 pub mod seed;
+mod steps;
 pub mod vaultio;
 
 pub use centraid_assist::native::{

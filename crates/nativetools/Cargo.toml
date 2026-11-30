@@ -18,12 +18,15 @@ path = "src/bin/nativetools.rs"
 
 [dependencies]
 centraid-domain = { path = "../domain" }
+centraid-identity = { path = "../identity" }
 centraid-assist = { path = "../assist" }
 centraid-ontology = { path = "../ontology" }
 centraid-search = { path = "../search" }
 centraid-vault = { path = "../vault" }
 base64.workspace = true
 blake3.workspace = true
+hex.workspace = true
+image.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true

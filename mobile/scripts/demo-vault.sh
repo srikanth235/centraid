@@ -6,15 +6,18 @@
 #   mobile/scripts/demo-vault.sh both
 #
 # The vault is founded and filled through the vault's own commands by
-# `nativetools seed` from `crates/nativetools/tests/fixtures/world.json`, so it
-# is a real vault of the current schema. It is never committed: its rows move
-# with the world's clock. Re-run it after pulling.
+# `nativetools seed` from `mobile/scripts/demo-world.json`, a world drawn from the
+# design boards (Ada Lovelace, Lunch with Ana, the October rent), so it is a real
+# vault of the current schema. Its dates are `today` offsets, resolved when this
+# runs, so the vault is as current as the day it is seeded. It is never committed.
+# Re-run it after pulling.
 #
 # The Locker and backup keys come from the public all-`abandon` recovery words.
 # A shell has no BIP-39 of its own, so this prints their seed as hex on a line
 # `CENTRAID_DEMO_SEED=<hex>`; the iOS launch environment `CENTRAID_DEV_SEED` and
 # Android's `dev.centraid.DEV_SEED` extra hand it to a DEBUG build, which never
-# reads either in a release build.
+# reads either in a release build. The seeder seals every Locker secret under the
+# key that seed derives, so the app opens them.
 #
 # CENTRAID_DEMO_DIR names the staging directory (default /tmp/centraid-demo).
 set -euo pipefail
@@ -26,7 +29,7 @@ case "$target" in
   *) echo "usage: demo-vault.sh [ios|android|both]" >&2; exit 2 ;;
 esac
 staging="${CENTRAID_DEMO_DIR:-/tmp/centraid-demo}"
-world="$root/crates/nativetools/tests/fixtures/world.json"
+world="$root/mobile/scripts/demo-world.json"
 stem="demo-vault"
 marker="centraid-demo-vault-v1"
 
@@ -42,8 +45,16 @@ if [ -e "$demo" ] || [ -L "$demo" ]; then
 fi
 mkdir -p -- "$demo"
 printf '%s\n' "$marker" > "$demo/.centraid-demo-vault"
+demo_seed="$(python3 - <<'PY'
+import hashlib
+words = " ".join(["abandon"] * 11 + ["about"])
+print(hashlib.pbkdf2_hmac("sha512", words.encode(), b"mnemonic", 2048).hex())
+PY
+)"
+echo "CENTRAID_DEMO_SEED=$demo_seed"
+
 echo "==> seeding $staging/$stem/vault.db"
-# Health has no rows in the fixture: its Summary, Trends and metric pages compare days to the
+# Health has no rows in the demo world: its Summary, Trends and metric pages compare days to the
 # weeks before them, so five weeks ending today are added here, through the same daily-total and
 # workout import the phone's store uses (`measurement.record`, `follow.health`).
 seeded_world="$staging/world.json"
@@ -81,21 +92,13 @@ world["health_days"] = world.get("health_days", []) + days
 world["workouts"] = world.get("workouts", []) + workouts
 json.dump(world, open(sys.argv[2], "w"))
 PY
-(cd "$root" && cargo run -q -p centraid-nativetools --bin nativetools -- seed "$seeded_world" "$staging/$stem/vault.db")
+(cd "$root" && cargo run -q -p centraid-nativetools --bin nativetools -- seed "$seeded_world" "$staging/$stem/vault.db" --today "$(date +%F)" --locker-seed "$demo_seed" >/dev/null)
 # The app's byte store is `vault.bytes` beside the file; the seeder keeps its
 # content store in `vault.db.blobs`, which the app's store adopts.
 if [ -d "$staging/$stem/vault.db.blobs" ]; then
   mv "$staging/$stem/vault.db.blobs" "$staging/$stem/vault.bytes"
 fi
 rm -f "$staging/$stem/vault.db-wal" "$staging/$stem/vault.db-shm"
-
-demo_seed="$(python3 - <<'PY'
-import hashlib
-words = " ".join(["abandon"] * 11 + ["about"])
-print(hashlib.pbkdf2_hmac("sha512", words.encode(), b"mnemonic", 2048).hex())
-PY
-)"
-echo "CENTRAID_DEMO_SEED=$demo_seed"
 
 place_ios() {
   local udid="${CENTRAID_SIMULATOR:-booted}"

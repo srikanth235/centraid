@@ -166,6 +166,7 @@ pub struct Handle {
     pub registry: Registry,
     pub clock: SetClock,
     pub path: PathBuf,
+    locker_key: [u8; 32],
 }
 
 impl Handle {
@@ -195,6 +196,7 @@ impl Handle {
             registry,
             clock,
             path: path.to_path_buf(),
+            locker_key: HARNESS_LOCKER_KEY,
         })
     }
 
@@ -211,6 +213,7 @@ impl Handle {
             registry,
             clock,
             path: path.to_path_buf(),
+            locker_key: HARNESS_LOCKER_KEY,
         })
     }
 
@@ -379,7 +382,12 @@ impl Handle {
             .vault
             .locker_generation()
             .map_err(|error| error.to_string())?;
-        Ok((key_id, HARNESS_LOCKER_KEY.to_vec()))
+        Ok((key_id, self.locker_key.to_vec()))
+    }
+
+    /// Seal every secret written from here on under `key` instead of the harness key.
+    pub const fn seal_under(&mut self, key: [u8; 32]) {
+        self.locker_key = key;
     }
 
     fn sealed(&self, name: &str, input: serde_json::Value) -> Result<serde_json::Value, String> {

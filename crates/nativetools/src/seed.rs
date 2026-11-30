@@ -7,11 +7,20 @@ use crate::dates::Stamp;
 use crate::meta::Kind;
 use crate::vaultio::{Handle, SetClock, millis_of};
 
-struct Seeder {
-    handle: Handle,
+pub(crate) struct Seeder {
+    pub(crate) handle: Handle,
     keys: BTreeMap<String, (Kind, String)>,
-    cursor: i64,
+    loose: BTreeMap<String, String>,
+    pub(crate) cursor: i64,
     dropped: Vec<String>,
+}
+
+const DEMO_VAULT_INDEX: u32 = 0;
+
+#[derive(Default)]
+pub struct Options {
+    pub today: Option<String>,
+    pub locker_seed: Option<[u8; 64]>,
 }
 
 fn at(text: &str) -> Result<i64, String> {
@@ -64,8 +73,28 @@ impl Seeder {
         Ok(())
     }
 
-    fn mint(&self) -> String {
+    pub(crate) fn mint(&self) -> String {
         centraid_vault::Ids::next(self.handle.vault.ids())
+    }
+
+    pub(crate) fn reference(&self, name: &str) -> Result<String, String> {
+        self.loose
+            .get(name)
+            .or_else(|| self.keys.get(name).map(|(_, id)| id))
+            .cloned()
+            .ok_or_else(|| format!("no step or row has the key \"{name}\""))
+    }
+
+    pub(crate) fn bind(&mut self, key: &str, kind: Option<&str>, id: String) -> Result<(), String> {
+        if self.loose.contains_key(key) || self.keys.contains_key(key) {
+            return Err(format!("the key \"{key}\" is used twice"));
+        }
+        if let Some(kind) = kind.and_then(Kind::parse) {
+            self.keys.insert(key.to_owned(), (kind, id));
+        } else {
+            self.loose.insert(key.to_owned(), id);
+        }
+        Ok(())
     }
 
     fn key(&mut self, row: &Value, kind: Kind, id: String) -> Result<(), String> {
@@ -93,7 +122,7 @@ impl Seeder {
         Ok(id.clone())
     }
 
-    fn run(&self, command: &str, input: Value) -> Result<Value, String> {
+    pub(crate) fn run(&self, command: &str, input: Value) -> Result<Value, String> {
         self.handle.must(command, input)
     }
 
@@ -142,6 +171,7 @@ const SECTIONS: &[&str] = &[
     "rules",
     "budgets",
     "links",
+    "steps",
 ];
 
 fn reject_unknown_sections(world: &Value) -> Result<(), String> {
@@ -169,7 +199,28 @@ pub fn seed(world: &Value, path: &Path) -> Result<Value, String> {
 }
 
 pub fn seed_report(world: &Value, path: &Path) -> Result<(Value, Vec<String>), String> {
+    seed_with(world, path, &Options::default())
+}
+
+pub fn seed_with(
+    world: &Value,
+    path: &Path,
+    options: &Options,
+) -> Result<(Value, Vec<String>), String> {
     reject_unknown_sections(world)?;
+    let today = match options.today.as_deref().or_else(|| str_of(world, "today")) {
+        Some(text) => text
+            .get(..10)
+            .unwrap_or(text)
+            .parse::<jiff::civil::Date>()
+            .map_err(|error| format!("today is YYYY-MM-DD: {error}"))?,
+        None => jiff::Timestamp::now()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date(),
+    };
+    let mut world = world.clone();
+    crate::steps::relative(&mut world, today);
+    let world = &world;
     let me = str_of(world, "me").unwrap_or("Me");
     let epoch = at(str_of(world, "epoch").unwrap_or("2026-01-01T09:00"))?;
     let clock = SetClock::at(epoch);
@@ -180,11 +231,20 @@ pub fn seed_report(world: &Value, path: &Path) -> Result<(Value, Vec<String>), S
             "currency is a three-letter ISO code, not \"{currency}\""
         ));
     }
-    let handle = Handle::create_in(path, clock, &seed, me, &currency)?;
+    let mut handle = Handle::create_in(path, clock, &seed, me, &currency)?;
+    if let Some(bytes) = options.locker_seed {
+        let key = centraid_identity::derive::derive_locker_key(
+            &centraid_identity::phrase::Seed::from_bytes(bytes),
+            DEMO_VAULT_INDEX,
+        )
+        .map_err(|error| error.to_string())?;
+        handle.seal_under(*key.as_bytes());
+    }
     let founded = crate::world::World::load(&handle)?;
     let mut seeder = Seeder {
         handle,
         keys: BTreeMap::new(),
+        loose: BTreeMap::new(),
         cursor: epoch,
         dropped: Vec::new(),
     };
@@ -694,6 +754,9 @@ pub fn seed_report(world: &Value, path: &Path) -> Result<(Value, Vec<String>), S
             "edge.add",
             json!({"from": from_id, "rel": "about", "to": to_id}),
         )?;
+    }
+    for step in rows(world, "steps") {
+        crate::steps::run(&mut seeder, step)?;
     }
     states(&mut seeder, world)?;
     let keys: Map<String, Value> = seeder
