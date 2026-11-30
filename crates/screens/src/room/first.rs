@@ -243,6 +243,12 @@ pub fn settings(store: &str) -> Handler {
     Handler::Tag(format!("follow:settings:{}", system(store)))
 }
 
+/// Whether this phone already follows the store, so a tap has nothing left to ask.
+#[must_use]
+pub fn following(door: &dyn Door, store: &str) -> bool {
+    super::follow::status(door, system(store)).is_some_and(|status| status.enrolled)
+}
+
 /// Whether the member refused (or the OS restricts) the permission this store needs.
 #[must_use]
 pub fn refused(door: &dyn Door, store: &str) -> bool {

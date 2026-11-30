@@ -473,7 +473,8 @@ impl Home {
             } else {
                 home_words::tile_empty_health_connect(EN)
             };
-            return Self::empty(b, widget, "health", false, &teach, &teach, &teach);
+            let quiet = words::home_health_tile(EN);
+            return Self::empty(b, widget, "health", false, &quiet, &teach, &teach);
         }
         let caption = if figure.is_empty() {
             String::new()
@@ -666,7 +667,7 @@ impl Home {
     ) -> String {
         if !has && first::refused(b.door, store) {
             refused.to_owned()
-        } else if has {
+        } else if has || first::following(b.door, store) {
             quiet.to_owned()
         } else {
             teach.to_owned()
@@ -682,7 +683,7 @@ impl Home {
             Handler::Open(app.to_owned())
         } else if first::refused(b.door, store) {
             first::settings(store)
-        } else if self.importable(b, store) {
+        } else if self.importable(b, store) && !first::following(b.door, store) {
             first::import(store)
         } else {
             Handler::Open(app.to_owned())

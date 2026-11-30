@@ -827,3 +827,37 @@ fn android_has_no_reminders_source_and_its_first_open_offers_no_import() {
     let ios = open("ios");
     assert!(ios.contains("#first/reminders/action"), "{ios}");
 }
+
+#[test]
+fn a_followed_store_with_nothing_yet_opens_its_app_from_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    handle
+        .command("task.add", &json!({ "title": "Past day one" }), "past-day-one")
+        .expect("a reminder ends day one");
+    let mut shell = Shell::new(&handle);
+    shell.open("home");
+    assert!(shell.rendered().contains("Connect Apple Health"), "{}", shell.rendered());
+    shell.tap_id("tile/health");
+    let ask = shell.pump().remove(0);
+    assert!(read_of(&ask).ask_permission);
+    let empty = json!({ "workouts": {
+        "origin": { "ref": "store:apple-health", "label": "Apple Health", "cursor": "a-1" },
+        "records": [], "complete": true } });
+    shell.answer(&ask, wire::FollowGrant::Granted, empty);
+    shell.pump();
+
+    shell.open("home");
+    let home = shell.rendered();
+    assert!(
+        !home.contains("Connect Apple Health"),
+        "a connected Health does not ask to connect: {home}"
+    );
+    shell.tap_id("tile/health");
+    assert!(shell.pump().is_empty(), "no second ask");
+    assert_eq!(
+        shell.room.as_ref().unwrap().room.as_ref().unwrap().key,
+        "health",
+        "the tile opens Health"
+    );
+}
