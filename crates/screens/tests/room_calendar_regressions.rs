@@ -1847,3 +1847,55 @@ fn event_editor_shows_a_winter_event_at_its_winter_wall_time_in_a_dst_zone() {
     assert_eq!(form_moment(&form, "field/starts").value, "2027-01-12T10:00");
     assert_eq!(form_moment(&form, "field/ends").value, "2027-01-12T11:00");
 }
+
+#[test]
+fn edit_this_day_loads_the_occurrence_start_and_end() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let floating = "01900000-0000-7000-8000-000000000604";
+    let zoned = "01900000-0000-7000-8000-000000000605";
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": floating, "title": "Team standup", "timing": "floating",
+            "starts": "2026-11-30T09:30", "ends": "2026-11-30T10:15",
+            "rule": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+        }),
+        "seed-standup",
+    );
+    command(
+        &handle,
+        "event.propose",
+        serde_json::json!({
+            "id": zoned, "title": "Zoned standup", "timing": "zoned", "zone": "Asia/Kolkata",
+            "starts": "2026-11-30T04:00:00.000Z", "ends": "2026-11-30T04:45:00.000Z",
+            "rule": "FREQ=DAILY"
+        }),
+        "seed-zoned-standup",
+    );
+
+    let detail = open_room(
+        &handle,
+        &format!("calendar/event/{floating}/occurrence/2026-12-02T09:30"),
+        "Asia/Kolkata",
+    );
+    let editor = send(&handle, detail.instance, tap("menu/edit"));
+    assert_eq!(
+        form_moment(&editor, "field/starts").value,
+        "2026-12-02T09:30"
+    );
+    assert_eq!(form_moment(&editor, "field/ends").value, "2026-12-02T10:15");
+
+    let detail = open_room(
+        &handle,
+        &format!("calendar/event/{zoned}/occurrence/2026-12-02T04:00:00.000Z"),
+        "Asia/Kolkata",
+    );
+    let editor = send(&handle, detail.instance, tap("menu/edit"));
+    assert_eq!(
+        form_moment(&editor, "field/starts").value,
+        "2026-12-02T09:30"
+    );
+    assert_eq!(form_moment(&editor, "field/ends").value, "2026-12-02T10:15");
+}

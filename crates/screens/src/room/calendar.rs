@@ -428,28 +428,6 @@ fn local_wall(door: &dyn Door, value: &str, timing: &str) -> Option<String> {
     }
 }
 
-fn wall_in_named_zone(value: &str, zone_name: &str) -> Option<String> {
-    let millis = centraid_vault::time::recurrence::parse_instant_ms(value)?;
-    let zone = centraid_vault::time::FireZone::named(zone_name).ok()?;
-    Some(centraid_domain::civil::civil_minute(
-        zone.zoned_parts(millis),
-    ))
-}
-
-fn local_wall_in_zone(
-    door: &dyn Door,
-    value: &str,
-    timing: &str,
-    zone: Option<&str>,
-) -> Option<String> {
-    if timing == "zoned" {
-        zone.and_then(|name| wall_in_named_zone(value, name))
-            .or_else(|| zone.is_none().then(|| door.wall_time(value)).flatten())
-    } else {
-        Some(value.to_owned())
-    }
-}
-
 fn inherited_occurrence_end(
     start: &str,
     series_start: &str,
@@ -467,25 +445,6 @@ fn task_local_due(task: &task_reads::TaskSummary, door: &dyn Door) -> Option<Str
     } else {
         Some(due.to_owned())
     }
-}
-
-fn resolve_wall_in_zone(
-    door: &dyn Door,
-    wall: &str,
-    zone_name: Option<&str>,
-) -> Result<String, Refused> {
-    let zone = if let Some(name) = zone_name {
-        centraid_vault::time::FireZone::named(name)
-            .map_err(|_| Refused(shared::date_invalid(EN)))?
-    } else {
-        door.time_zone()
-            .ok_or_else(|| Refused(shared::date_invalid(EN)))?
-    };
-    let wall = centraid_vault::time::zone::parse_wall_iso(wall)
-        .ok_or_else(|| Refused(shared::date_invalid(EN)))?;
-    zone.resolve_wall_time(wall)
-        .map(|resolved| resolved.instant)
-        .ok_or_else(|| Refused(shared::date_invalid(EN)))
 }
 
 fn event_segment(
@@ -3100,17 +3059,25 @@ impl RoomScreen for OccurrenceTimeForm {
                 Ok(values) => values,
                 Err(error) => return failed(b, &error.0),
             };
-            let starts =
-                local_wall_in_zone(b.door, &effective.0, &effective.2, effective.3.as_deref())
-                    .unwrap_or_else(|| effective.0.clone());
-            let ends = effective
+            let wall = |value: &str| {
+                civil::editor_wall(
+                    value,
+                    &effective.2,
+                    effective.3.as_deref(),
+                    b.door.time_zone(),
+                )
+            };
+            let Some(starts) = wall(&effective.0) else {
+                return failed(b, &shared::date_invalid(EN));
+            };
+            let Some(ends) = effective
                 .1
                 .as_deref()
-                .map(|value| {
-                    local_wall_in_zone(b.door, value, &effective.2, effective.3.as_deref())
-                        .unwrap_or_else(|| value.to_owned())
-                })
-                .unwrap_or_default();
+                .map(wall)
+                .unwrap_or(Some(String::new()))
+            else {
+                return failed(b, &shared::date_invalid(EN));
+            };
             self.expected_rev = Some(revision.seq);
             self.expected_current = occurrence_expected_current(exception.as_ref());
             self.event_title.clone_from(&event.title);
@@ -3249,7 +3216,8 @@ impl RoomScreen for OccurrenceTimeForm {
                     } else if timing == "floating" {
                         centraid_vault::time::zone::parse_wall_iso(&value).is_some()
                     } else {
-                        resolve_wall_in_zone(e.door, &value, self.zone.as_deref()).is_ok()
+                        civil::editor_instant(&value, self.zone.as_deref(), e.door.time_zone())
+                            .is_some()
                     };
                     if value.is_empty() || !valid {
                         self.starts_error = Some(shared::date_invalid(EN));
@@ -3294,7 +3262,8 @@ impl RoomScreen for OccurrenceTimeForm {
                     } else if timing == "floating" {
                         centraid_vault::time::zone::parse_wall_iso(&value).is_some()
                     } else {
-                        resolve_wall_in_zone(e.door, &value, self.zone.as_deref()).is_ok()
+                        civil::editor_instant(&value, self.zone.as_deref(), e.door.time_zone())
+                            .is_some()
                     };
                     if !valid {
                         self.ends_error = Some(shared::date_invalid(EN));
@@ -3355,7 +3324,8 @@ impl RoomScreen for OccurrenceTimeForm {
                     } else if target_timing == "floating" {
                         centraid_vault::time::zone::parse_wall_iso(value).is_some()
                     } else {
-                        resolve_wall_in_zone(e.door, value, self.zone.as_deref()).is_ok()
+                        civil::editor_instant(value, self.zone.as_deref(), e.door.time_zone())
+                            .is_some()
                     }
                 };
                 if !valid(starts) {
@@ -3376,8 +3346,8 @@ impl RoomScreen for OccurrenceTimeForm {
                     "expected_current": self.expected_current,
                     "preserve_exact": true,
                     "timing": target_timing,
-                    "starts": if self.all_day { starts.get(..10).unwrap_or(starts).to_owned() } else if target_timing == "floating" { starts.to_owned() } else { match resolve_wall_in_zone(e.door, starts, self.zone.as_deref()) { Ok(value) => value, Err(error) => return Outcome::refuse(&error.0) } },
-                    "ends": if ends.is_empty() { Value::Null } else if self.all_day { json!(ends.get(..10).unwrap_or(ends)) } else if target_timing == "floating" { json!(ends) } else { match resolve_wall_in_zone(e.door, ends, self.zone.as_deref()) { Ok(value) => json!(value), Err(error) => return Outcome::refuse(&error.0) } },
+                    "starts": if self.all_day { starts.get(..10).unwrap_or(starts).to_owned() } else if target_timing == "floating" { starts.to_owned() } else { match civil::editor_instant(starts, self.zone.as_deref(), e.door.time_zone()) { Some(value) => value, None => return Outcome::refuse(&shared::date_invalid(EN)) } },
+                    "ends": if ends.is_empty() { Value::Null } else if self.all_day { json!(ends.get(..10).unwrap_or(ends)) } else if target_timing == "floating" { json!(ends) } else { match civil::editor_instant(ends, self.zone.as_deref(), e.door.time_zone()) { Some(value) => json!(value), None => return Outcome::refuse(&shared::date_invalid(EN)) } },
                     "zone": if target_timing == "zoned" { self.zone.clone().or_else(|| e.door.time_zone().map(|zone| zone.name().to_owned())) } else { None },
                 });
                 if payload["expected_rev"].is_null() || payload["expected_current"].is_null() {
@@ -4729,7 +4699,7 @@ impl RoomScreen for PurgeConfirm {
 
 #[cfg(test)]
 mod occurrence_time_tests {
-    use super::{Act, Door, Refused, event_segment, inherited_occurrence_end, wall_in_named_zone};
+    use super::{Act, Door, Refused, event_segment, inherited_occurrence_end};
     use crate::room::door::Done;
     use centraid_domain::apps::calendar::EventSummary;
 
@@ -4794,7 +4764,13 @@ mod occurrence_time_tests {
             None
         );
         assert_eq!(
-            wall_in_named_zone("2026-11-01T05:30:00.000Z", "America/New_York").as_deref(),
+            crate::kit::civil::editor_wall(
+                "2026-11-01T05:30:00.000Z",
+                "zoned",
+                Some("America/New_York"),
+                None
+            )
+            .as_deref(),
             Some("2026-11-01T01:30")
         );
     }
