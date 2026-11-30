@@ -121,6 +121,26 @@ fn at(haystack: &str, needle: &str) -> usize {
         .unwrap_or_else(|| panic!("{needle:?} not in:\n{haystack}"))
 }
 
+fn quick_field(shown: &wire::RoomShown) -> (String, u64) {
+    let Some(wire::room::State::Ready(ready)) =
+        shown.room.as_ref().and_then(|room| room.state.clone())
+    else {
+        panic!("a ready room");
+    };
+    for block in ready.blocks {
+        if let Some(wire::room_block::Kind::Form(form)) = block.kind {
+            for field in form.fields {
+                if field.selector_id == "field/quick"
+                    && let Some(wire::room_field::Input::Text(text)) = field.input
+                {
+                    return (text.value, text.rev);
+                }
+            }
+        }
+    }
+    panic!("no quick add field");
+}
+
 fn seed_errands(handle: &Handle) {
     cmd(
         handle,
@@ -240,14 +260,17 @@ fn quick_add_files_into_the_list_and_a_new_section_lands_under_it() {
     seed_errands(&handle);
 
     let list = open(&handle, &format!("reminders/list/{ERRANDS}"));
-    assert!(!text(&list).contains("key verb"), "no Done until typing");
+    assert!(!text(&list).contains("#key/done"), "no Done until typing");
     let typed = send(
         &handle,
         list.instance,
         text_change("field/quick", 1, "Eggs"),
     );
     let typed_page = text(&typed);
-    assert!(typed_page.contains("\"Done\" #key/done"), "{typed_page}");
+    assert!(
+        typed_page.contains("key add sym=\"Check\" \"Done\" #key/done"),
+        "the ink Done key:\n{typed_page}"
+    );
     let added = send(&handle, list.instance, tap("quick/add"));
     let status = added
         .room
@@ -257,6 +280,11 @@ fn quick_add_files_into_the_list_and_a_new_section_lands_under_it() {
     assert_eq!(status.sentence, "Reminder added");
     let page = text(&added);
     assert!(page.contains("\"Eggs\""), "{page}");
+    let (typed_value, typed_rev) = quick_field(&typed);
+    let (value, rev) = quick_field(&added);
+    assert_eq!(typed_value, "Eggs");
+    assert_eq!(value, "");
+    assert!(rev > typed_rev, "the shell adopts the cleared field");
     assert!(
         !page.contains("key verb"),
         "the field is empty again:\n{page}"

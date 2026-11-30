@@ -1128,8 +1128,8 @@ impl RoomScreen for InboxList {
             page.key(
                 &mut b.sel,
                 "key/done",
-                wire::RoomKeyRole::Verb,
-                "",
+                wire::RoomKeyRole::Add,
+                "Check",
                 &words::quick_add_done(EN),
                 Handler::Tag("quick:add".to_owned()),
             )
@@ -1230,7 +1230,9 @@ fn quick_add_commit(e: &mut Event<'_>, parent: Option<&str>) -> Outcome {
     }
     match e.door.act(&Act::new("task.add", input)) {
         Ok(done) => {
-            e.ui.fields.reset(QUICK, "");
+            if let Some(field) = e.ui.fields.get_mut(QUICK) {
+                field.set("");
+            }
             Outcome::done(&words::status_task_created(EN), done.undo)
         }
         Err(refused) => Outcome::refuse(&refused.0),
@@ -1509,8 +1511,8 @@ impl RoomScreen for TaskListDetail {
             page.key(
                 &mut b.sel,
                 "key/done",
-                wire::RoomKeyRole::Verb,
-                "",
+                wire::RoomKeyRole::Add,
+                "Check",
                 &words::quick_add_done(EN),
                 Handler::Tag("quick:add".to_owned()),
             )
