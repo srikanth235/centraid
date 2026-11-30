@@ -138,7 +138,7 @@ fn chat_item(
     }
 }
 
-fn app_of_kind(kind: &str) -> (&'static str, String) {
+pub(crate) fn app_of_kind(kind: &str) -> (&'static str, String) {
     match kind {
         "event" | "calendar" => ("calendar", home_words::app_calendar(EN)),
         "task" | "task_list" | "list" => ("reminders", home_words::app_reminders(EN)),

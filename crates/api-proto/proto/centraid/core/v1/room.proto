@@ -616,6 +616,48 @@ message RoomLinkSpan {
 message RoomProse {
   string text = 1;
   repeated RoomLinkSpan spans = 2;
+  // Markdown read into lines (`kit::rich_text`); when set, a shell draws these instead of `text`.
+  repeated RoomRichLine rich = 3;
+}
+
+enum RoomRichLineKind {
+  ROOM_RICH_LINE_KIND_UNSPECIFIED = 0;
+  ROOM_RICH_LINE_KIND_PARAGRAPH = 1;
+  ROOM_RICH_LINE_KIND_HEADING = 2;
+  ROOM_RICH_LINE_KIND_BULLET = 3;
+  ROOM_RICH_LINE_KIND_NUMBERED = 4;
+  ROOM_RICH_LINE_KIND_CHECK = 5;
+  ROOM_RICH_LINE_KIND_QUOTE = 6;
+  ROOM_RICH_LINE_KIND_BLANK = 7;
+}
+
+enum RoomRichSpanKind {
+  ROOM_RICH_SPAN_KIND_UNSPECIFIED = 0;
+  ROOM_RICH_SPAN_KIND_TEXT = 1;
+  ROOM_RICH_SPAN_KIND_CODE = 2;
+  ROOM_RICH_SPAN_KIND_LINK = 3;
+  ROOM_RICH_SPAN_KIND_MENTION = 4;
+  ROOM_RICH_SPAN_KIND_MISSING = 5;
+}
+
+message RoomRichSpan {
+  RoomRichSpanKind kind = 1;
+  string text = 2;
+  bool bold = 3;
+  bool italic = 4;
+  string hue_key = 5;
+  string selector_id = 6;
+}
+
+message RoomRichLine {
+  RoomRichLineKind kind = 1;
+  uint32 level = 2;
+  uint32 depth = 3;
+  string marker = 4;
+  bool done = 5;
+  string toggle_selector_id = 6;
+  string a11y_label = 7;
+  repeated RoomRichSpan spans = 8;
 }
 
 enum RoomMediaKind {
@@ -1124,6 +1166,7 @@ message RoomNoteEditor {
   RoomAutosave autosave = 8;
   RoomNoteMentionSuggest suggest = 9;
   repeated RoomMedia assets = 10;
+  repeated RoomRichLine rich = 11;
 }
 
 enum RoomChartMark {

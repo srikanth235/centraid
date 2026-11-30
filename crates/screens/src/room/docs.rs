@@ -12,6 +12,7 @@ use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use crate::kit::rich_text;
 use crate::strings::{Locale, docs as words, fill, home as home_words, shared};
 
 pub const DOCS: &str = "docs";
@@ -1450,6 +1451,51 @@ struct DocDetail {
     id: String,
 }
 
+/// A document whose text is Markdown, read as such; any other text is drawn as written.
+fn is_markdown(media_type: &str, title: &str) -> bool {
+    let lower = title.to_ascii_lowercase();
+    media_type.to_ascii_lowercase().contains("markdown")
+        || lower.ends_with(".md")
+        || lower.ends_with(".markdown")
+}
+
+impl DocDetail {
+    /// Flip one checklist item in the document's text and save it as an edit of the document.
+    fn toggle(&mut self, e: &mut Event<'_>, line: &str) -> Outcome {
+        let Ok(reader) = e.door.reader() else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let doc = reader
+            .run(&reads::BY_ID, &Args::new().text("id", &self.id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next());
+        let rev = reader
+            .run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            )
+            .ok()
+            .and_then(|answer| answer.rows.first().map(|row| row.seq));
+        let flipped = doc.as_ref().and_then(|doc| {
+            let body = doc.body_text.as_deref()?;
+            rich_text::toggle(body, line.parse().ok()?)
+        });
+        let (Some(doc), Some(rev), Some(body)) = (doc, rev, flipped) else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let input = json!({
+            "id": self.id,
+            "title": doc.title,
+            "body_text": body,
+            "expected_rev": rev,
+        });
+        match e.door.act(&Act::new("document.edit", input).quiet()) {
+            Ok(done) => Outcome::done(&words::doc_saved(EN), done.undo),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
 impl RoomScreen for DocDetail {
     fn key(&self) -> String {
         format!("docs/doc/{}", self.id)
@@ -1480,6 +1526,32 @@ impl RoomScreen for DocDetail {
         };
 
         let mut content = Vec::new();
+        if let Some(body) = doc.body_text.as_deref().filter(|s| !s.is_empty()) {
+            if is_markdown(&doc.media_type, &doc.title) {
+                let mut check = |sel: &mut Sel, line: usize| -> String {
+                    sel.on(
+                        format!("check/{line}"),
+                        Handler::Tag(format!("check:{line}")),
+                    )
+                };
+                let rich = rich_text::wire_lines(
+                    &mut b.sel,
+                    body,
+                    |_, _| rich_text::LinkTarget {
+                        kind: wire::RoomRichSpanKind::Link,
+                        hue_key: String::new(),
+                        selector_id: String::new(),
+                    },
+                    doc.media_type
+                        .to_ascii_lowercase()
+                        .starts_with("text/")
+                        .then_some(&mut check as rich_text::CheckSelector<'_>),
+                );
+                content.push(blocks::rich_prose(body, rich));
+            } else {
+                content.push(blocks::prose(body));
+            }
+        }
         let facts = vec![
             blocks::fact(
                 &words::fact_type(EN),
@@ -1507,10 +1579,6 @@ impl RoomScreen for DocDetail {
                 .block(blocks::facts(facts))
                 .into_block(),
         );
-
-        if let Some(body) = doc.body_text.as_deref().filter(|s| !s.is_empty()) {
-            content.push(blocks::prose(body));
-        }
 
         if let Ok(head) = b.run(
             &entity_reads::REVISION_HEAD,
@@ -1675,6 +1743,9 @@ impl RoomScreen for DocDetail {
         }
         if let Some(out) = super::export::handle(e, tag, input) {
             return out;
+        }
+        if let Some(line) = tag.strip_prefix("check:") {
+            return self.toggle(e, line);
         }
         match tag {
             "download" => {

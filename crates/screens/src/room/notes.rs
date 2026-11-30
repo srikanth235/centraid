@@ -13,6 +13,7 @@ use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use crate::kit::rich_text;
 use crate::strings::{Locale, fill, home as home_words, notes as words, shared};
 
 pub const NOTES: &str = "notes";
@@ -427,6 +428,61 @@ fn build_note_row(
     row.into_block()
 }
 
+/// The body read into lines, each `[[title]]` resolved through the note's mention rows: a person
+/// is a mention chip, another item a link in its app's colour, a title nothing carries a missing
+/// link. A title the rows do not hold yet (words not saved) is a plain link.
+fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::RoomRichLine> {
+    let mut targets: BTreeMap<String, Option<(String, String)>> = BTreeMap::new();
+    if let Some(id) = id
+        && let Ok(rows) = b.run(&reads::MENTIONS, &Args::new().text("id", id))
+    {
+        for row in rows.rows {
+            let target = row.to_id.zip(row.target_kind);
+            let slot = targets
+                .entry(row.wikilink.to_ascii_lowercase())
+                .or_insert(None);
+            if slot.is_none() {
+                *slot = target;
+            }
+        }
+    }
+    let mut check = |sel: &mut Sel, line: usize| -> String {
+        sel.on(
+            format!("check/{line}"),
+            Handler::Tag(format!("check:{line}")),
+        )
+    };
+    rich_text::wire_lines(
+        &mut b.sel,
+        body,
+        |sel, title| match targets.get(&title.to_ascii_lowercase()) {
+            Some(Some((to_id, kind))) => rich_text::LinkTarget {
+                kind: if kind == "person" {
+                    wire::RoomRichSpanKind::Mention
+                } else {
+                    wire::RoomRichSpanKind::Link
+                },
+                hue_key: super::chat::app_of_kind(kind).0.to_owned(),
+                selector_id: sel.on(
+                    format!("link/{to_id}"),
+                    Handler::Open(super::home::route_for_entity(kind, to_id)),
+                ),
+            },
+            Some(None) => rich_text::LinkTarget {
+                kind: wire::RoomRichSpanKind::Missing,
+                hue_key: String::new(),
+                selector_id: String::new(),
+            },
+            None => rich_text::LinkTarget {
+                kind: wire::RoomRichSpanKind::Link,
+                hue_key: String::new(),
+                selector_id: String::new(),
+            },
+        },
+        Some(&mut check),
+    )
+}
+
 /// The first line of the body that is not the title, as plain words: list, checklist, quote
 /// and heading marks dropped, a `[[link]]` as its words.
 fn snippet_of(head: &str, title: &str) -> String {
@@ -479,10 +535,12 @@ fn note_display_title(title: &str, body: &str) -> String {
     if !title.is_empty() {
         return title.chars().take(MAX_NAME_CHARS).collect();
     }
-    let fallback: String = body
-        .split('\n')
-        .next()
+    let first = body.split('\n').next().unwrap_or_default();
+    let fallback: String = rich_text::parse(first)
+        .first()
+        .map(rich_text::Line::words)
         .unwrap_or_default()
+        .trim()
         .chars()
         .take(MAX_NAME_CHARS)
         .collect();
@@ -1677,6 +1735,7 @@ impl RoomScreen for NoteEditor {
             }
         });
 
+        let rich = rich_lines(b, self.id.as_deref(), &self.body);
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
         let editor_block = blocks::note_editor(wire::RoomNoteEditor {
             selector_id: editor_sel,
@@ -1685,7 +1744,7 @@ impl RoomScreen for NoteEditor {
             rev: self.rev,
             base_revision_id: base_rev,
             read_only: false,
-            focused: true,
+            focused: self.body.is_empty(),
             autosave: Some(wire::RoomAutosave {
                 phase: self.autosave_phase as i32,
                 label: self.autosave_label.clone(),
@@ -1695,6 +1754,7 @@ impl RoomScreen for NoteEditor {
             }),
             suggest,
             assets: assets_blocks,
+            rich,
         });
 
         let mut blocks_out = vec![editor_block];
@@ -1815,6 +1875,18 @@ impl RoomScreen for NoteEditor {
                 }
                 _ => {}
             }
+        }
+        if let Some(line) = tag.strip_prefix("check:") {
+            let flipped = line
+                .parse()
+                .ok()
+                .and_then(|line| rich_text::toggle(&self.body, line));
+            let Some(body) = flipped else {
+                return Outcome::refuse(&shared::read_failed(EN));
+            };
+            self.body = body;
+            self.rev += 1;
+            return self.autosave(e);
         }
         if let Some(title) = tag.strip_prefix("suggest:") {
             if let Some((trigger, query)) = self.trigger.take() {

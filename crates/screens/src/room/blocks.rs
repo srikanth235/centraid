@@ -466,6 +466,17 @@ pub fn prose(text: &str) -> wire::RoomBlock {
     block(B::Prose(wire::RoomProse {
         text: text.to_owned(),
         spans: Vec::new(),
+        rich: Vec::new(),
+    }))
+}
+
+/// Prose read as Markdown: `text` is the source, `rich` its lines.
+#[must_use]
+pub fn rich_prose(text: &str, rich: Vec<wire::RoomRichLine>) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        spans: Vec::new(),
+        rich,
     }))
 }
 
@@ -486,6 +497,7 @@ pub fn prose_with_links(
     block(B::Prose(wire::RoomProse {
         text: text.to_owned(),
         spans,
+        rich: Vec::new(),
     }))
 }
 

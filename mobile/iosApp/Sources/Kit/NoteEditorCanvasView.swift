@@ -333,7 +333,9 @@ struct NoteEditorCanvasView: View {
                     .textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
             }
-            if !localBody.isEmpty {
+            if !editor.rich.isEmpty {
+                KitRichText(lines: editor.rich, onTap: onTap)
+            } else if !localBody.isEmpty {
                 Text(localBody)
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
@@ -358,17 +360,25 @@ struct NoteEditorCanvasView: View {
 
             KitHairline()
 
-            NoteBodyTextEditor(
-                text: $localBody,
-                selection: $bodySelection,
-                isFocused: Binding(
-                    get: { focusedField == .body },
-                    set: { focusedField = $0 ? .body : nil }
-                ),
-                accessibilityID: "\(editor.selectorID)-body"
-            )
-                .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
-                .accessibilityLabel(KitWords.NOTE_EDITOR_BODY)
+            if focusedField != .body && !editor.rich.isEmpty && localBody == editor.body {
+                KitRichText(lines: editor.rich, onTap: onTap)
+                    .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { focusedField = .body }
+                    .accessibilityIdentifier("\(editor.selectorID)-rendered")
+            } else {
+                NoteBodyTextEditor(
+                    text: $localBody,
+                    selection: $bodySelection,
+                    isFocused: Binding(
+                        get: { focusedField == .body },
+                        set: { focusedField = $0 ? .body : nil }
+                    ),
+                    accessibilityID: "\(editor.selectorID)-body"
+                )
+                    .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
+                    .accessibilityLabel(KitWords.NOTE_EDITOR_BODY)
+            }
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
     }
