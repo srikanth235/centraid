@@ -43,6 +43,7 @@ struct RoomAttachmentsBlock: View {
                         FooterAddPill(item: item, onTap: onTap)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.top, attachments.heading.isEmpty ? 16 : 10)
             }

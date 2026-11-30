@@ -995,25 +995,24 @@ impl RoomScreen for Home {
             room(wire::RoomKind::Home, HOME)
                 .title(&vault_title)
                 .lockup(lockup)
+                .key(
+                    &mut b.sel,
+                    "home/search",
+                    wire::RoomKeyRole::Tool,
+                    "Search",
+                    &home_words::home_search_placeholder(EN),
+                    Handler::SearchOpen,
+                )
+                .key(
+                    &mut b.sel,
+                    "tile/settings",
+                    wire::RoomKeyRole::Tool,
+                    "Settings",
+                    &settings_words::settings_title(EN),
+                    Handler::Open(SETTINGS.to_owned()),
+                )
         };
-        let builder = builder
-            .key(
-                &mut b.sel,
-                "home/search",
-                wire::RoomKeyRole::Tool,
-                "Search",
-                &home_words::home_search_placeholder(EN),
-                Handler::SearchOpen,
-            )
-            .key(
-                &mut b.sel,
-                "tile/settings",
-                wire::RoomKeyRole::Tool,
-                "Settings",
-                &settings_words::settings_title(EN),
-                Handler::Open(SETTINGS.to_owned()),
-            )
-            .band(band);
+        let builder = builder.band(band);
         let mut built = if let Some(sentence) = search_failure.as_deref() {
             builder
                 .failed(&mut b.sel, sentence, &shared::kit_retry(EN))

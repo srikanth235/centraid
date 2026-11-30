@@ -1924,25 +1924,21 @@ impl RoomScreen for PersonDetail {
             blocks_out.push(blocks::mentioned_in(&words::footer_mentioned(EN), rows));
         }
 
-        let attach_rows = b
-            .run(&reads::ATTACHMENTS, &person_arg)
+        let attach_items: Vec<wire::RoomRow> = b
+            .run(
+                &entity_reads::ATTACHMENTS,
+                &Args::new().text("id", &self.id),
+            )
             .map(|a| a.rows)
-            .unwrap_or_default();
-        let attach_by_id: std::collections::BTreeMap<String, (String, String)> = attach_rows
-            .into_iter()
-            .map(|r| (r.id, (r.kind, r.title)))
-            .collect();
-        let attach_items: Vec<wire::RoomRow> = attach_by_id
-            .into_iter()
-            .map(|(id, (kind, title))| {
-                blocks::row(
+            .unwrap_or_default()
+            .iter()
+            .map(|att| {
+                super::attachments::item(
                     &mut b.sel,
-                    &format!("attach/{id}"),
-                    &title,
-                    Handler::Tag(format!("open:{kind}:{id}")),
+                    att,
+                    Handler::Tag(format!("open:{}:{}", att.kind, att.id)),
+                    "people",
                 )
-                .meta(&super::home::kind_label(&kind))
-                .build()
             })
             .collect();
         let attach_menu = super::attachments::add_menu(&mut b.sel);

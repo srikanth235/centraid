@@ -4,7 +4,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use centraid_domain::apps::{entity, money, people};
+use centraid_domain::apps::entity;
 use centraid_domain::read::Args;
 use common::World;
 use serde_json::json;
@@ -77,11 +77,7 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
     let generic = reader
         .run(&entity::ATTACHMENTS, &Args::new().text("id", &txn))
         .expect("generic attached footer read");
-    let money_rows = reader
-        .run(&money::ATTACHMENTS, &Args::new().text("id", &txn))
-        .expect("Money receipt footer read");
     assert_eq!(ids(generic.rows.into_iter().map(|row| row.id)), expected);
-    assert_eq!(ids(money_rows.rows.into_iter().map(|row| row.id)), expected);
 
     let person = world.made("person.add", json!({ "title": "Alex" }));
     let person_capture = world.made(
@@ -113,8 +109,16 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
     );
     let people_rows = world
         .reader()
-        .run(&people::ATTACHMENTS, &Args::new().text("person", &person))
+        .run(&entity::ATTACHMENTS, &Args::new().text("id", &person))
         .expect("People attachment footer read");
+    assert!(
+        people_rows
+            .rows
+            .iter()
+            .any(|row| row.id == person_capture && row.kind == "photo" && row.size == Some(4)),
+        "an attachment says its size: {:?}",
+        people_rows.rows
+    );
     assert_eq!(
         ids(people_rows.rows.into_iter().map(|row| row.id)),
         ids([person_capture, person_library_photo])

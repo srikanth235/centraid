@@ -2099,7 +2099,7 @@ impl RoomScreen for TxnDetailRoom {
         let transfers = required_rows!(&reads::TXN_TRANSFER, Args::new().text("txn", &self.id));
         let linked_ids = required_rows!(&reads::LINKED, Args::new().text("id", &self.id));
         let mentioned = required_rows!(&reads::MENTIONED_IN, Args::new().text("id", &self.id));
-        let attached = required_rows!(&reads::ATTACHMENTS, Args::new().text("id", &self.id));
+        let attached = required_rows!(&entity_reads::ATTACHMENTS, Args::new().text("id", &self.id));
         let rev_count = match b.run(&reads::REVISIONS_COUNT, &Args::new().text("id", &self.id)) {
             Ok(answer) => answer.rows.into_iter().next().map_or(0, |count| count.0),
             Err(_) => {
@@ -2364,7 +2364,12 @@ impl RoomScreen for TxnDetailRoom {
         let att_rows: Vec<wire::RoomRow> = attached
             .iter()
             .map(|item| {
-                blocks::still_row(&mut b.sel, &format!("attached/{}", item.id), &item.title).build()
+                super::attachments::item(
+                    &mut b.sel,
+                    item,
+                    Handler::Open(super::home::route_for_entity(&item.kind, &item.id)),
+                    "money",
+                )
             })
             .collect();
         let attach_menu = super::attachments::add_menu(&mut b.sel);
