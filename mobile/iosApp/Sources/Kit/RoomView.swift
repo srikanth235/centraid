@@ -291,28 +291,23 @@ struct RoomView: View {
 
     @ToolbarContentBuilder
     private func roomToolbar(largeLeadingTitle: Bool) -> some ToolbarContent {
+        roomLeadingItems(largeLeadingTitle: largeLeadingTitle)
+        roomTrailingItems(largeLeadingTitle: largeLeadingTitle)
+    }
+
+    @ToolbarContentBuilder
+    private func roomLeadingItems(largeLeadingTitle: Bool) -> some ToolbarContent {
         if room.hasHeader, room.header.hasBack {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    callbacks.tap(room.header.back.selectorID)
-                } label: {
-                    HStack(spacing: 4) {
-                        CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
-                        Text(room.header.back.label.isEmpty ? KitWords.BACK : room.header.back.label)
-                            .kitType(.row)
-                            .foregroundStyle(Surface.ink)
-                            .lineLimit(1)
-                    }
-                }
-                .accessibilityLabel(KitWords.backTo(parent: room.header.back.label))
-                .accessibilityIdentifier(room.header.back.selectorID)
-            }
+            RoomBackItem(back: room.header.back, onTap: callbacks.tap)
         } else if room.hasHeader, room.header.hasLead {
             RoomLeadChip(key: room.header.lead, onTap: callbacks.tap)
         } else if largeLeadingTitle, room.hasHeader, !room.header.title.isEmpty {
             RootBarTitle(title: room.header.title)
         }
+    }
 
+    @ToolbarContentBuilder
+    private func roomTrailingItems(largeLeadingTitle: Bool) -> some ToolbarContent {
         if largeLeadingTitle, !room.header.hasBack {
             ToolbarItem(placement: .principal) {
                 Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
@@ -902,5 +897,28 @@ private struct RoomBandBar: View {
         .accessibilityIdentifier(identifier)
         .accessibilityLabel(label + (selected ? ", " + KitWords.BAND_CURRENT : ""))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : [.isButton])
+    }
+}
+
+private struct RoomBackItem: ToolbarContent {
+    let back: Centraid_Core_V1_RoomBack
+    let onTap: (String) -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                onTap(back.selectorID)
+            } label: {
+                HStack(spacing: 4) {
+                    CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
+                    Text(back.label.isEmpty ? KitWords.BACK : back.label)
+                        .kitType(.row)
+                        .foregroundStyle(Surface.ink)
+                        .lineLimit(1)
+                }
+            }
+            .accessibilityLabel(KitWords.backTo(parent: back.label))
+            .accessibilityIdentifier(back.selectorID)
+        }
     }
 }

@@ -319,7 +319,10 @@ pub const UPCOMING_DATES: Read<super::calendar::PersonDateOnDay> = read(
                 AND EXISTS (SELECT 1 FROM reminder r INDEXED BY reminder_key \
                             WHERE r.entity_id = d.person_id AND r.date_id = d.id) \
               ORDER BY substr(d.date, -5) ASC, d.person_id ASC LIMIT :n",
-        params: &[param("from_md", ParamTy::Text), param("to_md", ParamTy::Text)],
+        params: &[
+            param("from_md", ParamTy::Text),
+            param("to_md", ParamTy::Text),
+        ],
         reads: &["reminder"],
         across: &["person_date", "entity"],
         bound: DEFAULT_PAGE,

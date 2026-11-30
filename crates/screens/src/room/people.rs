@@ -940,6 +940,7 @@ fn touch_section(
     section.blocks(blocks).into_block()
 }
 
+#[derive(Default)]
 struct PeopleList {
     pending_import: Option<PendingPeopleImport>,
 }
@@ -1068,14 +1069,6 @@ fn handle_people_import(
         )
     } else {
         None
-    }
-}
-
-impl Default for PeopleList {
-    fn default() -> Self {
-        Self {
-            pending_import: None,
-        }
     }
 }
 
