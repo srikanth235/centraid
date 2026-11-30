@@ -141,7 +141,25 @@ struct BackupHomeView: View {
 
     private func page(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         if model.hasUnpaired { return AnyView(unpairedPage(model)) }
-        return AnyView(pagePaired(model))
+        return AnyView(
+            pagePaired(model)
+                // MOVING THE RECOVERY KEY ASKS FIRST (BackupKeyMove): Rust holds the ask; a swipe
+                // away is Cancel.
+                .sheet(
+                    isPresented: Binding(
+                        get: { model.hasKeyMove },
+                        set: { open in
+                            if !open { send(event { $0.keyMoveCancelled = .init() }) }
+                        }
+                    )
+                ) {
+                    ConfirmSheet(
+                        model.keyMove,
+                        onConfirm: { send(event { $0.keyMoveConfirmed = .init() }) },
+                        onDismiss: { send(event { $0.keyMoveCancelled = .init() }) }
+                    )
+                }
+        )
     }
 
     private func pagePaired(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
