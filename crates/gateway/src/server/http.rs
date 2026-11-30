@@ -41,7 +41,7 @@ use serde::de::DeserializeOwned;
 use crate::rules::bundle::{Decoder, FrameHeader, HEADER_LEN, Step, header as frame_header};
 use crate::rules::code::{Code, Refusal, RefusalBody};
 use crate::rules::engine::{Access, Arrival, Finding, Gateway, PutOutcome};
-use crate::rules::ids::{Name, Token, VaultId};
+use crate::rules::ids::{Digest, Name, Token, VaultId};
 use crate::rules::limits::{
     LIST_LIMIT, MAX_BUNDLE_BYTES, MAX_JSON_BYTES, MAX_NAMES, MAX_OBJECT_BYTES,
 };
@@ -629,6 +629,12 @@ struct ValidFrame {
 enum CurrentFrame {
     /// Writing bytes into the staged packfile.
     Writing { slot: usize, header: FrameHeader },
+    /// Skipping bytes of an already-live object while verifying its digest in memory.
+    Dedup {
+        slot: usize,
+        header: FrameHeader,
+        hasher: Box<blake3::Hasher>,
+    },
     /// Reading past an oversize or disk-full frame whose result is already recorded.
     Skipping,
 }
@@ -675,14 +681,31 @@ async fn receive_bundle(
                 match step {
                     None => break,
                     Some(step) => {
-                        advance_pack(&mut staging, &mut slots, &mut valid, &mut current, step)
-                            .await?;
+                        advance_pack(
+                            shared,
+                            vault,
+                            &mut staging,
+                            &mut slots,
+                            &mut valid,
+                            &mut current,
+                            step,
+                        )
+                        .await?;
                     }
                 }
             }
         }
         while let (Some(step), _) = decoder.step(&[])? {
-            advance_pack(&mut staging, &mut slots, &mut valid, &mut current, step).await?;
+            advance_pack(
+                shared,
+                vault,
+                &mut staging,
+                &mut slots,
+                &mut valid,
+                &mut current,
+                step,
+            )
+            .await?;
         }
         decoder.finish()?;
         Ok(())
@@ -730,6 +753,8 @@ async fn receive_bundle(
 }
 
 async fn advance_pack(
+    shared: &Handle,
+    vault: &VaultId,
     staging: &mut PackStaging,
     slots: &mut Vec<Option<FrameResult>>,
     valid: &mut Vec<ValidFrame>,
@@ -743,6 +768,27 @@ async fn advance_pack(
             if header.len > MAX_OBJECT_BYTES {
                 slots[slot] = Some(FrameResult::TooLarge { name: header.name });
                 *current = Some(CurrentFrame::Skipping);
+                return Ok(());
+            }
+            let (vault_id, name, digest, len) = (*vault, header.name, header.digest, header.len);
+            let worker = Arc::clone(shared);
+            let already_live = blocking(shared, move |gateway| {
+                let Some((record, loc)) = gateway.state.object_with_location(&vault_id, &name)?
+                else {
+                    return Ok(false);
+                };
+                Ok(record.is_live()
+                    && record.digest == digest
+                    && record.size == len
+                    && worker.store().has_slice(&vault_id, loc, record.size))
+            })
+            .await?;
+            if already_live {
+                *current = Some(CurrentFrame::Dedup {
+                    slot,
+                    header,
+                    hasher: Box::new(blake3::Hasher::new()),
+                });
                 return Ok(());
             }
             match staging
@@ -765,8 +811,8 @@ async fn advance_pack(
                 },
             }
         }
-        Step::Body(bytes) => {
-            if let Some(CurrentFrame::Writing { slot, header }) = current {
+        Step::Body(bytes) => match current {
+            Some(CurrentFrame::Writing { slot, header }) => {
                 let (slot_idx, name) = (*slot, header.name);
                 if let Err(error) = staging.write_frame(bytes).await {
                     match Fault::from(error) {
@@ -782,38 +828,60 @@ async fn advance_pack(
                     }
                 }
             }
-        }
+            Some(CurrentFrame::Dedup { hasher, .. }) => {
+                hasher.update(bytes);
+            }
+            Some(CurrentFrame::Skipping) | None => {}
+        },
         Step::End => {
             let Some(finished) = current.take() else {
                 return Ok(());
             };
-            if let CurrentFrame::Writing { slot, header } = finished {
-                match staging.finish_frame(&header.digest).await {
-                    Ok(Some((computed, size, pack_offset))) => {
-                        valid.push(ValidFrame {
-                            slot,
-                            arrival: Arrival {
+            match finished {
+                CurrentFrame::Writing { slot, header } => {
+                    match staging.finish_frame(&header.digest).await {
+                        Ok(Some((computed, size, pack_offset))) => {
+                            valid.push(ValidFrame {
+                                slot,
+                                arrival: Arrival {
+                                    name: header.name,
+                                    declared: header.digest,
+                                    digest: computed,
+                                    size,
+                                },
+                                pack_offset,
+                            });
+                        }
+                        Ok(None) => {
+                            slots[slot] = Some(FrameResult::Refused {
                                 name: header.name,
-                                declared: header.digest,
-                                digest: computed,
-                                size,
-                            },
-                            pack_offset,
-                        });
+                                code: Code::DigestMismatch,
+                            });
+                        }
+                        Err(error) => match Fault::from(error) {
+                            Fault::Refused(Refusal::DiskFull) => {
+                                slots[slot] = Some(FrameResult::Full { name: header.name });
+                            }
+                            other => return Err(other),
+                        },
                     }
-                    Ok(None) => {
-                        slots[slot] = Some(FrameResult::Refused {
+                }
+                CurrentFrame::Dedup {
+                    slot,
+                    header,
+                    hasher,
+                } => {
+                    let computed = Digest::from_bytes(*hasher.finalize().as_bytes());
+                    slots[slot] = Some(if computed == header.digest {
+                        FrameResult::There { name: header.name }
+                    } else {
+                        FrameResult::Refused {
                             name: header.name,
                             code: Code::DigestMismatch,
-                        });
-                    }
-                    Err(error) => match Fault::from(error) {
-                        Fault::Refused(Refusal::DiskFull) => {
-                            slots[slot] = Some(FrameResult::Full { name: header.name });
                         }
-                        other => return Err(other),
-                    },
+                    });
                 }
+                CurrentFrame::Skipping => {}
             }
         }
     }

@@ -269,12 +269,15 @@ const DEPENDENTS: &str = "\
     UNION ALL SELECT from_id FROM edge WHERE label_id = ?1
     UNION ALL SELECT to_id FROM edge WHERE label_id = ?1";
 
+/// How many live searchable entities one [`rebuild`] chunk processes at a time.
+const REBUILD_CHUNK: usize = 1_000;
+
 /// Throw the index file's contents away and write them again from the rows: every table in it
-/// (the alerts included: `alerts::sync` writes them from the reminder rows) is emptied, every searchable entity
-/// is owed, and the queue is drained to the end.
+/// (the alerts included: `alerts::sync` writes them from the reminder rows) is emptied and
+/// rebuilt in bounded set-based chunks.
 ///
-/// What a restored vault runs, in bounded write batches, and what the tests compare the
-/// incremental index with. May be called inside a commit (then it is that commit's writes).
+/// What a restored vault runs, and what the tests compare the incremental index with. May be
+/// called inside a commit (then it is that commit's writes).
 ///
 /// # Errors
 /// SQLite's refusal.
@@ -285,13 +288,109 @@ pub fn rebuild(connection: &Connection, now: i64) -> Result<()> {
              DELETE FROM search_past; DELETE FROM search_past_doc;
              DELETE FROM geo; DELETE FROM alert; DELETE FROM ix.index_state;",
         )?;
+        ensure_state(connection)?;
+        geo::rebuild_all(connection)?;
+        past::rebuild_all(connection)?;
+        let alert_targets: Vec<i64> = connection
+            .prepare_cached(
+                "SELECT DISTINCT e.n
+                   FROM reminder r
+                   JOIN entity e ON e.id = r.entity_id
+                  WHERE e.deleted_at IS NULL
+                    AND e.kind IN ('event', 'task', 'person', 'locker_item')
+                  ORDER BY e.n",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for n in alert_targets {
+            crate::alerts::sync(connection, n, now)?;
+        }
         Ok(())
     })?;
     connection.execute("DELETE FROM search_owed", [])?;
-    owe_everything(connection)?;
-    while owed_count(connection)? > 0 {
-        drain_batch(connection, OWED_BATCH, now)?;
-    }
+    connection.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS centraid_index_rebuild_chunk (
+             id   BLOB PRIMARY KEY,
+             n    INTEGER NOT NULL,
+             kind TEXT NOT NULL
+         ) WITHOUT ROWID;",
+    )?;
+
+    let mut after_n: i64 = 0;
+    let sql_limit = i64::try_from(REBUILD_CHUNK).unwrap_or(i64::MAX);
+    let outcome = (|| -> Result<()> {
+        loop {
+            let chunk: Vec<text::RebuildEntity> = connection
+                .prepare_cached(
+                    "SELECT n, id, kind, title
+                       FROM entity
+                      WHERE n > ?1 AND deleted_at IS NULL
+                        AND kind IN (
+                            'person', 'place', 'event', 'task', 'workout', 'touch',
+                            'note', 'document', 'photo', 'txn', 'thread',
+                            'notebook', 'folder', 'task_list', 'album', 'locker_item'
+                        )
+                      ORDER BY n
+                      LIMIT ?2",
+                )?
+                .query_map(rusqlite::params![after_n, sql_limit], |row| {
+                    let kind_str: String = row.get(2)?;
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Vec<u8>>(1)?,
+                        kind_str,
+                        row.get::<_, String>(3)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter()
+                .filter_map(|(n, id, kind_str, title)| {
+                    let kind = Kind::parse(&kind_str)?;
+                    SEARCHABLE
+                        .contains(&kind)
+                        .then_some(text::RebuildEntity { n, id, kind, title })
+                })
+                .collect();
+            let Some(last) = chunk.last() else {
+                break;
+            };
+            after_n = last.n;
+
+            connection.execute("DELETE FROM temp.centraid_index_rebuild_chunk", [])?;
+            {
+                let mut insert_chunk = connection.prepare_cached(
+                    "INSERT INTO temp.centraid_index_rebuild_chunk (id, n, kind) VALUES (?1, ?2, ?3)",
+                )?;
+                for entity in &chunk {
+                    insert_chunk.execute(rusqlite::params![
+                        entity.id.as_slice(),
+                        entity.n,
+                        entity.kind.as_str()
+                    ])?;
+                }
+            }
+            let bodies = text::bodies_for_chunk(connection, &chunk)?;
+            in_tx(connection, |connection| {
+                let mut insert_fts = connection.prepare_cached(
+                    "INSERT INTO search (rowid, title, body) VALUES (?1, ?2, ?3)",
+                )?;
+                let mut insert_doc = connection.prepare_cached(
+                    "INSERT INTO search_doc (rowid, title, body) VALUES (?1, ?2, ?3)",
+                )?;
+                for (entity, body) in chunk.iter().zip(bodies.iter()) {
+                    if entity.title.trim().is_empty() && body.trim().is_empty() {
+                        continue;
+                    }
+                    insert_fts.execute(rusqlite::params![entity.n, entity.title, body])?;
+                    insert_doc.execute(rusqlite::params![entity.n, entity.title, body])?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })();
+    let _ = connection.execute("DELETE FROM temp.centraid_index_rebuild_chunk", []);
+    outcome?;
     // A rebuilt index is a new one, and the planner has statistics of the old.
     optimize(connection);
     Ok(())

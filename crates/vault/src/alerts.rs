@@ -1194,6 +1194,251 @@ pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notic
     }))
 }
 
+/// A resolved alert notice plus its optional person-date / Locker-field target ids.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedAlert {
+    pub notice: Notice,
+    pub date_id: Option<String>,
+    pub field_id: Option<String>,
+}
+
+struct RawNoticeRow {
+    reminder_id: String,
+    entity_id: String,
+    entity_id_bytes: [u8; 16],
+    kind: String,
+    title: String,
+    fire_key: String,
+    alert_timing: String,
+    offset_min: i64,
+    date_id: Option<String>,
+    field_id: Option<String>,
+    person_date_kind: Option<String>,
+    person_date_label: Option<String>,
+    locker_field_label: Option<String>,
+    event_timing: Option<String>,
+    has_task: bool,
+    task_due: Option<String>,
+    task_due_timing: Option<String>,
+}
+
+fn placeholders(count: usize) -> String {
+    let mut out = String::with_capacity(count.saturating_mul(2));
+    for i in 0..count {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('?');
+    }
+    out
+}
+
+/// Batched equivalent of [`notice`] for many alerts at once: 1 chunked `JOIN` over alert targets
+/// plus at most 1 chunked snooze lookup for fixed-timing alerts.
+///
+/// # Errors
+/// SQLite's refusal, an unparseable reminder id, or a missing target row.
+pub fn notices_for(
+    connection: &Connection,
+    reminder_ids: &[&str],
+) -> Result<std::collections::HashMap<String, ResolvedAlert>> {
+    use std::collections::{HashMap, HashSet};
+    const BATCH_CHUNK: usize = 250;
+
+    if reminder_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut ids: Vec<[u8; 16]> = Vec::with_capacity(reminder_ids.len());
+    let mut seen = HashSet::with_capacity(reminder_ids.len());
+    for reminder_id in reminder_ids {
+        let bytes = crate::id::parse_id_bytes(reminder_id)?;
+        if seen.insert(bytes) {
+            ids.push(bytes);
+        }
+    }
+
+    let mut raw_rows: Vec<RawNoticeRow> = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(BATCH_CHUNK) {
+        let sql = format!(
+            "SELECT a.reminder_id,
+                    r.entity_id,
+                    e.kind,
+                    e.title,
+                    a.fire_key,
+                    a.timing,
+                    r.offset_min,
+                    r.date_id,
+                    r.field_id,
+                    pd.kind,
+                    pd.label,
+                    lif.label,
+                    ev.timing,
+                    CASE WHEN t.id IS NOT NULL THEN 1 ELSE 0 END,
+                    t.due,
+                    t.due_timing
+               FROM alert a
+               JOIN reminder r ON r.id = a.reminder_id
+               JOIN entity e ON e.id = r.entity_id
+               LEFT JOIN person_date pd ON pd.id = r.date_id
+               LEFT JOIN locker_item_field lif ON lif.id = r.field_id
+               LEFT JOIN event ev ON ev.id = r.entity_id
+               LEFT JOIN task t ON t.id = r.entity_id
+              WHERE a.reminder_id IN ({})",
+            placeholders(chunk.len())
+        );
+        let mut stmt = connection.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+            let entity_id = crate::id::get_id(row, 1)?;
+            let entity_blob: Vec<u8> = row.get(1)?;
+            let entity_id_bytes: [u8; 16] = entity_blob.try_into().map_err(|_| {
+                rusqlite::Error::InvalidColumnType(
+                    1,
+                    "entity_id".to_owned(),
+                    rusqlite::types::Type::Blob,
+                )
+            })?;
+            Ok(RawNoticeRow {
+                reminder_id: crate::id::get_id(row, 0)?,
+                entity_id,
+                entity_id_bytes,
+                kind: row.get(2)?,
+                title: row.get(3)?,
+                fire_key: row.get(4)?,
+                alert_timing: row.get(5)?,
+                offset_min: row.get(6)?,
+                date_id: crate::id::get_opt_id(row, 7)?,
+                field_id: crate::id::get_opt_id(row, 8)?,
+                person_date_kind: row.get(9)?,
+                person_date_label: row.get(10)?,
+                locker_field_label: row.get(11)?,
+                event_timing: row.get(12)?,
+                has_task: row.get::<_, i64>(13)? != 0,
+                task_due: row.get(14)?,
+                task_due_timing: row.get(15)?,
+            })
+        })?;
+        for row in rows {
+            raw_rows.push(row?);
+        }
+    }
+
+    let mut snooze_entity_ids: Vec<[u8; 16]> = Vec::new();
+    let mut seen_entities = HashSet::new();
+    for row in &raw_rows {
+        if crate::clock::parse_iso_ms(&row.fire_key).is_some()
+            && seen_entities.insert(row.entity_id_bytes)
+        {
+            snooze_entity_ids.push(row.entity_id_bytes);
+        }
+    }
+    let mut snoozed_targets: HashSet<(String, Option<String>, Option<String>, i64)> =
+        HashSet::new();
+    for chunk in snooze_entity_ids.chunks(BATCH_CHUNK) {
+        let sql = format!(
+            "SELECT DISTINCT entity_id, date_id, field_id, snoozed_until
+               FROM reminder
+              WHERE entity_id IN ({}) AND snoozed_until IS NOT NULL",
+            placeholders(chunk.len())
+        );
+        let mut stmt = connection.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+            Ok((
+                crate::id::get_id(row, 0)?,
+                crate::id::get_opt_id(row, 1)?,
+                crate::id::get_opt_id(row, 2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+        for row in rows {
+            snoozed_targets.insert(row?);
+        }
+    }
+
+    let mut out = HashMap::with_capacity(raw_rows.len());
+    for row in raw_rows {
+        let space = if row.alert_timing == "fixed" {
+            Timing::Fixed
+        } else {
+            Timing::Floating
+        };
+        let shifted = match space {
+            Timing::Fixed => parse_instant_ms(&row.fire_key),
+            Timing::Floating => parse_wall_iso(&row.fire_key).map(wall_epoch),
+        }
+        .map(|ms| space.key_of(ms + row.offset_min * MINUTE_MS));
+        let snoozed = crate::clock::parse_iso_ms(&row.fire_key).is_some_and(|ms| {
+            snoozed_targets.contains(&(
+                row.entity_id.clone(),
+                row.date_id.clone(),
+                row.field_id.clone(),
+                ms,
+            ))
+        });
+        let shifted = shifted.filter(|_| !snoozed);
+        let (at, timing, what) = match row.kind.as_str() {
+            "person" => (
+                shifted.map(|text| text.get(..10).unwrap_or(&text).to_owned()),
+                "date".to_owned(),
+                row.person_date_kind
+                    .map(|kind| row.person_date_label.unwrap_or(kind)),
+            ),
+            "locker_item" => (
+                shifted.map(|text| text.get(..10).unwrap_or(&text).to_owned()),
+                "date".to_owned(),
+                row.locker_field_label,
+            ),
+            "event" => {
+                let Some(timing) = row.event_timing else {
+                    return Err(crate::error::VaultError::Invariant {
+                        context: "an alert's event row is missing".to_owned(),
+                    });
+                };
+                let at = if timing == "all-day" {
+                    shifted.map(|text| text.get(..10).unwrap_or(&text).to_owned())
+                } else {
+                    shifted
+                };
+                (at, timing, None)
+            }
+            _ => {
+                if !row.has_task {
+                    return Err(crate::error::VaultError::Invariant {
+                        context: "an alert's task row is missing".to_owned(),
+                    });
+                }
+                let timing = row.task_due_timing.unwrap_or_else(|| "zoned".to_owned());
+                let at = if snoozed {
+                    row.task_due
+                } else if timing == "all-day" {
+                    shifted.map(|text| text.get(..10).unwrap_or(&text).to_owned())
+                } else {
+                    shifted
+                };
+                (at, timing, None)
+            }
+        };
+        let notice = Notice {
+            reminder_id: row.reminder_id.clone(),
+            entity_id: row.entity_id,
+            kind: row.kind,
+            title: row.title,
+            at,
+            timing,
+            what,
+            offset_min: row.offset_min,
+        };
+        out.insert(
+            row.reminder_id,
+            ResolvedAlert {
+                notice,
+                date_id: row.date_id,
+                field_id: row.field_id,
+            },
+        );
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod order_tests {
     use super::longest_first;

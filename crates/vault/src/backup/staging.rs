@@ -86,6 +86,11 @@ impl Staging {
 
     /// The path a name has in the area.
     #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.dir
+    }
+
+    #[must_use]
     pub fn path_of(&self, name: &Name) -> PathBuf {
         self.dir.join(name.to_hex())
     }

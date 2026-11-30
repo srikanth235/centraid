@@ -561,6 +561,27 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             }));
         }
     }
+    if !input.items.is_empty() {
+        let has_member_item: bool = ctx.connection().query_row(
+            "SELECT EXISTS (
+               SELECT 1 FROM entity e
+                 LEFT JOIN note n ON n.id = e.id
+                WHERE e.deleted_at IS NULL
+                  AND e.id <> (SELECT self_id FROM vault WHERE id = 1)
+                  AND e.kind NOT IN (SELECT code FROM concept_kind)
+                  AND e.kind NOT IN ('notebook', 'folder', 'album', 'list', 'task_list', 'calendar')
+                  AND (e.kind <> 'note' OR COALESCE(n.teaching_starter, 0) = 0)
+             )",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? != 0;
+        if !has_member_item {
+            ctx.connection().execute(
+                "UPDATE vault SET first_member_item_at = NULL WHERE id = 1",
+                [],
+            )?;
+        }
+    }
     let stamp = crate::commands::entity::trash_stamp(ctx)?;
     let mut trashed = Vec::new();
     let roots = trash_roots(ctx, &input.trash_items)?;

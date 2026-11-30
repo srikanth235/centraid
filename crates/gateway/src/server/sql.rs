@@ -34,6 +34,7 @@ statement!(TOKENS_OF_SELECT, "tokens_of_select.sql");
 statement!(TOKEN_INSERT, "token_insert.sql");
 statement!(TOKEN_DELETE, "token_delete.sql");
 statement!(TOKENS_OF_DELETE, "tokens_of_delete.sql");
+statement!(TOKENS_PRUNE_READ, "tokens_prune_read.sql");
 statement!(REVOKED_SELECT, "revoked_select.sql");
 statement!(REVOKED_UPSERT, "revoked_upsert.sql");
 statement!(REVOKED_TRIM, "revoked_trim.sql");
@@ -102,6 +103,11 @@ pub const LISTINGS: &[(&str, &str, Option<&str>)] = &[
     ("vaults_select", VAULTS_SELECT, None),
     ("tokens_of_select", TOKENS_OF_SELECT, None),
     ("tokens_of_delete", TOKENS_OF_DELETE, None),
+    (
+        "tokens_prune_read",
+        TOKENS_PRUNE_READ,
+        Some("token_read_by_time"),
+    ),
     ("secrets_select", SECRETS_SELECT, None),
     (
         "secret_oldest_live",

@@ -3961,11 +3961,16 @@ mod tests {
         assert!(stored.os_ref.is_empty());
 
         let door = scratch.handle.bytes().expect("a door");
-        let hash = path
+        let shard = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|name| name.to_str())
+            .expect("a blob sits under its two-hex shard");
+        let tail = path
             .file_name()
             .and_then(|name| name.to_str())
-            .expect("a blob is named by its hash")
-            .to_owned();
+            .expect("a blob is named by its hash suffix");
+        let hash = format!("{shard}{tail}");
         std::fs::remove_file(&path).expect("the store's copy goes");
         let local = centraid_vault::backup::state::LocalBytes {
             hash: centraid_vault::backup::naming::PlaintextHash::from_hex(&hash).expect("a hash"),

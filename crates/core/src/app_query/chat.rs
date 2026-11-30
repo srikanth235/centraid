@@ -263,28 +263,28 @@ pub(crate) fn card(vault: &Vault, asked: &wire::ChatCardRequest) -> Result<Answe
 mod tests {
     use super::*;
 
-    /// The words inside the first `IN (...)` list after `anchor` in the baseline DDL: the schema's
-    /// own list, so a word the CHECK gains and this mapping misses fails here.
-    fn check_words(anchor: &str) -> Vec<String> {
-        // The anchor is unique in the baseline: only `message` checks an `outcome`.
+    /// Every code seeded into `vocab` for `domain` in the baseline DDL.
+    fn vocab_words(domain: &str) -> Vec<String> {
         let ddl = centraid_vault::migrations::BASELINE_SQL;
-        let from = ddl
-            .find(anchor)
-            .and_then(|at| ddl[at..].find("IN (").map(|list| at + list))
-            .expect("the DDL lists the anchor's words");
-        let list = &ddl[from..][..ddl[from..].find(')').expect("the list closes")];
-        list.split('\'')
-            .skip(1)
-            .step_by(2)
-            .map(str::to_owned)
-            .collect()
+        let needle = format!("('{domain}','");
+        let mut out = Vec::new();
+        let mut rest = ddl;
+        while let Some(at) = rest.find(&needle) {
+            let after = &rest[at + needle.len()..];
+            if let Some(end) = after.find('\'') {
+                out.push(after[..end].to_owned());
+                rest = &after[end + 1..];
+            } else {
+                break;
+            }
+        }
+        out
     }
 
     #[test]
     fn every_outcome_word_the_schema_allows_has_a_value() {
-        // contracts/migrations/001_baseline.sql: `message.outcome CHECK (outcome IN …)`
-        let words = check_words("outcome    TEXT NOT NULL CHECK (outcome IN (");
-        // a mis-read of the DDL must not pass for "no word is missing"
+        let words = vocab_words("message_outcome");
+        // a mis-read of the schema must not pass for "no word is missing"
         assert!(words.contains(&"sent".to_owned()) && words.contains(&"failed".to_owned()));
         for word in &words {
             assert_ne!(

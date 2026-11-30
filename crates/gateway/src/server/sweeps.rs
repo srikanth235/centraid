@@ -194,6 +194,7 @@ pub fn purge_once(shared: &Shared, last_purge_ms: i64) -> Result<u64, Fault> {
         nonces = pruned.nonces,
         secrets = pruned.secrets,
         revoked_tokens = pruned.revoked_tokens,
+        read_tokens = pruned.read_tokens,
         compacted,
         orphans,
         "housekeeping"
@@ -736,5 +737,82 @@ mod tests {
             assert!(!due(every, last, now + HOUR_MS - 1), "{every:?}");
             assert!(due(every, last, now + HOUR_MS), "{every:?}");
         }
+    }
+
+    #[test]
+    fn purge_expires_abandoned_read_tokens_past_ttl_only() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicI64, Ordering};
+
+        use crate::rules::engine::Access;
+        use crate::rules::ids::Token;
+        use crate::rules::limits::READ_TOKEN_TTL_MS;
+        use crate::rules::state::{TokenRecord, VaultRecord};
+        use crate::rules::wire::PairKind;
+
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let start = 1_000 * DAY_MS;
+        let clock_ms = Arc::new(AtomicI64::new(start));
+        let reader = Arc::clone(&clock_ms);
+        let shared = Shared::open(dir.path(), Arc::new(move || reader.load(Ordering::SeqCst)))
+            .expect("opens");
+
+        let vault = VaultId::from_bytes([0x44; 32]);
+        let writer = Token::from_bytes([0x11; 32]);
+        let abandoned_read = Token::from_bytes([0x22; 32]);
+        let fresh_read = Token::from_bytes([0x33; 32]);
+
+        shared
+            .rules(|gateway| {
+                gateway
+                    .state
+                    .put_vault(&VaultRecord::founded(vault, start))?;
+                gateway.state.put_token(&TokenRecord {
+                    hash: writer.hash(),
+                    vault,
+                    epoch: 1,
+                    kind: PairKind::Secret,
+                    label: "writer".to_owned(),
+                    created_at_ms: start,
+                })?;
+                gateway.state.put_token(&TokenRecord {
+                    hash: abandoned_read.hash(),
+                    vault,
+                    epoch: 0,
+                    kind: PairKind::Read,
+                    label: "abandoned restore".to_owned(),
+                    created_at_ms: start,
+                })?;
+                gateway.state.put_token(&TokenRecord {
+                    hash: fresh_read.hash(),
+                    vault,
+                    epoch: 0,
+                    kind: PairKind::Read,
+                    label: "active restore".to_owned(),
+                    created_at_ms: start + READ_TOKEN_TTL_MS - 1_000,
+                })?;
+                Ok(())
+            })
+            .expect("seeds tokens");
+
+        let after_ttl = start + READ_TOKEN_TTL_MS;
+        clock_ms.store(after_ttl, Ordering::SeqCst);
+        purge_once(&shared, after_ttl).expect("purge runs");
+
+        shared
+            .rules(|gateway| {
+                assert_eq!(gateway.state.token(&abandoned_read.hash())?, None);
+                assert!(
+                    gateway
+                        .authorize(&vault, &abandoned_read, Access::Read)
+                        .is_err()
+                );
+                assert!(gateway.state.token(&fresh_read.hash())?.is_some());
+                assert!(gateway.authorize(&vault, &fresh_read, Access::Read).is_ok());
+                assert!(gateway.state.token(&writer.hash())?.is_some());
+                assert!(gateway.authorize(&vault, &writer, Access::Write).is_ok());
+                Ok(())
+            })
+            .expect("checks tokens");
     }
 }

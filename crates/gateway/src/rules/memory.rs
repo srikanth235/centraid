@@ -170,6 +170,19 @@ impl State for MemoryState {
         Ok(taken)
     }
 
+    fn prune_read_tokens(&mut self, before_ms: i64) -> Result<u64, StoreFault> {
+        let before = self.tokens.len();
+        let vaults = &self.vaults;
+        self.tokens.retain(|_, token| {
+            token.kind != crate::rules::wire::PairKind::Read
+                || token.created_at_ms > before_ms
+                || vaults
+                    .get(&token.vault)
+                    .is_some_and(|vault| vault.frozen_at_ms.is_some())
+        });
+        Ok((before - self.tokens.len()) as u64)
+    }
+
     fn revoked_token(&self, hash: &TokenHash) -> Result<Option<RevokedToken>, StoreFault> {
         Ok(self.revoked.get(hash).copied())
     }

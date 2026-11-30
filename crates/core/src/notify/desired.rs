@@ -7,7 +7,7 @@
 //! that something in Locker expires soon, and names no item and no field.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_vault::alerts::{self, Alert, KEEP_PAST_MS, Notice, Timing};
+use centraid_vault::alerts::{self, Alert, KEEP_PAST_MS, Notice, ResolvedAlert, Timing};
 use centraid_vault::clock::format_iso_ms;
 use centraid_vault::rusqlite::Connection;
 use centraid_vault::time::recurrence::parse_instant_ms;
@@ -160,41 +160,18 @@ pub(crate) fn extra_id(owner_vault_id: &str, id: &str) -> String {
     format!("extra|{owner_vault_id}|{id}")
 }
 
-fn targets_of(
-    connection: &Connection,
-    entity_id: &str,
-    reminder_id: &str,
-) -> Result<(Option<String>, Option<String>)> {
-    let held =
-        alerts::reminders_of(connection, entity_id).map_err(|error| CoreError::Invariant {
-            context: format!("a reminder's target will not read: {error}"),
-        })?;
-    Ok(held
-        .into_iter()
-        .find(|reminder| reminder.id == reminder_id)
-        .map(|reminder| (reminder.date_id, reminder.field_id))
-        .unwrap_or_default())
-}
-
 fn pending_of(
-    connection: &Connection,
     alert: &Alert,
+    resolved: &ResolvedAlert,
     fire: i64,
     zone: &FireZone,
     inputs: &Inputs<'_>,
-) -> Result<Option<wire::PendingNotification>> {
-    let Some(notice) =
-        alerts::notice(connection, &alert.reminder_id).map_err(|error| CoreError::Invariant {
-            context: format!("an alert's notice will not read: {error}"),
-        })?
-    else {
-        return Ok(None);
-    };
-    let (date_id, field_id) = targets_of(connection, &notice.entity_id, &alert.reminder_id)?;
+) -> wire::PendingNotification {
+    let notice = &resolved.notice;
     let (title, body) = if notice.kind == "locker_item" {
         inputs.words.locker()
     } else if inputs.details {
-        inputs.words.alert(&notice, inputs.zone)
+        inputs.words.alert(notice, inputs.zone)
     } else {
         inputs.words.private(&notice.kind)
     };
@@ -203,7 +180,7 @@ fn pending_of(
     } else {
         THREAD_CALENDAR
     };
-    Ok(Some(wire::PendingNotification {
+    wire::PendingNotification {
         notification_id: id_of(inputs.owner_vault_id, &alert.reminder_id, &alert.fire_key),
         owner_vault_id: inputs.owner_vault_id.to_owned(),
         fire_local: local_of(zone, fire),
@@ -217,10 +194,10 @@ fn pending_of(
         channel_id: String::new(),
         source_fingerprint: String::new(),
         open_url: open_url::link_owned(&notice.kind, &notice.entity_id, inputs.owner_vault_id),
-        entity_id: notice.entity_id,
-        date_id: date_id.unwrap_or_default(),
-        field_id: field_id.unwrap_or_default(),
-    }))
+        entity_id: notice.entity_id.clone(),
+        date_id: resolved.date_id.clone().unwrap_or_default(),
+        field_id: resolved.field_id.clone().unwrap_or_default(),
+    }
 }
 
 fn extra_of(extra: &Extra, zone: &FireZone, owner_vault_id: &str) -> wire::PendingNotification {
@@ -285,10 +262,18 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
         .collect();
     timed.sort_by(|a, b| (a.0, &a.1.reminder_id).cmp(&(b.0, &b.1.reminder_id)));
     timed.truncate(room);
+    let reminder_ids: Vec<&str> = timed
+        .iter()
+        .map(|(_, alert)| alert.reminder_id.as_str())
+        .collect();
+    let notices =
+        alerts::notices_for(connection, &reminder_ids).map_err(|error| CoreError::Invariant {
+            context: format!("the alerts' notices will not read: {error}"),
+        })?;
     let mut all = Vec::with_capacity(timed.len() + extras.len());
     for (fire, alert) in &timed {
-        if let Some(pending) = pending_of(connection, alert, *fire, &zone, inputs)? {
-            all.push(pending);
+        if let Some(resolved) = notices.get(&alert.reminder_id) {
+            all.push(pending_of(alert, resolved, *fire, &zone, inputs));
         }
     }
     all.extend(

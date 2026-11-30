@@ -51,12 +51,13 @@ fn hits(vault: &Vault, table: &str, word: &str) -> i64 {
 /// Change a note's words as a command's body would: through the commit guard, so the history and
 /// the queue see it.
 fn edit(vault: &Vault, id: &str, body: &str) {
+    let id_bytes = centraid_vault::id::parse_id_bytes(id).expect("id bytes");
     vault
         .commit(|tx| {
             tx.set_producer("test.edit");
             tx.connection().execute(
                 "UPDATE note SET body = ?2 WHERE id = ?1",
-                rusqlite::params![id, body],
+                rusqlite::params![id_bytes, body],
             )?;
             Ok(())
         })
@@ -237,8 +238,15 @@ fn a_purge_removes_every_row_of_the_entity_and_its_number_is_never_given_again()
     let registry = Registry::with_system_commands().expect("a registry");
     let id = common::insert_note_with(vault, "Wombat plans", "burrows").expect("a note");
     edit(vault, &id, "tunnels");
+    let id_bytes = centraid_vault::id::parse_id_bytes(&id).expect("id bytes");
     let n: i64 = vault
-        .read(|c| Ok(c.query_row("SELECT n FROM entity WHERE id = ?1", [&id], |r| r.get(0))?))
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT n FROM entity WHERE id = ?1", [id_bytes], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
         .expect("its number");
     assert_eq!(hits(vault, "search", "wombat"), 1);
     assert_eq!(hits(vault, "search_past", "burrows"), 1);
@@ -283,8 +291,15 @@ fn a_purge_removes_every_row_of_the_entity_and_its_number_is_never_given_again()
 
     // The next entity takes a number nobody had.
     let next = common::insert_note_with(vault, "Quokka plans", "selfies").expect("a note");
+    let next_bytes = centraid_vault::id::parse_id_bytes(&next).expect("id bytes");
     let next_n: i64 = vault
-        .read(|c| Ok(c.query_row("SELECT n FROM entity WHERE id = ?1", [&next], |r| r.get(0))?))
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT n FROM entity WHERE id = ?1", [next_bytes], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
         .expect("its number");
     assert!(next_n > n, "{next_n} was given after {n}, never reused");
     assert_eq!(

@@ -558,3 +558,34 @@ fn cancelling_share_in_stops_between_items_and_keeps_unprocessed_payloads() {
     );
     assert_eq!(filer.commands.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn drained_ledger_writes_v1_and_tolerates_legacy_array_while_ignoring_future_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path();
+    share(inbox, U1, "text", "text/plain", "", 1, b"hello");
+    let filer = Recorder::default();
+    assert_eq!(inbox::drain(inbox, &filer).filed(), 1);
+
+    let ledger: Value =
+        serde_json::from_str(&std::fs::read_to_string(inbox.join("drained.json")).unwrap())
+            .unwrap();
+    assert_eq!(ledger["v"], 1);
+    assert_eq!(ledger["uuids"], json!([U1]));
+
+    // Legacy unversioned plain array is still readable.
+    std::fs::write(inbox.join("drained.json"), json!([U2]).to_string()).unwrap();
+    share(inbox, U2, "text", "text/plain", "", 2, b"already");
+    let report = inbox::drain(inbox, &filer);
+    assert_eq!(report.items, [(U2.to_owned(), Fate::Already)]);
+
+    // Unknown future version is ignored rather than misread.
+    std::fs::write(
+        inbox.join("drained.json"),
+        json!({ "v": 2, "uuids": [U3] }).to_string(),
+    )
+    .unwrap();
+    share(inbox, U3, "text", "text/plain", "", 3, b"fresh");
+    let report = inbox::drain(inbox, &filer);
+    assert_eq!(report.items, [(U3.to_owned(), Fate::Filed(Route::Note))]);
+}

@@ -391,7 +391,7 @@ impl Vault {
         };
 
         *self.pending.borrow_mut() = Pending::default();
-        let outcome = (|| -> Result<(T, Vec<SettledEntity>, Vec<String>)> {
+        let outcome = (|| -> Result<(T, Vec<SettledEntity>, Vec<String>, bool)> {
             let connection = self.connection();
             let tx = CommitTx {
                 connection: &connection,
@@ -467,14 +467,14 @@ impl Vault {
                 .iter()
                 .cloned()
                 .collect();
-            Ok((value, settled_entities, released_blobs))
+            Ok((value, settled_entities, released_blobs, auto.purge_changed))
         })();
 
         self.depth.set(0);
         *self.pending.borrow_mut() = Pending::default();
 
         match outcome {
-            Ok((value, settled_entities, released_blobs)) => {
+            Ok((value, settled_entities, released_blobs, purge_changed)) => {
                 if let Err(error) = crate::stage::reached(crate::stage::Stage::BeforeCommit) {
                     let _ = self.connection().execute_batch("ROLLBACK");
                     let _ = hook.take(&census);
@@ -507,6 +507,17 @@ impl Vault {
                 // before it would be a screen redrawn from a transaction that
                 // could still roll back.
                 let tally = hook.take(&census)?;
+                if purge_changed
+                    || tally.tables.iter().any(|table| {
+                        table == "blob"
+                            || table == "derivative"
+                            || crate::backup::files::RENTERS
+                                .iter()
+                                .any(|(renter, _, _)| *renter == table.as_str())
+                    })
+                {
+                    self.bump_blob_generation();
+                }
                 // The index file is written from what the commit queued. The hook is off, so
                 // none of it is a screen's change, and it never fails a commit that is durable.
                 crate::index::after_commit(&self.connection(), self.clock().now_ms());

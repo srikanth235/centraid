@@ -263,11 +263,21 @@ fn drained(inbox: &Path) -> Vec<String> {
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| {
-            value.get("uuids").and_then(Value::as_array).map(|list| {
+            let list = if let Some(array) = value.as_array() {
+                array
+            } else {
+                if let Some(v) = value.get("v")
+                    && v.as_u64() != Some(1)
+                {
+                    return None;
+                }
+                value.get("uuids").and_then(Value::as_array)?
+            };
+            Some(
                 list.iter()
                     .filter_map(|id| id.as_str().map(str::to_owned))
-                    .collect()
-            })
+                    .collect(),
+            )
         })
         .unwrap_or_default()
 }

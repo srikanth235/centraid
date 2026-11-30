@@ -294,6 +294,13 @@ pub trait State {
     /// A store fault.
     fn take_tokens(&mut self, vault: &VaultId) -> Result<Vec<TokenRecord>, StoreFault>;
 
+    /// Drop read-only restore tokens created at or before `before_ms`; how many.
+    ///
+    /// # Errors
+    ///
+    /// A store fault.
+    fn prune_read_tokens(&mut self, before_ms: i64) -> Result<u64, StoreFault>;
+
     /// A revoked token's tombstone, or `None`.
     ///
     /// # Errors

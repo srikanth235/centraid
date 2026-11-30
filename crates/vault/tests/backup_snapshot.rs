@@ -781,7 +781,7 @@ fn a_search_only_write_then_clean_close_forces_a_full_read_and_restores_a_whole_
     vault
         .commit(|tx| {
             tx.connection().execute(
-                "INSERT INTO search_owed (n, after) VALUES (900000000, '')",
+                "INSERT INTO search_owed (n, after) VALUES (900000000, NULL)",
                 [],
             )?;
             Ok(())
@@ -1410,4 +1410,104 @@ fn snapshot_succeeds_past_staging_budget_and_refuses_below_one_range() {
         "only staged ranges are recorded in state.staged"
     );
     assert_eq!(live_pins(), 0);
+}
+
+#[test]
+fn note_only_edit_reuses_prior_blobs_and_subsequent_photo_add_or_delete_rescans() {
+    let rig = Rig::new("blob_reuse");
+    let add_photo = |bytes: &[u8]| {
+        let h = rig.add_original(bytes);
+        let id = rig.vault().ids().next();
+        let id_bytes = centraid_vault::id::parse_id_bytes(&id).expect("id bytes");
+        let now_ms = rig.vault().clock().now_ms();
+        let now = centraid_vault::clock::format_iso_ms(now_ms);
+        rig.vault()
+            .commit(|tx| {
+                tx.insert_entity(&id, centraid_vault::model::Kind::Photo, "", &now)?;
+                tx.connection().execute(
+                    "INSERT INTO photo (id, blob, media_type, form, effective_at)
+                     VALUES (?1, ?2, 'image/jpeg', 'photo', ?3)",
+                    rusqlite::params![id_bytes, h.as_bytes().as_slice(), now_ms],
+                )?;
+                Ok(())
+            })
+            .expect("inserts photo");
+        h
+    };
+    let first_photo = add_photo(b"first photo bytes");
+    let note_id =
+        backup_support::common::insert_note(rig.vault(), "Initial note").expect("inserts note");
+
+    let first = rig.snapshot(T0);
+    assert!(first.full);
+    assert!(!first.blobs_reused);
+    assert_eq!(first.entries_new, 1);
+    let first_root = root_of(&rig, &first);
+
+    // Edit only the 10-byte note: touches `note`, `entity.updated_at`, and `revision`, none of
+    // which mutate blobs, renters, or `purge_at`.
+    let note_bytes = centraid_vault::id::parse_id_bytes(&note_id).expect("note id bytes");
+    rig.vault()
+        .commit(|tx| {
+            tx.connection().execute(
+                "UPDATE note SET body = '10 bytes!!' WHERE id = ?1",
+                [note_bytes],
+            )?;
+            Ok(())
+        })
+        .expect("edits note");
+
+    let after_note = rig.snapshot(T0 + 1_000);
+    assert!(!after_note.full, "note edit snapshot is incremental");
+    assert!(
+        after_note.blobs_reused,
+        "note-only edit must reuse prior.blobs in O(1)"
+    );
+    assert_eq!(after_note.entries_new, 0);
+    let after_note_root = root_of(&rig, &after_note);
+    assert_eq!(after_note_root.blobs, first_root.blobs);
+
+    // Add a second photo: touches `blob` and `photo`, so the next incremental snapshot must rescan.
+    let second_photo = add_photo(b"second photo bytes");
+    let after_add = rig.snapshot(T0 + 2_000);
+    assert!(!after_add.full);
+    assert!(
+        !after_add.blobs_reused,
+        "adding a photo must trigger a blob scan"
+    );
+    assert_eq!(after_add.entries_new, 1);
+    let after_add_root = root_of(&rig, &after_add);
+    let entries = tree::entries_of(&rig.state, &after_add_root.blobs).expect("entries");
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().any(|e| e.h == first_photo));
+    assert!(entries.iter().any(|e| e.h == second_photo));
+
+    // Take the remaining incremental snapshot and then the periodic full snapshot so the delete
+    // check runs on a fresh incremental snapshot.
+    let _ = rig.snapshot(T0 + 3_000);
+    let periodic = rig.snapshot(T0 + 4_000);
+    assert!(periodic.full);
+
+    // Purge the second photo and collect its blob: next incremental snapshot must drop it.
+    rig.vault()
+        .commit(|tx| {
+            tx.connection().execute(
+                "DELETE FROM entity WHERE id IN (SELECT id FROM photo WHERE blob = ?1)",
+                [second_photo.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        })
+        .expect("purges second photo");
+    rig.vault().collect_blobs().expect("collects");
+
+    let after_delete = rig.snapshot(T0 + 5_000);
+    assert!(!after_delete.full);
+    assert!(
+        !after_delete.blobs_reused,
+        "deleting a photo must trigger a blob scan"
+    );
+    let after_delete_root = root_of(&rig, &after_delete);
+    let remaining = tree::entries_of(&rig.state, &after_delete_root.blobs).expect("entries");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].h, first_photo);
 }

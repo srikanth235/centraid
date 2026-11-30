@@ -178,11 +178,13 @@ pub fn write_check(check: KeptCheck) -> wire::SecretOp {
         CheckKind::Opens => "opens",
         CheckKind::Problem => "problem",
     };
-    device(
-        wire::secret_op::Op::Set,
-        CHECK_KEY,
-        &format!("{word}:{}", check.at_ms),
-    )
+    let payload = serde_json::json!({
+        "v": 1,
+        "status": word,
+        "at_ms": check.at_ms,
+    })
+    .to_string();
+    device(wire::secret_op::Op::Set, CHECK_KEY, &payload)
 }
 
 /// Where the kept check's answer sits among [`read_ops`]'s.
@@ -199,6 +201,18 @@ pub fn read_check() -> wire::SecretOp {
 pub fn kept_check(answer: Option<&wire::SecretAnswer>) -> Option<KeptCheck> {
     let answer = answer.filter(|answer| answer.ok && answer.found)?;
     let text = String::from_utf8_lossy(&answer.value);
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
+        if parsed.get("v").and_then(serde_json::Value::as_u64) != Some(1) {
+            return None;
+        }
+        let kind = match parsed.get("status").and_then(serde_json::Value::as_str)? {
+            "opens" => CheckKind::Opens,
+            "problem" => CheckKind::Problem,
+            _ => return None,
+        };
+        let at_ms = parsed.get("at_ms").and_then(serde_json::Value::as_i64)?;
+        return Some(KeptCheck { kind, at_ms });
+    }
     let (word, at) = text.split_once(':')?;
     let kind = match word {
         "opens" => CheckKind::Opens,

@@ -31,6 +31,9 @@ CREATE TABLE token (
 
 CREATE INDEX token_by_vault ON token (vault, created_at_ms, token_hash);
 
+-- The prune of abandoned read-only restore tokens by age.
+CREATE INDEX token_read_by_time ON token (created_at_ms) WHERE kind = 'read';
+
 -- What a takeover leaves of a token it revoked: the hash, so the old phone
 -- still hears "moved". Never the token.
 CREATE TABLE revoked_token (

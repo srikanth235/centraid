@@ -262,16 +262,23 @@ final class UploadPins: @unchecked Sendable {
         return trimmed
     }
 
+    private struct Persisted: Codable {
+        let v: Int
+        let pins: [String: Pin]
+    }
+
     private static func load(_ location: URL) -> [String: Pin] {
-        guard let data = try? Data(contentsOf: location),
-              let table = try? PropertyListDecoder().decode([String: Pin].self, from: data)
-        else { return [:] }
-        return table
+        guard let data = try? Data(contentsOf: location) else { return [:] }
+        let decoder = PropertyListDecoder()
+        if let stored = try? decoder.decode(Persisted.self, from: data) {
+            return stored.v == 1 ? stored.pins : [:]
+        }
+        return (try? decoder.decode([String: Pin].self, from: data)) ?? [:]
     }
 
     private func persist(_ table: [String: Pin]) {
         do {
-            let data = try PropertyListEncoder().encode(table)
+            let data = try PropertyListEncoder().encode(Persisted(v: 1, pins: table))
             try data.write(to: location, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             var item = location
             var values = URLResourceValues()

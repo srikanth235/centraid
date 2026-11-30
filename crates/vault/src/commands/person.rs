@@ -889,22 +889,11 @@ fn move_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 // What a member records about a person
 // ---------------------------------------------------------------------------
 
-/// A note's title from its words: the first line, short.
-fn headline(text: &str) -> String {
-    let line = text.lines().map(str::trim).find(|line| !line.is_empty());
-    line.unwrap_or_default().chars().take(60).collect()
-}
-
 fn pre_text_about_a_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    let legacy_text = ctx.optional_str("text");
-    let explicit = ctx.optional_str("title").zip(ctx.optional_str("body"));
-    if legacy_text.is_some_and(|text| !text.trim().is_empty()) && explicit.is_some() {
-        return Ok(Some(
-            "choose either legacy note text or a title and body".to_owned(),
-        ));
-    }
-    if legacy_text.is_none_or(|text| text.trim().is_empty())
-        && explicit.is_none_or(|(title, _)| title.trim().is_empty())
+    if ctx
+        .optional_str("title")
+        .is_none_or(|title| title.trim().is_empty())
+        || ctx.optional_str("body").is_none()
     {
         return Ok(Some("there is nothing written".to_owned()));
     }
@@ -915,34 +904,19 @@ fn pre_text_about_a_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 struct PersonTextInput {
     id: String,
     note_id: Option<String>,
-    text: Option<String>,
-    title: Option<String>,
-    body: Option<String>,
+    title: String,
+    body: String,
 }
 
 /// A note about a person: a `note` with an `about` edge, so it is found with them.
 fn add_note(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: PersonTextInput = ctx.parse_input()?;
-    let (title, body) = match (
-        input.text.as_deref(),
-        input.title.as_deref(),
-        input.body.as_deref(),
-    ) {
-        (Some(text), None, None) => (headline(text), text),
-        (None, Some(title), Some(body)) => (title.trim().to_owned(), body),
-        _ => {
-            return Err(VaultError::InvalidInput {
-                name: "person.add_note".to_owned(),
-                detail: "choose either legacy note text or a title and body".to_owned(),
-            });
-        }
-    };
     let words = note::found(
         ctx,
         &Founding {
             id: input.note_id.as_deref(),
-            title: &title,
-            body,
+            title: input.title.trim(),
+            body: &input.body,
             format: Some("plain"),
             ..Founding::default()
         },

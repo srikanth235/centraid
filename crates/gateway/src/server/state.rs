@@ -821,6 +821,33 @@ impl State for SqliteState {
         Ok(taken)
     }
 
+    fn prune_read_tokens(&mut self, before_ms: i64) -> Result<u64, StoreFault> {
+        let expired = rows(
+            &self.connection,
+            sql::TOKENS_PRUNE_READ,
+            params![before_ms],
+            |row| {
+                Ok((
+                    TokenHash::from_bytes(blob(row, 0)?),
+                    VaultId::from_bytes(blob(row, 1)?),
+                ))
+            },
+        )?;
+        let mut removed = 0_u64;
+        for (hash, vault) in expired {
+            if self
+                .vault(&vault)?
+                .is_some_and(|record| record.frozen_at_ms.is_some())
+            {
+                continue;
+            }
+            if self.remove_token(&hash)? {
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
     fn revoked_token(&self, hash: &TokenHash) -> Result<Option<RevokedToken>, StoreFault> {
         Ok(rows(
             &self.connection,

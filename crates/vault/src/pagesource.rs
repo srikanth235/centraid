@@ -349,6 +349,26 @@ impl PinnedPages {
         crate::backup::files::content_files_on(&self.connection, now_text, now_ms)
     }
 
+    /// Whether `now_ms` is credible against the vault's last commit at the pin.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn is_clock_credible(&self, now_ms: i64) -> Result<bool> {
+        Ok(crate::clock::is_credible(&self.connection, now_ms)?)
+    }
+
+    /// Earliest future `entity.purge_at` strictly after `now_ms` (uses `entity_purge` index).
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn next_purge_at_after(&self, now_ms: i64) -> Result<Option<i64>> {
+        Ok(self.connection.query_row(
+            "SELECT MIN(purge_at) FROM entity WHERE purge_at IS NOT NULL AND purge_at > ?1",
+            [now_ms],
+            |row| row.get(0),
+        )?)
+    }
+
     /// End the pin.
     ///
     /// # Errors

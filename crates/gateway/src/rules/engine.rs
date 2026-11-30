@@ -30,7 +30,8 @@ use crate::rules::limits::{
     BUSY_RETRY_MS, CHECK_WINDOW_MS, GRACE_MS, LIST_LIMIT, MAX_BUNDLE_BYTES, MAX_CHECKS_PER_WINDOW,
     MAX_CLOCK_AHEAD_MS, MAX_GENERATION_JUMP, MAX_LABEL_BYTES, MAX_LIVE_NONCES, MAX_LIVE_SECRETS,
     MAX_NAMES, MAX_OBJECT_BYTES, MAX_REVOKED_PER_VAULT, NONCE_TTL_MS, ORPHAN_MIN_AGE_MS, PROTOCOL,
-    PURGE_GAP_INTERVALS, PURGE_INTERVAL_MS, REVOKED_TOKEN_KEEP_MS, SECRET_KEEP_MS, SECRET_TTL_MS,
+    PURGE_GAP_INTERVALS, PURGE_INTERVAL_MS, READ_TOKEN_TTL_MS, REVOKED_TOKEN_KEEP_MS,
+    SECRET_KEEP_MS, SECRET_TTL_MS,
 };
 use crate::rules::nonce;
 use crate::rules::signing::{
@@ -157,6 +158,7 @@ pub struct Pruned {
     pub nonces: u64,
     pub secrets: u64,
     pub revoked_tokens: u64,
+    pub read_tokens: u64,
 }
 
 /// One paired vault as `pairings` lists it. No token value: the gateway does
@@ -1006,6 +1008,7 @@ impl<S: State> Gateway<S> {
                 )?,
                 revoked_tokens: state
                     .prune_revoked(now_ms.saturating_sub(REVOKED_TOKEN_KEEP_MS))?,
+                read_tokens: state.prune_read_tokens(now_ms.saturating_sub(READ_TOKEN_TTL_MS))?,
             })
         })
     }

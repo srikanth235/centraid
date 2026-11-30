@@ -1013,7 +1013,7 @@ fn a_relationship_is_a_labelled_edge_to_a_person_the_vault_may_already_know() {
     let note = id_of(
         &w.ok(
             "person.add_note",
-            json!({ "id": ada, "text": "Loves quokkas\nand tea" }),
+            json!({ "id": ada, "title": "Loves quokkas", "body": "Loves quokkas\nand tea" }),
         ),
         "note_id",
     );
@@ -1026,8 +1026,11 @@ fn a_relationship_is_a_labelled_edge_to_a_person_the_vault_may_already_know() {
         "a person is found by what is written about them"
     );
     assert!(
-        w.refused("person.add_note", json!({ "id": ada, "text": "  " }))
-            .contains("nothing written")
+        w.refused(
+            "person.add_note",
+            json!({ "id": ada, "title": "  ", "body": "" })
+        )
+        .contains("nothing written")
     );
 }
 

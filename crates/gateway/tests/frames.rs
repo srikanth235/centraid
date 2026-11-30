@@ -422,3 +422,106 @@ async fn a_bundle_cut_mid_stream_commits_completed_frames_before_the_cut() {
     );
     gateway.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reuploading_a_live_object_writes_zero_packfile_bytes() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let gateway = spawn(dir.path()).await.expect("spawned");
+    let (vault, phone) = paired(&gateway).await;
+    let first = frame("already stored");
+    let second = frame("brand new");
+
+    let answer = phone
+        .bundle(&vault, std::slice::from_ref(&first))
+        .await
+        .expect("stores first");
+    assert_eq!(
+        answer.results,
+        vec![FrameResult::Stored { name: first.name }]
+    );
+
+    let before_packs = gateway.shared().store().pack_files().expect("lists");
+    assert_eq!(before_packs.len(), 1);
+    let before_bytes: u64 = before_packs.iter().map(|p| p.len).sum();
+
+    let (staged_tx, staged_rx) = std::sync::mpsc::channel::<u64>();
+    gateway
+        .shared()
+        .store()
+        .knobs()
+        .on_staged(Some(std::sync::Arc::new(move |size| {
+            let _ = staged_tx.send(size);
+        })));
+
+    // Re-uploading only an already-live object returns `There` and stages zero bytes.
+    let retry = phone
+        .bundle(&vault, std::slice::from_ref(&first))
+        .await
+        .expect("dedups retry");
+    assert_eq!(retry.results, vec![FrameResult::There { name: first.name }]);
+    assert!(
+        staged_rx.try_recv().is_err(),
+        "no frame should be staged on pure retry"
+    );
+    let after_retry_packs = gateway.shared().store().pack_files().expect("lists");
+    assert_eq!(after_retry_packs.len(), 1);
+    assert_eq!(
+        after_retry_packs.iter().map(|p| p.len).sum::<u64>(),
+        before_bytes,
+        "zero new packfile bytes written on retry"
+    );
+
+    // Mixed bundle: already-live frame is skipped, only the new frame lands in the new packfile.
+    let mixed = phone
+        .bundle(&vault, &[first.clone(), second.clone()])
+        .await
+        .expect("stores mixed");
+    assert_eq!(
+        mixed.results,
+        vec![
+            FrameResult::There { name: first.name },
+            FrameResult::Stored { name: second.name },
+        ]
+    );
+    assert_eq!(
+        staged_rx.try_recv().ok(),
+        Some(second.bytes.len() as u64),
+        "only the new frame was staged"
+    );
+    assert!(staged_rx.try_recv().is_err());
+
+    let after_mixed_packs = gateway.shared().store().pack_files().expect("lists");
+    assert_eq!(after_mixed_packs.len(), 2);
+    let pack_magic = centraid_gateway::server::store::PACK_MAGIC.len() as u64;
+    let entry_hdr = centraid_gateway::server::store::PACK_ENTRY_HEADER_BYTES;
+    let added_bytes = after_mixed_packs.iter().map(|p| p.len).sum::<u64>() - before_bytes;
+    assert_eq!(
+        added_bytes,
+        pack_magic + entry_hdr + second.bytes.len() as u64,
+        "new packfile holds only the new object, not the duplicate"
+    );
+
+    // A frame claiming the live digest with different body bytes is still refused.
+    let mut bad_bytes = first.bytes.clone();
+    bad_bytes[0] ^= 0xff;
+    let lying = phone
+        .bundle(
+            &vault,
+            &[Frame {
+                name: first.name,
+                digest: first.digest,
+                bytes: bad_bytes,
+            }],
+        )
+        .await
+        .expect("answers lying");
+    assert_eq!(
+        lying.results,
+        vec![FrameResult::Refused {
+            name: first.name,
+            code: Code::DigestMismatch,
+        }]
+    );
+
+    gateway.shutdown().await;
+}

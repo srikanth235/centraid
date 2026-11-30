@@ -55,6 +55,10 @@ pub const GRACE_MS: i64 = 7 * DAY_MS;
 /// HOW LONG A PAIRING SECRET IS GOOD FOR: 24 hours, and one use.
 pub const SECRET_TTL_MS: i64 = DAY_MS;
 
+/// How long a read-only restore token stays valid before the sweep expires it:
+/// 24 hours, so an aborted restore never leaves a permanent read token behind.
+pub const READ_TOKEN_TTL_MS: i64 = DAY_MS;
+
 /// The longest device label a pairing may carry, in bytes.
 pub const MAX_LABEL_BYTES: usize = 128;
 

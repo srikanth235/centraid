@@ -171,6 +171,8 @@ pub(crate) struct CommitTouched {
     pub reindex: BTreeSet<String>,
     /// Entities whose canonical history state may have changed (or that were born).
     pub history: BTreeSet<String>,
+    /// Whether any `entity` row was deleted or had its `purge_at` changed.
+    pub purge_changed: bool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -258,12 +260,14 @@ pub(crate) fn resolve_touched(
                     out.reindex.insert(id.clone());
                     out.history.insert(id);
                 }
-                if events.deleted
-                    && let Some(id) =
+                if events.deleted {
+                    out.purge_changed = true;
+                    if let Some(id) =
                         read_entity_id(snapshot, "SELECT id FROM entity WHERE rowid = ?1", rowid)?
-                {
-                    out.reindex.insert(id.clone());
-                    out.history.insert(id);
+                    {
+                        out.reindex.insert(id.clone());
+                        out.history.insert(id);
+                    }
                 }
                 if events.updated {
                     type EntityCols = (String, String, Option<String>, Option<i64>, Option<i64>);
@@ -286,6 +290,9 @@ pub(crate) fn resolve_touched(
                     };
                     match (query(snapshot)?, query(writer)?) {
                         (Some(s), Some(w)) => {
+                            if s.4 != w.4 {
+                                out.purge_changed = true;
+                            }
                             if s.1 != w.1 || s.2 != w.2 {
                                 out.history.insert(w.0.clone());
                                 out.stamp.insert(w.0.clone());
@@ -301,6 +308,7 @@ pub(crate) fn resolve_touched(
                             out.history.insert(w.0);
                         }
                         (Some(s), None) => {
+                            out.purge_changed = true;
                             out.reindex.insert(s.0.clone());
                             out.history.insert(s.0);
                         }

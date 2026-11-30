@@ -60,7 +60,7 @@ fn room_export_over_budget(
     additional: u64,
     ceiling: u64,
 ) -> bool {
-    let Ok(staged) = staging.used() else {
+    let Ok(staged) = room_export_bytes(staging.root()) else {
         return true;
     };
     let Ok(exports) = room_export_bytes(export_dir) else {

@@ -237,6 +237,37 @@ pub(super) fn sync(connection: &Connection, n: i64, id: &str, kind: Kind) -> Res
     Ok(())
 }
 
+/// Populate `search_past` and `search_past_doc` for every live entity with kept revisions in one
+/// ordered scan.
+pub(super) fn rebuild_all(connection: &Connection) -> Result<()> {
+    let mut statement = connection.prepare_cached(
+        "SELECT e.n, r.seq, r.state, r.body
+           FROM revision r
+           JOIN entity e ON e.id = r.entity_id
+          WHERE e.deleted_at IS NULL
+            AND e.kind IN ('note', 'event', 'task', 'person', 'document', 'photo', 'txn', 'workout', 'touch', 'locker_item')
+          ORDER BY e.n, r.seq",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut current_n: Option<i64> = None;
+    let mut older: Option<Json> = None;
+    while let Some(row) = rows.next()? {
+        let n: i64 = row.get(0)?;
+        let seq: i64 = row.get(1)?;
+        let state_text: String = row.get(2)?;
+        let body: Option<String> = row.get(3)?;
+        if current_n != Some(n) {
+            current_n = Some(n);
+            older = None;
+        }
+        let state = parse(&state_text)?;
+        let (title, text) = version_text(&state, older.as_ref(), body.as_deref());
+        write(connection, n, seq, &title, &text)?;
+        older = Some(state);
+    }
+    Ok(())
+}
+
 /// Every row of an entity leaves the index (it went to the trash, or is being purged).
 ///
 /// # Errors

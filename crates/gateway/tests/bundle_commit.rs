@@ -42,8 +42,8 @@ fn frame(label: &str) -> Frame {
 
 /// One transaction per bundle, counted by the adapter, not timed: five frames
 /// in one bundle execute one `BEGIN IMMEDIATE … COMMIT` transaction and write
-/// one `.pack` file; re-sending the same five executes one transaction and
-/// unlinks the redundant packfile because zero frames were newly stored.
+/// one `.pack` file; re-sending the same five skips staging via early dedup,
+/// executes zero write transactions, and creates no new packfile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_bundle_commits_in_one_transaction() {
     let dir = tempfile::tempdir().expect("a temp dir");
@@ -72,11 +72,11 @@ async fn a_bundle_commits_in_one_transaction() {
     let before = begun();
     let answer = phone.bundle(&vault, &frames).await.expect("answers");
     assert_eq!(answer.there(), 5);
-    assert_eq!(begun() - before, 1, "duplicate bundle, one transaction");
+    assert_eq!(begun() - before, 0, "duplicate bundle, zero transactions");
     assert_eq!(
         gateway.shared().store().pack_files().expect("lists").len(),
         1,
-        "redundant packfile with zero stored frames was unlinked"
+        "early dedup created no redundant packfile"
     );
     gateway.shutdown().await;
 }

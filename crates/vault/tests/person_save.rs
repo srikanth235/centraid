@@ -35,11 +35,8 @@ fn person_here_note_creates_a_blank_body_with_explicit_title_and_about_edge() {
     );
     assert!(
         world
-            .refused(
-                "person.add_note",
-                json!({ "id": person, "text": "legacy", "title": "Mixed", "body": "" })
-            )
-            .contains("choose either")
+            .refused("person.add_note", json!({ "id": person, "text": "legacy" }))
+            .contains("nothing written")
     );
 }
 

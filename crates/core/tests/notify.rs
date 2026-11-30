@@ -1460,3 +1460,53 @@ fn notify_launch_on_a_core_without_a_vault_returns_rebootstrap_required() {
     assert_eq!(device.get("widget.today").unwrap(), None);
     assert_eq!(device.get("widget.health").unwrap(), None);
 }
+
+#[test]
+fn desired_batches_multiple_alerts_in_order() {
+    let world = World::new();
+    for i in 0..20_u64 {
+        let day = 27 + (i / 10);
+        let hour = 10 + (i % 10);
+        let event = world.event(100 + i, &format!("2026-11-{day:02}T{hour:02}:00:00.000Z"));
+        world.remind(&event, 15);
+    }
+
+    let result = world
+        .handle
+        .with_vault(|vault| {
+            let owner = vault.vault_id().unwrap().unwrap();
+            vault
+                .read(|connection| {
+                    Ok(desired(
+                        connection,
+                        &Inputs {
+                            now_ms: NOW,
+                            owner_vault_id: &owner,
+                            zone: "UTC",
+                            cap: 64,
+                            details: true,
+                            words: &English,
+                            extras: &[],
+                        },
+                    ))
+                })
+                .map_err(Into::into)
+        })
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(result.all.len(), 20);
+    assert!(
+        result
+            .all
+            .windows(2)
+            .all(|pair| pair[0].fire_at_ms <= pair[1].fire_at_ms),
+        "batched alerts remain ordered soonest-first"
+    );
+    assert!(
+        result
+            .all
+            .iter()
+            .all(|item| item.category_id == "alert.event")
+    );
+}

@@ -307,6 +307,9 @@ pub struct Vault {
     /// been closed (checkpointed, `PRAGMA optimize`d) behind the core's back since the last
     /// snapshot, so that snapshot reads every range ([`crate::backup::snapshot`]).
     pub(crate) fresh_open: Cell<bool>,
+    /// Tracks whether any blob, renter, or entity purge timestamp changed since the last
+    /// snapshot's blob scan so non-blob incremental snapshots reuse `prior.blobs` in O(1).
+    pub(crate) blob_track: Cell<crate::backup::snapshot::BlobSnapshotTrack>,
 }
 
 impl Vault {
@@ -649,7 +652,20 @@ impl Vault {
             blobs: None,
             sweep_listing: RefCell::new(None),
             fresh_open: Cell::new(true),
+            blob_track: Cell::new(crate::backup::snapshot::BlobSnapshotTrack::fresh()),
         })
+    }
+
+    pub(crate) fn bump_blob_generation(&self) {
+        let mut track = self.blob_track.get();
+        track.generation = track.generation.wrapping_add(1);
+        self.blob_track.set(track);
+    }
+
+    pub(crate) fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .connection()
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
     }
 
     /// ATTACH THE LOCAL CONTENT STORE. Without one, this vault can hold text
