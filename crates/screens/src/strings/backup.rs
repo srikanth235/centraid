@@ -49,7 +49,7 @@ catalog! {
     plain backup_card_pair_again = ("Pair again", "Pair again");
     plain backup_dest_pair_again = ("Pair it again", "Pair it again");
     plain backup_devices_heading = ("Backup devices", "Backup devices");
-    plain backup_held = ("Holds {size} \u{b7} can't open it", "Holds {size} \u{b7} can't open it");
+    plain backup_held = ("Holds {size}", "Holds {size}");
     plain backup_key_summary_phone = ("Only on this phone", "Only on this phone");
     plain backup_key_summary_saved = ("Saved elsewhere", "Saved elsewhere");
     plain backup_key_summary_synced = ("Saved in {place}", "Saved in {place}");

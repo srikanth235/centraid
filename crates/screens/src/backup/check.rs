@@ -57,6 +57,9 @@ pub struct Check {
     kept: Option<KeptCheck>,
     /// Whether a backup device is paired; unknown until the page has asked.
     paired: Option<bool>,
+    /// The verdict's write while the store has not answered it, so its answer lands in the shared
+    /// cache Backup's row reads.
+    writing: Option<wire::SecretOp>,
 }
 
 #[cfg(test)]
@@ -66,6 +69,12 @@ impl Check {
         let mut page = Self::new(VaultSecrets::new());
         page.paired = Some(paired);
         page.done = found.map(|(devices, at_ms)| Done { devices, at_ms });
+        page
+    }
+
+    pub(super) fn sharing(secrets: VaultSecrets) -> Self {
+        let mut page = Self::new(secrets);
+        page.paired = Some(true);
         page
     }
 
@@ -102,6 +111,7 @@ impl Check {
             failed: false,
             kept: None,
             paired: None,
+            writing: None,
         }
     }
 
@@ -202,7 +212,9 @@ impl Check {
             Some(kind) => {
                 let kept = KeptCheck { kind, at_ms };
                 self.kept = Some(kept);
-                vec![secrets::effect(vec![rule::write_check(kept)])]
+                let write = rule::write_check(kept);
+                self.writing = Some(write.clone());
+                vec![secrets::effect(vec![write])]
             }
             None => Vec::new(),
         }
@@ -454,8 +466,20 @@ impl Screen for Check {
             }
             Some(E::EffectResult(result)) => {
                 if let Some(wire::effect_result::Outcome::Secrets(batched)) = result.outcome {
-                    // A VERDICT THIS VISIT ALREADY MADE is newer than what the store held.
-                    if self.done.is_none() {
+                    if let Some(write) = self.writing.take() {
+                        self.secrets.absorb(&[write], &batched.answers);
+                        // A POP SENDS THE PAGE BENEATH NOTHING: Backup is told here, once the
+                        // store holds the verdict, so its row does not keep "Never checked".
+                        ctx.post(
+                            super::HOME,
+                            wire::ScreenEvent {
+                                kind: Some(E::DataChanged(wire::DataChanged {
+                                    tables: Vec::new(),
+                                })),
+                            },
+                        );
+                    } else if self.done.is_none() {
+                        // A VERDICT THIS VISIT ALREADY MADE is newer than what the store held.
                         self.kept = rule::kept_check(batched.answers.first());
                     }
                 }

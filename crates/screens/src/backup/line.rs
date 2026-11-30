@@ -269,7 +269,11 @@ pub fn line(
         } as i32,
         ..Default::default()
     };
-    finish(name_the_one_behind(locale, reading, built))
+    if names_a_device(reading, running) {
+        finish(name_the_one_behind(locale, reading, built))
+    } else {
+        finish(built)
+    }
 }
 
 /// "Restoring previews. 312 of 1,240 back." while previews are missing, then "Restoring photos. 410
@@ -307,6 +311,13 @@ pub fn device_name(locale: Locale, destination: &super::reading::Destination) ->
     }
 }
 
+/// Whether the card names its worst device. A device that is only behind is not named while a pass
+/// runs: the pass is what catches it up, and the card says the pass.
+#[must_use]
+pub fn names_a_device(reading: &Reading, running: bool) -> bool {
+    worst(reading).is_some_and(|d| !(running && d.footing() == Footing::Behind))
+}
+
 /// The device furthest from current (rolled back, then full, then behind), if any is not current.
 #[must_use]
 pub fn worst(reading: &Reading) -> Option<&super::reading::Destination> {
@@ -334,6 +345,7 @@ fn name_the_one_behind(
         Footing::Full => words_home::device_full(locale),
         Footing::TooLarge => words_home::device_too_large(locale),
         Footing::Refusing => words_home::device_refusing(locale),
+        Footing::PairAgain => words_home::device_unknown(locale),
         Footing::Paused => words_home::device_paused(locale),
         Footing::TooOld => words_home::device_too_old(locale),
         Footing::Moved => words_home::device_moved(locale),
@@ -405,9 +417,7 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
             &words_home::device_refusing_reason(locale),
             &[("name", &name)],
         ),
-        _ if worst.reach == wire::WaitReason::PairAgain as i32 => {
-            words::backup_line_pair_again(locale)
-        }
+        Footing::PairAgain => words::backup_line_pair_again(locale),
         _ if worst.reach == wire::WaitReason::Gateway as i32 => match worst.last_seen_ms {
             Some(at) => fill(
                 &words_home::device_silent_since(locale),
