@@ -1,6 +1,15 @@
 room app_place key="reminders"
   header title="Reminders"
     key add sym="Plus" "New reminder" #key/add
+    filter clear=#filter/clear
+      menu title="Filter and sort" #reminders-filter-menu
+        section "Show"
+          item "Completed" #reminders-filter-show-completed
+        section "Sort"
+          item "Manual" checked #reminders-filter-sort-manual
+          item "Due date" #reminders-filter-sort-due
+          item "Priority" #reminders-filter-sort-priority
+          item "Title" #reminders-filter-sort-title
   band home=#band/home search=#band/search more=#band/more
     tab "Reminders" sym="Bullets" selected #tab/reminders
     menu title="Reminders" sheet #band/more/menu
@@ -19,6 +28,6 @@ room app_place key="reminders"
     empty glyph="Check" "Reminders access is off." body="Turn it on in Settings to import your reminders."
       action "Open Settings" #first/reminders/settings
     section #section/my-lists "My Lists"
-      trailing "New list" sym="Plus" #lists/add
       row #list/inbox "Inbox" trailing="0" mark=glyph:Inbox
+      row #lists/add "Add List" mark=glyph:Plus
   search placeholder="Search Reminders" #search

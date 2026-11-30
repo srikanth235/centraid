@@ -1,6 +1,15 @@
 room app_place key="reminders"
   header title="Reminders"
     key add sym="Plus" "New reminder" #key/add
+    filter clear=#filter/clear
+      menu title="Filter and sort" #reminders-filter-menu
+        section "Show"
+          item "Completed" #reminders-filter-show-completed
+        section "Sort"
+          item "Manual" checked #reminders-filter-sort-manual
+          item "Due date" #reminders-filter-sort-due
+          item "Priority" #reminders-filter-sort-priority
+          item "Title" #reminders-filter-sort-title
   band home=#band/home search=#band/search more=#band/more
     tab "Reminders" sym="Bullets" selected #tab/reminders
     menu title="Reminders" sheet #band/more/menu
@@ -16,10 +25,10 @@ room app_place key="reminders"
       tile "Starred" count="1" sym="Star" hue="app.reminders" say="Starred, 1" #smart/starred
       tile "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
     section #section/my-lists "My Lists"
-      trailing "New list" sym="Plus" #lists/add
       row #list/inbox "Inbox" trailing="1" mark=glyph:Inbox
       row #list/01900000-0000-7000-8000-000000000201 "Work" trailing="2" mark=glyph:List swipe="Move to trash" #list/01900000-0000-7000-8000-000000000201/swipe
         menu #list/01900000-0000-7000-8000-000000000201/menu
           section
             item "Move to trash" destructive #list/01900000-0000-7000-8000-000000000201/trash
+      row #lists/add "Add List" mark=glyph:Plus
   search placeholder="Search Reminders" #search

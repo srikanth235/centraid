@@ -374,6 +374,99 @@ pub const IN_LIST: Read<TaskSummary> = read(
     TaskSummary::of,
 );
 
+/// A list's completed tasks, apart from its open ones (the "N completed · Show · Clear" foot).
+pub const IN_LIST_DONE: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.in_list_done",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
+              FROM entity e INDEXED BY entity_by_home JOIN task t ON t.id = e.id \
+              WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
+                AND t.status = 'done' AND (e.updated_at, e.id) < (:a, :b) \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
+        params: &[param("list_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    TaskSummary::of,
+);
+
+/// Completed tasks in one list: the count at its foot.
+pub const LIST_DONE_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "reminders.list_done_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_by_home \
+                CROSS JOIN task t ON t.id = e.id \
+              WHERE e.parent_id = :list_id AND e.kind = 'task' AND e.deleted_at IS NULL \
+                AND t.status = 'done'",
+        params: &[param("list_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
+/// The subtasks of a list's tasks, one read for the whole list: drawn under their parents.
+pub const LIST_SUBTASKS: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.list_subtasks",
+        shape: Shape::BoundedChild,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.rule, t.series_id, t.section_id, e.starred_at, e.updated_at AS at \
+              FROM entity p INDEXED BY entity_by_home \
+                CROSS JOIN entity e INDEXED BY entity_by_home ON e.parent_id = p.id AND e.kind = 'task' \
+                CROSS JOIN task t ON t.id = e.id \
+              WHERE p.parent_id = :list_id AND p.kind = 'task' AND p.deleted_at IS NULL \
+                AND e.deleted_at IS NULL LIMIT 201",
+        params: &[param("list_id", ParamTy::Id)],
+        reads: &["task"],
+        across: &["entity"],
+        bound: 200,
+        cursor: &[],
+    },
+    TaskSummary::of,
+);
+
+/// What a task is about and tagged with: the "@ person" and "#tag" of its meta line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskMark {
+    pub kind: String,
+    pub title: String,
+}
+
+impl TaskMark {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            kind: row.get("kind")?,
+            title: row.get("title")?,
+        })
+    }
+}
+
+pub const TASK_MARKS: Read<TaskMark> = read(
+    ReadDecl {
+        name: "reminders.task_marks",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.kind AS kind, e.title AS title FROM edge x \
+                JOIN entity e ON e.id = x.to_id \
+              WHERE x.from_id = :id AND x.rel IN ('about', 'tagged') \
+                AND e.kind IN ('person', 'tag') AND e.deleted_at IS NULL \
+              ORDER BY x.rel, x.to_id LIMIT 9",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["edge"],
+        across: &["entity"],
+        bound: 8,
+        cursor: &[],
+    },
+    TaskMark::of,
+);
+
 pub const SUBTASKS: Read<TaskSummary> = read(
     ReadDecl {
         name: "reminders.subtasks",
@@ -550,6 +643,10 @@ pub const READS: &[ReadDecl] = &[
     COMPLETED.decl,
     STARRED.decl,
     IN_LIST.decl,
+    IN_LIST_DONE.decl,
+    LIST_DONE_COUNT.decl,
+    LIST_SUBTASKS.decl,
+    TASK_MARKS.decl,
     SUBTASKS.decl,
     SERIES.decl,
     BY_ID.decl,

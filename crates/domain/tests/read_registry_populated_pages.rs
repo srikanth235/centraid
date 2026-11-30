@@ -561,6 +561,11 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     world.ok("flag.set", json!({ "id": due_task, "flag": "starred" }));
     let done_task = world.made("task.add", json!({ "title": "Audit completed task" }));
     world.ok("task.complete", json!({ "id": done_task }));
+    let done_in_list = world.made(
+        "task.add",
+        json!({ "title": "Audit completed list task", "parent_id": task_list }),
+    );
+    world.ok("task.complete", json!({ "id": done_in_list }));
     let timed_event = world.made(
         "event.propose",
         json!({ "title": "Audit recurring event", "starts": "2026-06-15T10:00",
@@ -786,7 +791,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         );
     }
     assert_eq!(
-        checked, 96,
+        checked, 97,
         "all registered PagedList declarations were visited"
     );
     assert!(

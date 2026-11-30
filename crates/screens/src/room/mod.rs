@@ -36,6 +36,7 @@ pub mod people;
 pub mod photos;
 pub mod reminders;
 pub mod reminders_smart;
+pub(crate) mod reminders_view;
 pub mod rooms;
 pub mod said;
 pub(crate) mod schedule_words;
