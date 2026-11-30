@@ -80,6 +80,7 @@ fn the_world_has_what_its_boards_draw_and_its_secrets_open_under_the_demo_key() 
         );
     }
     assert!(starts_at(&handle, "2026-11-04T11:15"));
+    has_the_audits_gaps(&handle);
 
     let photos = handle
         .table("photo", "id, width", "id", "id")
@@ -123,6 +124,92 @@ fn the_world_has_what_its_boards_draw_and_its_secrets_open_under_the_demo_key() 
     }
 }
 
+fn count(handle: &Handle, table: &str, predicate: &str, binds: &[&str]) -> usize {
+    let binds: Vec<String> = binds.iter().map(|bind| (*bind).to_owned()).collect();
+    handle
+        .table_where(table, "id", "id", "id", predicate, &binds)
+        .expect("reads")
+        .len()
+}
+
+fn titled(handle: &Handle, kind: &str, title: &str) -> String {
+    let rows = handle
+        .table_where(
+            "entity",
+            "id",
+            "id",
+            "id",
+            "kind = ? AND title = ? AND deleted_at IS NULL",
+            &[kind.to_owned(), title.to_owned()],
+        )
+        .expect("reads");
+    assert_eq!(rows.len(), 1, "one live {kind} titled {title}");
+    text(&rows[0], "id").expect("id")
+}
+
+/// What the boards need that the audit found missing (#1214 U-1, MO-10).
+fn has_the_audits_gaps(handle: &Handle) {
+    let taxes = titled(handle, "folder", "Taxes 2025");
+    let filled = "kind = 'document' AND deleted_at IS NULL AND parent_id = ?";
+    assert_eq!(count(handle, "entity", filled, &[&taxes]), 12);
+    assert_eq!(
+        count(
+            handle,
+            "origin",
+            "system = 'files' AND fills = ?",
+            &[&taxes]
+        ),
+        1,
+        "Taxes 2025 is followed"
+    );
+    let drafts = titled(handle, "folder", "Drafts");
+    assert_eq!(count(handle, "entity", "parent_id = ?", &[&drafts]), 0);
+    titled(handle, "document", "Packing list.txt");
+
+    let invoice = titled(handle, "task", "Send the invoice");
+    let versions = handle
+        .table_where(
+            "revision",
+            "entity_id, seq",
+            "seq",
+            "seq",
+            "entity_id = ?",
+            &[invoice],
+        )
+        .expect("reads");
+    assert!(versions.len() >= 3, "{} versions", versions.len());
+
+    let ada = titled(handle, "person", "Ada Lovelace");
+    assert_eq!(count(handle, "source", "entity_id = ?", &[&ada]), 1);
+
+    let stated = "entered = 'statement' AND amount_minor < 0";
+    assert!(count(handle, "txn", stated, &[]) >= 15);
+
+    let categories = handle
+        .table_where(
+            "entity",
+            "id, title",
+            "id",
+            "id",
+            "kind = 'category' AND deleted_at IS NULL",
+            &[],
+        )
+        .expect("reads");
+    let names: Vec<String> = categories
+        .iter()
+        .filter_map(|row| text(row, "title"))
+        .collect();
+    for gone in ["Dining out", "Health care"] {
+        assert!(!names.iter().any(|name| name == gone), "{gone} overlaps");
+    }
+    for kept in ["Eating out", "Groceries", "Health"] {
+        assert!(
+            names.iter().any(|name| name == kept),
+            "{kept} is the boards' word"
+        );
+    }
+}
+
 #[test]
 fn the_world_moves_with_the_day_it_is_seeded() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -135,5 +222,8 @@ fn the_demo_words_are_twenty_four_and_name_the_vault_a_backup_restores() {
     assert_eq!(DEMO_WORDS.split_whitespace().count(), 24);
     assert_eq!(&demo_seed(), words_seed().as_bytes());
     let keys = restore_vault_keys(&words_seed(), DEMO_VAULT_INDEX).expect("derives");
-    assert_eq!(hex::encode(keys.identity.public().to_bytes()), DEMO_VAULT_HEX);
+    assert_eq!(
+        hex::encode(keys.identity.public().to_bytes()),
+        DEMO_VAULT_HEX
+    );
 }
