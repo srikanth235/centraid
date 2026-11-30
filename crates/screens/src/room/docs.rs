@@ -1422,7 +1422,7 @@ impl TextDocForm {
         if self.body_dirty {
             input["body_text"] = json!(e.ui.fields.value("body").unwrap_or(""));
         }
-        match e.door.act(&Act::new("document.edit", input)) {
+        match e.door.act(&Act::new("document.edit", input).quiet()) {
             Ok(done) => {
                 if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64()) {
                     self.expected_rev = Some(rev);

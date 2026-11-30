@@ -946,6 +946,36 @@ fn text_document_autosave_keeps_earlier_versions() {
 }
 
 #[test]
+fn a_typing_session_keeps_one_earlier_version_not_one_per_save() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let id = "01900000-0000-7000-8000-000000000405";
+    text_document(&handle, id, "Packing list", "Passport");
+
+    let editor = open(&handle, format!("docs/doc/{id}/edit"));
+    let before = revision_head(&handle, id);
+    let bodies = [
+        "Passport,",
+        "Passport, char",
+        "Passport, charger",
+        "Passport, charger, socks",
+    ];
+    for (seq, body) in (1_u64..).zip(bodies) {
+        let change = wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/body".to_owned(),
+            seq,
+            value: Some(wire::room_change::Value::Text(body.to_owned())),
+        });
+        send(&handle, &editor, change);
+    }
+    assert_eq!(
+        doc_detail(&handle, id).body_text.as_deref(),
+        Some("Passport, charger, socks")
+    );
+    assert_eq!(revision_head(&handle, id), before + 1);
+}
+
+#[test]
 fn text_document_autosave_refuses_a_stale_editor_without_overwriting_newer_words() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());

@@ -1869,7 +1869,7 @@ impl NoteEditor {
             if let Some(day) = &self.journal_on {
                 input["journal_on"] = json!(day);
             }
-            match e.door.act(&Act::new("note.edit", input)) {
+            match e.door.act(&Act::new("note.edit", input).quiet()) {
                 Ok(done) => {
                     if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64())
                     {
