@@ -1,4 +1,4 @@
-//! `design/mockups/APPROVED.toml`: the SHA-256 of each light board the owner has approved
+//! `design/mockups/APPROVED.toml`: the BLAKE3 of each light board the owner has approved
 //! (#1214). `cargo xtask design --approve <Name>…` records a board's hash; `--check` fails on a
 //! board that changed since, a light board with no entry, and an entry with no board. Until the
 //! first approval writes the file, there is nothing to hold the boards to.
@@ -7,21 +7,17 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use sha2::{Digest, Sha256};
 
 use crate::design_render::light_boards;
 
 const MOCKUPS: &str = "design/mockups";
 const FILE: &str = "APPROVED.toml";
-const HEADER: &str = "# The SHA-256 of each light board as the owner approved it. Written by\n# `cargo xtask design --approve <Name>…`; `cargo xtask design --check` fails when a board differs.\n";
+const HEADER: &str = "# The BLAKE3 of each light board as the owner approved it. Written by\n# `cargo xtask design --approve <Name>…`; `cargo xtask design --check` fails when a board differs.\n";
 
 fn hash(dir: &Path, name: &str) -> Result<String> {
     let path = dir.join(format!("{name}.dc.html"));
     let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-    Ok(Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    Ok(blake3::hash(&bytes).to_hex().to_string())
 }
 
 fn load(dir: &Path) -> Result<Option<BTreeMap<String, String>>> {
@@ -43,8 +39,8 @@ fn load(dir: &Path) -> Result<Option<BTreeMap<String, String>>> {
 
 fn write(dir: &Path, boards: &BTreeMap<String, String>) -> Result<()> {
     let mut text = format!("{HEADER}\n[boards]\n");
-    for (name, sha) in boards {
-        text.push_str(&format!("{name} = \"{sha}\"\n"));
+    for (name, digest) in boards {
+        text.push_str(&format!("{name} = \"{digest}\"\n"));
     }
     std::fs::write(dir.join(FILE), text)?;
     Ok(())
@@ -67,7 +63,7 @@ fn check_dir(dir: &Path) -> Result<Vec<String>> {
     for board in &boards {
         match approved.get(&board.name) {
             None => problems.push(format!("{}: not approved", board.name)),
-            Some(sha) if *sha != hash(dir, &board.name)? => {
+            Some(digest) if *digest != hash(dir, &board.name)? => {
                 problems.push(format!("{}: changed since it was approved", board.name));
             }
             Some(_) => {}

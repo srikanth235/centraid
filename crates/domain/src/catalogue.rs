@@ -1289,7 +1289,6 @@ pub const ACTIONS: &[ActionDecl] = &[
         "task_list.section_remove",
         &[req("id", Ty::Text), req("section_id", Ty::Text)],
     )
-    .outlined()
     .hand(Handoff::Open),
     act(
         "task",

@@ -452,3 +452,118 @@ fn an_earlier_version_puts_a_section_and_a_tasks_place_in_it_back() {
         "the restored list has no Dairy section"
     );
 }
+
+/// Undo runs `history.restore_many` over what the commit settled, newest first: removing a
+/// section and undoing it puts the heading and every task's place under it back.
+#[test]
+fn undoing_a_section_removal_puts_the_heading_and_its_tasks_back() {
+    let phone = Phone::new("board_section_remove_undo");
+    let errands = phone.ok(
+        "container.create",
+        json!({ "kind": "task_list", "title": "Errands" }),
+    )["id"]
+        .as_str()
+        .expect("a list")
+        .to_owned();
+    let produce = phone.ok(
+        "task_list.section_add",
+        json!({ "id": errands, "title": "Produce" }),
+    )["section_id"]
+        .as_str()
+        .expect("a section")
+        .to_owned();
+    let tasks: Vec<String> = ["Bananas", "Spinach", "Lemons"]
+        .into_iter()
+        .map(|title| {
+            phone.ok(
+                "task.add",
+                json!({ "title": title, "parent_id": errands, "section_id": produce }),
+            )["id"]
+                .as_str()
+                .expect("a task")
+                .to_owned()
+        })
+        .collect();
+    let outside = phone.ok(
+        "task.add",
+        json!({ "title": "Stamps", "parent_id": errands }),
+    )["id"]
+        .as_str()
+        .expect("a task")
+        .to_owned();
+
+    // The shell's Undo names every settled entity at its head, newest first; oldest first works too.
+    for newest_first in [true, false] {
+        let removed = phone.run(
+            "task_list.section_remove",
+            json!({ "id": errands, "section_id": produce }),
+        );
+        assert_eq!(removed.status, CommandStatus::Executed);
+        for task in &tasks {
+            assert_eq!(
+                text(
+                    phone.rig.vault(),
+                    "SELECT section_id FROM task WHERE id = ?1",
+                    task
+                ),
+                None
+            );
+        }
+        let mut settled: Vec<&str> = removed
+            .settled_entities
+            .iter()
+            .filter(|entity| !entity.created)
+            .map(|entity| entity.id.as_str())
+            .collect();
+        settled.sort_unstable();
+        let mut expected: Vec<&str> = tasks.iter().map(String::as_str).collect();
+        expected.push(errands.as_str());
+        expected.sort_unstable();
+        assert_eq!(
+            settled, expected,
+            "the list and each task it held were settled"
+        );
+        let mut order: Vec<_> = removed.settled_entities.iter().collect();
+        if newest_first {
+            order.reverse();
+        }
+        let items: Vec<Value> = order
+            .into_iter()
+            .filter(|entity| !entity.created)
+            .map(|entity| {
+                json!({ "id": entity.id, "seq": entity.revision_head,
+                        "expected_rev": entity.revision_head })
+            })
+            .collect();
+        phone.ok("history.restore_many", json!({ "items": items }));
+        assert_eq!(
+            text(
+                phone.rig.vault(),
+                "SELECT title FROM task_section WHERE id = ?1",
+                &produce
+            )
+            .as_deref(),
+            Some("Produce")
+        );
+        for task in &tasks {
+            assert_eq!(
+                text(
+                    phone.rig.vault(),
+                    "SELECT section_id FROM task WHERE id = ?1",
+                    task
+                )
+                .as_deref(),
+                Some(produce.as_str()),
+                "each task is under its heading again"
+            );
+        }
+        assert_eq!(
+            text(
+                phone.rig.vault(),
+                "SELECT section_id FROM task WHERE id = ?1",
+                &outside
+            ),
+            None
+        );
+    }
+}
