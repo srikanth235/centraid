@@ -1172,6 +1172,8 @@ struct TextDocForm {
     body_dirty: bool,
     drafted: bool,
     confirm_discard: bool,
+    autosave_phase: wire::RoomAutosavePhase,
+    autosave_label: String,
 }
 
 impl TextDocForm {
@@ -1186,6 +1188,8 @@ impl TextDocForm {
             body_dirty: false,
             drafted: false,
             confirm_discard: false,
+            autosave_phase: wire::RoomAutosavePhase::Clean,
+            autosave_label: String::new(),
         }
     }
 
@@ -1200,6 +1204,8 @@ impl TextDocForm {
             body_dirty: false,
             drafted: false,
             confirm_discard: false,
+            autosave_phase: wire::RoomAutosavePhase::Clean,
+            autosave_label: String::new(),
         }
     }
 }
@@ -1284,25 +1290,29 @@ impl RoomScreen for TextDocForm {
             "",
             MAX_BODY_CHARS,
         );
-        let save_label = shared::kit_save(EN);
-        let cancel_label = shared::kit_cancel(EN);
-        let name_val = b.ui.fields.value("name").unwrap_or("");
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &save_label,
-                cancel_label: &cancel_label,
-                save_enabled: !name_val.trim().is_empty(),
-                dirty: self.dirty,
-                drafted: self.drafted,
-                save: Handler::Tag("save".to_owned()),
-                cancel: Handler::Tag("cancel".to_owned()),
-            },
-        );
+        let save = if self.id.is_some() {
+            Save::Autosave(form::autosave(self.autosave_phase, &self.autosave_label))
+        } else {
+            let save_label = shared::kit_save(EN);
+            let cancel_label = shared::kit_cancel(EN);
+            let name_val = b.ui.fields.value("name").unwrap_or("");
+            Save::Explicit(form::explicit(
+                &mut b.sel,
+                Explicit {
+                    save_label: &save_label,
+                    cancel_label: &cancel_label,
+                    save_enabled: !name_val.trim().is_empty(),
+                    dirty: self.dirty,
+                    drafted: self.drafted,
+                    save: Handler::Tag("save".to_owned()),
+                    cancel: Handler::Tag("cancel".to_owned()),
+                },
+            ))
+        };
         let block = form::form(
             vec![name_field.build(), body_field.build()],
             Vec::new(),
-            Save::Explicit(save),
+            save,
         );
         let title = if self.id.is_some() {
             words::edit_text_title(EN)
@@ -1322,17 +1332,13 @@ impl RoomScreen for TextDocForm {
                 self.confirm_discard = true;
                 return Outcome::default();
             }
-            if self.id.is_none()
-                && let Some(key) = draft_key(e.door, "document")
-            {
+            if let Some(key) = draft_key(e.door, "document") {
                 let _ = e.door.device_delete(&key);
             }
             return Outcome::pop();
         }
         if tag == "discard:yes" {
-            if self.id.is_none()
-                && let Some(key) = draft_key(e.door, "document")
-            {
+            if let Some(key) = draft_key(e.door, "document") {
                 let _ = e.door.device_delete(&key);
             }
             return Outcome::pop();
@@ -1342,13 +1348,14 @@ impl RoomScreen for TextDocForm {
             return Outcome::default();
         }
         if tag == "name" || tag == "body" {
-            self.dirty = true;
             if tag == "body" {
                 self.body_dirty = true;
             }
-            if self.id.is_none()
-                && let Some(key) = draft_key(e.door, "document")
-            {
+            if self.id.is_some() {
+                return self.autosave(e);
+            }
+            self.dirty = true;
+            if let Some(key) = draft_key(e.door, "document") {
                 let payload = json!({
                     "v": 1,
                     "kind": "document",
@@ -1369,34 +1376,6 @@ impl RoomScreen for TextDocForm {
                 return Outcome::default();
             }
             let body = e.ui.fields.value("body").unwrap_or("").to_owned();
-            if let Some(id) = &self.id {
-                let Some(expected_rev) = self.expected_rev else {
-                    self.error = Some(shared::read_failed(EN));
-                    return Outcome::default();
-                };
-                let mut input = json!({ "id": id, "title": name });
-                input["expected_rev"] = json!(expected_rev);
-                if self.body_dirty {
-                    input["body_text"] = json!(body);
-                }
-                let act = Act::new("document.edit", input);
-                return match e.door.act(&act) {
-                    Ok(done) => {
-                        if let Some(rev) =
-                            done.output.as_ref().and_then(|value| value["rev"].as_i64())
-                        {
-                            self.expected_rev = Some(rev);
-                        }
-                        if !done.supersedes_undo {
-                            return Outcome::pop();
-                        }
-                        let mut out = Outcome::done(&words::doc_saved(EN), done.undo);
-                        out.nav = super::screen::Nav::Pop;
-                        out
-                    }
-                    Err(refused) => Outcome::refuse(&refused.0),
-                };
-            }
             let id = mint_uuid_v7(e.door.now_ms());
             let mut input = json!({
                 "id": id,
@@ -1420,6 +1399,45 @@ impl RoomScreen for TextDocForm {
             };
         }
         Outcome::default()
+    }
+}
+
+impl TextDocForm {
+    fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
+        let Some(id) = &self.id else {
+            return Outcome::default();
+        };
+        let name = e.ui.fields.value("name").unwrap_or("").trim().to_owned();
+        if name.is_empty() {
+            self.error = Some(words::field_name_required(EN));
+            return Outcome::default();
+        }
+        self.error = None;
+        let Some(expected_rev) = self.expected_rev else {
+            self.autosave_phase = wire::RoomAutosavePhase::Refused;
+            self.autosave_label = shared::autosave_not_saved(EN);
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let mut input = json!({ "id": id, "title": name, "expected_rev": expected_rev });
+        if self.body_dirty {
+            input["body_text"] = json!(e.ui.fields.value("body").unwrap_or(""));
+        }
+        match e.door.act(&Act::new("document.edit", input)) {
+            Ok(done) => {
+                if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64()) {
+                    self.expected_rev = Some(rev);
+                }
+                self.body_dirty = false;
+                self.autosave_phase = wire::RoomAutosavePhase::Saved;
+                self.autosave_label = shared::autosave_saved(EN);
+                Outcome::done(&words::doc_saved(EN), done.undo)
+            }
+            Err(refused) => {
+                self.autosave_phase = wire::RoomAutosavePhase::Refused;
+                self.autosave_label = shared::autosave_not_saved(EN);
+                Outcome::refuse(&refused.0)
+            }
+        }
     }
 }
 
