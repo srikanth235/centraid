@@ -224,18 +224,15 @@ struct BackupHomeView: View {
                     .background(tint(model).opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
+                    Text(model.line.sentence)
+                        .kitType(.section)
+                        .foregroundStyle(Surface.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                     if !model.line.detail.isEmpty { sentence(model.line.detail) }
                     if !model.lastGood.isEmpty { sentence(model.lastGood, id: "backup-last-good") }
                 }
-            }
-            // The state sentence occupies the full card width below the detail row, as in
-            // BackupStatusWrap. This lets the exact system-authored sentence wrap instead of
-            // being squeezed into the icon's remaining column.
-            Text(model.line.sentence)
-                .kitType(.section)
-                .foregroundStyle(Surface.ink)
-                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
             // THE ONE-TIME PROMPT after the first confirmed backup (#1188, NB5): dismissible, no checkbox.
             if model.hasKeyPrompt {
                 VStack(alignment: .leading, spacing: 8) {
