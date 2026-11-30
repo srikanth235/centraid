@@ -477,7 +477,8 @@ fn reminders_smart_lists_subtasks_typed_date_chips_and_holder_confirm() {
         false,
     );
     assert!(snapshot::render(room_of(&versions)).contains("Restore"));
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     assert_eq!(
         room_of(&restored)
             .status_line
@@ -762,7 +763,8 @@ fn restore_inverse_undo_restores_edited_event_and_refuses_when_changed_since() {
         false,
     );
     assert!(snapshot::render(room_of(&versions)).contains("Restore"));
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     assert_eq!(
         room_of(&restored)
             .status_line

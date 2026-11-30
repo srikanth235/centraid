@@ -757,7 +757,8 @@ fn photos_s12_zoom_viewer_slideshow_albums_places_and_unbacked_warning() {
         false,
     );
     assert!(snapshot::render(versions.room.as_ref().unwrap()).contains("Restore"));
-    let restored = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let preview = send(&handle, versions.instance, tap("version/1")).remove(0);
+    let restored = send(&handle, preview.instance, tap("version/restore")).remove(0);
     assert_eq!(
         restored
             .room

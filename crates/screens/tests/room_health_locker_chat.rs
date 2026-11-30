@@ -1316,8 +1316,12 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
         )
         .unwrap();
     assert!(snapshot::render(&versions.room).contains("Restore"));
-    rooms
+    let preview = rooms
         .event(&door, versions.instance, &tap("version/1"))
+        .unwrap()
+        .expect("a version opens read only");
+    rooms
+        .event(&door, preview.instance, &tap("version/restore"))
         .unwrap();
     let restored = rooms
         .open(&door, &format!("health/workout/{workout_id}"), "home", true)

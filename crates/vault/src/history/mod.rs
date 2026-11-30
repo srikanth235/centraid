@@ -61,7 +61,9 @@
 //! actor (and origin), no more than [`SESSION_IDLE_MS`] (ten minutes) have passed since the
 //! session's last commit, no more than [`SESSION_CAP_MS`] (an hour) since its first, and no sealed
 //! cell changed. Any act that offers an Undo is not quiet, so it is a version of its own and ends
-//! the session on both sides; a restore is never quiet, whatever its caller said. A fold moves
+//! the session on both sides; a restore is never quiet, whatever its caller said. An Undo
+//! (`history.restore_many` at the newest version) writes no version: it removes the version the
+//! undone change wrote (`unwind`). A fold moves
 //! `revision.touched_at` and nothing else. The
 //! exception for a note whose newest quiet version elides its body is deliberate: the first later
 //! body change starts a new version to preserve the words needed by the earlier state, and
@@ -258,6 +260,24 @@ pub(crate) fn settle(
         });
     }
     Ok(settled_entities)
+}
+
+/// Take back the version `seq` of `id` that an Undo just restored: the edit it undid is gone, so
+/// is the version that edit wrote, and this commit keeps no version of the state it replaced. A
+/// caller unwinds only the entity's newest version, the one the undone commit wrote.
+///
+/// # Errors
+/// A database error.
+pub(crate) fn unwind(connection: &Connection, id: &str, seq: i64) -> Result<()> {
+    connection.execute(
+        &format!("DELETE FROM temp.{SEEN} WHERE entity_id = ?1"),
+        [id],
+    )?;
+    connection.execute(
+        "DELETE FROM revision WHERE entity_id = ?1 AND seq = ?2",
+        rusqlite::params![id, seq],
+    )?;
+    Ok(())
 }
 
 /// How long a quiet-save session may sit idle before the next quiet save starts a new version.

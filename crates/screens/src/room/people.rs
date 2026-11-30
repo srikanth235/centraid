@@ -125,12 +125,8 @@ pub fn registry() -> Registry {
                         words::title(EN),
                     )));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(super::versions::page(
-                        &format!("person/{id}/versions"),
-                        id,
-                        &words::title(EN),
-                    ));
+                if let Some(page) = super::versions::resolve("person", rest, &words::title(EN)) {
+                    return Some(page);
                 }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(PersonForm::edit_person(id.to_owned())));

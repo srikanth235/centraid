@@ -114,8 +114,13 @@ pub fn registry() -> Registry {
                         words::title(EN),
                     )));
                 }
-                if let Some(id) = rest.strip_suffix("/versions") {
-                    return Some(Box::new(NoteVersions { id: id.to_owned() }));
+                if let Some(page) = super::versions::resolve_restoring(
+                    "notes/note",
+                    rest,
+                    &words::title(EN),
+                    "note.restore_version",
+                ) {
+                    return Some(page);
                 }
                 return Some(Box::new(NoteEditor::existing(rest.to_owned())));
             }
@@ -1913,67 +1918,6 @@ impl NoteEditor {
                 }
             }
         }
-    }
-}
-
-struct NoteVersions {
-    id: String,
-}
-
-impl RoomScreen for NoteVersions {
-    fn key(&self) -> String {
-        format!("notes/note/{}/versions", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let revisions = match b.run(&entity_reads::REVISIONS, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::versions_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let mut content = Vec::new();
-        if revisions.is_empty() {
-            content.push(blocks::empty(
-                glyph("History", "notes"),
-                &words::empty_versions_title(EN),
-                &words::empty_versions_body(EN),
-                None,
-            ));
-        } else {
-            let rows: Vec<_> = revisions
-                .iter()
-                .map(|rev| {
-                    let seq = rev.seq;
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("rev/{seq}"),
-                        &short_day(b.door, &rev.at),
-                        Handler::Act(Act::new(
-                            "note.restore_version",
-                            json!({ "id": self.id, "seq": seq }),
-                        )),
-                    )
-                    .meta(&rev.actor)
-                    .trailing(&words::menu_restore_version(EN), wire::RoomTone::Accent)
-                    .into_block()
-                })
-                .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/versions", &words::section_versions(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
-        }
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::versions_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(content)
-            .build()
     }
 }
 
