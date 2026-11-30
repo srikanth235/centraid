@@ -2103,19 +2103,11 @@ final class RoomStore: ObservableObject {
         case .photoDelete(let deletion)?:
             Task { [weak self] in
                 guard let self else { return }
-                if deletion.items.isEmpty {
-                    self.answer(
-                        effect,
-                        instance: instance,
-                        outcome: await Self.deletePhonePhotos(deletion.ids)
-                    )
-                } else {
-                    self.answer(
-                        effect,
-                        instance: instance,
-                        outcome: await Self.deletePhonePhotos(deletion.items, core: self.core)
-                    )
-                }
+                self.answer(
+                    effect,
+                    instance: instance,
+                    outcome: await Self.deletePhonePhotos(deletion.items, core: self.core)
+                )
             }
         case .modelDownload(let download)?:
             guard download.hasTransfer else {
@@ -2563,34 +2555,6 @@ final class RoomStore: ObservableObject {
         case .denied: return .refused
         case .notDetermined: return .unspecified
         @unknown default: return .unspecified
-        }
-    }
-
-    private static func deletePhonePhotos(_ ids: [String]) async -> Centraid_Core_V1_EffectResult.OneOf_Outcome {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .authorized || status == .limited else {
-            return .failed(ScreenStore.failure(EffectReason.denied, denied: true))
-        }
-        guard !ids.isEmpty else { return .done(Centraid_Core_V1_EffectDone()) }
-        let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
-        guard assets.count == ids.count else {
-            return .failed(ScreenStore.failure(EffectReason.unreadable))
-        }
-        return await withCheckedContinuation { continuation in
-            PHPhotoLibrary.shared().performChanges({
-                PHAssetChangeRequest.deleteAssets(assets)
-            }) { success, error in
-                if success {
-                    continuation.resume(returning: .done(Centraid_Core_V1_EffectDone()))
-                } else {
-                    var failed = Centraid_Core_V1_EffectFailed()
-                    failed.reason = EffectReason.ofWrite(
-                        error ?? NSError(domain: "Photos", code: 0),
-                        otherwise: EffectReason.failed
-                    )
-                    continuation.resume(returning: .failed(failed))
-                }
-            }
         }
     }
 

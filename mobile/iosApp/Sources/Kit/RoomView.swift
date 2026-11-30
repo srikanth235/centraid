@@ -539,7 +539,6 @@ private struct RoomReadyContent: View {
         case .row(let row)?: return row.selectorID
         case .section(let section)?: return section.selectorID
         case .figure(let figure)?: return figure.selectorID
-        case .glance(let glance)?: return glance.selectorID
         case .choice(let choice)?: return choice.selectorID
         case .media(let media)?: return media.selectorID
         case .menu(let menu)?: return menu.selectorID
