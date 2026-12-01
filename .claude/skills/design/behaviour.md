@@ -123,9 +123,9 @@ Search says what it searched for, and offers the assistant when it found nothing
 
 | Control | Kit (iOS · Android) | Behaviour |
 | --- | --- | --- |
-| Ink button | `KitInkButton` · `InkButton` | the one thing to do: full width, in ink in every app (ruling O-1, never an app's hue); destructive is the outlined state-red variant at the same width, or, in a stop-following confirm (`ROOM_CONFIRM_CLASS_FILLED`), the filled red key beside Cancel. At most one filled element per view |
+| Ink button | `KitInkButton` · `InkButton` | the one thing to do: full width, in the app's own fill inside an app and in ink in the shell (owner, 2026-12-01); destructive is the outlined state-red variant at the same width, or, in a stop-following confirm (`ROOM_CONFIRM_CLASS_FILLED`), the filled red key beside Cancel. At most one filled element per view |
 | Outline button | `KitOutlineButton` · `OutlineButton` | a secondary verb: hugs its label, aligns with the leading edge of the text above it |
-| Link | `KitLink` · `KitLink` | a verb that reads as words, in the page's ink inside an app (never its hue) |
+| Link | `KitLink` · `KitLink` | a verb that reads as words, in the current app's colour inside an app and in ink in the shell; a link into another app wears that app's colour on its icon |
 | Choice stack | `KitChoiceStack` · `ChoiceStack` | alternatives stacked vertically (an Ink button with Cancel or Not now) in one column sharing one full width |
 | Icon key | `KitIconKey` · `IconKey` | 44 target |
 | Chip | `KitChip` · `KitChip` | a filter or a choice among several; selected is never the accent |
@@ -152,7 +152,7 @@ Width belongs to the control, not to the call: there is no per-call width switch
 
 **Colour has one job each.**
 
-- An app's colour marks that app: its tile and its content markers. Buttons, text links and selection ticks are ink (ruling O-1); the filled `+` and a sheet's Save are the ink pill, never a hue. Anything shown from another app uses that app's colour.
+- An app's colour marks that app: its tiles, its content markers and its primary actions (the filled `+`, a sheet's Save, the one filled button), drawn in the app's `-fill` with `on-fill` words; its text links take the app's colour (owner, 2026-12-01). Selection ticks stay ink. Anything shown from another app, a linked row's icon among them, uses that app's colour.
 - State colours only mean state: red, amber and green appear in words and badges to say overdue, pending or done, never as decoration. An app colour is chosen so it never collides with a state that appears inside the app (Calendar red is out of Calendar because overdue is red, so Calendar keeps the logo blue; Reminders is a pine teal clear of every state colour; Money is not green because income is). Inside Health every metric wears the Health colour.
 - The shell has no colour of its own (Welcome, Home, Chat, Backup): its accent is the native ink, so a primary button is the ink pill and the band's lit tab is ink, never a hue. App hues are for app identity only; state colours are for status only.
 - Lists, calendars and categories draw from one shared palette, only as dots, bars, tiles and big titles. A month day with anything on it carries one neutral dot in the meta ink, never a calendar's colour (owner, 2026-12-01, D12). There are no red, amber or green lists; an imported red list becomes raspberry.
