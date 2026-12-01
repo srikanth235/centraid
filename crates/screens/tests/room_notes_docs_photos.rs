@@ -957,3 +957,301 @@ fn photo_grid_and_viewer_refs_resolve_through_content_urls() {
     assert!(std::path::Path::new(path).is_file());
     assert_eq!(std::fs::read(path).expect("stored PNG bytes"), SMALL_PNG);
 }
+
+fn find_selector(text: &str, prefix: &str) -> String {
+    text.split_whitespace()
+        .find_map(|word| word.strip_prefix('#').filter(|id| id.starts_with(prefix)))
+        .unwrap_or_else(|| panic!("no selector starting {prefix}:\n{text}"))
+        .to_owned()
+}
+
+#[test]
+fn note_menu_carries_attachments_and_links_as_counted_sheets() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_all(&handle);
+
+    let editor = open(
+        &handle,
+        &format!("notes/note/{NOTE_PINNED_ID}"),
+        "home",
+        false,
+    );
+    let text = snapshot::render(editor.room.as_ref().expect("editor"));
+    assert!(
+        text.contains(r#"item "Attachments" secondary="2""#),
+        "the menu counts attachments:\n{text}"
+    );
+    assert!(
+        text.contains(r#"item "Linked to""#),
+        "the menu offers Linked to:\n{text}"
+    );
+    assert!(
+        text.contains(r#"item "Earlier versions" secondary="1""#),
+        "the menu counts earlier versions:\n{text}"
+    );
+    assert!(
+        !text.contains("attachments \"Attachments") && !text.contains("earlier_versions"),
+        "the editor body is the note alone; the rest lives behind the menu:\n{text}"
+    );
+
+    let sheet = open(
+        &handle,
+        &format!("notes/note/{NOTE_PINNED_ID}/attachments"),
+        "home",
+        false,
+    );
+    let sheet_room = sheet.room.expect("attachments sheet");
+    assert_eq!(sheet_room.kind(), wire::RoomKind::Sheet);
+    let sheet_text = snapshot::render(&sheet_room);
+    assert!(sheet_text.contains("Attachments · 2"), "{sheet_text}");
+
+    let linked = open(
+        &handle,
+        &format!("notes/note/{NOTE_PINNED_ID}/linked"),
+        "home",
+        false,
+    );
+    let linked_room = linked.room.expect("linked sheet");
+    assert_eq!(linked_room.kind(), wire::RoomKind::Sheet);
+    let linked_text = snapshot::render(&linked_room);
+    assert!(linked_text.contains("Add link"), "{linked_text}");
+}
+
+#[test]
+fn a_missing_link_offers_to_create_the_note() {
+    const NOTE_ID: &str = "01900000-0000-7000-8000-000000001060";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    cmd(
+        &handle,
+        "note.create",
+        json!({ "id": NOTE_ID, "title": "Lisbon trip", "body": "Still to write: [[Packing list]]." }),
+        "seed-missing",
+    );
+    let editor = open(&handle, &format!("notes/note/{NOTE_ID}"), "home", false);
+    let text = snapshot::render(editor.room.as_ref().expect("editor"));
+    let missing = find_selector(&text, "missing/");
+
+    let shown = send(&handle, editor.instance, tap(&missing));
+    let sheet = shown.last().and_then(|s| s.room.as_ref()).expect("sheet");
+    let sheet_text = snapshot::render(sheet);
+    assert!(
+        sheet_text.contains("No note called Packing list"),
+        "{sheet_text}"
+    );
+    let instance = shown.last().expect("shown").instance;
+    let created = send(&handle, instance, tap("create"));
+    let back = created
+        .last()
+        .and_then(|s| s.room.as_ref())
+        .expect("the sheet closes onto the note");
+    assert_eq!(
+        back.key,
+        format!("notes/note/{NOTE_ID}"),
+        "Create note closes the sheet and keeps the note's back key"
+    );
+    let back_text = snapshot::render(back);
+    assert!(
+        back_text.contains(r#"link "Packing list" hue=notes"#),
+        "the link now opens the new note:\n{back_text}"
+    );
+}
+
+#[test]
+fn autosave_says_saved_without_a_status_line() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    let editor = open(
+        &handle,
+        &format!("notes/note/{NOTE_PINNED_ID}"),
+        "home",
+        false,
+    );
+    let after = send(
+        &handle,
+        editor.instance,
+        wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+            selector_id: "editor".to_owned(),
+            kind: Some(wire::room_canvas_event::Kind::NoteEdit(
+                wire::RoomNoteEdited {
+                    title: "Trip Plan".to_owned(),
+                    body: "New words.".to_owned(),
+                    seq: 1,
+                    base_revision_id: String::new(),
+                },
+            )),
+        }),
+    );
+    let room = after[0].room.as_ref().expect("edited");
+    assert!(
+        room.status_line.is_none(),
+        "an autosave toast covers the note's last line: {:?}",
+        room.status_line
+    );
+    assert!(snapshot::render(room).contains("autosave saved"));
+}
+
+#[test]
+fn journal_entries_live_in_journal_alone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    let list = open(&handle, "notes", "home", true);
+    let text = snapshot::render(list.room.as_ref().expect("notes"));
+    assert!(
+        !text.contains("Morning Walk"),
+        "a journal entry is not a note in the main list:\n{text}"
+    );
+    assert!(
+        !text.contains(r#""Journal" #filter/journal"#),
+        "the Journal tab replaces the Journal filter:\n{text}"
+    );
+    let journal = open(&handle, "notes/journal", "home", true);
+    let journal_text = snapshot::render(journal.room.as_ref().expect("journal"));
+    assert!(journal_text.contains("Morning Walk"), "{journal_text}");
+}
+
+#[test]
+fn an_empty_journal_says_so_without_a_button() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let journal = open(&handle, "notes/journal", "home", true);
+    let room = journal.room.expect("journal");
+    let text = snapshot::render(&room);
+    assert_eq!(
+        room.header.as_ref().map(|h| h.title.as_str()),
+        Some("Notes")
+    );
+    assert!(text.contains("No journal entries yet"), "{text}");
+    assert!(
+        text.contains("A mood and a few lines about your day."),
+        "{text}"
+    );
+    assert!(
+        !text.contains("#empty/add"),
+        "no button on the empty journal:\n{text}"
+    );
+}
+
+#[test]
+fn a_new_journal_entry_asks_for_a_mood_and_words() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let journal = open(&handle, "notes/journal", "home", true);
+    let shown = send(&handle, journal.instance, tap("header/add"));
+    let form = shown.last().expect("shown");
+    let room = form.room.as_ref().expect("entry form");
+    let text = snapshot::render(room);
+    assert_eq!(
+        room.kind(),
+        wire::RoomKind::Editor,
+        "{} shown:\n{text}",
+        shown.len()
+    );
+    assert!(text.contains("Mood"), "{text}");
+    assert!(text.contains("Entry"), "{text}");
+
+    send(&handle, form.instance, text_change("field/mood", 1, "Calm"));
+    send(
+        &handle,
+        form.instance,
+        text_change("field/entry", 2, "Swam at the lido."),
+    );
+    let saved = send(&handle, form.instance, tap("form/save"));
+    let after = saved
+        .last()
+        .and_then(|s| s.room.as_ref())
+        .expect("after save");
+    assert_ne!(
+        after.kind(),
+        wire::RoomKind::Editor,
+        "{}",
+        snapshot::render(after)
+    );
+
+    let again = open(&handle, "notes/journal", "home", true);
+    let journal_text = snapshot::render(again.room.as_ref().expect("journal"));
+    assert!(journal_text.contains("Swam at the lido."), "{journal_text}");
+    assert!(
+        journal_text.contains("Calm"),
+        "the row shows the mood:\n{journal_text}"
+    );
+}
+
+#[test]
+fn first_open_puts_the_card_above_the_starter_notes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    for (n, (title, body)) in [
+        ("This note is yours", "Change it, or move it to trash."),
+        ("Link with [[", "Type [[ in a note to link to another one."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cmd(
+            &handle,
+            "note.create",
+            json!({ "id": format!("01900000-0000-7000-8000-00000000107{n}"), "title": title, "body": body }),
+            &format!("seed-starter-{n}"),
+        );
+    }
+    let list = open(&handle, "notes", "home", true);
+    let text = snapshot::render(list.room.as_ref().expect("notes"));
+    let card = text
+        .find("Write down what you want to keep.")
+        .unwrap_or_else(|| panic!("the first-open card shows:\n{text}"));
+    let eyebrow = text
+        .find("To get you started")
+        .unwrap_or_else(|| panic!("the starter notes sit under an eyebrow:\n{text}"));
+    let starter = text
+        .find("This note is yours")
+        .unwrap_or_else(|| panic!("the starter notes show:\n{text}"));
+    assert!(card < eyebrow && eyebrow < starter, "{text}");
+}
+
+#[test]
+fn a_note_about_someone_says_so_and_filters_by_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_all(&handle);
+    cmd(
+        &handle,
+        "edge.add",
+        json!({ "from": NOTE_PLAIN_ID, "rel": "about", "to": PERSON_ID }),
+        "seed-about",
+    );
+    let list = open(&handle, "notes", "home", true);
+    let text = snapshot::render(list.room.as_ref().expect("notes"));
+    assert!(
+        text.contains("About · Priya Nair"),
+        "the row names who it is about:\n{text}"
+    );
+
+    let filtered = send(&handle, list.instance, tap("filter/about-people"));
+    let filtered_text = snapshot::render(filtered[0].room.as_ref().expect("filtered"));
+    assert!(filtered_text.contains("Reading List"), "{filtered_text}");
+    assert!(
+        !filtered_text.contains(r#""Trip Plan" snippet"#),
+        "a note about no one is not listed:\n{filtered_text}"
+    );
+
+    let editor = open(
+        &handle,
+        &format!("notes/note/{NOTE_PLAIN_ID}"),
+        "home",
+        false,
+    );
+    let header = editor
+        .room
+        .as_ref()
+        .and_then(|r| r.header.clone())
+        .expect("header");
+    assert!(
+        header.subtitle.starts_with("About · Priya Nair"),
+        "{}",
+        header.subtitle
+    );
+}
