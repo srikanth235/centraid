@@ -152,9 +152,9 @@ pub struct Floors {
     pub swift: usize,
 }
 
-// Ratcheted to 785 after removing OS-owned background uploads (UploadsOp, UploadsState, UploadSettled, UploadsDrained).
+// Ratcheted to 781 after removing OS-owned background uploads and merged custody_screens.proto form fields.
 const FLOORS: Floors = Floors {
-    items: 785,
+    items: 781,
     kotlin: 50,
     swift: 50,
 };
