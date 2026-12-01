@@ -339,7 +339,7 @@ final class ScreenStore: ObservableObject {
         where !closed.contains(view.instance) && view.revision > (views[view.instance]?.revision ?? 0) {
             views[view.instance] = view
             #if os(iOS)
-            if case let .backupHome(home)? = view.screen,
+            if case let .backupHome(home)? = view.kind,
                case let .data(data)? = home.body,
                data.condition == .running,
                data.progressKnown
