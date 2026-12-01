@@ -396,6 +396,11 @@ fn a_proposed_reminder_is_added_by_a_tap_and_taken_back_by_undo() {
     let change = answer(&done).change.expect("a change card");
     assert_eq!(change.state(), wire::RoomChatChangeState::Proposed);
     assert_eq!(change.heading, "Proposed change");
+    assert!(
+        change.steps.iter().all(|step| step.changes.is_empty()),
+        "a plain add draws title and meta only: {:?}",
+        change.steps
+    );
     action(&change.actions, "Not now");
     let add = action(&change.actions, "Add reminder").selector_id.clone();
 

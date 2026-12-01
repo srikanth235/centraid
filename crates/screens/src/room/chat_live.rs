@@ -1712,6 +1712,36 @@ pub(super) fn copy(text: &str) -> Outcome {
     outcome
 }
 
+/// The columns a member never reads on a card: the vault's own bookkeeping.
+const INTERNAL_COLUMNS: &[&str] = &[
+    "archived",
+    "position",
+    "starred",
+    "pinned",
+    "deleted",
+    "deleted at",
+    "created at",
+    "updated at",
+    "edit version",
+    "rev",
+    "revision",
+    "sort",
+    "order",
+];
+
+/// The edit lines worth a member's eye: a value that really moved, not a column filling in from
+/// empty and not the vault's bookkeeping. A plain add has none, so its card is title and meta.
+fn shown_changes(raw: &str) -> String {
+    raw.lines()
+        .filter_map(|line| {
+            let (name, moved) = line.split_once(": ")?;
+            let (from, _) = moved.split_once(" → ")?;
+            (from != "empty" && !INTERNAL_COLUMNS.contains(&name)).then_some(line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatChange {
     let steps_len = change.pending.steps.len();
     let mut card = wire::RoomChatChange {
@@ -1737,7 +1767,7 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
                 step.title.clone()
             },
             meta,
-            changes: step.changes.clone(),
+            changes: shown_changes(&step.changes),
             app_key: app_key.to_owned(),
             app_label,
             ..wire::RoomChatChangeStep::default()
@@ -1840,4 +1870,21 @@ fn draft(sel: &mut Sel, fields: &mut Fields) -> (String, wire::RoomText) {
         sel.on("composer/text", Handler::Field(DRAFT.to_owned())),
         text,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown_changes;
+
+    #[test]
+    fn a_plain_add_shows_no_column_diffs() {
+        let raw = "Bring Ana a card\narchived: empty → false\nposition: empty → 1796153788.0\ntitle: empty → Bring Ana a card";
+        assert_eq!(shown_changes(raw), "");
+    }
+
+    #[test]
+    fn an_edit_keeps_the_values_that_moved_and_drops_bookkeeping() {
+        let raw = "Call plumber\ndue: today → Fri 9 Oct\nposition: 1.0 → 2.0\npriority: empty → 2";
+        assert_eq!(shown_changes(raw), "due: today → Fri 9 Oct");
+    }
 }
