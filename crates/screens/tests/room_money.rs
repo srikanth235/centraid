@@ -961,41 +961,147 @@ fn activity_filters_are_applied_before_paging() {
 }
 
 #[test]
-fn spending_and_cashflow_emit_charts_and_handle_scrub() {
+fn spending_is_a_currency_card_with_spent_of_budget_and_a_flat_list() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     seed_money(&handle);
 
     let spending = open(&handle, "money/spending", "home", true);
-    let spending_text = snapshot::render(spending.room.as_ref().unwrap());
-    assert!(spending_text.contains("chart #chart/spending/USD"));
-    assert!(spending_text.contains("series bar"));
-    assert!(spending_text.contains("$124.50"));
-    snapshot::assert_room("money_spending", spending.room.as_ref().unwrap());
+    let room = spending.room.as_ref().unwrap();
+    let text = snapshot::render(room);
+    assert!(!text.contains("chart "), "Spending is a list, not a chart: {text}");
+    assert!(!text.contains("key/prev") && !text.contains("key/next"), "{text}");
+    assert!(text.contains("choice menu \"Month\" #month"), "the month is chosen inline: {text}");
+    assert!(
+        text.contains("section #section/currency/USD \"USD\" count=\"Spent · budget\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("figure \"$144.50\" caption=\"of $400.00\" plan=3612"),
+        "spent of the month's budget with its bar: {text}"
+    );
+    let groceries = text.find("\"Groceries\" trailing=\"$124.50\"").expect(&text);
+    let dining = text.find("\"Dining\" trailing=\"$20.00\"").expect(&text);
+    assert!(groceries < dining, "largest first: {text}");
+    assert!(!text.contains("meta=\"Budget"), "{text}");
+    snapshot::assert_room("money_spending", room);
 
-    // Scrubbing updates readout_point_id and renders the readout figure.
+    let earlier = send(&handle, spending.instance, option_change("month", 1, "2026-10")).remove(0);
+    let earlier_text = snapshot::render(earlier.room.as_ref().unwrap());
+    assert!(
+        earlier_text.contains("option \"October 2026\" id=\"2026-10\" selected"),
+        "{earlier_text}"
+    );
+    assert!(!earlier_text.contains("$124.50"), "{earlier_text}");
+}
+
+#[test]
+fn spending_folds_the_smaller_categories_into_other_categories() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    for (n, title, minor) in [(1, "Taxis", -3000), (2, "Stamps", -1000), (3, "Arcade", -500)] {
+        let category = format!("01900000-0000-7000-8000-00000000093{n}");
+        cmd(
+            &handle,
+            "category.add",
+            json!({ "id": category, "title": title }),
+            &format!("seed-cat-{n}"),
+        );
+        cmd(
+            &handle,
+            "txn.add",
+            json!({
+                "id": format!("01900000-0000-7000-8000-00000000094{n}"),
+                "account_id": CHECKING_ID,
+                "posted_on": "2026-11-21",
+                "amount_minor": minor,
+                "title": title,
+                "category_id": category
+            }),
+            &format!("seed-spend-{n}"),
+        );
+    }
+
+    let spending = open(&handle, "money/spending", "home", true);
+    let text = snapshot::render(spending.room.as_ref().unwrap());
+    assert!(text.contains("\"Groceries\" trailing=\"$124.50\""), "{text}");
+    assert!(text.contains("\"Taxis\" trailing=\"$30.00\""), "{text}");
+    assert!(text.contains("\"Dining\" trailing=\"$20.00\""), "{text}");
+    assert!(
+        text.contains("\"Other categories\" trailing=\"$15.00\""),
+        "Stamps and Arcade fold together: {text}"
+    );
+    assert!(!text.contains("\"Stamps\""), "{text}");
+}
+
+fn chart_series(room: &wire::Room) -> Vec<wire::RoomChartSeries> {
+    fn walk(blocks: &[wire::RoomBlock], out: &mut Vec<wire::RoomChartSeries>) {
+        for block in blocks {
+            match block.kind.as_ref() {
+                Some(wire::room_block::Kind::Chart(chart)) => out.extend(chart.series.clone()),
+                Some(wire::room_block::Kind::Section(section)) => walk(&section.blocks, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(wire::room::State::Ready(ready)) = room.state.as_ref() {
+        walk(&ready.blocks, &mut out);
+    }
+    out
+}
+
+#[test]
+fn cashflow_draws_paired_in_and_out_bars_with_the_month_in_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+
+    let cashflow = open(&handle, "money/cashflow", "home", true);
+    let room = cashflow.room.as_ref().unwrap();
+    let text = snapshot::render(room);
+    assert!(text.contains("chart #chart/cashflow/USD"), "{text}");
+    assert!(
+        text.contains("section #section/currency/USD \"USD\" count=\"Net · $4,055.50\""),
+        "the currency card says the month's net at its trailing edge: {text}"
+    );
+    assert!(!text.contains("series line"), "no Net line on the board: {text}");
+    assert!(!text.contains("rule "), "no zero rule, so no stray $0.00: {text}");
+    assert!(!text.contains("y_tick"), "no y labels to truncate: {text}");
+    assert!(text.contains("x_tick at=5 \"Nov\""), "short month ticks: {text}");
+    assert!(!text.contains("x_tick at=5 \"Nov 2026\""), "{text}");
+    assert!(!text.contains("key/prev") && !text.contains("key/next"), "no stepper: {text}");
+    assert!(!text.contains("By month"), "{text}");
+    assert!(text.contains("figure \"Nov\""), "{text}");
+    assert!(text.contains("column \"In\" \"$4,200.00\""), "{text}");
+    assert!(text.contains("column \"Out\" \"$144.50\""), "{text}");
+    assert!(text.contains("column \"Net\" \"$4,055.50\""), "{text}");
+    let hues: Vec<_> = chart_series(room)
+        .iter()
+        .map(|series| (series.hue_key.clone(), series.mark))
+        .collect();
+    assert_eq!(
+        hues,
+        vec![
+            ("petrol".to_owned(), wire::RoomChartMark::Bar as i32),
+            ("red".to_owned(), wire::RoomChartMark::Bar as i32),
+        ],
+        "In and Out as paired bars in the board's colours"
+    );
+    snapshot::assert_room("money_cashflow", room);
+
     let scrubbed = send(
         &handle,
-        spending.instance,
-        chart_scrub("chart/spending/USD", &format!("cat:{CAT_GROCERIES_ID}")),
+        cashflow.instance,
+        chart_scrub("chart/cashflow/USD", "out:2026-11"),
     )
     .remove(0);
     let scrubbed_text = snapshot::render(scrubbed.room.as_ref().unwrap());
     assert!(
-        scrubbed_text.contains(&format!("readout=\"cat:{CAT_GROCERIES_ID}\"")),
+        scrubbed_text.contains("readout=\"out:2026-11\""),
         "the USD chart keeps a currency-local point id: {scrubbed_text}"
     );
-    assert!(
-        scrubbed_text.contains("figure \"Selected category\" \"$124.50\" caption=\"Groceries\""),
-        "scrubbing shows the selected category readout: {scrubbed_text}"
-    );
-
-    let cashflow = open(&handle, "money/cashflow", "home", true);
-    let cf_text = snapshot::render(cashflow.room.as_ref().unwrap());
-    assert!(cf_text.contains("chart #chart/cashflow/USD"));
-    assert!(cf_text.contains("series bar \"Income\""));
-    assert!(cf_text.contains("series line \"Net\""));
-    snapshot::assert_room("money_cashflow", cashflow.room.as_ref().unwrap());
 }
 
 #[test]
@@ -1053,7 +1159,10 @@ fn spending_and_cashflow_keep_foreign_currencies_and_uncategorized_rows_separate
     );
     assert!(spending_text.contains("€15.00"), "{spending_text}");
     assert!(spending_text.contains("$167.50"), "{spending_text}");
-    assert!(spending_text.contains("Uncategorized"), "{spending_text}");
+    assert!(
+        spending_text.contains("\"No category\" trailing=\"$23.00\""),
+        "{spending_text}"
+    );
     assert!(
         !spending_text.contains("$182.50"),
         "currencies were combined: {spending_text}"

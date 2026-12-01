@@ -95,7 +95,6 @@ catalog! {
     counted txn_count = ("1 transaction", "{n} transactions");
     counted selected_count = ("1 selected", "{n} selected");
     plain pending_chip = ("Pending", "Pending");
-    plain uncategorized_label = ("Uncategorized", "Uncategorized");
     plain starred_chip = ("Starred", "Starred");
     plain archived_chip = ("Archived", "Archived");
 
@@ -169,23 +168,14 @@ catalog! {
     plain origin_statement = ("From statement", "From statement");
 
     plain spending_title = ("Spending", "Spending");
-    plain spending_total_label = ("Total spent", "Total spent");
-    plain spending_budget_caption = ("Budget {amount}", "Budget {amount}");
-    plain spending_by_category = ("By category", "By category");
-    plain spending_empty = ("No spending in {month}.", "No spending in {month}.");
-    plain spending_chart_summary = ("Spending by category for {month}", "Spending by category for {month}");
-    plain spending_readout_label = ("Selected category", "Selected category");
-    plain prev_month = ("Previous month", "Previous month");
-    plain next_month = ("Next month", "Next month");
+    plain spending_spent_budget = ("Spent · budget", "Spent · budget");
+    plain spending_of_budget = ("of {amount}", "of {amount}");
+    plain spending_other_categories = ("Other categories", "Other categories");
 
     plain cashflow_title = ("Cash flow", "Cash flow");
-    plain cashflow_inflow = ("Income", "Income");
-    plain cashflow_outflow = ("Spending", "Spending");
-    plain cashflow_net = ("Net", "Net");
-    plain cashflow_months = ("By month", "By month");
+    plain cashflow_net_caption = ("Net · {amount}", "Net · {amount}");
     plain cashflow_empty = ("No cash flow in this period.", "No cash flow in this period.");
-    plain cashflow_chart_summary = ("Income and spending over six months", "Income and spending over six months");
-    plain cashflow_readout_label = ("Selected month", "Selected month");
+    plain cashflow_chart_summary = ("Inflow and outflow · last 6 months", "Inflow and outflow · last 6 months");
 
     plain csv_title = ("Import statement", "Import statement");
     plain csv_choose_file = ("Choose statement file", "Choose statement file");
