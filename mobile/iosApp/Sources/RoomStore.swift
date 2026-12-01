@@ -2076,7 +2076,7 @@ final class RoomStore: ObservableObject {
                     switch result {
                     case .success(var items):
                         // Read before staging: staging deletes the picked file.
-                        if pick.readText { items = await ChatImageOcr.withLines(items) }
+                        if self?.isChatRoom(instance) == true { items = await ChatImageOcr.withLines(items) }
                         guard let staged = await self?.stagePickedItems(items) else {
                             self?.answer(effect, instance: instance, failed: EffectReason.unreadable)
                             return
@@ -2154,6 +2154,11 @@ final class RoomStore: ObservableObject {
         default:
             answer(effect, instance: instance, failed: EffectReason.unavailable)
         }
+    }
+
+    /// Only Chat reads a picked photo's text; a Photos import is never read.
+    func isChatRoom(_ instance: UInt64) -> Bool {
+        stacks[RustScreens.chatTab]?.contains { $0.instance == instance } == true
     }
 
     /// What the phone says of itself, for Chat's model plan; sent at launch and on every change.

@@ -191,7 +191,7 @@ internal fun HostScreenEffects(
                     } else {
                         listOfNotNull(photoPickingSingle.ask { photoPickerSingle.launch(media) })
                     }
-                    pickedItems(context, session.core, result, readText = pick.read_text)
+                    pickedItems(context, session.core, result, readText = !pick.multiple && !pick.video)
                 }
                 effect.scan_document != null -> captureDocument(
                     context,
