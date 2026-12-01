@@ -47,6 +47,8 @@ struct RoomBlockView: View {
             RoomFactsBlock(facts: facts, onTap: callbacks.tap)
         case .tags(let tags)?:
             RoomTagsBlock(tags: tags, onTap: callbacks.tap)
+        case .notice(let notice)?:
+            RoomNoticeBlock(notice: notice)
         case .form(let form)?:
             RoomFormBlock(form: form, callbacks: callbacks)
         case .choice(let choice)?:
@@ -170,6 +172,12 @@ struct RoomMarkView: View {
             KitTile(iconKey: glyph.icon, size: size, fill: fill)
         case .thumb(let thumb)?:
             RoomThumbMark(thumb: thumb, size: size)
+        case .dot(let dot)?:
+            Circle()
+                .fill(KitHue.color(dot.hueKey, scheme: scheme) ?? Surface.border)
+                .frame(width: 12, height: 12)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
         case .initials(let initials)?:
             let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
             let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile

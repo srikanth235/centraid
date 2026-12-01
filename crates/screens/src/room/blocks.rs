@@ -28,6 +28,37 @@ pub fn glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     }
 }
 
+/// A notification drawn as the phone shows it: the app's tile, its source, title and body.
+#[must_use]
+pub fn notice(
+    sel: &mut Sel,
+    id: &str,
+    app_id: &str,
+    icon: &str,
+    source: &str,
+    title: &str,
+    body: &str,
+) -> wire::RoomBlock {
+    block(B::Notice(wire::RoomNotice {
+        selector_id: sel.anchor(id),
+        app_id: app_id.to_owned(),
+        icon: icon.to_owned(),
+        source: source.to_owned(),
+        title: title.to_owned(),
+        body: body.to_owned(),
+    }))
+}
+
+/// A colour dot (a tag's colour): `hue_key` is a colour key.
+#[must_use]
+pub fn dot_mark(hue_key: &str) -> wire::RoomMark {
+    wire::RoomMark {
+        kind: Some(wire::room_mark::Kind::Dot(wire::RoomDot {
+            hue_key: hue_key.to_owned(),
+        })),
+    }
+}
+
 #[must_use]
 pub fn initials_mark(text: &str, hue_key: &str, round: bool) -> wire::RoomMark {
     wire::RoomMark {

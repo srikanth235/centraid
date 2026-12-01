@@ -99,3 +99,44 @@ struct KitWrapLayout: Layout {
         }
     }
 }
+
+/// A notification as the phone shows it: the app's tile, the source line, the bold title and the body.
+struct RoomNoticeBlock: View {
+    let notice: Centraid_Core_V1_RoomNotice
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            CentraidIconView(iconKey: notice.icon, tint: .white, size: 18)
+                .frame(width: 36, height: 36)
+                .background(
+                    AppAccent(notice.appID).fill,
+                    in: RoundedRectangle(cornerRadius: 36 * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
+                )
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                if !notice.source.isEmpty {
+                    Text(notice.source)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                }
+                Text(notice.title)
+                    .kitType(.row)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Surface.ink)
+                if !notice.body.isEmpty {
+                    Text(notice.body)
+                        .kitType(.row)
+                        .foregroundStyle(Surface.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .kitCard()
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(notice.selectorID)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 6)
+    }
+}

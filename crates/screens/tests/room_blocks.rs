@@ -33,6 +33,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::HealthMetrics(_) => "health_metrics",
         B::Tags(_) => "tags",
         B::PhotoCrop(_) => "photo_crop",
+        B::Notice(_) => "notice",
         B::Trash(_) => "trash",
         B::Confirm(_) => "confirm",
         B::Menu(_) => "menu",
@@ -101,6 +102,9 @@ fn everything() -> (wire::Room, Sel) {
             s,
         ))
         .build();
+    let tagged = blocks::row(s, "row/3", "Work", open("3"))
+        .mark(blocks::dot_mark("petrol"))
+        .into_block();
     let r2 = blocks::row(s, "row/2", "Pending one", open("2"))
         .pending()
         .dimmed()
@@ -116,6 +120,7 @@ fn everything() -> (wire::Room, Sel) {
         ))
         .block(blocks::block(B::Row(r1)))
         .block(r2)
+        .block(tagged)
         .next_page(s, "section/a/next")
         .into_block();
 
@@ -328,6 +333,15 @@ fn everything() -> (wire::Room, Sel) {
         "Add a tag",
         "Plus",
         Handler::Tag("tags:add".into()),
+    );
+    let notice = blocks::notice(
+        s,
+        "notice",
+        "reminders",
+        "Bell",
+        "Centraid · now",
+        "Pay rent",
+        "Due today, 09:00",
     );
     let tags = blocks::tags(
         s,
@@ -627,6 +641,7 @@ fn everything() -> (wire::Room, Sel) {
             shelves,
             health,
             tags,
+            notice,
             blocks::photo_crop(wire::RoomPhotoCrop {
                 selector_id: blocks::canvas(s, "crop", "crop"),
                 aspect_milli: 1500,
@@ -648,7 +663,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 35, "30 blocks and 5 canvases: {seen:?}");
+    assert_eq!(seen.len(), 36, "31 blocks and 5 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

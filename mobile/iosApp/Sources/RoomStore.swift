@@ -458,18 +458,25 @@ final class RoomStore: ObservableObject {
 
     func dismissSheet() {
         guard let openSheet = sheet else { return }
-        if openSheet.room.header.hasBack, !openSheet.room.header.back.selectorID.isEmpty {
-            tap(instance: openSheet.instance, selectorID: openSheet.room.header.back.selectorID)
-        }
+        closeInCore(openSheet)
         sheet = nil
     }
 
     func dismissStage() {
         guard let openStage = stage else { return }
-        if openStage.room.header.hasBack, !openStage.room.header.back.selectorID.isEmpty {
-            tap(instance: openStage.instance, selectorID: openStage.room.header.back.selectorID)
-        }
+        closeInCore(openStage)
         stage = nil
+    }
+
+    /// A presentation the member swiped away closes in Rust too, or its room stays on the stack
+    /// and the page under it stops answering its back key. A room with a back key closes through
+    /// it (its own handler runs); one without says it was dismissed.
+    private func closeInCore(_ shown: Centraid_Core_V1_RoomShown) {
+        if shown.room.header.hasBack, !shown.room.header.back.selectorID.isEmpty {
+            tap(instance: shown.instance, selectorID: shown.room.header.back.selectorID)
+        } else {
+            send(instance: shown.instance, event: .dismissed(Centraid_Core_V1_RoomDismissed()))
+        }
     }
 
     func deviceGet(_ key: String) async -> String? {

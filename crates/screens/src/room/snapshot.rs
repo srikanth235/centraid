@@ -384,6 +384,7 @@ fn mark_of(mark: Option<&wire::RoomMark>) -> String {
     match mark.and_then(|mark| mark.kind.as_ref()) {
         Some(wire::room_mark::Kind::Glyph(glyph)) => format!("glyph:{}", glyph.icon),
         Some(wire::room_mark::Kind::Thumb(thumb)) => format!("thumb:{}", thumb.r#ref),
+        Some(wire::room_mark::Kind::Dot(dot)) => format!("dot:{}", dot.hue_key),
         Some(wire::room_mark::Kind::Initials(initials)) => format!(
             "initials:{}{}{}",
             initials.text,
@@ -775,6 +776,18 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 );
             }
         }
+        B::Notice(notice) => out.line(
+            depth,
+            "notice",
+            &[
+                ("", sel(&notice.selector_id)),
+                ("app", q(&notice.app_id)),
+                ("sym", q(&notice.icon)),
+                ("source", q(&notice.source)),
+                ("", q(&notice.title)),
+                ("body", q(&notice.body)),
+            ],
+        ),
         B::Tags(tags) => {
             out.line(
                 depth,

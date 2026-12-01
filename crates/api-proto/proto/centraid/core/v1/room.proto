@@ -208,7 +208,20 @@ message RoomBlock {
     RoomHealthMetrics health_metrics = 62;
     RoomTags tags = 80;
     RoomPhotoCrop photo_crop = 81;
+    RoomNotice notice = 82;
   }
+}
+
+// A NOTIFICATION AS THE PHONE WOULD SHOW IT (the notification settings' samples): the app's tile,
+// the source line ("Centraid · now"), the title in bold and the body.
+message RoomNotice {
+  string selector_id = 1;
+  // The app whose tile it wears (its hue), and the tile's icon.
+  string app_id = 2;
+  string icon = 3;
+  string source = 4;
+  string title = 5;
+  string body = 6;
 }
 
 // THE PHOTO EDITOR'S CROP (PhotoEditor), the fifth canvas (owner ruling 2026-12-01): the photo turned
@@ -381,7 +394,13 @@ message RoomMark {
     RoomThumb thumb = 2;
     RoomCheck check = 3;
     RoomInitials initials = 4;
+    // A tag's or a list's colour as a small dot: `hue_key` is a colour key.
+    RoomDot dot = 60;
   }
+}
+
+message RoomDot {
+  string hue_key = 1;
 }
 
 // A letter tile: Locker's item ("G"), a person's avatar ("AD"). Rust states the finished letters and
@@ -1306,8 +1325,12 @@ message RoomEvent {
     RoomCanvasEvent canvas = 4;
     // The answer to a `ShellEffect` this room asked for (app-plane §17).
     ShellEffectResult effect_result = 5;
+    // The member swiped the sheet or stage away: the room closes as its back would.
+    RoomDismissed dismissed = 60;
   }
 }
+
+message RoomDismissed {}
 
 message RoomTap {
   string selector_id = 1;
