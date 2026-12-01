@@ -51,7 +51,7 @@ pub fn grid(sel: &mut Sel, locale: Locale, counts: LockerCounts, trash: &str) ->
             "codes",
             words::tile_codes(locale),
             counts.codes,
-            ("Hash", "green"),
+            ("Digits", "green"),
             Handler::Tag("type:codes".to_owned()),
         ),
         tile(

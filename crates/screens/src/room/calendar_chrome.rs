@@ -75,7 +75,7 @@ pub fn week_days(anchor: &str) -> Vec<String> {
 /// Day and Week wear the month chip and the layout key instead of the title and the view pill.
 #[must_use]
 pub fn has_calendar_header(lens: &str) -> bool {
-    matches!(lens, "day" | "week")
+    matches!(lens, "day" | "week" | "list")
 }
 
 /// "‹ November": where the Day or Week is, and the way up to its month.
@@ -102,14 +102,8 @@ fn view_label(locale: Locale, lens: &str) -> String {
     }
 }
 
-/// Day, Week, Month, List and Year, then what the grid shows.
-pub fn view_menu(
-    sel: &mut Sel,
-    locale: Locale,
-    id: &str,
-    lens: &str,
-    needs_reply: (String, bool, &str),
-) -> wire::RoomMenu {
+/// Day, Week, Month, List and Year.
+pub fn view_menu(sel: &mut Sel, locale: Locale, id: &str, lens: &str) -> wire::RoomMenu {
     let views = VIEWS
         .iter()
         .map(|view| {
@@ -123,19 +117,9 @@ pub fn view_menu(
             item
         })
         .collect();
-    let mut show = blocks::menu_item(
-        sel,
-        &format!("{id}/needs-reply"),
-        &needs_reply.0,
-        Handler::Filter(needs_reply.2.to_owned()),
-    );
-    show.checked = needs_reply.1;
     blocks::menu(
         id,
-        vec![
-            blocks::menu_section(&words::view_label(locale), views),
-            blocks::menu_section(&words::show_heading(locale), vec![show]),
-        ],
+        vec![blocks::menu_section(&words::view_label(locale), views)],
         sel,
     )
 }
@@ -157,7 +141,7 @@ pub fn period(locale: Locale, lens: &str, anchor: &str, today: &str, events: u64
         "year" => (
             words::previous_year(locale),
             words::next_year(locale),
-            String::new(),
+            words::year_hint(locale),
             year,
         ),
         "list" => {

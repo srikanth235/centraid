@@ -22,11 +22,13 @@ pub const CALENDARS: &str = "calendar/calendars";
 pub const NEW_EVENT: &str = "calendar/new";
 pub const NEW_CALENDAR: &str = "calendar/calendars/new";
 pub const IMPORT_ICS: &str = "calendar/import-ics";
+const NEUTRAL_DOT: &str = "graphite";
+/// List's first window, and each page it grows by.
+const LIST_DAYS: i64 = 14;
 pub const TRASH: &str = "calendar/trash";
 
 const EN: Locale = Locale::En;
 const VIEW_PREF_KEY: &str = "view.calendar";
-const FILTER_NEEDS_REPLY: &str = "filter/needs-reply";
 const MAX_TEXT: usize = 300;
 const MAX_NOTES: usize = 4_000;
 const MAX_ICS: usize = 64_000;
@@ -384,7 +386,6 @@ fn visible_days(lens: &str, anchor: &str) -> Vec<String> {
                 .collect()
         }
         "month" => chrome::month_grid_days(anchor),
-        "list" => (0..14).map(|i| shift_day(anchor, i)).collect(),
         "year" => {
             let days = if days_in_month(y, 2) == 29 { 366 } else { 365 };
             (0..days)
@@ -700,7 +701,7 @@ fn calendar_hue_key(id: &str, color: Option<&str>) -> String {
 
 fn guest_status(status: &str) -> String {
     match status {
-        "needs-action" => words::calendar_state_needs_reply(EN),
+        "needs-action" => words::guest_invited(EN),
         "accepted" => words::guest_accepted(EN),
         "declined" => words::guest_declined(EN),
         "tentative" => words::guest_tentative(EN),
@@ -937,6 +938,8 @@ struct CalendarRoot {
     anchor_day: Option<String>,
     preferred_day: Option<u32>,
     lens_loaded: bool,
+    /// Days List shows beyond its first two weeks, grown a page at a time.
+    list_more_days: i64,
 }
 
 impl RoomScreen for CalendarRoot {
@@ -959,7 +962,6 @@ impl RoomScreen for CalendarRoot {
         }
         let anchor = self.anchor_day.clone().unwrap_or_else(|| today.clone());
         let lens = b.ui.lens().unwrap_or("day").to_owned();
-        let needs_reply_only = b.ui.is_filtered(FILTER_NEEDS_REPLY);
         let search_term = b.ui.search_term().trim().to_owned();
         if !search_term.is_empty() {
             if let Err(sentence) = search_view::load(b.ui, b.door, &["event", "task"], &search_term)
@@ -991,10 +993,12 @@ impl RoomScreen for CalendarRoot {
             return built;
         }
 
-        let days = if lens == "day" {
-            chrome::week_days(&anchor)
-        } else {
-            visible_days(&lens, &anchor)
+        let days = match lens.as_str() {
+            "day" => chrome::week_days(&anchor),
+            "list" => (0..LIST_DAYS + self.list_more_days)
+                .map(|offset| shift_day(&anchor, offset))
+                .collect(),
+            _ => visible_days(&lens, &anchor),
         };
         let first_day = days.first().cloned().unwrap_or_else(|| anchor.clone());
         let last_day = days.last().cloned().unwrap_or_else(|| anchor.clone());
@@ -1141,19 +1145,8 @@ impl RoomScreen for CalendarRoot {
             calendar_hues.insert(calendar_id.to_owned(), hue);
         }
 
-        let view_menu = |sel: &mut super::selector::Sel, id: &str| {
-            chrome::view_menu(
-                sel,
-                EN,
-                id,
-                &lens,
-                (
-                    words::filter_needs_reply(EN),
-                    needs_reply_only,
-                    FILTER_NEEDS_REPLY,
-                ),
-            )
-        };
+        let view_menu =
+            |sel: &mut super::selector::Sel, id: &str| chrome::view_menu(sel, EN, id, &lens);
 
         let mut grid_days: Vec<wire::RoomCalendarDay> = Vec::new();
         let mut overdue_items: Vec<(String, wire::RoomCalendarItem)> = Vec::new();
@@ -1165,7 +1158,7 @@ impl RoomScreen for CalendarRoot {
             let Some(due_day) = local_due.get(..10) else {
                 continue;
             };
-            if lens == "day" && anchor == today && due_day < today.as_str() && !needs_reply_only {
+            if lens == "day" && anchor == today && due_day < today.as_str() {
                 let ago = super::schedule_words::due_label(EN, due_day, "", &today, false);
                 let a11y_label =
                     words::calendar_item_a11y(EN, &task.title, &ago, true, false, false, true);
@@ -1208,15 +1201,13 @@ impl RoomScreen for CalendarRoot {
                         end_minute % 60
                     )
                 };
-                if needs_reply_only && !ev.needs_reply {
-                    continue;
-                }
+                let tentative = ev.status == "tentative";
                 let a11y_label = words::calendar_item_a11y(
                     EN,
                     &ev.title,
                     &time_label,
                     all_day,
-                    ev.needs_reply,
+                    tentative,
                     false,
                     false,
                 );
@@ -1250,125 +1241,124 @@ impl RoomScreen for CalendarRoot {
                     ),
                     done: false,
                     overdue: false,
-                    needs_reply: ev.needs_reply,
+                    // Ruling O-10 dropped RSVP; the canvas draws this flag dashed amber, the tentative look.
+                    needs_reply: tentative,
                     a11y_label,
                     detail: ev.location.clone().unwrap_or_default(),
                 });
             }
 
-            if !needs_reply_only {
-                for task in &tasks {
-                    let due = task_local_due(task, b.door);
-                    let due_day = due.as_deref().and_then(|d| d.get(..10));
-                    if due_day != Some(day.as_str()) {
-                        continue;
-                    }
-                    let all_day = task.due_timing.as_deref() == Some("all-day");
-                    let (start_minute, time_label) = if all_day {
-                        (0, words::all_day_label(EN))
-                    } else {
-                        due.as_deref()
-                            .and_then(time_minutes)
-                            .unwrap_or((0, String::new()))
+            for task in &tasks {
+                let due = task_local_due(task, b.door);
+                let due_day = due.as_deref().and_then(|d| d.get(..10));
+                if due_day != Some(day.as_str()) {
+                    continue;
+                }
+                let all_day = task.due_timing.as_deref() == Some("all-day");
+                let (start_minute, time_label) = if all_day {
+                    (0, words::all_day_label(EN))
+                } else {
+                    due.as_deref()
+                        .and_then(time_minutes)
+                        .unwrap_or((0, String::new()))
+                };
+                let done = task.status == "done";
+                let overdue = day.as_str() < today.as_str();
+                let a11y_label = words::calendar_item_a11y(
+                    EN,
+                    &task.title,
+                    &time_label,
+                    all_day,
+                    false,
+                    done,
+                    overdue,
+                );
+                let sel_id = b.sel.on(
+                    format!("cal/{day}/task/{}", task.id),
+                    Handler::Open(format!("reminders/task/{}", task.id)),
+                );
+                items.push(wire::RoomCalendarItem {
+                    selector_id: sel_id,
+                    kind: wire::RoomCalendarItemKind::Task as i32,
+                    title: task.title.clone(),
+                    time_label,
+                    all_day,
+                    start_minute,
+                    end_minute: start_minute.saturating_add(30).min(1440),
+                    hue_key: String::new(),
+                    done,
+                    overdue,
+                    needs_reply: false,
+                    a11y_label,
+                    detail: String::new(),
+                });
+            }
+
+            if lens != "year"
+                && let Some(md) = day.get(5..10)
+                && let Some((date_year, _, _)) = parse_ymd(day)
+            {
+                let mut dates = match b.run(
+                    &reads::PERSON_DATES_ON_MD,
+                    &Args::new().text("md", md).int("year", i64::from(date_year)),
+                ) {
+                    Ok(page) => page.rows,
+                    Err(error) => return calendar_failed(b, &error.0),
+                };
+                if md == "02-28" && !is_leap_year(date_year) {
+                    let feb_29 = match b.run(
+                        &reads::PERSON_DATES_FEB29,
+                        &Args::new().int("year", i64::from(date_year)),
+                    ) {
+                        Ok(answer) => answer.rows,
+                        Err(error) => return calendar_failed(b, &error.0),
                     };
-                    let done = task.status == "done";
-                    let overdue = day.as_str() < today.as_str();
+                    dates.extend(feb_29);
+                }
+                for pd in dates {
+                    let label = match pd.kind.as_str() {
+                        "birthday" => {
+                            fill(&words::person_birthday(EN), &[("name", &pd.person_name)])
+                        }
+                        "anniversary" => {
+                            fill(&words::person_anniversary(EN), &[("name", &pd.person_name)])
+                        }
+                        _ => fill(
+                            &words::person_date_labeled(EN),
+                            &[
+                                ("name", &pd.person_name),
+                                ("label", pd.label.as_deref().unwrap_or(&pd.kind)),
+                            ],
+                        ),
+                    };
                     let a11y_label = words::calendar_item_a11y(
                         EN,
-                        &task.title,
-                        &time_label,
-                        all_day,
+                        &label,
+                        &words::all_day_label(EN),
+                        true,
                         false,
-                        done,
-                        overdue,
+                        false,
+                        false,
                     );
                     let sel_id = b.sel.on(
-                        format!("cal/{day}/task/{}", task.id),
-                        Handler::Open(format!("reminders/task/{}", task.id)),
+                        format!("cal/{day}/person-date/{}", pd.id),
+                        Handler::Open(format!("person/{}", pd.person_id)),
                     );
                     items.push(wire::RoomCalendarItem {
                         selector_id: sel_id,
-                        kind: wire::RoomCalendarItemKind::Task as i32,
-                        title: task.title.clone(),
-                        time_label,
-                        all_day,
-                        start_minute,
-                        end_minute: start_minute.saturating_add(30).min(1440),
+                        kind: wire::RoomCalendarItemKind::PersonDate as i32,
+                        title: label.clone(),
+                        time_label: words::all_day_label(EN),
+                        all_day: true,
+                        start_minute: 0,
+                        end_minute: 0,
                         hue_key: String::new(),
-                        done,
-                        overdue,
+                        done: false,
+                        overdue: false,
                         needs_reply: false,
                         a11y_label,
                         detail: String::new(),
                     });
-                }
-
-                if lens != "year"
-                    && let Some(md) = day.get(5..10)
-                    && let Some((date_year, _, _)) = parse_ymd(day)
-                {
-                    let mut dates = match b.run(
-                        &reads::PERSON_DATES_ON_MD,
-                        &Args::new().text("md", md).int("year", i64::from(date_year)),
-                    ) {
-                        Ok(page) => page.rows,
-                        Err(error) => return calendar_failed(b, &error.0),
-                    };
-                    if md == "02-28" && !is_leap_year(date_year) {
-                        let feb_29 = match b.run(
-                            &reads::PERSON_DATES_FEB29,
-                            &Args::new().int("year", i64::from(date_year)),
-                        ) {
-                            Ok(answer) => answer.rows,
-                            Err(error) => return calendar_failed(b, &error.0),
-                        };
-                        dates.extend(feb_29);
-                    }
-                    for pd in dates {
-                        let label = match pd.kind.as_str() {
-                            "birthday" => {
-                                fill(&words::person_birthday(EN), &[("name", &pd.person_name)])
-                            }
-                            "anniversary" => {
-                                fill(&words::person_anniversary(EN), &[("name", &pd.person_name)])
-                            }
-                            _ => fill(
-                                &words::person_date_labeled(EN),
-                                &[
-                                    ("name", &pd.person_name),
-                                    ("label", pd.label.as_deref().unwrap_or(&pd.kind)),
-                                ],
-                            ),
-                        };
-                        let a11y_label = words::calendar_item_a11y(
-                            EN,
-                            &label,
-                            &words::all_day_label(EN),
-                            true,
-                            false,
-                            false,
-                            false,
-                        );
-                        let sel_id = b.sel.on(
-                            format!("cal/{day}/person-date/{}", pd.id),
-                            Handler::Open(format!("person/{}", pd.person_id)),
-                        );
-                        items.push(wire::RoomCalendarItem {
-                            selector_id: sel_id,
-                            kind: wire::RoomCalendarItemKind::PersonDate as i32,
-                            title: label.clone(),
-                            time_label: words::all_day_label(EN),
-                            all_day: true,
-                            start_minute: 0,
-                            end_minute: 0,
-                            hue_key: String::new(),
-                            done: false,
-                            overdue: false,
-                            needs_reply: false,
-                            a11y_label,
-                            detail: String::new(),
-                        });
-                    }
                 }
             }
 
@@ -1386,31 +1376,35 @@ impl RoomScreen for CalendarRoot {
             let month_label = if lens == "year" {
                 parse_ymd(day)
                     .filter(|(_, _, day_of_month)| *day_of_month == 1)
-                    .map_or_else(String::new, |(year, month, _)| {
-                        let month_name = match month {
-                            1 => shared::month_01(EN),
-                            2 => shared::month_02(EN),
-                            3 => shared::month_03(EN),
-                            4 => shared::month_04(EN),
-                            5 => shared::month_05(EN),
-                            6 => shared::month_06(EN),
-                            7 => shared::month_07(EN),
-                            8 => shared::month_08(EN),
-                            9 => shared::month_09(EN),
-                            10 => shared::month_10(EN),
-                            11 => shared::month_11(EN),
-                            12 => shared::month_12(EN),
-                            _ => String::new(),
-                        };
-                        words::calendar_year_month(EN, &month_name, &year.to_string())
+                    .map_or_else(String::new, |(_, month, _)| match month {
+                        1 => shared::month_01(EN),
+                        2 => shared::month_02(EN),
+                        3 => shared::month_03(EN),
+                        4 => shared::month_04(EN),
+                        5 => shared::month_05(EN),
+                        6 => shared::month_06(EN),
+                        7 => shared::month_07(EN),
+                        8 => shared::month_08(EN),
+                        9 => shared::month_09(EN),
+                        10 => shared::month_10(EN),
+                        11 => shared::month_11(EN),
+                        12 => shared::month_12(EN),
+                        _ => String::new(),
                     })
             } else {
                 String::new()
             };
             let mut dot_hue_keys: Vec<String> = Vec::new();
-            for item in &items {
-                if !item.hue_key.is_empty() && !dot_hue_keys.contains(&item.hue_key) {
-                    dot_hue_keys.push(item.hue_key.clone());
+            if lens == "month" {
+                // Ruling O-12: one neutral dot on a month day that holds anything.
+                if !items.is_empty() {
+                    dot_hue_keys.push(NEUTRAL_DOT.to_owned());
+                }
+            } else {
+                for item in &items {
+                    if !item.hue_key.is_empty() && !dot_hue_keys.contains(&item.hue_key) {
+                        dot_hue_keys.push(item.hue_key.clone());
+                    }
                 }
             }
             grid_days.push(wire::RoomCalendarDay {
@@ -1477,7 +1471,7 @@ impl RoomScreen for CalendarRoot {
         let create_selector_id = blocks::canvas(&mut b.sel, "cal/grid", "cal:canvas");
 
         let list_view = lens == "list";
-        let mut grid = wire::RoomCalendarGrid {
+        let grid = wire::RoomCalendarGrid {
             view: view_enum(&lens) as i32,
             anchor_day: anchor.clone(),
             days: if list_view { Vec::new() } else { grid_days },
@@ -1502,7 +1496,7 @@ impl RoomScreen for CalendarRoot {
             overdue_label: if overdue_items.is_empty() {
                 String::new()
             } else {
-                format!("{} {}", words::overdue_heading(EN), overdue_items.len())
+                words::overdue_heading(EN)
             },
             overdue: overdue_items,
             today_label: shared::today(EN),
@@ -1512,9 +1506,6 @@ impl RoomScreen for CalendarRoot {
         let mut list_ids = Vec::new();
         if list_view {
             for (event, occurrence_key) in &all_events {
-                if needs_reply_only && !event.needs_reply {
-                    continue;
-                }
                 let id = event.id.clone();
                 let date = local_wall(b.door, &event.starts, &event.timing)
                     .unwrap_or_else(|| event.starts.clone());
@@ -1522,14 +1513,13 @@ impl RoomScreen for CalendarRoot {
                 if date.as_str() < first_day.as_str() || date.as_str() > last_day.as_str() {
                     continue;
                 }
-                let time = if event.timing == "all-day" {
-                    words::all_day_label(EN)
+                let (order, time) = if event.timing == "all-day" {
+                    (0, words::all_day_label(EN))
                 } else {
                     local_wall(b.door, &event.starts, &event.timing)
                         .as_deref()
                         .and_then(time_minutes)
-                        .map(|(_, label)| label)
-                        .unwrap_or_default()
+                        .map_or((1, String::new()), |(minute, label)| (minute + 1, label))
                 };
                 let selector_id = occurrence_key
                     .as_ref()
@@ -1539,7 +1529,7 @@ impl RoomScreen for CalendarRoot {
                     None => time,
                 };
                 list_rows.push((
-                    date.clone(),
+                    (date.clone(), order),
                     selector_id.clone(),
                     "event",
                     event.title.clone(),
@@ -1551,34 +1541,35 @@ impl RoomScreen for CalendarRoot {
                 ));
                 list_ids.push(selector_id);
             }
-            if !needs_reply_only {
-                for task in &tasks {
-                    let Some(local_due) = task_local_due(task, b.door) else {
-                        continue;
-                    };
-                    let Some(date) = local_due.get(..10) else {
-                        continue;
-                    };
-                    if date < first_day.as_str() || date > last_day.as_str() {
-                        continue;
-                    }
-                    let id = task.id.clone();
-                    let label = task
-                        .due_timing
-                        .as_deref()
-                        .filter(|_| task.due_timing.as_deref() != Some("all-day"))
-                        .and_then(|_| time_minutes(&local_due))
-                        .map_or_else(|| words::all_day_label(EN), |(_, time)| time);
-                    list_rows.push((
-                        date.to_owned(),
-                        id.clone(),
-                        "task",
-                        task.title.clone(),
-                        label,
-                        format!("reminders/task/{id}"),
-                    ));
-                    list_ids.push(id);
+            for task in &tasks {
+                let Some(local_due) = task_local_due(task, b.door) else {
+                    continue;
+                };
+                let Some(date) = local_due.get(..10) else {
+                    continue;
+                };
+                if date < first_day.as_str() || date > last_day.as_str() {
+                    continue;
                 }
+                let id = task.id.clone();
+                let (order, label) = task
+                    .due_timing
+                    .as_deref()
+                    .filter(|_| task.due_timing.as_deref() != Some("all-day"))
+                    .and_then(|_| time_minutes(&local_due))
+                    .map_or_else(
+                        || (0, words::all_day_label(EN)),
+                        |(minute, time)| (minute + 1, time),
+                    );
+                list_rows.push((
+                    (date.to_owned(), order),
+                    id.clone(),
+                    "task",
+                    task.title.clone(),
+                    label,
+                    format!("reminders/task/{id}"),
+                ));
+                list_ids.push(id);
             }
         }
         b.ui.list(list_ids);
@@ -1605,9 +1596,9 @@ impl RoomScreen for CalendarRoot {
             Vec::new()
         };
         let selected_count = shared::selected_count(EN, picked.len() as u64);
-        list_rows.sort_by(|a, b| (&a.0, &a.4).cmp(&(&b.0, &b.4)));
+        list_rows.sort_by(|a, b| (&a.0, &a.3).cmp(&(&b.0, &b.3)));
         let mut day_sections: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
-        for (date, id, _kind, title, meta, open) in list_rows {
+        for ((date, _), id, _kind, title, meta, open) in list_rows {
             if day_sections.last().is_none_or(|(day, _)| *day != date) {
                 day_sections.push((date.clone(), Vec::new()));
             }
@@ -1630,20 +1621,27 @@ impl RoomScreen for CalendarRoot {
         let mut content = Vec::new();
         let holds = first::holds(b, "event");
         if holds {
-            if list_view && day_sections.is_empty() {
-                grid.empty_line = words::list_empty(EN);
-            }
-            content.push(blocks::calendar_grid(grid));
-            for (date, rows) in day_sections {
+            if !list_view {
+                content.push(blocks::calendar_grid(grid));
+            } else if day_sections.is_empty() {
                 content.push(
-                    blocks::section(
-                        &mut b.sel,
-                        &format!("section/day/{date}"),
-                        &crate::kit::civil::short_day(EN, &date),
-                    )
-                    .blocks(rows)
-                    .into_block(),
+                    blocks::section(&mut b.sel, "section/list", "")
+                        .block(blocks::prose(&words::list_empty(EN)))
+                        .next_page(&mut b.sel, "section/list/more")
+                        .into_block(),
                 );
+            }
+            let last = day_sections.len();
+            for (index, (date, rows)) in day_sections.into_iter().enumerate() {
+                let id = format!("section/day/{date}");
+                let mut section =
+                    blocks::section(&mut b.sel, &id, &crate::kit::civil::short_day(EN, &date))
+                        .style(wire::RoomSectionStyle::Day)
+                        .blocks(rows);
+                if index + 1 == last {
+                    section = section.next_page(&mut b.sel, &format!("{id}/more"));
+                }
+                content.push(section.into_block());
             }
         } else {
             let refused = first::refused(b.door, "calendar").then(|| {
@@ -1680,6 +1678,9 @@ impl RoomScreen for CalendarRoot {
                 &words::view_label(EN),
                 layout,
             );
+            if list_view {
+                frame = frame.subtitle(&period.range_label);
+            }
         } else if holds {
             frame = frame.subtitle(&period.scope);
         }
@@ -1694,13 +1695,6 @@ impl RoomScreen for CalendarRoot {
             )
             .band(calendar_band(b, CALENDAR))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
-        if needs_reply_only {
-            frame = frame.scope(
-                &mut b.sel,
-                &words::filter_needs_reply(EN),
-                Handler::FilterClear,
-            );
-        }
         if list_view {
             frame = frame.selection(&mut b.sel, b.ui, &selected_count, selection);
         }
@@ -1715,6 +1709,13 @@ impl RoomScreen for CalendarRoot {
             return out;
         }
         let lens = e.ui.lens().unwrap_or("day").to_owned();
+        if tag.starts_with("next:section/") {
+            self.list_more_days += LIST_DAYS;
+            return Outcome::default();
+        }
+        if matches!(tag, "cal:prev" | "cal:next" | "cal:today") {
+            self.list_more_days = 0;
+        }
         match tag {
             "cal:prev" => {
                 let cur = self.anchor_day.clone().unwrap_or_else(|| e.door.today());
@@ -2626,12 +2627,6 @@ impl RoomScreen for EventDetailRoom {
                 wire::RoomTone::Neutral,
             ));
         }
-        if guests.iter().any(|g| g.status == "needs-action") {
-            hero = hero.chip(blocks::chip(
-                &words::needs_reply_chip(EN),
-                wire::RoomTone::Seam,
-            ));
-        }
 
         let mut facts = vec![blocks::fact(
             &words::fact_when(EN),
@@ -2717,26 +2712,8 @@ impl RoomScreen for EventDetailRoom {
                     }
                 })
                 .collect();
-            let mut sec = blocks::section(&mut b.sel, "section/guests", &words::section_guests(EN))
+            let sec = blocks::section(&mut b.sel, "section/guests", &words::section_guests(EN))
                 .blocks(guest_rows);
-            if let Some(pending) = guests.iter().find(|g| g.status == "needs-action") {
-                let mut payload = Map::new();
-                payload.insert("id".to_owned(), Value::String(self.id.clone()));
-                payload.insert("status".to_owned(), Value::String("accepted".to_owned()));
-                if let Some(addr) = &pending.address {
-                    payload.insert("address".to_owned(), Value::String(addr.clone()));
-                }
-                if let Some(pid) = &pending.person_id {
-                    payload.insert("person_id".to_owned(), Value::String(pid.clone()));
-                }
-                sec = sec.trailing(blocks::action(
-                    &mut b.sel,
-                    "guest/accept",
-                    &words::action_accept(EN),
-                    "Check",
-                    Handler::Act(Act::new("event.respond", Value::Object(payload))),
-                ));
-            }
             content.push(sec.into_block());
         }
 

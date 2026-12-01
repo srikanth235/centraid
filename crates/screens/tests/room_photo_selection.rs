@@ -266,8 +266,14 @@ fn a_noop_bulk_flag_does_not_offer_a_false_undo() {
 fn empty_photo_filter_is_not_the_first_open_import_state_and_can_clear() {
     let dir = tempfile::tempdir().expect("temporary vault dir");
     let handle = phone(dir.path());
+    call(
+        &handle,
+        "flag.clear",
+        json!({ "id": PHOTO_A, "flag": "starred" }),
+        "unstar-a",
+    );
     let shown = open(&handle, "photos", true);
-    let filtered = tap(&handle, shown.instance, "filter/videos")
+    let filtered = tap(&handle, shown.instance, "filter/starred")
         .pop()
         .expect("filter rebuilds the library");
     let text = centraid_screens::room::snapshot::render(filtered.room.as_ref().unwrap());
@@ -452,7 +458,7 @@ fn a_duplicate_album_add_changes_nothing_and_refuses_nothing() {
     );
 
     let viewer = open(&handle, &format!("photos/photo/{PHOTO_B}"), true);
-    let starred = tap(&handle, viewer.instance, "viewer/menu/star")
+    let starred = tap(&handle, viewer.instance, "viewer/verb/star")
         .pop()
         .expect("star action refreshes photo detail");
     assert_eq!(

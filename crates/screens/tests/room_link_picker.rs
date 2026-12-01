@@ -665,7 +665,7 @@ fn photo_picker_saves_an_edited_copy_with_source_moment_place_and_cancel_safety(
         "source place is inherited: {rendered}"
     );
     assert!(
-        rendered.contains("Fri 20 November"),
+        rendered.contains("20 November 2026"),
         "source moment is inherited: {rendered}"
     );
 

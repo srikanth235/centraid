@@ -1,6 +1,7 @@
 room pushed_page key="reminders/task/01900000-0000-7000-8000-000000000202"
-  header title="Send invoice"
-    back "Work" #back
+  header title="Details"
+    back #back
+    key add sym="Check" "Done" #key/done
     key menu sym="MoreHoriz" "Details" #key/menu
       menu #task/menu
         section
@@ -9,14 +10,15 @@ room pushed_page key="reminders/task/01900000-0000-7000-8000-000000000202"
           item "Snooze" #menu/snooze
           item "Move to trash" destructive #menu/trash
   ready
-    hero "Send invoice" noun="Task" mark=glyph:Check chips="Starred":accent
-      line "Mon 15 Jun"
-      primary "Done" sym="Check" #hero/done
-    facts
-      fact "Status" "Open" kind=text
-      fact "Due" "Mon 15 Jun" kind=date
-      fact "Priority" "High" kind=text
-      fact "List" "Work" kind=text
+    hero "Send invoice"
+    section #section/date-time "Date & time"
+      row #when/date "Date" meta="Monday 15 June" mark=glyph:Calendar
+      row #when/early "Early reminder" trailing="None" mark=glyph:Bell
+      row #when/repeat "Repeat" trailing="Never" mark=glyph:Repeat
+    section #section/organisation "Organisation"
+      row #organise/list "List" trailing="Work" mark=glyph:List
+      row #organise/star "Star" trailing="On" mark=glyph:Star
+      row #organise/priority "Priority" trailing="High" mark=glyph:Flag
     section #section/subtasks "Subtasks"
       trailing "Add subtask" sym="Plus" #subtasks/add
       row #sub/01900000-0000-7000-8000-000000000204 "Attach receipt" mark=check:off#sub/01900000-0000-7000-8000-000000000204/check swipe="Move to trash" #sub/01900000-0000-7000-8000-000000000204/swipe

@@ -31,6 +31,9 @@ catalog! {
     plain widget_reminders_description = ("Today's reminders.", "Today's reminders.");
     plain widget_health_description = ("Today's steps, sleep and activity.", "Today's steps, sleep and activity.");
     plain widget_nothing = ("Nothing today", "Nothing today");
+    plain widget_up_next = ("Up next", "Up next");
+    plain widget_nothing_else = ("Nothing else today", "Nothing else today");
+    plain widget_tomorrow = ("Tomorrow", "Tomorrow");
     plain widget_stale = ("Open Centraid to update.", "Open Centraid to update.");
     counted widget_events = ("{n} event", "{n} events");
     counted widget_tasks = ("{n} task", "{n} tasks");

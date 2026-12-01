@@ -13,7 +13,8 @@ const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon aba
                      abandon abandon abandon abandon abandon abandon abandon art";
 const NOW: i64 = 1_795_687_200_000;
 const ITEM: &str = "019a7711-1111-7111-8111-000000000101";
-const FIELD: &str = "019a7711-1111-7111-8111-000000000101:password";
+// The built-in field's id: `field_id_of(item, key)`, which a write checks it against.
+const FIELD: &str = "36a6ea37-2cce-888a-bdcb-5da01f274c8a";
 const OLD: &str = "HISTORICAL-SECRET-OLD-4x9p";
 const NEW: &str = "HISTORICAL-SECRET-NEW-7k2m";
 

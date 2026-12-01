@@ -117,12 +117,6 @@ message WordsSaveCopy {}
 // words.enter: type the words back
 // ---------------------------------------------------------------------------
 
-message WordsRestoreRow {
-  string name = 1;
-  string detail = 2;
-  string state = 3;
-}
-
 message WordsEnterState {
   Phase phase = 1;
   // 2 was `purpose`: nothing read it (#1152).
@@ -182,9 +176,9 @@ message WordsEnterState {
   // claimed until the member picks the first.
   repeated WordsOfferRow offer_rows = 29;
   string another_label = 30;
-  // WORKING a restore (#1209, R3): the three classes in the order they come back, each with what
-  // it is and where it stands ("Restoring", "Next", "Then"). Empty for a re-key.
-  repeated WordsRestoreRow restore_rows = 31;
+  // 31 was `restore_rows`: the working screen draws no form and no rows (BA-9, RestoreWorking).
+  reserved 31;
+  reserved "restore_rows";
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
@@ -193,6 +187,9 @@ message WordsEnterState {
     PHASE_DONE = 3;
     // The restore found an older backup to offer in place of the newest (#1188, B5).
     PHASE_OFFER = 4;
+    // The restore stopped with nothing to take (BA-9): no backup here opens, a newer Centraid
+    // made it, or the claim landed and keeping it failed. `offer_rows` names the device.
+    PHASE_STOPPED = 5;
   }
 }
 

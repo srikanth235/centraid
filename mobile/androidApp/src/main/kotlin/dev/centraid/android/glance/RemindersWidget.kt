@@ -43,7 +43,7 @@ public class RemindersWidget : AppWidgetProvider() {
             val stale = snapshot.stale(now)
             val message = if (stale) snapshot.staleSentence else snapshot.summary
             val tasks = if (stale) emptyList() else snapshot.lines.filter { it.kind == "task" }
-            views.setTextViewText(R.id.glance_title, snapshot.title)
+            views.setTextViewText(R.id.glance_title, KitWords.REMINDERS_LABEL)
             views.show(R.id.glance_count, tasks.isNotEmpty())
             views.show(R.id.glance_count_label, tasks.isNotEmpty())
             views.show(R.id.glance_overdue, false)
@@ -55,7 +55,7 @@ public class RemindersWidget : AppWidgetProvider() {
                 views.setTextViewText(R.id.glance_count, tasks.size.toString())
                 views.setTextViewText(R.id.glance_count_label, snapshot.summary)
             }
-            views.describe(R.id.glance_root, snapshot.title, message)
+            views.describe(R.id.glance_root, KitWords.REMINDERS_LABEL, message)
             return views
         }
 
@@ -79,13 +79,13 @@ public class RemindersWidget : AppWidgetProvider() {
             val stale = snapshot.stale(now)
             val message = if (stale) snapshot.staleSentence else snapshot.summary
             val rows = if (stale) emptyList() else snapshot.lines.filter { it.kind == "task" }.take(ROWS.size)
-            views.setTextViewText(R.id.glance_title, snapshot.title)
+            views.setTextViewText(R.id.glance_title, KitWords.REMINDERS_LABEL)
             views.setTextViewText(R.id.glance_today, if (stale) "" else snapshot.summary)
             views.setTextViewText(R.id.glance_add, "+")
             views.setContentDescription(R.id.glance_add, KitWords.REMINDERS_QUICK_ADD)
             views.show(R.id.glance_message, rows.isEmpty())
             if (rows.isEmpty()) views.setTextViewText(R.id.glance_message, message)
-            val said = mutableListOf(snapshot.title)
+            val said = mutableListOf(KitWords.REMINDERS_LABEL)
             for (slot in ROWS.indices) {
                 val row = rows.getOrNull(slot)
                 views.show(ROWS[slot], row != null)

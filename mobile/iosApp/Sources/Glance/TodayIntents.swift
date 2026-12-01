@@ -5,7 +5,7 @@ extension WhatsNextIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let spoken: String
         if let snapshot = TodayGlanceSnapshot.load() {
-            if let first = snapshot.lines.first {
+            if let first = snapshot.next(now: Date()) {
                 spoken = first.text
             } else if !snapshot.summary.isEmpty {
                 spoken = snapshot.summary

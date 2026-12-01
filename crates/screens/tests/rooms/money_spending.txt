@@ -1,7 +1,5 @@
 room app_place key="money/spending"
-  header title="Spending" subtitle="Nov 2026"
-    key tool sym="ChevronLeft" "Previous month" #key/prev
-    key tool sym="ChevronRight" "Next month" #key/next
+  header title="Spending"
   band home=#band/home search=#band/search more=#band/more
     tab "Activity" sym="ListDots" #tab/activity
     tab "Spending" sym="Pie" selected #tab/spending
@@ -21,17 +19,20 @@ room app_place key="money/spending"
         item "Export" secondary="Transactions as a spreadsheet" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    section #section/currency/USD "USD"
-      figure "Total spent" "$144.50" caption="Budget $400.00"
-      chart #chart/spending/USD summary="Spending by category for Nov 2026" empty="No spending in Nov 2026."
-        series bar "Spending" points=2
-          point "cat:01900000-0000-7000-8000-000000000202" xv=1 yv=2000 x="Dining" y="$20.00" a11y="Dining: $20.00"
-          point "cat:01900000-0000-7000-8000-000000000201" xv=9 yv=12450 x="Groceries" y="$124.50" a11y="Groceries: $124.50"
-        rule "Budget $400.00" tone=warning
-        x_tick at=1 "Dining"
-        x_tick at=9 "Groceries"
-        y_tick "$0.00"
-        y_tick at=12450 "$124.50"
-      section #section/categories/USD "By category"
-        row #spending/USD/01900000-0000-7000-8000-000000000202 "Dining" trailing="$20.00"
-        row #spending/USD/01900000-0000-7000-8000-000000000201 "Groceries" meta="Budget $400.00" trailing="$124.50"
+    choice menu "Month" #month
+      option "November 2026" id="2026-11" selected
+      option "October 2026" id="2026-10"
+      option "September 2026" id="2026-09"
+      option "August 2026" id="2026-08"
+      option "July 2026" id="2026-07"
+      option "June 2026" id="2026-06"
+      option "May 2026" id="2026-05"
+      option "April 2026" id="2026-04"
+      option "March 2026" id="2026-03"
+      option "February 2026" id="2026-02"
+      option "January 2026" id="2026-01"
+      option "December 2025" id="2025-12"
+    section #section/currency/USD "USD" count="Spent · budget"
+      figure "$144.50" caption="of $400.00" plan=3612
+      row #spending/USD/01900000-0000-7000-8000-000000000201 "Groceries" trailing="$124.50"
+      row #spending/USD/01900000-0000-7000-8000-000000000202 "Dining" trailing="$20.00"

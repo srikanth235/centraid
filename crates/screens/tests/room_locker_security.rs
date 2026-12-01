@@ -416,9 +416,13 @@ fn owner_failure_stays_locked_deep_links_are_gated_and_reveal_is_wiped_on_backgr
 
     let unlocked_wall = open(&handle, "locker", true);
     let unlocked = answer_owner(&handle, unlocked_wall.instance, true);
-    assert!(snapshot::render(unlocked.room.as_ref().expect("room")).contains("Bank login"));
+    let item_list = tap(&handle, unlocked.instance, "tile/all")
+        .shown
+        .into_iter()
+        .next()
+        .expect("every item under All");
+    assert!(snapshot::render(item_list.room.as_ref().expect("room")).contains("Bank login"));
 
-    let item_list = open(&handle, "locker", true);
     let selecting = tap(
         &handle,
         item_list.instance,

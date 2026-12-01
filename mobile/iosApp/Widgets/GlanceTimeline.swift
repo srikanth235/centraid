@@ -20,7 +20,11 @@ struct GlanceProvider: TimelineProvider {
     }
 
     static func timeline(now: Date, snapshot: TodayGlanceSnapshot?) -> Timeline<GlanceEntry> {
-        let entries = GlanceTimelineSchedule.dates(now: now, refreshDate: snapshot?.refreshDate)
+        let deadline = snapshot?.refreshDate ?? .distantFuture
+        // Up next moves on as each line starts, without waiting for the app to write a new file.
+        let starts = (snapshot?.lines ?? []).compactMap(\.startDate).filter { $0 > now && $0 < deadline }
+        let entries = (GlanceTimelineSchedule.dates(now: now, refreshDate: snapshot?.refreshDate) + starts)
+            .sorted()
             .map { GlanceEntry(date: $0, snapshot: snapshot) }
         return Timeline(entries: entries, policy: .never)
     }

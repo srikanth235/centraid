@@ -12,12 +12,13 @@ room app_place key="photos/collections"
     section #section/pinned "Pinned" style=title
       photo_shelves
         shelf "Starred" count="1" sym="Star" #shelf/starred
+        shelf "Archived" count="Empty" sym="Archive" #shelf/archived
         shelf "Videos" count="1" sym="Video" #shelf/video
         shelf "Places" count="2" sym="MapPin" #shelf/place
     section #section/albums "Albums" style=title
       trailing "New album" sym="Plus" #albums/new
       photo_shelves
-        shelf "Coastline" count="1" sym="Layers" #album/01900000-0000-7000-8000-000000003040
+        shelf "Coastline" count="1" cover="01900000-0000-7000-8000-000000003010" sym="Layers" #album/01900000-0000-7000-8000-000000003040
     section #section/utilities "Utilities" style=title
       row #utility/trash "Trash" meta="30 days, then erased" mark=glyph:Trash
       row #utility/export "Export" mark=glyph:Upload

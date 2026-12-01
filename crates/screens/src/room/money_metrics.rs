@@ -327,16 +327,11 @@ impl RoomScreen for MatchAccountsRoom {
                         &account.title,
                         Handler::Open(format!("{MATCH_HANDS}/{}", account.id)),
                     )
-                    .meta(&account.currency)
+                    .trailing(&account.currency, wire::RoomTone::Neutral)
                     .into_block()
                 })
                 .collect::<Vec<_>>();
-            let section = blocks::section(
-                &mut b.sel,
-                "section/accounts",
-                &words::match_accounts_title(EN),
-            )
-            .blocks(rows);
+            let section = blocks::section(&mut b.sel, "section/accounts", "").blocks(rows);
             vec![section.into_block()]
         };
         let frame = page_keys(
@@ -430,7 +425,10 @@ impl RoomScreen for MatchHandsRoom {
                 .map(|proposal| {
                     let meta = fill(
                         &words::match_hand_meta(EN),
-                        &[("day", &crate::kit::civil::day_month(EN, &proposal.hand_day))],
+                        &[(
+                            "day",
+                            &crate::kit::civil::short_date(EN, &proposal.hand_day),
+                        )],
                     );
                     blocks::row(
                         &mut b.sel,
@@ -446,8 +444,7 @@ impl RoomScreen for MatchHandsRoom {
                     .into_block()
                 })
                 .collect::<Vec<_>>();
-            let section = blocks::section(&mut b.sel, "section/proposals", &words::match_title(EN))
-                .blocks(rows);
+            let section = blocks::section(&mut b.sel, "section/proposals", "").blocks(rows);
             vec![section.into_block()]
         };
         let frame = page_keys(room(wire::RoomKind::PushedPage, &self.key()), b, &self.page)
@@ -527,23 +524,24 @@ impl RoomScreen for MatchCandidatesRoom {
         } else {
             let hand_meta = fill(
                 &words::match_hand_meta(EN),
-                &[("day", &crate::kit::civil::day_month(EN, &hand.posted_on))],
+                &[("day", &crate::kit::civil::short_date(EN, &hand.posted_on))],
             );
-            let mut rows = vec![
-                blocks::still_row(&mut b.sel, "hand/selected", &hand.title)
-                    .meta(&hand_meta)
-                    .trailing(
-                        &money::fmt_minor(hand.amount_minor, &hand.currency),
-                        wire::RoomTone::Neutral,
-                    )
-                    .into_block(),
-            ];
-            rows.extend(candidates.rows.iter().map(|candidate| {
+            let hand_card = blocks::figure(
+                &hand_meta,
+                &format!(
+                    "{} · {}",
+                    hand.title,
+                    money::fmt_minor(hand.amount_minor, &hand.currency)
+                ),
+                "",
+                wire::RoomTone::Neutral,
+            );
+            let rows = candidates.rows.iter().map(|candidate| {
                 let meta = fill(
                     &words::match_statement_meta(EN),
                     &[(
                         "day",
-                        &crate::kit::civil::day_month(EN, &candidate.statement_day),
+                        &crate::kit::civil::short_date(EN, &candidate.statement_day),
                     )],
                 );
                 blocks::row(
@@ -561,14 +559,10 @@ impl RoomScreen for MatchCandidatesRoom {
                     wire::RoomTone::Neutral,
                 )
                 .into_block()
-            }));
-            let section = blocks::section(
-                &mut b.sel,
-                "section/candidates",
-                &words::match_candidates_title(EN),
-            )
-            .blocks(rows);
-            vec![section.into_block()]
+            });
+            let rows = rows.collect::<Vec<_>>();
+            let section = blocks::section(&mut b.sel, "section/candidates", "").blocks(rows);
+            vec![hand_card, section.into_block()]
         };
         let frame = page_keys(room(wire::RoomKind::PushedPage, &self.key()), b, &self.page)
             .title(&words::match_candidates_title(EN))
@@ -656,13 +650,13 @@ impl RoomScreen for MatchConfirmRoom {
         };
         let hand_meta = fill(
             &words::match_hand_meta(EN),
-            &[("day", &crate::kit::civil::day_month(EN, &hand.posted_on))],
+            &[("day", &crate::kit::civil::short_date(EN, &hand.posted_on))],
         );
         let statement_meta = fill(
             &words::match_statement_meta(EN),
             &[(
                 "day",
-                &crate::kit::civil::day_month(EN, &statement.posted_on),
+                &crate::kit::civil::short_date(EN, &statement.posted_on),
             )],
         );
         let details = vec![
@@ -684,7 +678,7 @@ impl RoomScreen for MatchConfirmRoom {
         let confirm = blocks::confirm(
             &mut b.sel,
             Confirm {
-                class: wire::RoomConfirmClass::Outlined,
+                class: wire::RoomConfirmClass::Unspecified,
                 title: &words::match_review_title(EN),
                 body: &words::match_review_body(EN),
                 warning: "",

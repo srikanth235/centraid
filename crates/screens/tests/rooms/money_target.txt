@@ -1,0 +1,16 @@
+room sheet key="money/target/01900000-0000-7000-8000-000000000201/2026-11"
+  header title="Groceries target" subtitle="November 2026"
+  ready
+    figure
+      column "Six months averaged" "$12.00"
+      column "Spent so far" "$124.50"
+      column "Carried in" "$30.00"
+    section #section/target
+      trailing "Use average" #target/average
+      form
+        money #field/amount "Each month" "$400.00" minor=40000 currency="USD" exponent=2
+        toggle #field/carry "Carry unused money" on hint="What’s left adds to next month’s target."
+        explicit save="Save target"#form/save cancel="Cancel"#form/cancel
+    figure "December 2026 target" "$705.50" caption="Unused money carries over."
+    section #section/remove
+      trailing "Remove target" destructive #target/remove

@@ -6,8 +6,9 @@ use centraid_core::rooms::RoomCtx;
 use centraid_domain::read::{Args, Reader};
 
 const ITEM: &str = "019a1111-1111-7111-8111-dddddddddddd";
-const FIELD: &str = "019a1111-1111-7111-8111-dddddddddddd:password";
-const OTP_FIELD: &str = "019a1111-1111-7111-8111-dddddddddddd:otp_seed";
+// The built-in field's id: `field_id_of(item, key)`, which a write checks it against.
+const FIELD: &str = "f28712d3-b58b-8559-8bd6-0208562f996d";
+const OTP_FIELD: &str = "03372e39-9f97-82ba-bddd-2c2e959b1304";
 const PLAIN_FIELD: &str = "019a1111-1111-7111-8111-cccccccccccc";
 const CLEARED_SEALED_FIELD: &str = "019a1111-1111-7111-8111-bbbbbbbbbbbb";
 const OLD: &str = "HISTORY-SECRET-OLD-4x9p";

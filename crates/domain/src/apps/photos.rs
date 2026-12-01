@@ -6,8 +6,8 @@ use crate::read::{
 };
 
 use super::{
-    Held, Trashed, blob_hash, id, instant, instant_or_text, opt_blob_hash, opt_id, opt_instant,
-    trash,
+    Held, Titled, Trashed, blob_hash, id, instant, instant_or_text, opt_blob_hash, opt_id,
+    opt_instant, trash,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +73,10 @@ pub struct PhotoDetail {
     pub media_type: String,
     pub form: String,
     pub taken_at: Option<String>,
+    /// Minutes east of UTC where the photo was taken, when the file said.
+    pub offset_min: Option<i64>,
+    /// The file's EXIF bag as JSON, when it carried one.
+    pub exif: Option<String>,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub duration_s: Option<f64>,
@@ -99,6 +103,8 @@ impl PhotoDetail {
             media_type: row.get("media_type")?,
             form: row.get("form")?,
             taken_at: opt_instant(row, "taken_at")?,
+            offset_min: row.get("offset_min")?,
+            exif: row.get("exif")?,
             width: row.get("width")?,
             height: row.get("height")?,
             duration_s: row.get("duration_s")?,
@@ -130,6 +136,24 @@ impl AlbumRow {
             cover: opt_blob_hash(row, "cover")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumTally {
+    pub album: String,
+    pub count: i64,
+    /// A member photo's id.
+    pub cover: String,
+}
+
+impl AlbumTally {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            album: id(row, "album")?,
+            count: row.get("count")?,
+            cover: id(row, "cover")?,
         })
     }
 }
@@ -202,7 +226,7 @@ pub const LIBRARY_GRID: Read<PhotoTile> = read(
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
               FROM entity e JOIN photo p ON p.id = e.id \
               WHERE e.kind = 'photo' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-                AND (e.created_at, e.id) < (:a, :b) \
+                AND e.archived_at IS NULL AND (e.created_at, e.id) < (:a, :b) \
               ORDER BY e.created_at DESC, e.id DESC LIMIT :n",
         params: &[],
         reads: &["entity", "photo"],
@@ -240,7 +264,7 @@ pub const BY_FORM: Read<PhotoTile> = read(
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
               FROM entity e JOIN photo p ON p.id = e.id \
               WHERE e.kind = 'photo' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-                AND p.form = :form AND (e.created_at, e.id) < (:a, :b) \
+                AND p.form = :form AND e.archived_at IS NULL AND (e.created_at, e.id) < (:a, :b) \
               ORDER BY e.created_at DESC, e.id DESC LIMIT :n",
         params: &[param("form", ParamTy::Text)],
         reads: &["entity", "photo"],
@@ -258,7 +282,7 @@ pub const STARRED: Read<PhotoTile> = read(
         sql: "SELECT e.id, e.title, e.starred_at AS at, 1 AS starred, \
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
               FROM entity e JOIN photo p ON p.id = e.id \
-              WHERE e.kind = 'photo' AND e.starred_at IS NOT NULL \
+              WHERE e.kind = 'photo' AND e.starred_at IS NOT NULL AND e.archived_at IS NULL \
                 AND e.parent_id IS NULL AND e.deleted_at IS NULL \
                 AND (e.starred_at, e.id) < (:a, :b) \
               ORDER BY e.starred_at DESC, e.id DESC LIMIT :n",
@@ -299,7 +323,8 @@ pub const BY_ID: Read<PhotoDetail> = read(
         sql: "SELECT entity.id, entity.title, entity.created_at, entity.starred_at IS NOT NULL AS starred, \
                      entity.archived_at IS NOT NULL AS archived, \
                      entity.arrived_via, entity.arrived_label, photo.blob, photo.media_type, photo.form, \
-                     photo.taken_at, photo.width, photo.height, photo.duration_s, photo.lat, photo.lon, \
+                     photo.taken_at, photo.offset_min, photo.width, photo.height, photo.duration_s, \
+                     photo.lat, photo.lon, photo.exif, \
                      photo.place_id, photo.edited_from, \
                      (SELECT title FROM entity WHERE id = photo.place_id AND deleted_at IS NULL) AS place_title, \
                      (SELECT title FROM entity WHERE id = photo.edited_from AND deleted_at IS NULL) AS edited_from_title, \
@@ -358,14 +383,15 @@ pub const SHELF_COUNTS: Read<Held> = read(
         name: "photos.shelf_counts",
         shape: Shape::Aggregate,
         sql: "SELECT 'starred' AS kind, count(*) AS count FROM entity INDEXED BY entity_starred \
-              WHERE kind = 'photo' AND starred_at IS NOT NULL \
+              WHERE kind = 'photo' AND starred_at IS NOT NULL AND archived_at IS NULL \
                 AND parent_id IS NULL AND deleted_at IS NULL \
               UNION ALL SELECT 'archived', count(*) FROM entity INDEXED BY entity_archived \
                 WHERE kind = 'photo' AND archived_at IS NOT NULL \
                   AND parent_id IS NULL AND deleted_at IS NULL \
               UNION ALL SELECT 'video', count(*) FROM photo p INDEXED BY photo_by_form \
                 JOIN entity e ON e.id = p.id \
-                WHERE p.form = 'video' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
+                WHERE p.form = 'video' AND e.archived_at IS NULL \
+                  AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               UNION ALL SELECT 'place', count(*) FROM entity INDEXED BY entity_by_title_nocase \
                 WHERE kind = 'place' AND deleted_at IS NULL",
         params: &[],
@@ -377,31 +403,49 @@ pub const SHELF_COUNTS: Read<Held> = read(
     Held::of,
 );
 
-/// How many live library photos each album holds, keyed by album id (`Held.kind`); an empty
-/// album has no row.
-pub const ALBUM_COUNTS: Read<Held> = read(
+/// Each album's live library photos: how many, and the cover a shell can draw (a photo id: the
+/// member whose file is the album's chosen cover, else the newest member). An empty album has no
+/// row.
+pub const ALBUM_COUNTS: Read<AlbumTally> = read(
     ReadDecl {
         name: "photos.album_counts",
         shape: Shape::Aggregate,
-        sql: "SELECT c.id AS kind, count(*) AS count \
+        sql: "SELECT c.id AS album, count(*) AS count, \
+                     coalesce(max(CASE WHEN p.blob = c.cover THEN e.id END), max(e.id)) AS cover \
               FROM container c INDEXED BY container_by_kind \
               JOIN edge x ON x.from_id = c.id AND x.rel = 'contains' \
               JOIN entity e ON e.id = x.to_id \
+              JOIN photo p ON p.id = e.id \
               WHERE c.kind = 'album' AND e.kind = 'photo' \
                 AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               GROUP BY c.id",
         params: &[],
-        reads: &["container", "edge", "entity"],
+        reads: &["container", "edge", "entity", "photo"],
         across: &[],
         bound: 100,
         cursor: &[],
     },
-    |row| {
-        Ok(Held {
-            kind: id(row, "kind")?,
-            count: row.get("count")?,
-        })
+    AlbumTally::of,
+);
+
+/// The albums a photo is in, for its Details.
+pub const PHOTO_ALBUMS: Read<Titled> = read(
+    ReadDecl {
+        name: "photos.photo_albums",
+        shape: Shape::BoundedChild,
+        sql: "SELECT c.id AS id, e.title AS title \
+              FROM edge x INDEXED BY edge_reverse \
+              CROSS JOIN container c ON c.id = x.from_id CROSS JOIN entity e ON e.id = c.id \
+              WHERE x.rel = 'contains' AND x.to_id = :id \
+                AND c.kind = 'album' AND e.deleted_at IS NULL \
+              ORDER BY x.from_id LIMIT 21",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["edge", "container", "entity"],
+        across: &[],
+        bound: 20,
+        cursor: &[],
     },
+    Titled::of,
 );
 
 pub const ALBUM_MEMBERS: Read<PhotoTile> = read(
@@ -544,6 +588,7 @@ pub const READS: &[ReadDecl] = &[
     ALBUMS.decl,
     SHELF_COUNTS.decl,
     ALBUM_COUNTS.decl,
+    PHOTO_ALBUMS.decl,
     ALBUM_MEMBERS.decl,
     PLACES.decl,
     PLACE_BY_ID.decl,

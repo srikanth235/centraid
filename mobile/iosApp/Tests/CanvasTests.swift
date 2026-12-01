@@ -238,15 +238,16 @@ final class CanvasTests: XCTestCase {
                 $0.day = String(format: "%04d-%02d-%02d", year, month, number)
                 $0.label = "Mon \(number) \(monthName)"
                 $0.numberLabel = "\(number)"
-                if number == 1 { $0.monthLabel = "\(monthName) 2026" }
+                if number == 1 { $0.monthLabel = monthName }
             })
         }
 
         let groups = CalendarGridMath.groupDaysByMonth(days)
         XCTAssertEqual(groups.count, 12)
         XCTAssertEqual(groups.map(\.days.count).reduce(0, +), 365)
-        XCTAssertEqual(groups.first?.title, "Jan 2026")
+        XCTAssertEqual(groups.first?.title, "Jan")
         XCTAssertEqual(groups.first?.leadingBlankCount, 3)
+        XCTAssertEqual(CalendarGridMath.trailingBlankCount(groups[0]), 42 - 3 - 31)
         XCTAssertEqual(CalendarGridMath.yearCellLabel(groups[0].days[0]), "1")
         XCTAssertEqual(CalendarGridMath.monthTargetDay(groups[0]), "2026-01-01")
         XCTAssertEqual(CalendarGridMath.monthAccessibilityLabel(groups[0]), "Jan 2026")
