@@ -2100,6 +2100,17 @@ final class RoomStore: ObservableObject {
                     }
                 }
             }
+        case .renderEdit(let edit)?:
+            Task { @MainActor [weak self] in
+                let drawn = await Task.detached(priority: .userInitiated) { PhotoEditRenderer.render(edit) }.value
+                guard let drawn, let staged = await self?.stagePickedItems([drawn]) else {
+                    self?.answer(effect, instance: instance, failed: EffectReason.unreadable)
+                    return
+                }
+                var picked = Centraid_Core_V1_ShellPicked()
+                picked.items = staged
+                self?.answer(effect, instance: instance, picked: picked)
+            }
         case .photoDelete(let deletion)?:
             Task { [weak self] in
                 guard let self else { return }

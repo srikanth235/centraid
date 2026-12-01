@@ -1,3 +1,5 @@
+mod editor;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
@@ -187,6 +189,9 @@ pub fn registry() -> Registry {
                         format!("photos/photo/{id}"),
                         words::title(EN),
                     )));
+                }
+                if let Some(id) = rest.strip_suffix("/edit") {
+                    return Some(Box::new(editor::PhotoEditor::new(id.to_owned())));
                 }
                 if let Some(id) = rest.strip_suffix("/edited-copy") {
                     return Some(Box::new(EditedCopyPage {
@@ -1569,7 +1574,7 @@ impl RoomScreen for PhotoViewer {
                     "edit",
                     &words::verb_edit(EN),
                     "Pencil",
-                    Handler::Tag("edited-copy".to_owned()),
+                    Handler::Open(format!("photos/photo/{}/edit", self.id)),
                     false,
                 );
                 if let Some(action) = edit.action.as_mut() {

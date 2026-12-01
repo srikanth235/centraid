@@ -1,5 +1,5 @@
-//! Photos as its boards draw it (#1214, P18b): Places as cards or a map, copying a photo's exact
-//! location, its labels, and deleting several photos forever.
+//! Photos as its boards draw it (#1214, P18b): crop and rotate, Places as cards or a map, copying a
+//! photo's exact location, its labels, and deleting several photos forever.
 
 use std::sync::Arc;
 
@@ -105,16 +105,26 @@ fn room_call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomS
 }
 
 fn effects(handle: &Handle, instance: u64, selector_id: &str) -> Vec<wire::ShellEffect> {
+    event_effects(
+        handle,
+        instance,
+        wire::room_event::Kind::Tap(wire::RoomTap {
+            selector_id: selector_id.to_owned(),
+        }),
+    )
+}
+
+fn event_effects(
+    handle: &Handle,
+    instance: u64,
+    kind: wire::room_event::Kind,
+) -> Vec<wire::ShellEffect> {
     let response = handle
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Room(wire::RoomRequest {
                 kind: Some(wire::room_request::Kind::Send(wire::RoomSend {
                     instance,
-                    event: Some(wire::RoomEvent {
-                        kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
-                            selector_id: selector_id.to_owned(),
-                        })),
-                    }),
+                    event: Some(wire::RoomEvent { kind: Some(kind) }),
                 })),
             })),
         })
@@ -418,4 +428,76 @@ fn the_photos_with_no_place_open_as_their_own_grid() {
     let shown = open(&handle, "photos/places/unplaced");
     assert_eq!(title(&shown), "No place");
     assert_eq!(tile_ids(grid(&shown).expect("grid")), [PHOTO_B]);
+}
+
+fn header_key<'a>(shown: &'a wire::RoomShown, label: &str) -> &'a wire::RoomKey {
+    room(shown)
+        .header
+        .as_ref()
+        .and_then(|header| header.keys.iter().find(|key| key.label == label))
+        .expect("the header key")
+}
+
+#[test]
+fn the_edit_verb_opens_crop_and_rotate_and_save_draws_a_new_photo() {
+    let dir = tempfile::tempdir().expect("temporary vault dir");
+    let handle = phone(dir.path());
+    let viewer = open(&handle, &format!("photos/photo/{PHOTO_A}"));
+    let editor = tap(&handle, viewer.instance, "viewer/verb/edit");
+    assert_eq!(room(&editor).key, format!("photos/photo/{PHOTO_A}/edit"));
+    assert_eq!(title(&editor), "Crop and rotate");
+    let save = header_key(&editor, "Save new photo").selector_id.clone();
+    let text = rendered(&editor);
+    assert!(
+        text.contains("from a photo taken 4 November 2026"),
+        "{text}"
+    );
+    assert!(!text.contains("Reset"), "nothing to reset yet");
+
+    let unchanged = send(
+        &handle,
+        editor.instance,
+        wire::room_event::Kind::Tap(wire::RoomTap {
+            selector_id: save.clone(),
+        }),
+    );
+    assert!(rendered(&unchanged).contains("Crop, turn or flip the photo first."));
+
+    let ratio = blocks(&editor)
+        .into_iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Choice(choice)) => Some(choice.clone()),
+            _ => None,
+        })
+        .expect("the ratio choice");
+    let labels: Vec<&str> = ratio
+        .options
+        .iter()
+        .map(|option| option.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Original", "1 : 1", "3 : 2"]);
+    send(
+        &handle,
+        editor.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: ratio.selector_id.clone(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Option("square".to_owned())),
+        }),
+    );
+    let turned = tap(&handle, editor.instance, "edit/rotate");
+    let text = rendered(&turned);
+    assert!(text.contains("Cropped to 1 : 1, rotated +90°"), "{text}");
+    assert!(text.contains("Reset"), "{text}");
+
+    let after = send(
+        &handle,
+        editor.instance,
+        wire::room_event::Kind::Tap(wire::RoomTap { selector_id: save }),
+    );
+    let text = rendered(&after);
+    assert!(
+        text.contains("original"),
+        "a photo whose file is not on this phone refuses in a sentence: {text}"
+    );
 }
