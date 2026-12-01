@@ -109,14 +109,14 @@ fn a_size_reads_byte_for_byte_as_the_vaults_phrase_whatever_the_switch() {
 }
 
 #[test]
-fn a_size_under_a_kilobyte_is_said_in_kilobytes_never_bytes() {
+fn a_size_under_a_kilobyte_is_said_in_bytes_never_zero_kilobytes() {
     for pref in [UnitsPref::Metric, UnitsPref::Imperial] {
         for (count, want) in [
-            (-1_i64, "0 KB"),
-            (0, "0 KB"),
-            (1, "1 KB"),
-            (767, "1 KB"),
-            (999, "1 KB"),
+            (-1_i64, "0 bytes"),
+            (0, "0 bytes"),
+            (1, "1 byte"),
+            (181, "181 bytes"),
+            (999, "999 bytes"),
         ] {
             assert_eq!(said(Quantity::bytes(count), pref), want, "{count}");
             let (number, unit) = Quantity::bytes(count).figure(EN, pref);

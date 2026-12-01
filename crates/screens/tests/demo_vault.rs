@@ -134,3 +134,24 @@ fn every_demo_locker_secret_opens_under_the_demo_seed() {
         assert!(!plain.is_empty());
     }
 }
+
+#[test]
+fn the_demo_world_has_birthdays_coming_up_so_upcoming_is_not_empty() {
+    let dir = scratch();
+    let file = lay_down_demo(&dir);
+    let connection = rusqlite::Connection::open(&file).expect("the seeded file opens");
+    let soon: Vec<String> = connection
+        .prepare(
+            "SELECT substr(d.date, -5) FROM person_date d \
+             WHERE d.kind = 'birthday' \
+               AND EXISTS (SELECT 1 FROM reminder r WHERE r.date_id = d.id) \
+               AND substr(d.date, -5) BETWEEN '11-04' AND '12-04' \
+             ORDER BY 1",
+        )
+        .expect("prepares")
+        .query_map([], |row| row.get(0))
+        .expect("reads")
+        .collect::<rusqlite::Result<_>>()
+        .expect("reads");
+    assert_eq!(soon, ["11-08", "11-16", "11-30"]);
+}

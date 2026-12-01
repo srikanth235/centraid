@@ -1242,7 +1242,6 @@ impl RoomScreen for CalendarRoot {
                     ),
                     done: false,
                     overdue: false,
-                    // Ruling O-10 dropped RSVP; the canvas draws this flag dashed amber, the tentative look.
                     needs_reply: tentative,
                     a11y_label,
                     detail: ev.location.clone().unwrap_or_default(),
@@ -2715,6 +2714,17 @@ impl RoomScreen for EventDetailRoom {
             facts.push(blocks::fact(
                 &words::fact_calendar(EN),
                 cal,
+                wire::RoomFactKind::Text,
+            ));
+        }
+        if let Some(inviter) = guests
+            .iter()
+            .find(|g| g.organizer)
+            .and_then(|g| g.name.as_deref().or(g.address.as_deref()))
+        {
+            facts.push(blocks::fact(
+                &words::fact_invited_by(EN),
+                inviter,
                 wire::RoomFactKind::Text,
             ));
         }
@@ -5540,7 +5550,6 @@ mod occurrence_time_tests {
             busy: true,
             location: None,
             starred_at: None,
-            needs_reply: false,
         };
 
         assert_eq!(

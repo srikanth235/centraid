@@ -829,9 +829,9 @@ struct CalendarGridCanvasView: View {
                         Circle().fill(Surface.fill)
                     }
                 }
-            // Ruling O-12: one neutral dot on a day that holds anything; Rust sends its hue.
+            // One neutral dot, never a calendar's colour (owner, 2026-12-01, D12).
             Circle()
-                .fill(day.dotHueKeys.first.map { CanvasHue.color(for: $0, scheme: scheme, accent: accent) } ?? .clear)
+                .fill(day.dotHueKeys.isEmpty ? Color.clear : Surface.meta)
                 .frame(width: 5, height: 5)
                 .accessibilityHidden(true)
             Spacer(minLength: 0)

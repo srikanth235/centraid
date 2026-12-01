@@ -21,7 +21,6 @@ pub struct EventSummary {
     pub busy: bool,
     pub location: Option<String>,
     pub starred_at: Option<String>,
-    pub needs_reply: bool,
 }
 
 impl EventSummary {
@@ -39,7 +38,6 @@ impl EventSummary {
             busy: row.get::<_, i64>("busy")? != 0,
             location: row.get("location")?,
             starred_at: opt_instant(row, "starred_at")?,
-            needs_reply: row.get::<_, i64>("needs_reply")? != 0,
         })
     }
 }
@@ -320,15 +318,14 @@ pub const RANGE_SHORT: Read<EventSummary> = read(
         name: "calendar.range_short",
         shape: Shape::PagedList,
         sql: "SELECT e.id, n.title, n.parent_id AS calendar_id, e.starts, e.ends, e.timing, \
-                e.zone, e.rule, e.status, e.busy, e.location, n.starred_at, \
-                EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id = e.id AND g.status = 'needs-action') AS needs_reply \
+                e.zone, e.rule, e.status, e.busy, e.location, n.starred_at \
               FROM event e INDEXED BY event_by_start CROSS JOIN entity n ON n.id = e.id \
               WHERE n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
                 AND e.starts >= :low AND e.starts <= :high \
                 AND (e.starts, e.id) > (:a, :b) \
               ORDER BY e.starts ASC, e.id ASC LIMIT :n",
         params: &[param("low", ParamTy::Text), param("high", ParamTy::Text)],
-        reads: &["event", "event_guest"],
+        reads: &["event"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("starts", "a"), asc_id("id", "b")],
@@ -341,15 +338,14 @@ pub const RANGE_LONG: Read<EventSummary> = read(
         name: "calendar.range_long",
         shape: Shape::PagedList,
         sql: "SELECT e.id, n.title, n.parent_id AS calendar_id, e.starts, e.ends, e.timing, \
-                e.zone, e.rule, e.status, e.busy, e.location, n.starred_at, \
-                EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id = e.id AND g.status = 'needs-action') AS needs_reply \
+                e.zone, e.rule, e.status, e.busy, e.location, n.starred_at \
               FROM event e INDEXED BY event_long CROSS JOIN entity n ON n.id = e.id \
               WHERE e.long = 1 AND n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
                 AND e.starts <= :high AND ifnull(e.ends, e.starts) >= :low \
                 AND (e.starts, e.id) > (:a, :b) \
               ORDER BY e.starts ASC, e.id ASC LIMIT :n",
         params: &[param("low", ParamTy::Text), param("high", ParamTy::Text)],
-        reads: &["event", "event_guest"],
+        reads: &["event"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("starts", "a"), asc_id("id", "b")],
@@ -362,14 +358,13 @@ pub const RECURRING: Read<EventSummary> = read(
         name: "calendar.recurring",
         shape: Shape::PagedList,
         sql: "SELECT e.id, n.title, n.parent_id AS calendar_id, e.starts, e.ends, e.timing, \
-                e.zone, e.rule, e.status, e.busy, e.location, n.starred_at, \
-                EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id = e.id AND g.status = 'needs-action') AS needs_reply \
+                e.zone, e.rule, e.status, e.busy, e.location, n.starred_at \
               FROM event e INDEXED BY event_by_rule CROSS JOIN entity n ON n.id = e.id \
               WHERE e.rule IS NOT NULL AND n.deleted_at IS NULL AND e.status <> 'cancelled' \
                 AND e.starts <= :high AND (e.starts, e.id) > (:a, :b) \
               ORDER BY e.starts ASC, e.id ASC LIMIT :n",
         params: &[param("high", ParamTy::Text)],
-        reads: &["event", "event_guest"],
+        reads: &["event"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("starts", "a"), asc_id("id", "b")],
