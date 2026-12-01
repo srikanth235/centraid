@@ -190,11 +190,72 @@ fn day_items(
     })
 }
 
+/// `8,412`, or `72.4` for a figure under a hundred that has a fraction.
 fn format_number(value: f64) -> String {
-    let rounded = format!("{value:.1}");
-    rounded
-        .strip_suffix(".0")
-        .map_or(rounded.clone(), str::to_owned)
+    if value.abs() < 100.0 && value.fract().abs() >= 0.05 {
+        return format!("{value:.1}");
+    }
+    let whole = value.round() as i64;
+    let digits = whole.unsigned_abs().to_string();
+    let mut grouped = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    if whole < 0 {
+        grouped.insert(0, '-');
+    }
+    grouped
+}
+
+/// `7 h 12 min`, `7 h` or `48 min`.
+fn format_sleep(value: f64) -> String {
+    let total = value.round().max(0.0) as i64;
+    let (h, m) = (total / 60, total % 60);
+    match (h, m) {
+        (0, m) => format!("{m} {}", crate::words::widget_min()),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} {}", crate::words::widget_min()),
+    }
+}
+
+/// A metric's name on the widget and its figure split into number and unit, in the boards' order.
+fn widget_figure(metric: &str, value: f64) -> Option<(usize, &'static str, String, &'static str)> {
+    match metric {
+        "steps" => Some((
+            0,
+            crate::words::widget_name_steps(),
+            format_number(value),
+            "",
+        )),
+        "sleep_min" => Some((
+            1,
+            crate::words::widget_name_slept(),
+            format_sleep(value),
+            "",
+        )),
+        "active_energy_kcal" => Some((
+            2,
+            crate::words::widget_name_energy(),
+            format_number(value),
+            crate::words::widget_kcal(),
+        )),
+        "exercise_min" => Some((
+            3,
+            crate::words::widget_name_exercise(),
+            format_number(value),
+            crate::words::widget_min(),
+        )),
+        "resting_hr_bpm" => Some((
+            4,
+            crate::words::widget_name_resting_hr(),
+            format_number(value),
+            crate::words::widget_bpm(),
+        )),
+        _ => None,
+    }
 }
 
 fn format_metric_figure(metric: &str, value: f64, unit: &str) -> String {
@@ -331,7 +392,9 @@ pub fn health(
         let count = today_workouts.len();
         summary_parts.push(crate::words::widget_workout_count(count));
     }
-    let summary = if summary_parts.is_empty() {
+    let summary = if summary_parts.is_empty() && !health_enrolled {
+        crate::words::widget_health_not_connected().to_owned()
+    } else if summary_parts.is_empty() {
         crate::words::widget_no_health_data_today().to_owned()
     } else {
         summary_parts.join(" · ")
@@ -353,21 +416,34 @@ pub fn health(
         })
         .collect();
 
-    let metrics: Vec<Value> = totals
-        .iter()
+    let mut ordered: Vec<_> = totals.iter().collect();
+    ordered.sort_by_key(|row| widget_figure(&row.metric, row.value).map_or(usize::MAX, |f| f.0));
+    let metrics: Vec<Value> = ordered
+        .into_iter()
         .map(|row| {
+            let nothing_yet = row.metric == "steps" && no_steps_yet;
+            let (name, figure, figure_unit) = widget_figure(&row.metric, row.value)
+                .map(|(_, name, figure, unit)| (name, figure, unit))
+                .unwrap_or_default();
             json!({
                 "metric": row.metric,
                 "value": row.value,
                 "unit": row.unit,
-                "label": if row.metric == "steps" && no_steps_yet {
+                "label": if nothing_yet {
                     words.health_nothing_yet()
                 } else {
                     format_metric_figure(&row.metric, row.value, &row.unit)
                 },
+                "name": name,
+                "figure": if nothing_yet { String::new() } else { figure },
+                "figure_unit": figure_unit,
             })
         })
         .collect();
+    let sleep_line = totals
+        .iter()
+        .find(|row| row.metric == "sleep_min")
+        .map(|row| crate::words::widget_slept(&format_sleep(row.value)));
 
     Ok(json!({
         "v": 1,
@@ -380,6 +456,8 @@ pub fn health(
         "summary": summary,
         "metrics": metrics,
         "lines": lines,
+        "steps_caption": crate::words::widget_steps_today(),
+        "sleep_line": sleep_line,
     }))
 }
 
@@ -529,7 +607,7 @@ mod tests {
         assert_eq!(parsed["v"], 1);
         assert_eq!(parsed["title"], "Health");
         assert_eq!(parsed["owner_vault_id"], "vault-test");
-        assert_eq!(parsed["summary"], "No health data today");
+        assert_eq!(parsed["summary"], "Connect Health to see today");
         assert_eq!(
             parsed["open"],
             "centraid://open/health?owner_vault_id=vault-test"
@@ -608,9 +686,12 @@ mod tests {
             after["summary"]
                 .as_str()
                 .expect("summary")
-                .contains("8420 steps")
+                .contains("8,420 steps")
         );
-        assert_eq!(after["metrics"][0]["label"], "8420 steps");
+        assert_eq!(after["metrics"][0]["label"], "8,420 steps");
+        assert_eq!(after["metrics"][0]["name"], "Steps");
+        assert_eq!(after["metrics"][0]["figure"], "8,420");
+        assert_eq!(after["steps_caption"], "steps today");
         assert!(
             !after["summary"]
                 .as_str()

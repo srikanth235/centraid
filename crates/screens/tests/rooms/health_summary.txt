@@ -1,8 +1,6 @@
 room app_place key="health"
   header title="Summary" subtitle="Thursday 26 November · read from Apple Health"
-    key tool sym="ChevronLeft" "Previous day" #key/prev
-    key add sym="Pencil" "Edit figures" #key/edit
-  band home=#band/home more=#band/more
+  band home=#band/home search=#band/search more=#band/more
     tab "Summary" sym="Heart" selected #tab/summary
     tab "Trends" sym="BarChart2" #tab/trends
     tab "Workouts" sym="Gym" #tab/workouts
@@ -22,5 +20,6 @@ room app_place key="health"
         metric "Exercise" when="Nothing yet today" value="—" sym="Activity" #metric/exercise_min
         metric "Resting heart rate" when="Nothing yet today" value="—" sym="Heart" #metric/resting_hr_bpm
         metric "Weight" when="Today" value="72.4" unit="kg" sym="Gauge" #metric/weight_kg
-    says phone "Phone says" take="Use phone value"
+    says phone "Apple Health says" take="Use Apple Health’s"
       field "Steps" stated="8,100 steps" mine="9,000 steps" #says/clear/steps
+  search placeholder="Search Health" #search
