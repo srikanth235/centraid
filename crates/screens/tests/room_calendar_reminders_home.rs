@@ -478,6 +478,22 @@ fn calendar_year_uses_one_day_count_projection_with_full_day_labels() {
     assert_eq!(month_grid.view, wire::RoomCalendarView::Month as i32);
     assert_eq!(month_grid.anchor_day, "2026-06-01");
     assert_eq!(month_grid.days.len(), 42);
+    let june_15 = month_grid
+        .days
+        .iter()
+        .find(|day| day.day == "2026-06-15")
+        .expect("15 June is in the month");
+    assert_eq!(
+        june_15.dot_hue_keys,
+        ["graphite"],
+        "a month day with items carries one neutral dot (O-12)"
+    );
+    let empty_day = month_grid
+        .days
+        .iter()
+        .find(|day| day.items.is_empty())
+        .expect("a day with nothing on it");
+    assert!(empty_day.dot_hue_keys.is_empty());
     assert_eq!(
         month_grid.days.iter().filter(|day| day.in_scope).count(),
         30

@@ -22,6 +22,7 @@ pub const CALENDARS: &str = "calendar/calendars";
 pub const NEW_EVENT: &str = "calendar/new";
 pub const NEW_CALENDAR: &str = "calendar/calendars/new";
 pub const IMPORT_ICS: &str = "calendar/import-ics";
+const NEUTRAL_DOT: &str = "graphite";
 pub const TRASH: &str = "calendar/trash";
 
 const EN: Locale = Locale::En;
@@ -1389,9 +1390,16 @@ impl RoomScreen for CalendarRoot {
                 String::new()
             };
             let mut dot_hue_keys: Vec<String> = Vec::new();
-            for item in &items {
-                if !item.hue_key.is_empty() && !dot_hue_keys.contains(&item.hue_key) {
-                    dot_hue_keys.push(item.hue_key.clone());
+            if lens == "month" {
+                // Ruling O-12: one neutral dot on a month day that holds anything.
+                if !items.is_empty() {
+                    dot_hue_keys.push(NEUTRAL_DOT.to_owned());
+                }
+            } else {
+                for item in &items {
+                    if !item.hue_key.is_empty() && !dot_hue_keys.contains(&item.hue_key) {
+                        dot_hue_keys.push(item.hue_key.clone());
+                    }
                 }
             }
             grid_days.push(wire::RoomCalendarDay {
