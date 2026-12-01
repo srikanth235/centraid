@@ -1160,3 +1160,49 @@ fn a_calendars_row_opens_its_calendar() {
         "{edit:?}"
     );
 }
+
+#[test]
+fn calendar_list_reaches_past_its_first_two_weeks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let root = open(&handle, "calendar", "calendar", true);
+    let list = send(&handle, root.instance, tap("key/view/menu/list")).remove(0);
+    let sections = |shown: &wire::RoomShown| -> Vec<wire::RoomSection> {
+        let Some(wire::room::State::Ready(ready)) = room_of(shown).state.as_ref() else {
+            panic!("the list is ready")
+        };
+        ready
+            .blocks
+            .iter()
+            .filter_map(|block| match block.kind.as_ref() {
+                Some(wire::room_block::Kind::Section(section)) => Some(section.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let first = sections(&list);
+    assert!(
+        !first
+            .iter()
+            .any(|s| s.selector_id == "section/day/2026-06-29"),
+        "the first window is two weeks"
+    );
+    let more = first
+        .last()
+        .map(|s| s.next_page_selector_id.clone())
+        .filter(|id| !id.is_empty())
+        .expect("the last day offers the next two weeks");
+    let longer = send(&handle, list.instance, tap(&more)).remove(0);
+    let header = room_of(&longer).header.as_ref().expect("a header");
+    assert_eq!(
+        header.subtitle, "From today",
+        "the window grows, its start stays"
+    );
+    assert!(
+        sections(&longer)
+            .iter()
+            .any(|s| s.selector_id == "section/day/2026-06-29"),
+        "the standup's third week is now listed"
+    );
+}

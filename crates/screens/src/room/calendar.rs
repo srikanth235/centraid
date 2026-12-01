@@ -23,6 +23,8 @@ pub const NEW_EVENT: &str = "calendar/new";
 pub const NEW_CALENDAR: &str = "calendar/calendars/new";
 pub const IMPORT_ICS: &str = "calendar/import-ics";
 const NEUTRAL_DOT: &str = "graphite";
+/// List's first window, and each page it grows by.
+const LIST_DAYS: i64 = 14;
 pub const TRASH: &str = "calendar/trash";
 
 const EN: Locale = Locale::En;
@@ -384,7 +386,6 @@ fn visible_days(lens: &str, anchor: &str) -> Vec<String> {
                 .collect()
         }
         "month" => chrome::month_grid_days(anchor),
-        "list" => (0..14).map(|i| shift_day(anchor, i)).collect(),
         "year" => {
             let days = if days_in_month(y, 2) == 29 { 366 } else { 365 };
             (0..days)
@@ -937,6 +938,8 @@ struct CalendarRoot {
     anchor_day: Option<String>,
     preferred_day: Option<u32>,
     lens_loaded: bool,
+    /// Days List shows beyond its first two weeks, grown a page at a time.
+    list_more_days: i64,
 }
 
 impl RoomScreen for CalendarRoot {
@@ -990,10 +993,12 @@ impl RoomScreen for CalendarRoot {
             return built;
         }
 
-        let days = if lens == "day" {
-            chrome::week_days(&anchor)
-        } else {
-            visible_days(&lens, &anchor)
+        let days = match lens.as_str() {
+            "day" => chrome::week_days(&anchor),
+            "list" => (0..LIST_DAYS + self.list_more_days)
+                .map(|offset| shift_day(&anchor, offset))
+                .collect(),
+            _ => visible_days(&lens, &anchor),
         };
         let first_day = days.first().cloned().unwrap_or_else(|| anchor.clone());
         let last_day = days.last().cloned().unwrap_or_else(|| anchor.clone());
@@ -1619,19 +1624,24 @@ impl RoomScreen for CalendarRoot {
             if !list_view {
                 content.push(blocks::calendar_grid(grid));
             } else if day_sections.is_empty() {
-                content.push(blocks::prose(&words::list_empty(EN)));
-            }
-            for (date, rows) in day_sections {
                 content.push(
-                    blocks::section(
-                        &mut b.sel,
-                        &format!("section/day/{date}"),
-                        &crate::kit::civil::short_day(EN, &date),
-                    )
-                    .style(wire::RoomSectionStyle::Day)
-                    .blocks(rows)
-                    .into_block(),
+                    blocks::section(&mut b.sel, "section/list", "")
+                        .block(blocks::prose(&words::list_empty(EN)))
+                        .next_page(&mut b.sel, "section/list/more")
+                        .into_block(),
                 );
+            }
+            let last = day_sections.len();
+            for (index, (date, rows)) in day_sections.into_iter().enumerate() {
+                let id = format!("section/day/{date}");
+                let mut section =
+                    blocks::section(&mut b.sel, &id, &crate::kit::civil::short_day(EN, &date))
+                        .style(wire::RoomSectionStyle::Day)
+                        .blocks(rows);
+                if index + 1 == last {
+                    section = section.next_page(&mut b.sel, &format!("{id}/more"));
+                }
+                content.push(section.into_block());
             }
         } else {
             let refused = first::refused(b.door, "calendar").then(|| {
@@ -1699,6 +1709,13 @@ impl RoomScreen for CalendarRoot {
             return out;
         }
         let lens = e.ui.lens().unwrap_or("day").to_owned();
+        if tag.starts_with("next:section/") {
+            self.list_more_days += LIST_DAYS;
+            return Outcome::default();
+        }
+        if matches!(tag, "cal:prev" | "cal:next" | "cal:today") {
+            self.list_more_days = 0;
+        }
         match tag {
             "cal:prev" => {
                 let cur = self.anchor_day.clone().unwrap_or_else(|| e.door.today());

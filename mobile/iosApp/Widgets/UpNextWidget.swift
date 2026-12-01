@@ -49,8 +49,7 @@ struct UpNextView: View {
 
     @ViewBuilder
     private func small(_ snapshot: TodayGlanceSnapshot) -> some View {
-        let upcoming = snapshot.upcoming(now: entry.date)
-        if let next = upcoming.first(where: { $0.allDay != true }) ?? upcoming.first {
+        if let next = snapshot.next(now: entry.date) {
             linked(next) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(next.time ?? "")

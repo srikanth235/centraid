@@ -40,6 +40,12 @@ struct TodayGlanceSnapshot: Codable, Equatable, Sendable {
         }
     }
 
+    /// What is up next at `now`: the next timed line, else the first all-day one.
+    func next(now: Date) -> Line? {
+        let ahead = upcoming(now: now)
+        return ahead.first { $0.allDay != true } ?? ahead.first
+    }
+
     static func decode(_ data: Data) -> TodayGlanceSnapshot? {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
