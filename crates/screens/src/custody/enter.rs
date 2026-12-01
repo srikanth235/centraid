@@ -983,7 +983,7 @@ impl Enter {
             },
             secondary_label: if stopped.is_some() {
                 words::stopped_close(locale)
-            } else if entering || offering {
+            } else if entering || offering || restoring_now {
                 words::cancel(locale)
             } else {
                 String::new()

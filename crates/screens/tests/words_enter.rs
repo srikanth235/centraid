@@ -876,5 +876,6 @@ fn a_working_restore_draws_no_form() {
     assert_eq!(state.endpoint_label, "");
     assert_eq!(state.endpoint, "");
     assert_eq!(state.primary_label, "");
-    assert_eq!(state.secondary_label, "");
+    // The board's round X: leaving drops the words, as on every phase.
+    assert_eq!(state.secondary_label, "Cancel");
 }
