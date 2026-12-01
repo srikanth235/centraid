@@ -387,8 +387,8 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
                     guard let download = task as? URLSessionDownloadTask, let asset = self.asset(of: task),
                           asset.fileName == fileName, task.state == .running || task.state == .suspended else { continue }
                     self.pausedKeys.insert(asset.key)
-                    download.cancel { data in
-                        if let data { ChatModelStore.keepResumeData(data, for: asset) }
+                    if let data = await download.cancelByProducingResumeData() {
+                        ChatModelStore.keepResumeData(data, for: asset)
                     }
                 }
             }

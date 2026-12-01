@@ -411,11 +411,11 @@ final class RoomStore: ObservableObject {
 
     /// In order, one at a time: a form's last field change must reach the core before the Save
     /// tap that follows it, or the save reads the field as it was.
-    private func enqueue(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil) {
+    private func enqueue(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil, quiet: Bool = false) {
         let previous = sendChain
         sendChain = Task { [weak self] in
             await previous?.value
-            await self?.sendRoomRequest(roomReq, instance: instance)
+            await self?.sendRoomRequest(roomReq, instance: instance, quiet: quiet)
         }
     }
 
@@ -667,19 +667,21 @@ final class RoomStore: ObservableObject {
         }
     }
 
-    private func sendRoomRequest(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil) async {
-        errorSentence = nil
+    /// `quiet` is for what the phone reports on its own (device facts, download progress): the
+    /// member did nothing, so a refusal is no sentence of theirs to read.
+    private func sendRoomRequest(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil, quiet: Bool = false) async {
+        if !quiet { errorSentence = nil }
         var request = Centraid_Core_V1_Request()
         request.kind = .room(roomReq)
         let response: Centraid_Core_V1_Response
         do {
             response = try await core.call(request)
         } catch {
-            errorSentence = Self.coreFailureSentence(error)
+            if !quiet { errorSentence = Self.coreFailureSentence(error) }
             return
         }
         guard case .room(let answer)? = response.kind else {
-            errorSentence = KitWords.CORE_REQUEST_FAILED
+            if !quiet { errorSentence = KitWords.CORE_REQUEST_FAILED }
             return
         }
         let responseEpoch = answer.secureEpoch
@@ -2168,7 +2170,7 @@ final class RoomStore: ObservableObject {
         report.modelsDir = ChatModelStore.directory.path
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .facts(report)
-        enqueue(roomReq)
+        enqueue(roomReq, quiet: true)
     }
 
     private var lastProgress: [String: (permille: UInt64, waiting: Bool)] = [:]
@@ -2185,7 +2187,7 @@ final class RoomStore: ObservableObject {
         progress.waitingForWifi = waiting
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .progress(progress)
-        enqueue(roomReq)
+        enqueue(roomReq, quiet: true)
     }
 
     func stagePickedItems(_ items: [Centraid_Core_V1_ShellPickedItem]) async -> [Centraid_Core_V1_ShellPickedItem]? {

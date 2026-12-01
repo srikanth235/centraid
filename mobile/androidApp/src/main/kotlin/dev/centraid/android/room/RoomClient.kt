@@ -175,9 +175,13 @@ internal class RoomClient internal constructor(
         )
     }
 
+    /** What the phone reports on its own: the member did nothing, so a refusal shows no sentence. */
     private suspend fun sendRequest(request: RoomRequest): CoreOutcome<Unit> =
         sendLock.withLock {
-            applyResponse(callCore(Envelope(request_id = 0, request = Request(room = request))), asker = null)
+            when (val outcome = callCore(Envelope(request_id = 0, request = Request(room = request)))) {
+                is CoreOutcome.Failed -> outcome
+                is CoreOutcome.Answered -> applyResponse(outcome, asker = null)
+            }
         }
 
     suspend fun tap(instance: Long, selectorId: String): CoreOutcome<Unit> =
