@@ -122,19 +122,20 @@ const NEW_CATEGORY: &str = "money/categories/new";
 pub const TRANSFERS: &str = "money/transfers";
 pub const DISMISSALS: &str = "money/dismissals";
 pub const TRASH: &str = "money/trash";
+const TARGET: &str = "money/target";
 
 const EN: Locale = Locale::En;
 const LOCALE_TAG: &str = "en-US";
 const VIEW_PREF_KEY: &str = "view.money";
 const MAX_TEXT: usize = 200;
-const MAX_CSV: usize = 32_000;
+/// How many readable lines the import preview lists; unreadable lines are always listed.
+const CSV_PREVIEW_ROWS: usize = 20;
 
 const FILTER_UNCATEGORIZED: &str = "filter/uncategorized";
 const FILTER_PENDING: &str = "filter/pending";
 
 trait FieldsExt {
     fn set_str(&mut self, name: &str, value: &str);
-    fn str_or<'a>(&'a self, name: &str, default: &'a str) -> &'a str;
 }
 
 impl FieldsExt for Fields {
@@ -143,10 +144,6 @@ impl FieldsExt for Fields {
         if let Some(field) = self.get_mut(name) {
             field.set(value);
         }
-    }
-
-    fn str_or<'a>(&'a self, name: &str, default: &'a str) -> &'a str {
-        self.value(name).unwrap_or(default)
     }
 }
 
@@ -162,7 +159,12 @@ pub fn registry() -> Registry {
         .exact(NEW_ACCOUNT, || Box::new(NewAccountForm::default()))
         .exact(BUDGETS, || Box::new(BudgetsRoom::default()))
         .exact(RULES, || Box::new(RulesRoom::default()))
-        .exact(NEW_RULE, || Box::new(RulesRoom::default()))
+        .exact(NEW_RULE, || {
+            Box::new(RulesRoom {
+                adding: true,
+                ..RulesRoom::default()
+            })
+        })
         .exact(CATEGORIES, || Box::new(CategoriesRoom::default()))
         .exact(NEW_CATEGORY, || {
             Box::new(CategoriesRoom {
@@ -175,6 +177,15 @@ pub fn registry() -> Registry {
         .exact(TRASH, || Box::new(MoneyTrash::default()))
         .exact("money/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
+            if let Some((category, month)) = key
+                .strip_prefix("money/target/")
+                .and_then(|rest| rest.split_once('/'))
+                && let Some((y, m)) = month.split_once('-')
+                && let (Ok(year), Ok(month)) = (y.parse::<i32>(), m.parse::<u32>())
+                && (1..=12).contains(&month)
+            {
+                return Some(Box::new(TargetSheet::new(category, (year, month))));
+            }
             if let Some(id) = key.strip_prefix("money/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
@@ -668,21 +679,7 @@ pub(super) fn month_spend(
 }
 
 fn short_month_label(year: i32, month: u32) -> String {
-    let name = match month {
-        1 => "Jan",
-        2 => "Feb",
-        3 => "Mar",
-        4 => "Apr",
-        5 => "May",
-        6 => "Jun",
-        7 => "Jul",
-        8 => "Aug",
-        9 => "Sep",
-        10 => "Oct",
-        11 => "Nov",
-        _ => "Dec",
-    };
-    format!("{name} {year}")
+    format!("{} {year}", crate::kit::civil::month_short(EN, month))
 }
 
 fn try_vault_currency(b: &mut Build<'_>) -> Result<String, super::door::Refused> {
@@ -1352,7 +1349,6 @@ impl RoomScreen for ActivityRoom {
 #[derive(Default)]
 struct SpendingRoom {
     year_month: Option<(i32, u32)>,
-    readout_point_id: String,
 }
 
 impl SpendingRoom {
@@ -1361,418 +1357,526 @@ impl SpendingRoom {
     }
 }
 
+/// How many categories a currency card names before the rest fold into "Other categories".
+const SPENDING_NAMED: usize = 3;
+
 impl RoomScreen for SpendingRoom {
     fn key(&self) -> String {
         SPENDING.to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let (year, month) = self.ym(b.door.now_ms());
+        let now_ms = b.door.now_ms();
+        let (year, month) = self.ym(now_ms);
         let (from_day, to_day) = month_bounds(year, month);
-        let month_key = ym_string(year, month);
-        let month_label = short_month_label(year, month);
+        let failed = |b: &mut Build<'_>, reason: &str| {
+            room(wire::RoomKind::AppPlace, SPENDING)
+                .title(&words::spending_title(EN))
+                .band(money_band(&mut b.sel, SPENDING))
+                .failed(&mut b.sel, reason, &shared::kit_retry(EN))
+                .build()
+        };
         let currency = match try_vault_currency(b) {
             Ok(currency) => currency,
-            Err(refused) => {
-                return room(wire::RoomKind::AppPlace, SPENDING)
-                    .title(&words::spending_title(EN))
-                    .band(money_band(&mut b.sel, SPENDING))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
+            Err(refused) => return failed(b, &refused.0),
         };
-
         let categories = match read_all_app_pages(b, &reads::CATEGORIES) {
             Ok(rows) => rows,
-            Err(refused) => {
-                return room(wire::RoomKind::AppPlace, SPENDING)
-                    .title(&words::spending_title(EN))
-                    .band(money_band(&mut b.sel, SPENDING))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
+            Err(refused) => return failed(b, &refused.0),
         };
         let budgets = match b.run(
             &reads::BUDGETS_FOR_MONTH,
-            &Args::new().text("month", &month_key),
+            &Args::new().text("month", ym_string(year, month)),
         ) {
             Ok(answer) => answer.rows,
-            Err(refused) => {
-                return room(wire::RoomKind::AppPlace, SPENDING)
-                    .title(&words::spending_title(EN))
-                    .band(money_band(&mut b.sel, SPENDING))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
+            Err(refused) => return failed(b, &refused.0),
         };
 
         #[derive(Default)]
         struct CurrencySpend {
             spent: i64,
             budget: i64,
-            max_spent: i64,
-            points: Vec<wire::RoomChartPoint>,
-            rows: Vec<wire::RoomBlock>,
+            categories: Vec<(String, String, i64)>,
+            uncategorized: i64,
         }
         let mut groups: BTreeMap<String, CurrencySpend> = BTreeMap::new();
-        groups.entry(currency.clone()).or_default();
-        let mut rendered_budgets = BTreeSet::new();
-        for (idx, cat) in categories.iter().enumerate() {
-            let rows = match read_all_currency_pages(
-                b,
-                &reads::SPENDING_BY_CATEGORY,
-                Args::new()
-                    .text("category", &cat.id)
-                    .text("from_day", &from_day)
-                    .text("to_day", &to_day),
-            ) {
-                Ok(rows) => rows,
-                Err(refused) => {
-                    return room(wire::RoomKind::AppPlace, SPENDING)
-                        .title(&words::spending_title(EN))
-                        .band(money_band(&mut b.sel, SPENDING))
-                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                        .build();
-                }
-            };
-            for spending in rows {
-                let Some(spent) = spending.total_minor.checked_neg().map(|value| value.max(0))
-                else {
-                    return room(wire::RoomKind::AppPlace, SPENDING)
-                        .title(&words::spending_title(EN))
-                        .band(money_band(&mut b.sel, SPENDING))
-                        .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                        .build();
-                };
-                let budget_minor = (spending.currency == currency)
-                    .then(|| {
-                        budgets
-                            .iter()
-                            .find(|budget| budget.category_id == cat.id)
-                            .map(|budget| budget.amount_minor)
-                    })
-                    .flatten();
-                if spent == 0 && budget_minor.is_none() {
-                    continue;
-                }
-                let group = groups.entry(spending.currency.clone()).or_default();
-                if budget_minor.is_some() {
-                    rendered_budgets.insert(cat.id.as_str());
-                }
-                let Some(total_spent) = group.spent.checked_add(spent) else {
-                    return room(wire::RoomKind::AppPlace, SPENDING)
-                        .title(&words::spending_title(EN))
-                        .band(money_band(&mut b.sel, SPENDING))
-                        .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                        .build();
-                };
-                group.spent = total_spent;
-                group.max_spent = group.max_spent.max(spent);
-                let formatted = fmt_minor(spent, &spending.currency);
-                group.points.push(wire::RoomChartPoint {
-                    id: format!("cat:{}", cat.id),
-                    x: idx as f64,
-                    y: spent as f64,
-                    y_low: 0.0,
-                    y_high: 0.0,
-                    x_label: cat.title.clone(),
-                    y_label: formatted.clone(),
-                    a11y_label: format!("{}: {formatted}", cat.title),
-                });
-                let meta = budget_minor
-                    .map(|budget| {
-                        fill(
-                            &words::spending_budget_caption(EN),
-                            &[("amount", &fmt_minor(budget, &spending.currency))],
-                        )
-                    })
-                    .unwrap_or_default();
-                let tone = match budget_minor {
-                    Some(budget) if spent > budget => wire::RoomTone::Warning,
-                    _ => wire::RoomTone::Neutral,
-                };
-                group.rows.push(
-                    blocks::still_row(
-                        &mut b.sel,
-                        &format!("spending/{}/{}", spending.currency, cat.id),
-                        &cat.title,
-                    )
-                    .meta(&meta)
-                    .trailing(&formatted, tone)
-                    .into_block(),
-                );
-            }
-        }
-
-        let default_group = groups.entry(currency.clone()).or_default();
         let Some(budget_total) = budgets
             .iter()
             .try_fold(0_i64, |sum, budget| sum.checked_add(budget.amount_minor))
         else {
-            return room(wire::RoomKind::AppPlace, SPENDING)
-                .title(&words::spending_title(EN))
-                .band(money_band(&mut b.sel, SPENDING))
-                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                .build();
+            return failed(b, &shared::read_failed(EN));
         };
-        default_group.budget = budget_total;
-        for budget in &budgets {
-            if rendered_budgets.contains(budget.category_id.as_str()) {
-                continue;
+        groups.entry(currency.clone()).or_default().budget = budget_total;
+        let window = Args::new()
+            .text("from_day", &from_day)
+            .text("to_day", &to_day);
+        for cat in &categories {
+            let rows = match read_all_currency_pages(
+                b,
+                &reads::SPENDING_BY_CATEGORY,
+                window.clone().text("category", &cat.id),
+            ) {
+                Ok(rows) => rows,
+                Err(refused) => return failed(b, &refused.0),
+            };
+            for row in rows {
+                let spent = row.total_minor.checked_neg().map_or(i64::MAX, |v| v.max(0));
+                if spent == 0 {
+                    continue;
+                }
+                let group = groups.entry(row.currency).or_default();
+                let Some(total) = group.spent.checked_add(spent) else {
+                    return failed(b, &shared::read_failed(EN));
+                };
+                group.spent = total;
+                group
+                    .categories
+                    .push((cat.id.clone(), cat.title.clone(), spent));
             }
-            default_group.rows.push(
-                blocks::still_row(
-                    &mut b.sel,
-                    &format!("spending/{}/{}", currency, budget.category_id),
-                    &budget.category_title,
-                )
-                .meta(&fill(
-                    &words::spending_budget_caption(EN),
-                    &[("amount", &fmt_minor(budget.amount_minor, &currency))],
-                ))
-                .trailing(&fmt_minor(0, &currency), wire::RoomTone::Neutral)
-                .into_block(),
-            );
         }
-
-        let uncategorized = match read_all_currency_pages(
-            b,
-            &reads::SPENDING_UNCATEGORIZED,
-            Args::new()
-                .text("from_day", &from_day)
-                .text("to_day", &to_day),
-        ) {
+        let uncategorized = match read_all_currency_pages(b, &reads::SPENDING_UNCATEGORIZED, window)
+        {
             Ok(rows) => rows,
-            Err(refused) => {
-                return room(wire::RoomKind::AppPlace, SPENDING)
-                    .title(&words::spending_title(EN))
-                    .band(money_band(&mut b.sel, SPENDING))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
+            Err(refused) => return failed(b, &refused.0),
         };
         for row in uncategorized {
-            let Some(spent) = row.total_minor.checked_neg().map(|value| value.max(0)) else {
-                return room(wire::RoomKind::AppPlace, SPENDING)
-                    .title(&words::spending_title(EN))
-                    .band(money_band(&mut b.sel, SPENDING))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
+            let spent = row.total_minor.checked_neg().map_or(i64::MAX, |v| v.max(0));
+            let group = groups.entry(row.currency).or_default();
+            let (Some(total), Some(none)) = (
+                group.spent.checked_add(spent),
+                group.uncategorized.checked_add(spent),
+            ) else {
+                return failed(b, &shared::read_failed(EN));
             };
-            let group = groups.entry(row.currency.clone()).or_default();
-            let Some(total_spent) = group.spent.checked_add(spent) else {
-                return room(wire::RoomKind::AppPlace, SPENDING)
-                    .title(&words::spending_title(EN))
-                    .band(money_band(&mut b.sel, SPENDING))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            };
-            group.spent = total_spent;
-            group.max_spent = group.max_spent.max(spent);
-            let formatted = fmt_minor(spent, &row.currency);
-            group.rows.push(
-                blocks::still_row(
-                    &mut b.sel,
-                    &format!("spending/{}/uncategorized", row.currency),
-                    &words::uncategorized_label(EN),
-                )
-                .trailing(&formatted, wire::RoomTone::Neutral)
-                .into_block(),
-            );
-            group.points.push(wire::RoomChartPoint {
-                id: "uncategorized".to_owned(),
-                x: categories.len() as f64,
-                y: spent as f64,
-                y_low: 0.0,
-                y_high: 0.0,
-                x_label: words::uncategorized_label(EN),
-                y_label: formatted.clone(),
-                a11y_label: format!("{}: {formatted}", words::uncategorized_label(EN)),
-            });
+            group.spent = total;
+            group.uncategorized = none;
         }
 
-        let mut blocks_out = Vec::new();
+        let mut blocks_out = vec![month_choice(&mut b.sel, (year, month), now_ms)];
         for (code, mut group) in groups {
-            let caption = if group.budget > 0 {
-                fill(
-                    &words::spending_budget_caption(EN),
+            let mut figure = wire::RoomFigure {
+                value: fmt_minor(group.spent, &code),
+                ..Default::default()
+            };
+            if group.budget > 0 {
+                figure.caption = fill(
+                    &words::spending_of_budget(EN),
                     &[("amount", &fmt_minor(group.budget, &code))],
-                )
-            } else {
-                month_label.clone()
-            };
-            let fig_tone = if group.budget > 0 && group.spent > group.budget {
-                wire::RoomTone::Warning
-            } else {
-                wire::RoomTone::Neutral
-            };
-            let mut section = vec![blocks::figure(
-                &words::spending_total_label(EN),
-                &fmt_minor(group.spent, &code),
-                &caption,
-                fig_tone,
-            )];
-            let chart_sel = blocks::canvas(
-                &mut b.sel,
-                &format!("chart/spending/{code}"),
-                &format!("chart:spending:{code}"),
-            );
-            let y_ticks = if group.max_spent > 0 {
-                vec![
-                    wire::RoomChartTick {
-                        at: 0.0,
-                        label: fmt_minor(0, &code),
-                    },
-                    wire::RoomChartTick {
-                        at: group.max_spent as f64,
-                        label: fmt_minor(group.max_spent, &code),
-                    },
-                ]
-            } else {
-                Vec::new()
-            };
-            let rules = (group.budget > 0)
-                .then(|| wire::RoomChartRule {
-                    at: group.budget as f64,
-                    label: fill(
-                        &words::spending_budget_caption(EN),
-                        &[("amount", &fmt_minor(group.budget, &code))],
-                    ),
-                    tone: wire::RoomTone::Warning as i32,
-                })
-                .into_iter()
-                .collect();
-            let series = if group.points.is_empty() {
-                Vec::new()
-            } else {
-                vec![wire::RoomChartSeries {
-                    id: format!("spending:{code}"),
-                    label: words::spending_title(EN),
-                    hue_key: "app.money".to_owned(),
-                    mark: wire::RoomChartMark::Bar as i32,
-                    stack: String::new(),
-                    points: group.points.clone(),
-                }]
-            };
-            section.push(blocks::chart(wire::RoomChart {
-                selector_id: chart_sel,
-                summary: fill(
-                    &words::spending_chart_summary(EN),
-                    &[("month", &month_label)],
-                ),
-                series,
-                x_ticks: group
-                    .points
-                    .iter()
-                    .map(|point| wire::RoomChartTick {
-                        at: point.x,
-                        label: point.x_label.clone(),
-                    })
-                    .collect(),
-                y_ticks,
-                rules,
-                readout_point_id: self
-                    .readout_point_id
-                    .strip_prefix(&format!("{code}|"))
-                    .unwrap_or_default()
-                    .to_owned(),
-                empty_sentence: fill(&words::spending_empty(EN), &[("month", &month_label)]),
-            }));
-            if let Some(scrubbed) = group
-                .points
-                .iter()
-                .find(|point| self.readout_point_id == format!("{code}|{}", point.id))
-            {
-                section.push(blocks::figure(
-                    &words::spending_readout_label(EN),
-                    &scrubbed.y_label,
-                    &scrubbed.x_label,
-                    wire::RoomTone::Neutral,
-                ));
+                );
+                let spent_bp = group.spent.saturating_mul(10_000) / group.budget;
+                figure.plan_bp = Some(u32::try_from(spent_bp.clamp(0, 10_000)).unwrap_or(10_000));
+                if group.spent > group.budget {
+                    figure.tone = wire::RoomTone::Warning as i32;
+                }
             }
-            if !group.rows.is_empty() {
-                section.push(
-                    blocks::section(
+            let mut rows = vec![blocks::figure_block(figure)];
+            group
+                .categories
+                .sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+            let fold = group.categories.len() > SPENDING_NAMED + 1;
+            let named = if fold {
+                SPENDING_NAMED
+            } else {
+                group.categories.len()
+            };
+            for (id, title, spent) in &group.categories[..named] {
+                let row_id = format!("spending/{code}/{id}");
+                let row = if code == currency {
+                    blocks::row(
                         &mut b.sel,
-                        &format!("section/categories/{code}"),
-                        &words::spending_by_category(EN),
+                        &row_id,
+                        title,
+                        Handler::Open(format!("{TARGET}/{id}/{}", ym_string(year, month))),
                     )
-                    .blocks(std::mem::take(&mut group.rows))
+                } else {
+                    blocks::still_row(&mut b.sel, &row_id, title)
+                };
+                rows.push(
+                    row.trailing(&fmt_minor(*spent, &code), wire::RoomTone::Neutral)
+                        .into_block(),
+                );
+            }
+            if fold {
+                let rest = group.categories[named..]
+                    .iter()
+                    .fold(0_i64, |sum, (_, _, spent)| sum.saturating_add(*spent));
+                rows.push(
+                    blocks::still_row(
+                        &mut b.sel,
+                        &format!("spending/{code}/other"),
+                        &words::spending_other_categories(EN),
+                    )
+                    .trailing(&fmt_minor(rest, &code), wire::RoomTone::Neutral)
                     .into_block(),
                 );
             }
+            if group.uncategorized > 0 {
+                rows.push(
+                    blocks::still_row(
+                        &mut b.sel,
+                        &format!("spending/{code}/uncategorized"),
+                        &words::no_category_chip(EN),
+                    )
+                    .trailing(
+                        &fmt_minor(group.uncategorized, &code),
+                        wire::RoomTone::Neutral,
+                    )
+                    .into_block(),
+                );
+            }
+            let caption = if group.budget > 0 {
+                words::spending_spent_budget(EN)
+            } else {
+                String::new()
+            };
             blocks_out.push(
                 blocks::section(&mut b.sel, &format!("section/currency/{code}"), &code)
-                    .blocks(section)
+                    .count_label(&caption)
+                    .blocks(rows)
                     .into_block(),
             );
         }
 
         room(wire::RoomKind::AppPlace, SPENDING)
             .title(&words::spending_title(EN))
-            .subtitle(&month_label)
-            .key(
-                &mut b.sel,
-                "key/prev",
-                wire::RoomKeyRole::Tool,
-                "ChevronLeft",
-                &words::prev_month(EN),
-                Handler::Tag("month:prev".to_owned()),
-            )
-            .key(
-                &mut b.sel,
-                "key/next",
-                wire::RoomKeyRole::Tool,
-                "ChevronRight",
-                &words::next_month(EN),
-                Handler::Tag("month:next".to_owned()),
-            )
             .band(money_band(&mut b.sel, SPENDING))
             .ready(blocks_out)
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = handle_band_nav(tag) {
             return outcome;
         }
-        match tag {
-            "month:prev" => {
-                let (y, m) = self.ym(e.door.now_ms());
-                self.year_month = Some(shift_ym(y, m, -1));
-                self.readout_point_id.clear();
-            }
-            "month:next" => {
-                let (y, m) = self.ym(e.door.now_ms());
-                self.year_month = Some(shift_ym(y, m, 1));
-                self.readout_point_id.clear();
-            }
-            tag if tag == "chart:spending" || tag.starts_with("chart:spending:") => {
-                if let Input::Canvas(wire::room_canvas_event::Kind::ChartScrub(scrub)) = input {
-                    let currency = tag.strip_prefix("chart:spending:").unwrap_or_default();
-                    self.readout_point_id = if currency.is_empty() {
-                        scrub.point_id.clone()
-                    } else {
-                        format!("{currency}|{}", scrub.point_id)
-                    };
-                }
-            }
-            _ => {}
+        if tag == "month"
+            && let Input::Option(value) = input
+            && let Some((y, m)) = value.split_once('-')
+            && let (Ok(y), Ok(m)) = (y.parse::<i32>(), m.parse::<u32>())
+        {
+            self.year_month = Some((y, m));
         }
         Outcome::default()
     }
 }
 
-#[derive(Default)]
-struct CashflowRoom {
-    year_month: Option<(i32, u32)>,
-    readout_point_id: String,
+/// What one category's month looks like to its target sheet, all in the vault's currency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TargetMonth {
+    /// The month's target and whether its unused money carries, if it has one.
+    budget: Option<(i64, bool)>,
+    spent: i64,
 }
 
-impl CashflowRoom {
-    fn ym(&mut self, now_ms: i64) -> (i32, u32) {
-        *self.year_month.get_or_insert_with(|| current_ym(now_ms))
+/// What carries into the month after `months` (oldest first): each month that carries passes on
+/// what is left of its target and of what it was handed; a month that does not carries nothing.
+fn carried_into(months: &[TargetMonth]) -> i64 {
+    months
+        .iter()
+        .fold(0_i64, |carried, month| match month.budget {
+            Some((amount, true)) => amount
+                .saturating_add(carried)
+                .saturating_sub(month.spent)
+                .max(0),
+            _ => 0,
+        })
+}
+
+/// How many earlier months the target sheet averages and walks for carried money.
+const TARGET_HISTORY: i32 = 6;
+
+struct TargetSheet {
+    category_id: String,
+    ym: (i32, u32),
+    amount: Option<i64>,
+    carry: Option<bool>,
+    average: i64,
+    had_target: bool,
+}
+
+impl TargetSheet {
+    fn new(category_id: &str, ym: (i32, u32)) -> Self {
+        Self {
+            category_id: category_id.to_owned(),
+            ym,
+            amount: None,
+            carry: None,
+            average: 0,
+            had_target: false,
+        }
     }
+
+    fn failed(&self, b: &mut Build<'_>, reason: &str) -> wire::Room {
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&words::target_sheet_title(EN))
+            .failed(&mut b.sel, reason, &shared::kit_retry(EN))
+            .build()
+    }
+
+    fn month_of(
+        b: &mut Build<'_>,
+        category_id: &str,
+        currency: &str,
+        (year, month): (i32, u32),
+    ) -> Result<TargetMonth, super::door::Refused> {
+        let (from_day, to_day) = month_bounds(year, month);
+        let spent = read_all_currency_pages(
+            b,
+            &reads::SPENDING_BY_CATEGORY,
+            Args::new()
+                .text("category", category_id)
+                .text("from_day", &from_day)
+                .text("to_day", &to_day),
+        )?
+        .into_iter()
+        .filter(|row| row.currency == currency)
+        .fold(0_i64, |sum, row| {
+            sum.saturating_add(row.total_minor.saturating_neg().max(0))
+        });
+        let budget = b
+            .run(
+                &reads::BUDGETS_FOR_MONTH,
+                &Args::new().text("month", ym_string(year, month)),
+            )?
+            .rows
+            .into_iter()
+            .find(|row| row.category_id == category_id)
+            .map(|row| (row.amount_minor, row.carry));
+        Ok(TargetMonth { budget, spent })
+    }
+}
+
+impl RoomScreen for TargetSheet {
+    fn key(&self) -> String {
+        format!(
+            "{TARGET}/{}/{}",
+            self.category_id,
+            ym_string(self.ym.0, self.ym.1)
+        )
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let currency = match try_vault_currency(b) {
+            Ok(currency) => currency,
+            Err(refused) => return self.failed(b, &refused.0),
+        };
+        let category = match read_all_app_pages(b, &reads::CATEGORIES) {
+            Ok(rows) => rows.into_iter().find(|row| row.id == self.category_id),
+            Err(refused) => return self.failed(b, &refused.0),
+        };
+        let Some(category) = category else {
+            return self.failed(b, &shared::read_failed(EN));
+        };
+        let mut history = Vec::new();
+        for back in (1..=TARGET_HISTORY).rev() {
+            let (y, m) = shift_ym(self.ym.0, self.ym.1, -back);
+            match Self::month_of(b, &self.category_id, &currency, (y, m)) {
+                Ok(month) => history.push(month),
+                Err(refused) => return self.failed(b, &refused.0),
+            }
+        }
+        let this = match Self::month_of(b, &self.category_id, &currency, self.ym) {
+            Ok(month) => month,
+            Err(refused) => return self.failed(b, &refused.0),
+        };
+        let unit = 10_i64.pow(u32::from(fmt_money::minor_units(&currency)));
+        let total = history
+            .iter()
+            .fold(0_i64, |sum, month| sum.saturating_add(month.spent));
+        self.average = (total / i64::from(TARGET_HISTORY)).saturating_add(unit / 2) / unit * unit;
+        self.had_target = this.budget.is_some();
+        let amount = *self
+            .amount
+            .get_or_insert(this.budget.map_or(self.average, |(amount, _)| amount));
+        let carry = *self
+            .carry
+            .get_or_insert(this.budget.is_some_and(|(_, carry)| carry));
+        let carried_in = carried_into(&history);
+        let left = amount
+            .saturating_add(carried_in)
+            .saturating_sub(this.spent)
+            .max(0);
+        let next = if carry {
+            amount.saturating_add(left)
+        } else {
+            amount
+        };
+        let (next_y, next_m) = shift_ym(self.ym.0, self.ym.1, 1);
+
+        let facts = blocks::figure_block(wire::RoomFigure {
+            columns: vec![
+                wire::RoomFigureColumn {
+                    label: words::target_average(EN),
+                    value: fmt_minor(self.average, &currency),
+                    tone: wire::RoomTone::Neutral as i32,
+                },
+                wire::RoomFigureColumn {
+                    label: words::target_spent(EN),
+                    value: fmt_minor(this.spent, &currency),
+                    tone: wire::RoomTone::Neutral as i32,
+                },
+                wire::RoomFigureColumn {
+                    label: words::target_carried(EN),
+                    value: fmt_minor(carried_in, &currency),
+                    tone: wire::RoomTone::Neutral as i32,
+                },
+            ],
+            ..Default::default()
+        });
+        let exponent = u32::from(fmt_money::minor_units(&currency));
+        let amount_field = form::money(
+            &mut b.sel,
+            "amount",
+            &words::target_each_month(EN),
+            amount,
+            &currency,
+            exponent,
+            &fmt_minor(amount, &currency),
+        );
+        let carry_field = form::toggle(&mut b.sel, "carry", &words::target_carry(EN), carry)
+            .hint(&words::target_carry_hint(EN));
+        let save = Save::Explicit(form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &words::target_save(EN),
+                save: Handler::Tag("target:save".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Tag("cancel".to_owned()),
+                save_enabled: true,
+                dirty: this.budget != Some((amount, carry)),
+                drafted: false,
+            },
+        ));
+        let mut entry = blocks::section(&mut b.sel, "section/target", "").trailing(blocks::action(
+            &mut b.sel,
+            "target/average",
+            &words::target_use_average(EN),
+            "",
+            Handler::Tag("target:average".to_owned()),
+        ));
+        entry = entry.block(form::form(
+            vec![amount_field.build(), carry_field.build()],
+            Vec::new(),
+            save,
+        ));
+        let preview = blocks::figure(
+            &fill(
+                &words::target_next(EN),
+                &[("month", &month_title(next_y, next_m))],
+            ),
+            &fmt_minor(next, &currency),
+            &if carry {
+                words::target_next_carries(EN)
+            } else {
+                words::target_next_plain(EN)
+            },
+            wire::RoomTone::Neutral,
+        );
+        let mut content = vec![facts, entry.into_block(), preview];
+        if self.had_target {
+            content.push(
+                blocks::section(&mut b.sel, "section/remove", "")
+                    .trailing(blocks::destructive(
+                        &mut b.sel,
+                        "target/remove",
+                        &words::target_remove(EN),
+                        "",
+                        Handler::Tag("target:remove".to_owned()),
+                    ))
+                    .into_block(),
+            );
+        }
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&fill(
+                &words::target_title(EN),
+                &[("category", &category.title)],
+            ))
+            .subtitle(&month_title(self.ym.0, self.ym.1))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        let month = ym_string(self.ym.0, self.ym.1);
+        let (amount, sentence) = match tag {
+            "amount" => {
+                if let Input::Integer(minor) = input {
+                    self.amount = Some((*minor).max(0));
+                }
+                return Outcome::default();
+            }
+            "carry" => {
+                if let Input::Flag(on) = input {
+                    self.carry = Some(*on);
+                }
+                return Outcome::default();
+            }
+            "target:average" => {
+                self.amount = Some(self.average);
+                return Outcome::default();
+            }
+            "cancel" => return Outcome::pop(),
+            "target:save" => (json!(self.amount.unwrap_or(0)), words::target_saved(EN)),
+            "target:remove" => (Value::Null, words::target_removed(EN)),
+            _ => return Outcome::default(),
+        };
+        let mut input = json!({
+            "month": month,
+            "category_id": self.category_id,
+            "amount_minor": amount,
+        });
+        if !amount.is_null()
+            && let Some(map) = input.as_object_mut()
+        {
+            map.insert("carry".to_owned(), json!(self.carry.unwrap_or(false)));
+        }
+        match e.door.act(&Act::new("budget.set", input)) {
+            Ok(done) => {
+                let mut outcome = Outcome::done(&sentence, done.undo);
+                outcome.nav = super::screen::Nav::Pop;
+                outcome
+            }
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::{TargetMonth, carried_into};
+
+    #[test]
+    fn carried_money_is_what_each_carrying_month_left() {
+        let month = |budget, spent| TargetMonth { budget, spent };
+        assert_eq!(carried_into(&[]), 0);
+        assert_eq!(carried_into(&[month(Some((10_000, true)), 7_000)]), 3_000);
+        assert_eq!(
+            carried_into(&[
+                month(Some((10_000, true)), 7_000),
+                month(Some((5_000, true)), 6_000)
+            ]),
+            2_000,
+            "a carrying month passes on what it was handed too"
+        );
+        assert_eq!(
+            carried_into(&[
+                month(Some((10_000, true)), 7_000),
+                month(Some((5_000, false)), 0)
+            ]),
+            0,
+            "a month that does not carry stops the chain"
+        );
+        assert_eq!(
+            carried_into(&[month(Some((1_000, true)), 9_000)]),
+            0,
+            "never negative"
+        );
+        assert_eq!(carried_into(&[month(None, 0)]), 0);
+    }
+}
+
+#[derive(Default)]
+struct CashflowRoom {
+    readout_point_id: String,
 }
 
 impl RoomScreen for CashflowRoom {
@@ -1781,25 +1885,24 @@ impl RoomScreen for CashflowRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let (end_y, end_m) = self.ym(b.door.now_ms());
+        let (end_y, end_m) = current_ym(b.door.now_ms());
+        let failed = |b: &mut Build<'_>, reason: &str| {
+            room(wire::RoomKind::AppPlace, CASHFLOW)
+                .title(&words::cashflow_title(EN))
+                .band(money_band(&mut b.sel, CASHFLOW))
+                .failed(&mut b.sel, reason, &shared::kit_retry(EN))
+                .build()
+        };
         let default_currency = match try_vault_currency(b) {
             Ok(currency) => currency,
-            Err(refused) => {
-                return room(wire::RoomKind::AppPlace, CASHFLOW)
-                    .title(&words::cashflow_title(EN))
-                    .band(money_band(&mut b.sel, CASHFLOW))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
+            Err(refused) => return failed(b, &refused.0),
         };
-        let mut month_labels = Vec::new();
+        let mut months = Vec::new();
         let mut by_currency: BTreeMap<String, BTreeMap<i32, reads::CashflowTotal>> =
             BTreeMap::new();
         for offset in -5..=0 {
             let (y, m) = shift_ym(end_y, end_m, offset);
             let (from_day, to_day) = month_bounds(y, m);
-            let label = short_month_label(y, m);
-            let key = ym_string(y, m);
             let rows = match read_all_currency_pages(
                 b,
                 &reads::CASHFLOW_WINDOW,
@@ -1808,16 +1911,15 @@ impl RoomScreen for CashflowRoom {
                     .text("to_day", &to_day),
             ) {
                 Ok(rows) => rows,
-                Err(refused) => {
-                    return room(wire::RoomKind::AppPlace, CASHFLOW)
-                        .title(&words::cashflow_title(EN))
-                        .band(money_band(&mut b.sel, CASHFLOW))
-                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                        .build();
-                }
+                Err(refused) => return failed(b, &refused.0),
             };
             let index = offset + 5;
-            month_labels.push((index, label, key));
+            months.push((
+                index,
+                short_month_label(y, m),
+                ym_string(y, m),
+                crate::kit::civil::month_short(EN, m),
+            ));
             for row in rows {
                 by_currency
                     .entry(row.currency.clone())
@@ -1827,266 +1929,143 @@ impl RoomScreen for CashflowRoom {
         }
         by_currency.entry(default_currency).or_default();
         let mut blocks_out = Vec::new();
-        for (currency, months) in by_currency {
+        for (currency, flows) in by_currency {
             let mut inflow_points = Vec::new();
             let mut outflow_points = Vec::new();
-            let mut net_points = Vec::new();
-            let mut month_rows = Vec::new();
-            let mut total_inflow = 0_i64;
-            let mut total_outflow = 0_i64;
-            let mut max_val = 0_i64;
-            for (index, label, key) in &month_labels {
-                let cf = months.get(index).cloned().unwrap_or(reads::CashflowTotal {
-                    currency: currency.clone(),
-                    inflow_minor: 0,
-                    outflow_minor: 0,
-                    line_count: 0,
-                });
-                let (Some(net), Some(next_inflow), Some(next_outflow)) = (
-                    cf.inflow_minor.checked_sub(cf.outflow_minor),
-                    total_inflow.checked_add(cf.inflow_minor),
-                    total_outflow.checked_add(cf.outflow_minor),
-                ) else {
-                    return room(wire::RoomKind::AppPlace, CASHFLOW)
-                        .title(&words::cashflow_title(EN))
-                        .band(money_band(&mut b.sel, CASHFLOW))
-                        .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                        .build();
-                };
-                total_inflow = next_inflow;
-                total_outflow = next_outflow;
-                max_val = max_val.max(cf.inflow_minor).max(cf.outflow_minor);
-                let index = f64::from(*index);
-                let in_str = fmt_minor(cf.inflow_minor, &currency);
-                let out_str = fmt_minor(cf.outflow_minor, &currency);
-                let net_str = fmt_minor_signed(net, &currency);
-                inflow_points.push(wire::RoomChartPoint {
-                    id: format!("in:{key}"),
-                    x: index,
-                    y: cf.inflow_minor as f64,
-                    y_low: 0.0,
-                    y_high: 0.0,
-                    x_label: label.clone(),
-                    y_label: in_str.clone(),
-                    a11y_label: format!("{label} {}: {in_str}", words::cashflow_inflow(EN)),
-                });
-                outflow_points.push(wire::RoomChartPoint {
-                    id: format!("out:{key}"),
-                    x: index,
-                    y: cf.outflow_minor as f64,
-                    y_low: 0.0,
-                    y_high: 0.0,
-                    x_label: label.clone(),
-                    y_label: out_str.clone(),
-                    a11y_label: format!("{label} {}: {out_str}", words::cashflow_outflow(EN)),
-                });
-                net_points.push(wire::RoomChartPoint {
-                    id: format!("net:{key}"),
-                    x: index,
-                    y: net as f64,
-                    y_low: 0.0,
-                    y_high: 0.0,
-                    x_label: label.clone(),
-                    y_label: net_str.clone(),
-                    a11y_label: format!("{label} {}: {net_str}", words::cashflow_net(EN)),
-                });
-                let tone = if net > 0 {
-                    wire::RoomTone::Net
-                } else if net < 0 {
-                    wire::RoomTone::Warning
-                } else {
-                    wire::RoomTone::Neutral
-                };
-                month_rows.push(
-                    blocks::still_row(&mut b.sel, &format!("cf/{currency}/{key}"), label)
-                        .meta(&format!(
-                            "{} {in_str} · {} {out_str}",
-                            words::cashflow_inflow(EN),
-                            words::cashflow_outflow(EN)
-                        ))
-                        .trailing(&net_str, tone)
-                        .into_block(),
-                );
+            let mut any = false;
+            let mut latest = (0_i64, 0_i64);
+            for (index, label, key, _) in &months {
+                let (inflow, outflow) = flows
+                    .get(index)
+                    .map_or((0, 0), |cf| (cf.inflow_minor, cf.outflow_minor));
+                any |= inflow != 0 || outflow != 0;
+                latest = (inflow, outflow);
+                let x = f64::from(*index);
+                let tick = &months[usize::try_from(*index).unwrap_or_default()].3;
+                for (points, id, value, word) in [
+                    (&mut inflow_points, "in", inflow, words::overview_in(EN)),
+                    (&mut outflow_points, "out", outflow, words::overview_out(EN)),
+                ] {
+                    let shown = fmt_minor(value, &currency);
+                    points.push(wire::RoomChartPoint {
+                        id: format!("{id}:{key}"),
+                        x,
+                        y: value as f64,
+                        y_low: 0.0,
+                        y_high: 0.0,
+                        x_label: tick.clone(),
+                        y_label: shown.clone(),
+                        a11y_label: format!("{label} {word}: {shown}"),
+                    });
+                }
             }
-            let Some(total_net) = total_inflow.checked_sub(total_outflow) else {
-                return room(wire::RoomKind::AppPlace, CASHFLOW)
-                    .title(&words::cashflow_title(EN))
-                    .band(money_band(&mut b.sel, CASHFLOW))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
+            let (inflow, outflow) = latest;
+            let Some(net) = inflow.checked_sub(outflow) else {
+                return failed(b, &shared::read_failed(EN));
             };
-            let net_tone = if total_net > 0 {
+            let net_tone = if net > 0 {
                 wire::RoomTone::Net
-            } else if total_net < 0 {
-                wire::RoomTone::Warning
             } else {
                 wire::RoomTone::Neutral
             };
-            let mut currency_blocks = vec![blocks::figure(
-                &words::cashflow_net(EN),
-                &fmt_minor_signed(total_net, &currency),
-                &format!(
-                    "{} {} · {} {}",
-                    words::cashflow_inflow(EN),
-                    fmt_minor(total_inflow, &currency),
-                    words::cashflow_outflow(EN),
-                    fmt_minor(total_outflow, &currency)
-                ),
-                net_tone,
-            )];
             let chart_sel = blocks::canvas(
                 &mut b.sel,
                 &format!("chart/cashflow/{currency}"),
                 &format!("chart:cashflow:{currency}"),
             );
-            let series = if total_inflow == 0 && total_outflow == 0 {
-                Vec::new()
-            } else {
+            let series = if any {
                 vec![
                     wire::RoomChartSeries {
                         id: format!("inflow:{currency}"),
-                        label: words::cashflow_inflow(EN),
-                        hue_key: "state.positive".to_owned(),
+                        label: String::new(),
+                        hue_key: "petrol".to_owned(),
                         mark: wire::RoomChartMark::Bar as i32,
                         stack: String::new(),
                         points: inflow_points,
                     },
                     wire::RoomChartSeries {
                         id: format!("outflow:{currency}"),
-                        label: words::cashflow_outflow(EN),
-                        hue_key: "app.money".to_owned(),
+                        label: String::new(),
+                        hue_key: "red".to_owned(),
                         mark: wire::RoomChartMark::Bar as i32,
                         stack: String::new(),
                         points: outflow_points,
                     },
-                    wire::RoomChartSeries {
-                        id: format!("net:{currency}"),
-                        label: words::cashflow_net(EN),
-                        hue_key: "text.ink".to_owned(),
-                        mark: wire::RoomChartMark::Line as i32,
-                        stack: String::new(),
-                        points: net_points.clone(),
-                    },
                 ]
+            } else {
+                Vec::new()
             };
-            currency_blocks.push(blocks::chart(wire::RoomChart {
+            let chart = blocks::chart(wire::RoomChart {
                 selector_id: chart_sel,
                 summary: words::cashflow_chart_summary(EN),
                 series,
-                x_ticks: month_labels
+                x_ticks: months
                     .iter()
-                    .map(|(index, label, _)| wire::RoomChartTick {
+                    .map(|(index, _, _, tick)| wire::RoomChartTick {
                         at: f64::from(*index),
-                        label: label.clone(),
+                        label: tick.clone(),
                     })
                     .collect(),
-                y_ticks: if max_val > 0 {
-                    vec![
-                        wire::RoomChartTick {
-                            at: 0.0,
-                            label: fmt_minor(0, &currency),
-                        },
-                        wire::RoomChartTick {
-                            at: max_val as f64,
-                            label: fmt_minor(max_val, &currency),
-                        },
-                    ]
-                } else {
-                    Vec::new()
-                },
-                rules: vec![wire::RoomChartRule {
-                    at: 0.0,
-                    label: fmt_minor(0, &currency),
-                    tone: wire::RoomTone::Neutral as i32,
-                }],
+                y_ticks: Vec::new(),
+                rules: Vec::new(),
                 readout_point_id: self
                     .readout_point_id
                     .strip_prefix(&format!("{currency}|"))
                     .unwrap_or_default()
                     .to_owned(),
                 empty_sentence: words::cashflow_empty(EN),
-            }));
-            if let Some(scrubbed) = net_points
-                .iter()
-                .find(|point| self.readout_point_id == format!("{currency}|{}", point.id))
-            {
-                currency_blocks.push(blocks::figure(
-                    &words::cashflow_readout_label(EN),
-                    &scrubbed.y_label,
-                    &scrubbed.x_label,
-                    wire::RoomTone::Neutral,
-                ));
-            }
-            currency_blocks.push(
-                blocks::section(
-                    &mut b.sel,
-                    &format!("section/months/{currency}"),
-                    &words::cashflow_months(EN),
-                )
-                .blocks(month_rows.into_iter().rev().collect::<Vec<_>>())
-                .into_block(),
-            );
+            });
+            let month = blocks::figure_block(wire::RoomFigure {
+                label: crate::kit::civil::month_short(EN, end_m),
+                columns: vec![
+                    wire::RoomFigureColumn {
+                        label: words::overview_in(EN),
+                        value: fmt_minor(inflow, &currency),
+                        tone: wire::RoomTone::Neutral as i32,
+                    },
+                    wire::RoomFigureColumn {
+                        label: words::overview_out(EN),
+                        value: fmt_minor(outflow, &currency),
+                        tone: wire::RoomTone::Neutral as i32,
+                    },
+                    wire::RoomFigureColumn {
+                        label: words::overview_net(EN),
+                        value: fmt_minor(net, &currency),
+                        tone: net_tone as i32,
+                    },
+                ],
+                ..Default::default()
+            });
             blocks_out.push(
                 blocks::section(
                     &mut b.sel,
                     &format!("section/currency/{currency}"),
                     &currency,
                 )
-                .blocks(currency_blocks)
+                .count_label(&fill(
+                    &words::cashflow_net_caption(EN),
+                    &[("amount", &fmt_minor(net, &currency))],
+                ))
+                .blocks(vec![chart, month])
                 .into_block(),
             );
         }
 
         room(wire::RoomKind::AppPlace, CASHFLOW)
             .title(&words::cashflow_title(EN))
-            .subtitle(&short_month_label(end_y, end_m))
-            .key(
-                &mut b.sel,
-                "key/prev",
-                wire::RoomKeyRole::Tool,
-                "ChevronLeft",
-                &words::prev_month(EN),
-                Handler::Tag("month:prev".to_owned()),
-            )
-            .key(
-                &mut b.sel,
-                "key/next",
-                wire::RoomKeyRole::Tool,
-                "ChevronRight",
-                &words::next_month(EN),
-                Handler::Tag("month:next".to_owned()),
-            )
             .band(money_band(&mut b.sel, CASHFLOW))
             .ready(blocks_out)
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = handle_band_nav(tag) {
             return outcome;
         }
-        match tag {
-            "month:prev" => {
-                let (y, m) = self.ym(e.door.now_ms());
-                self.year_month = Some(shift_ym(y, m, -1));
-                self.readout_point_id.clear();
-            }
-            "month:next" => {
-                let (y, m) = self.ym(e.door.now_ms());
-                self.year_month = Some(shift_ym(y, m, 1));
-                self.readout_point_id.clear();
-            }
-            tag if tag == "chart:cashflow" || tag.starts_with("chart:cashflow:") => {
-                if let Input::Canvas(wire::room_canvas_event::Kind::ChartScrub(scrub)) = input {
-                    let currency = tag.strip_prefix("chart:cashflow:").unwrap_or_default();
-                    self.readout_point_id = if currency.is_empty() {
-                        scrub.point_id.clone()
-                    } else {
-                        format!("{currency}|{}", scrub.point_id)
-                    };
-                }
-            }
-            _ => {}
+        if let Some(currency) = tag.strip_prefix("chart:cashflow:")
+            && let Input::Canvas(wire::room_canvas_event::Kind::ChartScrub(scrub)) = input
+        {
+            self.readout_point_id = format!("{currency}|{}", scrub.point_id);
         }
         Outcome::default()
     }
@@ -2263,13 +2242,15 @@ impl RoomScreen for TxnDetailRoom {
             ),
         ];
         if let Some(bank) = sources.iter().find_map(|src| {
-            serde_json::from_str::<Value>(&src.stated).ok().and_then(|stated| {
-                stated
-                    .pointer("/line/description")
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.trim().is_empty())
-                    .map(str::to_owned)
-            })
+            serde_json::from_str::<Value>(&src.stated)
+                .ok()
+                .and_then(|stated| {
+                    stated
+                        .pointer("/line/description")
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.trim().is_empty())
+                        .map(str::to_owned)
+                })
         }) {
             facts.push(blocks::fact(
                 &words::field_bank_wrote(EN),
@@ -2709,7 +2690,11 @@ impl RoomScreen for TxnRenameForm {
                 return room(wire::RoomKind::Sheet, &self.key())
                     .title(&words::menu_rename(EN))
                     .back(&mut b.sel, &words::txn_detail_title(EN))
-                    .failed(&mut b.sel, &words::txn_not_found(EN), &shared::kit_retry(EN))
+                    .failed(
+                        &mut b.sel,
+                        &words::txn_not_found(EN),
+                        &shared::kit_retry(EN),
+                    )
                     .build();
             };
             self.fields.set_str("title", &txn.title);
@@ -3658,7 +3643,6 @@ struct CsvImportRoom {
     profile_account_id: String,
     saved_profile: Option<statement_csv::SavedProfile>,
     remember_layout: bool,
-    fields: Fields,
     picked_bytes: Vec<u8>,
     picked_kind: String,
     date_order: Option<DateOrder>,
@@ -3680,7 +3664,6 @@ impl Default for CsvImportRoom {
             profile_account_id: String::new(),
             saved_profile: None,
             remember_layout: false,
-            fields: Fields::default(),
             picked_bytes: Vec::new(),
             picked_kind: String::new(),
             date_order: None,
@@ -3698,11 +3681,117 @@ impl Default for CsvImportRoom {
 
 impl CsvImportRoom {
     fn input_bytes(&self) -> Vec<u8> {
-        if !self.picked_bytes.is_empty() {
-            self.picked_bytes.clone()
-        } else {
-            self.fields.str_or("csv", "").as_bytes().to_vec()
+        self.picked_bytes.clone()
+    }
+
+    /// The Import start page: the file card, the privacy line and what happens next.
+    fn start_page(b: &mut Build<'_>) -> wire::Room {
+        let pick = blocks::action(
+            &mut b.sel,
+            "csv/pick",
+            &words::csv_choose_file(EN),
+            "Upload",
+            Handler::Tag("csv:pick".to_owned()),
+        );
+        room(wire::RoomKind::PushedPage, IMPORT_CSV)
+            .title(&words::csv_start_title(EN))
+            .back(&mut b.sel, &words::title(EN))
+            .ready(vec![
+                blocks::empty(
+                    glyph("Upload", "app.money"),
+                    &words::csv_start_heading(EN),
+                    &words::csv_start_body(EN),
+                    Some(pick),
+                ),
+                blocks::prose(&words::csv_start_privacy(EN)),
+                blocks::section(&mut b.sel, "section/next", &words::csv_next_heading(EN))
+                    .block(blocks::prose(&words::csv_next_body(EN)))
+                    .into_block(),
+            ])
+            .build()
+    }
+
+    /// The statement as the board summarises it: the account with the file's dates, money in and
+    /// out and the closing balance, then the row counts.
+    fn summary(
+        statement: &statement_import::Statement,
+        account: &str,
+        currency: &str,
+    ) -> Vec<wire::RoomBlock> {
+        let readable: Vec<&ImportRow> = statement.readable().map(|(_, row)| row).collect();
+        let (inflow, outflow) = readable
+            .iter()
+            .fold((0_i64, 0_i64), |(inflow, outflow), row| {
+                let signed = row.signed_minor();
+                if signed > 0 {
+                    (inflow.saturating_add(signed), outflow)
+                } else {
+                    (inflow, outflow.saturating_add(signed.saturating_neg()))
+                }
+            });
+        let first = readable.iter().map(|row| row.posted_on.as_str()).min();
+        let last = readable.iter().map(|row| row.posted_on.as_str()).max();
+        let mut columns = vec![
+            wire::RoomFigureColumn {
+                label: words::overview_in(EN),
+                value: fmt_minor(inflow, currency),
+                tone: wire::RoomTone::Neutral as i32,
+            },
+            wire::RoomFigureColumn {
+                label: words::overview_out(EN),
+                value: fmt_minor(outflow, currency),
+                tone: wire::RoomTone::Neutral as i32,
+            },
+        ];
+        if let Some(checkpoint) = &statement.checkpoint {
+            columns.push(wire::RoomFigureColumn {
+                label: words::csv_statement_balance(EN),
+                value: fmt_minor(checkpoint.balance_minor, currency),
+                tone: wire::RoomTone::Neutral as i32,
+            });
         }
+        let mut seen = BTreeSet::new();
+        let twice = readable
+            .iter()
+            .filter(|row| {
+                !seen.insert((
+                    row.posted_on.as_str(),
+                    row.signed_minor(),
+                    row.description.as_str(),
+                ))
+            })
+            .count();
+        let unreadable = statement.rows.len() - readable.len();
+        let count = |label: String, n: usize| wire::RoomFigureColumn {
+            label,
+            value: n.to_string(),
+            tone: wire::RoomTone::Neutral as i32,
+        };
+        vec![
+            blocks::figure_block(wire::RoomFigure {
+                label: account.to_owned(),
+                trailing: match (first, last) {
+                    (Some(first), Some(last)) => fill(
+                        &words::csv_range(EN),
+                        &[
+                            ("from", &crate::kit::civil::short_date(EN, first)),
+                            ("to", &crate::kit::civil::short_date(EN, last)),
+                        ],
+                    ),
+                    _ => String::new(),
+                },
+                columns,
+                ..Default::default()
+            }),
+            blocks::figure_block(wire::RoomFigure {
+                columns: vec![
+                    count(words::csv_rows(EN), readable.len()),
+                    count(words::csv_twice(EN), twice),
+                    count(words::csv_cant_read(EN), unreadable),
+                ],
+                ..Default::default()
+            }),
+        ]
     }
 
     fn parse_csv(&self, currency: &str) -> Result<statement_import::Statement, String> {
@@ -3822,6 +3911,9 @@ impl RoomScreen for CsvImportRoom {
         };
         let bytes = self.input_bytes();
         let has_input = !bytes.is_empty();
+        if !has_input && self.import_result.is_none() {
+            return Self::start_page(b);
+        }
         let is_ofx = self.picked_kind == "ofx";
         self.import_rows.clear();
         self.import_checkpoint = None;
@@ -3881,21 +3973,23 @@ impl RoomScreen for CsvImportRoom {
             blocks_out.push(blocks::prose(summary));
             blocks_out.push(blocks::prose(&words::csv_import_up_to_date(EN)));
         }
-        blocks_out.push(
-            blocks::row(
-                &mut b.sel,
-                "csv/pick",
-                &words::csv_choose_file(EN),
-                Handler::Tag("csv:pick".to_owned()),
-            )
-            .into_block(),
+        let choose_another = blocks::action(
+            &mut b.sel,
+            "csv/pick",
+            &words::csv_choose_another(EN),
+            "",
+            Handler::Tag("csv:pick".to_owned()),
         );
-        if !self.picked_bytes.is_empty() {
-            blocks_out.push(blocks::prose(&fill(
-                &words::csv_file_name(EN),
-                &[("name", &self.file_label)],
-            )));
-        }
+        blocks_out.push(
+            blocks::section(&mut b.sel, "section/file", &words::csv_file_heading(EN))
+                .trailing(choose_another)
+                .block(
+                    blocks::still_row(&mut b.sel, "csv/file", &self.file_label)
+                        .meta(&words::csv_file_kinds(EN))
+                        .into_block(),
+                )
+                .into_block(),
+        );
 
         let show_account = !is_ofx || ofx_choices.len() <= 1;
         if show_account {
@@ -3908,7 +4002,7 @@ impl RoomScreen for CsvImportRoom {
             blocks_out.push(blocks::choice_block(blocks::choice(
                 &mut b.sel,
                 "csv/account",
-                &words::csv_account(EN),
+                &words::csv_into(EN),
                 wire::RoomChoiceStyle::Menu,
                 false,
                 options,
@@ -3944,16 +4038,7 @@ impl RoomScreen for CsvImportRoom {
             )));
         }
 
-        let csv_field = form::text(
-            &mut b.sel,
-            &mut self.fields,
-            "csv",
-            &words::csv_data(EN),
-            wire::RoomTextKind::Paragraph,
-            "",
-            MAX_CSV,
-        );
-        let mut form_fields = vec![csv_field.build()];
+        let mut form_fields = Vec::new();
         let mut show_remember_layout = false;
 
         let mut can_import = false;
@@ -3998,41 +4083,48 @@ impl RoomScreen for CsvImportRoom {
                     "csv:date_order",
                 )));
             } else {
-                let rejected = parsed.rows.iter().filter(|row| row.result.is_err()).count();
-                if rejected > 0 {
-                    blocks_out.push(blocks::prose(&words::csv_rows_rejected(
-                        EN,
-                        rejected as u64,
-                    )));
-                }
-                let preview = parsed
-                    .rows
+                let account_title = accounts
                     .iter()
-                    .filter_map(|row| row.result.as_ref().ok())
-                    .take(3)
-                    .enumerate()
-                    .map(|(index, row)| {
-                        let amount = row.signed_minor();
-                        let tone = if amount > 0 {
-                            wire::RoomTone::Net
-                        } else {
-                            wire::RoomTone::Neutral
-                        };
-                        blocks::still_row(&mut b.sel, &format!("preview/{index}"), &row.description)
-                            .meta(&day_words(&row.posted_on))
-                            .trailing(&fmt_minor_signed(amount, &currency), tone)
-                            .into_block()
-                    })
-                    .collect::<Vec<_>>();
-                if !preview.is_empty() {
-                    blocks_out.push(
-                        blocks::section(
+                    .find(|account| account.id == self.account_id)
+                    .map_or("", |account| account.title.as_str());
+                blocks_out.extend(Self::summary(&parsed, account_title, &currency));
+                let mut rows = Vec::new();
+                for row in &parsed.rows {
+                    let block = match &row.result {
+                        Err(reason) => blocks::still_row(
                             &mut b.sel,
-                            "section/preview",
-                            &words::csv_preview_heading(EN),
+                            &format!("preview/line/{}", row.line),
+                            &fill(&words::csv_row_line(EN), &[("line", &row.line.to_string())]),
                         )
-                        .blocks(preview)
-                        .into_block(),
+                        .meta(reason.sentence())
+                        .chip(blocks::chip(
+                            &words::csv_cant_read(EN),
+                            wire::RoomTone::Warning,
+                        )),
+                        Ok(_) if rows.len() >= CSV_PREVIEW_ROWS => continue,
+                        Ok(read) => {
+                            let amount = read.signed_minor();
+                            let tone = if amount > 0 {
+                                wire::RoomTone::Net
+                            } else {
+                                wire::RoomTone::Neutral
+                            };
+                            blocks::still_row(
+                                &mut b.sel,
+                                &format!("preview/line/{}", row.line),
+                                &read.description,
+                            )
+                            .meta(&crate::kit::civil::short_date(EN, &read.posted_on))
+                            .trailing(&fmt_minor_signed(amount, &currency), tone)
+                        }
+                    };
+                    rows.push(block.into_block());
+                }
+                if !rows.is_empty() {
+                    blocks_out.push(
+                        blocks::section(&mut b.sel, "section/preview", "")
+                            .blocks(rows)
+                            .into_block(),
                     );
                 }
                 can_import = !Self::preview_rows(&parsed).is_empty() && !self.account_id.is_empty();
@@ -4060,8 +4152,6 @@ impl RoomScreen for CsvImportRoom {
             show_remember_layout = self.import_layout.is_some() && self.import_source == "csv";
         } else if has_input && is_ofx && ofx_choices.len() > 1 && self.ofx_statement.is_none() {
             blocks_out.push(blocks::prose(&words::csv_ofx_account(EN)));
-        } else if !has_input {
-            blocks_out.push(blocks::prose(&words::csv_paste_hint(EN)));
         }
         if show_remember_layout {
             form_fields.push(
@@ -4078,16 +4168,17 @@ impl RoomScreen for CsvImportRoom {
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
-                save_label: &words::csv_import_action(EN),
+                save_label: &words::csv_import_rows(EN, self.import_rows.len() as u64),
                 save: Handler::Tag("csv:import".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Tag("csv:cancel".to_owned()),
+                cancel_label: &words::csv_start_over(EN),
+                cancel: Handler::Tag("csv:reset".to_owned()),
                 save_enabled: can_import,
                 dirty: has_input,
                 drafted: false,
             },
         ));
         blocks_out.push(form::form(form_fields, Vec::new(), save));
+        blocks_out.push(blocks::prose(&words::csv_nothing_saved(EN)));
 
         room(wire::RoomKind::PushedPage, IMPORT_CSV)
             .title(&words::csv_title(EN))
@@ -4098,17 +4189,14 @@ impl RoomScreen for CsvImportRoom {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match tag {
-            "csv" => {
-                if let Input::Text(text) = input {
-                    self.import_result = None;
-                    self.fields.set_str("csv", text);
-                    self.picked_bytes.clear();
-                    self.picked_kind = "csv".to_owned();
-                    self.date_order = None;
-                    self.sign_choice = None;
-                    self.ofx_statement = None;
-                    self.remember_layout = false;
-                }
+            "csv:reset" => {
+                self.import_result = None;
+                self.picked_bytes.clear();
+                self.picked_kind.clear();
+                self.date_order = None;
+                self.sign_choice = None;
+                self.ofx_statement = None;
+                self.remember_layout = false;
                 Outcome::default()
             }
             "csv:pick" => Outcome::effect(
@@ -4166,7 +4254,6 @@ impl RoomScreen for CsvImportRoom {
                             .chars()
                             .take(120)
                             .collect();
-                        self.fields.set_str("csv", "");
                         self.date_order = None;
                         self.sign_choice = None;
                         self.ofx_statement = None;
@@ -4333,7 +4420,13 @@ impl AccountsRoom {
             &reads::ACCOUNT_BALANCE,
             &Args::new().text("account", account).text("after_day", day),
         )
-        .map(|answer| answer.rows.into_iter().next().map_or(0, |row| row.total_minor))
+        .map(|answer| {
+            answer
+                .rows
+                .into_iter()
+                .next()
+                .map_or(0, |row| row.total_minor)
+        })
         .map_err(|refused| refused.0)
     }
 
@@ -4404,7 +4497,10 @@ impl AccountsRoom {
         )
         .snippet(&about.join(" · "))
         .meta(&statement)
-        .trailing(&fmt_minor(line.balance, &acc.currency), wire::RoomTone::Neutral);
+        .trailing(
+            &fmt_minor(line.balance, &acc.currency),
+            wire::RoomTone::Neutral,
+        );
         if let Statement::Off(_, gap) = &line.statement {
             row = row.chip(blocks::chip(
                 &fmt_minor(*gap, &acc.currency),
@@ -5695,6 +5791,8 @@ impl RoomScreen for BudgetsRoom {
 }
 
 struct RulesRoom {
+    /// The new-rule sheet the header's + opens, rather than the list.
+    adding: bool,
     fields: Fields,
     match_kind: String,
     category_id: String,
@@ -5706,6 +5804,7 @@ struct RulesRoom {
 impl Default for RulesRoom {
     fn default() -> Self {
         Self {
+            adding: false,
             fields: Fields::default(),
             match_kind: "contains".to_owned(),
             category_id: String::new(),
@@ -5795,11 +5894,113 @@ impl RulesRoom {
         }
         self.drafted = false;
     }
+
+    fn add_sheet(&mut self, b: &mut Build<'_>, categories: &[reads::CategoryRow]) -> wire::Room {
+        let match_field = form::choice(
+            &mut b.sel,
+            "match",
+            &words::field_rule_match(EN),
+            wire::RoomChoiceStyle::Segmented,
+            vec![
+                blocks::option(
+                    "contains",
+                    &words::match_contains(EN),
+                    self.match_kind == "contains",
+                ),
+                blocks::option("is", &words::match_is(EN), self.match_kind == "is"),
+                blocks::option(
+                    "matches",
+                    &words::match_matches(EN),
+                    self.match_kind == "matches",
+                ),
+            ],
+        );
+        let text_field = form::text(
+            &mut b.sel,
+            &mut self.fields,
+            "text",
+            &words::field_rule_text(EN),
+            wire::RoomTextKind::Line,
+            "",
+            MAX_TEXT,
+        )
+        .required();
+        let display_field = form::text(
+            &mut b.sel,
+            &mut self.fields,
+            "display",
+            &words::field_rule_display(EN),
+            wire::RoomTextKind::Line,
+            "",
+            MAX_TEXT,
+        );
+        let cat_opts: Vec<wire::RoomOption> = categories
+            .iter()
+            .map(|c| blocks::option(&c.id, &c.title, c.id == self.category_id))
+            .collect();
+        let cat_field = form::choice(
+            &mut b.sel,
+            "category",
+            &words::field_category(EN),
+            wire::RoomChoiceStyle::Menu,
+            cat_opts,
+        );
+        let save = Save::Explicit(form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &shared::kit_save(EN),
+                save: Handler::Tag("rule:add".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Tag("cancel".to_owned()),
+                save_enabled: !self.fields.get_or("text", "").value().trim().is_empty()
+                    && !self.category_id.is_empty(),
+                dirty: self.dirty,
+                drafted: self.drafted,
+            },
+        ));
+        room(wire::RoomKind::Sheet, NEW_RULE)
+            .title(&words::rule_add_heading(EN))
+            .back(&mut b.sel, &words::rules_title(EN))
+            .ready(vec![form::form(
+                vec![
+                    match_field.build(),
+                    text_field.build(),
+                    display_field.build(),
+                    cat_field.build(),
+                ],
+                Vec::new(),
+                save,
+            )])
+            .build()
+    }
+}
+
+/// "contains · files under Groceries · shown as Market Fresh · amount limits": the rule in words,
+/// after its bank text.
+fn rule_meta(rule: &reads::RuleRow) -> String {
+    let mut parts = vec![
+        match rule.match_mode.as_str() {
+            "is" => words::rule_mode_is(EN),
+            "matches" => words::rule_mode_matches(EN),
+            _ => words::rule_mode_contains(EN),
+        },
+        fill(
+            &words::rule_files_under(EN),
+            &[("category", &rule.category_title)],
+        ),
+    ];
+    if let Some(name) = rule.display_name.as_deref().filter(|name| !name.is_empty()) {
+        parts.push(fill(&words::rule_shown_as(EN), &[("name", name)]));
+    }
+    if rule.min_minor.is_some() || rule.max_minor.is_some() {
+        parts.push(words::rule_amount_limits(EN));
+    }
+    parts.join(" · ")
 }
 
 impl RoomScreen for RulesRoom {
     fn key(&self) -> String {
-        RULES.to_owned()
+        if self.adding { NEW_RULE } else { RULES }.to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -5818,7 +6019,10 @@ impl RoomScreen for RulesRoom {
         {
             self.category_id = first.id.clone();
         }
-        self.restore_draft(b.door, &categories);
+        if self.adding {
+            self.restore_draft(b.door, &categories);
+            return self.add_sheet(b, &categories);
+        }
 
         let mut all_rules = Vec::new();
         for cat in &categories {
@@ -5850,8 +6054,7 @@ impl RoomScreen for RulesRoom {
             let rows: Vec<wire::RoomBlock> = all_rules
                 .iter()
                 .map(|r| {
-                    let text = r.match_text.as_str();
-                    let title = r.display_name.as_deref().unwrap_or(text);
+                    let meta = rule_meta(r);
                     let menu = blocks::menu(
                         &format!("rule/{}/menu", r.id),
                         vec![blocks::menu_section(
@@ -5868,10 +6071,10 @@ impl RoomScreen for RulesRoom {
                     blocks::row(
                         &mut b.sel,
                         &format!("rule/{}", r.id),
-                        title,
+                        &r.match_text,
                         Handler::Open(format!("money/rule/{}/edit", r.id)),
                     )
-                    .meta(&format!("{text} → {}", r.category_title))
+                    .meta(&meta)
                     .chevron()
                     .menu(menu)
                     .swipe(
@@ -5884,7 +6087,7 @@ impl RoomScreen for RulesRoom {
                 })
                 .collect();
             blocks_out.push(
-                blocks::section(&mut b.sel, "section/rules", &words::rules_title(EN))
+                blocks::section(&mut b.sel, "section/rules", "")
                     .trailing(blocks::action(
                         &mut b.sel,
                         "rules/apply",
@@ -5897,88 +6100,18 @@ impl RoomScreen for RulesRoom {
             );
         }
 
-        if !categories.is_empty() {
-            let match_field = form::choice(
-                &mut b.sel,
-                "match",
-                &words::field_rule_match(EN),
-                wire::RoomChoiceStyle::Segmented,
-                vec![
-                    blocks::option(
-                        "contains",
-                        &words::match_contains(EN),
-                        self.match_kind == "contains",
-                    ),
-                    blocks::option("is", &words::match_is(EN), self.match_kind == "is"),
-                    blocks::option(
-                        "matches",
-                        &words::match_matches(EN),
-                        self.match_kind == "matches",
-                    ),
-                ],
-            );
-            let text_field = form::text(
-                &mut b.sel,
-                &mut self.fields,
-                "text",
-                &words::field_rule_text(EN),
-                wire::RoomTextKind::Line,
-                "",
-                MAX_TEXT,
-            )
-            .required();
-            let display_field = form::text(
-                &mut b.sel,
-                &mut self.fields,
-                "display",
-                &words::field_rule_display(EN),
-                wire::RoomTextKind::Line,
-                "",
-                MAX_TEXT,
-            );
-            let cat_opts: Vec<wire::RoomOption> = categories
-                .iter()
-                .map(|c| blocks::option(&c.id, &c.title, c.id == self.category_id))
-                .collect();
-            let cat_field = form::choice(
-                &mut b.sel,
-                "category",
-                &words::field_category(EN),
-                wire::RoomChoiceStyle::Menu,
-                cat_opts,
-            );
-            let save = Save::Explicit(form::explicit(
-                &mut b.sel,
-                Explicit {
-                    save_label: &shared::kit_save(EN),
-                    save: Handler::Tag("rule:add".to_owned()),
-                    cancel_label: &shared::kit_cancel(EN),
-                    cancel: Handler::Tag("cancel".to_owned()),
-                    save_enabled: !self.fields.get_or("text", "").value().trim().is_empty()
-                        && !self.category_id.is_empty(),
-                    dirty: self.dirty,
-                    drafted: self.drafted,
-                },
-            ));
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/add", &words::rule_add_heading(EN))
-                    .block(form::form(
-                        vec![
-                            match_field.build(),
-                            text_field.build(),
-                            display_field.build(),
-                            cat_field.build(),
-                        ],
-                        Vec::new(),
-                        save,
-                    ))
-                    .into_block(),
-            );
-        }
-
         room(wire::RoomKind::PushedPage, RULES)
             .title(&words::rules_title(EN))
+            .subtitle(&words::rules_count(EN, all_rules.len() as u64))
             .back(&mut b.sel, &words::title(EN))
+            .key(
+                &mut b.sel,
+                "key/add",
+                wire::RoomKeyRole::Add,
+                "Plus",
+                &words::rule_add_heading(EN),
+                Handler::Open(NEW_RULE.to_owned()),
+            )
             .ready(blocks_out)
             .build()
     }
@@ -6033,7 +6166,9 @@ impl RoomScreen for RulesRoom {
                         self.fields.set_str("text", "");
                         self.fields.set_str("display", "");
                         self.clear_draft(e.door);
-                        Outcome::done(&words::rule_saved(EN), done.undo)
+                        let mut outcome = Outcome::done(&words::rule_saved(EN), done.undo);
+                        outcome.nav = super::screen::Nav::Pop;
+                        outcome
                     }
                     Err(refused) => Outcome::refuse(&refused.0),
                 }
@@ -6147,7 +6282,11 @@ impl CategoriesRoom {
 /// Categories as the boards group them: one group per parent, in title order, then the
 /// categories with neither parent nor children under "No group".
 fn category_groups(categories: &[reads::CategoryRow]) -> Vec<(String, Vec<&reads::CategoryRow>)> {
-    let is_parent = |id: &str| categories.iter().any(|c| c.parent_id.as_deref() == Some(id));
+    let is_parent = |id: &str| {
+        categories
+            .iter()
+            .any(|c| c.parent_id.as_deref() == Some(id))
+    };
     let mut groups: Vec<(String, Vec<&reads::CategoryRow>)> = categories
         .iter()
         .filter(|c| c.parent_id.is_none() && is_parent(&c.id))
@@ -6176,7 +6315,12 @@ fn category_groups(categories: &[reads::CategoryRow]) -> Vec<(String, Vec<&reads
 
 impl RoomScreen for CategoriesRoom {
     fn key(&self) -> String {
-        if self.adding { NEW_CATEGORY } else { CATEGORIES }.to_owned()
+        if self.adding {
+            NEW_CATEGORY
+        } else {
+            CATEGORIES
+        }
+        .to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {

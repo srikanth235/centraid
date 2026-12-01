@@ -2,15 +2,24 @@ room pushed_page key="money/import-csv"
   header title="Import statement"
     back "Money" #back
   ready
-    row #csv/pick "Choose statement file"
-    choice menu "Account" #csv/account
+    section #section/file "File"
+      trailing "Choose another file" #csv/pick
+      row #csv/file "statement.csv" meta="CSV, OFX or QFX from your bank."
+    choice menu "Into" #csv/account
       option "Checking" id="01900000-0000-7000-8000-000000000101" selected
       option "Savings" id="01900000-0000-7000-8000-000000000102"
-    section #section/preview "Preview"
-      row #preview/0 "Bakery" meta="Sun 1 November" trailing="-$12.50"
-      row #preview/1 "Refund" meta="Mon 2 November" trailing="+$5.00":net
-      row #preview/2 "Transit" meta="Tue 3 November" trailing="-$3.25"
+    figure "Checking" trailing="1 Nov – 3 Nov"
+      column "In" "$5.00"
+      column "Out" "$15.75"
+    figure
+      column "Rows" "3"
+      column "Twice in file" "0"
+      column "Can’t read" "0"
+    section #section/preview
+      row #preview/line/2 "Bakery" meta="1 Nov" trailing="-$12.50"
+      row #preview/line/3 "Refund" meta="2 Nov" trailing="+$5.00":net
+      row #preview/line/4 "Transit" meta="3 Nov" trailing="-$3.25"
     form
-      text #field/csv "CSV lines" "Date,Description,Amount\n2026-11-01,Bakery,-12.50\n2026-11-02,Refund,5.00\n2026-11-03,Transit,-3.25" rev=1
       toggle #field/save-layout "Remember this CSV layout" off
-      explicit save="Import"#form/save cancel="Cancel"#form/cancel dirty
+      explicit save="Import 3 rows"#form/save cancel="Start over"#form/cancel dirty
+    prose "Nothing is saved until you import."
