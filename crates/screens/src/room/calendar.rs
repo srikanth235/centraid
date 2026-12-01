@@ -2808,7 +2808,7 @@ impl RoomScreen for EventDetailRoom {
             let alert_rows: Vec<wire::RoomBlock> = alerts
                 .iter()
                 .map(|a| {
-                    let label = alert_label(a.offset_min);
+                    let label = day_alert_label(a.offset_min, event.timing == "all-day");
                     blocks::still_row(&mut b.sel, &format!("alert/{}", a.id), &label).into_block()
                 })
                 .collect();
@@ -3098,6 +3098,19 @@ fn lower_first(text: &str) -> String {
     })
 }
 
+/// An alert's lead as the member reads it. An all-day item has no moment: its alert counts back
+/// from the vault's day alert time, so "at time" is "On the day, 09:00".
+fn day_alert_label(offset_min: i64, all_day: bool) -> String {
+    if all_day && offset_min == 0 {
+        fill(
+            &words::alert_on_the_day(EN),
+            &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
+        )
+    } else {
+        alert_label(offset_min)
+    }
+}
+
 fn alert_label(offset_min: i64) -> String {
     match offset_min {
         0 => words::alert_at_time(EN),
@@ -3118,7 +3131,7 @@ const REMINDER_LEADS: &[i64] = &[0, 5, 10, 15, 30, 60, 120, 1440, 2880];
 const TRAVEL_LEADS: &[i64] = &[5, 10, 15, 30, 45, 60, 90, 120];
 
 /// A lead menu: None, the presets, and the loaded lead when it is none of them.
-fn lead_options(selected: &str, presets: &[i64]) -> Vec<wire::RoomOption> {
+fn lead_options(selected: &str, presets: &[i64], all_day: bool) -> Vec<wire::RoomOption> {
     let mut leads = presets.to_vec();
     if let Ok(own) = selected.parse::<i64>()
         && !leads.contains(&own)
@@ -3133,7 +3146,7 @@ fn lead_options(selected: &str, presets: &[i64]) -> Vec<wire::RoomOption> {
     )];
     options.extend(leads.into_iter().map(|lead| {
         let code = lead.to_string();
-        blocks::option(&code, &alert_label(lead), selected == code)
+        blocks::option(&code, &day_alert_label(lead, all_day), selected == code)
     }));
     options
 }
@@ -3972,7 +3985,7 @@ impl EventForm {
     fn new_event(day: Option<String>) -> Self {
         Self {
             initial_day: day,
-            alert: "15".to_owned(),
+            alert: "10".to_owned(),
             ..Self::blank()
         }
     }
@@ -4562,10 +4575,13 @@ impl RoomScreen for EventForm {
             "alert",
             &words::field_reminder(EN),
             wire::RoomChoiceStyle::Menu,
-            lead_options(&self.alert, REMINDER_LEADS),
+            lead_options(&self.alert, REMINDER_LEADS, self.all_day),
         );
         if self.all_day {
-            reminder = reminder.hint(&words::reminder_no_time_hint(EN));
+            reminder = reminder.hint(&fill(
+                &words::all_day_alert_hint(EN),
+                &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
+            ));
         }
         fields.push(reminder.build());
         fields.push(
@@ -4574,7 +4590,7 @@ impl RoomScreen for EventForm {
                 "alert2",
                 &words::field_reminder_second(EN),
                 wire::RoomChoiceStyle::Menu,
-                lead_options(&self.alert2, REMINDER_LEADS),
+                lead_options(&self.alert2, REMINDER_LEADS, self.all_day),
             )
             .build(),
         );
@@ -4609,7 +4625,7 @@ impl RoomScreen for EventForm {
                 "travel",
                 &words::field_travel(EN),
                 wire::RoomChoiceStyle::Menu,
-                lead_options(&self.travel, TRAVEL_LEADS),
+                lead_options(&self.travel, TRAVEL_LEADS, false),
             )
             .build(),
         );
@@ -5547,5 +5563,17 @@ mod occurrence_time_tests {
             event_segment(&event, "2026-06-18", &MemberUtcDoor),
             Some((120, 180, "02:00".to_owned(), false))
         );
+    }
+}
+
+#[cfg(test)]
+mod day_alert_tests {
+    use super::{EventForm, day_alert_label};
+
+    #[test]
+    fn an_all_day_alert_sounds_on_the_day_and_a_new_event_warns_ten_minutes_before() {
+        assert_eq!(day_alert_label(0, true), "On the day, 09:00");
+        assert_eq!(day_alert_label(0, false), "At time");
+        assert_eq!(EventForm::new_event(None).alert, "10");
     }
 }
