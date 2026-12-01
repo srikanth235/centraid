@@ -265,8 +265,8 @@ A canvas is a `RoomBlock` arm that owns the room's scrolling area. At most one p
 
 | Canvas | Takes | Draws | Events back | Boundary |
 | --- | --- | --- | --- | --- |
-| `calendar_grid` | `view` (day, week, month, list, year), `anchor_day`, `days[]` each with `items[]` (event, task or person date: `time_label`, `all_day`, minutes, `done`, `overdue`, `needs_reply`), `now_minute`, step and Today selectors | The time grid of the view, the now line, dated reminders inline | `calendar_day` (pick), `calendar_create` (long-press an empty slot: day, minute), taps on items and keys | The view picker, stepper and "Needs reply" filter are blocks around it; no drag-to-move in v0 |
-| `photo_grid` | `zoom` (years, months, all; unspecified on album, place and viewer grids, which draw no zoom pill), `sections[]` (`heading` the month on its first run, `day` the run's day at All) of `tiles[]` (`thumb.ref`, `aspect_milli`, `starred`, `selected`), `next_page_selector_id`, optional `viewer` (`toolbar[]` verbs with `on`, "…" `menu`, `details[]`, and `title`, `subtitle`, `close_selector_id` for the viewer's own bar) | The justified grid with month and day headings and the floating zoom pill on the Library root (canvas selector `photo-grid-zoom`); the viewer (its own bar of Close, centred day and time · place, and menu in place of the system bar; paging, pinch zoom, the glass toolbar, details sheet, slideshow) | `photo_zoom`, `photo_page`, taps; selection through `RoomTap` | Only library photos (`parent_id IS NULL`); Places is a list of rows, not a map |
+| `calendar_grid` | `view` (day, week, month, list, year), `anchor_day`, `days[]` each with `items[]` (event, task or person date: `time_label`, `all_day`, minutes, `done`, `overdue`, `needs_reply`, which marks a tentative event), `now_minute`, step and Today selectors | The time grid of the view, the now line, dated reminders inline | `calendar_day` (pick), `calendar_create` (long-press an empty slot: day, minute), taps on items and keys | The view picker and stepper are blocks around it; no drag-to-move in v0 |
+| `photo_grid` | `zoom` (years, months, all; unspecified on album, place and viewer grids, which draw no zoom pill), `sections[]` (`heading` the month on its first run, `day` the run's day at All) of `tiles[]` (`thumb.ref`, `aspect_milli`, `starred`, `selected`), `next_page_selector_id`, optional `viewer` (`toolbar[]` verbs with `on`, "…" `menu`, `details[]`, and `title`, `subtitle`, `close_selector_id` for the viewer's own bar) | The justified grid with month and day headings and the floating zoom pill on the Library root (canvas selector `photo-grid-zoom`); the viewer (its own bar of Close, centred day and time · place, and menu in place of the system bar; paging, pinch zoom, the glass toolbar, details sheet, slideshow) | `photo_zoom`, `photo_page`, taps; selection through `RoomTap` | Only library photos (`parent_id IS NULL`); Places is cover cards, not a map |
 | `note_editor` | `title`, `body` (Markdown text), `rich[]` (the body as `prose.rich` lines, links resolved through the note's mentions), `rev`, `base_revision_id`, `autosave`, `suggest` (`[[`/`@` candidates), `assets[]`, `read_only`, `focused` (a new, empty note) | The body drawn from `rich` until the member taps into it, then the Markdown text to edit; its formatting accessory and inline attachments | `note_edit` (text, `seq`), `note_trigger`, taps on suggestions, chips and checkboxes (a checkbox flips its line and saves) | Autosave is Rust's; the body is plain text the vault stores, nothing native keeps a second copy |
 | `chart` | `series[]` (`mark` line, bar, area or point; `points[]` with finished `x_label`/`y_label`, optional `y_low`/`y_high`), `x_ticks`, `y_ticks`, `rules[]`, `summary` (a11y), `readout_point_id` | One mark set shared by Money's charts and Health's trends | `chart_scrub` (a point id) | Every label is finished by Rust; the canvas keeps no unit or currency logic |
 
@@ -341,7 +341,7 @@ One scheduler in core ([`crates/core/src/notify`](../../../crates/core/src/notif
 | Imported dates | Silent until the member asks: a follower never writes a `reminder` row (N20) |
 | Trash and purge | **Cancel the pending notification and remove the already-delivered banner** (`removeDeliveredNotifications`; `NotificationManager.cancel`) |
 | Widgets | Rewritten on every commit that changes what they show (D6), so a trash or purge clears them at once |
-| Platform limit | The scheduler registers the soonest alerts that fit the platform's pending cap and refills on every commit and launch |
+| Platform limit | The scheduler registers the soonest alerts that fit the platform's pending cap and refills on every commit and launch. When more are due than fit, the last slot is "Reminders paused", sounding with the last alert held; opening Centraid refills the cap |
 | Payload | `centraid://open/<kind>/<id>`, plus action ids `done` and `snooze`; categories per `reminder_target` kind. No `Route` in any payload (D4) |
 
 ## 10. Device store (D1–D13)
@@ -417,7 +417,7 @@ Where the plan left a choice, the safest was taken. Reverse by editing this page
 | Locker items on a timeline | Not a section; they show in `linked` |
 | Photos and Docs sections of a timeline | Library only (`parent_id IS NULL`) |
 | Timeline headings | No counts |
-| Places | A list of place rows; no map canvas |
+| Places | Named-place cover cards; no map |
 | Calendar | No drag to move an event in v0 |
 | Events from the shell | `RoomEvent` carries only member events; appeared, left, timers, data changes and effect results stay on the envelope's `ScreenEvent` |
 | `account.remember_layout`, `thread.settle_proposal`, `locker.counts` | System: called by the import flow, the assistant's turn and reads |

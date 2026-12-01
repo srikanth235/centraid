@@ -71,6 +71,13 @@ impl Words for English {
         ("An item in Locker expires soon".to_owned(), String::new())
     }
 
+    fn paused(&self) -> (String, String) {
+        (
+            "Reminders paused".to_owned(),
+            "Open Centraid to keep reminders coming.".to_owned(),
+        )
+    }
+
     fn done_label(&self) -> String {
         "Done".to_owned()
     }
@@ -730,7 +737,11 @@ fn the_platform_cap_is_filled_with_the_soonest_and_refilled_as_they_pass() {
     });
     let first = world.set(&scheduler, NOW);
     let fires: Vec<i64> = first.all.iter().map(|each| each.fire_at_ms).collect();
-    assert_eq!(fires, [NOW + DAY, NOW + 2 * DAY, NOW + 3 * DAY]);
+    assert_eq!(
+        fires,
+        [NOW + DAY, NOW + 2 * DAY, NOW + 2 * DAY],
+        "two alerts held, the last slot says reminders are paused"
+    );
     assert!(
         world.again(&scheduler, NOW).is_none(),
         "nothing moved, nothing is said"
@@ -739,9 +750,49 @@ fn the_platform_cap_is_filled_with_the_soonest_and_refilled_as_they_pass() {
     let fires: Vec<i64> = refilled.all.iter().map(|each| each.fire_at_ms).collect();
     assert_eq!(
         fires,
-        [NOW + 2 * DAY, NOW + 3 * DAY, NOW + 4 * DAY],
+        [NOW + 2 * DAY, NOW + 3 * DAY, NOW + 3 * DAY],
         "a refresh refills the cap"
     );
+    let drained = world.set(&scheduler, NOW + 2 * DAY + 1);
+    let fires: Vec<i64> = drained.all.iter().map(|each| each.fire_at_ms).collect();
+    assert_eq!(
+        fires,
+        [NOW + 3 * DAY, NOW + 4 * DAY, NOW + 5 * DAY],
+        "once every alert fits, nothing is paused"
+    );
+}
+
+#[test]
+fn a_full_cap_ends_with_reminders_paused_at_the_last_alert_held() {
+    let world = World::new();
+    for n in 0..4_i64 {
+        let event = world.event(
+            u64::try_from(40 + n).unwrap(),
+            &centraid_vault::clock::format_iso_ms(NOW + (n + 1) * DAY),
+        );
+        world.remind(&event, 0);
+    }
+    let scheduler = Scheduler::new();
+    scheduler.launched(&wire::NotifyLaunched {
+        pending_cap: 3,
+        zone: "UTC".into(),
+        locale: "en".into(),
+    });
+    let set = world.set(&scheduler, NOW);
+    assert_eq!(set.all.len(), 3);
+    let paused = &set.all[2];
+    assert_eq!(
+        paused.notification_id,
+        centraid_core::notify::desired::paused_id(&world.vault_id())
+    );
+    assert_eq!(paused.title, "Reminders paused");
+    assert_eq!(paused.body, "Open Centraid to keep reminders coming.");
+    assert_eq!(
+        paused.fire_at_ms, set.all[1].fire_at_ms,
+        "it sounds with the last alert held, before the first one dropped"
+    );
+    assert!(paused.category_id.is_empty(), "no buttons");
+    assert_eq!(paused.thread_id, "reminders");
 }
 
 #[test]

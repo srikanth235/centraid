@@ -16,8 +16,8 @@ room app_place key="docs"
             item "Past week" #modified/week
             item "Past month" #modified/month
             item "Past year" #modified/year
-          item "Label · Any label" #filter/label
-            item "Any label" checked #label/any
+          item "Tags · Any tag" #filter/label
+            item "Any tag" checked #label/any
         section "Sort"
           item "Date changed · Newest first" checked #sort/changed-newest
           item "Date changed · Oldest first" #sort/changed-oldest

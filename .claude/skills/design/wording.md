@@ -27,6 +27,7 @@ Members read _backup device_; code and docs say _gateway_.
 | QR code (button "Scan QR code"), pairing code | square, payload |
 | this phone | this device |
 | photo | photograph |
+| Tags, tag (one word in every app: Photos, Docs, Notes, Money, Trash) | labels |
 | backed up | synced, sealed, drained, copied to the gateway |
 | Try again | Retry |
 | vault (one per phone; "Restore my vault") | vaults |

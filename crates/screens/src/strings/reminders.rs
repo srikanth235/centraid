@@ -25,6 +25,8 @@ catalog! {
     plain section_alerts = ("Alerts", "Alerts");
     plain task_noun = ("Task", "Task");
     plain alert_at_due_time = ("At due time", "At due time");
+    plain alert_on_the_day = ("On the day, {time}", "On the day, {time}");
+    plain day_alert_hint = ("A reminder for a day with no time sounds at {time} that day.", "A reminder for a day with no time sounds at {time} that day.");
     counted alert_minutes_before = ("{n} min before", "{n} min before");
     plain section_series = ("Series", "Series");
     plain section_mentioned = ("Mentioned in", "Mentioned in");
