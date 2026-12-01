@@ -635,9 +635,9 @@ impl Door for CtxDoor<'_> {
                             (!entity.created && Some(entity.id.as_str()) == target)
                                 || (entity.created
                                     && Some(entity.id.as_str()) == successor
-                                    && entity.revision_head == 0)
+                                    && entity.edit_version == 0)
                         })
-                        .map(|entity| (entity.id.clone(), Some(entity.revision_head)))
+                        .map(|entity| (entity.id.clone(), Some(entity.edit_version)))
                         .collect();
                     Some(UndoRecord::Pair {
                         command: inverse.command.to_owned(),
@@ -807,7 +807,7 @@ impl Door for CtxDoor<'_> {
                         let heads = settled_entities
                             .iter()
                             .filter(|entity| !entity.created)
-                            .map(|entity| (entity.id.clone(), Some(entity.revision_head)))
+                            .map(|entity| (entity.id.clone(), Some(entity.edit_version)))
                             .collect();
                         (!no_changes
                             && (has_targets

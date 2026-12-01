@@ -497,7 +497,17 @@ impl Drop for Spawned {
     }
 }
 
-/// Pair by secret the way a phone does.
+/// A completed pairing or claim together with the client-generated bearer token
+/// (the raw token never crosses the wire in `Paired`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairedWithToken {
+    pub token: Token,
+    pub epoch: u64,
+    pub gateway_id: GatewayId,
+}
+
+/// Pair by secret the way a phone does: generate a 32-byte random token on the
+/// client, sign its `TokenHash`, and store the token on `client` once admitted.
 ///
 /// # Errors
 ///
@@ -507,32 +517,46 @@ pub async fn pair_secret(
     identity: &ed25519_dalek::SigningKey,
     label: impl AsRef<str>,
     secret: Secret,
-) -> Result<crate::rules::wire::Paired, crate::client::ClientError> {
+) -> Result<PairedWithToken, crate::client::ClientError> {
     use crate::rules::wire::{PairKind, PairRequest, SecretBody};
     let info = client.info().await?;
     let nonce = client.nonce().await?.nonce;
-    client
-        .pair(&PairRequest {
-            vault_id: VaultId::from_bytes(identity.verifying_key().to_bytes()),
-            label: label.as_ref().to_owned(),
-            kind: PairKind::Secret,
-            nonce,
-            secret: Some(SecretBody {
-                secret,
-                signature: crate::rules::signing::sign_pair(
-                    identity,
-                    &info.gateway_id,
-                    &secret,
-                    &nonce,
-                ),
-            }),
-            claim: None,
-            read: None,
-        })
-        .await
+    let token = crate::client::generate_token()?;
+    let token_hash = token.hash();
+    let paired = client
+        .pair_with_token(
+            &PairRequest {
+                vault_id: VaultId::from_bytes(identity.verifying_key().to_bytes()),
+                label: label.as_ref().to_owned(),
+                kind: PairKind::Secret,
+                nonce,
+                token_hash,
+                secret: Some(SecretBody {
+                    secret,
+                    signature: crate::rules::signing::sign_pair(
+                        identity,
+                        &info.gateway_id,
+                        &secret,
+                        &nonce,
+                        &token_hash,
+                    ),
+                }),
+                claim: None,
+                read: None,
+            },
+            token,
+        )
+        .await?;
+    Ok(PairedWithToken {
+        token,
+        epoch: paired.epoch,
+        gateway_id: paired.gateway_id,
+    })
 }
 
-/// Claim `epoch` of the vault the way a restoring phone does, seeing `head`.
+/// Claim `epoch` of the vault the way a restoring phone does, seeing `head`:
+/// generate a 32-byte random token on the client, sign its `TokenHash`, and
+/// store the token on `client` once admitted.
 ///
 /// # Errors
 ///
@@ -543,29 +567,86 @@ pub async fn pair_claim(
     label: impl AsRef<str>,
     epoch: u64,
     head_seen: Option<Name>,
-) -> Result<crate::rules::wire::Paired, crate::client::ClientError> {
+) -> Result<PairedWithToken, crate::client::ClientError> {
     use crate::rules::wire::{ClaimBody, PairKind, PairRequest};
     let info = client.info().await?;
     let nonce = client.nonce().await?.nonce;
-    client
-        .pair(&PairRequest {
-            vault_id: VaultId::from_bytes(identity.verifying_key().to_bytes()),
-            label: label.as_ref().to_owned(),
-            kind: PairKind::Claim,
-            nonce,
-            secret: None,
-            claim: Some(ClaimBody {
-                epoch,
-                head_seen,
-                signature: crate::rules::signing::sign_claim(
-                    identity,
-                    &info.gateway_id,
+    let token = crate::client::generate_token()?;
+    let token_hash = token.hash();
+    let paired = client
+        .pair_with_token(
+            &PairRequest {
+                vault_id: VaultId::from_bytes(identity.verifying_key().to_bytes()),
+                label: label.as_ref().to_owned(),
+                kind: PairKind::Claim,
+                nonce,
+                token_hash,
+                secret: None,
+                claim: Some(ClaimBody {
                     epoch,
-                    head_seen.as_ref(),
-                    &nonce,
-                ),
-            }),
-            read: None,
-        })
-        .await
+                    head_seen,
+                    signature: crate::rules::signing::sign_claim(
+                        identity,
+                        &info.gateway_id,
+                        epoch,
+                        head_seen.as_ref(),
+                        &nonce,
+                        &token_hash,
+                    ),
+                }),
+                read: None,
+            },
+            token,
+        )
+        .await?;
+    Ok(PairedWithToken {
+        token,
+        epoch: paired.epoch,
+        gateway_id: paired.gateway_id,
+    })
+}
+
+/// Grant a read-only restore token (epoch 0) with a client-generated random
+/// token.
+///
+/// # Errors
+///
+/// Whatever the gateway refuses with.
+pub async fn pair_read(
+    client: &Client,
+    identity: &ed25519_dalek::SigningKey,
+    label: impl AsRef<str>,
+) -> Result<PairedWithToken, crate::client::ClientError> {
+    use crate::rules::wire::{PairKind, PairRequest, ReadBody};
+    let info = client.info().await?;
+    let nonce = client.nonce().await?.nonce;
+    let token = crate::client::generate_token()?;
+    let token_hash = token.hash();
+    let paired = client
+        .pair_with_token(
+            &PairRequest {
+                vault_id: VaultId::from_bytes(identity.verifying_key().to_bytes()),
+                label: label.as_ref().to_owned(),
+                kind: PairKind::Read,
+                nonce,
+                token_hash,
+                secret: None,
+                claim: None,
+                read: Some(ReadBody {
+                    signature: crate::rules::signing::sign_read(
+                        identity,
+                        &info.gateway_id,
+                        &nonce,
+                        &token_hash,
+                    ),
+                }),
+            },
+            token,
+        )
+        .await?;
+    Ok(PairedWithToken {
+        token,
+        epoch: paired.epoch,
+        gateway_id: paired.gateway_id,
+    })
 }

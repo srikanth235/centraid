@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use centraid_gateway::client::{Client, ClientError, ConnectionPath, Destination, Limits, Reach};
+use centraid_gateway::client::{
+    Client, ClientError, ConnectionPath, Destination, Limits, Reach, SelectedPath,
+};
 use centraid_gateway::rules::bundle::Frame;
 use centraid_gateway::rules::code::{Refusal, RefusalBody};
 use centraid_gateway::rules::ids::{GatewayId, Name, Token, VaultId};
@@ -83,6 +85,7 @@ async fn direct_quic_reuses_one_connection_and_reports_direct_path() {
     assert_eq!(phone.dials(), 1, "one QUIC connection for all RPCs");
     assert_eq!(gateway.cable().connections() - accepted_before, 1);
     assert_eq!(phone.connection_path(), Some(ConnectionPath::Direct));
+    assert_eq!(phone.selected_path(), SelectedPath::Direct);
 
     gateway.shutdown().await;
 }
@@ -115,10 +118,12 @@ async fn relayed_quic_works_through_local_iroh_relay_and_reports_relayed_path() 
         custom_relay: true,
     };
     let first = Client::first_contact(&dest);
+    assert_eq!(first.selected_path(), SelectedPath::Unknown);
     first.set_relay_only(true);
     let info = first.info().await.expect("info over relay");
     assert_eq!(info.gateway_id, gateway.endpoint_id);
     assert_eq!(first.connection_path(), Some(ConnectionPath::Relayed));
+    assert_eq!(first.selected_path(), SelectedPath::CustomRelay);
 
     let key = ed25519_dalek::SigningKey::from_bytes(&[77; 32]);
     let vault = VaultId::from_bytes(key.verifying_key().to_bytes());
@@ -145,6 +150,7 @@ async fn relayed_quic_works_through_local_iroh_relay_and_reports_relayed_path() 
         f.bytes
     );
     assert_eq!(phone.connection_path(), Some(ConnectionPath::Relayed));
+    assert_eq!(phone.selected_path(), SelectedPath::CustomRelay);
 
     gateway.shutdown().await;
     let _ = relay_server.shutdown().await;

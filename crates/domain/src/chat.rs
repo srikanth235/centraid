@@ -543,7 +543,7 @@ pub const KINDS: &[ChatKind] = &[
             ChatField {
                 name: "transfer",
                 kind: "text",
-                source: ("txn", "transfer_peer_id"),
+                source: ("transfer", "inflow_id"),
                 unit: None,
                 values: &[],
             },

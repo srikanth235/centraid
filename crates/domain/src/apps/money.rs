@@ -740,12 +740,12 @@ pub const RECURRING_OBSERVATIONS: Read<RecurringObservation> = read(
               WHERE t.account_id = :account AND t.entered = 'statement' \
                 AND t.status = 'posted' AND e.deleted_at IS NULL \
                 AND t.amount_minor < 0 \
-                AND t.transfer_peer_id IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
                 AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
                 AND (:after_day IS NULL OR (t.posted_on, t.id) < (:after_day, :after_id)) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: RECURRING_PARAMS,
-        reads: &["txn"],
+        reads: &["txn", "transfer"],
         across: &["entity", "account"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("day", "after_day"), desc_id("id", "after_id")],
@@ -951,7 +951,8 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
                       ORDER BY s.position LIMIT 1) AS category_id, \
                      (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
                       WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
-                     (t.transfer_peer_id IS NOT NULL) AS transfer \
+                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
+                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id)) AS transfer \
               FROM txn t INDEXED BY txn_by_day \
               JOIN entity e ON e.id = t.id \
               JOIN account a ON a.id = t.account_id \
@@ -959,7 +960,7 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
               WHERE e.deleted_at IS NULL AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: &[],
-        reads: &["txn", "account", "txn_split"],
+        reads: &["txn", "account", "txn_split", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -987,7 +988,8 @@ pub const TXN_ACTIVITY_FILTERED: Read<TxnSummary> = read(
                       ORDER BY s.position LIMIT 1) AS category_id, \
                      (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
                       WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
-                     (t.transfer_peer_id IS NOT NULL) AS transfer \
+                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
+                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id)) AS transfer \
               FROM txn t INDEXED BY txn_by_day \
               JOIN entity e ON e.id = t.id \
               JOIN account a ON a.id = t.account_id \
@@ -1006,7 +1008,7 @@ pub const TXN_ACTIVITY_FILTERED: Read<TxnSummary> = read(
                 AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: FILTERED_ACTIVITY_PARAMS,
-        reads: &["txn", "txn_split", "account"],
+        reads: &["txn", "txn_split", "account", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -1027,7 +1029,8 @@ pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
                       ORDER BY s.position LIMIT 1) AS category_id, \
                      (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
                       WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
-                     (t.transfer_peer_id IS NOT NULL) AS transfer \
+                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
+                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id)) AS transfer \
               FROM txn t INDEXED BY txn_by_account_day \
               JOIN entity e ON e.id = t.id \
               JOIN account a ON a.id = t.account_id \
@@ -1036,7 +1039,7 @@ pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
                 AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: ACCOUNT_PARAM,
-        reads: &["txn", "account", "txn_split"],
+        reads: &["txn", "account", "txn_split", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -1057,7 +1060,8 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
                       ORDER BY s.position LIMIT 1) AS category_id, \
                      (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \
                       WHERE s.txn_id = t.id ORDER BY s.position LIMIT 1) AS category_title, \
-                     (t.transfer_peer_id IS NOT NULL) AS transfer \
+                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
+                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id)) AS transfer \
               FROM txn_split s INDEXED BY txn_split_by_category \
               JOIN txn t ON t.id = s.txn_id \
               JOIN entity e ON e.id = t.id \
@@ -1068,7 +1072,7 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
               GROUP BY s.txn_id \
               ORDER BY s.txn_id DESC LIMIT :n",
         params: CATEGORY_PARAM,
-        reads: &["txn_split", "txn", "account"],
+        reads: &["txn_split", "txn", "account", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc_id("id", "after_id")],
@@ -1146,16 +1150,19 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
                      ta.amount_minor AS a_minor, tb.amount_minor AS b_minor, \
                      aa.currency AS a_currency, ab.currency AS b_currency, \
                      ta.posted_on AS a_day, tb.posted_on AS b_day \
-              FROM txn t \
-              JOIN txn ta ON ta.id = CASE WHEN t.id < t.transfer_peer_id THEN t.id ELSE t.transfer_peer_id END \
-              JOIN txn tb ON tb.id = CASE WHEN t.id < t.transfer_peer_id THEN t.transfer_peer_id ELSE t.id END \
-              JOIN entity ea ON ea.id = ta.id JOIN account aa ON aa.id = ta.account_id \
-              JOIN entity eb ON eb.id = tb.id JOIN account ab ON ab.id = tb.account_id \
-              WHERE t.id = :txn AND t.transfer_peer_id IS NOT NULL \
-                AND ea.deleted_at IS NULL AND eb.deleted_at IS NULL \
+              FROM ( \
+                  SELECT outflow_id, inflow_id FROM transfer WHERE outflow_id = :txn \
+                  UNION ALL \
+                  SELECT outflow_id, inflow_id FROM transfer WHERE inflow_id = :txn \
+              ) tr \
+              CROSS JOIN txn ta ON ta.id = tr.outflow_id \
+              CROSS JOIN txn tb ON tb.id = tr.inflow_id \
+              CROSS JOIN entity ea ON ea.id = ta.id CROSS JOIN account aa ON aa.id = ta.account_id \
+              CROSS JOIN entity eb ON eb.id = tb.id CROSS JOIN account ab ON ab.id = tb.account_id \
+              WHERE ea.deleted_at IS NULL AND eb.deleted_at IS NULL \
               LIMIT 3",
         params: TXN_PARAM,
-        reads: &["txn", "account"],
+        reads: &["transfer", "txn", "account"],
         across: &["entity"],
         bound: 2,
         cursor: &[],
@@ -1175,10 +1182,13 @@ pub const SPENDING_BY_CATEGORY: Read<SpendingTotal> = read(
               WHERE a.currency > :after_currency AND s.category_id = :category \
                 AND t.account_id = a.id \
                 AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND t.status = 'posted' AND t.transfer_peer_id IS NULL AND e.deleted_at IS NULL \
+                AND t.status = 'posted' \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id) \
+                AND e.deleted_at IS NULL \
               GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
         params: SPENDING_PARAMS,
-        reads: &["txn_split", "txn", "account"],
+        reads: &["txn_split", "txn", "account", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("currency", "after_currency")],
@@ -1196,12 +1206,13 @@ pub const SPENDING_UNCATEGORIZED: Read<SpendingTotal> = read(
               CROSS JOIN txn t INDEXED BY txn_by_account_day ON t.account_id = a.id \
               CROSS JOIN entity e ON e.id = t.id \
               WHERE a.currency > :after_currency AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND t.status = 'posted' AND t.amount_minor < 0 AND t.transfer_peer_id IS NULL \
+                AND t.status = 'posted' AND t.amount_minor < 0 \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
                 AND e.deleted_at IS NULL \
                 AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
               GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
         params: WINDOW_PARAMS,
-        reads: &["txn", "account", "txn_split"],
+        reads: &["txn", "account", "txn_split", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("currency", "after_currency")],
@@ -1221,10 +1232,13 @@ pub const CASHFLOW_WINDOW: Read<CashflowTotal> = read(
               CROSS JOIN txn t INDEXED BY txn_by_account_day ON t.account_id = a.id \
               CROSS JOIN entity e ON e.id = t.id \
               WHERE a.currency > :after_currency AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND t.status = 'posted' AND t.transfer_peer_id IS NULL AND e.deleted_at IS NULL \
+                AND t.status = 'posted' \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id) \
+                AND e.deleted_at IS NULL \
               GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
         params: WINDOW_PARAMS,
-        reads: &["txn", "account"],
+        reads: &["txn", "account", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("currency", "after_currency")],
@@ -1394,15 +1408,15 @@ pub const TRANSFERS: Read<TransferPair> = read(
                      ta.amount_minor AS a_minor, tb.amount_minor AS b_minor, \
                      aa.currency AS a_currency, ab.currency AS b_currency, \
                      ta.posted_on AS a_day, tb.posted_on AS b_day \
-              FROM txn tb INDEXED BY txn_by_transfer_peer \
-              CROSS JOIN txn ta ON ta.id = tb.transfer_peer_id \
+              FROM transfer tr \
+              CROSS JOIN txn ta ON ta.id = tr.outflow_id \
+              CROSS JOIN txn tb ON tb.id = tr.inflow_id \
               CROSS JOIN entity ea ON ea.id = ta.id CROSS JOIN account aa ON aa.id = ta.account_id \
               CROSS JOIN entity eb ON eb.id = tb.id CROSS JOIN account ab ON ab.id = tb.account_id \
-              WHERE tb.transfer_peer_id IS NOT NULL AND tb.transfer_peer_id < tb.id \
-                AND ea.deleted_at IS NULL AND eb.deleted_at IS NULL AND tb.transfer_peer_id < :after_id \
-              ORDER BY tb.transfer_peer_id DESC LIMIT :n",
+              WHERE ea.deleted_at IS NULL AND eb.deleted_at IS NULL AND tr.outflow_id < :after_id \
+              ORDER BY tr.outflow_id DESC LIMIT :n",
         params: &[],
-        reads: &["txn", "account"],
+        reads: &["transfer", "txn", "account"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc_id("a_id", "after_id")],

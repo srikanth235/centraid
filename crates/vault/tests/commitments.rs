@@ -172,12 +172,13 @@ fn runs_of_hex(text: &str) -> Vec<&str> {
 /// version that kept an earlier document, and a Locker field that is a sealed file.
 fn populate_every_blob_column(w: &World) {
     let at = "2026-03-01T09:00:00.000Z";
+    let at_ms = centraid_vault::clock::parse_iso_ms(at).expect("valid instant");
     let hash = |label: &str| centraid_vault::blob::content_digest(label.as_bytes());
+    let id_hex = |s: &str| hex::encode(centraid_vault::id::parse_id_bytes(s).expect("valid id"));
     let note = w.note("Trip");
     let person = w.person("Ada");
     let document = w.made(Kind::Document, "Doc");
     let photo = w.made(Kind::Photo, "Photo");
-    let album = w.container("album", "Album");
     let thread = w.made(Kind::Thread, "Chat");
     let item = w.made(Kind::LockerItem, "Passport");
     let c = |sql: String| {
@@ -186,44 +187,51 @@ fn populate_every_blob_column(w: &World) {
             .unwrap_or_else(|error| panic!("{error}: {sql}"));
     };
     for label in [
-        "cover", "avatar", "doc", "doc2", "photo", "motion", "asset", "orig", "d-out", "thumb",
-        "sealed",
+        "avatar", "doc", "doc2", "photo", "motion", "asset", "orig", "d-out", "thumb", "sealed",
     ] {
         c(format!(
-            "INSERT INTO blob (hash, size) VALUES ('{}', 1)",
+            "INSERT INTO blob (hash, size) VALUES (X'{}', 1)",
             hash(label)
         ));
     }
+    let (person_hx, doc_hx, photo_hx, note_hx, thread_hx, item_hx) = (
+        id_hex(&person),
+        id_hex(&document),
+        id_hex(&photo),
+        id_hex(&note),
+        id_hex(&thread),
+        id_hex(&item),
+    );
+    let asset_hx = id_hex(&w.mint());
+    let field_hx = id_hex(&w.mint());
     c(format!(
-        "UPDATE container SET cover = '{}' WHERE id = '{album}'",
-        hash("cover")
-    ));
-    c(format!(
-        "UPDATE person SET avatar = '{}' WHERE id = '{person}'",
+        "UPDATE person SET avatar = X'{}' WHERE id = X'{person_hx}'",
         hash("avatar")
     ));
     c(format!(
-        "INSERT INTO document (id, blob, media_type) VALUES ('{document}', '{}', 'text/plain')",
+        "INSERT INTO document (id, blob, media_type) VALUES (X'{doc_hx}', X'{}', 'text/plain')",
         hash("doc")
     ));
     // Replacing the bytes makes a version that names the earlier ones: a `revision_blob` row.
+    let doc_bytes = centraid_vault::id::parse_id_bytes(&document).expect("doc id");
+    let doc2_bytes = centraid_vault::blob::require_hash("blob", &hash("doc2")).expect("doc2 hash");
     w.vault()
         .commit(|tx| {
             tx.connection().execute(
                 "UPDATE document SET blob = ?2 WHERE id = ?1",
-                [&document, &hash("doc2")],
+                rusqlite::params![doc_bytes.as_slice(), doc2_bytes.as_slice()],
             )?;
             tx.touch(&document, at)
         })
         .expect("replaces");
     c(format!(
-        "INSERT INTO photo (id, blob, media_type, form, motion_blob) VALUES ('{photo}', '{}', 'image/jpeg', 'photo', '{}')",
+        "INSERT INTO photo (id, blob, media_type, form, motion_blob, effective_at) VALUES (X'{photo_hx}', X'{}', 'image/jpeg', 'photo', X'{}', {at_ms})",
         hash("photo"),
         hash("motion")
     ));
     c(format!(
         "INSERT INTO note_asset (id, note_id, blob, name, media_type, position)
-         VALUES ('as-1', '{note}', '{}', 'map.png', 'image/png', 1)",
+         VALUES (X'{asset_hx}', X'{note_hx}', X'{}', 'map.png', 'image/png', 1)",
         hash("asset")
     ));
     w.commit(|tx| {
@@ -237,19 +245,19 @@ fn populate_every_blob_column(w: &World) {
         )
     });
     c(format!(
-        "INSERT INTO thread (id) VALUES ('{thread}');
+        "INSERT INTO thread (id) VALUES (X'{thread_hx}');
          INSERT INTO message (thread_id, ordinal, role, text, outcome, created_at, updated_at)
-         VALUES ('{thread}', 0, 'user', 'look', 'sent', '{at}', '{at}');
+         VALUES (X'{thread_hx}', 0, 'user', 'look', 'sent', {at_ms}, {at_ms});
          INSERT INTO message_attachment (thread_id, ordinal, position, form, label, thumb)
-         VALUES ('{thread}', 0, 0, 'image', 'pasted.png', '{}')",
+         VALUES (X'{thread_hx}', 0, 0, 'image', 'pasted.png', X'{}')",
         hash("thumb")
     ));
     c(format!(
-        "INSERT INTO locker_key (id, key_id, created_at) VALUES (1, 'k1', '{at}');
-         INSERT INTO locker_item (id, type) VALUES ('{item}', 'document');
-         INSERT INTO locker_item_field (id, item_id, label, kind, value_sealed, value_blob, key_id,
+        "INSERT INTO locker_key (key_id, created_at) VALUES ('k1', {at_ms});
+         INSERT INTO locker_item (id, type) VALUES (X'{item_hx}', 'document');
+         INSERT INTO locker_item_field (id, item_id, item_type, label, kind, value_sealed, value_blob, key_id,
                                         value_set_at, created_at, updated_at)
-         VALUES ('f-file', '{item}', 'Scan', 'file', 'lk1:AAAA', '{}', 'k1', '{at}', '{at}', '{at}')",
+         VALUES (X'{field_hx}', X'{item_hx}', 'document', 'Scan', 'file', 'lk1:AAAA', X'{}', 'k1', {at_ms}, {at_ms}, {at_ms})",
         hash("sealed")
     ));
 }
@@ -270,29 +278,52 @@ fn every_hash_in_the_file_sits_in_a_foreign_key_into_blob() {
         for table in tables(connection) {
             let sql = table_sql(connection, &table);
             assert_eq!(
-                sql.contains("length(hash) = 64"),
+                sql.contains("length(hash) = 32"),
                 table == "blob",
                 "{table}: only `blob` states what a hash is; every other table references it"
             );
         }
-        // What the rows say: every cell of every table that holds a run of 64 lowercase hex
-        // characters, in a column, in JSON (a version's state, a record, a card) or in a sealed
-        // value alike, is in a declared column (and `blob.hash`).
+        // What the rows say: every cell of every table that holds a 32-byte blob hash (or a run
+        // of 64 lowercase hex characters in TEXT/JSON/sealed values) is in a declared column (and
+        // `blob.hash`, `vault.match_secret`, `source_fingerprint.fingerprint`).
         let mut populated = BTreeSet::new();
         for table in tables(connection) {
-            let columns: Vec<String> = connection
-                .prepare("SELECT name FROM pragma_table_xinfo(?1) WHERE hidden = 0 OR hidden = 2")?
-                .query_map([&table], |row| row.get::<_, String>(0))?
+            let columns: Vec<(String, String)> = connection
+                .prepare(
+                    "SELECT name, type FROM pragma_table_xinfo(?1) WHERE hidden = 0 OR hidden = 2",
+                )?
+                .query_map([&table], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
                 .collect::<rusqlite::Result<_>>()?;
-            for column in columns {
-                let mut statement = connection.prepare(&format!(
-                    "SELECT CAST(\"{column}\" AS TEXT) FROM \"{table}\" WHERE \"{column}\" IS NOT NULL"
-                ))?;
-                let values = statement
-                    .query_map([], |row| row.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                if values.iter().any(|value| !runs_of_hex(value).is_empty()) {
-                    populated.insert((table.clone(), column));
+            for (column, declared_type) in columns {
+                if declared_type.eq_ignore_ascii_case("BLOB") {
+                    if matches!(
+                        (table.as_str(), column.as_str()),
+                        ("vault", "match_secret") | ("source_fingerprint", "fingerprint")
+                    ) {
+                        continue;
+                    }
+                    let has_32: bool = connection.query_row(
+                        &format!(
+                            "SELECT EXISTS (SELECT 1 FROM \"{table}\" WHERE length(\"{column}\") = 32)"
+                        ),
+                        [],
+                        |row| row.get(0),
+                    )?;
+                    if has_32 {
+                        populated.insert((table.clone(), column));
+                    }
+                } else {
+                    let mut statement = connection.prepare(&format!(
+                        "SELECT CAST(\"{column}\" AS TEXT) FROM \"{table}\" WHERE \"{column}\" IS NOT NULL"
+                    ))?;
+                    let values = statement
+                        .query_map([], |row| row.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    if values.iter().any(|value| !runs_of_hex(value).is_empty()) {
+                        populated.insert((table.clone(), column));
+                    }
                 }
             }
         }
@@ -576,6 +607,25 @@ fn the_lookup_seeds_equal_the_rust_lists_that_mirror_them() {
             .map(|code| (*code).to_owned())
             .collect(),
         "`ITEM_TYPES` is the `locker_type` lookup"
+    );
+    let seeded_builtins = words(
+        &w,
+        "SELECT item_type || '/' || field_key || '/' || kind || '/' || single FROM locker_builtin_field",
+    );
+    let rust_builtins: std::collections::BTreeSet<String> =
+        centraid_vault::commands::locker::schema::ITEM_TYPES
+            .iter()
+            .flat_map(|item_type| {
+                centraid_vault::commands::locker::schema::built_ins(item_type)
+                    .into_iter()
+                    .map(move |b| {
+                        format!("{item_type}/{}/{}/{}", b.key, b.kind, i64::from(b.single))
+                    })
+            })
+            .collect();
+    assert_eq!(
+        seeded_builtins, rust_builtins,
+        "`locker_builtin_field` seeds equal `locker::schema::built_ins`"
     );
 }
 
@@ -954,6 +1004,11 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("note", "body", Text::Found),
     ("note", "mood", Text::Found),
     (
+        "note",
+        "sort_title",
+        Text::Not("derived from the title for ordering"),
+    ),
+    (
         "task_section",
         "title",
         Text::Not(
@@ -976,6 +1031,11 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("photo", "burst", Text::Not("a group key the camera minted")),
     ("account", "currency", Text::Not("an ISO code")),
     ("txn", "original_currency", Text::Not("an ISO code")),
+    (
+        "rule",
+        "match_text",
+        Text::Not("a rule pattern matched against statement lines, not searchable member text"),
+    ),
     (
         "rule",
         "display_name",
@@ -1010,11 +1070,6 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("locker_item_field", "value_sealed", Text::Sealed),
     (
         "locker_item_field",
-        "field_key",
-        Text::Not("a built-in field's key, a token"),
-    ),
-    (
-        "locker_item_field",
         "section",
         Text::Not("a field's group name; out of search by owner decision D11"),
     ),
@@ -1040,11 +1095,6 @@ const TEXT: &[(&str, &str, Text)] = &[
         "algorithm",
         Text::Not("a signature algorithm name"),
     ),
-    (
-        "edge",
-        "rel",
-        Text::Not("a relation: the vocabulary is `edge_shape`, which a trigger holds the edge to"),
-    ),
     ("txn", "memo", Text::Found),
     ("txn_split", "memo", Text::Found),
     ("revision", "body", Text::Found),
@@ -1054,11 +1104,6 @@ const TEXT: &[(&str, &str, Text)] = &[
         Text::Not(
             "a reading is not an item a member searches: no title, never queued for the index",
         ),
-    ),
-    (
-        "search_owed",
-        "after",
-        Text::Not("a cursor in id order over what a label feeds, not prose"),
     ),
     (
         "alert",
@@ -1217,13 +1262,14 @@ fn vault_with_plannable_rows(path: &std::path::Path) -> centraid_vault::Vault {
     vault.found("Stats", "Stats Owner").expect("founds it");
     for n in 0..200 {
         let id = vault.ids().next();
+        let id_bytes = centraid_vault::id::parse_id_bytes(&id).expect("valid id");
         let title = format!("Stats note {n}");
         vault
             .commit(|tx| {
                 tx.insert_entity(&id, Kind::Note, &title, "2026-03-01T09:00:00.000Z")?;
                 tx.connection().execute(
                     "INSERT INTO note (id, body) VALUES (?1, 'searchable words')",
-                    [&id],
+                    [id_bytes.as_slice()],
                 )?;
                 Ok(())
             })
@@ -1255,13 +1301,15 @@ fn assert_entity_statistics(path: &std::path::Path) {
 }
 
 fn updated_at(vault: &centraid_vault::Vault, id: &str) -> String {
+    let id_bytes = centraid_vault::id::parse_id_bytes(id).expect("valid id");
     vault
         .read(|connection| {
-            Ok(connection.query_row(
+            let ms: i64 = connection.query_row(
                 "SELECT updated_at FROM entity WHERE id = ?1",
-                [id],
+                [id_bytes.as_slice()],
                 |row| row.get(0),
-            )?)
+            )?;
+            Ok(centraid_vault::clock::format_iso_ms(ms))
         })
         .expect("reads the timestamp")
 }
@@ -1274,6 +1322,9 @@ fn a_noop_write_touches_nothing_and_a_mixed_commit_shares_one_instant() {
     let event = vault.ids().next();
     let note = vault.ids().next();
     let other = vault.ids().next();
+    let event_bytes = centraid_vault::id::parse_id_bytes(&event).expect("event id");
+    let note_bytes = centraid_vault::id::parse_id_bytes(&note).expect("note id");
+    let other_bytes = centraid_vault::id::parse_id_bytes(&other).expect("other id");
     vault
         .commit(|tx| {
             let connection = tx.connection();
@@ -1281,12 +1332,18 @@ fn a_noop_write_touches_nothing_and_a_mixed_commit_shares_one_instant() {
             connection.execute(
                 "INSERT INTO event (id, starts, timing, rule)
                  VALUES (?1, '2026-03-02', 'all-day', 'FREQ=WEEKLY')",
-                [&event],
+                [event_bytes.as_slice()],
             )?;
             tx.insert_entity(&note, Kind::Note, "Note", AT)?;
-            connection.execute("INSERT INTO note (id, body) VALUES (?1, 'same')", [&note])?;
+            connection.execute(
+                "INSERT INTO note (id, body) VALUES (?1, 'same')",
+                [note_bytes.as_slice()],
+            )?;
             tx.insert_entity(&other, Kind::Note, "Other", AT)?;
-            connection.execute("INSERT INTO note (id, body) VALUES (?1, 'same')", [&other])?;
+            connection.execute(
+                "INSERT INTO note (id, body) VALUES (?1, 'same')",
+                [other_bytes.as_slice()],
+            )?;
             Ok(())
         })
         .expect("a series and two notes");
@@ -1295,12 +1352,12 @@ fn a_noop_write_touches_nothing_and_a_mixed_commit_shares_one_instant() {
         vault
             .commit(|tx| {
                 let changed = tx.connection().execute(
-                    "INSERT INTO occurrence (series_id, series_timing, original_start, starts, timing)
-                     VALUES (?1, 'all-day', '2026-03-09', ?2, 'all-day')
+                    "INSERT INTO occurrence (series_id, original_start, starts, timing)
+                     VALUES (?1, '2026-03-09', ?2, 'all-day')
                      ON CONFLICT (series_id, original_start)
                      DO UPDATE SET starts = excluded.starts
                      WHERE occurrence.starts IS NOT excluded.starts",
-                    rusqlite::params![&event, starts],
+                    rusqlite::params![event_bytes.as_slice(), starts],
                 )?;
                 if changed > 0 {
                     tx.touch(&event, &w.scratch.clock.now_text())?;
@@ -1322,8 +1379,10 @@ fn a_noop_write_touches_nothing_and_a_mixed_commit_shares_one_instant() {
     );
     vault
         .commit(|tx| {
-            tx.connection()
-                .execute("UPDATE note SET body = 'same' WHERE id = ?1", [&note])?;
+            tx.connection().execute(
+                "UPDATE note SET body = 'same' WHERE id = ?1",
+                [note_bytes.as_slice()],
+            )?;
             Ok(())
         })
         .expect("a no-op host update");
@@ -1338,8 +1397,10 @@ fn a_noop_write_touches_nothing_and_a_mixed_commit_shares_one_instant() {
     vault
         .commit(|tx| {
             tx.touch(&note, &before)?;
-            tx.connection()
-                .execute("UPDATE note SET body = 'changed' WHERE id = ?1", [&other])?;
+            tx.connection().execute(
+                "UPDATE note SET body = 'changed' WHERE id = ?1",
+                [other_bytes.as_slice()],
+            )?;
             Ok(())
         })
         .expect("a mixed commit");

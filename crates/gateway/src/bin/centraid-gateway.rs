@@ -104,6 +104,11 @@ enum Command {
         #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
         data_dir: PathBuf,
     },
+    /// Rebuild state.db from intact packfiles and verified signed journal records.
+    RebuildCatalog {
+        #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
+        data_dir: PathBuf,
+    },
     /// Ask a running gateway whether it is up, authenticating its EndpointId.
     Health {
         /// Read this gateway's EndpointId and last bound address from this data directory.
@@ -211,6 +216,7 @@ async fn main() -> anyhow::Result<()> {
             &verb,
         ),
         Command::Scrub { data_dir } => scrub(&data_dir),
+        Command::RebuildCatalog { data_dir } => rebuild_catalog(&data_dir),
         Command::Health {
             data_dir,
             addr,
@@ -237,6 +243,23 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
+fn rebuild_catalog(data_dir: &Path) -> anyhow::Result<()> {
+    let shared = open(data_dir)?;
+    let report = centraid_gateway::server::recovery::rebuild_catalog(&shared)
+        .context("rebuilding gateway catalog")?;
+    println!(
+        "catalog rebuilt: vaults={} packs={} objects={} damaged={} heads={} claims={} holds={}",
+        report.vaults,
+        report.packs_scanned,
+        report.objects_indexed,
+        report.objects_damaged,
+        report.heads_restored,
+        report.claims_restored,
+        report.holds_restored
+    );
+    Ok(())
+}
+
 fn parse_announced(raw: &[String], default_port: u16) -> anyhow::Result<Vec<String>> {
     let mut normalized = Vec::new();
     for entry in raw {
@@ -260,7 +283,15 @@ fn open(data_dir: &Path) -> anyhow::Result<Shared> {
             eprintln!("{sentence}");
             std::process::exit(EXIT_REFUSED);
         }
-        other => other.with_context(|| format!("opening the gateway in {}", data_dir.display())),
+        Ok(shared) => {
+            if let Some(reason) = shared.recovery_reason() {
+                eprintln!("WARNING: {reason}");
+            }
+            Ok(shared)
+        }
+        Err(other) => {
+            Err(other).with_context(|| format!("opening the gateway in {}", data_dir.display()))
+        }
     }
 }
 
@@ -393,7 +424,11 @@ async fn run(
     } else {
         advertise(gateway_id, bound, &resolved_name).await
     };
-    tokio::spawn(sweeps::run(Arc::clone(&shared), Schedule::default()));
+    tokio::spawn(sweeps::run_with_relay(
+        Arc::clone(&shared),
+        Schedule::default(),
+        relay_cfg.clone(),
+    ));
     serve::run(endpoint, shared, shutdown()).await?;
     drop(short_code_mdns);
     drop(advertisement);

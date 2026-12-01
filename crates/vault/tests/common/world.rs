@@ -65,28 +65,60 @@ impl World {
             .expect("the commit lands");
     }
 
+    fn bind_param(param: &str) -> rusqlite::types::Value {
+        if let Some(id_bytes) = centraid_vault::id::try_parse_id_bytes(param) {
+            return rusqlite::types::Value::Blob(id_bytes.to_vec());
+        }
+        if param.len() == 64
+            && param.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(hash_bytes) = hex::decode(param)
+        {
+            return rusqlite::types::Value::Blob(hash_bytes);
+        }
+        rusqlite::types::Value::Text(param.to_owned())
+    }
+
     pub fn one<T: rusqlite::types::FromSql>(&self, sql: &str, params: &[&str]) -> T {
+        let bound: Vec<rusqlite::types::Value> =
+            params.iter().map(|p| Self::bind_param(p)).collect();
         self.vault()
             .read(|connection| {
                 Ok(connection
-                    .query_row(sql, rusqlite::params_from_iter(params), |row| row.get(0))?)
+                    .query_row(sql, rusqlite::params_from_iter(bound), |row| row.get(0))?)
             })
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
     }
 
     pub fn strings(&self, sql: &str, params: &[&str]) -> Vec<String> {
+        let bound: Vec<rusqlite::types::Value> =
+            params.iter().map(|p| Self::bind_param(p)).collect();
         self.vault()
             .read(|connection| {
                 let mut statement = connection.prepare(sql)?;
                 Ok(statement
-                    .query_map(rusqlite::params_from_iter(params), |row| row.get(0))?
+                    .query_map(rusqlite::params_from_iter(bound), |row| {
+                        match row.get_ref(0)? {
+                            rusqlite::types::ValueRef::Text(bytes) => {
+                                Ok(String::from_utf8_lossy(bytes).into_owned())
+                            }
+                            rusqlite::types::ValueRef::Blob(bytes) if bytes.len() == 16 => {
+                                Ok(centraid_vault::id::format_id_bytes(bytes)
+                                    .unwrap_or_else(|_| hex::encode(bytes)))
+                            }
+                            rusqlite::types::ValueRef::Blob(bytes) => Ok(hex::encode(bytes)),
+                            rusqlite::types::ValueRef::Integer(n) => Ok(n.to_string()),
+                            rusqlite::types::ValueRef::Real(f) => Ok(f.to_string()),
+                            rusqlite::types::ValueRef::Null => Ok(String::new()),
+                        }
+                    })?
                     .collect::<rusqlite::Result<Vec<String>>>()?)
             })
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
     }
 
     pub fn stamp(&self, id: &str) -> String {
-        self.one::<String>("SELECT updated_at FROM entity WHERE id = ?1", &[id])
+        let ms: i64 = self.one("SELECT updated_at FROM entity WHERE id = ?1", &[id]);
+        centraid_vault::clock::format_iso_ms(ms)
     }
 
     pub fn mint(&self) -> String {
@@ -131,10 +163,13 @@ impl World {
 
     pub fn note(&self, title: &str) -> String {
         let id = self.mint();
+        let id_bytes = centraid_vault::id::parse_id_bytes(&id).expect("valid id");
         self.commit(|tx| {
             tx.insert_entity_in(&id, Kind::Note, title, None, AT)?;
-            tx.connection()
-                .execute("INSERT INTO note (id, body) VALUES (?1, '')", [&id])?;
+            tx.connection().execute(
+                "INSERT INTO note (id, body) VALUES (?1, '')",
+                [id_bytes.as_slice()],
+            )?;
             Ok(())
         });
         id

@@ -340,13 +340,14 @@ fn a_vocabulary_column_refuses_an_unknown_code_and_a_code_of_another_domain() {
         .expect("an id")
         .to_owned();
     for (table, column, id) in [("locker_item", "type", &item), ("person", "form", &person)] {
+        let id_bytes = centraid_vault::id::parse_id_bytes(id).expect("valid id");
         for code in ["zebra", "blue"] {
             let why = w
                 .vault()
                 .commit(|tx| {
                     tx.connection().execute(
                         &format!("UPDATE {table} SET {column} = ?1 WHERE id = ?2"),
-                        [code, id],
+                        rusqlite::params![code, id_bytes.as_slice()],
                     )?;
                     Ok(())
                 })

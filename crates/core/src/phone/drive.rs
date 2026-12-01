@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_gateway::client::SelectedPath;
 use centraid_media::sealed::{Class, Name, PlaintextHash};
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
@@ -289,6 +290,133 @@ fn stop_of(stops: &[Stop]) -> Option<wire::DrainStop> {
     worst
 }
 
+/// For any reached gateway with `claim_owed == true` (e.g. an offline gateway
+/// from `Directory` / discovery during restore), inspect its head first,
+/// durably pin its checkpoint if incomparable with or ahead of our lineage,
+/// then claim the writer epoch and clear `claim_owed` before any upload runs.
+fn resolve_owed_claims(
+    plane: &Plane,
+    state: &DeviceState,
+    keyring: &Keyring,
+    fleet: &mut Fleet,
+    now_ms: u64,
+    runtime: &tokio::runtime::Handle,
+) -> Result<()> {
+    let local_newest = state
+        .device()
+        .map_err(plane_error)?
+        .newest
+        .and_then(|(name, _)| {
+            let reference = status::node_ref(state, &keyring.backup, &name)?;
+            let root = tree::root_of(state, &reference).ok()?;
+            Some((name, root))
+        });
+
+    let mut kept = Vec::with_capacity(fleet.reached.len());
+    for mut reached in std::mem::take(&mut fleet.reached) {
+        if !reached.gateway.claim_owed {
+            kept.push(reached);
+            continue;
+        }
+        let gw_hex = reached.gateway.gateway_id.clone();
+        let gw_id = link::gateway_of(&gw_hex)?;
+        let Ok(Some(read_grant)) =
+            super::pair::read_grant(reached.store.client(), keyring, &gw_id, runtime)
+        else {
+            continue;
+        };
+        reached.store.client().set_token(read_grant.token);
+        let Ok((mut epoch, mut head)) = reached.store.head_and_epoch() else {
+            continue;
+        };
+        if let Some(remote_head) = &head {
+            let mut bytes = Vec::new();
+            let remote_root = reached
+                .store
+                .get(&remote_head.name, &mut bytes)
+                .ok()
+                .and_then(|_| {
+                    centraid_media::sealed::open_checked(
+                        &keyring.backup,
+                        &remote_head.name,
+                        Class::Records,
+                        None,
+                        None,
+                        &bytes,
+                    )
+                    .ok()
+                })
+                .and_then(|plain| tree::Node::decode(&plain).ok())
+                .and_then(|node| match node {
+                    tree::Node::Root(root) => Some(*root),
+                    _ => None,
+                });
+            let should_pin = match (&local_newest, &remote_root) {
+                (Some((local_name, local_root)), Some(remote_root)) => matches!(
+                    tree::compare_lineage(local_name, local_root, &remote_head.name, remote_root),
+                    tree::LineageOrder::Divergent | tree::LineageOrder::SecondNewer
+                ),
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if should_pin {
+                let _ = state.pin_checkpoint(
+                    &gw_hex,
+                    &remote_head.name,
+                    i64::try_from(now_ms).unwrap_or(i64::MAX),
+                );
+            }
+        }
+        let mut claimed = None;
+        for _ in 0..3 {
+            let head_wire = head.as_ref().map(|h| link::wire_name(&h.name));
+            match super::pair::try_claim(
+                reached.store.client(),
+                Some(plane),
+                keyring,
+                &gw_id,
+                epoch.saturating_add(1),
+                head_wire,
+                runtime,
+            ) {
+                Ok(super::pair::ClaimAnswer::Claimed(granted)) => {
+                    claimed = Some(granted);
+                    break;
+                }
+                Ok(super::pair::ClaimAnswer::Conflict {
+                    epoch: now_epoch,
+                    head: seen_head,
+                }) => {
+                    epoch = now_epoch;
+                    head = seen_head.map(|name| centraid_vault::backup::store::Head {
+                        name: Name::from_bytes(*name.as_bytes()),
+                        prev: None,
+                        epoch: now_epoch,
+                        generation: 0,
+                        writes: 0,
+                        taken_at_ms: 0,
+                        set_at_ms: 0,
+                    });
+                }
+                Err(_) => break,
+            }
+        }
+        if let Some(granted) = claimed {
+            reached.store.claimed(granted.token, granted.epoch);
+            if let Some(mut row) = state.gateway(&gw_hex).map_err(plane_error)? {
+                row.epoch = granted.epoch;
+                row.claim_owed = false;
+                state.add_gateway(&row).map_err(plane_error)?;
+                state.set_claim_owed(&gw_hex, false).map_err(plane_error)?;
+                reached.gateway = row;
+            }
+            kept.push(reached);
+        }
+    }
+    fleet.reached = kept;
+    Ok(())
+}
+
 /// One pass: a snapshot when one is due, then every reached gateway's engine pass until nothing
 /// the rule admits is left, the deadline, or a stop.
 ///
@@ -349,6 +477,8 @@ pub(crate) fn run_cancellable(
         .filter(|ms| *ms > 0)
         .min()
         .unwrap_or_else(super::now_ms);
+
+    resolve_owed_claims(plane, &state, keyring, &mut fleet, now_ms, runtime)?;
 
     let carrier = Carrier::open(plane, handle)?;
     let peer_stores: Vec<&dyn centraid_vault::backup::store::Store> = fleet
@@ -500,6 +630,12 @@ pub(crate) fn run_cancellable(
                         match passes[index].step().map_err(plane_error)? {
                             Step::Worked | Step::Done | Step::Restarted | Step::Stopped(_) => {}
                         }
+                        let path = fleet.reached[index].store.selected_path();
+                        let relayed =
+                            matches!(path, SelectedPath::PublicRelay | SelectedPath::CustomRelay);
+                        plane.note(&fleet.reached[index].gateway.gateway_id, |notes| {
+                            notes.relayed = relayed;
+                        });
                         continue 'run;
                     }
                 }
@@ -545,7 +681,10 @@ pub(crate) fn run_cancellable(
             }
             drop(passes);
             for reached in &fleet.reached {
-                let relayed = reached.store.is_relayed();
+                let relayed = matches!(
+                    reached.store.selected_path(),
+                    SelectedPath::PublicRelay | SelectedPath::CustomRelay
+                );
                 plane.note(&reached.gateway.gateway_id, |notes| {
                     notes.relayed = relayed;
                 });
@@ -590,6 +729,10 @@ pub(crate) fn run_cancellable(
             &out_of_time,
             restore_limit,
         )?;
+    }
+
+    if !deadline_hit {
+        super::sync_dirty_discovery_slots(plane, keyring, &state, runtime);
     }
 
     // Read-back and retention, only for a gateway whose pass ended whole, and retention only once

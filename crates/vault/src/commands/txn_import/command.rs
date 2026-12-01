@@ -308,7 +308,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 created_ids.push(id.clone());
                 created_items.push(json!({
                     "id": id,
-                    "expected_rev": revision_head(connection, &id)?
+                    "expected_rev": crate::history::edit_version(connection, &id)?
                 }));
             }
         } else if updated_targets.contains(&id) {

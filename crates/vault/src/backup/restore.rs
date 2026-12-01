@@ -13,17 +13,24 @@
 //! object and the next one supplies it, and nothing a gateway says is believed
 //! until it opens.
 
-use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{Seek, SeekFrom, Write};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use centraid_media::sealed::{self, BackupKeys, Class, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{self, BackupKeys, Class, EncodingProfile, Name, PlaintextHash, Ref};
+use rusqlite::OptionalExtension;
 
+use super::directory::Directory;
 use super::store::{Head, Store, StoreError};
 use super::tree::{self, Entry, Node, NodeSource, RANGE_BYTES, Root};
 use super::{PlaneError, Result, invariant};
 use crate::migrations::{LADDER, Migration};
+
+/// How many 64 KiB vault ranges one batched fetch asks a gateway for (4 MiB per batch).
+const RANGE_BATCH_SIZE: usize = 64;
 
 /// The greatest `(epoch, generation, writes)` of the heads the gateways answered: the one to
 /// restore. A gateway that answered nothing is not in the list.
@@ -169,9 +176,78 @@ pub struct MediaReport {
 pub struct Restore<'a> {
     keys: &'a BackupKeys,
     stores: Vec<&'a dyn Store>,
-    nodes: BTreeMap<Name, Vec<u8>>,
+    nodes: Mutex<BTreeMap<Name, Vec<u8>>>,
+    blobs_loaded: AtomicBool,
+    directory: Option<Directory>,
     pub root_ref: Ref,
     pub root: Root,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RestorePartial {
+    root: String,
+    total_bytes: u64,
+    range_count: u64,
+    completed: BTreeSet<usize>,
+}
+
+/// Path of the sibling checkpoint file persisted beside a target vault path during resumable
+/// records restore.
+#[must_use]
+pub fn partial_checkpoint_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".restore-partial");
+    PathBuf::from(os)
+}
+
+fn load_partial(
+    partial_path: &Path,
+    root_name: &Name,
+    total_bytes: u64,
+    range_count: u64,
+) -> Option<BTreeSet<usize>> {
+    let text = std::fs::read_to_string(partial_path).ok()?;
+    let partial: RestorePartial = serde_json::from_str(&text).ok()?;
+    if partial.root == root_name.to_hex()
+        && partial.total_bytes == total_bytes
+        && partial.range_count == range_count
+    {
+        Some(partial.completed)
+    } else {
+        None
+    }
+}
+
+fn save_partial(
+    partial_path: &Path,
+    root_name: &Name,
+    total_bytes: u64,
+    range_count: u64,
+    completed: &BTreeSet<usize>,
+) -> std::io::Result<()> {
+    let partial = RestorePartial {
+        root: root_name.to_hex(),
+        total_bytes,
+        range_count,
+        completed: completed.clone(),
+    };
+    let json = serde_json::to_vec(&partial).map_err(std::io::Error::other)?;
+    let mut tmp = partial_path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp_path = PathBuf::from(tmp);
+    let mut file = File::create(&tmp_path)?;
+    file.write_all(&json)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp_path, partial_path)
+}
+
+fn expected_range_len(index: usize, total: u64) -> u64 {
+    if (index as u64 + 1) * RANGE_BYTES as u64 <= total {
+        RANGE_BYTES as u64
+    } else {
+        total - index as u64 * RANGE_BYTES as u64
+    }
 }
 
 fn failure(name: &'static str, detail: impl std::fmt::Display) -> PlaneError {
@@ -180,26 +256,35 @@ fn failure(name: &'static str, detail: impl std::fmt::Display) -> PlaneError {
 
 impl NodeSource for Restore<'_> {
     fn plaintext(&self, name: &Name) -> Result<Option<Vec<u8>>> {
-        Ok(self.nodes.get(name).cloned())
+        let nodes = self
+            .nodes
+            .lock()
+            .map_err(|_| invariant("restore node cache lock poisoned"))?;
+        Ok(nodes.get(name).cloned())
     }
 }
 
 impl<'a> Restore<'a> {
-    /// Fetch the root a head names and every node under it.
+    /// Fetch the root a head names and its range leaves (records-first). `root.directory` is
+    /// fetched as optional, and `root.blobs` is loaded lazily on demand when media phases run.
     ///
     /// # Errors
-    /// A node no gateway holds or that will not open.
+    /// A root or range-leaf node no gateway holds or that will not open.
     pub fn open(keys: &'a BackupKeys, stores: &[&'a dyn Store], head: &Name) -> Result<Self> {
+        let placeholder_ref = Ref {
+            name: *head,
+            digest: sealed::Digest::of(&[]),
+            len: 0,
+            class: Class::Records,
+            profile: EncodingProfile::default_for(Class::Records),
+        };
         let mut this = Self {
             keys,
             stores: stores.to_vec(),
-            nodes: BTreeMap::new(),
-            root_ref: Ref {
-                name: *head,
-                digest: sealed::Digest::of(&[]),
-                len: 0,
-                class: Class::Records,
-            },
+            nodes: Mutex::new(BTreeMap::new()),
+            blobs_loaded: AtomicBool::new(false),
+            directory: None,
+            root_ref: placeholder_ref,
             root: Root {
                 writes: 0,
                 user_version: 0,
@@ -209,18 +294,10 @@ impl<'a> Restore<'a> {
                 census: BTreeMap::new(),
                 db_hash: None,
                 range_leaves: Vec::new(),
-                blobs: Ref {
-                    name: *head,
-                    digest: sealed::Digest::of(&[]),
-                    len: 0,
-                    class: Class::Records,
-                },
-                directory: Ref {
-                    name: *head,
-                    digest: sealed::Digest::of(&[]),
-                    len: 0,
-                    class: Class::Records,
-                },
+                blobs: placeholder_ref,
+                directory: placeholder_ref,
+                parent_root: None,
+                ancestors: Vec::new(),
             },
         };
         let plaintext = this.fetch_root(head)?;
@@ -228,42 +305,36 @@ impl<'a> Restore<'a> {
         let Node::Root(root) = Node::decode(&plaintext)? else {
             return Err(invariant("a head names something that is not a root"));
         };
-        this.nodes.insert(*head, plaintext);
-        let mut stack: Vec<Ref> = root.range_leaves.clone();
-        stack.push(root.blobs);
-        stack.push(root.directory);
-        while let Some(reference) = stack.pop() {
-            let plaintext = this.fetch_open(&reference)?;
-            if reference.name != root.directory.name {
-                match Node::decode(&plaintext)? {
-                    Node::Blobs(tree::BlobsNode {
-                        body: tree::BlobsBody::Children(children),
-                        ..
-                    }) => stack.extend(children.into_iter().map(|(_, child)| child)),
-                    Node::Blobs(tree::BlobsNode {
-                        body: tree::BlobsBody::Entries(entries),
-                        ..
-                    }) => {
-                        for entry in entries {
-                            if let tree::ChunksRef::Indirect(chunks_ref) = entry.original {
-                                stack.push(chunks_ref);
-                            }
-                            if let tree::ChunksRef::Indirect(chunks_ref) = entry.thumbnail {
-                                stack.push(chunks_ref);
-                            }
-                        }
-                    }
-                    Node::Chunks(tree::ChunksNode {
-                        next: Some(next), ..
-                    }) => stack.push(next),
-                    Node::Chunks(tree::ChunksNode { next: None, .. }) | Node::Leaf(_) => {}
-                    Node::Root(_) => return Err(invariant("a root inside a tree")),
-                }
+        let mut loaded = BTreeMap::new();
+        loaded.insert(*head, plaintext);
+        for reference in &root.range_leaves {
+            let leaf_bytes = this.fetch_open(reference)?;
+            match Node::decode(&leaf_bytes)? {
+                Node::Leaf(_) => {}
+                _ => return Err(invariant("a range leaf ref does not name a range leaf")),
             }
-            this.nodes.insert(reference.name, plaintext);
+            loaded.insert(reference.name, leaf_bytes);
         }
+        // `root.directory` is strictly optional for records recovery.
+        if let Ok(dir_bytes) = this.fetch_open(&root.directory) {
+            if let Ok(dir) = Directory::from_json(&dir_bytes) {
+                this.directory = Some(dir);
+            }
+            loaded.insert(root.directory.name, dir_bytes);
+        }
+        *this
+            .nodes
+            .lock()
+            .map_err(|_| invariant("restore node cache lock poisoned"))? = loaded;
         this.root = *root;
         Ok(this)
+    }
+
+    /// The optional directory decoded from `root.directory`, or `None` if it was missing or
+    /// unreadable.
+    #[must_use]
+    pub fn directory(&self) -> Option<&Directory> {
+        self.directory.as_ref()
     }
 
     /// Fetch and open the root named by `head`, trying each gateway until one supplies bytes that
@@ -302,6 +373,58 @@ impl<'a> Restore<'a> {
         Err(last.unwrap_or_else(|| invariant("there is no gateway to restore from")))
     }
 
+    /// Lazily fetch and validate the `root.blobs` radix tree on demand (never during records
+    /// recovery).
+    fn ensure_blobs_loaded(&self) -> Result<()> {
+        if self.blobs_loaded.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut stack: Vec<Ref> = vec![self.root.blobs];
+        let mut loaded = BTreeMap::new();
+        while let Some(reference) = stack.pop() {
+            if loaded.contains_key(&reference.name) {
+                continue;
+            }
+            let plaintext = self.fetch_open(&reference)?;
+            match Node::decode(&plaintext)? {
+                Node::Blobs(tree::BlobsNode {
+                    body: tree::BlobsBody::Children(children),
+                    ..
+                }) => stack.extend(children.into_iter().map(|(_, child)| child)),
+                Node::Blobs(tree::BlobsNode {
+                    body: tree::BlobsBody::Entries(entries),
+                    ..
+                }) => {
+                    for entry in entries {
+                        if let tree::ChunksRef::Indirect(chunks_ref) = entry.original {
+                            stack.push(chunks_ref);
+                        }
+                        if let tree::ChunksRef::Indirect(chunks_ref) = entry.thumbnail {
+                            stack.push(chunks_ref);
+                        }
+                    }
+                }
+                Node::Chunks(tree::ChunksNode {
+                    next: Some(next), ..
+                }) => stack.push(next),
+                Node::Chunks(tree::ChunksNode { next: None, .. }) => {}
+                Node::Root(_) | Node::Leaf(_) => {
+                    return Err(invariant("unexpected node inside blobs subtree"));
+                }
+            }
+            loaded.insert(reference.name, plaintext);
+        }
+        {
+            let mut nodes = self
+                .nodes
+                .lock()
+                .map_err(|_| invariant("restore node cache lock poisoned"))?;
+            nodes.extend(loaded);
+        }
+        self.blobs_loaded.store(true, Ordering::Release);
+        Ok(())
+    }
+
     // ── R3, phase 1: records ──
 
     /// Write the vault's pages to `path`, verify them against this build's ladder and say what
@@ -309,7 +432,8 @@ impl<'a> Restore<'a> {
     ///
     /// # Errors
     /// A range no gateway supplies or that will not open; a failed check, named; a backup of a
-    /// newer schema. A refused restore leaves no file.
+    /// newer schema. A refused restore leaves no file; an interrupted range download keeps its
+    /// partial progress in a sibling `.restore-partial` checkpoint for resumption.
     pub fn records(&self, path: &Path) -> std::result::Result<RecordsReport, RestoreError> {
         self.records_on(LADDER, path)
     }
@@ -340,11 +464,7 @@ impl<'a> Restore<'a> {
         // before the restore mutates the vault; if writing later fails, a missing index is safe
         // because the next open rebuilds it from the rows that remain.
         discard_index_file(path)?;
-        let outcome = self.write_records(ladder, path);
-        if outcome.is_err() {
-            let _ = std::fs::remove_file(path);
-        }
-        outcome
+        self.write_records(ladder, path)
     }
 
     fn refuse_another_model(
@@ -379,30 +499,161 @@ impl<'a> Restore<'a> {
         if ranges.len() as u64 != self.root.range_count() {
             return Err(failure("ranges", "the tree names a different number of ranges").into());
         }
-        let mut file = File::create(path)?;
-        let mut whole = blake3::Hasher::new();
-        let mut written = 0_u64;
-        for (index, reference) in ranges.iter().enumerate() {
-            let bytes = self.fetch_open(reference)?;
-            let expected = if (index as u64 + 1) * RANGE_BYTES as u64 <= total {
-                RANGE_BYTES as u64
-            } else {
-                total - index as u64 * RANGE_BYTES as u64
-            };
-            if bytes.len() as u64 != expected {
-                return Err(
-                    failure("ranges", format!("range {index} is {} bytes", bytes.len())).into(),
-                );
+        let partial_path = partial_checkpoint_path(path);
+        let resuming = path.exists()
+            && load_partial(
+                &partial_path,
+                &self.root_ref.name,
+                total,
+                ranges.len() as u64,
+            )
+            .is_some();
+        let mut completed = if resuming {
+            load_partial(
+                &partial_path,
+                &self.root_ref.name,
+                total,
+                ranges.len() as u64,
+            )
+            .unwrap_or_default()
+        } else {
+            let _ = std::fs::remove_file(&partial_path);
+            BTreeSet::new()
+        };
+        let mut file = if resuming {
+            OpenOptions::new().read(true).write(true).open(path)?
+        } else {
+            let file = OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .read(true)
+                .write(true)
+                .open(path)?;
+            file.set_len(total)?;
+            file
+        };
+
+        let missing_indices: Vec<usize> = (0..ranges.len())
+            .filter(|index| !completed.contains(index))
+            .collect();
+
+        for batch in missing_indices.chunks(RANGE_BATCH_SIZE) {
+            let mut pending: BTreeMap<usize, &Ref> =
+                batch.iter().map(|&index| (index, &ranges[index])).collect();
+            let mut last_error: Option<PlaneError> = None;
+            let mut batch_progress = false;
+
+            for store in &self.stores {
+                if pending.is_empty() {
+                    break;
+                }
+                let unique_names: Vec<Name> = pending
+                    .values()
+                    .map(|reference| reference.name)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                match store.fetch_batch(&unique_names) {
+                    Ok(fetched) => {
+                        let candidates: Vec<(usize, &Ref)> =
+                            pending.iter().map(|(&idx, &r)| (idx, r)).collect();
+                        for (index, reference) in candidates {
+                            let Some(object) = fetched.get(&reference.name) else {
+                                continue;
+                            };
+                            match sealed::open(self.keys, reference, object) {
+                                Ok(bytes) => {
+                                    let expected = expected_range_len(index, total);
+                                    if bytes.len() as u64 != expected {
+                                        last_error = Some(failure(
+                                            "ranges",
+                                            format!("range {index} is {} bytes", bytes.len()),
+                                        ));
+                                        continue;
+                                    }
+                                    file.seek(SeekFrom::Start(index as u64 * RANGE_BYTES as u64))?;
+                                    file.write_all(&bytes)?;
+                                    pending.remove(&index);
+                                    completed.insert(index);
+                                    batch_progress = true;
+                                }
+                                Err(error) => {
+                                    last_error = Some(error.into());
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        last_error = Some(error.into());
+                    }
+                }
             }
-            file.seek(SeekFrom::Start(index as u64 * RANGE_BYTES as u64))?;
-            file.write_all(&bytes)?;
-            whole.update(&bytes);
-            written += bytes.len() as u64;
+
+            if batch_progress {
+                file.sync_data()?;
+                save_partial(
+                    &partial_path,
+                    &self.root_ref.name,
+                    total,
+                    ranges.len() as u64,
+                    &completed,
+                )?;
+            }
+
+            if !pending.is_empty() {
+                drop(file);
+                if completed.is_empty() {
+                    let _ = std::fs::remove_file(path);
+                    let _ = std::fs::remove_file(&partial_path);
+                }
+                return Err(last_error
+                    .unwrap_or_else(|| {
+                        failure("ranges", "no gateway supplied one or more vault ranges")
+                    })
+                    .into());
+            }
         }
+
         file.sync_all()?;
+        let verify_result = self.verify_restored_file(&mut file, total, ladder, path);
         drop(file);
+        match verify_result {
+            Ok(checks) => {
+                let _ = std::fs::remove_file(&partial_path);
+                Ok(RecordsReport {
+                    ranges: ranges.len() as u64,
+                    bytes: total,
+                    checks,
+                })
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(path);
+                let _ = std::fs::remove_file(&partial_path);
+                Err(error)
+            }
+        }
+    }
+
+    fn verify_restored_file(
+        &self,
+        file: &mut File,
+        total: u64,
+        ladder: &[Migration],
+        path: &Path,
+    ) -> std::result::Result<Vec<Check>, RestoreError> {
         let mut checks = vec![Check { name: "ranges" }];
         if let Some(expected) = self.root.db_hash {
+            file.seek(SeekFrom::Start(0))?;
+            let mut whole = blake3::Hasher::new();
+            let mut buf = vec![0_u8; RANGE_BYTES];
+            let mut remaining = total;
+            while remaining > 0 {
+                let want =
+                    usize::try_from(remaining.min(RANGE_BYTES as u64)).unwrap_or(RANGE_BYTES);
+                file.read_exact(&mut buf[..want])?;
+                whole.update(&buf[..want]);
+                remaining -= want as u64;
+            }
             if whole.finalize().as_bytes() != &expected {
                 return Err(
                     failure("db_hash", "the pages are not the ones the root hashed").into(),
@@ -460,16 +711,19 @@ impl<'a> Restore<'a> {
             }
             checks.push(Check { name: "census" });
         }
-        Ok(RecordsReport {
-            ranges: ranges.len() as u64,
-            bytes: written,
-            checks,
-        })
+        verify_entity_host_semantics(&connection)?;
+        checks.push(Check { name: "semantic" });
+        Ok(checks)
     }
 
     // ── R3, phases 2 and 3: media ──
 
-    fn entries(&self) -> Result<Vec<Entry>> {
+    /// All blob entries from `root.blobs`, loaded lazily on first call, newest first.
+    ///
+    /// # Errors
+    /// A missing or damaged blobs tree node.
+    pub fn entries(&self) -> Result<Vec<Entry>> {
+        self.ensure_blobs_loaded()?;
         let mut entries = tree::entries_of(self, &self.root.blobs)?;
         entries.sort_by_key(|entry| (std::cmp::Reverse(entry.taken_at_ms), entry.h));
         Ok(entries)
@@ -736,6 +990,70 @@ impl<'a> Restore<'a> {
     }
 }
 
+fn verify_entity_host_semantics(connection: &rusqlite::Connection) -> Result<()> {
+    let has_entity: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entity')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_entity {
+        return Ok(());
+    }
+    {
+        let mut stmt = connection.prepare("SELECT DISTINCT kind FROM entity")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let kind_str: String = row.get(0)?;
+            if crate::model::Kind::parse(&kind_str).is_none() {
+                return Err(failure(
+                    "semantic",
+                    format!("entity references unknown kind `{kind_str}`"),
+                ));
+            }
+        }
+    }
+    let mut host_tables = BTreeSet::new();
+    for kind in crate::model::Kind::ALL {
+        let host = kind.host();
+        host_tables.insert(host);
+        let sql = format!(
+            "SELECT e.id FROM entity e \
+             WHERE e.kind = ?1 \
+               AND NOT EXISTS (SELECT 1 FROM {host} h WHERE h.id = e.id AND h.kind = e.kind) \
+             LIMIT 1"
+        );
+        let missing: Option<String> = connection
+            .query_row(&sql, [kind.as_str()], |row| crate::id::get_id(row, 0))
+            .optional()?;
+        if let Some(id) = missing {
+            return Err(failure(
+                "semantic",
+                format!(
+                    "entity `{id}` of kind `{}` is missing its `{host}` row",
+                    kind.as_str()
+                ),
+            ));
+        }
+    }
+    for host in host_tables {
+        let sql = format!(
+            "SELECT h.id FROM {host} h \
+             WHERE NOT EXISTS (SELECT 1 FROM entity e WHERE e.id = h.id AND e.kind = h.kind) \
+             LIMIT 1"
+        );
+        let orphan: Option<String> = connection
+            .query_row(&sql, [], |row| crate::id::get_id(row, 0))
+            .optional()?;
+        if let Some(id) = orphan {
+            return Err(failure(
+                "semantic",
+                format!("host table `{host}` row `{id}` has no matching `entity` row"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 enum EntryFetch {
     Verified,
     Missing,
@@ -777,7 +1095,7 @@ pub fn check(
     std::fs::create_dir_all(scratch)?;
     let outcome = (|| -> std::result::Result<CheckReport, RestoreError> {
         let records = restore.records(&scratch.join("check.db"))?;
-        let entries = tree::entries_of(&restore, &restore.root.blobs)?;
+        let entries = restore.entries()?;
         let mut missing = [0_u64; 2];
         for (slot, (class, kind)) in [
             (Class::Thumbnails, tree::EntryKind::Thumbnail),
@@ -1079,5 +1397,102 @@ mod tests {
         assert!(records.ranges > 0);
         assert_eq!((thumbs.missing, thumbs.damaged), (0, 0));
         assert_eq!((origs.missing, origs.damaged), (0, 0));
+    }
+
+    #[test]
+    fn records_restore_succeeds_when_directory_and_blobs_are_missing() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (store, keys, head) = published(dir.path());
+        let initial = Restore::open(&keys, &[&store], &head).expect("opens");
+        assert!(initial.directory().is_some());
+        let dir_name = initial.root.directory.name;
+        let blobs_name = initial.root.blobs.name;
+
+        // Lose both directory and blobs root on the gateway.
+        assert!(store.lose_bytes(&dir_name));
+        assert!(store.lose_bytes(&blobs_name));
+
+        let restore = Restore::open(&keys, &[&store], &head)
+            .expect("records-first open ignores missing directory and does not fetch blobs");
+        assert!(restore.directory().is_none());
+        let out = dir.path().join("records-only.db");
+        let report = restore.records(&out).expect("records restore succeeds");
+        assert!(report.checks.iter().any(|check| check.name == "semantic"));
+        assert!(out.exists());
+        assert!(!partial_checkpoint_path(&out).exists());
+        // Media phase fails lazily only when blobs are requested.
+        assert!(restore.entries().is_err());
+    }
+
+    #[test]
+    fn interrupted_restore_persists_partial_checkpoint_and_resumes_from_second_gateway() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (full_store, keys, head) = published(dir.path());
+        let initial = Restore::open(&keys, &[&full_store], &head).expect("opens");
+        let ranges = tree::ranges_of(&initial, &initial.root).expect("ranges");
+        assert!(ranges.len() >= 2, "expected multiple ranges");
+
+        // Build a partial gateway that has root, range leaves, and range 0, but is missing the last range.
+        let partial_store = MemoryStore::new("gw-partial");
+        let mut parts = Vec::new();
+        for name in std::iter::once(head)
+            .chain(initial.root.range_leaves.iter().map(|r| r.name))
+            .chain(ranges[..ranges.len() - 1].iter().map(|r| r.name))
+        {
+            let mut bytes = Vec::new();
+            full_store.get(&name, &mut bytes).expect("reads object");
+            parts.push(crate::backup::store::Outgoing::of(name, bytes));
+        }
+        partial_store.bundle(&parts).expect("populates partial");
+
+        let out = dir.path().join("resumed.db");
+        let partial_path = partial_checkpoint_path(&out);
+        let first = Restore::open(&keys, &[&partial_store], &head).expect("opens partial");
+        assert!(first.records(&out).is_err());
+        assert!(
+            partial_path.exists(),
+            "interrupted restore persists .restore-partial"
+        );
+        let saved: RestorePartial =
+            serde_json::from_str(&std::fs::read_to_string(&partial_path).expect("reads partial"))
+                .expect("parses partial");
+        assert_eq!(saved.completed.len(), ranges.len() - 1);
+
+        // Resume with both gateways: finishes missing range and cleans up .restore-partial.
+        let resumed =
+            Restore::open(&keys, &[&partial_store, &full_store], &head).expect("opens both");
+        let report = resumed.records(&out).expect("resumes cleanly");
+        assert_eq!(report.ranges, ranges.len() as u64);
+        assert!(out.exists());
+        assert!(
+            !partial_path.exists(),
+            ".restore-partial is cleaned up on completion"
+        );
+    }
+
+    #[test]
+    fn semantic_check_refuses_orphan_entity_without_host_row() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let db_path = dir.path().join("orphan.db");
+        let vault = crate::file::Vault::create(&db_path).expect("creates vault");
+        vault.found("The Household", "Ada").expect("founds");
+        drop(vault);
+
+        // Directly insert an entity row without its matching `note` host row (bypassing app logic).
+        let conn = rusqlite::Connection::open(&db_path).expect("opens raw");
+        conn.execute(
+            "INSERT INTO entity (id, kind, title, created_at, updated_at) \
+             VALUES (X'01900000000070008000000000000099', 'note', 'Orphan', 1767225600000, 1767225600000)",
+            [],
+        )
+        .expect("inserts orphan entity");
+        let err = verify_entity_host_semantics(&conn).expect_err("refuses missing host row");
+        assert!(
+            err.to_string().contains("semantic")
+                && err
+                    .to_string()
+                    .contains("01900000-0000-7000-8000-000000000099"),
+            "{err}"
+        );
     }
 }

@@ -231,6 +231,19 @@ pub trait Store {
         Ok(handed)
     }
 
+    /// Fetch several objects in one batched call, returning the subset this destination holds.
+    ///
+    /// # Errors
+    /// As [`Store::get_many`].
+    fn fetch_batch(&self, names: &[Name]) -> Result<BTreeMap<Name, Vec<u8>>, StoreError> {
+        let mut out = BTreeMap::new();
+        self.get_many(names, &mut |name, bytes| {
+            out.insert(*name, bytes.to_vec());
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
     /// The vault's head, or `None` before the first snapshot is registered.
     ///
     /// # Errors
@@ -777,8 +790,9 @@ impl Shared {
             .expect("mints secret");
         let nonce = self.draw_nonce(now_ms);
         let gid = self.gateway_id;
-        let signature = sign_pair(identity, &gid, &secret, &nonce);
         let token = Token::from_bytes(self.draw_bytes());
+        let token_hash = token.hash();
+        let signature = sign_pair(identity, &gid, &secret, &nonce, &token_hash);
         self.gateway
             .pair(
                 &PairRequest {
@@ -786,11 +800,11 @@ impl Shared {
                     label: label.to_owned(),
                     kind: PairKind::Secret,
                     nonce,
+                    token_hash,
                     secret: Some(SecretBody { secret, signature }),
                     claim: None,
                     read: None,
                 },
-                &token,
                 now_ms,
             )
             .expect("pairs initial writer");
@@ -910,8 +924,16 @@ impl MemoryStore {
         let identity = ctx.identity.clone();
         let nonce = shared.draw_nonce(now_ms);
         let gid = shared.gateway_id;
-        let signature = sign_claim(&identity, &gid, next_epoch, head_seen.as_ref(), &nonce);
         let new_token = Token::from_bytes(shared.draw_bytes());
+        let token_hash = new_token.hash();
+        let signature = sign_claim(
+            &identity,
+            &gid,
+            next_epoch,
+            head_seen.as_ref(),
+            &nonce,
+            &token_hash,
+        );
         shared
             .gateway
             .pair(
@@ -920,6 +942,7 @@ impl MemoryStore {
                     label: format!("memory-{next_epoch}"),
                     kind: PairKind::Claim,
                     nonce,
+                    token_hash,
                     secret: None,
                     claim: Some(ClaimBody {
                         epoch: next_epoch,
@@ -928,7 +951,6 @@ impl MemoryStore {
                     }),
                     read: None,
                 },
-                &new_token,
                 now_ms,
             )
             .expect("claims next writer epoch");

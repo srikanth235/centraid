@@ -23,9 +23,10 @@ use crate::rules::limits::{MAX_BUNDLE_BYTES, MAX_JSON_BYTES, MAX_NAMES, MAX_OBJE
 use crate::rules::range::resolve;
 use crate::rules::state::{Fault, ObjectRecord, StoreFault};
 use crate::rules::wire::{
-    BundleAnswer, CheckRequest, DeleteRequest, FrameResult, Missing, PairRequest, Revoked, RpcOp,
-    RpcRequest, RpcResponse, UndoRequest,
+    BundleAnswer, CheckRequest, DeleteRequest, FrameResult, Missing, PairKind, PairRequest,
+    Revoked, RpcOp, RpcRequest, RpcResponse, UndoRequest,
 };
+use crate::server::recovery::{self, JournalEntry};
 use crate::server::serve::Cable;
 use crate::server::state::SqliteState;
 use crate::server::store::{ObjectStore, PackId, PackLocation, PackStaging, StagedPack};
@@ -260,11 +261,37 @@ pub async fn handle_stream(
             let _ = write_response_header(&mut send, &cable, &ok_response(&shared, outcome)).await;
         }
         RpcOp::SetHead { vault, request } => {
+            if shared.is_recovery_mode() {
+                let _ = write_response_header(
+                    &mut send,
+                    &cable,
+                    &refusal_response(&Refusal::Frozen { since_ms: 0 }, shared.now()),
+                )
+                .await;
+                let _ = send.finish();
+                return;
+            }
             let outcome = async {
                 let token = require_token(token)?;
                 let now = shared.now();
+                let data_dir = shared.data_dir().to_path_buf();
                 blocking(&shared, move |gateway| {
-                    gateway.set_head(&vault, &token, &request, now)
+                    let answer = gateway.set_head(&vault, &token, &request, now)?;
+                    let _ = recovery::append_journal(
+                        &data_dir,
+                        &vault,
+                        &JournalEntry::Head {
+                            name: answer.name,
+                            prev: answer.prev,
+                            taken_at_ms: answer.taken_at_ms,
+                            epoch: answer.epoch,
+                            generation: answer.generation,
+                            writes: answer.writes,
+                            set_at_ms: answer.set_at_ms,
+                            signature: answer.signature,
+                        },
+                    );
+                    Ok(answer)
                 })
                 .await
             }
@@ -324,6 +351,16 @@ pub async fn handle_stream(
             vault,
             content_length,
         } => {
+            if shared.is_recovery_mode() {
+                let _ = write_response_header(
+                    &mut send,
+                    &cable,
+                    &refusal_response(&Refusal::Frozen { since_ms: 0 }, shared.now()),
+                )
+                .await;
+                let _ = send.finish();
+                return;
+            }
             let response =
                 handle_bundle(&shared, &cable, vault, token, content_length, &mut recv).await;
             let _ = write_response_header(&mut send, &cable, &response).await;
@@ -339,18 +376,58 @@ pub async fn handle_stream(
             handle_fetch(&shared, &cable, vault, token, names, &mut send).await;
         }
         RpcOp::Check { vault, request } => {
+            if shared.is_recovery_mode() {
+                let _ = write_response_header(
+                    &mut send,
+                    &cable,
+                    &refusal_response(&Refusal::Frozen { since_ms: 0 }, shared.now()),
+                )
+                .await;
+                let _ = send.finish();
+                return;
+            }
             let response = handle_check(&shared, vault, token, request).await;
             let _ = write_response_header(&mut send, &cable, &response).await;
         }
         RpcOp::Delete { vault, request } => {
+            if shared.is_recovery_mode() {
+                let _ = write_response_header(
+                    &mut send,
+                    &cable,
+                    &refusal_response(&Refusal::Frozen { since_ms: 0 }, shared.now()),
+                )
+                .await;
+                let _ = send.finish();
+                return;
+            }
             let response = handle_delete(&shared, vault, token, request).await;
             let _ = write_response_header(&mut send, &cable, &response).await;
         }
         RpcOp::Undo { vault, request } => {
+            if shared.is_recovery_mode() {
+                let _ = write_response_header(
+                    &mut send,
+                    &cable,
+                    &refusal_response(&Refusal::Frozen { since_ms: 0 }, shared.now()),
+                )
+                .await;
+                let _ = send.finish();
+                return;
+            }
             let response = handle_undo(&shared, vault, token, request).await;
             let _ = write_response_header(&mut send, &cable, &response).await;
         }
         RpcOp::Revoke { vault } => {
+            if shared.is_recovery_mode() {
+                let _ = write_response_header(
+                    &mut send,
+                    &cable,
+                    &refusal_response(&Refusal::Frozen { since_ms: 0 }, shared.now()),
+                )
+                .await;
+                let _ = send.finish();
+                return;
+            }
             let outcome = async {
                 let token = require_token(token)?;
                 blocking(&shared, move |gateway| gateway.revoke(&vault, &token))
@@ -360,19 +437,67 @@ pub async fn handle_stream(
             .await;
             let _ = write_response_header(&mut send, &cable, &ok_response(&shared, outcome)).await;
         }
+        RpcOp::PutDiscoveryPacket {
+            vault,
+            slot,
+            packet,
+        } => {
+            if shared.is_recovery_mode() {
+                let _ = write_response_header(
+                    &mut send,
+                    &cable,
+                    &refusal_response(&Refusal::Frozen { since_ms: 0 }, shared.now()),
+                )
+                .await;
+                let _ = send.finish();
+                return;
+            }
+            let outcome = async {
+                let token = require_token(token)?;
+                let now = shared.now();
+                if crate::client::pkarr::parse_signed_packet_bytes(&packet).is_err() {
+                    return Err(Fault::Refused(Refusal::BadRequest));
+                }
+                blocking(&shared, move |gateway| {
+                    gateway.put_discovery_packet(&vault, &token, slot, &packet, now)
+                })
+                .await
+            }
+            .await;
+            let _ = write_response_header(&mut send, &cable, &ok_response(&shared, outcome)).await;
+        }
     }
     let _ = send.finish();
 }
 
 async fn handle_pair(shared: &Handle, request: PairRequest) -> RpcResponse {
-    let token = match shared.fresh_token() {
-        Ok(token) => token,
-        Err(fault) => return fault_response(&fault, shared.now()),
-    };
+    if shared.is_recovery_mode() && request.kind != PairKind::Read {
+        return refusal_response(&Refusal::Frozen { since_ms: 0 }, shared.now());
+    }
     let now = shared.now();
     let (vault_id, kind, label) = (request.vault_id, request.kind, request.label.clone());
-    let outcome = blocking(shared, move |gateway| gateway.pair(&request, &token, now)).await;
+    let claim_copy = request.claim;
+    let nonce_copy = request.nonce;
+    let token_hash_copy = request.token_hash;
+    let data_dir = shared.data_dir().to_path_buf();
+    let outcome = blocking(shared, move |gateway| gateway.pair(&request, now)).await;
     if let Ok(paired) = &outcome {
+        if kind == PairKind::Claim
+            && let Some(claim) = claim_copy
+        {
+            let _ = recovery::append_journal(
+                &data_dir,
+                &vault_id,
+                &JournalEntry::Claim {
+                    epoch: claim.epoch,
+                    head_seen: claim.head_seen,
+                    nonce: nonce_copy,
+                    token_hash: token_hash_copy,
+                    signature: claim.signature,
+                    claimed_at_ms: now,
+                },
+            );
+        }
         shared.announce(&Event::Paired {
             vault: vault_id,
             kind,
@@ -1035,6 +1160,17 @@ async fn handle_delete(
             }
         }
         let deleted = gateway.delete(&vault, &token, &request, now, |_name| Ok(()))?;
+        if !deleted.deleted.is_empty() {
+            let _ = recovery::append_journal(
+                worker.data_dir(),
+                &vault,
+                &JournalEntry::Hold {
+                    names: deleted.deleted.clone(),
+                    held_at_ms: now,
+                    purge_after_ms: now.saturating_add(crate::rules::limits::GRACE_MS),
+                },
+            );
+        }
         let mut candidate_packs = BTreeSet::new();
         for freed_name in &deleted.freed {
             if let Some(pack_id) = damaged_packs.get(freed_name) {
@@ -1090,8 +1226,12 @@ async fn handle_undo(
         Ok(token) => token,
         Err(fault) => return fault_response(&fault, shared.now()),
     };
+    let data_dir = shared.data_dir().to_path_buf();
+    let names = request.names.clone();
     let outcome = blocking(shared, move |gateway| {
-        gateway.undo(&vault, &token, &request)
+        let answer = gateway.undo(&vault, &token, &request)?;
+        let _ = recovery::append_journal(&data_dir, &vault, &JournalEntry::Unhold { names });
+        Ok(answer)
     })
     .await;
     ok_response(shared, outcome)

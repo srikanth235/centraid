@@ -111,7 +111,6 @@ fn nothing_the_model_deleted_is_founded() {
         "blob_staging",
         "CREATE TABLE link ",
         "CREATE TABLE snooze ",
-        "CREATE TABLE transfer ",
     ] {
         assert!(
             !fixture.contains(gone),

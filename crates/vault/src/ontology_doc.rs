@@ -207,6 +207,11 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     ),
     (
         "kinds",
+        "transfer",
+        "A paired outflow and inflow between two accounts of the member's own money: one row per transfer, enforcing distinct accounts and opposite signs.",
+    ),
+    (
+        "kinds",
         "txn_split",
         "The part of a line a category takes: one row for an ordinary line, several for a split. The parts sum to the line's amount. By the 2026-11-29 owner decision, an ungrouped category cannot be permanently deleted while any transaction part names it, including a lone category part; the member must reassign every affected part first. A live group still receives the established roll-up.",
     ),
@@ -248,7 +253,7 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "kinds",
         "measurement",
-        "A person's total for a day and a metric: steps, sleep, energy, heart rate. Not an item: no trash, and a correction overwrites it; a followed store's own figure is kept beside it.",
+        "A person's total for a day and a metric: steps, sleep, energy, heart rate. Not an item: no trash; a member override (`manual_value`) stays sticky until cleared to follow `stated_value` again.",
     ),
     (
         "kinds",
@@ -288,7 +293,12 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "follow",
         "source",
-        "One record of an origin, with what it last stated, so the next pass merges per field against it.",
+        "One record of an origin, with what it last stated while live, or a plaintext-free suppression tombstone (`entity_id IS NULL`, `stated IS NULL`) after permanent deletion.",
+    ),
+    (
+        "follow",
+        "source_fingerprint",
+        "Vault-keyed HMAC-SHA256 fingerprints for a source, enabling replacement-phone matching and suppression without retaining purged plaintext.",
     ),
     (
         "locker",
@@ -309,6 +319,11 @@ pub const TABLES: &[(&str, &str, &str)] = &[
         "locker",
         "locker_key",
         "The one key generation Locker's items are sealed under, and how many unlocks the phone has refused since the last one it allowed.",
+    ),
+    (
+        "vocabulary",
+        "locker_builtin_field",
+        "The seeded registry of built-in Locker fields per item type, enforcing each built-in's storage kind (`sealed` vs plain) and single-value rule in SQLite.",
     ),
     (
         "vocabulary",

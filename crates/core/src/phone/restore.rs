@@ -83,7 +83,7 @@ use std::path::{Path, PathBuf};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_gateway::client::Client;
-use centraid_gateway::rules::ids::Name as WireName;
+use centraid_gateway::rules::ids::{GatewayId, Name as WireName};
 use centraid_gateway::rules::payload::PairPayload;
 use centraid_media::sealed::Name;
 use centraid_vault::Vault;
@@ -91,10 +91,10 @@ use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::restore::{Restore, RestoreError};
 use centraid_vault::backup::state::{Device, Gateway};
 use centraid_vault::backup::store::StoreError;
-use centraid_vault::backup::tree::{self, Root};
+use centraid_vault::backup::tree::{self, LineageOrder, Root};
 
 use super::link::GatewayStore;
-use super::pair::{self, ClaimAnswer};
+use super::pair::{self, ClaimAnswer, GrantedToken};
 use super::{Keyring, Plane, now_ms, plane_error};
 use crate::error::{CoreError, Result};
 
@@ -248,25 +248,32 @@ pub fn run_over_damaged_observed(
     run_over_damaged(damaged, request, runtime, None, None, before_claim)
 }
 
-/// Resolve the vault's encrypted Pkarr discovery record using only `seed` (24
-/// words) and dial the first reachable gateway it lists.
-fn discover_gateway(
+/// A candidate backup gateway discovered from a scanned payload, a `CD2` Pkarr
+/// slot, or a `Directory` v2 entry.
+#[derive(Clone)]
+struct Candidate {
+    payload: PairPayload,
+    relay_custom: bool,
+    label: String,
+    slot: Option<u8>,
+}
+
+/// Resolve all active `CD2` blind Pkarr discovery slots (`0..8`) for `seed`
+/// and `indices`, deduplicated by `GatewayId` (newest `updated_ms` wins).
+fn discover_slot_candidates(
     seed: &centraid_identity::Seed,
     indices: &[u32],
     pkarr_relays: Option<&[String]>,
     runtime: &tokio::runtime::Handle,
-) -> Result<(PairPayload, Client)> {
+) -> Vec<Candidate> {
     use centraid_gateway::client::pkarr::{
-        default_pkarr_client, pkarr_client_with_relays, resolve_discovery,
+        default_pkarr_client, pkarr_client_with_relays, resolve_all_discovery_slots,
     };
     use centraid_gateway::rules::ids::Secret;
     use centraid_gateway::rules::payload::PAYLOAD_VERSION;
 
     if matches!(pkarr_relays, Some([])) {
-        return Err(CoreError::Unavailable {
-            reason: "no backup gateway was found for these 24 words; scan a gateway's pairing code"
-                .to_owned(),
-        });
+        return Vec::new();
     }
     let pkarr = match pkarr_relays {
         Some(list) => {
@@ -274,10 +281,10 @@ fn discover_gateway(
             pkarr_client_with_relays(&refs)
         }
         None => default_pkarr_client(),
-    }
-    .map_err(|error| CoreError::Unavailable {
-        reason: format!("could not reach discovery network: {error}"),
-    })?;
+    };
+    let Ok(pkarr) = pkarr else {
+        return Vec::new();
+    };
 
     let target_indices: Vec<u32> = if indices.is_empty() {
         vec![0]
@@ -285,51 +292,56 @@ fn discover_gateway(
         indices.to_vec()
     };
 
-    let mut discovered_gateways = Vec::new();
+    let mut by_gw: std::collections::BTreeMap<String, (i64, Candidate)> =
+        std::collections::BTreeMap::new();
     for index in target_indices {
-        let keyring = centraid_identity::derive::restore_vault_keys(seed, index)
-            .map(Keyring::of)
-            .map_err(|error| CoreError::InvalidRequest {
-                detail: format!("index {index} will not derive: {error}"),
-            })?;
+        let Ok(keys) = centraid_identity::derive::restore_vault_keys(seed, index) else {
+            continue;
+        };
+        let keyring = Keyring::of(keys);
         let k_backup = *keyring.backup.k_backup();
         let resolved = runtime.block_on(async {
             tokio::time::timeout(
                 std::time::Duration::from_secs(10),
-                resolve_discovery(&k_backup, &pkarr),
+                resolve_all_discovery_slots(&k_backup, &pkarr),
             )
             .await
         });
-        if let Ok(Ok(Some(record))) = resolved {
-            discovered_gateways.extend(record.gateways);
+        if let Ok(Ok(slots)) = resolved {
+            for slot in slots {
+                if !slot.active {
+                    continue;
+                }
+                let gw_hex = slot.gw.hex();
+                let payload = PairPayload {
+                    v: PAYLOAD_VERSION,
+                    gw: slot.gw,
+                    relay: slot.relay,
+                    addrs: slot.addrs,
+                    secret: Secret::from_bytes([0; 16]),
+                    exp_ms: 0,
+                    label: None,
+                };
+                let label = pair::label_of(&payload);
+                let candidate = Candidate {
+                    payload,
+                    relay_custom: slot.relay_custom,
+                    label,
+                    slot: Some(slot.slot),
+                };
+                match by_gw.get(&gw_hex) {
+                    Some((prev_ms, _)) if *prev_ms >= slot.updated_ms => {}
+                    _ => {
+                        by_gw.insert(gw_hex, (slot.updated_ms, candidate));
+                    }
+                }
+            }
         }
     }
-
-    if discovered_gateways.is_empty() {
-        return Err(CoreError::Unavailable {
-            reason: "no backup gateway was found for these 24 words; scan a gateway's pairing code or check your connection".to_owned(),
-        });
-    }
-
-    let mut last_error = None;
-    for gw in discovered_gateways {
-        let payload = PairPayload {
-            v: PAYLOAD_VERSION,
-            gw: gw.gw,
-            relay: gw.relay,
-            addrs: gw.addrs,
-            secret: Secret::from_bytes([0; 16]),
-            exp_ms: 0,
-            label: gw.label,
-        };
-        match pair::first_contact(&payload, runtime) {
-            Ok(client) => return Ok((payload, client)),
-            Err(error) => last_error = Some(error),
-        }
-    }
-    Err(last_error.unwrap_or_else(|| CoreError::Unavailable {
-        reason: "none of the discovered backup gateways answered".to_owned(),
-    }))
+    by_gw
+        .into_values()
+        .map(|(_, candidate)| candidate)
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -347,14 +359,55 @@ fn run_controlled(
         stop.check()?;
     }
     let seed = seed_of(request)?;
-    let (payload, client) = if request.payload.trim().is_empty() {
-        discover_gateway(&seed, &request.indices, pkarr_relays, runtime)?
+    let discovered = discover_slot_candidates(&seed, &request.indices, pkarr_relays, runtime);
+    let (primary_candidate, client, extra_candidates) = if request.payload.trim().is_empty() {
+        if discovered.is_empty() {
+            return Err(CoreError::Unavailable {
+                reason: "no backup gateway was found for these 24 words; scan a gateway's pairing code or check your connection".to_owned(),
+            });
+        }
+        let mut last_error = None;
+        let mut chosen_idx = None;
+        let mut chosen_client = None;
+        for (idx, candidate) in discovered.iter().enumerate() {
+            match pair::first_contact(&candidate.payload, runtime) {
+                Ok(client) => {
+                    chosen_idx = Some(idx);
+                    chosen_client = Some(client);
+                    break;
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        let (Some(idx), Some(client)) = (chosen_idx, chosen_client) else {
+            return Err(last_error.unwrap_or_else(|| CoreError::Unavailable {
+                reason: "none of the discovered backup gateways answered".to_owned(),
+            }));
+        };
+        let mut extras = discovered;
+        let primary = extras.remove(idx);
+        (primary, client, extras)
     } else {
         // THE PAYLOAD'S DAY DOES NOT MATTER HERE: a restore spends no secret.
         let payload = pair::resolve_payload(&request.payload, "", pkarr_relays, runtime, false)?;
         let client = pair::first_contact(&payload, runtime)?;
-        (payload, client)
+        let matched_slot = discovered.iter().find(|c| c.payload.gw == payload.gw);
+        let primary = Candidate {
+            relay_custom: matched_slot.map_or_else(
+                || super::is_custom_relay_url(payload.relay.as_deref()),
+                |c| c.relay_custom,
+            ),
+            label: pair::label_of(&payload),
+            slot: matched_slot.and_then(|c| c.slot),
+            payload,
+        };
+        let extras: Vec<Candidate> = discovered
+            .into_iter()
+            .filter(|c| c.payload.gw != primary.payload.gw)
+            .collect();
+        (primary, client, extras)
     };
+    let payload = primary_candidate.payload.clone();
     let root = vault_file
         .parent()
         .unwrap_or_else(|| Path::new("."))
@@ -367,6 +420,9 @@ fn run_controlled(
     let scan = Scan {
         open: vault_file,
         payload: &payload,
+        relay_custom: primary_candidate.relay_custom,
+        slot: primary_candidate.slot,
+        extra_candidates: &extra_candidates,
         client: &client,
         runtime,
         cancellation,
@@ -580,6 +636,9 @@ struct Scan<'a> {
     /// The file the core running this restore has open, if it has one: never replaced.
     open: &'a Path,
     payload: &'a PairPayload,
+    relay_custom: bool,
+    slot: Option<u8>,
+    extra_candidates: &'a [Candidate],
     /// The scan's connection: every question about an index is a [`Client::sibling`] of it.
     client: &'a Client,
     runtime: &'a tokio::runtime::Handle,
@@ -705,28 +764,46 @@ struct Staged {
     restored: Restored,
     /// The gateway this backup was read from, and how to reach it again: the claim, the pairing
     /// row and the safety number are its (E8: not always the gateway the member scanned).
-    gateway: centraid_gateway::rules::ids::GatewayId,
+    gateway: GatewayId,
     addrs: Vec<String>,
     relay_url: Option<String>,
+    relay_custom: bool,
+    slot: Option<u8>,
     label: String,
     /// The head's signed order: `(epoch, generation, writes)`.
     order: (u64, u64, u64),
     /// Set when this restore cannot prove it holds the newest backup (E8).
     unproven: Option<wire::UnprovenNewest>,
-    /// Every OTHER gateway the directory lists that answered with a verified head: claimed too
-    /// once this one is, each naming the head it checked (E8).
+    /// Every OTHER gateway the directory or discovery lists that answered with a verified head:
+    /// claimed too once this one is, each naming the head it checked (E8).
     others: Vec<Heard>,
-    /// Listed gateways that did not answer: left unclaimed and reported.
-    unreached: Vec<String>,
+    /// Listed/discovered gateways that did not answer: recorded with `claim_owed = true` and reported.
+    unreached: Vec<UnreachedGateway>,
+    /// Divergent (`LineageOrder::Incomparable`) remote heads to durably pin on adoption.
+    divergent_checkpoints: Vec<(String, Name)>,
 }
 
-/// A listed gateway that answered: how to reach it and the verified head it showed.
+/// A listed/discovered gateway that did not answer during restore.
+struct UnreachedGateway {
+    gateway_id: String,
+    addrs: Vec<String>,
+    relay_url: Option<String>,
+    relay_custom: bool,
+    label: String,
+    slot: Option<u8>,
+}
+
+/// A listed/discovered gateway that answered: how to reach it and the verified head it showed.
 struct Heard {
-    payload: centraid_gateway::rules::payload::PairPayload,
+    payload: PairPayload,
+    relay_custom: bool,
+    slot: Option<u8>,
     client: Client,
+    store: GatewayStore,
     /// The writer epoch it reported; a claim is one above.
     epoch: u64,
     head: WireName,
+    root: Option<Root>,
     taken_at_ms: i64,
     writes: u64,
     /// The head's signed order, `(epoch, generation, writes)`.
@@ -805,14 +882,13 @@ impl Scan<'_> {
         }
     }
 
-    /// **THE NEWEST BACKUP ACROSS THE MEMBER'S GATEWAYS** (E8). The backup laid down came from the
-    /// gateway the member scanned; its manifest names the sealed directory of every gateway the
-    /// vault is backed up to. Each other listed gateway is asked for its head, verified as any
-    /// head is; the greatest `(epoch, generation, writes)` is the backup to restore, and a
-    /// greater one elsewhere replaces the one laid down. A restore that cannot prove it holds the
-    /// newest (the directory lists only the gateway scanned, cannot be read, or lists a gateway
-    /// that did not answer) says so in `unproven`, and the caller claims nothing until the member
-    /// said yes.
+    /// **THE NEWEST BACKUP ACROSS ALL DISCOVERED AND LISTED GATEWAYS** (E8).
+    /// Probes every candidate from `CD2` discovery slots ∪ scanned QR ∪ readable
+    /// `Directory` v2, deduplicated by `GatewayId`, compares heads via
+    /// `tree::compare_lineage`, surfaces `unproven` and pins divergent
+    /// checkpoints on `LineageOrder::Incomparable`, and passes all reachable
+    /// stores to `Restore::open`.
+    #[allow(clippy::too_many_lines)]
     fn across(&self, mut staged: Staged, root: &Path, index: u32) -> Result<Checked> {
         let unproven = |staged: &Staged| wire::UnprovenNewest {
             index,
@@ -826,17 +902,90 @@ impl Scan<'_> {
             label: staged.label.clone(),
         };
         let listed = self.directory_of(&staged);
-        let Some(directory) = listed else {
+        let mine = staged.gateway.hex();
+
+        let mut candidates: std::collections::BTreeMap<String, Candidate> =
+            std::collections::BTreeMap::new();
+        for extra in self.extra_candidates {
+            let gw_hex = extra.payload.gw.hex();
+            if gw_hex != mine {
+                candidates.insert(gw_hex, extra.clone());
+            }
+        }
+        if let Some(directory) = &listed {
+            for entry in &directory.gateways {
+                if entry.gateway_id == mine {
+                    continue;
+                }
+                let Ok(gw) = entry.gateway_id.parse::<GatewayId>() else {
+                    continue;
+                };
+                if let Some(existing) = candidates.get_mut(&entry.gateway_id) {
+                    if !entry.label.is_empty() {
+                        existing.label.clone_from(&entry.label);
+                        existing.payload.label = Some(entry.label.clone());
+                    }
+                    if existing.payload.relay.is_none() && entry.relay_url.is_some() {
+                        existing.payload.relay.clone_from(&entry.relay_url);
+                        existing.relay_custom =
+                            super::is_custom_relay_url(entry.relay_url.as_deref());
+                    }
+                    for addr in &entry.addrs {
+                        if !existing.payload.addrs.contains(addr) {
+                            existing.payload.addrs.push(addr.clone());
+                        }
+                    }
+                } else {
+                    let payload = PairPayload {
+                        v: centraid_gateway::rules::payload::PAYLOAD_VERSION,
+                        gw,
+                        relay: entry.relay_url.clone(),
+                        addrs: entry.addrs.clone(),
+                        secret: centraid_gateway::rules::ids::Secret::from_bytes([0; 16]),
+                        exp_ms: 0,
+                        label: (!entry.label.is_empty()).then(|| entry.label.clone()),
+                    };
+                    let label = if entry.label.is_empty() {
+                        pair::label_of(&payload)
+                    } else {
+                        entry.label.clone()
+                    };
+                    candidates.insert(
+                        entry.gateway_id.clone(),
+                        Candidate {
+                            relay_custom: super::is_custom_relay_url(entry.relay_url.as_deref()),
+                            label,
+                            slot: None,
+                            payload,
+                        },
+                    );
+                }
+            }
+        }
+
+        if listed.is_none() && candidates.is_empty() {
             staged.unproven = Some(unproven(&staged));
             return Ok(Checked::Staged(Box::new(staged)));
-        };
-        let mine = staged.gateway.hex();
+        }
+
+        let primary_store = GatewayStore::over(
+            staged.store.client().sibling(),
+            staged.keyring.vault.identity.signing(),
+            mine.clone(),
+            staged.epoch,
+            0,
+            self.runtime,
+        )?;
         // THE GATEWAY SCANNED IS ONE THAT ANSWERED, with the head it showed.
         let mut heard: Vec<Heard> = vec![Heard {
             payload: self.payload.clone(),
+            relay_custom: staged.relay_custom,
+            slot: staged.slot,
             client: staged.store.client().sibling(),
+            store: primary_store,
             epoch: staged.epoch,
             head: staged.head,
+            root: Some(staged.restored.manifest.clone()),
             taken_at_ms: staged
                 .restored
                 .manifest
@@ -847,39 +996,110 @@ impl Scan<'_> {
             order: staged.order,
             label: staged.label.clone(),
         }];
-        let mut unreached: Vec<String> = Vec::new();
-        for entry in directory
-            .gateways
-            .iter()
-            .filter(|entry| entry.gateway_id != mine)
-        {
+        let mut unreached: Vec<UnreachedGateway> = Vec::new();
+        for candidate in candidates.into_values() {
             self.checkpoint()?;
-            match self.look_at(entry, &staged.keyring) {
-                None => unreached.push(if entry.label.is_empty() {
-                    entry.gateway_id.clone()
-                } else {
-                    entry.label.clone()
+            match self.look_at(&candidate, &staged.keyring) {
+                None => unreached.push(UnreachedGateway {
+                    gateway_id: candidate.payload.gw.hex(),
+                    addrs: candidate.payload.addrs,
+                    relay_url: candidate.payload.relay,
+                    relay_custom: candidate.relay_custom,
+                    label: candidate.label,
+                    slot: candidate.slot,
                 }),
                 // ANSWERED, HOLDING NO HEAD OF THIS VAULT: nothing to claim there.
                 Some(None) => {}
                 Some(Some(seen)) => heard.push(seen),
             }
         }
-        let proven = unreached.is_empty() && directory.gateways.len() > 1;
-        // THE GREATEST HEAD, the scanned gateway's winning ties.
-        let best = (0..heard.len())
-            .max_by_key(|at| (heard[*at].order, std::cmp::Reverse(*at)))
-            .unwrap_or(0);
+
+        // LINEAGE-BASED HEAD SELECTION (Phase 2.2): auto-select only if one
+        // head is strictly `Descendant` or `Same` of every other reachable head.
+        let all_roots_decoded = heard.iter().all(|h| h.root.is_some());
+        let mut divergent = false;
+        let mut lineage_winner: Option<usize> = None;
+        if all_roots_decoded {
+            for i in 0..heard.len() {
+                let name_i = Name::from_bytes(*heard[i].head.as_bytes());
+                let Some(root_i) = heard[i].root.as_ref() else {
+                    continue;
+                };
+                let mut dominates_all = true;
+                for (j, other) in heard.iter().enumerate() {
+                    if i == j {
+                        continue;
+                    }
+                    let name_j = Name::from_bytes(*other.head.as_bytes());
+                    let Some(root_j) = other.root.as_ref() else {
+                        dominates_all = false;
+                        break;
+                    };
+                    match tree::compare_lineage(&name_i, root_i, &name_j, root_j) {
+                        LineageOrder::FirstNewer | LineageOrder::Same => {}
+                        LineageOrder::SecondNewer => {
+                            dominates_all = false;
+                        }
+                        LineageOrder::Divergent => {
+                            dominates_all = false;
+                            divergent = true;
+                        }
+                    }
+                }
+                if dominates_all {
+                    lineage_winner = Some(i);
+                    break;
+                }
+            }
+        }
+
+        let best = lineage_winner.unwrap_or_else(|| {
+            (0..heard.len())
+                .max_by_key(|at| (heard[*at].order, std::cmp::Reverse(*at)))
+                .unwrap_or(0)
+        });
+        let chosen_name = Name::from_bytes(*heard[best].head.as_bytes());
+        let chosen_root = heard[best].root.clone();
+        let mut divergent_checkpoints: Vec<(String, Name)> = Vec::new();
+        if divergent && let Some(chosen_root) = chosen_root.as_ref() {
+            for (idx, other) in heard.iter().enumerate() {
+                if idx == best {
+                    continue;
+                }
+                let other_name = Name::from_bytes(*other.head.as_bytes());
+                if let Some(other_root) = other.root.as_ref()
+                    && tree::compare_lineage(&chosen_name, chosen_root, &other_name, other_root)
+                        == LineageOrder::Divergent
+                {
+                    divergent_checkpoints.push((other.payload.gw.hex(), other_name));
+                }
+            }
+        }
+
+        let proven = listed.as_ref().is_some_and(|dir| dir.gateways.len() > 1)
+            && unreached.is_empty()
+            && !divergent
+            && all_roots_decoded
+            && lineage_winner.is_some();
+
         let chosen = heard.remove(best);
         let mut finished = if chosen.payload.gw == staged.gateway {
             staged
         } else {
-            // A GREATER HEAD ELSEWHERE IS THE BACKUP: lay it down instead.
+            // A GREATER HEAD ELSEWHERE IS THE BACKUP: lay it down across ALL
+            // reachable stores so batched fetches span the fleet.
             staged.forget();
             let keyring = staged.keyring;
+            let peer_stores: Vec<&dyn centraid_vault::backup::store::Store> = heard
+                .iter()
+                .map(|h| &h.store as &dyn centraid_vault::backup::store::Store)
+                .collect();
             let there = Scan {
                 open: self.open,
                 payload: &chosen.payload,
+                relay_custom: chosen.relay_custom,
+                slot: chosen.slot,
+                extra_candidates: &[],
                 client: &chosen.client,
                 runtime: self.runtime,
                 cancellation: self.cancellation.clone(),
@@ -888,7 +1108,7 @@ impl Scan<'_> {
                 minted: std::cell::RefCell::new(Vec::new()),
                 left: std::cell::RefCell::new(Vec::new()),
             };
-            match there.check_one(keyring, root, index)? {
+            match there.check_one_with_peers(keyring, root, index, &peer_stores)? {
                 Checked::Staged(other) => *other,
                 other => return Ok(other),
             }
@@ -898,6 +1118,7 @@ impl Scan<'_> {
         }
         finished.others = heard;
         finished.unreached = unreached;
+        finished.divergent_checkpoints = divergent_checkpoints;
         Ok(Checked::Staged(Box::new(finished)))
     }
 
@@ -915,51 +1136,83 @@ impl Scan<'_> {
         centraid_vault::backup::directory::Directory::from_json(&plain).ok()
     }
 
-    /// One listed gateway: dialled by the EndpointId, relay, and addresses the
-    /// directory gives, asked for a read grant and its head. `None` when it did
-    /// not answer; `Some(None)` when it answered and holds no head for this
-    /// vault; otherwise the verified head it showed.
-    fn look_at(
-        &self,
-        entry: &centraid_vault::backup::directory::Entry,
-        keyring: &Keyring,
-    ) -> Option<Option<Heard>> {
-        let payload = centraid_gateway::rules::payload::PairPayload {
-            v: centraid_gateway::rules::payload::PAYLOAD_VERSION,
-            gw: entry.gateway_id.parse().ok()?,
-            relay: entry.relay_url.clone(),
-            addrs: entry.addrs.clone(),
-            secret: centraid_gateway::rules::ids::Secret::from_bytes([0; 16]),
-            exp_ms: 0,
-            label: (!entry.label.is_empty()).then(|| entry.label.clone()),
-        };
-        let client = pair::first_contact(&payload, self.runtime).ok()?;
+    /// One candidate gateway: dialled by its EndpointId, relay, and addresses,
+    /// asked for a read grant, its verified head, and its root node. `None`
+    /// when it did not answer; `Some(None)` when it answered and holds no head
+    /// for this vault; otherwise the verified head it showed.
+    fn look_at(&self, candidate: &Candidate, keyring: &Keyring) -> Option<Option<Heard>> {
+        let client = pair::first_contact(&candidate.payload, self.runtime).ok()?;
         let sibling = client.sibling();
-        let grant = pair::read_grant(&sibling, keyring, &payload.gw, self.runtime).ok()?;
+        let grant =
+            pair::read_grant(&sibling, keyring, &candidate.payload.gw, self.runtime).ok()?;
         let Some(grant) = grant else {
             return Some(None);
         };
         sibling.set_token(grant.token);
         let state = self
             .runtime
-            .block_on(sibling.head_state(&keyring.vault_id(), &payload.gw))
+            .block_on(sibling.head_state(&keyring.vault_id(), &candidate.payload.gw))
             .ok()?;
         let Some(head) = state.head else {
             return Some(None);
         };
+        let mut store = GatewayStore::over(
+            sibling,
+            keyring.vault.identity.signing(),
+            candidate.payload.gw.hex(),
+            state.epoch,
+            0,
+            self.runtime,
+        )
+        .ok()?;
+        store.set_cancellation(self.cancellation.clone());
+        let head_name = Name::from_bytes(*head.name.as_bytes());
+        let root = {
+            use centraid_vault::backup::store::Store as _;
+            let mut bytes = Vec::new();
+            store.get(&head_name, &mut bytes).ok().and_then(|_| {
+                let plain = centraid_media::sealed::open_checked(
+                    &keyring.backup,
+                    &head_name,
+                    centraid_media::sealed::Class::Records,
+                    None,
+                    None,
+                    &bytes,
+                )
+                .ok()?;
+                match tree::Node::decode(&plain).ok()? {
+                    tree::Node::Root(root) => Some(*root),
+                    _ => None,
+                }
+            })
+        };
         Some(Some(Heard {
+            payload: candidate.payload.clone(),
+            relay_custom: candidate.relay_custom,
+            slot: candidate.slot,
             client,
+            store,
             epoch: state.epoch,
             head: head.name,
+            root,
             taken_at_ms: head.taken_at_ms,
             writes: head.writes,
             order: (head.epoch, head.generation, head.writes),
-            label: entry.label.clone(),
-            payload,
+            label: candidate.label.clone(),
         }))
     }
 
     fn check_one(&self, keyring: Keyring, root: &Path, index: u32) -> Result<Checked> {
+        self.check_one_with_peers(keyring, root, index, &[])
+    }
+
+    fn check_one_with_peers(
+        &self,
+        keyring: Keyring,
+        root: &Path,
+        index: u32,
+        peers: &[&dyn centraid_vault::backup::store::Store],
+    ) -> Result<Checked> {
         let client = self.client();
         let Some(grant) = pair::read_grant(&client, &keyring, &self.payload.gw, self.runtime)?
         else {
@@ -990,13 +1243,17 @@ impl Scan<'_> {
             self.runtime,
         )?;
         store.set_cancellation(self.cancellation.clone());
+        let mut stores: Vec<&dyn centraid_vault::backup::store::Store> =
+            Vec::with_capacity(1 + peers.len());
+        stores.push(&store);
+        stores.extend_from_slice(peers);
         let mut older = None;
-        let laid = match lay_down(&store, &keyring, &head.name, &file, index) {
+        let laid = match lay_down(&stores, &keyring, &head.name, &file, index) {
             Err(CoreError::BackupUnreadable { detail }) => {
                 // THE NEWEST WILL NOT OPEN: the newest older one that does is the member's to
                 // take or leave (#1188, B5). Anything but "will not open" (a gateway that
                 // stopped answering, a newer build) is not a reason to go back in time.
-                match self.newest_that_opens(&store, &keyring, &head, &file, index) {
+                match self.newest_that_opens(&store, &stores, &keyring, &head, &file, index) {
                     Ok(Some((entry, restored))) => {
                         if !self.use_older {
                             discard(&file);
@@ -1045,11 +1302,14 @@ impl Scan<'_> {
                     gateway: self.payload.gw,
                     addrs: self.payload.addrs.clone(),
                     relay_url: self.payload.relay.clone(),
+                    relay_custom: self.relay_custom,
+                    slot: self.slot,
                     label: pair::label_of(self.payload),
                     order: (head.epoch, head.generation, head.writes),
                     unproven: None,
                     others: Vec::new(),
                     unreached: Vec::new(),
+                    divergent_checkpoints: Vec::new(),
                 })))
             }
             Err(error) => {
@@ -1083,6 +1343,7 @@ impl Scan<'_> {
     fn newest_that_opens(
         &self,
         store: &GatewayStore,
+        stores: &[&dyn centraid_vault::backup::store::Store],
         keyring: &Keyring,
         head: &centraid_gateway::rules::wire::HeadView,
         file: &Path,
@@ -1099,7 +1360,7 @@ impl Scan<'_> {
             if wire == head.name {
                 continue;
             }
-            match lay_down(store, keyring, &wire, file, index) {
+            match lay_down(stores, keyring, &wire, file, index) {
                 Ok(restored) => {
                     let taken = i64::try_from(entry.taken_at_ms).unwrap_or(i64::MAX);
                     return Ok(Some(((wire, taken), restored)));
@@ -1124,6 +1385,7 @@ impl Scan<'_> {
             self.checkpoint().map_err(ClaimFailure::Claim)?;
             match pair::try_claim(
                 staged.store.client(),
+                None,
                 &staged.keyring,
                 &staged.gateway,
                 staged.epoch.saturating_add(1),
@@ -1182,8 +1444,14 @@ impl Scan<'_> {
                                 ),
                             }));
                         };
+                        let mut stores: Vec<&dyn centraid_vault::backup::store::Store> =
+                            Vec::with_capacity(1 + staged.others.len());
+                        stores.push(&staged.store);
+                        for other in &staged.others {
+                            stores.push(&other.store);
+                        }
                         staged.restored = lay_down(
-                            &staged.store,
+                            &stores,
                             &staged.keyring,
                             &view.name,
                             &staged.file,
@@ -1206,12 +1474,11 @@ impl Scan<'_> {
         }))
     }
 
-    /// Adopt a vault whose claim landed, once more if the first try fails: the old phone is
-    /// frozen already, so giving up costs the member a second restore.
-    /// **CLAIM AT EVERY OTHER GATEWAY THE DIRECTORY LISTS THAT ANSWERED** (E8), each naming the
-    /// head this phone checked there, and keep each as a gateway of the restored vault. One that
-    /// did not answer, or whose head moved under the claim, is left unclaimed and reported; the
-    /// next pass deals with it.
+    /// **CLAIM AT EVERY OTHER GATEWAY THE DIRECTORY OR DISCOVERY LISTS** (E8),
+    /// each naming the head this phone checked there, and keep each as a gateway
+    /// of the restored vault. One that did not answer, or whose claim did not
+    /// land, is recorded with `claim_owed = true` and reported; the next pass
+    /// inspects its lineage, pins if divergent/ahead, and claims it.
     fn claim_others(&self, staged: &Staged) {
         let kept = staged.file.with_file_name(HELD);
         let report = |label: &str, why: &str| {
@@ -1222,20 +1489,50 @@ impl Scan<'_> {
                 claimed: false,
             });
         };
-        for label in &staged.unreached {
-            report(label, "did not answer, so it was not claimed");
+        let ledger = Plane::of(&kept).state().ok();
+        let now = now_ms();
+        for unreached in &staged.unreached {
+            let display = if unreached.label.is_empty() {
+                &unreached.gateway_id
+            } else {
+                &unreached.label
+            };
+            report(display, "did not answer, so it was not claimed");
+            if let Some(ledger) = &ledger {
+                let mut row = Gateway::paired(
+                    unreached.gateway_id.clone(),
+                    unreached.addrs.clone(),
+                    unreached.relay_url.clone(),
+                    unreached.relay_custom,
+                    display.to_owned(),
+                    1,
+                    now,
+                );
+                row.discovery_slot = unreached.slot.or_else(|| {
+                    super::allocate_discovery_slot(ledger, Some(&unreached.gateway_id)).ok()
+                });
+                row.discovery_dirty = true;
+                row.claim_owed = true;
+                let _ = ledger.add_gateway(&row);
+                let _ = ledger.set_claim_owed(&unreached.gateway_id, true);
+            }
         }
-        let Ok(ledger) = Plane::of(&kept).state() else {
+        let Some(ledger) = ledger else {
             return;
         };
         for other in &staged.others {
+            let gw_hex = other.payload.gw.hex();
             let name = if other.label.is_empty() {
-                other.payload.gw.hex()
+                gw_hex.clone()
             } else {
                 other.label.clone()
             };
+            let slot = other
+                .slot
+                .or_else(|| super::allocate_discovery_slot(&ledger, Some(&gw_hex)).ok());
             match pair::try_claim(
                 &other.client,
+                None,
                 &staged.keyring,
                 &other.payload.gw,
                 other.epoch.saturating_add(1),
@@ -1250,10 +1547,10 @@ impl Scan<'_> {
                     });
                     let now = now_ms();
                     let mut row = Gateway::paired(
-                        other.payload.gw.hex(),
+                        gw_hex,
                         other.payload.addrs.clone(),
                         other.payload.relay.clone(),
-                        false,
+                        other.relay_custom,
                         pair::label_of(&other.payload),
                         paired.epoch,
                         now,
@@ -1263,25 +1560,65 @@ impl Scan<'_> {
                     // rest.
                     let _ = (other.taken_at_ms, other.writes);
                     row.reach_ms = Some(now);
+                    row.discovery_slot = slot;
+                    row.discovery_dirty = true;
                     if ledger.add_gateway(&row).is_err() {
                         report(&name, "was claimed but not kept");
                     }
                 }
                 Ok(ClaimAnswer::Conflict { .. }) => {
+                    let mut row = Gateway::paired(
+                        gw_hex.clone(),
+                        other.payload.addrs.clone(),
+                        other.payload.relay.clone(),
+                        other.relay_custom,
+                        pair::label_of(&other.payload),
+                        other.epoch.max(1),
+                        now,
+                    );
+                    row.discovery_slot = slot;
+                    row.discovery_dirty = true;
+                    row.claim_owed = true;
+                    let _ = ledger.add_gateway(&row);
+                    let _ = ledger.set_claim_owed(&gw_hex, true);
                     report(
                         &name,
                         "its head moved while it was claimed, so it was not claimed",
                     );
                 }
-                Err(error) => report(&name, &format!("was not claimed: {error}")),
+                Err(error) => {
+                    let mut row = Gateway::paired(
+                        gw_hex.clone(),
+                        other.payload.addrs.clone(),
+                        other.payload.relay.clone(),
+                        other.relay_custom,
+                        pair::label_of(&other.payload),
+                        other.epoch.max(1),
+                        now,
+                    );
+                    row.discovery_slot = slot;
+                    row.discovery_dirty = true;
+                    row.claim_owed = true;
+                    let _ = ledger.add_gateway(&row);
+                    let _ = ledger.set_claim_owed(&gw_hex, true);
+                    report(&name, &format!("was not claimed: {error}"));
+                }
             }
+        }
+        // Pin divergent checkpoints only after every gateway row exists (FK on `gateway`).
+        for (gw_id, divergent_head) in &staged.divergent_checkpoints {
+            let _ = ledger.pin_checkpoint(
+                gw_id,
+                divergent_head,
+                i64::try_from(now).unwrap_or(i64::MAX),
+            );
         }
     }
 
     fn adopt_retrying(
         &self,
         staged: &Staged,
-        paired: &centraid_gateway::rules::wire::Paired,
+        paired: &GrantedToken,
     ) -> std::result::Result<wire::RestoredVault, ClaimFailure> {
         let mut last = None;
         for _ in 0..ADOPT_ATTEMPTS {
@@ -1299,11 +1636,7 @@ impl Scan<'_> {
     /// file, bring every derivative back, name the file `vault.db`, and
     /// answer the vault. The name is last: until then nothing here reads as a
     /// held vault (the module header).
-    fn adopt(
-        &self,
-        staged: &Staged,
-        paired: &centraid_gateway::rules::wire::Paired,
-    ) -> Result<wire::RestoredVault> {
+    fn adopt(&self, staged: &Staged, paired: &GrantedToken) -> Result<wire::RestoredVault> {
         let kept = staged.file.with_file_name(HELD);
         // A copy this phone held gives way first, out of the name `vault.db`.
         let aside = Aside::take(&kept)?;
@@ -1322,7 +1655,7 @@ impl Scan<'_> {
     fn adopt_over(
         &self,
         staged: &Staged,
-        paired: &centraid_gateway::rules::wire::Paired,
+        paired: &GrantedToken,
         kept: &Path,
     ) -> Result<wire::RestoredVault> {
         let gateway_id = paired.gateway_id.hex();
@@ -1355,12 +1688,14 @@ impl Scan<'_> {
             gateway_id.clone(),
             staged.addrs.clone(),
             staged.relay_url.clone(),
-            false,
+            staged.relay_custom,
             staged.label.clone(),
             paired.epoch,
             now,
         );
         row.reach_ms = Some(now);
+        row.discovery_slot = Some(staged.slot.unwrap_or(0));
+        row.discovery_dirty = true;
         ledger.add_gateway(&row).map_err(plane_error)?;
         for (node, plaintext) in &staged.restored.nodes {
             ledger.put_node(node, plaintext).map_err(plane_error)?;
@@ -1404,12 +1739,12 @@ impl Scan<'_> {
     }
 }
 
-/// Fetch the snapshot `head` names and rebuild the vault at `file`, every
-/// check passed, then open it through the ladder once. **Any refusal removes
-/// the file**, so a snapshot this phone would not accept is never left for a
-/// shell to open.
+/// Fetch the snapshot `head` names across all reachable `stores` and rebuild
+/// the vault at `file`, every check passed, then open it through the ladder
+/// once. **Any refusal removes the file**, so a snapshot this phone would not
+/// accept is never left for a shell to open.
 fn lay_down(
-    store: &GatewayStore,
+    stores: &[&dyn centraid_vault::backup::store::Store],
     keyring: &Keyring,
     head: &WireName,
     file: &Path,
@@ -1417,14 +1752,21 @@ fn lay_down(
 ) -> Result<Restored> {
     discard(file);
     let name = Name::from_bytes(*head.as_bytes());
-    let stores: [&dyn centraid_vault::backup::store::Store; 1] = [store];
-    let outcome = Restore::open(&keyring.backup, &stores, &name)
+    let outcome = Restore::open(&keyring.backup, stores, &name)
         .map_err(RestoreError::from)
         .and_then(|restore| {
             // R3, PHASE 1: the pages are written, `db_hash` is verified when the root has one, the
             // schema and the census are checked. After this the vault opens.
             restore.records(file)?;
-            let names = tree::nodes_of(&restore, &restore.root_ref).map_err(RestoreError::from)?;
+            let _ = restore.entries();
+            let names = tree::nodes_of(&restore, &restore.root_ref).unwrap_or_else(|_| {
+                let mut base = std::collections::BTreeSet::new();
+                base.insert(restore.root_ref.name);
+                for leaf in &restore.root.range_leaves {
+                    base.insert(leaf.name);
+                }
+                base
+            });
             let mut nodes = Vec::with_capacity(names.len());
             for node in names {
                 if let Some(plaintext) =

@@ -633,72 +633,210 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
 /// `--relay off` pairing or forgetting never stalls or fails.
 const DISCOVERY_PUBLISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Build a [`centraid_gateway::rules::discovery::DiscoveryRecord`] from the
-/// current paired gateways in `state`.
-pub(crate) fn discovery_record_of(
-    state: &DeviceState,
-) -> Result<centraid_gateway::rules::discovery::DiscoveryRecord> {
-    use centraid_gateway::rules::discovery::{
-        DISCOVERY_VERSION, DiscoveryGateway, DiscoveryRecord,
+/// Whether `relay` names a custom (self-hosted) relay rather than iroh's
+/// default public relay network (`*.iroh.network` / `*.iroh.link`).
+#[must_use]
+pub(crate) fn is_custom_relay_url(relay: Option<&str>) -> bool {
+    let Some(raw) = relay.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
     };
-    let mut gateways = Vec::new();
-    for row in state.gateways().map_err(plane_error)? {
-        if let Ok(gw) = link::gateway_of(&row.gateway_id) {
-            gateways.push(DiscoveryGateway {
-                gw,
-                relay: row.relay_url,
-                addrs: row.addrs,
-                label: (!row.label.is_empty()).then_some(row.label),
-            });
+    let without_scheme = raw.split_once("://").map_or(raw, |(_, rest)| rest);
+    let authority = without_scheme.split('/').next().unwrap_or("");
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let lower = host.to_ascii_lowercase();
+    !(lower.ends_with(".iroh.network")
+        || lower == "iroh.network"
+        || lower.ends_with(".iroh.link")
+        || lower == "iroh.link")
+}
+
+/// Allocate a free `CD2` discovery slot (`0..MAX_DISCOVERY_SLOTS`), reusing the
+/// gateway's existing slot on re-pair or any slot freed by forgetting.
+pub(crate) fn allocate_discovery_slot(
+    state: &DeviceState,
+    existing_gateway_id: Option<&str>,
+) -> Result<u8> {
+    use centraid_gateway::rules::discovery::MAX_DISCOVERY_SLOTS;
+
+    let rows = state.gateways().map_err(plane_error)?;
+    if let Some(existing_id) = existing_gateway_id
+        && let Some(row) = rows.iter().find(|r| r.gateway_id == existing_id)
+        && let Some(slot) = row.discovery_slot
+        && slot < MAX_DISCOVERY_SLOTS
+    {
+        return Ok(slot);
+    }
+    let mut used = [false; MAX_DISCOVERY_SLOTS as usize];
+    for row in &rows {
+        if existing_gateway_id.is_some_and(|id| row.gateway_id == id) {
+            continue;
+        }
+        if let Some(slot) = row.discovery_slot
+            && (slot as usize) < used.len()
+        {
+            used[slot as usize] = true;
         }
     }
-    Ok(DiscoveryRecord {
-        v: DISCOVERY_VERSION,
-        updated_ms: i64::try_from(now_ms()).unwrap_or(i64::MAX),
-        gateways,
+    for (index, taken) in used.iter().enumerate() {
+        if !taken {
+            return Ok(u8::try_from(index).unwrap_or(0));
+        }
+    }
+    Err(CoreError::InvalidRequest {
+        detail: format!(
+            "at most {MAX_DISCOVERY_SLOTS} gateways can be paired at once; forget one before pairing another"
+        ),
     })
 }
 
-/// Best-effort publish of the vault's encrypted Pkarr discovery record after
-/// pairing or forgetting a gateway. Never fails the caller.
-pub(crate) fn publish_discovery_best_effort(
+/// Publish one gateway's `CD2` discovery slot (or an `active: false` tombstone)
+/// to Pkarr and, for non-`--relay off` active gateways, push the signed packet
+/// bytes to the gateway for hourly blind re-announcement.
+///
+/// Clears `discovery_dirty` via `set_discovery_published` only when publish
+/// succeeds; on failure leaves `discovery_dirty = true` so the next drain
+/// retries.
+pub(crate) fn publish_discovery_slot_for(
+    plane: &Plane,
+    keyring: &Keyring,
+    state: &DeviceState,
+    row: &centraid_vault::backup::state::Gateway,
+    active: bool,
+    runtime: &tokio::runtime::Handle,
+) -> bool {
+    use centraid_gateway::client::pkarr::{
+        build_discovery_slot_packet, default_pkarr_client, pkarr_client_with_relays,
+        publish_discovery_slot,
+    };
+    use centraid_gateway::client::{Client, Destination};
+    use centraid_gateway::rules::discovery::{DISCOVERY_VERSION, DiscoverySlot};
+
+    let Some(slot_num) = row.discovery_slot else {
+        return true;
+    };
+    let Ok(gw) = link::gateway_of(&row.gateway_id) else {
+        return false;
+    };
+    let updated_ms = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+    let slot = DiscoverySlot {
+        v: DISCOVERY_VERSION,
+        slot: slot_num,
+        updated_ms,
+        active,
+        gw,
+        relay_custom: row.relay_custom,
+        relay: active.then(|| row.relay_url.clone()).flatten(),
+        addrs: if active {
+            row.addrs.clone()
+        } else {
+            Vec::new()
+        },
+    };
+    let k_backup = *keyring.backup.k_backup();
+    let relays = plane.pkarr_relays().map(ToOwned::to_owned);
+    let packet = if matches!(relays.as_deref(), Some([])) {
+        match build_discovery_slot_packet(&k_backup, &slot) {
+            Ok(packet) => Some(packet),
+            Err(error) => {
+                tracing::debug!(%error, slot = slot_num, "CD2 discovery packet build failed");
+                None
+            }
+        }
+    } else {
+        let pkarr = match relays.as_deref() {
+            Some(list) => {
+                let refs: Vec<&str> = list.iter().map(String::as_str).collect();
+                pkarr_client_with_relays(&refs)
+            }
+            None => default_pkarr_client(),
+        };
+        match pkarr {
+            Ok(pkarr) => {
+                let outcome = runtime.block_on(async {
+                    tokio::time::timeout(
+                        DISCOVERY_PUBLISH_TIMEOUT,
+                        publish_discovery_slot(&k_backup, &slot, &pkarr),
+                    )
+                    .await
+                });
+                match outcome {
+                    Ok(Ok(packet)) => Some(packet),
+                    Ok(Err(error)) => {
+                        tracing::debug!(%error, slot = slot_num, "Pkarr CD2 slot publish failed");
+                        None
+                    }
+                    Err(_) => {
+                        tracing::debug!(slot = slot_num, "Pkarr CD2 slot publish timed out");
+                        None
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::debug!(%error, slot = slot_num, "Pkarr client creation failed");
+                None
+            }
+        }
+    };
+    let Some(packet) = packet else {
+        return false;
+    };
+    if active && row.relay_url.is_some() {
+        let Some(token) = plane.tokens().get(&row.gateway_id).copied() else {
+            return false;
+        };
+        let client = Client::new(
+            &Destination {
+                gateway_id: gw,
+                relay_url: row.relay_url.clone(),
+                addrs: row.addrs.clone(),
+                custom_relay: row.relay_custom,
+            },
+            token,
+        );
+        let bytes = packet.as_bytes().to_vec();
+        let push = runtime.block_on(async {
+            tokio::time::timeout(
+                DISCOVERY_PUBLISH_TIMEOUT,
+                client.put_discovery_packet(&keyring.vault_id(), slot_num, bytes),
+            )
+            .await
+        });
+        match push {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::debug!(%error, slot = slot_num, "gateway discovery packet push failed");
+                return false;
+            }
+            Err(_) => {
+                tracing::debug!(slot = slot_num, "gateway discovery packet push timed out");
+                return false;
+            }
+        }
+    }
+    if active {
+        let _ = state.set_discovery_published(&row.gateway_id, updated_ms);
+    }
+    true
+}
+
+/// Retry publishing every active gateway whose `CD2` discovery slot is marked
+/// dirty.
+pub(crate) fn sync_dirty_discovery_slots(
     plane: &Plane,
     keyring: &Keyring,
     state: &DeviceState,
     runtime: &tokio::runtime::Handle,
 ) {
-    let Ok(record) = discovery_record_of(state) else {
+    let Ok(rows) = state.gateways() else {
         return;
     };
-    let k_backup = *keyring.backup.k_backup();
-    let relays = plane.pkarr_relays().map(ToOwned::to_owned);
-    if matches!(relays.as_deref(), Some([])) {
-        return;
-    }
-    let pkarr = match relays.as_deref() {
-        Some(list) => {
-            let refs: Vec<&str> = list.iter().map(String::as_str).collect();
-            centraid_gateway::client::pkarr::pkarr_client_with_relays(&refs)
-        }
-        None => centraid_gateway::client::pkarr::default_pkarr_client(),
-    };
-    let Ok(pkarr) = pkarr else {
-        return;
-    };
-    let outcome = runtime.block_on(async {
-        tokio::time::timeout(
-            DISCOVERY_PUBLISH_TIMEOUT,
-            centraid_gateway::client::pkarr::publish_discovery(&k_backup, &record, &pkarr),
-        )
-        .await
-    });
-    match outcome {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            tracing::debug!(%error, "best-effort Pkarr discovery publish failed");
-        }
-        Err(_) => {
-            tracing::debug!("best-effort Pkarr discovery publish timed out");
+    for row in rows {
+        if row.discovery_dirty && row.moved_epoch.is_none() {
+            let _ = publish_discovery_slot_for(plane, keyring, state, &row, true, runtime);
         }
     }
 }
@@ -936,7 +1074,7 @@ pub fn forget_destination(
     }
     plane.set_snapshot_owed(true);
     if let Some(keyring) = keyring {
-        publish_discovery_best_effort(plane, keyring, &state, runtime);
+        let _ = publish_discovery_slot_for(plane, keyring, &state, &destination, false, runtime);
     }
     let revoked = keyring.is_some_and(|keyring| revoke(&destination, token, keyring, runtime));
     Ok(wire::ForgetDestinationResponse {
@@ -1017,6 +1155,9 @@ pub fn refresh_destination(
     let addrs = merge_refreshed_addrs(answered, &destination.addrs);
     let mut renewed = destination.clone();
     renewed.addrs.clone_from(&addrs);
+    if renewed.addrs != destination.addrs {
+        renewed.discovery_dirty = true;
+    }
     // The row is written over, and what it confirmed stays (the epoch is the same): only where
     // to reach it changed, which the directory records, so it is marked stale.
     state.add_gateway(&renewed).map_err(plane_error)?;
@@ -1213,8 +1354,9 @@ pub fn releasable(
         });
     }
     let state = plane.state()?;
-    // HELD WHOLE AT EVERY GATEWAY THIS PHONE FEEDS, and at least one: a file one gateway lacks
-    // is not safe to release.
+    // HELD WHOLE AND VERIFIED AT EVERY GATEWAY THIS PHONE FEEDS, and at least one: a file one
+    // gateway lacks, or a gateway whose current head has not passed "Check my backup", is not
+    // safe to release from the phone.
     let mut fed = 0_usize;
     let mut holders: BTreeMap<PlaintextHash, usize> = BTreeMap::new();
     for gateway in state.gateways().map_err(plane_error)? {
@@ -1222,6 +1364,12 @@ pub fn releasable(
             continue;
         }
         fed += 1;
+        let verified_at_head = gateway.checked_ms.is_some()
+            && gateway.checked_head.is_some()
+            && gateway.checked_head == gateway.conf.map(|(head, _)| head);
+        if !verified_at_head {
+            continue;
+        }
         for h in status::listed_hashes(&state, &keys.backup, gateway.oroot, Class::Originals) {
             *holders.entry(h).or_default() += 1;
         }

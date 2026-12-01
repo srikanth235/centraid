@@ -68,13 +68,10 @@ pub fn write_day_totals(
     }
     let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut statement = connection.prepare_cached(
-        "INSERT INTO measurement (person_id, day, metric, value, origin_id, stated)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?4)
+        "INSERT INTO measurement (person_id, day, metric, stated_value, origin_id)
+         VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (person_id, day, metric) DO UPDATE
-            SET value = CASE WHEN measurement.origin_id IS NOT NULL
-                                  AND measurement.value IS measurement.stated
-                             THEN excluded.value ELSE measurement.value END,
-                stated = excluded.stated, origin_id = excluded.origin_id",
+            SET stated_value = excluded.stated_value, origin_id = excluded.origin_id",
     )?;
     let mut written = 0;
     for (metric, value) in totals {

@@ -99,7 +99,8 @@ mod write;
 pub(crate) use read::open_snapshot;
 pub use read::{
     Change, Earlier, MASK, Record, Version, Who, changed_since, changes_by, count, current_state,
-    earlier_versions, head, head_after, offered, record, titles, version_state,
+    earlier_versions, edit_version, edit_version_after, head, head_after, offered, record, titles,
+    version_state,
 };
 pub use restore::{Restored, Scope, restore_changes, restore_version};
 pub(crate) use shape::tracked_table;
@@ -562,6 +563,7 @@ pub(crate) fn settle(
             id: id.clone(),
             created,
             revision_head: head(writer, id)?,
+            edit_version: edit_version(writer, id)?,
         });
     }
     Ok(settled_entities)

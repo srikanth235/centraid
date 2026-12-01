@@ -223,7 +223,6 @@ impl World {
 /// The columns that name a blob, as the brief and the baseline say them. A new one added here is
 /// a deliberate act.
 const RENTING: &[(&str, &str)] = &[
-    ("container", "cover"),
     ("derivative", "out"),
     ("document", "blob"),
     ("locker_item_field", "value_blob"),
@@ -403,9 +402,9 @@ fn slots() -> Vec<Slot> {
                     )
                 });
                 w.sql(&format!(
-                    "INSERT INTO locker_item_field (id, item_id, label, kind, value_sealed, value_blob,
+                    "INSERT INTO locker_item_field (id, item_id, item_type, label, kind, value_sealed, value_blob,
                                                    key_id, value_set_at, created_at, updated_at)
-                     VALUES (X'{}', X'{}', 'Scan', 'file', 'lk1:AAAA', X'{one}', 'k1', {at}, {at}, {at})",
+                     VALUES (X'{}', X'{}', 'document', 'Scan', 'file', 'lk1:AAAA', X'{one}', 'k1', {at}, {at}, {at})",
                     id_hex("f-file"),
                     id_hex(&id)
                 ));

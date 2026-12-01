@@ -80,6 +80,14 @@ required-features = ["server"]
 name = "pack_compaction"
 required-features = ["server"]
 
+[[test]]
+name = "catalog_recovery"
+required-features = ["server"]
+
+[[test]]
+name = "discovery_and_retry"
+required-features = ["server"]
+
 # TWO FEATURES, SO THE PHONE LINKS NO SERVER (#1080). `rules` is always built
 # and reaches no runtime, no socket, no file and no clock; `client` adds the
 # pinned HTTPS client a phone links; `server` adds the gateway a member runs.

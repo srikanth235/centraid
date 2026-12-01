@@ -61,7 +61,7 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use centraid_gateway::client::{Client, ClientError, ConnectionPath, Destination, Part, Source};
+use centraid_gateway::client::{Client, ClientError, Destination, Part, SelectedPath, Source};
 use centraid_gateway::rules::code::Refusal as WireRefusal;
 use centraid_gateway::rules::ids::{GatewayId, Name as WireName, Token, VaultId};
 use centraid_gateway::rules::signing::{
@@ -291,8 +291,14 @@ impl GatewayStore {
                 claim.epoch,
                 claim.head_seen.as_ref(),
                 &claim.nonce,
+                &claim.token_hash,
                 &claim.signature,
             )
+    }
+
+    #[must_use]
+    pub fn selected_path(&self) -> SelectedPath {
+        self.client.selected_path()
     }
 
     /// `NOT_FOUND` naming nothing, from a call about `name`, is `name` missing.
@@ -408,7 +414,10 @@ impl Store for GatewayStore {
     }
 
     fn is_relayed(&self) -> bool {
-        matches!(self.client.connection_path(), Some(ConnectionPath::Relayed))
+        matches!(
+            self.client.selected_path(),
+            SelectedPath::PublicRelay | SelectedPath::CustomRelay
+        )
     }
 
     fn exists(&self, names: &[Name]) -> std::result::Result<Vec<Name>, StoreError> {
@@ -856,7 +865,24 @@ pub fn reach_all_capped(
     ordered.sort_by_key(|gateway| gateway.reach == Reach::PairAgain);
     let mut asking: Vec<(&Gateway, GatewayStore)> = Vec::new();
     for gateway in ordered {
-        let Some(token) = tokens.get(&gateway.gateway_id) else {
+        let store = if let Some(token) = tokens.get(&gateway.gateway_id) {
+            GatewayStore::for_gateway(gateway, *token, identity, runtime)?
+        } else if gateway.claim_owed {
+            let gw_id = gateway_of(&gateway.gateway_id)?;
+            GatewayStore::over(
+                Client::first_contact(&Destination {
+                    gateway_id: gw_id,
+                    relay_url: gateway.relay_url.clone(),
+                    addrs: gateway.addrs.clone(),
+                    custom_relay: gateway.relay_custom,
+                }),
+                identity,
+                gateway.gateway_id.clone(),
+                gateway.epoch,
+                gateway.generation,
+                runtime,
+            )?
+        } else {
             // NO TOKEN HELD (E12): the shell's secret store lost it, or never had it. The row says to
             // pair again; opening and every other door go on.
             state
@@ -865,10 +891,7 @@ pub fn reach_all_capped(
             fleet.pair_again.push(gateway.gateway_id.clone());
             continue;
         };
-        asking.push((
-            gateway,
-            GatewayStore::for_gateway(gateway, *token, identity, runtime)?,
-        ));
+        asking.push((gateway, store));
     }
     let answers = runtime.block_on(probe_all(
         asking.iter().map(|(_, store)| store.probe()),
@@ -1057,6 +1080,7 @@ mod tests {
         )
         .expect("a store");
         let nonce = Nonce::from_bytes([5; 40]);
+        let token_hash = Token::from_bytes([9; 32]).hash();
         let moved = |key: &ed25519_dalek::SigningKey, at: &GatewayId, epoch: u64| {
             ClientError::Refused(WireRefusal::Moved {
                 epoch,
@@ -1064,7 +1088,8 @@ mod tests {
                     epoch,
                     head_seen: None,
                     nonce,
-                    signature: sign_claim(key, at, epoch, None, &nonce),
+                    token_hash,
+                    signature: sign_claim(key, at, epoch, None, &nonce, &token_hash),
                 }),
             })
         };

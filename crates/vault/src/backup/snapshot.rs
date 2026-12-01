@@ -664,6 +664,22 @@ fn take_unlocked_inner(
             (Vec::new(), 0, BTreeSet::new(), None)
         };
 
+    let parent_root = device.newest.map(|(name, _)| name);
+    let ancestors = match parent_root {
+        None => Vec::new(),
+        Some(parent_name) => {
+            let parent_node = prior.as_ref().map(|(_, root)| root.clone()).or_else(|| {
+                let bytes = state.get_node(&parent_name).ok()??;
+                match tree::Node::decode(&bytes).ok()? {
+                    tree::Node::Root(root) => Some(*root),
+                    _ => None,
+                }
+            });
+            parent_node.map_or_else(Vec::new, |parent| {
+                tree::ancestors_from_parent(&parent_name, &parent)
+            })
+        }
+    };
     let directory_json = directory.to_json()?;
     let directory_object = sealed::seal(keys, Class::Records, &directory_json)?;
     let assembled: Assembled = tree::assemble_incremental(
@@ -679,6 +695,8 @@ fn take_unlocked_inner(
                 .map(|(table, rows)| (table, u64::try_from(rows).unwrap_or(0)))
                 .collect(),
             db_hash,
+            parent_root,
+            ancestors,
         },
         &ranges,
         &entries,

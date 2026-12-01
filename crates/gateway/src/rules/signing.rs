@@ -16,12 +16,12 @@
 //!
 //! | Record | Context | Fields after `gateway_id ‖ vault_id` |
 //! | --- | --- | --- |
-//! | claim, read grant | `centraid-gateway-claim-v1` | `epoch`, `head_seen` (or empty), `nonce` |
+//! | claim, read grant | `centraid-gateway-claim-v1` | `epoch`, `head_seen` (or empty), `nonce`, `token_hash` |
 //! | head | `centraid-gateway-head-v1` | `epoch`, `generation`, `writes`, `taken_at_ms`, `manifest_name`, `prev` (or empty) |
 //! | delete | `centraid-gateway-delete-v1` | `epoch`, `generation`, `head_root` (or empty), `names_digest` |
 //! | undo | `centraid-gateway-undo-v1` | `epoch`, `generation`, `names_digest` (empty for "every hold") |
 //! | check | `centraid-gateway-check-v1` | `epoch`, `generation`, `name` |
-//! | pairing by secret | `centraid-gateway-pair-v1` | `blake3(secret)`, `nonce` |
+//! | pairing by secret | `centraid-gateway-pair-v1` | `blake3(secret)`, `nonce`, `token_hash` |
 //!
 //! `names_digest` is `blake3(u32be(count) ‖ name₁ ‖ … ‖ nameₙ)` over the
 //! names sorted ascending and de-duplicated. A read grant is the claim
@@ -37,7 +37,7 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::Signer as _;
 
-use crate::rules::ids::{GatewayId, Name, Nonce, Secret, Signature, VaultId};
+use crate::rules::ids::{GatewayId, Name, Nonce, Secret, Signature, TokenHash, VaultId};
 
 /// The claim and read grant's domain separator.
 pub const CLAIM_CONTEXT: &[u8] = b"centraid-gateway-claim-v1";
@@ -115,11 +115,13 @@ pub fn claim_preimage(
     epoch: u64,
     head_seen: Option<&Name>,
     nonce: &Nonce,
+    token_hash: &TokenHash,
 ) -> Vec<u8> {
     let mut out = opening(CLAIM_CONTEXT, gateway, vault);
     push(&mut out, &epoch.to_be_bytes());
     push(&mut out, optional(head_seen));
     push(&mut out, nonce.as_bytes());
+    push(&mut out, token_hash.as_bytes());
     out
 }
 
@@ -194,17 +196,20 @@ pub fn undo_preimage(
 }
 
 /// The exact bytes a pairing by secret covers: the secret by its hash, so a
-/// gateway that sees the signature never sees what it would need to replay.
+/// gateway that sees the signature never sees what it would need to replay,
+/// plus the client-generated bearer token's hash.
 #[must_use]
 pub fn pair_preimage(
     gateway: &GatewayId,
     vault: &VaultId,
     secret: &Secret,
     nonce: &Nonce,
+    token_hash: &TokenHash,
 ) -> Vec<u8> {
     let mut out = opening(PAIR_CONTEXT, gateway, vault);
     push(&mut out, secret.hash().as_bytes());
     push(&mut out, nonce.as_bytes());
+    push(&mut out, token_hash.as_bytes());
     out
 }
 
@@ -232,10 +237,18 @@ pub fn sign_claim(
     epoch: u64,
     head_seen: Option<&Name>,
     nonce: &Nonce,
+    token_hash: &TokenHash,
 ) -> Signature {
     sign(
         identity,
-        &claim_preimage(gateway, &vault_of(identity), epoch, head_seen, nonce),
+        &claim_preimage(
+            gateway,
+            &vault_of(identity),
+            epoch,
+            head_seen,
+            nonce,
+            token_hash,
+        ),
     )
 }
 
@@ -245,8 +258,9 @@ pub fn sign_read(
     identity: &ed25519_dalek::SigningKey,
     gateway: &GatewayId,
     nonce: &Nonce,
+    token_hash: &TokenHash,
 ) -> Signature {
-    sign_claim(identity, gateway, READ_EPOCH, None, nonce)
+    sign_claim(identity, gateway, READ_EPOCH, None, nonce, token_hash)
 }
 
 /// Sign a head.
@@ -319,10 +333,11 @@ pub fn sign_pair(
     gateway: &GatewayId,
     secret: &Secret,
     nonce: &Nonce,
+    token_hash: &TokenHash,
 ) -> Signature {
     sign(
         identity,
-        &pair_preimage(gateway, &vault_of(identity), secret, nonce),
+        &pair_preimage(gateway, &vault_of(identity), secret, nonce, token_hash),
     )
 }
 
@@ -335,11 +350,12 @@ pub fn verify_claim(
     epoch: u64,
     head_seen: Option<&Name>,
     nonce: &Nonce,
+    token_hash: &TokenHash,
     signature: &Signature,
 ) -> bool {
     verify(
         vault,
-        &claim_preimage(gateway, vault, epoch, head_seen, nonce),
+        &claim_preimage(gateway, vault, epoch, head_seen, nonce, token_hash),
         signature,
     )
 }
@@ -414,11 +430,12 @@ pub fn verify_pair(
     vault: &VaultId,
     secret: &Secret,
     nonce: &Nonce,
+    token_hash: &TokenHash,
     signature: &Signature,
 ) -> bool {
     verify(
         vault,
-        &pair_preimage(gateway, vault, secret, nonce),
+        &pair_preimage(gateway, vault, secret, nonce, token_hash),
         signature,
     )
 }
@@ -443,6 +460,10 @@ mod tests {
         Nonce::from_bytes([0x77; 40])
     }
 
+    fn token_hash() -> TokenHash {
+        TokenHash::from_bytes([0xaa; 32])
+    }
+
     fn head() -> HeadFields {
         HeadFields {
             epoch: 2,
@@ -459,7 +480,8 @@ mod tests {
     fn the_claim_preimage_is_the_documented_layout() {
         let v = VaultId::from_bytes([0x22; 32]);
         let head = Name::from_bytes([0x33; 32]);
-        let with_head = claim_preimage(&gateway(), &v, 2, Some(&head), &nonce());
+        let th = token_hash();
+        let with_head = claim_preimage(&gateway(), &v, 2, Some(&head), &nonce(), &th);
         let mut expected = Vec::new();
         expected.extend_from_slice(&25_u32.to_be_bytes());
         expected.extend_from_slice(b"centraid-gateway-claim-v1");
@@ -473,8 +495,10 @@ mod tests {
         expected.extend_from_slice(&[0x33; 32]);
         expected.extend_from_slice(&40_u32.to_be_bytes());
         expected.extend_from_slice(&[0x77; 40]);
+        expected.extend_from_slice(&32_u32.to_be_bytes());
+        expected.extend_from_slice(&[0xaa; 32]);
         assert_eq!(with_head, expected);
-        let without = claim_preimage(&gateway(), &v, 2, None, &nonce());
+        let without = claim_preimage(&gateway(), &v, 2, None, &nonce(), &th);
         assert_eq!(without.len(), expected.len() - 32);
     }
 
@@ -612,18 +636,30 @@ mod tests {
         assert!(!verify_head(&gateway(), &stranger, &head(), &signed));
     }
 
-    /// A CLAIM IS BOUND TO ITS NONCE, EPOCH, HEAD AND GATEWAY; A READ GRANT
+    /// A CLAIM IS BOUND TO ITS NONCE, EPOCH, HEAD, TOKEN_HASH AND GATEWAY; A READ GRANT
     /// IS A CLAIM AT EPOCH 0 AND NOTHING ELSE.
     #[test]
     fn a_claim_verifies_only_the_claim_it_signed() {
         let head = Name::from_bytes([5; 32]);
-        let signature = sign_claim(&identity(), &gateway(), 3, Some(&head), &nonce());
+        let th = token_hash();
+        let other_th = TokenHash::from_bytes([0xbb; 32]);
+        let signature = sign_claim(&identity(), &gateway(), 3, Some(&head), &nonce(), &th);
         assert!(verify_claim(
             &gateway(),
             &vault(),
             3,
             Some(&head),
             &nonce(),
+            &th,
+            &signature
+        ));
+        assert!(!verify_claim(
+            &gateway(),
+            &vault(),
+            3,
+            Some(&head),
+            &nonce(),
+            &other_th,
             &signature
         ));
         assert!(!verify_claim(
@@ -632,6 +668,7 @@ mod tests {
             4,
             Some(&head),
             &nonce(),
+            &th,
             &signature
         ));
         assert!(!verify_claim(
@@ -640,6 +677,7 @@ mod tests {
             3,
             None,
             &nonce(),
+            &th,
             &signature
         ));
         assert!(!verify_claim(
@@ -648,15 +686,17 @@ mod tests {
             3,
             Some(&head),
             &Nonce::from_bytes([1; 40]),
+            &th,
             &signature
         ));
-        let read = sign_read(&identity(), &gateway(), &nonce());
+        let read = sign_read(&identity(), &gateway(), &nonce(), &th);
         assert!(verify_claim(
             &gateway(),
             &vault(),
             READ_EPOCH,
             None,
             &nonce(),
+            &th,
             &read
         ));
         assert!(!verify_claim(
@@ -665,20 +705,32 @@ mod tests {
             1,
             None,
             &nonce(),
+            &th,
             &read
         ));
     }
 
-    /// A PAIRING IS BOUND TO ITS SECRET, NONCE AND GATEWAY.
+    /// A PAIRING IS BOUND TO ITS SECRET, NONCE, TOKEN_HASH AND GATEWAY.
     #[test]
     fn a_pairing_signature_binds_its_secret_nonce_and_gateway() {
         let secret = Secret::from_bytes([8; 16]);
-        let signature = sign_pair(&identity(), &gateway(), &secret, &nonce());
+        let th = token_hash();
+        let other_th = TokenHash::from_bytes([0xbb; 32]);
+        let signature = sign_pair(&identity(), &gateway(), &secret, &nonce(), &th);
         assert!(verify_pair(
             &gateway(),
             &vault(),
             &secret,
             &nonce(),
+            &th,
+            &signature
+        ));
+        assert!(!verify_pair(
+            &gateway(),
+            &vault(),
+            &secret,
+            &nonce(),
+            &other_th,
             &signature
         ));
         assert!(!verify_pair(
@@ -686,6 +738,7 @@ mod tests {
             &vault(),
             &Secret::from_bytes([9; 16]),
             &nonce(),
+            &th,
             &signature
         ));
         assert!(!verify_pair(
@@ -693,6 +746,7 @@ mod tests {
             &vault(),
             &secret,
             &nonce(),
+            &th,
             &signature
         ));
         assert!(!verify_pair(
@@ -700,6 +754,7 @@ mod tests {
             &vault(),
             &secret,
             &Nonce::from_bytes([2; 40]),
+            &th,
             &signature
         ));
     }

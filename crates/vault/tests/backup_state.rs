@@ -2,7 +2,7 @@
 //! constraint the code states written with raw SQL, and the crash a rename leaves behind.
 //! Counts and rows, never durations.
 
-use centraid_media::sealed::{Class, Digest, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{Class, Digest, EncodingProfile, Name, PlaintextHash, Ref};
 use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::staging::{self, Staging};
 use centraid_vault::backup::state::{
@@ -61,10 +61,12 @@ fn the_schema_has_no_outbox_and_one_rung() {
             "gateway",
             "local_bytes",
             "node",
+            "pinned_checkpoint",
+            "sqlite_sequence",
             "staged",
             "undone"
         ],
-        "pairings, what each confirmed, the node cache, staging, the device row, folded dirty ranges, undone names, local bytes and blob chunk refs"
+        "pairings, what each confirmed, the node cache, pinned checkpoints, staging, the device row, folded dirty ranges, undone names, local bytes and blob chunk refs"
     );
     assert!(!tables.iter().any(|table| table.contains("outbox")));
     let (application_id, version): (i64, i64) = (
@@ -632,12 +634,14 @@ fn gateway_notes_blob_chunks_and_dirty_ranges_round_trip() {
         digest: Digest::of(b"thumb"),
         len: 120,
         class: Class::Thumbnails,
+        profile: EncodingProfile::Raw,
     };
     let orig_ref = Ref {
         name: name(11),
         digest: Digest::of(b"orig"),
         len: 4096,
         class: Class::Originals,
+        profile: EncodingProfile::Raw,
     };
     assert!(
         state

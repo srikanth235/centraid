@@ -288,7 +288,7 @@ pub fn rebuild(connection: &Connection, now: i64) -> Result<()> {
              DELETE FROM search_past; DELETE FROM search_past_doc;
              DELETE FROM geo; DELETE FROM alert; DELETE FROM ix.index_state;",
         )?;
-        ensure_state(connection)?;
+        write_state(connection, 0, 0)?;
         geo::rebuild_all(connection)?;
         past::rebuild_all(connection)?;
         let alert_targets: Vec<i64> = connection
@@ -308,6 +308,33 @@ pub fn rebuild(connection: &Connection, now: i64) -> Result<()> {
         Ok(())
     })?;
     connection.execute("DELETE FROM search_owed", [])?;
+    rebuild_fts_from(connection, 0)
+}
+
+/// Resume an interrupted [`rebuild`] from `ix.index_state.built_through_n`, processing all
+/// remaining searchable entities with `entity.n > built_through_n`, publishing `ready = 1` in a
+/// final transaction, and draining any rows left in `search_owed`.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn resume_rebuild(connection: &Connection, now: i64) -> Result<()> {
+    let state: Option<(i64, i64)> = connection
+        .query_row(
+            "SELECT ready, built_through_n FROM ix.index_state WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match state {
+        None => rebuild(connection, now)?,
+        Some((0, built_through_n)) => rebuild_fts_from(connection, built_through_n)?,
+        Some((_, _)) => {}
+    }
+    while drain_batch(connection, REBUILD_CHUNK, now)? > 0 {}
+    Ok(())
+}
+
+fn rebuild_fts_from(connection: &Connection, start_after_n: i64) -> Result<()> {
     connection.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS centraid_index_rebuild_chunk (
              id   BLOB PRIMARY KEY,
@@ -316,7 +343,7 @@ pub fn rebuild(connection: &Connection, now: i64) -> Result<()> {
          ) WITHOUT ROWID;",
     )?;
 
-    let mut after_n: i64 = 0;
+    let mut after_n: i64 = start_after_n;
     let sql_limit = i64::try_from(REBUILD_CHUNK).unwrap_or(i64::MAX);
     let outcome = (|| -> Result<()> {
         loop {
@@ -384,6 +411,9 @@ pub fn rebuild(connection: &Connection, now: i64) -> Result<()> {
                     insert_fts.execute(rusqlite::params![entity.n, entity.title, body])?;
                     insert_doc.execute(rusqlite::params![entity.n, entity.title, body])?;
                 }
+                connection
+                    .prepare_cached("UPDATE ix.index_state SET built_through_n = ?1 WHERE id = 1")?
+                    .execute([after_n])?;
                 Ok(())
             })?;
         }
@@ -391,6 +421,12 @@ pub fn rebuild(connection: &Connection, now: i64) -> Result<()> {
     })();
     let _ = connection.execute("DELETE FROM temp.centraid_index_rebuild_chunk", []);
     outcome?;
+    in_tx(connection, |connection| {
+        connection
+            .prepare_cached("UPDATE ix.index_state SET ready = 1 WHERE id = 1")?
+            .execute([])?;
+        Ok(())
+    })?;
     // A rebuilt index is a new one, and the planner has statistics of the old.
     optimize(connection);
     Ok(())
@@ -619,6 +655,10 @@ fn ensure_state(connection: &Connection) -> Result<()> {
     if exists {
         return Ok(());
     }
+    write_state(connection, 1, 0)
+}
+
+fn write_state(connection: &Connection, ready: i64, built_through_n: i64) -> Result<()> {
     let row: Option<(String, i64)> = connection
         .query_row(
             "SELECT self_id, COALESCE(written_at, created_at) FROM vault",
@@ -630,10 +670,22 @@ fn ensure_state(connection: &Connection) -> Result<()> {
         let built_at = crate::clock::format_iso_ms(built_at_ms);
         connection
             .prepare_cached(
-                "INSERT INTO ix.index_state (id, self_id, tokenizer, built_at)
-                 VALUES (1, ?1, ?2, ?3)",
+                "INSERT INTO ix.index_state (id, self_id, tokenizer, built_at, ready, built_through_n)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (id) DO UPDATE SET
+                   self_id = excluded.self_id,
+                   tokenizer = excluded.tokenizer,
+                   built_at = excluded.built_at,
+                   ready = excluded.ready,
+                   built_through_n = excluded.built_through_n",
             )?
-            .execute(rusqlite::params![self_id, TOKENIZER_VERSION, built_at])?;
+            .execute(rusqlite::params![
+                self_id,
+                TOKENIZER_VERSION,
+                built_at,
+                ready,
+                built_through_n,
+            ])?;
     }
     Ok(())
 }
@@ -808,21 +860,25 @@ fn apply(connection: &Connection, row: &Row, now: i64) -> Result<()> {
     Ok(())
 }
 
-/// Whether a file's `index_state` says it is a copy of THIS vault under THIS tokenizer; used by
-/// the opener to decide between trusting a file and founding it again.
+/// Whether a file's `index_state` says it is a complete copy of THIS vault under THIS tokenizer;
+/// used by the opener to decide between trusting a file and founding it again.
 ///
 /// `self_id` is the vault's own (`None` before it is founded: a file that names a vault then is
-/// another's).
+/// another's). A file whose `ready` is 0 (an interrupted rebuild) is never trusted as current.
 #[must_use]
 pub fn state_is_current(connection: &Connection, self_id: Option<&str>) -> bool {
-    let state: Option<(String, i64)> = connection
-        .query_row("SELECT self_id, tokenizer FROM index_state", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
+    let state: Option<(String, i64, i64)> = connection
+        .query_row(
+            "SELECT self_id, tokenizer, ready FROM index_state",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
         .optional()
         .unwrap_or(None);
     match (state, self_id) {
-        (Some((found, tokenizer)), Some(own)) => found == own && tokenizer == TOKENIZER_VERSION,
+        (Some((found, tokenizer, ready)), Some(own)) => {
+            found == own && tokenizer == TOKENIZER_VERSION && ready == 1
+        }
         (None, None) => true,
         _ => false,
     }
@@ -867,6 +923,45 @@ pub fn is_index_file(vault_path: &std::path::Path, candidate: &std::path::Path) 
 mod tests {
     use super::*;
 
+    fn insert_note(vault: &crate::Vault, title: &str, body: &str) -> i64 {
+        let id = vault.ids().next();
+        let now = vault.clock().now_text();
+        vault
+            .commit(|tx| {
+                tx.set_producer("test.index");
+                tx.insert_entity(&id, Kind::Note, title, &now)?;
+                let id_bytes = crate::id::parse_id_bytes(&id)?;
+                tx.connection().execute(
+                    "INSERT INTO note (id, body) VALUES (?1, ?2)",
+                    rusqlite::params![id_bytes.as_slice(), body],
+                )?;
+                Ok(())
+            })
+            .expect("insert note");
+        let id_bytes = crate::id::parse_id_bytes(&id).expect("id bytes");
+        vault
+            .read(|connection| {
+                Ok(connection.query_row(
+                    "SELECT n FROM entity WHERE id = ?1",
+                    [id_bytes.as_slice()],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("note n")
+    }
+
+    fn search_hits(vault: &crate::Vault, term: &str) -> i64 {
+        vault
+            .read(|connection| {
+                Ok(connection.query_row(
+                    "SELECT count(*) FROM search WHERE search MATCH ?1",
+                    [term],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("search")
+    }
+
     #[test]
     fn a_bare_relative_vault_matches_its_index_and_sidecars() {
         let vault = std::path::Path::new("vault.db");
@@ -900,5 +995,136 @@ mod tests {
                 Ok(())
             })
             .expect("reads");
+    }
+
+    #[test]
+    fn interrupted_rebuild_resumes_and_reopen_completes_search_for_all_entities() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("vault.db");
+        let vault = crate::Vault::create(&path).expect("a vault");
+        vault.found("Test", "Owner").expect("founded");
+
+        let tokens = [
+            "albatross",
+            "barracuda",
+            "chameleon",
+            "dragonfly",
+            "edelweiss",
+            "flamingox",
+        ];
+        let mut ns = Vec::new();
+        for (i, token) in tokens.iter().enumerate() {
+            ns.push(insert_note(
+                &vault,
+                &format!("Note {i}"),
+                &format!("unique body {token}"),
+            ));
+        }
+        let mid_n = ns[2];
+        let max_n = *ns.last().expect("max n");
+        let now = vault.clock().now_ms();
+
+        {
+            let connection = vault.connection();
+            rebuild(&connection, now).expect("full rebuild");
+            let (ready, built_through_n): (i64, i64) = connection
+                .query_row(
+                    "SELECT ready, built_through_n FROM ix.index_state WHERE id = 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .expect("index_state after rebuild");
+            assert_eq!(ready, 1);
+            assert!(built_through_n >= max_n);
+
+            // Simulate an interrupted rebuild after `mid_n`.
+            connection
+                .execute("DELETE FROM search WHERE rowid > ?1", [mid_n])
+                .expect("drop tail fts");
+            connection
+                .execute("DELETE FROM search_doc WHERE rowid > ?1", [mid_n])
+                .expect("drop tail doc");
+            connection
+                .execute(
+                    "UPDATE ix.index_state SET ready = 0, built_through_n = ?1 WHERE id = 1",
+                    [mid_n],
+                )
+                .expect("mark interrupted");
+        }
+
+        // Tail entities are missing before resume.
+        assert_eq!(search_hits(&vault, "albatross"), 1);
+        assert_eq!(search_hits(&vault, "dragonfly"), 0);
+        assert_eq!(search_hits(&vault, "flamingox"), 0);
+
+        // `resume_rebuild` completes from `built_through_n` without re-inserting `<= mid_n`.
+        {
+            let connection = vault.connection();
+            resume_rebuild(&connection, now).expect("resume rebuild");
+            let (ready, built_through_n): (i64, i64) = connection
+                .query_row(
+                    "SELECT ready, built_through_n FROM ix.index_state WHERE id = 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .expect("index_state after resume");
+            assert_eq!(ready, 1);
+            assert!(built_through_n >= max_n);
+            assert_eq!(owed(&connection).expect("owed"), 0);
+        }
+        for token in tokens {
+            assert_eq!(search_hits(&vault, token), 1, "resumed search for {token}");
+        }
+
+        // Simulate an interrupted rebuild on disk and reopen: the partial index must not be
+        // trusted as valid, and completing the owed queue restores search for all entities.
+        {
+            let connection = vault.connection();
+            connection
+                .execute("DELETE FROM search WHERE rowid > ?1", [mid_n])
+                .expect("drop tail fts");
+            connection
+                .execute("DELETE FROM search_doc WHERE rowid > ?1", [mid_n])
+                .expect("drop tail doc");
+            connection
+                .execute(
+                    "UPDATE ix.index_state SET ready = 0, built_through_n = ?1 WHERE id = 1",
+                    [mid_n],
+                )
+                .expect("mark interrupted");
+        }
+        let own_id = vault.self_id().expect("self_id");
+        vault.finish().expect("close vault");
+
+        {
+            let raw_index = Connection::open(index_file_for(&path)).expect("open index");
+            assert!(
+                !state_is_current(&raw_index, own_id.as_deref()),
+                "ready = 0 must not be treated as current"
+            );
+        }
+
+        let reopened = crate::Vault::open(&path).expect("reopen vault");
+        {
+            let connection = reopened.connection();
+            assert!(
+                owed_count(&connection).expect("owed") > 0,
+                "reopen must not trust an interrupted rebuild"
+            );
+            while drain_batch(&connection, OWED_BATCH, now).expect("drain") > 0 {}
+            let ready: i64 = connection
+                .query_row("SELECT ready FROM ix.index_state WHERE id = 1", [], |row| {
+                    row.get(0)
+                })
+                .expect("ready after reopen drain");
+            assert_eq!(ready, 1);
+        }
+        for token in tokens {
+            assert_eq!(
+                search_hits(&reopened, token),
+                1,
+                "reopened search for {token}"
+            );
+        }
     }
 }

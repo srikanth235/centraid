@@ -6,8 +6,7 @@ use crate::read::{
 };
 
 use super::{
-    Held, Titled, Trashed, blob_hash, id, instant, instant_or_text, opt_blob_hash, opt_id,
-    opt_instant, trash,
+    Held, Titled, Trashed, blob_hash, id, instant, instant_or_text, opt_id, opt_instant, trash,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,7 +132,7 @@ impl AlbumRow {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
-            cover: opt_blob_hash(row, "cover")?,
+            cover: opt_id(row, "cover")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
         })
@@ -413,7 +412,7 @@ pub const ALBUMS: Read<AlbumRow> = read(
     ReadDecl {
         name: "photos.albums",
         shape: Shape::BoundedChild,
-        sql: "SELECT c.id, e.title, c.cover, c.color, c.icon \
+        sql: "SELECT c.id, e.title, c.cover_photo_id AS cover, c.color, c.icon \
               FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'album' AND e.deleted_at IS NULL \
               ORDER BY c.id ASC LIMIT 101",
@@ -454,23 +453,21 @@ pub const SHELF_COUNTS: Read<Held> = read(
 );
 
 /// Each album's live library photos: how many, and the cover a shell can draw (a photo id: the
-/// member whose file is the album's chosen cover, else the newest member). An empty album has no
-/// row.
+/// album's chosen cover member, else the newest member). An empty album has no row.
 pub const ALBUM_COUNTS: Read<AlbumTally> = read(
     ReadDecl {
         name: "photos.album_counts",
         shape: Shape::Aggregate,
         sql: "SELECT c.id AS album, count(*) AS count, \
-                     coalesce(max(CASE WHEN p.blob = c.cover THEN e.id END), max(e.id)) AS cover \
+                     coalesce(max(CASE WHEN e.id = c.cover_photo_id THEN e.id END), max(e.id)) AS cover \
               FROM container c INDEXED BY container_by_kind \
               JOIN edge x ON x.from_id = c.id AND x.rel = 'contains' \
               JOIN entity e ON e.id = x.to_id \
-              JOIN photo p ON p.id = e.id \
               WHERE c.kind = 'album' AND e.kind = 'photo' \
                 AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               GROUP BY c.id",
         params: &[],
-        reads: &["container", "edge", "entity", "photo"],
+        reads: &["container", "edge", "entity"],
         across: &[],
         bound: 100,
         cursor: &[],

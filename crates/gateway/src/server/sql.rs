@@ -91,6 +91,12 @@ statement!(NONCE_ROWS_SELECT, "nonce_rows_select.sql");
 statement!(TOKEN_EPOCHS_SELECT, "token_epochs_select.sql");
 statement!(REVOKED_COUNT, "revoked_count.sql");
 statement!(TABLES_COUNT, "tables_count.sql");
+statement!(GRANT_RECEIPT_SELECT, "grant_receipt_select.sql");
+statement!(GRANT_RECEIPT_UPSERT, "grant_receipt_upsert.sql");
+statement!(GRANT_RECEIPT_PRUNE, "grant_receipt_prune.sql");
+statement!(DISCOVERY_PACKET_SELECT, "discovery_packet_select.sql");
+statement!(DISCOVERY_PACKET_UPSERT, "discovery_packet_upsert.sql");
+statement!(DISCOVERY_PACKETS_SELECT, "discovery_packets_select.sql");
 
 /// **EVERY STATEMENT THAT PAGES, FILTERS OR SWEEPS**, by name, with the index
 /// it must walk when that matters. Each listing pages by the key of its last
@@ -207,4 +213,10 @@ pub const LISTINGS: &[(&str, &str, Option<&str>)] = &[
     ("revoked_trim", REVOKED_TRIM, Some("revoked_token_by_keep")),
     ("nonce_count", NONCE_COUNT, Some("nonce_spent_by_time")),
     ("nonce_prune", NONCE_PRUNE, Some("nonce_spent_by_time")),
+    (
+        "grant_receipt_prune",
+        GRANT_RECEIPT_PRUNE,
+        Some("grant_receipt_by_time"),
+    ),
+    ("discovery_packets_select", DISCOVERY_PACKETS_SELECT, None),
 ];

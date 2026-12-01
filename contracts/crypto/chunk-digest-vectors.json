@@ -3,137 +3,152 @@
     {
       "class": 1,
       "compressed": false,
-      "digest": "52106156606d69adedf0647355eb7d9b99441e29d03660f4a42080116d7499b6",
+      "digest": "e4db7c125575948acbe27dad7e74c0a6c28b2b76d8e09f0ab61c1b1fac9d322b",
       "input": "empty",
-      "name": "566d8e6875f51ad6ce8b347e2aa371f6995a0b9a617dab838f6e1b2f616aeee5",
+      "name": "11fc295bee2a2fdcba7bb7cc4ab5c1c2619d0d436a2973e0d3489bacf6afbccc",
       "plaintextLen": 0,
+      "profile": 1,
       "sealedLen": 109
     },
     {
       "class": 2,
       "compressed": false,
-      "digest": "6b90c111dd8cc1099e370e015fd8982d9fcceb48711ebff6d425db229bd9dc52",
+      "digest": "b5332aa3e2e1f9f9b0ce942880d48b5bc27057a980e5a2fbc8ee01aa5b629c2e",
       "input": "empty",
-      "name": "2b7cf02de39ab104660a7d5c87f94b15a219e2df398fcd284c58c810f1223d01",
+      "name": "3706d3ec2388c4813d04a24b1009cd35b91319f72c9f86a8d93e7acdd1e381f3",
       "plaintextLen": 0,
+      "profile": 0,
       "sealedLen": 109
     },
     {
       "class": 3,
       "compressed": false,
-      "digest": "68444f90c9e8468069ad88b655dbc3d699c50625f1ae757b333c3b2ef651ad6c",
+      "digest": "9078aa78ef891cd3ce72169f819d8bebad92f37d5c19024dc09a04655af75f7d",
       "input": "empty",
-      "name": "2d0e878508b2125c00c754db1bfdfdc5fd027b48f679074ab93ad07dc8bedda5",
+      "name": "7c8e628f85b0209d9db8a0dcdf90591cca3c8377297f0503b8b201fdb659c4db",
       "plaintextLen": 0,
+      "profile": 0,
       "sealedLen": 109
     },
     {
       "class": 1,
       "compressed": true,
-      "digest": "98d136b7d89b430e3004822f9bcc3401e07a7a2cac5889bc7f028e3313c81124",
+      "digest": "837709cc173b46cfcac5a9a4cc5bf61b025c694daf6db9fcae86191841eaf83b",
       "input": "short, compressible",
-      "name": "2a981b6d11d62adacff53d3ca3898c0f96cf4e8dfd5c926f48c05d69d8ebba33",
+      "name": "9b3933cf053019f6f24abc2a27f850d1e876e6bff44245ebfc7ad3a010e9f180",
       "plaintextLen": 100,
+      "profile": 1,
       "sealedLen": 109
     },
     {
       "class": 2,
       "compressed": false,
-      "digest": "8e8c49ac8986b69129890a5f19e4d4520ffae6baeaf3529c32732b466c29b3ff",
+      "digest": "16af83800e51613465e6e5039474e0f989333294b21677b26722d4f6293ff947",
       "input": "short, compressible",
-      "name": "c3c6aab52005af1dbcef468dcb113d475730a26886cb33a2e3658c59d3dabdf5",
+      "name": "a41423c5e2e7133fd62e7df637b8c153cf7292fb85cf8f4efb6facfe8efbd90f",
       "plaintextLen": 100,
+      "profile": 0,
       "sealedLen": 157
     },
     {
       "class": 3,
       "compressed": false,
-      "digest": "f9b11dae31b2a71cd68ff4d787d1ab20776907927ed1236d602a3809ba0999a7",
+      "digest": "d26da9993466362c2542583ce5a6d55e5f03ac756e1d352a6623ef5005a3c4ba",
       "input": "short, compressible",
-      "name": "bc0cccbb76b401a481eec6bba75b075ef554b398e7373182439cdf80121f0b46",
+      "name": "5d26ec522c225614e8c7d5241f13f85e6845cf63c60d5b2b6aebb7a7943aa0e4",
       "plaintextLen": 100,
+      "profile": 0,
       "sealedLen": 157
     },
     {
       "class": 1,
       "compressed": false,
-      "digest": "7a27fd401030af2483ad02e81b30fafd0a3ae99e02d3334b750b7f10a2866c4d",
+      "digest": "cc2e1a00ba5cf8bd44796efc332aa06ac2628b92b519d59be26286e8c603948e",
       "input": "short, incompressible",
-      "name": "6e517cc7de2aa43145c68b2ae18787e418d4105e8ea4f62d6ad69311b4b73bda",
+      "name": "73c61c7168ea65d877dfee5dad6c088f73829ac466ee75e4d94c6f3f7df279b3",
       "plaintextLen": 100,
+      "profile": 1,
       "sealedLen": 157
     },
     {
       "class": 2,
       "compressed": false,
-      "digest": "8d44ea659ce9b0c8d100b6c546cc299240d5a0abbd6e4a9ef9d10f180150816d",
+      "digest": "35849892b6789273907f995de1ec7cd15d07f4fa9cae5242ddca9a575f8053fd",
       "input": "short, incompressible",
-      "name": "50e6aea8e5a0730610b4ce428660c8104249d793c5c76cca7f54d03e54c245e6",
+      "name": "b068853d5d567aaef99fb980ff6a9c4c6259df936d12c6bba6ae31868da3abbe",
       "plaintextLen": 100,
+      "profile": 0,
       "sealedLen": 157
     },
     {
       "class": 3,
       "compressed": false,
-      "digest": "9f2129229232de783e0f67faf35ef64aca6a16fe3a28ba4573728b1410674cd4",
+      "digest": "c23d02ded4fb840e698fd9e683c512a55acef15a502be06652861313dea9cc26",
       "input": "short, incompressible",
-      "name": "aca5605bad5313f747a6ac0b6d192b08ae8349584c7659d7864ef74a3e83c808",
+      "name": "c04099e0ed59f8682d4022d4170d032551e66266bf199a483d413f15f4878072",
       "plaintextLen": 100,
+      "profile": 0,
       "sealedLen": 157
     },
     {
       "class": 1,
       "compressed": true,
-      "digest": "0ffad76ad7f7e3952b7e54120af30b541af697f80c39ada067b0465af63467e7",
+      "digest": "1213de0783339ad3cc44c8912e465d29e04efeb96f16ce8fc9fd5d1ef7ef3269",
       "input": "one chunk exactly, compressible",
-      "name": "11b7f58a43f72cfed8d845343f92e6f7b1956df5b40e028ccfc316c6f5fee2b3",
+      "name": "edeec090071405418bb5d163a49fc93b5752caf046e4f23bfb6f4846a0596e1d",
       "plaintextLen": 4194304,
+      "profile": 1,
       "sealedLen": 493
     },
     {
       "class": 2,
       "compressed": false,
-      "digest": "3e6d00c3b67f1cc750875d488c57a859e94891f851a1c39dd533cd5d6da7a663",
+      "digest": "b3624b9b177c4c06baf99dedcf8ecbb6977d310b7b81abb5d43745feb12ba38e",
       "input": "one chunk exactly, compressible",
-      "name": "7ba1936d35be142984df00bdb4879af66e8983b8889aab5d968a31af611ce94b",
+      "name": "61c6b4a04babd1e6410151bbb2676d23a12c4bf27ebdea5d8bb7d4f5c4539e6b",
       "plaintextLen": 4194304,
-      "sealedLen": 4194355
+      "profile": 0,
+      "sealedLen": 4194356
     },
     {
       "class": 3,
       "compressed": false,
-      "digest": "cc6ed71ad1539e57ceb874bbfbc740d87c93224dcf1e4cabcb8d98c953d776aa",
+      "digest": "41f8ebf08c371afd44f6ee7f96b8fbe0b31f47d800531df33d7e038b85f55711",
       "input": "one chunk exactly, compressible",
-      "name": "432524d1909b2daee63c120ed9472fd08be3ef3401d1b3f6fd8909b1ea039dd9",
+      "name": "a30163b1d1b6a5b0d5a52929dbfc78d11f0423a2f027b7160064a20ce6157579",
       "plaintextLen": 4194304,
-      "sealedLen": 4194355
+      "profile": 0,
+      "sealedLen": 4194356
     },
     {
       "class": 1,
       "compressed": false,
-      "digest": "0a0e27023200adab59a91ca812bf7c17281de62376aee26da20442b694abd0d6",
+      "digest": "8b8e414a4c920a31006eb6bec572dd2c5c98c1e194c921527da1ec9d1a7e84f0",
       "input": "one chunk exactly, incompressible",
-      "name": "56dcc6c6f4b88c86a818ce0db0ff6dc5f9e63b377dcc1ef3226df00dfc9853d4",
+      "name": "43eecb1192fa1f91cf90d467ea54f8888b5d75f776bd6989a43edac27f20e3db",
       "plaintextLen": 4194304,
-      "sealedLen": 4194355
+      "profile": 1,
+      "sealedLen": 4194356
     },
     {
       "class": 2,
       "compressed": false,
-      "digest": "20d105f0ae338654dd3986490d7ddedff0960ee1a2a628025d3e1bc2b776d953",
+      "digest": "44b425579c150e52dfc42bce8dc29ad8217c17f778426785cfcc34a6a12235f6",
       "input": "one chunk exactly, incompressible",
-      "name": "47603da669c0a9e651098dd1a2b0aaf6dc25c7ad9862880cd693cc449364c845",
+      "name": "0b23c8f5f56574a928c31790f77d92540c2bbb107931d762bc05f2e685acc6f2",
       "plaintextLen": 4194304,
-      "sealedLen": 4194355
+      "profile": 0,
+      "sealedLen": 4194356
     },
     {
       "class": 3,
       "compressed": false,
-      "digest": "c9e433510c4f0b04f7f2fd2eb96f5c3366edb83d920e6987b31669ff6d1d7365",
+      "digest": "628e80d0a08a7a24eb830a70acde1292c8a4301613ce16abf49b2003d06f8cb1",
       "input": "one chunk exactly, incompressible",
-      "name": "9f494f6d2d05b9257c9b2c4868f680dc340a0e2bde510ee539ea0feb7ebdd6c7",
+      "name": "f3c8f5d84e3538327da442d247a94f225747b7460d41b09928d74293f2559838",
       "plaintextLen": 4194304,
-      "sealedLen": 4194355
+      "profile": 0,
+      "sealedLen": 4194356
     }
   ],
   "format": "centraid-sealed/4"

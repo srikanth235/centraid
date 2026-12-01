@@ -88,6 +88,8 @@ fn header() -> Header {
         taken_at_ms: 1_000,
         census: BTreeMap::from([("core_party".to_owned(), 3_u64)]),
         db_hash: None,
+        parent_root: None,
+        ancestors: Vec::new(),
     }
 }
 

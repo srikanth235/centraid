@@ -1715,7 +1715,7 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
                         created_ids.push(id.clone());
                         created_items.push(json!({
                             "id": id,
-                            "expected_rev": revision_head(ctx.connection(), &id)?
+                            "expected_rev": crate::history::edit_version(ctx.connection(), &id)?
                         }));
                     }
                 }

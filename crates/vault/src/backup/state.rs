@@ -14,7 +14,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use centraid_media::sealed::{Class, Digest, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{Class, Digest, EncodingProfile, Name, PlaintextHash, Ref};
+
+/// Maximum paired gateways discoverable via 24-word Pkarr slots (`0..8`).
+pub const MAX_DISCOVERY_SLOTS: u8 = 8;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
 use super::tree::NodeSource;
@@ -110,6 +113,20 @@ pub struct Gateway {
     pub regressed: bool,
     /// Persistent housekeeping and health notes for this gateway.
     pub notes: GatewayNotesRecord,
+    /// Assigned 24-word Pkarr discovery slot (`0..MAX_DISCOVERY_SLOTS`).
+    pub discovery_slot: Option<u8>,
+    /// Whether this gateway's Pkarr discovery slot packet needs publishing.
+    pub discovery_dirty: bool,
+    /// When this gateway's Pkarr discovery slot was last published and verified.
+    pub discovery_published_ms: Option<i64>,
+    /// Whether this gateway still owes a writer-authority claim after restore.
+    pub claim_owed: bool,
+    /// When "Check my backup" last verified this gateway's checkpoint.
+    pub checked_ms: Option<i64>,
+    /// The checkpoint root name covered by the last backup check.
+    pub checked_head: Option<Name>,
+    /// Total original bytes read back and verified in the last backup check.
+    pub checked_bytes: u64,
 }
 
 impl Gateway {
@@ -153,6 +170,13 @@ impl Gateway {
                 sample_of: 0,
                 manifest_unreadable: false,
             },
+            discovery_slot: None,
+            discovery_dirty: true,
+            discovery_published_ms: None,
+            claim_owed: false,
+            checked_ms: None,
+            checked_head: None,
+            checked_bytes: 0,
         }
     }
 }
@@ -263,12 +287,15 @@ struct GatewayRaw {
     oroot: Option<Vec<u8>>,
     oroot_ms: Option<i64>,
     scrub_cursor: Option<Vec<u8>>,
+    checked_head: Option<Vec<u8>>,
 }
 
 const GATEWAY_COLUMNS: &str = "gateway_id, addrs, relay_url, relay_custom, label, epoch, generation, conf, conf_ms, \
      troot, troot_ms, oroot, oroot_ms, reach, moved_epoch, reach_ms, paired_ms, sample_counter, \
      scrub_cursor, directory_dirty, regressed, collected_ms, held_count, held_purge_at_ms, \
-     refusal_code, damaged_flag, sample_checked, sample_of, manifest_unreadable";
+     refusal_code, damaged_flag, sample_checked, sample_of, manifest_unreadable, \
+     discovery_slot, discovery_dirty, discovery_published_ms, claim_owed, \
+     checked_ms, checked_head, checked_bytes";
 
 impl DeviceState {
     /// Open (founding when new) the state at `path`.
@@ -357,14 +384,42 @@ impl DeviceState {
     pub fn add_gateway(&self, gateway: &Gateway) -> Result<()> {
         let addrs = serde_json::to_string(&gateway.addrs)
             .map_err(|error| invariant(format!("the addresses: {error}")))?;
+        let slot = match gateway.discovery_slot {
+            Some(s) => Some(i64::from(s)),
+            None => {
+                // Keep existing slot if already paired; otherwise allocate the lowest free slot in 0..MAX_DISCOVERY_SLOTS.
+                let existing: Option<Option<i64>> = self
+                    .connection
+                    .query_row(
+                        "SELECT discovery_slot FROM gateway WHERE gateway_id = ?1",
+                        [&gateway.gateway_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                match existing {
+                    Some(Some(s)) => Some(s),
+                    _ => {
+                        let used: std::collections::BTreeSet<i64> = self
+                            .connection
+                            .prepare("SELECT discovery_slot FROM gateway WHERE discovery_slot IS NOT NULL")?
+                            .query_map([], |row| row.get(0))?
+                            .collect::<rusqlite::Result<_>>()?;
+                        (0..i64::from(MAX_DISCOVERY_SLOTS)).find(|s| !used.contains(s))
+                    }
+                }
+            }
+        };
         self.connection.execute(
-            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms, discovery_slot, discovery_dirty, claim_owed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
              ON CONFLICT (gateway_id) DO UPDATE SET
                addrs = excluded.addrs,
                relay_url = excluded.relay_url,
                relay_custom = excluded.relay_custom,
                label = excluded.label,
+               discovery_slot = COALESCE(excluded.discovery_slot, gateway.discovery_slot),
+               discovery_dirty = 1,
+               claim_owed = excluded.claim_owed,
                conf = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf END,
                conf_ms = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf_ms END,
                troot = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.troot END,
@@ -381,7 +436,9 @@ impl DeviceState {
                 i64::from(gateway.relay_custom),
                 gateway.label,
                 signed(gateway.epoch),
-                signed(gateway.paired_ms)
+                signed(gateway.paired_ms),
+                slot,
+                i64::from(gateway.claim_owed),
             ],
         )?;
         Ok(())
@@ -419,6 +476,15 @@ impl DeviceState {
                 sample_of: unsigned(row.get(27)?),
                 manifest_unreadable: row.get::<_, i64>(28)? != 0,
             },
+            discovery_slot: row
+                .get::<_, Option<i64>>(29)?
+                .and_then(|v| u8::try_from(v).ok()),
+            discovery_dirty: row.get::<_, i64>(30)? != 0,
+            discovery_published_ms: row.get(31)?,
+            claim_owed: row.get::<_, i64>(32)? != 0,
+            checked_ms: row.get(33)?,
+            checked_head: None,
+            checked_bytes: unsigned(row.get(35)?),
         };
         let raw = GatewayRaw {
             addrs: row.get(1)?,
@@ -430,6 +496,7 @@ impl DeviceState {
             oroot: row.get(11)?,
             oroot_ms: row.get(12)?,
             scrub_cursor: row.get(18)?,
+            checked_head: row.get(34)?,
         };
         Ok((gateway, raw))
     }
@@ -442,6 +509,7 @@ impl DeviceState {
         gateway.troot = pair_of(raw.troot, raw.troot_ms)?;
         gateway.oroot = pair_of(raw.oroot, raw.oroot_ms)?;
         gateway.scrub_cursor = optional_name(raw.scrub_cursor)?;
+        gateway.checked_head = optional_name(raw.checked_head)?;
         Ok(gateway)
     }
 
@@ -616,6 +684,130 @@ impl DeviceState {
         self.connection.execute(
             "UPDATE gateway SET directory_dirty = ?2 WHERE gateway_id = ?1",
             params![gateway_id, i64::from(dirty)],
+        )?;
+        Ok(())
+    }
+
+    /// Record that this gateway's Pkarr discovery slot packet was published and verified.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn set_discovery_published(&self, gateway_id: &str, now_ms: i64) -> Result<()> {
+        self.connection.execute(
+            "UPDATE gateway SET discovery_dirty = 0, discovery_published_ms = ?2 WHERE gateway_id = ?1",
+            params![gateway_id, now_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Mark whether this gateway's Pkarr discovery slot needs republication.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn set_discovery_dirty(&self, gateway_id: &str, dirty: bool) -> Result<()> {
+        self.connection.execute(
+            "UPDATE gateway SET discovery_dirty = ?2 WHERE gateway_id = ?1",
+            params![gateway_id, i64::from(dirty)],
+        )?;
+        Ok(())
+    }
+
+    /// Mark whether this gateway still owes a writer-authority claim.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn set_claim_owed(&self, gateway_id: &str, owed: bool) -> Result<()> {
+        self.connection.execute(
+            "UPDATE gateway SET claim_owed = ?2 WHERE gateway_id = ?1",
+            params![gateway_id, i64::from(owed)],
+        )?;
+        Ok(())
+    }
+
+    /// Record verified backup-check evidence bound to a checkpoint and byte count.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn set_checked(
+        &self,
+        gateway_id: &str,
+        head: &Name,
+        checked_bytes: u64,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.connection.execute(
+            "UPDATE gateway SET checked_ms = ?2, checked_head = ?3, checked_bytes = ?4 WHERE gateway_id = ?1",
+            params![
+                gateway_id,
+                now_ms,
+                head.as_bytes().as_slice(),
+                signed(checked_bytes)
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Durably pin a divergent checkpoint root for `gateway_id` so retention preserves it.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn pin_checkpoint(&self, gateway_id: &str, root: &Name, now_ms: i64) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO pinned_checkpoint (gateway_id, root_name, noted_ms)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (gateway_id, root_name) DO UPDATE SET noted_ms = excluded.noted_ms",
+            params![gateway_id, root.as_bytes().as_slice(), now_ms],
+        )?;
+        Ok(())
+    }
+
+    /// All pinned divergent checkpoint roots for `gateway_id`.
+    ///
+    /// # Errors
+    /// SQLite's refusal or malformed name bytes.
+    pub fn pinned_checkpoints(&self, gateway_id: &str) -> Result<Vec<Name>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT root_name FROM pinned_checkpoint WHERE gateway_id = ?1 ORDER BY noted_ms, root_name",
+        )?;
+        let rows = stmt.query_map([gateway_id], |row| row.get::<_, Vec<u8>>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(name_from_bytes(&row?)?);
+        }
+        Ok(out)
+    }
+
+    /// All pinned divergent checkpoints across every gateway.
+    ///
+    /// # Errors
+    /// SQLite's refusal or malformed name bytes.
+    pub fn all_pinned_checkpoints(&self) -> Result<Vec<(String, Name, i64)>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT gateway_id, root_name, noted_ms FROM pinned_checkpoint ORDER BY noted_ms, gateway_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (gw, bytes, noted_ms) = row?;
+            out.push((gw, name_from_bytes(&bytes)?, noted_ms));
+        }
+        Ok(out)
+    }
+
+    /// Remove a pinned divergent checkpoint once the member resolves or discards it.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn clear_pinned_checkpoint(&self, gateway_id: &str, root: &Name) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM pinned_checkpoint WHERE gateway_id = ?1 AND root_name = ?2",
+            params![gateway_id, root.as_bytes().as_slice()],
         )?;
         Ok(())
     }
@@ -978,8 +1170,9 @@ impl DeviceState {
 
     // ── where bytes are ──
 
-    /// Record where a hash's bytes are on this device. A library row needs an identifier, a store
-    /// row must not carry one, and only a library row can be edited.
+    /// Record where a hash's bytes are on this device. Multiple locators per hash (e.g.
+    /// two identical OS photo assets, or an OS asset alongside `ByteStore`) coexist so removing
+    /// one leaves the remaining locator(s) available.
     ///
     /// # Errors
     /// A row that breaks those, or SQLite's refusal.
@@ -994,18 +1187,24 @@ impl DeviceState {
                 local.hash
             )));
         }
-        // RECORDED LAST IS RECORDED NEWEST: a hash recorded again moves to the end of the order.
+        let ref_key = local.os_ref.as_deref().unwrap_or("");
+        // RECORDED LAST IS RECORDED NEWEST: re-recording the exact locator refreshes its order
+        // without erasing sibling locators for the same content hash.
         let transaction = self.connection.unchecked_transaction()?;
         transaction.execute(
-            "DELETE FROM local_bytes WHERE hash = ?1",
-            [local.hash.as_bytes().as_slice()],
+            "DELETE FROM local_bytes WHERE hash = ?1 AND source = ?2 AND ref = ?3",
+            params![
+                local.hash.as_bytes().as_slice(),
+                local.source.as_str(),
+                ref_key,
+            ],
         )?;
         transaction.execute(
             "INSERT INTO local_bytes (hash, source, ref, edited) VALUES (?1, ?2, ?3, ?4)",
             params![
                 local.hash.as_bytes().as_slice(),
                 local.source.as_str(),
-                local.os_ref,
+                ref_key,
                 i64::from(local.edited)
             ],
         )?;
@@ -1016,6 +1215,7 @@ impl DeviceState {
     fn local_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalBytes> {
         let hash: Vec<u8> = row.get(0)?;
         let source: String = row.get(1)?;
+        let raw_ref: String = row.get(2)?;
         let bad_blob = |what: &str| {
             rusqlite::Error::FromSqlConversionFailure(
                 0,
@@ -1037,12 +1237,12 @@ impl DeviceState {
         Ok(LocalBytes {
             hash: PlaintextHash::from_bytes(hash_bytes),
             source: LocalSource::parse(&source).ok_or_else(|| bad_text("a local source"))?,
-            os_ref: row.get(2)?,
+            os_ref: (!raw_ref.is_empty()).then_some(raw_ref),
             edited: row.get::<_, i64>(3)? != 0,
         })
     }
 
-    /// Where a hash's bytes are, as recorded. `None` is no record: ask the store.
+    /// Where a hash's bytes are, returning the most recently recorded locator. `None` is no record.
     ///
     /// # Errors
     /// SQLite's refusal.
@@ -1050,26 +1250,59 @@ impl DeviceState {
         Ok(self
             .connection
             .query_row(
-                "SELECT hash, source, ref, edited FROM local_bytes WHERE hash = ?1",
+                "SELECT hash, source, ref, edited FROM local_bytes WHERE hash = ?1 ORDER BY seq DESC LIMIT 1",
                 [hash.as_bytes().as_slice()],
                 Self::local_from,
             )
             .optional()?)
     }
 
-    /// Every recorded hash, oldest record first.
+    /// All recorded local byte locators for `hash`, newest first.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn local_all(&self, hash: &PlaintextHash) -> Result<Vec<LocalBytes>> {
+        let mut statement = self.connection.prepare(
+            "SELECT hash, source, ref, edited FROM local_bytes WHERE hash = ?1 ORDER BY seq DESC",
+        )?;
+        let rows = statement.query_map([hash.as_bytes().as_slice()], Self::local_from)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Every recorded locator, oldest record first.
     ///
     /// # Errors
     /// SQLite's refusal.
     pub fn locals(&self) -> Result<Vec<LocalBytes>> {
         let mut statement = self
             .connection
-            .prepare("SELECT hash, source, ref, edited FROM local_bytes ORDER BY rowid")?;
+            .prepare("SELECT hash, source, ref, edited FROM local_bytes ORDER BY seq")?;
         let rows = statement.query_map([], Self::local_from)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// The bytes left this device: forget where they were.
+    /// Forget one specific locator for `hash`, leaving any other locators intact.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn forget_local_ref(
+        &self,
+        hash: &PlaintextHash,
+        source: LocalSource,
+        os_ref: Option<&str>,
+    ) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM local_bytes WHERE hash = ?1 AND source = ?2 AND ref = ?3",
+            params![
+                hash.as_bytes().as_slice(),
+                source.as_str(),
+                os_ref.unwrap_or(""),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// All bytes for `hash` left this device: forget every locator for it.
     ///
     /// # Errors
     /// SQLite's refusal.
@@ -1103,8 +1336,8 @@ impl DeviceState {
         )?;
         for (index, reference) in refs.iter().enumerate() {
             transaction.execute(
-                "INSERT INTO blob_chunk (hash, class, idx, name, digest, len)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO blob_chunk (hash, class, idx, name, digest, len, profile)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     hash_bytes,
                     class_byte,
@@ -1112,6 +1345,7 @@ impl DeviceState {
                     reference.name.as_bytes().as_slice(),
                     reference.digest.as_bytes().as_slice(),
                     i64::from(reference.len),
+                    i64::from(reference.profile.byte()),
                 ],
             )?;
         }
@@ -1129,7 +1363,7 @@ impl DeviceState {
             return Ok(Vec::new());
         }
         let mut statement = self.connection.prepare(
-            "SELECT name, digest, len FROM blob_chunk WHERE hash = ?1 AND class = ?2 ORDER BY idx",
+            "SELECT name, digest, len, profile FROM blob_chunk WHERE hash = ?1 AND class = ?2 ORDER BY idx",
         )?;
         let rows = statement.query_map(
             params![hash.as_bytes().as_slice(), i64::from(class.byte())],
@@ -1138,18 +1372,24 @@ impl DeviceState {
                     row.get::<_, Vec<u8>>(0)?,
                     row.get::<_, Vec<u8>>(1)?,
                     row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
                 ))
             },
         )?;
         let mut out = Vec::new();
         for row in rows {
-            let (name, digest, len) = row?;
+            let (name, digest, len, profile_raw) = row?;
             let bad = || invariant("a blob_chunk row does not read back");
+            let profile = u8::try_from(profile_raw)
+                .ok()
+                .and_then(EncodingProfile::from_byte)
+                .ok_or_else(bad)?;
             out.push(Ref {
                 name: name_from_bytes(&name).map_err(|_| bad())?,
                 digest: digest_from_bytes(&digest).map_err(|_| bad())?,
                 len: u32::try_from(len).map_err(|_| bad())?,
                 class,
+                profile,
             });
         }
         Ok(out)

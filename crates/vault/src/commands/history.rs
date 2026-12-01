@@ -53,12 +53,7 @@ fn newest_for(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<i64>> {
 }
 
 fn revision_head(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<i64> {
-    let id_bytes = crate::id::parse_id_bytes(id)?;
-    Ok(ctx.connection().query_row(
-        "SELECT coalesce(MAX(seq), 0) FROM revision WHERE entity_id = ?1",
-        [id_bytes],
-        |row| row.get(0),
-    )?)
+    crate::history::edit_version(ctx.connection(), id)
 }
 
 fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -152,9 +147,27 @@ struct MeasurementUndo {
 
 #[derive(serde::Deserialize)]
 struct MeasurementState {
-    value: f64,
+    #[serde(default)]
+    value: Option<f64>,
+    #[serde(default)]
+    manual_value: Option<f64>,
     stated: Option<f64>,
     origin_id: Option<String>,
+}
+
+impl MeasurementState {
+    fn effective_manual(&self) -> Option<f64> {
+        if self.manual_value.is_some() {
+            return self.manual_value;
+        }
+        if self.stated.is_none() {
+            return self.value;
+        }
+        match (self.value, self.stated) {
+            (Some(v), Some(s)) if v.to_bits() != s.to_bits() => Some(v),
+            _ => None,
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -407,18 +420,21 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         if !live_person || !valid_day || !metric_is_total {
             return Ok(Some(CHANGED_SINCE.to_owned()));
         }
-        let held: Option<(f64, Option<f64>, Option<String>)> = ctx
+        let held: Option<(Option<f64>, Option<f64>, Option<String>)> = ctx
             .connection()
             .query_row(
-                "SELECT value, stated, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
+                "SELECT manual_value, stated_value, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
                 rusqlite::params![person_bytes, item.day, item.metric],
                 |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
             )
             .optional()?;
-        let expected = item
-            .expected_current
-            .as_ref()
-            .map(|state| (state.value, state.stated, state.origin_id.as_deref()));
+        let expected = item.expected_current.as_ref().map(|state| {
+            (
+                state.effective_manual(),
+                state.stated,
+                state.origin_id.as_deref(),
+            )
+        });
         if !same_measurement_state(held, expected) {
             return Ok(Some(CHANGED_SINCE.to_owned()));
         }
@@ -523,15 +539,15 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 }
 
 fn same_measurement_state(
-    left: Option<(f64, Option<f64>, Option<String>)>,
-    right: Option<(f64, Option<f64>, Option<&str>)>,
+    left: Option<(Option<f64>, Option<f64>, Option<String>)>,
+    right: Option<(Option<f64>, Option<f64>, Option<&str>)>,
 ) -> bool {
     match (left, right) {
         (
-            Some((value, stated, origin)),
-            Some((expected_value, expected_stated, expected_origin)),
+            Some((manual, stated, origin)),
+            Some((expected_manual, expected_stated, expected_origin)),
         ) => {
-            value.to_bits() == expected_value.to_bits()
+            same_optional_float(manual, expected_manual)
                 && same_optional_float(stated, expected_stated)
                 && origin.as_deref() == expected_origin
         }
@@ -663,11 +679,11 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         if let Some(state) = &item.restore {
             let origin_bytes = crate::id::parse_opt_id_bytes(state.origin_id.as_deref())?;
             ctx.connection().execute(
-                "INSERT INTO measurement (person_id, day, metric, value, stated, origin_id)
+                "INSERT INTO measurement (person_id, day, metric, manual_value, stated_value, origin_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(person_id, day, metric) DO UPDATE SET
-                   value = excluded.value, stated = excluded.stated, origin_id = excluded.origin_id",
-                rusqlite::params![person_bytes, item.day, item.metric, state.value, state.stated, origin_bytes],
+                   manual_value = excluded.manual_value, stated_value = excluded.stated_value, origin_id = excluded.origin_id",
+                rusqlite::params![person_bytes, item.day, item.metric, state.effective_manual(), state.stated, origin_bytes],
             )?;
         } else {
             ctx.connection().execute(
@@ -978,6 +994,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                       "additionalProperties": false,
                       "properties": {
                         "value": { "type": "number", "minimum": 0 },
+                        "manual_value": { "type": ["number", "null"], "minimum": 0 },
                         "stated": { "type": ["number", "null"], "minimum": 0 },
                         "origin_id": { "type": ["string", "null"], "minLength": 1 }
                       }

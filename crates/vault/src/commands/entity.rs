@@ -155,14 +155,16 @@ fn stale_revision(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if find(ctx.connection(), id)?.is_none() {
         return Ok(None);
     }
-    Ok((crate::history::head(ctx.connection(), id)? != expected)
-        .then(|| "It changed somewhere else since you opened it".to_owned()))
+    Ok(
+        (crate::history::edit_version(ctx.connection(), id)? != expected)
+            .then(|| "It changed somewhere else since you opened it".to_owned()),
+    )
 }
 
 /// THE GUARD of a save that names `expected_rev`: refused as [`STALE_TRASHED`] when the record
-/// is in the trash and as [`STALE_REVISION`] when its revision is not the one named. Put it
-/// first among a command's preconditions; with no `expected_rev` it holds. The command's schema
-/// carries the optional `expected_rev` (an integer, 0 or more), and its handler answers
+/// is in the trash and as [`STALE_REVISION`] when its monotonic edit version is not the one named.
+/// Put it first among a command's preconditions; with no `expected_rev` it holds. The command's
+/// schema carries the optional `expected_rev` (an integer, 0 or more), and its handler answers
 /// [`rev_after`].
 pub(crate) const STALE_GUARD: [CommandCondition; 2] = [
     CommandCondition {
@@ -175,17 +177,15 @@ pub(crate) const STALE_GUARD: [CommandCondition; 2] = [
     },
 ];
 
-/// The revision a guarded save leaves: put in its output as `rev` when the save named one, so
-/// the next save names it.
+/// The monotonic edit version a guarded save leaves: put in its output as `rev` when the save
+/// named one, so the next save names it.
 pub(crate) fn rev_after(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<i64>> {
     if expected_rev(ctx).is_none() {
         return Ok(None);
     }
-    Ok(Some(crate::history::head_after(
+    Ok(Some(crate::history::edit_version_after(
         ctx.connection(),
         id,
-        &ctx.now,
-        &ctx.settling_as(),
     )?))
 }
 
@@ -595,6 +595,7 @@ pub const PURGE_RULES: &[(&str, &str, PurgeRule)] = &[
     ("photo", "edited_from", PurgeRule::Detach),
     ("photo", "place_id", PurgeRule::Detach),
     ("reading", "person_id", PurgeRule::Purge),
+    ("source", "entity_id,entity_kind", PurgeRule::Detach),
     ("touch", "place_id", PurgeRule::Detach),
     ("touch", "type_id,type_kind", PurgeRule::Refuse),
     ("txn", "account_id", PurgeRule::Purge),
@@ -929,17 +930,23 @@ pub(crate) fn purge_one(
             let first = columns.split(',').next().unwrap_or_default();
             match rule {
                 PurgeRule::Detach => {
-                    let set = columns
-                        .split(',')
-                        .map(|column| format!("{column} = NULL"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    // The host/child auto-touch TEMP triggers stamp `updated_at` and re-index every
-                    // detached referrer.
-                    connection.execute(
-                        &format!("UPDATE {table} SET {set} WHERE {first} = ?1"),
-                        [id_bytes],
-                    )?;
+                    if *table == "source" {
+                        crate::commands::follow::merge::tombstone_sources_for_entity(
+                            connection, &id_bytes,
+                        )?;
+                    } else {
+                        let set = columns
+                            .split(',')
+                            .map(|column| format!("{column} = NULL"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        // The host/child auto-touch TEMP triggers stamp `updated_at` and re-index every
+                        // detached referrer.
+                        connection.execute(
+                            &format!("UPDATE {table} SET {set} WHERE {first} = ?1"),
+                            [id_bytes],
+                        )?;
+                    }
                 }
                 // These referrers were scheduled above and have now been purged before this row.
                 PurgeRule::Purge => {}
@@ -997,15 +1004,8 @@ pub(crate) fn purge_one(
                 ctx.touch(&event)?;
             }
         }
-        // An album's cover is a photograph's bytes: once those are purged the cover
-        // goes, so the bytes are not held by a picture of something that is gone.
-        if found.kind == Kind::Photo {
-            connection.execute(
-                "UPDATE container SET cover = NULL
-              WHERE cover = (SELECT blob FROM photo WHERE id = ?1)",
-                [id_bytes],
-            )?;
-        }
+        // Album covers reference `photo(id)` with `ON DELETE SET NULL`, so purging one copy
+        // clears only albums whose cover is that exact photograph, leaving duplicate-byte photos intact.
         // The people and things a note was about lose its words from their search
         // text; they are not touched, only re-indexed.
         for target in ids(
