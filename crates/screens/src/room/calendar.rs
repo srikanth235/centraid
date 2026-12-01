@@ -2685,12 +2685,11 @@ impl RoomScreen for EventDetailRoom {
         let mut hero = blocks::hero(&event.title)
             .noun(&words::event_noun(EN))
             .line(&when_text);
-        if let Some(rule) = event.rule.as_deref().filter(|s| !s.is_empty()) {
+        let rule = event.rule.as_deref().filter(|s| !s.is_empty());
+        let short_rule = rule.and_then(|rule| words::calendar_repeat_short(EN, rule));
+        if let Some(short) = &short_rule {
             hero = hero.chip(blocks::chip(
-                &fill(
-                    &words::repeats_chip(EN),
-                    &[("rule", &lower_first(&words::calendar_repeat_rule(EN, rule)))],
-                ),
+                &fill(&words::repeats_chip(EN), &[("rule", short)]),
                 wire::RoomTone::Accent,
             ));
         }
@@ -2702,6 +2701,17 @@ impl RoomScreen for EventDetailRoom {
         }
 
         let mut facts = Vec::new();
+        if let Some(rule) = rule {
+            let full = words::calendar_repeat_rule(EN, rule);
+            // The chip names how often; the days and the end need the whole sentence.
+            if short_rule.as_deref() != Some(lower_first(&full).as_str()) {
+                facts.push(blocks::fact(
+                    &words::field_repeats(EN),
+                    &full,
+                    wire::RoomFactKind::Text,
+                ));
+            }
+        }
         if let Some(cal) = &cal_title {
             facts.push(blocks::fact(
                 &words::fact_calendar(EN),

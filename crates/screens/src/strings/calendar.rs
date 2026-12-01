@@ -420,6 +420,30 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
     parts.join(", ")
 }
 
+/// How often a rule repeats and nothing else ("weekly", "every 2 weeks"), for the detail's chip.
+#[must_use]
+pub fn calendar_repeat_short(locale: super::Locale, raw: &str) -> Option<String> {
+    let shape = centraid_vault::time::rrule::shape(raw)?;
+    let (unit, every) = match shape.freq {
+        centraid_vault::time::rrule::Freq::Daily => ("days", repeat_daily(locale)),
+        centraid_vault::time::rrule::Freq::Weekly => ("weeks", repeat_weekly(locale)),
+        centraid_vault::time::rrule::Freq::Monthly => ("months", repeat_monthly(locale)),
+        centraid_vault::time::rrule::Freq::Yearly => ("years", repeat_yearly(locale)),
+    };
+    let phrase = if shape.interval == 1 {
+        every
+    } else {
+        super::fill(
+            &repeat_every(locale),
+            &[("interval", &shape.interval.to_string()), ("unit", unit)],
+        )
+    };
+    let mut chars = phrase.chars();
+    Some(chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    }))
+}
+
 /// "Monday", "Monday and Friday", "Monday, Wednesday and Friday".
 fn and_list(locale: super::Locale, items: &[String]) -> String {
     match items {
@@ -530,6 +554,20 @@ mod a11y_tests {
             "Monthly, on the last day of the month, until Thursday 31 December 2026"
         );
         assert!(!summary.contains("FREQ="));
+    }
+
+    #[test]
+    fn the_short_repeat_names_only_how_often() {
+        assert_eq!(
+            calendar_repeat_short(EN, "FREQ=WEEKLY;BYDAY=MO").as_deref(),
+            Some("weekly")
+        );
+        assert_eq!(
+            calendar_repeat_short(EN, "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261231")
+                .as_deref(),
+            Some("every 2 weeks")
+        );
+        assert_eq!(calendar_repeat_short(EN, "not a rule"), None);
     }
 
     #[test]
