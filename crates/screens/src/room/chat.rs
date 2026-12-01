@@ -296,7 +296,7 @@ fn thread_block(
     let setup = assist.setup(&mut b.sel, b.door);
     let banner = assist.banner(&mut b.sel);
     let composer = assist.composer(&mut b.sel, &mut b.ui.fields, b.door, scope, empty);
-    blocks::block(wire::room_block::Kind::ChatThread(wire::RoomChatThread {
+    blocks::block(wire::room_block::Kind::ChatThread(Box::new(wire::RoomChatThread {
         intro: if empty && setup.is_none() {
             words::intro(EN)
         } else {
@@ -307,7 +307,7 @@ fn thread_block(
         setup,
         banner,
         latest_label: words::latest(EN),
-    }))
+    })))
 }
 
 #[derive(Default)]

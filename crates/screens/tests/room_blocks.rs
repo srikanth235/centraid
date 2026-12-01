@@ -512,7 +512,7 @@ fn everything() -> (wire::Room, Sel) {
         }],
         ..wire::RoomChart::default()
     });
-    let chat_thread = blocks::block(B::ChatThread(wire::RoomChatThread {
+    let chat_thread = blocks::block(B::ChatThread(Box::new(wire::RoomChatThread {
         messages: vec![
             wire::RoomChatMessage {
                 key: "msg/0".into(),
@@ -541,7 +541,7 @@ fn everything() -> (wire::Room, Sel) {
             ..wire::RoomChatComposer::default()
         }),
         ..wire::RoomChatThread::default()
-    }));
+    })));
     let locker_code = blocks::block(B::LockerCode(wire::RoomLockerCode {
         label: "Verification code".into(),
         code: "482 913".into(),

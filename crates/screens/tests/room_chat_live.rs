@@ -60,7 +60,7 @@ fn thread(room: &wire::Room) -> wire::RoomChatThread {
         .blocks
         .iter()
         .find_map(|block| match &block.kind {
-            Some(wire::room_block::Kind::ChatThread(thread)) => Some(thread.clone()),
+            Some(wire::room_block::Kind::ChatThread(thread)) => Some((**thread).clone()),
             _ => None,
         })
         .expect("the room draws a conversation")
