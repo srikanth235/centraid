@@ -291,7 +291,9 @@ final class ShellModel: ObservableObject {
         ChatModelDownloader.shared.onProgress = { [weak roomStore] asset, done, total, waiting in
             roomStore?.reportDownloadProgress(fileName: asset.fileName, done: done, total: total, waiting: waiting)
         }
-        chatFacts = ChatDeviceFacts { [weak roomStore] facts in roomStore?.reportDeviceFacts(facts) }
+        let facts = ChatDeviceFacts { [weak roomStore] facts in await roomStore?.reportDeviceFacts(facts) ?? false }
+        chatFacts = facts
+        roomStore.onChatRoomShown = { [weak facts] in facts?.refresh(force: true) }
         let openURLs = queuedOpenURLs
         queuedOpenURLs.removeAll()
         for item in openURLs { handleOpenURL(item.url, ownerVaultID: item.ownerVaultID) }

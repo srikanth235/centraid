@@ -242,6 +242,11 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     /// Bytes so far for a running transfer, and whether it is held for Wi-Fi.
     @MainActor var onProgress: ((ChatAsset, UInt64, UInt64, Bool) -> Void)?
     @MainActor private var pausedKeys: Set<String> = []
+    /// Transfers kept off the network until Wi-Fi comes or the member allows mobile data. A task's
+    /// `suspend()` does not stop bytes already on their way, so a held transfer has no task: it is
+    /// cancelled with its resume data kept, and started again from it.
+    @MainActor private var held: [String: ChatAsset] = [:]
+    @MainActor private var cancelling: Set<String> = []
     private let redirectLock = NSLock()
     private var redirectCounts: [Int: Int] = [:]
 
@@ -255,18 +260,36 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
                     guard let asset = self.asset(of: task) else { continue }
                     let allowed = !onMobileData || self.cellularAllowed.contains(asset.key)
                     if allowed, task.state == .suspended { task.resume() }
-                    if !allowed, task.state == .running {
-                        task.suspend()
-                        self.onProgress?(asset, UInt64(max(0, task.countOfBytesReceived)), asset.bytes, true)
+                    if !allowed, task.state == .running || task.state == .suspended,
+                       let download = task as? URLSessionDownloadTask {
+                        self.hold(download, asset)
                     }
                 }
+                for (key, asset) in self.held where !self.cancelling.contains(key)
+                    && (!onMobileData || self.cellularAllowed.contains(key)) {
+                    self.held[key] = nil
+                    self.start(asset)
+                }
             }
+        }
+    }
+
+    @MainActor private func hold(_ task: URLSessionDownloadTask, _ asset: ChatAsset) {
+        held[asset.key] = asset
+        cancelling.insert(asset.key)
+        let received = UInt64(max(0, task.countOfBytesReceived))
+        Task { @MainActor [weak self] in
+            if let data = await task.cancelByProducingResumeData() { ChatModelStore.keepResumeData(data, for: asset) }
+            self?.cancelling.remove(asset.key)
+            self?.onProgress?(asset, received, asset.bytes, true)
+            self?.enforce()
         }
     }
 
     /// Start the transfer of `asset`, or pick up the one already running.
     @MainActor func start(_ asset: ChatAsset) {
         guard asset.isValid, asset.encoded != nil else { finishWithoutTransfer(asset, kept: false); return }
+        held[asset.key] = nil
         ChatModelStore.prepareDirectory()
         if asset.allowCellular == true { cellularAllowed.insert(asset.key) } else { cellularAllowed.remove(asset.key) }
         if let deferred = waiting[asset.key], let id = deferred.asset.transferID {
@@ -414,6 +437,11 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
 
     /// Stop the transfer of `fileName`, keeping what arrived so the next start resumes it.
     @MainActor func pause(fileName: String) {
+        if let (key, asset) = held.first(where: { $0.value.fileName == fileName }) {
+            held[key] = nil
+            pausedKeys.insert(key)
+            finish(asset, kept: false)
+        }
         for asset in starting.values.filter({ $0.fileName == fileName }) {
             starting.removeValue(forKey: asset.key)
             pausedKeys.insert(asset.key)
@@ -586,7 +614,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         guard let error else { return }
         let resume = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
         Task { @MainActor [weak self] in
-            guard let self, self.activeTransferIDs[asset.key] == asset.transferID else { return }
+            guard let self, self.held[asset.key] == nil, self.activeTransferIDs[asset.key] == asset.transferID else { return }
             if let resume { ChatModelStore.keepResumeData(resume, for: asset) }
             self.finish(asset, kept: false)
         }

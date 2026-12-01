@@ -10,6 +10,7 @@ struct RoomChatThreadBlock: View {
     @State private var draft = ""
     @State private var sync = RoomTextSync()
     @State private var atBottom = true
+    @State private var dictation = ChatDictation()
 
     private static let bottomID = "chat-bottom"
 
@@ -18,8 +19,12 @@ struct RoomChatThreadBlock: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if thread.hasSetup {
+                // Lazy, so the bottom marker's appear and disappear follow scrolling: that is what
+                // shows Latest and stops streaming text dragging a reader who scrolled up.
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if dictation.listening {
+                        ChatListeningView(label: thread.composer.listeningLabel, level: dictation.level, transcript: dictation.transcript)
+                    } else if thread.hasSetup {
                         ChatSetupView(setup: thread.setup, onTap: onTap)
                     }
                     if !thread.intro.isEmpty {
@@ -41,7 +46,7 @@ struct RoomChatThreadBlock: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .scrollDismissesKeyboard(.interactively)
-            .defaultScrollAnchor(.bottom)
+            .onAppear { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             .onChange(of: thread.messages.last?.text) { _, _ in
                 if atBottom { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             }
@@ -175,29 +180,6 @@ struct RoomChatThreadBlock: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        ChatComposerView(
-            text: Binding(
-                get: { draft },
-                set: { next in
-                    guard next != draft else { return }
-                    draft = next
-                    callbacks.change(composer.textSelectorID, sync.nextSeq(), .text(next))
-                }
-            ),
-            words: .init(
-                placeholder: composer.placeholder,
-                scope: composer.scopeLabel,
-                attach: composer.attachLabel,
-                send: composer.sendLabel,
-                stop: composer.stopLabel
-            ),
-            enabled: composer.enabled,
-            streaming: composer.streaming,
-            note: composer.note,
-            onSend: { onTap(composer.sendSelectorID) },
-            onStop: composer.stopSelectorID.isEmpty ? nil : { onTap(composer.stopSelectorID) },
-            onAttach: composer.attachSelectorID.isEmpty ? nil : { onTap(composer.attachSelectorID) }
-        )
         if composer.hasHealthAccess {
             Toggle(composer.healthAccess.label, isOn: Binding(
                 get: { composer.healthAllowed },
@@ -207,6 +189,37 @@ struct RoomChatThreadBlock: View {
             .padding(.horizontal, 8)
             .accessibilityIdentifier(composer.healthAccess.selectorID)
         }
+        let edit: @MainActor (String) -> Void = { next in
+            guard next != draft else { return }
+            draft = next
+            callbacks.change(composer.textSelectorID, sync.nextSeq(), .text(next))
+        }
+        ChatComposerView(
+            text: Binding(get: { draft }, set: { edit($0) }),
+            words: .init(
+                placeholder: composer.placeholder,
+                scope: composer.scopeLabel,
+                attach: composer.attachLabel,
+                send: composer.sendLabel,
+                stop: composer.stopLabel,
+                dictate: composer.dictateLabel
+            ),
+            enabled: composer.enabled,
+            streaming: composer.streaming || dictation.listening,
+            note: composer.note,
+            onSend: { onTap(composer.sendSelectorID) },
+            onStop: {
+                if dictation.listening {
+                    dictation.stop()
+                } else if !composer.stopSelectorID.isEmpty {
+                    onTap(composer.stopSelectorID)
+                }
+            },
+            onAttach: composer.attachSelectorID.isEmpty ? nil : { onTap(composer.attachSelectorID) },
+            onDictate: composer.dictateLabel.isEmpty ? nil : {
+                if dictation.listening { dictation.stop() } else { dictation.start(onText: edit) }
+            }
+        )
     }
 
     @ViewBuilder
@@ -248,10 +261,10 @@ struct RoomChatThreadBlock: View {
         ForEach(Array(message.items.enumerated()), id: \.offset) { _, item in
             itemCard(item)
         }
-        replyChips(message.replyChips)
         if message.hasChange {
             ChatChangeCard(change: message.change, onTap: onTap)
         }
+        replyChips(message.replyChips)
         if !message.notice.isEmpty {
             Text(message.notice)
                 .kitType(.meta)
@@ -315,6 +328,38 @@ struct RoomChatThreadBlock: View {
                     .accessibilityIdentifier(item.selectorID)
             }
         }
+    }
+}
+
+/// "Listening on this phone", the microphone's level as bars, and the words so far.
+struct ChatListeningView: View {
+    let label: String
+    let level: Float
+    let transcript: String
+
+    private static let shape: [CGFloat] = [0.25, 0.55, 0.85, 0.4, 0.7, 0.95, 0.5, 0.3, 0.65, 0.45]
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(label).font(.system(size: 15)).foregroundStyle(Surface.meta)
+            HStack(spacing: 4) {
+                ForEach(Array(Self.shape.enumerated()), id: \.offset) { _, height in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(AppAccent("").fill)
+                        .frame(width: 4, height: max(6, 40 * height * CGFloat(max(0.15, level))))
+                }
+            }
+            .frame(height: 40)
+            .animation(.easeOut(duration: 0.1), value: level)
+            .accessibilityHidden(true)
+            if !transcript.isEmpty {
+                Text(transcript).font(.system(size: 20)).lineSpacing(4).foregroundStyle(Surface.ink).multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 160)
+        .padding(.horizontal, 12)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -507,12 +552,21 @@ struct ChatSetupView: View {
             HStack {
                 ForEach(setup.actions, id: \.selectorID) { action in
                     Button { onTap(action.selectorID) } label: {
-                        Text(action.label)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Surface.ink)
-                            .frame(width: 160, height: 44)
-                            .background(Surface.card, in: Capsule())
-                            .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
+                        if setup.phase == .waitingWifi {
+                            Text(action.label)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(AppAccent("calendar").text)
+                                .frame(minHeight: 44)
+                                .padding(.horizontal, 8)
+                        } else {
+                            Text(action.label)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Surface.ink)
+                                .padding(.horizontal, 16)
+                                .frame(minWidth: 160, minHeight: 44)
+                                .background(Surface.card, in: Capsule())
+                                .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
+                        }
                     }
                     .buttonStyle(.plain)
                     .disabled(!action.enabled)

@@ -189,6 +189,10 @@ final class RoomStore: ObservableObject {
     }
 
     var onAppearanceChanged: ((ColorScheme?) -> Void)?
+    /// A chat room arrived that this store had not shown: the facts it decides its phase from are
+    /// pushed again, since one sent before a vault was open may not have been kept.
+    var onChatRoomShown: (() -> Void)?
+    private var chatRoomsShown: Set<UInt64> = []
     var onOpenScreenRoute: ((Centraid_Core_V1_Route) -> Void)?
 
     private let core: any ScreenCore
@@ -669,7 +673,8 @@ final class RoomStore: ObservableObject {
 
     /// `quiet` is for what the phone reports on its own (device facts, download progress): the
     /// member did nothing, so a refusal is no sentence of theirs to read.
-    private func sendRoomRequest(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil, quiet: Bool = false) async {
+    @discardableResult
+    private func sendRoomRequest(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil, quiet: Bool = false) async -> Bool {
         if !quiet { errorSentence = nil }
         var request = Centraid_Core_V1_Request()
         request.kind = .room(roomReq)
@@ -678,11 +683,11 @@ final class RoomStore: ObservableObject {
             response = try await core.call(request)
         } catch {
             if !quiet { errorSentence = Self.coreFailureSentence(error) }
-            return
+            return false
         }
         guard case .room(let answer)? = response.kind else {
             if !quiet { errorSentence = KitWords.CORE_REQUEST_FAILED }
-            return
+            return false
         }
         let responseEpoch = answer.secureEpoch
         secureEpochFloor = max(secureEpochFloor, responseEpoch)
@@ -709,6 +714,7 @@ final class RoomStore: ObservableObject {
             instance: instance ?? answer.shown.last?.instance,
             responseEpoch: responseEpoch
         )
+        return true
     }
 
     private static func isLifecycleControl(_ effect: Centraid_Core_V1_ShellEffect) -> Bool {
@@ -2093,12 +2099,12 @@ final class RoomStore: ObservableObject {
                         } else {
                             prepared = await self?.stagePickedItems(items)
                         }
-                        guard let prepared else {
+                        guard let staged = prepared else {
                             self?.answer(effect, instance: instance, failed: EffectReason.unreadable)
                             return
                         }
                         var picked = Centraid_Core_V1_ShellPicked()
-                        picked.items = prepared
+                        picked.items = staged
                         self?.answer(effect, instance: instance, picked: picked)
                     case .failure(let failure):
                         self?.answer(effect, instance: instance, failed: failure.effectReason)
@@ -2173,14 +2179,20 @@ final class RoomStore: ObservableObject {
     }
 
     /// What the phone says of itself, for Chat's model plan; sent at launch and on every change.
-    func reportDeviceFacts(_ facts: Centraid_Core_V1_AssistFacts) {
+    func reportDeviceFacts(_ facts: Centraid_Core_V1_AssistFacts) async -> Bool {
         var report = Centraid_Core_V1_RoomDeviceFacts()
         report.facts = facts
         report.modelsDir = ChatModelStore.directory.path
         report.cacheDir = ChatModelStore.cacheDirectory.path
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .facts(report)
-        enqueue(roomReq, quiet: true)
+        let previous = sendChain
+        let sent = Task { [weak self] () -> Bool in
+            await previous?.value
+            return await self?.sendRoomRequest(roomReq, quiet: true) ?? false
+        }
+        sendChain = Task { _ = await sent.value }
+        return await sent.value
     }
 
     private var lastProgress: [String: (permille: UInt64, waiting: Bool)] = [:]
@@ -2831,6 +2843,7 @@ final class RoomStore: ObservableObject {
         }
         secureEpochFloor = max(secureEpochFloor, shown.secureEpoch)
         let tab = shown.tab.isEmpty ? activeTab : shown.tab
+        if tab == RustScreens.chatTab, chatRoomsShown.insert(shown.instance).inserted { onChatRoomShown?() }
         let maskInactiveReload = shown.room.secure
             && shown.transition == .reload
             && !isVisiblePresentation(instance: shown.instance, tab: tab)
