@@ -336,7 +336,7 @@ fn details_list_the_labels_and_offer_to_add_one() {
         .into_iter()
         .find(|row| row.selector_id.contains("fact/labels"))
         .expect("the labels row");
-    assert_eq!(row.title, "Add a label");
+    assert_eq!(row.title, "Add a tag");
 
     call(
         &handle,
@@ -350,7 +350,7 @@ fn details_list_the_labels_and_offer_to_add_one() {
         .find(|row| row.selector_id.contains("fact/labels"))
         .expect("the labels row");
     assert_eq!(row.title, "park");
-    assert_eq!(row.trailing, "Add a label");
+    assert_eq!(row.trailing, "Add a tag");
     let organize = tap(&handle, shown.instance, &row.selector_id);
     assert!(
         room(&organize).key.starts_with("organize/"),

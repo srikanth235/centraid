@@ -101,12 +101,12 @@ catalog! {
     plain fact_captured = ("Captured", "Captured");
     plain fact_camera = ("Camera", "Camera");
     plain fact_albums = ("Albums", "Albums");
-    plain fact_labels = ("Labels", "Labels");
+    plain fact_tags = ("Tags", "Tags");
     plain place_change = ("Change", "Change");
     plain place_remove = ("Remove", "Remove");
     plain place_copy_exact = ("Copy exact location", "Copy exact location");
     plain place_copied = ("Exact location copied", "Exact location copied");
-    plain label_add = ("Add a label", "Add a label");
+    plain tag_add = ("Add a tag", "Add a tag");
     plain fact_dimensions = ("Dimensions", "Dimensions");
     plain fact_size = ("Size", "Size");
     plain fact_place = ("Place", "Place");

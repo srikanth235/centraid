@@ -1356,12 +1356,12 @@ impl RoomScreen for PhotoViewer {
             let organize = Handler::Open(super::organize::route(std::slice::from_ref(&self.id)));
             let titles: Vec<&str> = labels.rows.iter().map(|tag| tag.title.as_str()).collect();
             let row = if titles.is_empty() {
-                blocks::row(&mut b.sel, "fact/labels", &words::label_add(EN), organize)
+                blocks::row(&mut b.sel, "fact/labels", &words::tag_add(EN), organize)
             } else {
                 let listed = titles.join(" · ");
                 blocks::row(&mut b.sel, "fact/labels", &listed, organize)
-                    .trailing(&words::label_add(EN), wire::RoomTone::Accent)
-                    .a11y(&format!("{}: {listed}", words::fact_labels(EN)))
+                    .trailing(&words::tag_add(EN), wire::RoomTone::Accent)
+                    .a11y(&format!("{}: {listed}", words::fact_tags(EN)))
             };
             details_blocks.push(row.mark(blocks::glyph_mark("Tag", "photos")).into_block());
         }
