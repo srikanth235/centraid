@@ -960,7 +960,7 @@ impl TurnEngine {
     }
 }
 
-fn page_chip_id(set: &WorkingSet) -> String {
+pub fn page_chip_id(set: &WorkingSet) -> String {
     let cursor_hash = blake3::hash(set.cursor.as_deref().unwrap_or_default().as_bytes()).to_hex();
     format!("show_more_{}_{}", set.handle, &cursor_hash[..16])
 }

@@ -7,4 +7,4 @@ room app_place key="chat"
     tab "Backup" sym="Backup" #tab/backup
   ready
     chat_thread
-      composer "Ask your vault" scope="All apps" note="The assistant isn’t available yet."
+      setup checking "Checking this phone" body="Looking at memory and free space for the model."

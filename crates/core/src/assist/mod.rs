@@ -1355,19 +1355,27 @@ mod tests {
         assert!(page0.has_more);
         let set_handle = "@s1".to_owned();
 
-        {
+        let chip_id = {
             let slot = handle.assist.slot(session_id).unwrap();
             assert_eq!(
                 locked(&slot.state).register_working_set(page0.working_set),
                 set_handle
             );
+            let chip_id = {
+                let state = locked(&slot.state);
+                let set = state
+                    .working_set(&set_handle)
+                    .expect("the working set is registered");
+                centraid_assist::turn::page_chip_id(set)
+            };
             locked(&slot.last_chips).push(Chip {
-                id: "chip-more-1".to_owned(),
+                id: chip_id.clone(),
                 label: "Show more".to_owned(),
                 kind: ChipKind::ShowMore,
                 payload: set_handle,
             });
-        }
+            chip_id
+        };
 
         let tapped = answer(
             &handle,
@@ -1376,7 +1384,7 @@ mod tests {
                     wire::AssistChipTapRequest {
                         session_id,
                         turn_id: 1,
-                        chip_id: "chip-more-1".to_owned(),
+                        chip_id: chip_id.clone(),
                         tz: "UTC".to_owned(),
                     },
                 )),
@@ -1386,8 +1394,8 @@ mod tests {
         let Some(wire::assist_response::Kind::Sent(sent)) = tapped.kind else {
             panic!("expected Sent");
         };
-        let Some(wire::assist_sent::Outcome::Answered(ans)) = sent.outcome else {
-            panic!("expected Answered");
+        let Some(wire::assist_sent::Outcome::Answered(ans)) = sent.outcome.clone() else {
+            panic!("expected Answered, got {:?}", sent.outcome);
         };
         assert_eq!(ans.cards.len(), 2, "remaining 2 tasks returned on page 1");
         assert!(ans.chips.is_empty(), "no further pages");

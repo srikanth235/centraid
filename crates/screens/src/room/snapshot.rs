@@ -957,13 +957,49 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             ],
         ),
         B::ChatThread(thread) => {
-            out.line(depth, "chat_thread", &[]);
+            out.line(depth, "chat_thread", &[("intro", q(&thread.intro))]);
+            if let Some(setup) = &thread.setup {
+                let phase = wire::RoomChatPhase::try_from(setup.phase)
+                    .map(|phase| lower(phase.as_str_name(), "ROOM_CHAT_PHASE_"))
+                    .unwrap_or_default();
+                out.line(
+                    depth + 1,
+                    &format!("setup {phase}"),
+                    &[("", q(&setup.title)), ("body", q(&setup.body))],
+                );
+                for action in &setup.actions {
+                    out.line(
+                        depth + 2,
+                        "action",
+                        &[("", q(&action.label)), ("", sel(&action.selector_id))],
+                    );
+                }
+            }
+            if let Some(banner) = &thread.banner {
+                out.line(
+                    depth + 1,
+                    "banner",
+                    &[("", q(&banner.title)), ("meta", q(&banner.meta))],
+                );
+            }
             for message in &thread.messages {
                 out.line(
                     depth + 1,
                     if message.mine { "mine" } else { "answer" },
-                    &[("", q(&message.text)), ("chips", chips_of(&message.chips))],
+                    &[
+                        ("", q(&message.text)),
+                        ("chips", chips_of(&message.chips)),
+                        ("streaming", flag(message.streaming)),
+                        ("notice", q(&message.notice)),
+                    ],
                 );
+                for action in &message.actions {
+                    out.line(
+                        depth + 2,
+                        "action",
+                        &[("", q(&action.label)), ("", sel(&action.selector_id))],
+                    );
+                }
                 for item in &message.items {
                     out.line(
                         depth + 2,
@@ -995,6 +1031,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("scope", q(&composer.scope_label)),
                         ("enabled", flag(composer.enabled)),
                         ("note", q(&composer.note)),
+                        ("text", sel(&composer.text_selector_id)),
+                        ("send", sel(&composer.send_selector_id)),
+                        ("attach", sel(&composer.attach_selector_id)),
                     ],
                 );
             }

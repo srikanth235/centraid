@@ -171,6 +171,26 @@ pub fn compare_reports(
     })
 }
 
+/// Release comparisons require actual coverage of all declared suites.
+pub fn require_promotion_coverage(report: &EvalReport) -> Result<(), String> {
+    for slice in crate::score::Slice::ALL {
+        if !report.outcomes.iter().any(|row| row.slice == slice) {
+            return Err(format!("missing held-out slice {}", slice.as_str()));
+        }
+    }
+    for domain in SensitiveDomain::ALL {
+        if !report
+            .outcomes
+            .iter()
+            .any(|row| row.sensitive_domain == Some(domain))
+        {
+            return Err(format!("missing sensitive domain {}", domain.as_str()));
+        }
+    }
+    Ok(())
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,23 +355,4 @@ mod tests {
         assert_eq!(cmp.sensitive_regressions.len(), 1);
         assert_eq!(cmp.sensitive_regressions[0].domain, "money");
     }
-}
-
-/// Release comparisons require actual coverage of all declared suites.
-pub fn require_promotion_coverage(report: &EvalReport) -> Result<(), String> {
-    for slice in crate::score::Slice::ALL {
-        if !report.outcomes.iter().any(|row| row.slice == slice) {
-            return Err(format!("missing held-out slice {}", slice.as_str()));
-        }
-    }
-    for domain in SensitiveDomain::ALL {
-        if !report
-            .outcomes
-            .iter()
-            .any(|row| row.sensitive_domain == Some(domain))
-        {
-            return Err(format!("missing sensitive domain {}", domain.as_str()));
-        }
-    }
-    Ok(())
 }

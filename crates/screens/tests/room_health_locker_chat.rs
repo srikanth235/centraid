@@ -2144,7 +2144,7 @@ fn chat_live_cards_attachments_tombstones_clear_and_concepts() {
         .unwrap();
     let root_after = rooms.open(&door, "chat", "chat", true).unwrap();
     let root_after_text = snapshot::render(&root_after.room);
-    assert!(root_after_text.contains("The assistant isn’t available yet"));
+    assert!(root_after_text.contains("Checking this phone"));
     assert!(!root_after_text.contains("Who am I meeting?"));
 }
 

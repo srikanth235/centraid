@@ -13,7 +13,7 @@ use centraid_assist::bundle::{
     AdapterEval, AdapterLineage, AssetPin, BundleSpec, GgufLineageHeader, ModelManifest,
     adapter_problems, is_pinned_hf_url, problems, validate_gguf_lineage,
 };
-use centraid_assist::manifest::{CATALOG_HASH, PROTOCOL_HASH};
+use centraid_assist::manifest::PROTOCOL_HASH;
 use sha2::{Digest, Sha256};
 
 const RECORD: &str = "crates/assist/model.json";
