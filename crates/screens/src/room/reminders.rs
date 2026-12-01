@@ -179,7 +179,7 @@ pub fn registry() -> Registry {
                 })
         }))
         .exact(NEW_TASK, || Box::new(TaskForm::new_task(None, false)))
-        .exact(NEW_LIST, || Box::new(NewListForm::default()))
+        .exact(NEW_LIST, || Box::new(ListStyleForm::default()))
         .exact(TRASH, || Box::new(RemindersTrash::default()))
         .exact(CATCH_UP, || Box::new(CatchUp::default()))
         .exact("reminders/trash/empty", || Box::new(EmptyTrashConfirm))
@@ -196,6 +196,9 @@ pub fn registry() -> Registry {
             if let Some(rest) = key.strip_prefix("reminders/list/") {
                 if let Some(id) = rest.strip_suffix("/trash-confirm") {
                     return Some(Box::new(TrashListConfirm { id: id.to_owned() }));
+                }
+                if let Some(id) = rest.strip_suffix("/style") {
+                    return Some(Box::new(ListStyleForm::edit(id.to_owned())));
                 }
                 if let Some(id) = rest.strip_suffix("/sections/new") {
                     return Some(Box::new(NewSectionForm {
@@ -708,9 +711,15 @@ impl RoomScreen for RemindersRoot {
                     Handler::Open(format!("reminders/list/{}/trash-confirm", l.id)),
                 );
                 trash.destructive = true;
+                let edit = blocks::menu_item(
+                    &mut b.sel,
+                    &format!("list/{}/edit", l.id),
+                    &words::edit_list(EN),
+                    Handler::Open(format!("reminders/list/{}/style", l.id)),
+                );
                 let menu = blocks::menu(
                     &format!("list/{}/menu", l.id),
-                    vec![blocks::menu_section("", vec![trash])],
+                    vec![blocks::menu_section("", vec![edit, trash])],
                     &mut b.sel,
                 );
                 let open = b
@@ -1502,6 +1511,14 @@ impl RoomScreen for TaskListDetail {
         );
         show_item.chevron = false;
         items.push(show_item);
+        items.push(super::more::row(
+            &mut b.sel,
+            "menu/edit-list",
+            &words::edit_list(EN),
+            &words::edit_list_meta(EN),
+            "Pencil",
+            Handler::Open(format!("reminders/list/{}/style", self.id)),
+        ));
         if !self.done_ids.is_empty() {
             let mut clear = super::more::row(
                 &mut b.sel,
@@ -1754,39 +1771,164 @@ impl RoomScreen for NewSectionForm {
     }
 }
 
+/// The list colours the ListStyle board offers, in its order.
+/// A word the catalogue spells for a locale.
+type Word = fn(Locale) -> String;
+
+const LIST_COLORS: [(&str, Word); 8] = [
+    ("blue", words::color_blue),
+    ("mustard", words::color_mustard),
+    ("violet", words::color_violet),
+    ("petrol", words::color_petrol),
+    ("indigo", words::color_indigo),
+    ("graphite", words::color_graphite),
+    ("raspberry", words::color_raspberry),
+    ("orchid", words::color_orchid),
+];
+
+/// The list icons the ListStyle board offers, in its order.
+const LIST_ICONS: [(&str, Word); 31] = [
+    ("Beaker", words::icon_beaker),
+    ("Bell", words::icon_bell),
+    ("Bolt", words::icon_bolt),
+    ("Book", words::icon_book),
+    ("Bookmark", words::icon_bookmark),
+    ("Calendar", words::icon_calendar),
+    ("Card", words::icon_card),
+    ("Camera", words::icon_camera),
+    ("Cloud", words::icon_cloud),
+    ("Coin", words::icon_coin),
+    ("Compass", words::icon_compass),
+    ("Flag", words::icon_flag),
+    ("Folder", words::icon_folder),
+    ("Gift", words::icon_gift),
+    ("Globe", words::icon_globe),
+    ("Gym", words::icon_gym),
+    ("Heart", words::icon_heart),
+    ("Home", words::icon_home),
+    ("Inbox", words::icon_inbox),
+    ("FileText", words::icon_filetext),
+    ("List", words::icon_list),
+    ("MapPin", words::icon_mappin),
+    ("Moon", words::icon_moon),
+    ("Mood", words::icon_mood),
+    ("Music", words::icon_music),
+    ("Pin", words::icon_pin),
+    ("Plant", words::icon_plant),
+    ("Receipt", words::icon_receipt),
+    ("Star", words::icon_star),
+    ("Sun", words::icon_sun),
+    ("Users", words::icon_users),
+];
+
+/// New List and Edit List (the ListStyle boards): a name, a colour and an icon.
 #[derive(Default)]
-struct NewListForm {
+struct ListStyleForm {
+    /// The list being edited; a new list when `None`.
+    editing: Option<String>,
+    color: String,
+    mark: String,
+    saved: Option<(String, String, String)>,
     error: Option<String>,
     loaded: bool,
     drafted: bool,
-    dirty: bool,
     confirm_discard: bool,
 }
 
-impl NewListForm {
+impl ListStyleForm {
+    fn edit(id: String) -> Self {
+        Self {
+            editing: Some(id),
+            ..Self::default()
+        }
+    }
+
     fn save_draft(&self, e: &Event<'_>) {
+        if self.editing.is_some() {
+            return;
+        }
         let Some(key) = list_draft_key(e.door) else {
             return;
         };
         let payload = json!({
             "v": 1,
             "kind": "task_list",
-            "fields": { "title": e.ui.fields.value("title").unwrap_or_default() },
+            "fields": {
+                "title": e.ui.fields.value("title").unwrap_or_default(),
+                "color": self.color,
+                "glyph": self.mark,
+            },
             "saved_at": e.door.now_ms(),
         });
         let _ = e.door.device_put(&key, &payload.to_string());
     }
 
     fn clear_draft(&self, door: &dyn Door) {
-        if let Some(key) = list_draft_key(door) {
+        if self.editing.is_none()
+            && let Some(key) = list_draft_key(door)
+        {
             let _ = door.device_delete(&key);
+        }
+    }
+
+    fn dirty(&self, fields: &super::field::Fields) -> bool {
+        let typed = fields.value("title").unwrap_or("").trim().to_owned();
+        match &self.saved {
+            Some((title, color, icon)) => {
+                typed != *title || self.color != *color || self.mark != *icon
+            }
+            None => self.drafted || !typed.is_empty(),
+        }
+    }
+
+    fn load(&mut self, b: &mut Build<'_>) -> Result<(), String> {
+        if let Some(id) = &self.editing {
+            let list = b
+                .run(&reads::LIST_BY_ID, &Args::new().text("id", id))
+                .map_err(|err| err.0)?
+                .rows
+                .into_iter()
+                .next()
+                .ok_or_else(|| words::error_not_found(EN))?;
+            b.ui.fields.get_or("title", &list.title);
+            self.color =
+                centraid_design::list_color_key(&list.id, list.color.as_deref()).to_owned();
+            self.mark = list.icon.unwrap_or_default();
+            self.saved = Some((list.title, self.color.clone(), self.mark.clone()));
+        } else if let Some(key) = list_draft_key(b.door)
+            && let Some(raw) = b.door.device_get(&key)
+            && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
+            && parsed.get("v").and_then(Value::as_u64) == Some(1)
+            && parsed.get("kind").and_then(Value::as_str) == Some("task_list")
+            && let Some(fields) = parsed.get("fields").and_then(Value::as_object)
+        {
+            let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default();
+            b.ui.fields.get_or("title", text("title"));
+            text("color").clone_into(&mut self.color);
+            text("glyph").clone_into(&mut self.mark);
+            self.drafted = true;
+        }
+        if !LIST_COLORS.iter().any(|(key, _)| *key == self.color) {
+            "blue".clone_into(&mut self.color);
+        }
+        Ok(())
+    }
+
+    fn title(&self) -> String {
+        if self.editing.is_some() {
+            words::edit_list(EN)
+        } else {
+            words::add_list(EN)
         }
     }
 }
 
-impl RoomScreen for NewListForm {
+impl RoomScreen for ListStyleForm {
     fn key(&self) -> String {
-        NEW_LIST.to_owned()
+        self.editing.as_ref().map_or_else(
+            || NEW_LIST.to_owned(),
+            |id| format!("reminders/list/{id}/style"),
+        )
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -1804,25 +1946,17 @@ impl RoomScreen for NewListForm {
                     cancel: Handler::Tag("discard:no".to_owned()),
                 },
             );
-            return room(wire::RoomKind::Sheet, NEW_LIST)
+            return room(wire::RoomKind::Sheet, &self.key())
                 .title(&words::discard_title(EN))
                 .ready(vec![confirm])
                 .build();
         }
         if !self.loaded {
-            if let Some(key) = list_draft_key(b.door)
-                && let Some(raw) = b.door.device_get(&key)
-                && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
-                && parsed.get("v").and_then(Value::as_u64) == Some(1)
-                && parsed.get("kind").and_then(Value::as_str) == Some("task_list")
-                && let Some(title) = parsed
-                    .get("fields")
-                    .and_then(Value::as_object)
-                    .and_then(|fields| fields.get("title"))
-                    .and_then(Value::as_str)
-            {
-                b.ui.fields.get_or("title", title);
-                self.drafted = true;
+            if let Err(sentence) = self.load(b) {
+                return room(wire::RoomKind::Editor, &self.key())
+                    .title(&self.title())
+                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                    .build();
             }
             self.loaded = true;
         }
@@ -1841,35 +1975,80 @@ impl RoomScreen for NewListForm {
         if let Some(err) = &self.error {
             title = title.error(err);
         }
-        let dirty = !b.ui.fields.value("title").unwrap_or("").trim().is_empty();
+        let color = form::choice(
+            &mut b.sel,
+            "color",
+            &words::field_color(EN),
+            wire::RoomChoiceStyle::Chips,
+            LIST_COLORS
+                .iter()
+                .map(|(key, label)| blocks::option(key, &label(EN), self.color == *key))
+                .collect(),
+        );
+        let mut icons = vec![blocks::option(
+            "",
+            &words::icon_none(EN),
+            self.mark.is_empty(),
+        )];
+        icons.extend(
+            LIST_ICONS
+                .iter()
+                .map(|(key, label)| blocks::option(key, &label(EN), self.mark == *key)),
+        );
+        let icon = form::choice(
+            &mut b.sel,
+            "glyph",
+            &words::field_icon(EN),
+            wire::RoomChoiceStyle::Chips,
+            icons,
+        );
+        let save_label = if self.editing.is_some() {
+            shared::kit_save(EN)
+        } else {
+            words::list_create(EN)
+        };
         let save_spec = form::explicit(
             &mut b.sel,
             Explicit {
-                save_label: &shared::kit_save(EN),
+                save_label: &save_label,
                 save: Handler::Tag("form:save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("form:cancel".to_owned()),
                 save_enabled: true,
-                dirty,
+                dirty: self.dirty(&b.ui.fields),
                 drafted: self.drafted,
             },
         );
-        let form_block = form::form(vec![title.build()], Vec::new(), Save::Explicit(save_spec));
-        room(wire::RoomKind::Editor, NEW_LIST)
-            .title(&words::add_list(EN))
+        let form_block = form::form(
+            vec![title.build(), color.build(), icon.build()],
+            Vec::new(),
+            Save::Explicit(save_spec),
+        );
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&self.title())
             .ready(vec![form_block])
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match tag {
             "title" => {
-                self.dirty = true;
+                self.save_draft(e);
+                Outcome::default()
+            }
+            "color" | "glyph" => {
+                if let Input::Option(choice) = input {
+                    if tag == "color" {
+                        choice.clone_into(&mut self.color);
+                    } else {
+                        choice.clone_into(&mut self.mark);
+                    }
+                }
                 self.save_draft(e);
                 Outcome::default()
             }
             "form:cancel" => {
-                if self.dirty || self.drafted {
+                if self.dirty(&e.ui.fields) {
                     self.confirm_discard = true;
                     Outcome::default()
                 } else {
@@ -1892,27 +2071,57 @@ impl RoomScreen for NewListForm {
                     return Outcome::default();
                 }
                 self.error = None;
-                let act = Act::new(
-                    "container.create",
-                    json!({
-                        "kind": "task_list",
-                        "title": title,
-                    }),
-                );
-                match e.door.act(&act) {
-                    Ok(done) => {
-                        self.clear_draft(e.door);
-                        Outcome {
-                            nav: super::screen::Nav::Pop,
-                            status: Some(super::screen::Status {
-                                sentence: words::status_list_created(EN),
-                                undo: done.undo,
-                                refused: false,
-                            }),
-                            ..Outcome::default()
+                let icon = (!self.mark.is_empty()).then(|| self.mark.clone());
+                let acts = match (&self.editing, &self.saved) {
+                    (Some(id), Some((was_title, was_color, was_mark))) => {
+                        let mut acts = Vec::new();
+                        if title != *was_title {
+                            acts.push(Act::new(
+                                "entity.retitle",
+                                json!({ "id": id, "title": title }),
+                            ));
                         }
+                        if self.color != *was_color || self.mark != *was_mark {
+                            let mut map = Map::new();
+                            map.insert("id".to_owned(), json!(id));
+                            map.insert("color".to_owned(), json!(self.color));
+                            map.insert("icon".to_owned(), json!(icon));
+                            acts.push(Act::new("container.style", Value::Object(map)));
+                        }
+                        acts
                     }
-                    Err(refused) => Outcome::refuse(&refused.0),
+                    _ => {
+                        let mut map = Map::new();
+                        map.insert("kind".to_owned(), json!("task_list"));
+                        map.insert("title".to_owned(), json!(title));
+                        map.insert("color".to_owned(), json!(self.color));
+                        map.insert("icon".to_owned(), json!(icon));
+                        vec![Act::new("container.create", Value::Object(map))]
+                    }
+                };
+                let mut last = None;
+                for act in &acts {
+                    match e.door.act(act) {
+                        Ok(done) => last = Some(done),
+                        Err(refused) => return Outcome::refuse(&refused.0),
+                    }
+                }
+                self.clear_draft(e.door);
+                let Some(done) = last else {
+                    return Outcome::pop();
+                };
+                Outcome {
+                    nav: super::screen::Nav::Pop,
+                    status: Some(super::screen::Status {
+                        sentence: if self.editing.is_some() {
+                            done.sentence
+                        } else {
+                            words::status_list_created(EN)
+                        },
+                        undo: done.undo,
+                        refused: false,
+                    }),
+                    ..Outcome::default()
                 }
             }
             _ => Outcome::default(),
@@ -2772,10 +2981,81 @@ mod quick_add_tests {
     }
 }
 
+/// The repeat presets the editor offers, as the rule each saves.
+const REPEATS: [(&str, &str); 5] = [
+    ("daily", "FREQ=DAILY"),
+    ("weekly", "FREQ=WEEKLY"),
+    ("biweekly", "FREQ=WEEKLY;INTERVAL=2"),
+    ("monthly", "FREQ=MONTHLY"),
+    ("yearly", "FREQ=YEARLY"),
+];
+
+/// Alert leads in minutes before the due.
+const ALERTS: [i64; 6] = [0, 5, 15, 30, 60, 1440];
+
+fn repeat_choice(rule: Option<&str>) -> String {
+    match rule {
+        None => "none".to_owned(),
+        Some(rule) => REPEATS
+            .iter()
+            .find(|(_, preset)| *preset == rule)
+            .map_or("custom", |(code, _)| code)
+            .to_owned(),
+    }
+}
+
+fn repeat_rule(choice: &str) -> Option<&'static str> {
+    REPEATS
+        .iter()
+        .find(|(code, _)| *code == choice)
+        .map(|(_, rule)| *rule)
+}
+
+fn repeat_label(code: &str) -> String {
+    match code {
+        "daily" => words::repeat_daily(EN),
+        "weekly" => words::repeat_weekly(EN),
+        "biweekly" => words::repeat_biweekly(EN),
+        "monthly" => words::repeat_monthly(EN),
+        "yearly" => words::repeat_yearly(EN),
+        _ => words::repeat_none(EN),
+    }
+}
+
+fn alert_label(minutes: i64) -> String {
+    match minutes {
+        0 => words::alert_at_due_time(EN),
+        60 => words::alert_1_hour(EN),
+        1440 => words::alert_1_day(EN),
+        n => words::alert_minutes_before(EN, u64::try_from(n).unwrap_or(0)),
+    }
+}
+
+/// An alert menu: None, the presets, and the loaded lead when it is none of them.
+fn alert_options(selected: &str) -> Vec<wire::RoomOption> {
+    let mut options = vec![blocks::option(
+        "none",
+        &words::alert_none(EN),
+        selected == "none",
+    )];
+    let mut leads: Vec<i64> = ALERTS.to_vec();
+    if let Ok(own) = selected.parse::<i64>()
+        && !leads.contains(&own)
+    {
+        leads.push(own);
+    }
+    for lead in leads {
+        let code = lead.to_string();
+        options.push(blocks::option(&code, &alert_label(lead), selected == code));
+    }
+    options
+}
+
 struct TaskForm {
     editing_id: Option<String>,
     expected_rev: Option<i64>,
     parent_id: Option<String>,
+    loaded_parent: Option<String>,
     is_subtask: bool,
     loaded: bool,
     priority: String,
@@ -2790,6 +3070,13 @@ struct TaskForm {
     original_due: Option<String>,
     due_timing: Option<String>,
     due_zone: Option<String>,
+    all_day: bool,
+    repeat: String,
+    loaded_rule: Option<String>,
+    alert: String,
+    alert2: String,
+    loaded_alerts: Vec<String>,
+    more: bool,
     parent_lists_after: Option<String>,
     parent_lists_previous: Vec<Option<String>>,
     parent_lists_next: Option<String>,
@@ -2800,6 +3087,7 @@ impl TaskForm {
         Self {
             editing_id: None,
             expected_rev: None,
+            loaded_parent: parent_id.clone(),
             parent_id,
             is_subtask,
             loaded: false,
@@ -2815,6 +3103,13 @@ impl TaskForm {
             original_due: None,
             due_timing: None,
             due_zone: None,
+            all_day: false,
+            repeat: "none".to_owned(),
+            loaded_rule: None,
+            alert: "0".to_owned(),
+            alert2: "none".to_owned(),
+            loaded_alerts: Vec::new(),
+            more: false,
             parent_lists_after: None,
             parent_lists_previous: Vec::new(),
             parent_lists_next: None,
@@ -2824,25 +3119,8 @@ impl TaskForm {
     fn edit_task(id: String) -> Self {
         Self {
             editing_id: Some(id),
-            expected_rev: None,
-            parent_id: None,
-            is_subtask: false,
-            loaded: false,
-            priority: "0".to_owned(),
-            date_chip: None,
-            drafted: false,
-            title_error: None,
-            date_error: None,
-            confirm_discard: false,
-            loaded_values: Vec::new(),
-            date_needs_review: false,
-            preview_confirm: false,
-            original_due: None,
-            due_timing: None,
-            due_zone: None,
-            parent_lists_after: None,
-            parent_lists_previous: Vec::new(),
-            parent_lists_next: None,
+            alert: "none".to_owned(),
+            ..Self::new_task(None, false)
         }
     }
 
@@ -2861,7 +3139,10 @@ impl TaskForm {
             "route": route,
             "title": e.ui.fields.value("title").unwrap_or(""),
             "due": e.ui.fields.value("due").unwrap_or(""),
-            "scheduled_on": e.ui.fields.value("scheduled_on").unwrap_or(""),
+            "all_day": self.all_day,
+            "repeat": self.repeat,
+            "alert": self.alert,
+            "alert2": self.alert2,
             "url": e.ui.fields.value("url").unwrap_or(""),
             "notes": e.ui.fields.value("notes").unwrap_or(""),
             "priority": self.priority,
@@ -2877,10 +3158,14 @@ impl TaskForm {
     }
 
     fn values(&self, fields: &super::field::Fields) -> Vec<String> {
-        let mut values = fields.values(&["title", "due", "scheduled_on", "url", "notes"]);
+        let mut values = fields.values(&["title", "due", "url", "notes"]);
         values.extend([
             self.priority.clone(),
             self.parent_id.clone().unwrap_or_default(),
+            self.all_day.to_string(),
+            self.repeat.clone(),
+            self.alert.clone(),
+            self.alert2.clone(),
         ]);
         values
     }
@@ -2896,6 +3181,324 @@ impl TaskForm {
         {
             let _ = door.device_delete(&key);
         }
+    }
+
+    /// The leads the two alert menus name, each once, smallest first.
+    fn chosen_alerts(&self) -> Vec<i64> {
+        let mut leads: Vec<i64> = [&self.alert, &self.alert2]
+            .iter()
+            .filter_map(|code| code.parse::<i64>().ok())
+            .collect();
+        leads.sort_unstable();
+        leads.dedup();
+        leads
+    }
+
+    /// Loads an existing reminder into the form, or a refusal sentence.
+    fn load_task(&mut self, b: &mut Build<'_>, id: &str) -> Result<(), String> {
+        let head = b
+            .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
+            .map_err(|err| err.0)?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| words::error_not_found(EN))?;
+        self.expected_rev = Some(head.seq);
+        let task = b
+            .run(&reads::BY_ID, &Args::new().text("id", id))
+            .map_err(|err| err.0)?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| words::error_not_found(EN))?;
+        let alerts = b
+            .run(&reads::REMINDERS, &Args::new().text("task_id", id))
+            .map_err(|err| err.0)?
+            .rows;
+        b.ui.fields.get_or("title", &task.title);
+        let due = match (task.due.as_deref(), task.due_timing.as_deref()) {
+            (Some(due), Some(timing @ ("zoned" | "floating"))) => {
+                civil::editor_wall(due, timing, task.zone.as_deref(), b.door.time_zone())
+                    .unwrap_or_default()
+            }
+            _ => task_due_day(
+                task.due.as_deref(),
+                task.due_timing.as_deref(),
+                task.zone.as_deref(),
+            )
+            .unwrap_or_default(),
+        };
+        self.all_day = !matches!(task.due_timing.as_deref(), Some("zoned" | "floating"));
+        self.original_due = Some(due.clone());
+        self.due_timing.clone_from(&task.due_timing);
+        self.due_zone.clone_from(&task.zone);
+        b.ui.fields.get_or("due", &due);
+        b.ui.fields.get_or("url", task.url.as_deref().unwrap_or(""));
+        b.ui.fields
+            .get_or("notes", task.description.as_deref().unwrap_or(""));
+        self.priority = task.priority.to_string();
+        self.repeat = repeat_choice(task.rule.as_deref());
+        self.loaded_rule.clone_from(&task.rule);
+        let mut leads = alerts.iter().map(|alert| alert.offset_min.to_string());
+        self.alert = leads.next().unwrap_or_else(|| "none".to_owned());
+        self.alert2 = leads.next().unwrap_or_else(|| "none".to_owned());
+        self.loaded_alerts = alerts.iter().map(|a| a.offset_min.to_string()).collect();
+        self.more = task.priority > 0 || task.url.as_deref().is_some_and(|u| !u.is_empty());
+        let in_list = match &task.parent_id {
+            Some(pid) => b
+                .run(&entity_reads::META_BY_ID, &Args::new().text("id", pid))
+                .ok()
+                .and_then(|a| a.rows.into_iter().next())
+                .is_some_and(|meta| meta.kind == "task_list"),
+            None => true,
+        };
+        // A subtask lives under its parent task, not a list: it has no List row to move it.
+        self.is_subtask = !in_list;
+        self.parent_id.clone_from(&task.parent_id);
+        self.loaded_parent.clone_from(&task.parent_id);
+        Ok(())
+    }
+
+    fn load_draft(&mut self, b: &mut Build<'_>) {
+        let Some(key) = draft_key(b.door) else {
+            return;
+        };
+        let Some(fields) = b
+            .door
+            .device_get(&key)
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|parsed| parsed.get("fields").and_then(Value::as_object).cloned())
+        else {
+            return;
+        };
+        self.drafted = true;
+        for name in ["title", "due", "url", "notes"] {
+            if let Some(v) = fields.get(name).and_then(Value::as_str) {
+                b.ui.fields.get_or(name, v);
+            }
+        }
+        let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default();
+        let draft_title = text("title");
+        let draft_due = text("due");
+        self.all_day = fields
+            .get("all_day")
+            .and_then(Value::as_bool)
+            .unwrap_or(!draft_due.is_empty() && draft_due.len() <= 10);
+        self.preview_confirm = contains_date_word(draft_title) && valid_quick_date(draft_due);
+        self.date_needs_review = contains_date_word(draft_title) && !self.preview_confirm;
+        if self.preview_confirm {
+            self.date_chip = Some((draft_due.to_owned(), draft_due.to_owned()));
+        }
+        for (name, slot) in [
+            ("priority", &mut self.priority),
+            ("repeat", &mut self.repeat),
+            ("alert", &mut self.alert),
+            ("alert2", &mut self.alert2),
+        ] {
+            if let Some(v) = fields.get(name).and_then(Value::as_str) {
+                v.clone_into(slot);
+            }
+        }
+        self.more = self.priority != "0" || !text("url").is_empty();
+    }
+
+    fn failed(&self, b: &mut Build<'_>, sentence: &str) -> wire::Room {
+        let title = if self.editing_id.is_some() {
+            words::edit_task(EN)
+        } else {
+            words::add_task(EN)
+        };
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&title)
+            .failed(&mut b.sel, sentence, &shared::kit_retry(EN))
+            .build()
+    }
+
+    fn list_field(&self, b: &mut Build<'_>, lists: &[reads::TaskListRow]) -> wire::RoomField {
+        let mut opts = vec![blocks::option(
+            "",
+            &words::inbox_title(EN),
+            self.parent_id.is_none(),
+        )];
+        // Keep the chosen list visible while paging through other lists.
+        if let Some(parent_id) = self.parent_id.as_deref()
+            && !lists.iter().any(|list| list.id == parent_id)
+            && let Ok(answer) = b.run(&reads::LIST_BY_ID, &Args::new().text("id", parent_id))
+            && let Some(list) = answer.rows.into_iter().next()
+        {
+            opts.push(blocks::option(&list.id, &list.title, true));
+        }
+        for l in lists {
+            opts.push(blocks::option(
+                &l.id,
+                &l.title,
+                self.parent_id.as_deref() == Some(l.id.as_str()),
+            ));
+        }
+        form::choice(
+            &mut b.sel,
+            "parent_id",
+            &words::field_list(EN),
+            wire::RoomChoiceStyle::Menu,
+            opts,
+        )
+        .build()
+    }
+
+    fn due_field(&self, b: &mut Build<'_>) -> wire::RoomField {
+        let due_value = b.ui.fields.value("due").unwrap_or("").to_owned();
+        let day = due_value.get(..10);
+        let display = match day {
+            None => words::date_none(EN),
+            Some(day) => {
+                let date = civil::short_day(EN, day);
+                match due_value.get(11..16).filter(|_| !self.all_day) {
+                    Some(time) => format!(
+                        "{date} · {}",
+                        civil::time_for(EN, time, civil::HourCycle::H24)
+                    ),
+                    None => date,
+                }
+            }
+        };
+        let mut due = form::moment(
+            &mut b.sel,
+            "due",
+            &words::field_due(EN),
+            wire::RoomMoment {
+                kind: if self.all_day {
+                    wire::RoomMomentKind::Day as i32
+                } else {
+                    wire::RoomMomentKind::DayTime as i32
+                },
+                value: if self.all_day {
+                    day.unwrap_or("").to_owned()
+                } else {
+                    due_value.clone()
+                },
+                display,
+                ..wire::RoomMoment::default()
+            },
+        );
+        if let Some(error) = &self.date_error {
+            due = due.error(error);
+        }
+        due.build()
+    }
+
+    fn repeat_field(&self, b: &mut Build<'_>) -> wire::RoomField {
+        let mut options = vec![blocks::option(
+            "none",
+            &words::repeat_none(EN),
+            self.repeat == "none",
+        )];
+        for (code, _) in REPEATS {
+            options.push(blocks::option(
+                code,
+                &repeat_label(code),
+                self.repeat == code,
+            ));
+        }
+        if let Some(rule) = self.loaded_rule.as_deref()
+            && repeat_choice(Some(rule)) == "custom"
+        {
+            options.push(blocks::option(
+                "custom",
+                &super::schedule_words::repeat(EN, rule),
+                self.repeat == "custom",
+            ));
+        }
+        form::choice(
+            &mut b.sel,
+            "repeat",
+            &words::field_repeat(EN),
+            wire::RoomChoiceStyle::Menu,
+            options,
+        )
+        .build()
+    }
+
+    /// The Save payload, or `None` with the form's error set.
+    fn payload(&mut self, e: &mut Event<'_>) -> Option<Map<String, Value>> {
+        let title = e.ui.fields.value("title").unwrap_or("").trim().to_owned();
+        if title.is_empty() {
+            self.title_error = Some(words::error_title_required(EN));
+            return None;
+        }
+        self.title_error = None;
+        let mut due = e.ui.fields.value("due").unwrap_or("").trim().to_owned();
+        if self.all_day {
+            due.truncate(10);
+        } else if due.len() == 10 {
+            due.push_str("T09:00");
+        }
+        if !due.is_empty() && !valid_due(&due) {
+            self.date_error = Some(words::date_invalid(EN));
+            return None;
+        }
+        let editing = self.editing_id.is_some();
+        let mut payload = Map::new();
+        payload.insert("title".to_owned(), Value::String(title));
+        if !editing || self.original_due.as_deref() != Some(due.as_str()) {
+            if due.is_empty() {
+                if editing {
+                    payload.insert("due".to_owned(), Value::Null);
+                }
+            } else if self.all_day {
+                payload.insert("due".to_owned(), Value::String(due.clone()));
+                // A calendar day is all-day: an old zone must not be applied to it.
+                if editing {
+                    payload.insert("zone".to_owned(), Value::Null);
+                }
+            } else if self.due_timing.as_deref() == Some("zoned") {
+                let zone = self
+                    .due_zone
+                    .clone()
+                    .or_else(|| e.door.time_zone().map(|zone| zone.name().to_owned()));
+                let Some(instant) =
+                    civil::editor_instant(&due, zone.as_deref(), e.door.time_zone())
+                else {
+                    self.date_error = Some(words::date_invalid(EN));
+                    return None;
+                };
+                payload.insert("due".to_owned(), Value::String(instant));
+                payload.insert("zone".to_owned(), json!(zone));
+            } else {
+                payload.insert("due".to_owned(), Value::String(due.clone()));
+            }
+        }
+        let rule = repeat_rule(&self.repeat);
+        if !editing {
+            if let Some(rule) = rule {
+                payload.insert("rule".to_owned(), Value::String(rule.to_owned()));
+            }
+        } else if self.repeat != "custom" && rule != self.loaded_rule.as_deref() {
+            payload.insert("rule".to_owned(), rule.map_or(Value::Null, |r| json!(r)));
+        }
+        // The vault refuses an alert on a reminder with no due, and clearing the due takes the
+        // alerts with it, so alerts are stated only beside a due.
+        if !due.is_empty() {
+            let leads = self.chosen_alerts();
+            let loaded: Vec<i64> = self
+                .loaded_alerts
+                .iter()
+                .filter_map(|lead| lead.parse().ok())
+                .collect();
+            if (!editing && (!leads.is_empty() || !self.all_day)) || (editing && leads != loaded) {
+                payload.insert("reminders".to_owned(), json!(leads));
+            }
+        }
+        let prio: i64 = self.priority.parse().unwrap_or(0);
+        payload.insert("priority".to_owned(), json!(prio));
+        for (field, key) in [("url", "url"), ("notes", "description")] {
+            let value = e.ui.fields.value(field).unwrap_or("").trim();
+            if !value.is_empty() {
+                payload.insert(key.to_owned(), Value::String(value.to_owned()));
+            } else if editing {
+                payload.insert(key.to_owned(), Value::Null);
+            }
+        }
+        Some(payload)
     }
 }
 
@@ -2927,7 +3530,23 @@ impl RoomScreen for TaskForm {
                 .ready(vec![confirm])
                 .build();
         }
-        let lists = if self.editing_id.is_none() && !self.is_subtask {
+
+        if !self.loaded {
+            if let Some(id) = self.editing_id.clone() {
+                if let Err(sentence) = self.load_task(b, &id) {
+                    return self.failed(b, &sentence);
+                }
+            } else if !self.is_subtask {
+                self.load_draft(b);
+            }
+            self.loaded_values = self.values(&b.ui.fields);
+            self.loaded = true;
+        }
+
+        let lists = if self.is_subtask {
+            self.parent_lists_next = None;
+            Vec::new()
+        } else {
             let mut args = Args::new();
             if let Some(after) = &self.parent_lists_after {
                 args = args.after(after.clone());
@@ -2937,116 +3556,9 @@ impl RoomScreen for TaskForm {
                     self.parent_lists_next = answer.next;
                     answer.rows
                 }
-                Err(err) => {
-                    return room(wire::RoomKind::Editor, &self.key())
-                        .title(&words::add_task(EN))
-                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                        .build();
-                }
+                Err(err) => return self.failed(b, &err.0),
             }
-        } else {
-            self.parent_lists_next = None;
-            Vec::new()
         };
-
-        if !self.loaded {
-            if let Some(id) = &self.editing_id {
-                let head = match b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id)) {
-                    Ok(answer) => answer.rows.into_iter().next(),
-                    Err(err) => {
-                        return room(wire::RoomKind::Editor, &self.key())
-                            .title(&words::edit_task(EN))
-                            .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                            .build();
-                    }
-                };
-                let Some(head) = head else {
-                    return room(wire::RoomKind::Editor, &self.key())
-                        .title(&words::edit_task(EN))
-                        .failed(
-                            &mut b.sel,
-                            &words::error_not_found(EN),
-                            &shared::kit_retry(EN),
-                        )
-                        .build();
-                };
-                self.expected_rev = Some(head.seq);
-                let task = match b.run(&reads::BY_ID, &Args::new().text("id", id)) {
-                    Ok(answer) => answer.rows.into_iter().next(),
-                    Err(err) => {
-                        return room(wire::RoomKind::Editor, &self.key())
-                            .title(&words::edit_task(EN))
-                            .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                            .build();
-                    }
-                };
-                let Some(task) = task else {
-                    return room(wire::RoomKind::Editor, &self.key())
-                        .title(&words::edit_task(EN))
-                        .failed(
-                            &mut b.sel,
-                            &words::error_not_found(EN),
-                            &shared::kit_retry(EN),
-                        )
-                        .build();
-                };
-                b.ui.fields.get_or("title", &task.title);
-                let due = match (task.due.as_deref(), task.due_timing.as_deref()) {
-                    (Some(due), Some(timing @ ("zoned" | "floating"))) => {
-                        civil::editor_wall(due, timing, task.zone.as_deref(), b.door.time_zone())
-                            .unwrap_or_default()
-                    }
-                    _ => task_due_day(
-                        task.due.as_deref(),
-                        task.due_timing.as_deref(),
-                        task.zone.as_deref(),
-                    )
-                    .unwrap_or_default(),
-                };
-                self.original_due = Some(due.clone());
-                self.due_timing.clone_from(&task.due_timing);
-                self.due_zone.clone_from(&task.zone);
-                b.ui.fields.get_or("due", &due);
-                b.ui.fields
-                    .get_or("scheduled_on", task.scheduled_on.as_deref().unwrap_or(""));
-                b.ui.fields.get_or("url", task.url.as_deref().unwrap_or(""));
-                b.ui.fields
-                    .get_or("notes", task.description.as_deref().unwrap_or(""));
-                self.priority = task.priority.to_string();
-                self.parent_id = task.parent_id;
-            } else if !self.is_subtask
-                && let Some(key) = draft_key(b.door)
-                && let Some(raw) = b.door.device_get(&key)
-                && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
-                && let Some(fields) = parsed.get("fields").and_then(Value::as_object)
-            {
-                self.drafted = true;
-                for name in ["title", "due", "scheduled_on", "url", "notes"] {
-                    if let Some(v) = fields.get(name).and_then(Value::as_str) {
-                        b.ui.fields.get_or(name, v);
-                    }
-                }
-                let draft_title = fields
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let draft_due = fields
-                    .get("due")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                self.preview_confirm =
-                    contains_date_word(draft_title) && valid_quick_date(draft_due);
-                self.date_needs_review = contains_date_word(draft_title) && !self.preview_confirm;
-                if self.preview_confirm {
-                    self.date_chip = Some((draft_due.to_owned(), draft_due.to_owned()));
-                }
-                if let Some(p) = fields.get("priority").and_then(Value::as_str) {
-                    self.priority = p.to_owned();
-                }
-            }
-            self.loaded_values = self.values(&b.ui.fields);
-            self.loaded = true;
-        }
 
         let mut title = form::text(
             &mut b.sel,
@@ -3080,118 +3592,42 @@ impl RoomScreen for TaskForm {
             title = title.error(&words::ambiguous_date_review(EN));
         }
 
-        let due_value = b.ui.fields.value("due").unwrap_or("");
-        let timed = matches!(self.due_timing.as_deref(), Some("zoned" | "floating"));
-        let due_display = match due_value.get(..10) {
-            None => words::date_none(EN),
-            Some(day) => {
-                let date = civil::short_day(EN, day);
-                match due_value.get(11..16) {
-                    Some(time) => format!(
-                        "{date} · {}",
-                        civil::time_for(EN, time, civil::HourCycle::H24)
-                    ),
-                    None => date,
-                }
-            }
-        };
-        let mut due = form::moment(
-            &mut b.sel,
-            "due",
-            &words::field_due(EN),
-            wire::RoomMoment {
-                kind: if timed {
-                    wire::RoomMomentKind::DayTime as i32
-                } else {
-                    wire::RoomMomentKind::Day as i32
-                },
-                value: due_value.to_owned(),
-                display: due_display,
-                ..wire::RoomMoment::default()
-            },
-        )
-        .hint(&words::field_due_hint(EN));
-        if let Some(error) = &self.date_error {
-            due = due.error(error);
-        }
-        let scheduled_value = b.ui.fields.value("scheduled_on").unwrap_or("");
-        let scheduled = form::moment(
-            &mut b.sel,
-            "scheduled_on",
-            &words::field_scheduled(EN),
-            wire::RoomMoment {
-                kind: wire::RoomMomentKind::Day as i32,
-                value: scheduled_value.to_owned(),
-                display: if scheduled_value.is_empty() {
-                    words::date_none(EN)
-                } else {
-                    crate::kit::civil::short_day(EN, scheduled_value)
-                },
-                ..wire::RoomMoment::default()
-            },
-        );
-        let mut fields = vec![title.build(), due.build(), scheduled.build()];
-
-        if !self.is_subtask && self.editing_id.is_none() {
-            let mut opts = vec![blocks::option(
-                "",
-                &words::inbox_title(EN),
-                self.parent_id.is_none(),
-            )];
-            // Keep a previously selected parent visible while paging through other lists.
-            if let Some(parent_id) = self.parent_id.as_deref()
-                && !lists.iter().any(|list| list.id == parent_id)
-                && let Ok(answer) = b.run(&reads::LIST_BY_ID, &Args::new().text("id", parent_id))
-                && let Some(list) = answer.rows.into_iter().next()
-            {
-                opts.push(blocks::option(&list.id, &list.title, true));
-            }
-            for l in &lists {
-                opts.push(blocks::option(
-                    &l.id,
-                    &l.title,
-                    self.parent_id.as_deref() == Some(l.id.as_str()),
-                ));
-            }
+        let mut fields = vec![
+            title.build(),
+            form::toggle(
+                &mut b.sel,
+                "all_day",
+                &words::field_all_day(EN),
+                self.all_day,
+            )
+            .build(),
+            self.due_field(b),
+            self.repeat_field(b),
+        ];
+        if !b.ui.fields.value("due").unwrap_or("").is_empty() {
             fields.push(
                 form::choice(
                     &mut b.sel,
-                    "parent_id",
-                    &words::field_list(EN),
+                    "alert",
+                    &words::field_alert(EN),
                     wire::RoomChoiceStyle::Menu,
-                    opts,
+                    alert_options(&self.alert),
                 )
                 .build(),
             );
+            if self.alert != "none" {
+                fields.push(
+                    form::choice(
+                        &mut b.sel,
+                        "alert2",
+                        &words::field_alert_second(EN),
+                        wire::RoomChoiceStyle::Menu,
+                        alert_options(&self.alert2),
+                    )
+                    .build(),
+                );
+            }
         }
-
-        fields.push(
-            form::choice(
-                &mut b.sel,
-                "priority",
-                &words::field_priority(EN),
-                wire::RoomChoiceStyle::Segmented,
-                vec![
-                    blocks::option("0", &words::priority_none(EN), self.priority == "0"),
-                    blocks::option("7", &words::priority_low(EN), self.priority == "7"),
-                    blocks::option("5", &words::priority_medium(EN), self.priority == "5"),
-                    blocks::option("1", &words::priority_high(EN), self.priority == "1"),
-                ],
-            )
-            .build(),
-        );
-        fields.push(
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
-                "url",
-                &words::field_url(EN),
-                wire::RoomTextKind::Url,
-                "",
-                MAX_TEXT,
-            )
-            .build(),
-        );
         fields.push(
             form::text(
                 &mut b.sel,
@@ -3204,6 +3640,43 @@ impl RoomScreen for TaskForm {
             )
             .build(),
         );
+        if !self.is_subtask {
+            fields.push(self.list_field(b, &lists));
+        }
+        fields.push(
+            form::toggle(&mut b.sel, "more", &words::field_more(EN), self.more)
+                .hint(&words::field_more_hint(EN))
+                .build(),
+        );
+        if self.more {
+            fields.push(
+                form::choice(
+                    &mut b.sel,
+                    "priority",
+                    &words::field_priority(EN),
+                    wire::RoomChoiceStyle::Segmented,
+                    vec![
+                        blocks::option("0", &words::priority_none(EN), self.priority == "0"),
+                        blocks::option("7", &words::priority_low(EN), self.priority == "7"),
+                        blocks::option("5", &words::priority_medium(EN), self.priority == "5"),
+                        blocks::option("1", &words::priority_high(EN), self.priority == "1"),
+                    ],
+                )
+                .build(),
+            );
+            fields.push(
+                form::text(
+                    &mut b.sel,
+                    &mut b.ui.fields,
+                    "url",
+                    &words::field_url(EN),
+                    wire::RoomTextKind::Url,
+                    "",
+                    MAX_TEXT,
+                )
+                .build(),
+            );
+        }
 
         let dirty = self.is_dirty(&b.ui.fields);
         let save_label = if self.preview_confirm {
@@ -3225,19 +3698,20 @@ impl RoomScreen for TaskForm {
         );
         let form_block = form::form(fields, Vec::new(), Save::Explicit(save_spec));
         let mut room_blocks = vec![form_block];
-        if !self.is_subtask && self.editing_id.is_none() {
-            let mut paging =
-                blocks::section(&mut b.sel, "parent-lists/paging", &words::field_list(EN));
+        if !self.is_subtask {
             if self.parent_lists_next.is_some() {
-                paging = paging.trailing(blocks::action(
-                    &mut b.sel,
-                    "parent-lists:next",
-                    &shared::kit_show_more(EN),
-                    "ChevronDown",
-                    Handler::Tag("parent-lists:next".to_owned()),
-                ));
+                room_blocks.push(
+                    blocks::section(&mut b.sel, "parent-lists/paging", &words::field_list(EN))
+                        .trailing(blocks::action(
+                            &mut b.sel,
+                            "parent-lists:next",
+                            &shared::kit_show_more(EN),
+                            "ChevronDown",
+                            Handler::Tag("parent-lists:next".to_owned()),
+                        ))
+                        .into_block(),
+                );
             }
-            room_blocks.push(paging.into_block());
             if !self.parent_lists_previous.is_empty() {
                 room_blocks.push(
                     blocks::section(&mut b.sel, "parent-lists/previous", &words::field_list(EN))
@@ -3292,6 +3766,7 @@ impl RoomScreen for TaskForm {
                         if let Some(f) = e.ui.fields.get_mut("due") {
                             f.set(&iso);
                         }
+                        self.all_day = iso.len() <= 10;
                         self.date_chip = Some((label, iso));
                         self.date_needs_review = false;
                         self.preview_confirm = false;
@@ -3325,52 +3800,75 @@ impl RoomScreen for TaskForm {
                 self.save_draft(e);
                 Outcome::default()
             }
-            "parent_id" => {
-                if let Input::Option(opt) = input {
-                    self.parent_id = (!opt.is_empty()).then(|| opt.clone());
+            "all_day" => {
+                if let Input::Flag(on) = input
+                    && self.all_day != *on
+                {
+                    self.all_day = *on;
+                    let current = e.ui.fields.value("due").unwrap_or("").to_owned();
+                    if let Some(field) = e.ui.fields.get_mut("due") {
+                        if *on {
+                            field.set(current.get(..10).unwrap_or(&current));
+                        } else if current.len() == 10 {
+                            field.set(format!("{current}T09:00"));
+                        }
+                    }
                 }
                 self.save_draft(e);
                 Outcome::default()
             }
-            "priority" => {
+            "more" => {
+                if let Input::Flag(on) = input {
+                    self.more = *on;
+                }
+                Outcome::default()
+            }
+            "parent_id" | "priority" | "repeat" | "alert" | "alert2" => {
                 if let Input::Option(opt) = input {
-                    opt.clone_into(&mut self.priority);
+                    match tag {
+                        "parent_id" => self.parent_id = (!opt.is_empty()).then(|| opt.clone()),
+                        "priority" => opt.clone_into(&mut self.priority),
+                        "repeat" => opt.clone_into(&mut self.repeat),
+                        "alert" => {
+                            opt.clone_into(&mut self.alert);
+                            if opt == "none" {
+                                "none".clone_into(&mut self.alert2);
+                            }
+                        }
+                        _ => opt.clone_into(&mut self.alert2),
+                    }
                 }
                 self.save_draft(e);
                 Outcome::default()
             }
-            "due" | "scheduled_on" => {
+            "due" => {
                 let text = match input {
-                    Input::Moment(s) | Input::Text(s) => s.as_str(),
+                    Input::Moment(s) | Input::Text(s) => s.trim(),
                     _ => "",
                 };
-                if !text.is_empty() {
-                    if !valid_due(text) {
-                        self.date_error = Some(words::date_invalid(EN));
-                    } else {
-                        self.date_error = None;
-                        if let Some(field) = e.ui.fields.get_mut(tag) {
-                            field.set(text);
-                        }
-                    }
-                } else {
+                e.ui.fields.get_or("due", "");
+                if text.is_empty() {
                     self.date_error = None;
-                    if let Some(field) = e.ui.fields.get_mut(tag) {
+                    if let Some(field) = e.ui.fields.get_mut("due") {
                         field.set("");
                     }
-                }
-                if tag == "due" {
-                    let title = e.ui.fields.value("title").unwrap_or("").to_owned();
-                    if contains_date_word(&title) {
-                        self.preview_confirm = valid_quick_date(text.trim());
-                        self.date_needs_review = !self.preview_confirm;
-                        if self.preview_confirm {
-                            let date = text.trim().to_owned();
-                            self.date_chip = Some((date.clone(), date));
-                        }
-                    } else {
-                        self.date_needs_review = contains_invalid_explicit_date(&title);
+                } else if valid_due(text) {
+                    self.date_error = None;
+                    if let Some(field) = e.ui.fields.get_mut("due") {
+                        field.set(text);
                     }
+                } else {
+                    self.date_error = Some(words::date_invalid(EN));
+                }
+                let title = e.ui.fields.value("title").unwrap_or("").to_owned();
+                if contains_date_word(&title) {
+                    self.preview_confirm = valid_quick_date(text);
+                    self.date_needs_review = !self.preview_confirm;
+                    if self.preview_confirm {
+                        self.date_chip = Some((text.to_owned(), text.to_owned()));
+                    }
+                } else {
+                    self.date_needs_review = contains_invalid_explicit_date(&title);
                 }
                 self.save_draft(e);
                 Outcome::default()
@@ -3400,78 +3898,9 @@ impl RoomScreen for TaskForm {
                 if self.date_needs_review {
                     return Outcome::refuse(&words::ambiguous_date_review(EN));
                 }
-                let title = e.ui.fields.value("title").unwrap_or("").trim().to_owned();
-                if title.is_empty() {
-                    self.title_error = Some(words::error_title_required(EN));
+                let Some(mut payload) = self.payload(e) else {
                     return Outcome::default();
-                }
-                self.title_error = None;
-                for name in ["due", "scheduled_on"] {
-                    let value = e.ui.fields.value(name).unwrap_or("").trim();
-                    let valid = if name == "due" {
-                        valid_due(value)
-                    } else {
-                        civil::epoch_day_of(value).is_some()
-                    };
-                    if !value.is_empty() && !valid {
-                        self.date_error = Some(words::date_invalid(EN));
-                        return Outcome::default();
-                    }
-                }
-
-                let mut payload = Map::new();
-                payload.insert("title".to_owned(), Value::String(title));
-                let due = e.ui.fields.value("due").unwrap_or("").trim();
-                let due_changed =
-                    self.editing_id.is_none() || self.original_due.as_deref() != Some(due);
-                if due_changed {
-                    if due.is_empty() {
-                        payload.insert("due".to_owned(), Value::Null);
-                    } else if due.len() > 10 && self.due_timing.as_deref() == Some("zoned") {
-                        let zone = self
-                            .due_zone
-                            .clone()
-                            .or_else(|| e.door.time_zone().map(|zone| zone.name().to_owned()));
-                        let Some(instant) =
-                            civil::editor_instant(due, zone.as_deref(), e.door.time_zone())
-                        else {
-                            self.date_error = Some(words::date_invalid(EN));
-                            return Outcome::default();
-                        };
-                        payload.insert("due".to_owned(), Value::String(instant));
-                        payload.insert("zone".to_owned(), json!(zone));
-                    } else if due.len() > 10 {
-                        payload.insert("due".to_owned(), Value::String(due.to_owned()));
-                    } else {
-                        payload.insert("due".to_owned(), Value::String(due.to_owned()));
-                        // A selected calendar day is all-day. Clear any old zone so the Vault
-                        // does not try to apply a day-only value to a moment zone.
-                        if self.editing_id.is_some() {
-                            payload.insert("zone".to_owned(), Value::Null);
-                        }
-                    }
-                }
-                let sched = e.ui.fields.value("scheduled_on").unwrap_or("").trim();
-                if !sched.is_empty() {
-                    payload.insert("scheduled_on".to_owned(), Value::String(sched.to_owned()));
-                } else if self.editing_id.is_some() {
-                    payload.insert("scheduled_on".to_owned(), Value::Null);
-                }
-                let prio: i64 = self.priority.parse().unwrap_or(0);
-                payload.insert("priority".to_owned(), json!(prio));
-                let url = e.ui.fields.value("url").unwrap_or("").trim();
-                if !url.is_empty() {
-                    payload.insert("url".to_owned(), Value::String(url.to_owned()));
-                } else if self.editing_id.is_some() {
-                    payload.insert("url".to_owned(), Value::Null);
-                }
-                let notes = e.ui.fields.value("notes").unwrap_or("").trim();
-                if !notes.is_empty() {
-                    payload.insert("description".to_owned(), Value::String(notes.to_owned()));
-                } else if self.editing_id.is_some() {
-                    payload.insert("description".to_owned(), Value::Null);
-                }
-
+                };
                 let (action_name, success_sentence) = if let Some(id) = &self.editing_id {
                     payload.insert("id".to_owned(), Value::String(id.clone()));
                     let Some(expected_rev) = self.expected_rev else {
@@ -3485,21 +3914,31 @@ impl RoomScreen for TaskForm {
                     }
                     ("task.add", words::status_task_created(EN))
                 };
-
-                match e.door.act(&Act::new(action_name, Value::Object(payload))) {
-                    Ok(done) => {
-                        self.clear_draft(e.door);
-                        Outcome {
-                            nav: super::screen::Nav::Pop,
-                            status: Some(super::screen::Status {
-                                sentence: success_sentence,
-                                undo: done.undo,
-                                refused: false,
-                            }),
-                            ..Outcome::default()
-                        }
+                let mut done = match e.door.act(&Act::new(action_name, Value::Object(payload))) {
+                    Ok(done) => done,
+                    Err(refused) => return Outcome::refuse(&refused.0),
+                };
+                if let Some(id) = &self.editing_id
+                    && !self.is_subtask
+                    && self.parent_id != self.loaded_parent
+                {
+                    match e.door.act(&Act::new(
+                        "entity.move",
+                        json!({ "id": id, "parent": self.parent_id }),
+                    )) {
+                        Ok(moved) => done = moved,
+                        Err(refused) => return Outcome::refuse(&refused.0),
                     }
-                    Err(refused) => Outcome::refuse(&refused.0),
+                }
+                self.clear_draft(e.door);
+                Outcome {
+                    nav: super::screen::Nav::Pop,
+                    status: Some(super::screen::Status {
+                        sentence: success_sentence,
+                        undo: done.undo,
+                        refused: false,
+                    }),
+                    ..Outcome::default()
                 }
             }
             _ => Outcome::default(),
