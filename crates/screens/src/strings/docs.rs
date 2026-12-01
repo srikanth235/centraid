@@ -1,13 +1,19 @@
 catalog! {
     plain title = ("Docs", "Docs");
-    plain folders_title = ("Folders", "Folders");
     plain followed_title = ("Followed folders", "Followed folders");
     plain new_folder_title = ("New folder", "New folder");
     plain new_text_title = ("New text document", "New text document");
-    plain edit_text_title = ("Edit document", "Edit document");
+    plain edit_text_title = ("Edit", "Edit");
 
-    plain tab_docs = ("Docs", "Docs");
-    plain tab_folders = ("Folders", "Folders");
+    plain recents_title = ("Recents", "Recents");
+    plain browse_title = ("Browse", "Browse");
+    plain starred_title = ("Starred", "Starred");
+    plain tab_recents = ("Recents", "Recents");
+    plain tab_browse = ("Browse", "Browse");
+    plain tab_starred = ("Starred", "Starred");
+    plain breadcrumb = ("{parent} › {child}", "{parent} › {child}");
+    plain folder_subtitle = ("{path} · {count}", "{path} · {count}");
+    counted recents_count = ("Changed lately · 1 document in Docs", "Changed lately · {n} documents in Docs");
 
     plain more_followed = ("Followed folders", "Followed folders");
     plain more_followed_meta = ("Folders read from Files", "Folders read from Files");
@@ -16,29 +22,45 @@ catalog! {
 
     plain search_placeholder = ("Search docs", "Search docs");
     plain add_menu = ("Add", "Add");
+    plain add_document = ("Add a document", "Add a document");
     plain add_scan = ("Scan", "Scan");
     plain scan_default_filename = ("Scanned page.pdf", "Scanned page.pdf");
     plain add_choose_file = ("Choose file", "Choose file");
     plain add_text_doc = ("New text document", "New text document");
     plain add_folder = ("New folder", "New folder");
 
-    plain filter_section_show = ("Show", "Show");
-    plain filter_starred = ("Starred", "Starred");
+    plain filter_type = ("Type · {value}", "Type · {value}");
+    plain filter_modified = ("Modified · {value}", "Modified · {value}");
+    plain filter_label = ("Label · {value}", "Label · {value}");
+    plain type_any = ("Any type", "Any type");
+    plain type_pdf = ("PDFs", "PDFs");
+    plain type_image = ("Images", "Images");
+    plain type_text = ("Text", "Text");
+    plain type_audio = ("Audio", "Audio");
+    plain type_video = ("Videos", "Videos");
+    plain modified_any = ("Any time", "Any time");
+    plain modified_week = ("Past week", "Past week");
+    plain modified_month = ("Past month", "Past month");
+    plain modified_year = ("Past year", "Past year");
+    plain label_any = ("Any label", "Any label");
     plain filter_section_sort = ("Sort", "Sort");
-    plain sort_updated = ("Recently updated", "Recently updated");
-    plain sort_title = ("Name", "Name");
+    plain sort_changed_newest = ("Date changed · Newest first", "Date changed · Newest first");
+    plain sort_changed_oldest = ("Date changed · Oldest first", "Date changed · Oldest first");
+    plain sort_name_az = ("Name · A to Z", "Name · A to Z");
+    plain sort_name_za = ("Name · Z to A", "Name · Z to A");
 
     plain section_folders = ("Folders", "Folders");
     plain section_documents = ("Documents", "Documents");
     plain section_details = ("Details", "Details");
-    plain section_followed = ("Followed folders", "Followed folders");
 
-    plain empty_docs_title = ("No documents yet", "No documents yet");
-    plain empty_docs_body = ("Scan a page or choose a file to keep it here.", "Scan a page or choose a file to keep it here.");
     plain empty_folders_title = ("No folders yet", "No folders yet");
     plain empty_folders_body = ("Group documents into folders.", "Group documents into folders.");
-    plain empty_folder_title = ("Folder is empty", "Folder is empty");
-    plain empty_folder_body = ("Scan a page or choose a file to file it here.", "Scan a page or choose a file to file it here.");
+    plain empty_folder_title = ("This folder is empty.", "This folder is empty.");
+    plain empty_folder_body = ("Add a document to start it.", "Add a document to start it.");
+    plain empty_starred_title = ("No starred documents", "No starred documents");
+    plain empty_starred_body = ("Star a document to keep it here.", "Star a document to keep it here.");
+    plain empty_filtered_title = ("Nothing matches", "Nothing matches");
+    plain empty_filtered_body = ("No document matches these filters.", "No document matches these filters.");
     plain empty_followed_title = ("No followed folders", "No followed folders");
     plain empty_followed_body = ("Follow a folder on this phone to keep its files here.", "Follow a folder on this phone to keep its files here.");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
@@ -47,7 +69,6 @@ catalog! {
     plain not_found = ("This document isn't here.", "This document isn't here.");
     plain folder_not_found = ("This folder isn't here.", "This folder isn't here.");
 
-    plain starred_chip = ("Starred", "Starred");
     counted docs_count = ("1 document", "{n} documents");
     counted folders_count = ("1 folder", "{n} folders");
     counted selected_count = ("1 selected", "{n} selected");
@@ -62,9 +83,17 @@ catalog! {
     plain menu_select = ("Select", "Select");
     plain menu_download = ("Download original", "Download original");
     plain menu_versions = ("Earlier versions", "Earlier versions");
-    plain menu_stop_following = ("Stop following", "Stop following");
 
-    plain fact_type = ("Type", "Type");
+    plain fact_changed = ("Changed {day}", "Changed {day}");
+    plain fact_labels = ("Labels", "Labels");
+    plain fact_format = ("Format", "Format");
+    plain format_text = ("Text document", "Text document");
+    plain format_markdown = ("Markdown document", "Markdown document");
+    plain missing_body = ("This document isn't on this phone yet.", "This document isn't on this phone yet.");
+    plain missing_download = ("Download", "Download");
+    plain no_text_to_edit = ("This document has no text to edit.", "This document has no text to edit.");
+    plain markdown_chip = ("Markdown", "Markdown");
+    plain version_label = ("Version {n}", "Version {n}");
     plain kind_pdf = ("PDF", "PDF");
     plain kind_image = ("Image", "Image");
     plain kind_video = ("Video", "Video");
@@ -73,9 +102,6 @@ catalog! {
     plain kind_presentation = ("Presentation", "Presentation");
     plain kind_document = ("Document", "Document");
     plain kind_other = ("File", "File");
-    plain fact_size = ("Size", "Size");
-    plain fact_updated = ("Updated", "Updated");
-    plain fact_created = ("Added", "Added");
 
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
@@ -93,8 +119,9 @@ catalog! {
     plain doc_created = ("Document saved", "Document saved");
     plain doc_saved = ("Document saved", "Document saved");
     plain shared = ("Ready to share", "Ready to share");
-    plain followed_active = ("Following", "Following");
-    plain followed_stopped = ("Stopped", "Stopped");
+    plain followed_stop_row = ("Stop following {name}", "Stop following {name}");
+    counted followed_stays = ("1 document stays in Docs", "{n} documents stay in Docs");
+    plain followed_body = ("Files added, changed or removed in these folders reach Docs. Stopping keeps every document.", "Files added, changed or removed in these folders reach Docs. Stopping keeps every document.");
 
     plain trash_folder_title = ("Move folder to trash?", "Move folder to trash?");
     counted trash_folder_body = ("“{title}” and its 1 item move to trash. Restore brings them back.", "“{title}” and its {n} items move to trash. Restore brings them back.");

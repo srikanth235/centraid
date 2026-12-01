@@ -638,8 +638,8 @@ fn docs_s12_isolation_folders_add_sheet_and_versions() {
         "S12: homed capture never appears in top-level Docs:\n{text}"
     );
     assert!(
-        !text.contains("W-2 Form"),
-        "folder doc stays in its folder, not top level:\n{text}"
+        text.contains("W-2 Form"),
+        "Recents lists a document filed in a folder too:\n{text}"
     );
     snapshot::assert_room("docs_list", &room);
 

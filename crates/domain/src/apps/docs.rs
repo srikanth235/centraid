@@ -2,8 +2,8 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc_id, desc_int, param,
-    read,
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc, desc_id, desc_int,
+    param, read,
 };
 
 use super::{Trashed, blob_hash, id, instant, opt_id, opt_instant, trash};
@@ -171,21 +171,91 @@ pub const STARRED: Read<DocRow> = read(
     DocRow::of,
 );
 
-/// Top-level documents alphabetically by title, with stable creation/id ties.
-pub const TOP_LEVEL_BY_TITLE: Read<DocRow> = read(
+/// Docs' library (top-level and foldered documents, never another item's), newest change first,
+/// narrowed by changed-since, a media-type prefix and a label; an empty filter matches all.
+pub const LIBRARY: Read<DocRow> = read(
     ReadDecl {
-        name: "docs.top_level_by_title",
+        name: "docs.library",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, b.size \
+              FROM entity e INDEXED BY entity_by_updated \
+              JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
+              WHERE e.kind = 'document' AND e.deleted_at IS NULL \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
+                AND e.updated_at >= :since \
+                AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
+                AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
+                     WHERE x.from_id = e.id AND x.to_id = :label AND x.rel = 'tagged')) \
+                AND (e.updated_at, e.id) < (:a, :b) \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
+        params: &[
+            param("since", ParamTy::Int),
+            param("mt", ParamTy::Text),
+            param("label", ParamTy::OptId),
+        ],
+        reads: &["entity", "document", "blob", "edge"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    DocRow::of,
+);
+
+/// [`LIBRARY`], oldest change first.
+pub const LIBRARY_OLDEST: Read<DocRow> = read(
+    ReadDecl {
+        name: "docs.library_oldest",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, b.size \
+              FROM entity e INDEXED BY entity_by_updated \
+              JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
+              WHERE e.kind = 'document' AND e.deleted_at IS NULL \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
+                AND e.updated_at >= :since \
+                AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
+                AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
+                     WHERE x.from_id = e.id AND x.to_id = :label AND x.rel = 'tagged')) \
+                AND (e.updated_at, e.id) > (:a, :b) \
+              ORDER BY e.updated_at ASC, e.id ASC LIMIT :n",
+        params: &[
+            param("since", ParamTy::Int),
+            param("mt", ParamTy::Text),
+            param("label", ParamTy::OptId),
+        ],
+        reads: &["entity", "document", "blob", "edge"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_int("at", "a"), asc_id("id", "b")],
+    },
+    DocRow::of,
+);
+
+/// [`LIBRARY`] by name, A to Z.
+pub const LIBRARY_BY_TITLE: Read<DocRow> = read(
+    ReadDecl {
+        name: "docs.library_by_title",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
                      e.parent_id, e.updated_at AS at, e.starred_at IS NOT NULL AS starred, \
                      d.blob, d.media_type, b.size \
               FROM entity e INDEXED BY entity_by_title_nocase \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
-              WHERE e.kind = 'document' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
+              WHERE e.kind = 'document' AND e.deleted_at IS NULL \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
+                AND e.updated_at >= :since \
+                AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
+                AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
+                     WHERE x.from_id = e.id AND x.to_id = :label AND x.rel = 'tagged')) \
                 AND ((e.title COLLATE NOCASE), e.created_at, e.id) > (:a COLLATE NOCASE, :b, :c) \
               ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
-        params: &[],
-        reads: &["entity", "document", "blob"],
+        params: &[
+            param("since", ParamTy::Int),
+            param("mt", ParamTy::Text),
+            param("label", ParamTy::OptId),
+        ],
+        reads: &["entity", "document", "blob", "edge"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[
@@ -197,30 +267,56 @@ pub const TOP_LEVEL_BY_TITLE: Read<DocRow> = read(
     DocRow::of,
 );
 
-/// Starred top-level and folder documents alphabetically by title.
-pub const STARRED_BY_TITLE: Read<DocRow> = read(
+/// [`LIBRARY`] by name, Z to A.
+pub const LIBRARY_BY_TITLE_DESC: Read<DocRow> = read(
     ReadDecl {
-        name: "docs.starred_by_title",
+        name: "docs.library_by_title_desc",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
-                     e.parent_id, e.starred_at AS at, 1 AS starred, d.blob, d.media_type, b.size \
+                     e.parent_id, e.updated_at AS at, e.starred_at IS NOT NULL AS starred, \
+                     d.blob, d.media_type, b.size \
               FROM entity e INDEXED BY entity_by_title_nocase \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
-              WHERE e.kind = 'document' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
+              WHERE e.kind = 'document' AND e.deleted_at IS NULL \
                 AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
-                AND ((e.title COLLATE NOCASE), e.created_at, e.id) > (:a COLLATE NOCASE, :b, :c) \
-              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
-        params: &[],
-        reads: &["entity", "document", "blob"],
+                AND e.updated_at >= :since \
+                AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
+                AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
+                     WHERE x.from_id = e.id AND x.to_id = :label AND x.rel = 'tagged')) \
+                AND ((e.title COLLATE NOCASE), e.created_at, e.id) < (:a COLLATE NOCASE, :b, :c) \
+              ORDER BY e.title COLLATE NOCASE DESC, e.created_at DESC, e.id DESC LIMIT :n",
+        params: &[
+            param("since", ParamTy::Int),
+            param("mt", ParamTy::Text),
+            param("label", ParamTy::OptId),
+        ],
+        reads: &["entity", "document", "blob", "edge"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[
-            asc("title_key", "a"),
-            asc_int("sort_key", "b"),
-            asc_id("id", "c"),
+            desc("title_key", "a"),
+            desc_int("sort_key", "b"),
+            desc_id("id", "c"),
         ],
     },
     DocRow::of,
+);
+
+/// How many documents Docs' library holds: the Recents count, never a page's.
+pub const LIBRARY_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "docs.library_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_live_kind \
+              WHERE e.kind = 'document' AND e.deleted_at IS NULL \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder')",
+        params: &[],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
 );
 
 pub const FOLDERS: Read<FolderRow> = read(
@@ -297,10 +393,13 @@ pub const TRASH: Read<Trashed> = trash!("docs.trash", "'document', 'folder'");
 
 pub const READS: &[ReadDecl] = &[
     TOP_LEVEL.decl,
-    TOP_LEVEL_BY_TITLE.decl,
+    LIBRARY.decl,
+    LIBRARY_OLDEST.decl,
+    LIBRARY_BY_TITLE.decl,
+    LIBRARY_BY_TITLE_DESC.decl,
+    LIBRARY_COUNT.decl,
     IN_FOLDER.decl,
     STARRED.decl,
-    STARRED_BY_TITLE.decl,
     FOLDERS.decl,
     SUBFOLDERS.decl,
     BY_ID.decl,

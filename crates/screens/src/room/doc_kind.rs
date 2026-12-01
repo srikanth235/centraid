@@ -70,12 +70,49 @@ fn kind_from_media_type(media_type: &str) -> Option<Kind> {
     None
 }
 
-fn kind_from_name(name: &str) -> Option<Kind> {
+/// The extension a file name ends in, when it is one this module knows ("Budget.XLSX" → "XLSX").
+#[must_use]
+pub fn extension_of(name: &str) -> Option<&str> {
     let dot = name.rfind('.')?;
     if dot == 0 || dot + 1 >= name.len() {
         return None;
     }
-    Some(match name[dot + 1..].to_ascii_lowercase().as_str() {
+    let ext = &name[dot + 1..];
+    kind_from_extension(ext).map(|_| ext)
+}
+
+/// The usual extension for a media type, for a document whose name carries none.
+#[must_use]
+pub fn extension_for(media_type: &str) -> Option<&'static str> {
+    let t = media_type.split(';').next().unwrap_or_default().trim();
+    Some(match t.to_ascii_lowercase().as_str() {
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        "text/markdown" | "text/x-markdown" => "md",
+        "text/csv" => "csv",
+        "application/json" => "json",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/heic" => "heic",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" | "audio/x-m4a" => "m4a",
+        "video/mp4" => "mp4",
+        "video/quicktime" => "mov",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
+        _ => return None,
+    })
+}
+
+fn kind_from_name(name: &str) -> Option<Kind> {
+    kind_from_extension(extension_of(name)?)
+}
+
+fn kind_from_extension(ext: &str) -> Option<Kind> {
+    Some(match ext.to_ascii_lowercase().as_str() {
         "pdf" => Kind::Pdf,
         "jpg" | "jpeg" | "png" | "gif" | "webp" | "avif" | "heic" | "heif" | "tif" | "tiff"
         | "bmp" | "svg" => Kind::Image,

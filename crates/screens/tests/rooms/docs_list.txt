@@ -1,16 +1,34 @@
 room app_place key="docs"
-  header title="Docs" subtitle="1 document"
+  header title="Recents" subtitle="Changed lately · 2 documents in Docs"
     key add sym="Plus" "Add" #header/add
     filter clear=#filter/clear
       menu #docs-filter-menu
-        section "Show"
-          item "Starred" #filter/starred
+        section
+          item "Type · Any type"
+            item "Any type" checked #type/any
+            item "PDFs" #type/pdf
+            item "Images" #type/image
+            item "Text" #type/text
+            item "Audio" #type/audio
+            item "Videos" #type/video
+          item "Modified · Any time"
+            item "Any time" checked #modified/any
+            item "Past week" #modified/week
+            item "Past month" #modified/month
+            item "Past year" #modified/year
+          item "Label · Any label"
+            item "Any label" checked #label/any
+            item "Travel" #label/c4bbc887-e301-7d8e-8f1d-2e7f4afde178
+            item "Trips" #label/f2aa1d38-e85b-77e3-83a9-ea6e9c67fb2c
         section "Sort"
-          item "Recently updated" checked #sort/updated
-          item "Name" #sort/title
+          item "Date changed · Newest first" checked #sort/changed-newest
+          item "Date changed · Oldest first" #sort/changed-oldest
+          item "Name · A to Z" #sort/name-az
+          item "Name · Z to A" #sort/name-za
   band home=#band/home search=#band/search more=#band/more
-    tab "Docs" sym="FileText" selected #tab/docs
-    tab "Folders" sym="Folder" #tab/folders
+    tab "Recents" sym="Clock" selected #tab/recents
+    tab "Browse" sym="Folder" #tab/browse
+    tab "Starred" sym="Star" #tab/starred
     menu title="Docs" sheet #band/more/menu
       section
         item "Follow a folder" sym="Refresh" chevron #more/follow-files
@@ -18,7 +36,15 @@ room app_place key="docs"
         item "Export" secondary="Your files as one archive" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    section #section/documents "Documents"
+    section #section/documents
+      row #doc/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="Today · 1 KB" mark=glyph:FileText swipe="Move to trash" #doc/01900000-0000-7000-8000-000000002040/swipe
+        menu #doc/01900000-0000-7000-8000-000000002040/menu
+          section
+            item "Open" #doc/01900000-0000-7000-8000-000000002040/menu/open
+            item "Star" #doc/01900000-0000-7000-8000-000000002040/menu/star
+            item "Share" #doc/01900000-0000-7000-8000-000000002040/menu/share
+            item "Select" #doc/01900000-0000-7000-8000-000000002040/menu/select
+            item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002040/menu/trash
       row #doc/01900000-0000-7000-8000-000000002030 "Lease Summary" meta="Today · 1 KB" mark=glyph:FileText swipe="Move to trash" #doc/01900000-0000-7000-8000-000000002030/swipe
         menu #doc/01900000-0000-7000-8000-000000002030/menu
           section
