@@ -22,10 +22,6 @@ use common::World;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 
-fn root() -> std::path::PathBuf {
-    centraid_ontology::scratch::repo_root()
-}
-
 /// What the founded vault says about its kinds.
 struct Facts {
     linkable: BTreeSet<String>,
@@ -585,11 +581,7 @@ fn every_actions_input_is_its_commands_own_input_type() {
 }
 
 /// Everything wrong with one action, as sentences.
-fn action_problems(
-    action: &ActionDecl,
-    all: &[ActionDecl],
-    verbs: &BTreeSet<String>,
-) -> Vec<String> {
+fn action_problems(action: &ActionDecl, all: &[ActionDecl]) -> Vec<String> {
     let mut found = Vec::new();
     let mut need = |holds: bool, what: &str| {
         if !holds {
@@ -609,10 +601,7 @@ fn action_problems(
     }
     match action.chat {
         Chat::Direct(say) | Chat::Card(_, say) => {
-            need(
-                verbs.contains(say.verb),
-                "it says a verb verbs.json does not have",
-            );
+            need(!say.verb.is_empty(), "it says an empty verb");
             need(
                 !say.kinds.is_empty(),
                 "it is Direct and says nothing on any kind: screen-only",
@@ -637,42 +626,28 @@ fn action_problems(
     found
 }
 
-fn verbs_json() -> BTreeSet<String> {
-    let text =
-        std::fs::read_to_string(root().join("contracts/assist/verbs.json")).expect("verbs.json");
-    let json: Value = serde_json::from_str(&text).expect("JSON");
-    json["verbs"]
-        .as_array()
-        .expect("verbs")
-        .iter()
-        .map(|verb| verb["name"].as_str().expect("a name").to_owned())
-        .collect()
-}
-
 #[test]
 fn every_action_has_an_inverse_or_asks_first_and_chat_reaches_it() {
-    let verbs = verbs_json();
     let problems: Vec<String> = ACTIONS
         .iter()
-        .flat_map(|action| action_problems(action, ACTIONS, &verbs))
+        .flat_map(|action| action_problems(action, ACTIONS))
         .collect();
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
 #[test]
 fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
-    let verbs = verbs_json();
     let trash = ACTIONS
         .iter()
         .find(|a| a.command == "entity.trash")
         .expect("trash");
-    assert!(action_problems(trash, ACTIONS, &verbs).is_empty());
+    assert!(action_problems(trash, ACTIONS).is_empty());
     let bare = ActionDecl {
         inverse: Inverse::None,
         ..*trash
     };
     assert!(
-        action_problems(&bare, ACTIONS, &verbs)
+        action_problems(&bare, ACTIONS)
             .iter()
             .any(|text| text.contains("no inverse"))
     );
@@ -681,13 +656,13 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
         confirm: Confirm::Outlined,
         ..*trash
     };
-    assert!(action_problems(&asking, ACTIONS, &verbs).is_empty());
+    assert!(action_problems(&asking, ACTIONS).is_empty());
     let lost = ActionDecl {
         inverse: Inverse::Pair("entity.nowhere"),
         ..*trash
     };
     assert!(
-        action_problems(&lost, ACTIONS, &verbs)
+        action_problems(&lost, ACTIONS)
             .iter()
             .any(|text| text.contains("not an action"))
     );
@@ -703,13 +678,13 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
         ..*trash
     };
     assert!(
-        action_problems(&screen_only, ACTIONS, &verbs)
+        action_problems(&screen_only, ACTIONS)
             .iter()
             .any(|text| text.contains("screen-only"))
     );
     let unsaid = ActionDecl {
         chat: Chat::Direct(centraid_domain::action::Say {
-            verb: "obliterate",
+            verb: "",
             kinds: &["note"],
             qualifier: None,
             names: &[],
@@ -719,9 +694,9 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
         ..*trash
     };
     assert!(
-        action_problems(&unsaid, ACTIONS, &verbs)
+        action_problems(&unsaid, ACTIONS)
             .iter()
-            .any(|text| text.contains("verbs.json"))
+            .any(|text| text.contains("empty verb"))
     );
 }
 

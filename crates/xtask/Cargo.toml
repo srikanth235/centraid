@@ -40,6 +40,9 @@ toml = "0.9"
 # `image`; this is the encoder alone, so the gate rasterises in Rust and needs no
 # system tool.
 png = "0.18"
+# The assistant manifest (`PROTOCOL_HASH`, `CATALOG_HASH`) and unified bundle
+# validator (`model_pin`, `assist_drift`). Pure Rust, no llama.cpp dependency.
+centraid-assist = { path = "../assist" }
 
 [dev-dependencies]
 # The artifact-key rules are asserted over throwaway trees, so the tests are

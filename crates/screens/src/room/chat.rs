@@ -23,7 +23,7 @@ const EN: Locale = Locale::En;
 #[must_use]
 pub fn registry() -> Registry {
     Registry::new()
-        .exact(CHAT, || Box::new(ChatRootRoom))
+        .exact(CHAT, || Box::new(ChatRootRoom::default()))
         .exact(THREADS, || Box::new(ThreadsListRoom::default()))
         .exact(CLEAR, || Box::new(ClearChatsConfirm))
         .exact(CONCEPTS, || Box::new(ConceptsRoom))
@@ -51,6 +51,7 @@ pub fn registry() -> Registry {
                     id: thread_id.to_owned(),
                     revealed: BTreeMap::new(),
                     reveal_targets: BTreeMap::new(),
+                    assist: AssistChatState::default(),
                 }));
             }
             None
@@ -86,6 +87,76 @@ fn entity_route(kind: &str, id: &str) -> Option<String> {
     (route != super::shell::HOME).then_some(route)
 }
 
+/// Maps an assistant `@screen.*` route into a Room navigation key.
+pub(crate) fn assist_route_to_room_key(route: &str) -> Option<String> {
+    let trimmed = route.trim();
+    let rest = trimmed.strip_prefix("@screen.").unwrap_or(trimmed);
+    if rest.is_empty() {
+        return None;
+    }
+    let (head, tail) = match rest.split_once('/') {
+        Some((h, t)) => (h, Some(t)),
+        None => (rest, None),
+    };
+    let normalized = match head {
+        "tasks" | "reminders" => "reminders",
+        "agenda" | "calendar" => "calendar",
+        "files" | "docs" => "docs",
+        "locker" | "people" | "notes" | "photos" | "health" | "money" | "backup" | "settings"
+        | "home" | "chat" => head,
+        _ => return None,
+    };
+    Some(match tail {
+        Some(t) if !t.is_empty() => format!("{normalized}/{t}"),
+        _ => normalized.to_owned(),
+    })
+}
+
+fn app_from_route(route: &str) -> (&'static str, String) {
+    let Some(key) = assist_route_to_room_key(route) else {
+        return ("", String::new());
+    };
+    let head = key.split('/').next().unwrap_or(&key);
+    match head {
+        "calendar" => ("calendar", home_words::app_calendar(EN)),
+        "reminders" => ("reminders", home_words::app_reminders(EN)),
+        "people" => ("people", home_words::app_people(EN)),
+        "notes" => ("notes", home_words::app_notes(EN)),
+        "docs" => ("docs", home_words::app_docs(EN)),
+        "photos" => ("photos", home_words::app_photos(EN)),
+        "health" => ("health", home_words::app_health(EN)),
+        "money" => ("money", crate::strings::money::title(EN)),
+        "locker" => ("locker", crate::strings::locker::title(EN)),
+        _ => ("", String::new()),
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+    if bytes >= GB {
+        format!("{:.1} GB", bytes as f64 / GB as f64)
+    } else if bytes >= MB {
+        format!("{} MB", bytes.div_ceil(MB))
+    } else if bytes >= KB {
+        format!("{} KB", bytes.div_ceil(KB))
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn finished_which_for_file(file: &wire::AssistFile) -> wire::AssistFinishedWhich {
+    let lower = file.file_name.to_ascii_lowercase();
+    if lower.contains("mmproj") || lower.contains("vision") {
+        wire::AssistFinishedWhich::Vision
+    } else if lower.contains("adapter") || lower.contains("lora") {
+        wire::AssistFinishedWhich::Adapter
+    } else {
+        wire::AssistFinishedWhich::Model
+    }
+}
+
 /// A thread's scope (an app key) as the app's name: `money` reads `Money`.
 fn scope_words(scope: &str) -> String {
     use crate::strings::room as apps;
@@ -105,14 +176,18 @@ fn scope_words(scope: &str) -> String {
 
 /// The composer under a conversation. Sending is off while the assistant isn't available, and
 /// `note` says so.
-fn composer(scope: Option<&str>) -> wire::RoomChatComposer {
+fn composer(scope: Option<&str>, available: bool) -> wire::RoomChatComposer {
     wire::RoomChatComposer {
         placeholder: words::composer_placeholder(EN),
         scope_label: scope.map_or_else(|| words::composer_scope_all(EN), scope_words),
         attach_label: words::composer_attach(EN),
         send_label: words::composer_send(EN),
-        enabled: false,
-        note: words::assistant_unavailable(EN),
+        enabled: available,
+        note: if available {
+            String::new()
+        } else {
+            words::assistant_unavailable(EN)
+        },
     }
 }
 
@@ -153,7 +228,530 @@ pub(crate) fn app_of_kind(kind: &str) -> (&'static str, String) {
     }
 }
 
-struct ChatRootRoom;
+#[derive(Clone, Debug)]
+struct LiveTurn {
+    turn_id: u64,
+    question: Option<String>,
+    answer: wire::AssistAnswer,
+}
+
+#[derive(Default)]
+struct AssistChatState {
+    models_dir: String,
+    plan: Option<wire::AssistPlan>,
+    queue: Vec<wire::AssistFile>,
+    active_file: Option<wire::AssistFile>,
+    completed_files: usize,
+    total_files: usize,
+    session_id: Option<u64>,
+    next_turn_id: u64,
+    live_turns: Vec<LiveTurn>,
+}
+
+impl AssistChatState {
+    fn assist_call(
+        door: &dyn super::door::Door,
+        kind: wire::assist_request::Kind,
+    ) -> Option<wire::assist_response::Kind> {
+        let req = wire::Request {
+            kind: Some(wire::request::Kind::Assist(wire::AssistRequest {
+                kind: Some(kind),
+            })),
+        };
+        match door.call(&req).ok()?.kind {
+            Some(wire::response::Kind::Assist(resp)) => resp.kind,
+            _ => None,
+        }
+    }
+
+    fn refresh_plan(
+        &mut self,
+        door: &dyn super::door::Door,
+        intent: wire::AssistIntent,
+        mobile_data: wire::AssistMobileData,
+    ) -> Option<wire::AssistPlan> {
+        let resp = Self::assist_call(
+            door,
+            wire::assist_request::Kind::Plan(wire::AssistPlanRequest {
+                models_dir: self.models_dir.clone(),
+                facts: Some(wire::AssistFacts::default()),
+                intent: intent as i32,
+                mobile_data: mobile_data as i32,
+            }),
+        );
+        if let Some(wire::assist_response::Kind::Plan(plan)) = resp {
+            self.plan = Some(plan.clone());
+            return Some(plan);
+        }
+        None
+    }
+
+    fn is_ready(&self) -> bool {
+        self.plan.as_ref().is_some_and(|p| {
+            matches!(
+                p.stand(),
+                wire::AssistStand::UseCurrent | wire::AssistStand::UsePrevious
+            )
+        })
+    }
+
+    fn build_bundle_blocks(&self, sel: &mut Sel) -> Vec<wire::RoomBlock> {
+        if self.active_file.is_some() {
+            let done = self
+                .completed_files
+                .saturating_add(1)
+                .min(self.total_files.max(1));
+            let total = self.total_files.max(1);
+            let label = fill(
+                &words::setup_downloading(EN),
+                &[("done", &done.to_string()), ("total", &total.to_string())],
+            );
+            return vec![
+                blocks::section(sel, "section/assist_setup", &words::setup_title(EN))
+                    .blocks(vec![blocks::prose(&label)])
+                    .into_block(),
+            ];
+        }
+
+        let Some(plan) = &self.plan else {
+            return Vec::new();
+        };
+        let offer = plan.offer();
+        let has_offer = matches!(
+            offer,
+            wire::AssistOffer::Bundle | wire::AssistOffer::Model | wire::AssistOffer::AdapterOnly
+        );
+        let stand = plan.stand();
+        if stand != wire::AssistStand::NeedsModel && (!has_offer || plan.offer_bytes == 0) {
+            return Vec::new();
+        }
+
+        let size = format_bytes(plan.offer_bytes);
+        let mut rows = Vec::new();
+        match plan.refusal() {
+            wire::AssistPlanRefusal::NoSpace => {
+                let msg = fill(
+                    &words::setup_no_space(EN),
+                    &[
+                        ("need", &format_bytes(plan.need_bytes)),
+                        ("free", &format_bytes(plan.free_bytes)),
+                    ],
+                );
+                rows.push(blocks::prose(&msg));
+                rows.push(
+                    blocks::row(
+                        sel,
+                        "assist/plan/check",
+                        &words::setup_check_again(EN),
+                        Handler::Tag("chat:plan:check".to_owned()),
+                    )
+                    .into_block(),
+                );
+            }
+            wire::AssistPlanRefusal::NoMemory => {
+                rows.push(blocks::prose(&words::setup_no_memory(EN)));
+            }
+            wire::AssistPlanRefusal::AskMobileData => {
+                let msg = fill(&words::setup_ask_mobile_data(EN), &[("size", &size)]);
+                rows.push(blocks::prose(&msg));
+                rows.push(
+                    blocks::row(
+                        sel,
+                        "assist/plan/cellular",
+                        &words::setup_cellular_action(EN),
+                        Handler::Tag("chat:plan:download_cellular".to_owned()),
+                    )
+                    .into_block(),
+                );
+                rows.push(
+                    blocks::row(
+                        sel,
+                        "assist/plan/wait_wifi",
+                        &words::setup_wait_wifi(EN),
+                        Handler::Tag("chat:plan:wait_wifi".to_owned()),
+                    )
+                    .into_block(),
+                );
+            }
+            wire::AssistPlanRefusal::Unspecified => {
+                if stand == wire::AssistStand::NeedsModel {
+                    rows.push(blocks::prose(&fill(
+                        &words::setup_body(EN),
+                        &[("size", &size)],
+                    )));
+                    rows.push(
+                        blocks::row(
+                            sel,
+                            "assist/plan/download",
+                            &fill(&words::setup_action(EN), &[("size", &size)]),
+                            Handler::Tag("chat:plan:download".to_owned()),
+                        )
+                        .into_block(),
+                    );
+                } else {
+                    let body = if offer == wire::AssistOffer::AdapterOnly {
+                        fill(&words::update_adapter_body(EN), &[("size", &size)])
+                    } else {
+                        fill(&words::update_bundle_body(EN), &[("size", &size)])
+                    };
+                    rows.push(blocks::prose(&body));
+                    rows.push(
+                        blocks::row(
+                            sel,
+                            "assist/plan/update",
+                            &fill(&words::update_action(EN), &[("size", &size)]),
+                            Handler::Tag("chat:plan:update".to_owned()),
+                        )
+                        .into_block(),
+                    );
+                }
+            }
+        }
+
+        let heading = if stand == wire::AssistStand::NeedsModel {
+            words::setup_title(EN)
+        } else {
+            words::update_bundle_title(EN)
+        };
+        vec![
+            blocks::section(sel, "section/assist_setup", &heading)
+                .blocks(rows)
+                .into_block(),
+        ]
+    }
+
+    fn build_live_messages(&self, sel: &mut Sel) -> Vec<wire::RoomChatMessage> {
+        let mut out = Vec::new();
+        for turn in &self.live_turns {
+            if let Some(question) = &turn.question {
+                out.push(wire::RoomChatMessage {
+                    key: format!("live/{}/q", turn.turn_id),
+                    mine: true,
+                    text: question.clone(),
+                    chips: Vec::new(),
+                    items: Vec::new(),
+                });
+            }
+            let mut chips = Vec::new();
+            for notice in &turn.answer.notices {
+                if *notice == wire::AssistNotice::DocTruncated as i32 {
+                    chips.push(blocks::chip(
+                        &words::notice_truncated(EN),
+                        wire::RoomTone::Seam,
+                    ));
+                }
+            }
+            let mut items = Vec::new();
+            for (idx, card) in turn.answer.cards.iter().enumerate() {
+                let card_id = format!("live/{}/card/{idx}", turn.turn_id);
+                items.push(chat_item(
+                    sel,
+                    &card_id,
+                    &card.title,
+                    &card.meta,
+                    &card.entity,
+                    &card.id,
+                ));
+            }
+            if let Some(guide) = &turn.answer.guide
+                && let Some(route_key) = assist_route_to_room_key(&guide.route)
+            {
+                let (app_key, app_label) = app_from_route(&guide.route);
+                let guide_id = format!("live/{}/guide/{}", turn.turn_id, guide.id);
+                items.push(wire::RoomChatItem {
+                    title: guide.title.clone(),
+                    meta: words::guide_open_meta(EN),
+                    app_key: app_key.to_owned(),
+                    app_label,
+                    selector_id: sel.on(guide_id, Handler::Open(route_key)),
+                    ..wire::RoomChatItem::default()
+                });
+            }
+            for (idx, chip) in turn.answer.chips.iter().enumerate() {
+                let chip_sel_id = format!("live/{}/chip/{idx}", turn.turn_id);
+                let handler = match chip.kind() {
+                    wire::AssistChipKind::OpenRoute => assist_route_to_room_key(&chip.payload)
+                        .map(Handler::Open)
+                        .unwrap_or_else(|| Handler::Tag(format!("chat:chip:{}", chip.id))),
+                    wire::AssistChipKind::ResolveSlot
+                    | wire::AssistChipKind::ShowMore
+                    | wire::AssistChipKind::Unspecified => {
+                        Handler::Tag(format!("chat:chip:{}", chip.id))
+                    }
+                };
+                items.push(wire::RoomChatItem {
+                    title: chip.label.clone(),
+                    selector_id: sel.on(chip_sel_id, handler),
+                    ..wire::RoomChatItem::default()
+                });
+            }
+            out.push(wire::RoomChatMessage {
+                key: format!("live/{}/a", turn.turn_id),
+                mine: false,
+                text: turn.answer.text.clone(),
+                chips,
+                items,
+            });
+        }
+        out
+    }
+
+    fn start_bundle_download(&mut self, files: Vec<wire::AssistFile>) -> Outcome {
+        if files.is_empty() {
+            return Outcome::default();
+        }
+        self.completed_files = 0;
+        self.total_files = files.len();
+        self.queue = files;
+        self.start_next_download()
+    }
+
+    fn start_next_download(&mut self) -> Outcome {
+        if self.queue.is_empty() {
+            self.active_file = None;
+            return Outcome::default();
+        }
+        let file = self.queue.remove(0);
+        let sha256 = if file.digest.is_empty() {
+            file.sha256.clone()
+        } else {
+            file.digest.clone()
+        };
+        let effect = wire::shell_effect::Kind::ModelDownload(wire::ShellModelDownload {
+            name: file.file_name.clone(),
+            transfer: Some(wire::ModelDownload {
+                vision: false,
+                url: file.url.clone(),
+                file_name: file.file_name.clone(),
+                sha256,
+                bytes: file.bytes,
+                models_dir: self.models_dir.clone(),
+                allow_cellular: file.allow_mobile_data,
+            }),
+        });
+        self.active_file = Some(file);
+        Outcome::effect(&format!("chat:download:{}", self.completed_files), effect)
+    }
+
+    fn handle_event(
+        &mut self,
+        door: &dyn super::door::Door,
+        scope: Option<&str>,
+        thread_id: Option<&str>,
+        tag: &str,
+        input: &Input,
+    ) -> Option<Outcome> {
+        if tag.starts_with("chat:download:")
+            && let Input::Effect(result) = input
+        {
+            let ok = matches!(
+                result.outcome,
+                Some(wire::shell_effect_result::Outcome::Done(_))
+            );
+            let which = self
+                .active_file
+                .take()
+                .map_or(wire::AssistFinishedWhich::Model, |f| {
+                    finished_which_for_file(&f)
+                });
+            let _ = Self::assist_call(
+                door,
+                wire::assist_request::Kind::Finished(wire::AssistFinishedRequest {
+                    models_dir: self.models_dir.clone(),
+                    which: which as i32,
+                    ok,
+                    facts: Some(wire::AssistFacts::default()),
+                }),
+            );
+            if ok {
+                self.completed_files += 1;
+                if !self.queue.is_empty() {
+                    return Some(self.start_next_download());
+                }
+                if let Some(plan) = self.refresh_plan(
+                    door,
+                    wire::AssistIntent::Status,
+                    wire::AssistMobileData::Keep,
+                ) && !plan.load_path.is_empty()
+                {
+                    let _ = Self::assist_call(
+                        door,
+                        wire::assist_request::Kind::Load(wire::AssistLoadRequest {
+                            model_path: plan.load_path,
+                            ..wire::AssistLoadRequest::default()
+                        }),
+                    );
+                }
+            } else {
+                self.queue.clear();
+                self.completed_files = 0;
+                self.total_files = 0;
+                let _ = self.refresh_plan(
+                    door,
+                    wire::AssistIntent::Status,
+                    wire::AssistMobileData::Keep,
+                );
+            }
+            return Some(Outcome::default());
+        }
+
+        match tag {
+            "chat:plan:download" => {
+                if let Some(plan) = self.refresh_plan(
+                    door,
+                    wire::AssistIntent::Download,
+                    wire::AssistMobileData::Keep,
+                ) {
+                    return Some(self.start_bundle_download(plan.fetch));
+                }
+                return Some(Outcome::default());
+            }
+            "chat:plan:download_cellular" => {
+                let intent = if self.is_ready() {
+                    wire::AssistIntent::Update
+                } else {
+                    wire::AssistIntent::Download
+                };
+                if let Some(plan) = self.refresh_plan(door, intent, wire::AssistMobileData::Allow) {
+                    return Some(self.start_bundle_download(plan.fetch));
+                }
+                return Some(Outcome::default());
+            }
+            "chat:plan:wait_wifi" => {
+                let intent = if self.is_ready() {
+                    wire::AssistIntent::Update
+                } else {
+                    wire::AssistIntent::Download
+                };
+                let _ = self.refresh_plan(door, intent, wire::AssistMobileData::WaitForWifi);
+                return Some(Outcome::default());
+            }
+            "chat:plan:update" => {
+                if let Some(plan) = self.refresh_plan(
+                    door,
+                    wire::AssistIntent::Update,
+                    wire::AssistMobileData::Keep,
+                ) {
+                    return Some(self.start_bundle_download(plan.fetch));
+                }
+                return Some(Outcome::default());
+            }
+            "chat:plan:check" => {
+                let _ = self.refresh_plan(
+                    door,
+                    wire::AssistIntent::Status,
+                    wire::AssistMobileData::Keep,
+                );
+                return Some(Outcome::default());
+            }
+            _ => {}
+        }
+
+        if let Some(chip_id) = tag.strip_prefix("chat:chip:") {
+            let session_id = self.ensure_session(door, scope, thread_id)?;
+            self.next_turn_id = self.next_turn_id.saturating_add(1);
+            let turn_id = self.next_turn_id;
+            let resp = Self::assist_call(
+                door,
+                wire::assist_request::Kind::ChipTap(wire::AssistChipTapRequest {
+                    session_id,
+                    turn_id,
+                    chip_id: chip_id.to_owned(),
+                    tz: door
+                        .time_zone()
+                        .map(|tz| tz.name().to_owned())
+                        .unwrap_or_default(),
+                }),
+            );
+            return Some(self.apply_sent(None, turn_id, resp));
+        }
+
+        if tag == "chat:send" {
+            let Input::Text(text) = input else {
+                return Some(Outcome::refuse(&words::assistant_unavailable(EN)));
+            };
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return Some(Outcome::default());
+            }
+            let Some(session_id) = self.ensure_session(door, scope, thread_id) else {
+                return Some(Outcome::refuse(&words::assistant_unavailable(EN)));
+            };
+            self.next_turn_id = self.next_turn_id.saturating_add(1);
+            let turn_id = self.next_turn_id;
+            let resp = Self::assist_call(
+                door,
+                wire::assist_request::Kind::Send(wire::AssistSendRequest {
+                    session_id,
+                    text: trimmed.to_owned(),
+                    tz: door
+                        .time_zone()
+                        .map(|tz| tz.name().to_owned())
+                        .unwrap_or_default(),
+                    regenerate: false,
+                    turn_id,
+                    attachments: Vec::new(),
+                }),
+            );
+            return Some(self.apply_sent(Some(trimmed.to_owned()), turn_id, resp));
+        }
+
+        None
+    }
+
+    fn ensure_session(
+        &mut self,
+        door: &dyn super::door::Door,
+        scope: Option<&str>,
+        thread_id: Option<&str>,
+    ) -> Option<u64> {
+        if let Some(id) = self.session_id {
+            return Some(id);
+        }
+        let resp = Self::assist_call(
+            door,
+            wire::assist_request::Kind::Start(wire::AssistStartRequest {
+                app: scope.unwrap_or_default().to_owned(),
+                thread_id: thread_id.unwrap_or_default().to_owned(),
+            }),
+        );
+        if let Some(wire::assist_response::Kind::Started(started)) = resp {
+            self.session_id = Some(started.session_id);
+            return Some(started.session_id);
+        }
+        None
+    }
+
+    fn apply_sent(
+        &mut self,
+        question: Option<String>,
+        turn_id: u64,
+        resp: Option<wire::assist_response::Kind>,
+    ) -> Outcome {
+        let Some(wire::assist_response::Kind::Sent(sent)) = resp else {
+            return Outcome::refuse(&words::assistant_unavailable(EN));
+        };
+        match sent.outcome {
+            Some(wire::assist_sent::Outcome::Answered(answer)) => {
+                self.live_turns.push(LiveTurn {
+                    turn_id,
+                    question,
+                    answer: *answer,
+                });
+                Outcome::default()
+            }
+            Some(wire::assist_sent::Outcome::Refused(_)) => {
+                Outcome::refuse(&words::outcome_refused(EN))
+            }
+            None => Outcome::default(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ChatRootRoom {
+    assist: AssistChatState,
+}
 
 impl RoomScreen for ChatRootRoom {
     fn key(&self) -> String {
@@ -161,6 +759,14 @@ impl RoomScreen for ChatRootRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if self.assist.plan.is_none() && self.assist.active_file.is_none() {
+            let _ = self.assist.refresh_plan(
+                b.door,
+                wire::AssistIntent::Status,
+                wire::AssistMobileData::Keep,
+            );
+        }
+
         let mut blocks_out = Vec::new();
         let question = b.ui.search_term().trim();
         if !question.is_empty() {
@@ -169,10 +775,12 @@ impl RoomScreen for ChatRootRoom {
                 &[("question", question)],
             )));
         }
+        blocks_out.extend(self.assist.build_bundle_blocks(&mut b.sel));
+        let messages = self.assist.build_live_messages(&mut b.sel);
         blocks_out.push(blocks::block(wire::room_block::Kind::ChatThread(
             wire::RoomChatThread {
-                messages: Vec::new(),
-                composer: Some(composer(None)),
+                messages,
+                composer: Some(composer(None, self.assist.is_ready())),
             },
         )));
 
@@ -191,14 +799,14 @@ impl RoomScreen for ChatRootRoom {
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = handle_shell_band(tag) {
             return outcome;
         }
-        match tag {
-            "chat:send" => Outcome::refuse(&words::assistant_unavailable(EN)),
-            _ => Outcome::default(),
+        if let Some(outcome) = self.assist.handle_event(e.door, None, None, tag, input) {
+            return outcome;
         }
+        Outcome::default()
     }
 }
 
@@ -336,6 +944,7 @@ struct ThreadDetailRoom {
     id: String,
     revealed: BTreeMap<String, Zeroizing<String>>,
     reveal_targets: BTreeMap<String, (String, String, bool)>,
+    assist: AssistChatState,
 }
 
 impl ThreadDetailRoom {
@@ -553,12 +1162,22 @@ impl RoomScreen for ThreadDetailRoom {
         self.revealed
             .retain(|key, _| self.reveal_targets.contains_key(key));
 
-        let blocks_out = vec![blocks::block(wire::room_block::Kind::ChatThread(
+        if self.assist.plan.is_none() && self.assist.active_file.is_none() {
+            let _ = self.assist.refresh_plan(
+                b.door,
+                wire::AssistIntent::Status,
+                wire::AssistMobileData::Keep,
+            );
+        }
+
+        let mut blocks_out = self.assist.build_bundle_blocks(&mut b.sel);
+        thread_messages.extend(self.assist.build_live_messages(&mut b.sel));
+        blocks_out.push(blocks::block(wire::room_block::Kind::ChatThread(
             wire::RoomChatThread {
                 messages: thread_messages,
-                composer: Some(composer(thread.scope.as_deref())),
+                composer: Some(composer(thread.scope.as_deref(), self.assist.is_ready())),
             },
-        ))];
+        )));
 
         let mut trash_item = blocks::menu_item(
             &mut b.sel,
@@ -675,10 +1294,13 @@ impl RoomScreen for ThreadDetailRoom {
             }
             return Outcome::default();
         }
-        match tag {
-            "chat:send" => Outcome::refuse(&words::assistant_unavailable(EN)),
-            _ => Outcome::default(),
+        if let Some(outcome) = self
+            .assist
+            .handle_event(e.door, None, Some(&self.id), tag, input)
+        {
+            return outcome;
         }
+        Outcome::default()
     }
 }
 
@@ -1008,9 +1630,281 @@ impl RoomScreen for ConceptMergeConfirm {
 
 #[cfg(test)]
 mod scope_tests {
+    use super::*;
+    use crate::room::door::{Done, Door, Refused};
+    use centraid_domain::read::Reader;
+    use std::sync::Mutex;
+
+    struct FakeAssistDoor {
+        requests: Mutex<Vec<wire::assist_request::Kind>>,
+        plan: Mutex<wire::AssistPlan>,
+        sent_answer: Mutex<Option<wire::AssistAnswer>>,
+    }
+
+    impl FakeAssistDoor {
+        fn new(plan: wire::AssistPlan) -> Self {
+            Self {
+                requests: Mutex::new(Vec::new()),
+                plan: Mutex::new(plan),
+                sent_answer: Mutex::new(None),
+            }
+        }
+    }
+
+    impl Door for FakeAssistDoor {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            Err(Refused("unused".to_owned()))
+        }
+        fn undo(&self) -> Result<Done, Refused> {
+            Err(Refused("unused".to_owned()))
+        }
+        fn now_ms(&self) -> i64 {
+            0
+        }
+        fn reader(&self) -> Result<Reader, Refused> {
+            Err(Refused("unused".to_owned()))
+        }
+        fn vault_id(&self) -> String {
+            "v1".to_owned()
+        }
+        fn call(&self, request: &wire::Request) -> Result<wire::Response, Refused> {
+            let Some(wire::request::Kind::Assist(req)) = &request.kind else {
+                return Err(Refused("unexpected".to_owned()));
+            };
+            let kind = req.kind.clone().expect("assist kind");
+            self.requests.lock().unwrap().push(kind.clone());
+            let resp = match kind {
+                wire::assist_request::Kind::Plan(_) => {
+                    wire::assist_response::Kind::Plan(self.plan.lock().unwrap().clone())
+                }
+                wire::assist_request::Kind::Finished(_) => {
+                    wire::assist_response::Kind::Plan(self.plan.lock().unwrap().clone())
+                }
+                wire::assist_request::Kind::Load(_) => {
+                    wire::assist_response::Kind::Status(wire::AssistStatus {
+                        state: wire::AssistModelState::Ready as i32,
+                        ..wire::AssistStatus::default()
+                    })
+                }
+                wire::assist_request::Kind::Start(_) => {
+                    wire::assist_response::Kind::Started(wire::AssistStarted {
+                        session_id: 7,
+                        ..wire::AssistStarted::default()
+                    })
+                }
+                wire::assist_request::Kind::Send(s) => {
+                    let answer = self.sent_answer.lock().unwrap().clone().unwrap_or_default();
+                    wire::assist_response::Kind::Sent(wire::AssistSent {
+                        session_id: s.session_id,
+                        turn_id: s.turn_id,
+                        outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(answer))),
+                        ..wire::AssistSent::default()
+                    })
+                }
+                wire::assist_request::Kind::ChipTap(tap) => {
+                    wire::assist_response::Kind::Sent(wire::AssistSent {
+                        session_id: tap.session_id,
+                        turn_id: tap.turn_id,
+                        outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(
+                            wire::AssistAnswer {
+                                text: format!("Resolved {}", tap.chip_id),
+                                ..wire::AssistAnswer::default()
+                            },
+                        ))),
+                        ..wire::AssistSent::default()
+                    })
+                }
+                _ => return Err(Refused("unsupported".to_owned())),
+            };
+            Ok(wire::Response {
+                kind: Some(wire::response::Kind::Assist(wire::AssistResponse {
+                    kind: Some(resp),
+                })),
+            })
+        }
+    }
+
     #[test]
     fn a_scope_reads_as_the_app_name() {
         assert_eq!(super::scope_words("money"), "Money");
         assert_eq!(super::scope_words("health"), "Health");
+    }
+
+    #[test]
+    fn assist_routes_map_to_room_keys() {
+        assert_eq!(
+            assist_route_to_room_key("@screen.locker"),
+            Some("locker".into())
+        );
+        assert_eq!(
+            assist_route_to_room_key("@screen.tasks"),
+            Some("reminders".into())
+        );
+        assert_eq!(
+            assist_route_to_room_key("@screen.agenda"),
+            Some("calendar".into())
+        );
+        assert_eq!(
+            assist_route_to_room_key("@screen.money/new"),
+            Some("money/new".into())
+        );
+        assert_eq!(assist_route_to_room_key("@screen.unknown"), None);
+    }
+
+    #[test]
+    fn single_step_bundle_downloads_all_files_without_lazy_vision_split() {
+        let bundle_plan = wire::AssistPlan {
+            stand: wire::AssistStand::NeedsModel as i32,
+            offer: wire::AssistOffer::Bundle as i32,
+            offer_bytes: 792 * 1024 * 1024,
+            fetch: vec![
+                wire::AssistFile {
+                    url: "https://example.test/base.gguf".into(),
+                    file_name: "base.gguf".into(),
+                    digest: "a".repeat(64),
+                    bytes: 600 * 1024 * 1024,
+                    ..wire::AssistFile::default()
+                },
+                wire::AssistFile {
+                    url: "https://example.test/mmproj.gguf".into(),
+                    file_name: "mmproj.gguf".into(),
+                    digest: "b".repeat(64),
+                    bytes: 176 * 1024 * 1024,
+                    ..wire::AssistFile::default()
+                },
+                wire::AssistFile {
+                    url: "https://example.test/adapter.gguf".into(),
+                    file_name: "adapter.gguf".into(),
+                    digest: "c".repeat(64),
+                    bytes: 16 * 1024 * 1024,
+                    ..wire::AssistFile::default()
+                },
+            ],
+            load_path: "/models/base.gguf".into(),
+            ..wire::AssistPlan::default()
+        };
+        let door = FakeAssistDoor::new(bundle_plan);
+        let mut state = AssistChatState::default();
+
+        // One setup tap starts base.gguf.
+        let out1 = state
+            .handle_event(&door, None, None, "chat:plan:download", &Input::Tap)
+            .expect("handled");
+        assert!(matches!(
+            out1.effect,
+            Some((_, wire::shell_effect::Kind::ModelDownload(ref d)))
+                if d.transfer.as_ref().is_some_and(|t| t.file_name == "base.gguf" && !t.vision)
+        ));
+
+        let done = Input::Effect(wire::ShellEffectResult {
+            outcome: Some(wire::shell_effect_result::Outcome::Done(wire::ShellDone {})),
+            ..wire::ShellEffectResult::default()
+        });
+
+        // Finishing base immediately queues mmproj in the same unified step.
+        let out2 = state
+            .handle_event(&door, None, None, "chat:download:0", &done)
+            .expect("handled");
+        assert!(matches!(
+            out2.effect,
+            Some((_, wire::shell_effect::Kind::ModelDownload(ref d)))
+                if d.transfer.as_ref().is_some_and(|t| t.file_name == "mmproj.gguf")
+        ));
+
+        // Finishing mmproj immediately queues adapter.
+        let out3 = state
+            .handle_event(&door, None, None, "chat:download:1", &done)
+            .expect("handled");
+        assert!(matches!(
+            out3.effect,
+            Some((_, wire::shell_effect::Kind::ModelDownload(ref d)))
+                if d.transfer.as_ref().is_some_and(|t| t.file_name == "adapter.gguf")
+        ));
+
+        // Finishing adapter completes the bundle and triggers load.
+        let out4 = state
+            .handle_event(&door, None, None, "chat:download:2", &done)
+            .expect("handled");
+        assert!(out4.effect.is_none());
+        assert!(
+            door.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|k| matches!(k, wire::assist_request::Kind::Load(_)))
+        );
+    }
+
+    #[test]
+    fn chips_and_guide_surface_and_dispatch_chip_tap_and_routes() {
+        let ready_plan = wire::AssistPlan {
+            stand: wire::AssistStand::UseCurrent as i32,
+            ..wire::AssistPlan::default()
+        };
+        let door = FakeAssistDoor::new(ready_plan);
+        *door.sent_answer.lock().unwrap() = Some(wire::AssistAnswer {
+            text: "Which account?".into(),
+            chips: vec![
+                wire::AssistChip {
+                    id: "slot:checking".into(),
+                    label: "Checking".into(),
+                    kind: wire::AssistChipKind::ResolveSlot as i32,
+                    payload: "acc_1".into(),
+                },
+                wire::AssistChip {
+                    id: "more:1".into(),
+                    label: "Show more".into(),
+                    kind: wire::AssistChipKind::ShowMore as i32,
+                    payload: String::new(),
+                },
+                wire::AssistChip {
+                    id: "route:money".into(),
+                    label: "Open Money".into(),
+                    kind: wire::AssistChipKind::OpenRoute as i32,
+                    payload: "@screen.money".into(),
+                },
+            ],
+            guide: Some(wire::AssistGuide {
+                id: "locker.view".into(),
+                title: "Open Locker".into(),
+                route: "@screen.locker".into(),
+            }),
+            ..wire::AssistAnswer::default()
+        });
+
+        let mut state = AssistChatState::default();
+        let _ = state.handle_event(
+            &door,
+            None,
+            None,
+            "chat:send",
+            &Input::Text("Show my accounts".into()),
+        );
+
+        let mut sel = Sel::new();
+        let msgs = state.build_live_messages(&mut sel);
+        assert_eq!(msgs.len(), 2);
+        let assistant_items = &msgs[1].items;
+        // Guide + 3 chips = 4 interactive items.
+        assert_eq!(assistant_items.len(), 4);
+        assert_eq!(assistant_items[0].title, "Open Locker");
+        assert_eq!(assistant_items[0].app_key, "locker");
+        assert_eq!(assistant_items[1].title, "Checking");
+        assert_eq!(assistant_items[2].title, "Show more");
+        assert_eq!(assistant_items[3].title, "Open Money");
+
+        // Tapping a RESOLVE_SLOT chip sends AssistChipTapRequest.
+        let _ = state.handle_event(&door, None, None, "chat:chip:slot:checking", &Input::Tap);
+        assert!(door.requests.lock().unwrap().iter().any(|k| matches!(
+            k,
+            wire::assist_request::Kind::ChipTap(tap) if tap.chip_id == "slot:checking"
+        )));
+        assert_eq!(
+            state.live_turns.last().unwrap().answer.text,
+            "Resolved slot:checking"
+        );
     }
 }

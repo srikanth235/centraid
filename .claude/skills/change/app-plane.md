@@ -115,7 +115,7 @@ An action is `(kind, verb, qualifier)` and wraps **one vault command** (or the s
 | `here` | Which pre-filled scope the action accepts (below) |
 | `inverse` | How Undo takes it back (below) |
 | `confirm` | `none`, `outlined` or `owner` (below) |
-| `chat` | `Direct(Say)`, `Handoff(reason)` or `Card(Handoff, Say)` (section 7). `Say` is one verb of [`verbs.json`](../../../contracts/assist/verbs.json), the kinds the model says it on, and the narrowing it names (`edit:cadence`) |
+| `chat` | `Direct(Say)`, `Handoff(reason)` or `Card(Handoff, Say)` (section 7). `Say` is mapped into micro-cards by [`manifest.rs`](../../../crates/assist/src/manifest.rs) |
 
 The table is [`crates/domain/src/catalogue.rs`](../../../crates/domain/src/catalogue.rs): 137 declared action intents. An action is named `kind.verb`, or `kind.verb/qualifier` when its qualifier tells it from another; Undo and the census use that name. Each row's `input` is held to the command's own schema by the registry test.
 
@@ -307,7 +307,7 @@ The shell reports scroll as `RoomScrolled{anchor_selector_id, anchor_fraction_mi
 | `Handoff(Destructive)` | `entity.purge`, `entity.empty_trash`, every `merge`, a currency change, `thread.clear` | The card opens the confirm sheet, filled |
 | `Handoff(OwnerCheck)` | every `export*` | The card opens the screen; the OS owner check comes first, which a model's call cannot pass |
 
-The **census** ([`catalog-census.csv`](../../../contracts/assist/catalog-census.csv), held by [`census.rs`](../../../crates/domain/tests/census.rs), regenerated with `cargo run -p centraid-domain --bin export-census`) lists every action with how chat reaches it, and fails a build that adds an action neither surface covers. The assistant's catalogue and the export in [`contracts/assist/export/`](../../../contracts/assist/export) are generated from `ACTIONS` and the model's kinds ([`chat.rs`](../../../crates/domain/src/chat.rs)) and no screen or read: a `Direct` action says one verb of [`verbs.json`](../../../contracts/assist/verbs.json) on its chat kinds, so each action maps to at most one chat verb. `cargo xtask model-pin` runs **once**, at the end of lane A, and again only when a catalogue change moves the prompt ([contract](../assistant/contract.md)).
+The **census** ([`catalog-census.csv`](../../../contracts/assist/catalog-census.csv), held by [`census.rs`](../../../crates/domain/tests/census.rs), regenerated with `cargo run -p centraid-domain --bin export-census`) lists every action with how chat reaches it, and fails a build that adds an action neither surface covers. The assistant's micro-cards and `CATALOG_HASH` are generated directly from `ACTIONS` and the model's kinds ([`chat.rs`](../../../crates/domain/src/chat.rs), [`manifest.rs`](../../../crates/assist/src/manifest.rs)). Run `cargo xtask assist-drift` to check live `CATALOG_HASH` against [`model.json`](../../../crates/assist/model.json), and `cargo xtask model-pin` when pinning a new unified bundle ([contract](../assistant/contract.md)).
 
 A chat card holds no words of the item: it names an entity id and a short `qualifier` code (`due`, `balance`); a thread resolves titles when it opens, and a purged item draws "An item you deleted" (S1, S2).
 

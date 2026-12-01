@@ -1112,9 +1112,10 @@ CREATE TABLE task_section (
 
 -- table thread on thread
 CREATE TABLE thread (
-  id    BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind  TEXT GENERATED ALWAYS AS ('thread') VIRTUAL,
-  scope TEXT,
+  id           BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind         TEXT GENERATED ALWAYS AS ('thread') VIRTUAL,
+  scope        TEXT,
+  turn_context BLOB,
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 

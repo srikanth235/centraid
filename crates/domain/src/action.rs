@@ -260,7 +260,7 @@ pub enum Handoff {
     Open,
 }
 
-/// What the model says for an action: one verb of `contracts/assist/verbs.json`, the kinds it
+/// What the model says for an action: its verb, the kinds it
 /// says it on, and the narrowing it names (`edit:cadence`). `(verb, kind, qualifier)` names one
 /// action, so two actions never say the same triple.
 #[derive(Debug, Clone, Copy)]

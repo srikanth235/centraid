@@ -252,9 +252,20 @@ final class ScreenStore: ObservableObject {
         Task { await request(.environment(environment)) }
     }
 
-    /// Releases inactive core state after an OS memory warning.
+    /// Releases inactive core state and unloads resident assistant weights after an OS memory warning.
     func memoryWarning() {
         Task { await request(.memoryWarning(Centraid_Core_V1_MemoryWarning())) }
+        unloadAssistModel()
+    }
+
+    /// Unloads resident assistant weights under OS memory pressure or background-idle cleanup.
+    func unloadAssistModel() {
+        var assist = Centraid_Core_V1_AssistRequest()
+        assist.kind = .unload(Centraid_Core_V1_AssistUnloadRequest())
+        var req = Centraid_Core_V1_Request()
+        req.kind = .assist(assist)
+        let core = notifyCore
+        Task { _ = try? await core.call(req) }
     }
 
     /// Pushes a route and returns the new instance when the core reports it.

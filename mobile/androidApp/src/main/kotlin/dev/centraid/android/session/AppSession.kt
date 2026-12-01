@@ -119,6 +119,19 @@ internal object AppSession {
             }.getOrNull()
         }
 
+        suspend fun unloadAssistModel() {
+            core.call(
+                Envelope(
+                    request_id = 0,
+                    request = Request(
+                        assist = centraid.core.v1.AssistRequest(
+                            unload = centraid.core.v1.AssistUnloadRequest(),
+                        ),
+                    ),
+                ),
+            )
+        }
+
         suspend fun foreground(on: Boolean) {
             if (on) {
                 effects.shareReturned()
@@ -129,6 +142,7 @@ internal object AppSession {
             } else {
                 effects.backgrounded()
                 rooms.background()
+                unloadAssistModel()
             }
             screens.lifecycle(foreground = on)
         }

@@ -1085,9 +1085,10 @@ CREATE INDEX rule_by_category ON rule(category_id);
 -- L5: a chat is an ordinary trashable entity: trash, restore and Delete forever are `entity`'s,
 -- like every kind's. Nothing here is special.
 CREATE TABLE thread (
-  id    BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind  TEXT GENERATED ALWAYS AS ('thread') VIRTUAL,
-  scope TEXT,
+  id           BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind         TEXT GENERATED ALWAYS AS ('thread') VIRTUAL,
+  scope        TEXT,
+  turn_context BLOB,
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 

@@ -152,3 +152,105 @@ struct RoomChatThreadBlock: View {
         }
     }
 }
+
+/// Quick-tap chips (`AssistAnswer.chips`) and deep-link guide card (`AssistAnswer.guide`)
+/// rendered beneath an assistant reply.
+struct AssistQuickTapBar: View {
+    let chips: [Centraid_Core_V1_AssistChip]
+    let guide: Centraid_Core_V1_AssistGuide?
+    let onChipTap: (Centraid_Core_V1_AssistChip) -> Void
+    let onOpenRoute: (String) -> Void
+
+    init(
+        chips: [Centraid_Core_V1_AssistChip],
+        guide: Centraid_Core_V1_AssistGuide?,
+        onChipTap: @escaping (Centraid_Core_V1_AssistChip) -> Void,
+        onOpenRoute: @escaping (String) -> Void
+    ) {
+        self.chips = chips
+        self.guide = guide
+        self.onChipTap = onChipTap
+        self.onOpenRoute = onOpenRoute
+    }
+
+    init(
+        answer: Centraid_Core_V1_AssistAnswer,
+        onChipTap: @escaping (Centraid_Core_V1_AssistChip) -> Void,
+        onOpenRoute: @escaping (String) -> Void
+    ) {
+        self.chips = answer.chips
+        self.guide = answer.hasGuide ? answer.guide : nil
+        self.onChipTap = onChipTap
+        self.onOpenRoute = onOpenRoute
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let guide, !guide.route.isEmpty {
+                Button {
+                    onOpenRoute(guide.route)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(guide.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Surface.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 16)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(Surface.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Surface.line, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("assist-guide-\(guide.id)")
+            }
+            if !chips.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(chips, id: \.id) { chip in
+                            Button {
+                                if chip.kind == .openRoute, !chip.payload.isEmpty {
+                                    onOpenRoute(chip.payload)
+                                } else {
+                                    onChipTap(chip)
+                                }
+                            } label: {
+                                Text(chip.label)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Surface.ink)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Surface.card, in: Capsule())
+                                    .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("assist-chip-\(chip.id)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+enum AssistChipActions {
+    static func chipTapRequest(
+        sessionID: UInt64,
+        turnID: UInt64,
+        chip: Centraid_Core_V1_AssistChip,
+        timeZone: String = TimeZone.current.identifier
+    ) -> Centraid_Core_V1_Request {
+        var tap = Centraid_Core_V1_AssistChipTapRequest()
+        tap.sessionID = sessionID
+        tap.turnID = turnID
+        tap.chipID = chip.id
+        tap.tz = timeZone
+        var assist = Centraid_Core_V1_AssistRequest()
+        assist.kind = .chipTap(tap)
+        var request = Centraid_Core_V1_Request()
+        request.kind = .assist(assist)
+        return request
+    }
+}
+

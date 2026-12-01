@@ -4,7 +4,12 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Network
+import centraid.core.v1.AssistFile
+import centraid.core.v1.AssistLoadRequest
+import centraid.core.v1.AssistOffer
+import centraid.core.v1.AssistRequest
 import centraid.core.v1.ModelDownload
+import centraid.core.v1.Request
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -22,11 +27,42 @@ import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 
 internal object ModelFileTransfer {
+    fun fromAssistFile(modelsDir: String, file: AssistFile): ModelDownload = ModelDownload(
+        vision = false,
+        url = file.url,
+        file_name = file.file_name,
+        sha256 = file.digest.ifEmpty { file.sha256 },
+        bytes = file.bytes,
+        models_dir = modelsDir,
+        allow_cellular = file.allow_mobile_data && !file.waits_for_wifi,
+    )
+
+    fun isUnifiedBundleOffer(offer: AssistOffer): Boolean =
+        offer == AssistOffer.ASSIST_OFFER_BUNDLE ||
+            offer == AssistOffer.ASSIST_OFFER_MODEL ||
+            offer == AssistOffer.ASSIST_OFFER_ADAPTER_ONLY
+
+    fun loadRequest(
+        modelPath: String,
+        projectorPath: String = "",
+        adapterPath: String = "",
+        cacheDir: String = "",
+    ): Request = Request(
+        assist = AssistRequest(
+            load = AssistLoadRequest(
+                model_path = modelPath,
+                projector_path = projectorPath,
+                adapter_path = adapterPath,
+                cache_dir = cacheDir,
+            ),
+        ),
+    )
+
     suspend fun download(context: Context, transfer: ModelDownload): Boolean {
-        // `allow_cellular` is the member's per-transfer consent, and `vision` distinguishes the
-        // projector from the text model. If cellular is not allowed, pin every redirect and byte
-        // read to the unmetered network we approved; a Wi-Fi loss must fail this attempt instead
-        // of silently moving the socket onto mobile data.
+        // `allow_cellular` is the member's per-transfer consent for each file in the unified
+        // `(base + mmproj + adapter)` bundle. If cellular is not allowed, pin every redirect and
+        // byte read to the unmetered network we approved; a Wi-Fi loss must fail this attempt
+        // instead of silently moving the socket onto mobile data.
         val approvedNetwork = if (transfer.allow_cellular) null else awaitUnmeteredNetwork(context) ?: return false
         return downloadTo(
             transfer,
@@ -39,7 +75,7 @@ internal object ModelFileTransfer {
         )
     }
 
-    /** Cellular consent is per named text/projector transfer, not a one-time Wi-Fi check. */
+    /** Cellular consent is per named bundle file transfer, not a one-time Wi-Fi check. */
     internal fun connectionOpener(
         transfer: ModelDownload,
         openApproved: (URL) -> HttpURLConnection,
@@ -76,7 +112,7 @@ internal object ModelFileTransfer {
         if (target.parentFile != directory) return false
         if (!transfer.allow_cellular && !unmetered) return false
         if (!directory.exists() && !directory.mkdirs()) return false
-        val modelKind = if (transfer.vision) "vision" else "text"
+        val modelKind = if (transfer.vision) "vision" else "bundle"
         // A process death can leave a previous transfer's private partial behind. Transfers for
         // the same target are serialized above, so these target-specific partials are stale.
         directory.listFiles()

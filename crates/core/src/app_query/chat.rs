@@ -15,9 +15,6 @@
 //! words or a card.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_assist::native::member::qualifier_of_code;
-use centraid_assist::native::meta::KINDS;
-use centraid_assist::native_turn::cards::card_kind;
 use centraid_search::{Answer as Found, Principal, Search, SearchError, SearchRequest};
 use centraid_vault::Vault;
 use centraid_vault::chat::{StoredAttachment, StoredCard, StoredMessage, ThreadRow};
@@ -114,15 +111,26 @@ fn message_to_wire(message: StoredMessage) -> wire::ChatStoredMessage {
 /// A stored card as the wire draws it: the app and the entity word of its kind, the title read now,
 /// and no second line (a card keeps no word of its item). A card whose item is gone names no app.
 fn card_to_wire(card: StoredCard) -> wire::ChatStoredCard {
-    let how = KINDS
-        .iter()
-        .find(|spec| spec.entity == card.kind)
-        .and_then(|spec| card_kind(spec.kind));
+    let app = match card.kind.as_str() {
+        "task" | "list" => "reminders",
+        "event" => "calendar",
+        "person" => "people",
+        "note" | "notebook" => "notes",
+        "document" => "docs",
+        "txn" | "account" | "budget" => "money",
+        "health_entry" | "workout" => "health",
+        "asset" | "album" => "photos",
+        _ => "",
+    };
     wire::ChatStoredCard {
-        app: how.map(|how| how.app.id().to_owned()).unwrap_or_default(),
-        entity: how.map(|how| how.entity.to_owned()).unwrap_or_default(),
+        app: app.to_owned(),
+        entity: if app.is_empty() {
+            String::new()
+        } else {
+            card.kind
+        },
         id: card.row_id,
-        qualifier: qualifier_of_code(&card.qualifier).unwrap_or(card.qualifier),
+        qualifier: card.qualifier,
         title: card.title,
         subtitle: String::new(),
         meta: String::new(),

@@ -1,31 +1,28 @@
-//! THE MODEL'S FILES (the chat's download): every decision about which model file to use, what to
-//! fetch, what to delete and when to load again. The transfer is the shell's; a shell reports the
-//! phone's facts and what its transfers did, and is told the next step.
+//! Digest-addressed bundle storage, pure digest-diff planning, and whole-bundle atomic activation.
 //!
-//! The rules, each held by a test:
-//!
-//! - **Two models for a release.** The model before the current one still works: the chat uses it
-//!   and offers the current one. A model older than that is not usable: the current one is needed.
-//!   Once the current model is in use, the files beside it go (the model before it, an older one,
-//!   an adapter the release does not name).
-//! - **The adapter rides with the model.** One download, one size quoted (the model's and the
-//!   adapter's), one bar. It is fetched after the model; when it does not arrive the model runs
-//!   alone, silently. With the current model in use and the adapter missing, the adapter alone is
-//!   offered, and never fetched until the member asks.
-//! - **Nothing is fetched into a phone that cannot keep it or run it.** Not enough free space
-//!   (counting both files), not enough memory (3.5 GB; 4 GB is sold), and an unknown amount is not
-//!   "too little". On mobile data the member is asked first; Wi-Fi is the default.
-//! - **A model never reloads under a running turn.** An adapter that lands during one loads when
-//!   the chat opens again.
+//! Files are stored as `<sha256>.gguf` in `models_dir`. `AssistPlan` quotes only
+//! `digests(current) \ digests_on_disk`. `active_bundle.json` is flipped atomically only after
+//! SHA-256 verification and a bounded self-test between sessions; the prior working bundle is
+//! retained across one successful cold reopen before its superseded digests appear in
+//! `AssistPlan.delete`.
 
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_assist::bundle::{
+    AssetPin, BundlePlan, BundleSpec, is_sha256_hex, plan_bundle_transition,
+};
+use centraid_assist::host::ModelHost;
+use serde::{Deserialize, Serialize};
 
-use super::asset::{self, Asset};
+use super::asset;
 
-/// A phone reports a little under what it is sold as, so the line is drawn under 4 GB.
+/// Minimum device RAM required to run the on-device assistant (3.5 GB; 4 GB devices report slightly less).
 pub const MIN_MEMORY_BYTES: u64 = 3_500_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -62,7 +59,6 @@ impl Facts {
         }
     }
 
-    /// An unknown amount is not "too little".
     #[must_use]
     pub fn too_little_space(&self, needed: u64) -> bool {
         self.free_bytes > 0 && self.free_bytes < needed
@@ -74,96 +70,6 @@ impl Facts {
     }
 }
 
-/// What is offered above the composer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Offer {
-    /// The current model, and its adapter in the same download.
-    Model,
-    /// The adapter alone.
-    AdapterOnly,
-}
-
-impl Offer {
-    /// The size the offer quotes.
-    #[must_use]
-    pub fn bytes(self) -> u64 {
-        match self {
-            Self::Model => asset::assistant_bytes(),
-            Self::AdapterOnly => asset::adapter().map_or(0, |adapter| adapter.bytes),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Stand {
-    NeedsModel { update_needed: bool },
-    UseCurrent,
-    UsePrevious,
-}
-
-/// Where the files stand.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Standing {
-    pub stand: Stand,
-    pub offer: Option<Offer>,
-    /// Files to delete: only once the current model is the one in use.
-    pub delete: Vec<String>,
-}
-
-impl Standing {
-    #[must_use]
-    pub fn on_previous(&self) -> bool {
-        self.stand == Stand::UsePrevious
-    }
-
-    /// The file to load, or none when a model is needed.
-    #[must_use]
-    pub fn model(&self) -> Option<Asset> {
-        match self.stand {
-            Stand::UseCurrent => Some(asset::model()),
-            Stand::UsePrevious => asset::previous(),
-            Stand::NeedsModel { .. } => None,
-        }
-    }
-}
-
-/// Where the files stand, from what is in the models directory: whether the current model is
-/// there, the other model files beside it and the adapter files.
-#[must_use]
-pub fn standing(current_present: bool, others: &[String], adapters: &[String]) -> Standing {
-    let keep = asset::adapter().map(|adapter| adapter.file_name);
-    let stale_adapters = adapters
-        .iter()
-        .filter(|name| Some(name.as_str()) != keep)
-        .cloned();
-    if !current_present {
-        let previous = asset::previous()
-            .filter(|previous| others.iter().any(|name| name == previous.file_name));
-        return match previous {
-            Some(_) => Standing {
-                stand: Stand::UsePrevious,
-                offer: Some(Offer::Model),
-                delete: Vec::new(),
-            },
-            None => Standing {
-                stand: Stand::NeedsModel {
-                    update_needed: !others.is_empty(),
-                },
-                offer: None,
-                delete: Vec::new(),
-            },
-        };
-    }
-    let missing = asset::adapter()
-        .is_some_and(|adapter| !adapters.iter().any(|name| name == adapter.file_name));
-    Standing {
-        stand: Stand::UseCurrent,
-        offer: missing.then_some(Offer::AdapterOnly),
-        delete: others.iter().cloned().chain(stale_adapters).collect(),
-    }
-}
-
-/// What the member chose about mobile data this time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Data {
     Keep,
@@ -182,107 +88,361 @@ impl Data {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Verdict {
-    NoMemory,
-    NoSpace {
-        need: u64,
-        free: u64,
-    },
-    AskMobileData,
-    Fetch {
-        files: Vec<Asset>,
-        allow_mobile_data: bool,
-        waits_for_wifi: bool,
-    },
+/// Atomic pointer persisted at `<models_dir>/active_bundle.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveBundlePointer {
+    pub protocol_hash: String,
+    pub base_sha256: String,
+    pub mmproj_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter_sha256: Option<String>,
+    /// Prior working bundle retained across one successful cold reopen for rollback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior: Option<Box<ActiveBundlePointer>>,
+    /// Set to `true` after a successful cold reopen so superseded digests may be pruned.
+    #[serde(default)]
+    pub cold_reopened: bool,
 }
 
-/// Whether to fetch `files` (counting `need` bytes) and how, from the phone's facts. `held` is what
-/// the member chose before about mobile data. A first download on mobile data asks first.
-#[must_use]
-pub fn decide(
-    facts: &Facts,
-    files: Vec<Asset>,
-    need: u64,
-    data: Data,
-    held: bool,
-    first: bool,
-) -> Verdict {
-    if facts.too_little_memory() {
-        return Verdict::NoMemory;
+impl ActiveBundlePointer {
+    #[must_use]
+    pub fn digests(&self) -> BTreeSet<String> {
+        let mut set = BTreeSet::from([self.base_sha256.clone(), self.mmproj_sha256.clone()]);
+        if let Some(adapter) = &self.adapter_sha256 {
+            set.insert(adapter.clone());
+        }
+        set
     }
-    if facts.too_little_space(need) {
-        return Verdict::NoSpace {
-            need,
-            free: facts.free_bytes,
+
+    #[must_use]
+    pub fn same_assets(&self, other: &Self) -> bool {
+        self.base_sha256 == other.base_sha256
+            && self.mmproj_sha256 == other.mmproj_sha256
+            && self.adapter_sha256 == other.adapter_sha256
+    }
+
+    #[must_use]
+    pub fn to_bundle_paths(
+        &self,
+        models_dir: &Path,
+        kv_cache_dir: Option<std::path::PathBuf>,
+    ) -> centraid_assist::model::BundlePaths {
+        asset::bundle_paths(
+            models_dir,
+            &self.base_sha256,
+            &self.mmproj_sha256,
+            self.adapter_sha256.as_deref(),
+            kv_cache_dir,
+        )
+    }
+}
+
+/// Scans `models_dir` for non-empty `<64-hex>.gguf` files and returns their SHA-256 digests.
+#[must_use]
+pub fn scan_digests(models_dir: &Path) -> BTreeSet<String> {
+    let Ok(entries) = fs::read_dir(models_dir) else {
+        return BTreeSet::new();
+    };
+    let mut digests = BTreeSet::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
         };
+        if !meta.is_file() || meta.len() == 0 {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if let Some(stem) = name.strip_suffix(".gguf")
+            && is_sha256_hex(stem)
+        {
+            digests.insert(stem.to_owned());
+        }
     }
-    let allow = match data {
-        Data::Allow => true,
-        Data::WaitForWifi => false,
-        Data::Keep => held,
-    };
-    if first && facts.network == Network::Cellular && !allow && data == Data::Keep {
-        return Verdict::AskMobileData;
-    }
-    let waits = !allow && matches!(facts.network, Network::Cellular | Network::Offline);
-    Verdict::Fetch {
-        files,
-        allow_mobile_data: allow,
-        waits_for_wifi: waits,
-    }
+    digests
 }
 
-/// What a download step fetches, in order: the model, then its adapter when the release ships one
-/// (an adapter alone when that is all that is offered).
+/// Reads `<models_dir>/active_bundle.json`, returning `None` if absent or malformed.
 #[must_use]
-pub fn files_for(offer: Option<Offer>) -> Vec<Asset> {
-    match offer {
-        Some(Offer::AdapterOnly) => asset::adapter().into_iter().collect(),
-        _ => vec![asset::model()],
-    }
+pub fn read_active_pointer(models_dir: &Path) -> Option<ActiveBundlePointer> {
+    let raw = fs::read_to_string(asset::active_pointer_path(models_dir)).ok()?;
+    serde_json::from_str(&raw).ok()
 }
 
-/// How far along the one bar the assistant's download is. The adapter's bytes follow the model's,
-/// so the fraction runs over both; a vision transfer, or the adapter alone, runs over itself.
+/// Atomically writes `<models_dir>/active_bundle.json` via a sibling temp file + rename.
+///
+/// # Errors
+/// Returns an I/O error if creating the directory, writing the temp file, or renaming fails.
+pub fn write_active_pointer_atomic(
+    models_dir: &Path,
+    pointer: &ActiveBundlePointer,
+) -> std::io::Result<()> {
+    fs::create_dir_all(models_dir)?;
+    let target = asset::active_pointer_path(models_dir);
+    let tmp = target.with_extension("json.tmp");
+    let encoded = serde_json::to_vec_pretty(pointer)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    fs::write(&tmp, encoded)?;
+    fs::rename(&tmp, &target)?;
+    Ok(())
+}
+
+/// Returns the prior bundle digests that must be retained until one cold reopen succeeds.
 #[must_use]
-pub fn fraction(
-    done: u64,
-    total: u64,
-    vision: bool,
-    adapter_fetching: bool,
-    adapter_only: bool,
-) -> Option<f32> {
-    let (before, after) = if vision || adapter_fetching && adapter_only {
-        (0, 0)
-    } else if adapter_fetching {
-        (asset::model().bytes, 0)
-    } else {
-        (0, asset::adapter().map_or(0, |adapter| adapter.bytes))
+pub fn retained_digests(pointer: Option<&ActiveBundlePointer>) -> BTreeSet<String> {
+    let Some(pointer) = pointer else {
+        return BTreeSet::new();
     };
-    (total > 0).then(|| ((done + before) as f32 / (total + before + after) as f32).clamp(0.0, 1.0))
+    let mut retained = BTreeSet::new();
+    if !pointer.cold_reopened
+        && let Some(prior) = &pointer.prior
+    {
+        retained.extend(prior.digests());
+    }
+    retained
 }
 
-/// What the core remembers between a plan and a transfer's end.
-#[derive(Default)]
-pub struct State {
-    cellular_ok: AtomicBool,
-    adapter_fetching: AtomicBool,
-    adapter_only: AtomicBool,
-    reload_pending: AtomicBool,
-    on_previous: AtomicBool,
-    models_dir: Mutex<String>,
+/// Marks the active bundle as having survived a cold reopen, releasing the prior rollback bundle
+/// so superseded digests become eligible for deletion.
+pub fn mark_cold_reopen(models_dir: &Path) -> Option<ActiveBundlePointer> {
+    let mut pointer = read_active_pointer(models_dir)?;
+    if !pointer.cold_reopened || pointer.prior.is_some() {
+        pointer.cold_reopened = true;
+        pointer.prior = None;
+        let _ = write_active_pointer_atomic(models_dir, &pointer);
+    }
+    Some(pointer)
 }
 
-fn file_of(asset: Asset, allow: bool, waits: bool) -> wire::AssistFile {
+/// Verifies SHA-256 digests and runs a bounded self-test before atomically flipping
+/// `active_bundle.json`.
+///
+/// On adapter verification or self-test failure, falls back in order:
+/// 1. Prior working bundle (if all files exist on disk and pass verification + self-test).
+/// 2. Compatible bundle from `compatible` (if all files exist on disk and pass).
+/// 3. Detached `(base, mmproj)` with `adapter_sha256: None` (`lora_scale = 0.0`).
+///
+/// # Errors
+/// Returns a diagnostic error if neither the target bundle nor any fallback can be verified.
+pub fn activate_bundle(
+    models_dir: &Path,
+    spec: &BundleSpec,
+    compatible: &[BundleSpec],
+    host: &ModelHost,
+) -> Result<ActiveBundlePointer, String> {
+    let existing = read_active_pointer(models_dir);
+
+    let base_ok = verify_asset(models_dir, &spec.base);
+    let mmproj_ok = verify_asset(models_dir, &spec.mmproj);
+
+    if base_ok && mmproj_ok {
+        if let Some(adapter) = &spec.adapter {
+            let adapter_verified = verify_asset(models_dir, &adapter.asset);
+            if adapter_verified
+                && self_test_passes(
+                    models_dir,
+                    &spec.base.sha256,
+                    &spec.mmproj.sha256,
+                    Some(&adapter.asset.sha256),
+                    host,
+                )
+            {
+                return commit_pointer(
+                    models_dir,
+                    existing,
+                    ActiveBundlePointer {
+                        protocol_hash: spec.protocol_hash.clone(),
+                        base_sha256: spec.base.sha256.clone(),
+                        mmproj_sha256: spec.mmproj.sha256.clone(),
+                        adapter_sha256: Some(adapter.asset.sha256.clone()),
+                        prior: None,
+                        cold_reopened: false,
+                    },
+                );
+            }
+            // Adapter failed SHA-256 or self-test: try prior working bundle or compatible bundle first.
+            if let Some(fallback) =
+                try_prior_or_compatible(models_dir, existing.as_ref(), compatible, host)
+            {
+                return commit_pointer(models_dir, existing, fallback);
+            }
+            // Otherwise fall back to detached (base, mmproj) at lora_scale = 0.0.
+            if self_test_passes(
+                models_dir,
+                &spec.base.sha256,
+                &spec.mmproj.sha256,
+                None,
+                host,
+            ) {
+                return commit_pointer(
+                    models_dir,
+                    existing,
+                    ActiveBundlePointer {
+                        protocol_hash: spec.protocol_hash.clone(),
+                        base_sha256: spec.base.sha256.clone(),
+                        mmproj_sha256: spec.mmproj.sha256.clone(),
+                        adapter_sha256: None,
+                        prior: None,
+                        cold_reopened: false,
+                    },
+                );
+            }
+            return Err(
+                "bundle adapter and detached base fallback both failed self-test".to_owned(),
+            );
+        }
+
+        if self_test_passes(
+            models_dir,
+            &spec.base.sha256,
+            &spec.mmproj.sha256,
+            None,
+            host,
+        ) {
+            return commit_pointer(
+                models_dir,
+                existing,
+                ActiveBundlePointer {
+                    protocol_hash: spec.protocol_hash.clone(),
+                    base_sha256: spec.base.sha256.clone(),
+                    mmproj_sha256: spec.mmproj.sha256.clone(),
+                    adapter_sha256: None,
+                    prior: None,
+                    cold_reopened: false,
+                },
+            );
+        }
+    }
+
+    if let Some(fallback) = try_prior_or_compatible(models_dir, existing.as_ref(), compatible, host)
+    {
+        return commit_pointer(models_dir, existing, fallback);
+    }
+
+    Err("bundle verification or self-test failed with no working fallback".to_owned())
+}
+
+fn try_prior_or_compatible(
+    models_dir: &Path,
+    existing: Option<&ActiveBundlePointer>,
+    compatible: &[BundleSpec],
+    host: &ModelHost,
+) -> Option<ActiveBundlePointer> {
+    if let Some(prev) = existing
+        && verify_digest_file(models_dir, &prev.base_sha256)
+        && verify_digest_file(models_dir, &prev.mmproj_sha256)
+        && prev
+            .adapter_sha256
+            .as_deref()
+            .is_none_or(|sha| verify_digest_file(models_dir, sha))
+        && self_test_passes(
+            models_dir,
+            &prev.base_sha256,
+            &prev.mmproj_sha256,
+            prev.adapter_sha256.as_deref(),
+            host,
+        )
+    {
+        return Some(ActiveBundlePointer {
+            prior: None,
+            cold_reopened: prev.cold_reopened,
+            ..prev.clone()
+        });
+    }
+
+    for compat in compatible {
+        if verify_asset(models_dir, &compat.base)
+            && verify_asset(models_dir, &compat.mmproj)
+            && compat
+                .adapter
+                .as_ref()
+                .is_none_or(|a| verify_asset(models_dir, &a.asset))
+        {
+            let adapter_sha = compat.adapter.as_ref().map(|a| a.asset.sha256.as_str());
+            if self_test_passes(
+                models_dir,
+                &compat.base.sha256,
+                &compat.mmproj.sha256,
+                adapter_sha,
+                host,
+            ) {
+                return Some(ActiveBundlePointer {
+                    protocol_hash: compat.protocol_hash.clone(),
+                    base_sha256: compat.base.sha256.clone(),
+                    mmproj_sha256: compat.mmproj.sha256.clone(),
+                    adapter_sha256: adapter_sha.map(str::to_owned),
+                    prior: None,
+                    cold_reopened: false,
+                });
+            }
+        }
+    }
+    None
+}
+
+fn commit_pointer(
+    models_dir: &Path,
+    existing: Option<ActiveBundlePointer>,
+    mut next: ActiveBundlePointer,
+) -> Result<ActiveBundlePointer, String> {
+    if let Some(prev) = existing
+        && !prev.same_assets(&next)
+    {
+        next.prior = Some(Box::new(ActiveBundlePointer {
+            prior: None,
+            cold_reopened: true,
+            ..prev
+        }));
+        next.cold_reopened = false;
+    }
+    write_active_pointer_atomic(models_dir, &next)
+        .map_err(|e| format!("writing active_bundle.json: {e}"))?;
+    Ok(next)
+}
+
+fn verify_asset(models_dir: &Path, pin: &AssetPin) -> bool {
+    verify_digest_file(models_dir, &pin.sha256)
+}
+
+fn verify_digest_file(models_dir: &Path, expected_sha256: &str) -> bool {
+    let path = asset::digest_path(models_dir, expected_sha256);
+    sha256_file(&path).is_ok_and(|actual| actual == expected_sha256)
+}
+
+fn self_test_passes(
+    models_dir: &Path,
+    base_sha: &str,
+    mmproj_sha: &str,
+    adapter_sha: Option<&str>,
+    host: &ModelHost,
+) -> bool {
+    if !host.has_engine() {
+        return true;
+    }
+    let paths = asset::bundle_paths(models_dir, base_sha, mmproj_sha, adapter_sha, None);
+    host.self_test(&paths)
+        .is_ok_and(|report| report.text_ok && report.vision_ok)
+}
+
+fn file_of(asset: &AssetPin, allow: bool, waits: bool) -> wire::AssistFile {
     wire::AssistFile {
-        url: asset.url.to_owned(),
-        file_name: asset.file_name.to_owned(),
-        sha256: asset.sha256.to_owned(),
+        url: asset.url.clone(),
+        file_name: asset::digest_file_name(&asset.sha256),
+        sha256: asset.sha256.clone(),
         bytes: asset.bytes,
         allow_mobile_data: allow,
         waits_for_wifi: waits,
+        digest: asset.sha256.clone(),
     }
+}
+
+/// Core state remembered between `AssistPlanRequest`, `AssistFinishedRequest`, and `AssistOpenedRequest`.
+#[derive(Default)]
+pub struct State {
+    cellular_ok: AtomicBool,
+    reload_pending: AtomicBool,
+    models_dir: Mutex<String>,
 }
 
 impl State {
@@ -295,31 +455,6 @@ impl State {
         }
     }
 
-    /// An adapter landed: it loads with the model at once, unless a turn is running; then when the
-    /// chat opens again.
-    pub fn adapter_landed(&self, turn_running: bool) -> bool {
-        if turn_running {
-            self.reload_pending.store(true, Ordering::SeqCst);
-            false
-        } else {
-            true
-        }
-    }
-
-    /// The chat opened: whether a held-back reload happens now.
-    pub fn take_reload(&self, turn_running: bool) -> bool {
-        !turn_running && self.reload_pending.swap(false, Ordering::SeqCst)
-    }
-
-    pub fn set_on_previous(&self, on: bool) {
-        self.on_previous.store(on, Ordering::SeqCst);
-    }
-
-    #[must_use]
-    pub fn on_previous(&self) -> bool {
-        self.on_previous.load(Ordering::SeqCst)
-    }
-
     pub fn note_cellular(&self, allow: bool) {
         self.cellular_ok.store(allow, Ordering::SeqCst);
     }
@@ -329,596 +464,648 @@ impl State {
         self.cellular_ok.load(Ordering::SeqCst)
     }
 
-    pub fn note_fetching(&self, adapter: bool, adapter_only: bool) {
-        self.adapter_fetching.store(adapter, Ordering::SeqCst);
-        self.adapter_only.store(adapter_only, Ordering::SeqCst);
+    pub fn mark_reload_pending(&self, turn_running: bool) -> bool {
+        if turn_running {
+            self.reload_pending.store(true, Ordering::SeqCst);
+            false
+        } else {
+            true
+        }
     }
 
-    pub fn take_adapter_fetching(&self) -> bool {
-        self.adapter_fetching.swap(false, Ordering::SeqCst)
+    pub fn take_reload(&self, turn_running: bool) -> bool {
+        !turn_running && self.reload_pending.swap(false, Ordering::SeqCst)
     }
 
-    /// The plan for `intent`: where the files stand, and what to fetch.
+    /// Computes a pure digest-diff [`wire::AssistPlan`] for `target` against `models_dir`.
     #[must_use]
-    pub fn plan(
+    pub fn plan_for_spec(
         &self,
-        standing: &Standing,
+        target: &BundleSpec,
+        compatible: &[BundleSpec],
+        models_dir: &str,
         facts: &Facts,
         intent: wire::AssistIntent,
         data: Data,
-        models_dir: &str,
     ) -> wire::AssistPlan {
-        use wire::AssistIntent as I;
         self.set_dir(models_dir);
-        self.set_on_previous(standing.on_previous());
-        let mut plan = wire::AssistPlan {
-            stand: match standing.stand {
-                Stand::NeedsModel { .. } => wire::AssistStand::NeedsModel,
-                Stand::UseCurrent => wire::AssistStand::UseCurrent,
-                Stand::UsePrevious => wire::AssistStand::UsePrevious,
-            } as i32,
-            update_needed: matches!(
-                standing.stand,
-                Stand::NeedsModel {
-                    update_needed: true
-                }
-            ),
-            offer: match standing.offer {
-                None => wire::AssistOffer::Unspecified,
-                Some(Offer::Model) => wire::AssistOffer::Model,
-                Some(Offer::AdapterOnly) => wire::AssistOffer::AdapterOnly,
-            } as i32,
-            offer_bytes: standing.offer.map_or(0, Offer::bytes),
-            delete: standing.delete.clone(),
-            load_path: standing
-                .model()
-                .map(|model| asset::path(models_dir, &model))
-                .unwrap_or_default(),
-            ..wire::AssistPlan::default()
-        };
-        let (files, need, first) = match intent {
-            I::Download if matches!(standing.stand, Stand::NeedsModel { .. }) => {
-                (files_for(None), asset::assistant_bytes(), true)
-            }
-            I::Update if standing.offer.is_some() => (
-                files_for(standing.offer),
-                standing.offer.map_or(0, Offer::bytes),
+        let dir = Path::new(models_dir);
+        let on_disk = scan_digests(dir);
+        let pointer = read_active_pointer(dir);
+        let retained = retained_digests(pointer.as_ref());
+        let transition: BundlePlan = plan_bundle_transition(target, &on_disk, &retained);
+
+        let active_usable = pointer.as_ref().is_some_and(|p| {
+            on_disk.contains(&p.base_sha256) && on_disk.contains(&p.mmproj_sha256)
+        });
+        let compat_on_disk = compatible
+            .iter()
+            .find(|c| on_disk.contains(&c.base.sha256) && on_disk.contains(&c.mmproj.sha256));
+
+        let (stand, load_path, update_needed) = if transition.ready {
+            (
+                wire::AssistStand::UseCurrent,
+                asset::digest_path(dir, &target.base.sha256)
+                    .to_string_lossy()
+                    .into_owned(),
                 false,
-            ),
-            _ => return plan,
+            )
+        } else if active_usable {
+            let base = &pointer.as_ref().expect("checked").base_sha256;
+            (
+                wire::AssistStand::UsePrevious,
+                asset::digest_path(dir, base).to_string_lossy().into_owned(),
+                false,
+            )
+        } else if let Some(compat) = compat_on_disk {
+            (
+                wire::AssistStand::UsePrevious,
+                asset::digest_path(dir, &compat.base.sha256)
+                    .to_string_lossy()
+                    .into_owned(),
+                false,
+            )
+        } else {
+            (
+                wire::AssistStand::NeedsModel,
+                String::new(),
+                !on_disk.is_empty(),
+            )
         };
-        match decide(facts, files, need, data, self.cellular_ok(), first) {
-            Verdict::NoMemory => plan.refusal = wire::AssistPlanRefusal::NoMemory as i32,
-            Verdict::NoSpace { need, free } => {
-                plan.refusal = wire::AssistPlanRefusal::NoSpace as i32;
-                plan.need_bytes = need;
-                plan.free_bytes = free;
-            }
-            Verdict::AskMobileData => {
-                plan.refusal = wire::AssistPlanRefusal::AskMobileData as i32;
-            }
-            Verdict::Fetch {
-                files,
-                allow_mobile_data,
-                waits_for_wifi,
-            } => {
-                self.note_cellular(allow_mobile_data);
-                let adapter_only =
-                    standing.offer == Some(Offer::AdapterOnly) && intent == I::Update;
-                self.note_fetching(adapter_only, adapter_only);
-                plan.fetch = files
-                    .into_iter()
-                    .map(|file| file_of(file, allow_mobile_data, waits_for_wifi))
-                    .collect();
+
+        let delete: Vec<String> = if transition.ready {
+            transition
+                .prune_digests
+                .iter()
+                .map(|d| asset::digest_file_name(d))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let (offer, offer_bytes) = if transition.ready {
+            (wire::AssistOffer::Unspecified, 0)
+        } else {
+            (wire::AssistOffer::Bundle, transition.fetch_bytes)
+        };
+
+        let mut plan = wire::AssistPlan {
+            stand: stand as i32,
+            load_path,
+            offer: offer as i32,
+            offer_bytes,
+            delete,
+            fetch: Vec::new(),
+            refusal: wire::AssistPlanRefusal::Unspecified as i32,
+            need_bytes: 0,
+            free_bytes: 0,
+            reload: false,
+            update_needed,
+        };
+
+        let wants_fetch = matches!(
+            intent,
+            wire::AssistIntent::Download | wire::AssistIntent::Update
+        ) && !transition.fetch.is_empty();
+        if !wants_fetch {
+            return plan;
+        }
+
+        if facts.too_little_memory() {
+            plan.refusal = wire::AssistPlanRefusal::NoMemory as i32;
+            return plan;
+        }
+        if facts.too_little_space(transition.fetch_bytes) {
+            plan.refusal = wire::AssistPlanRefusal::NoSpace as i32;
+            plan.need_bytes = transition.fetch_bytes;
+            plan.free_bytes = facts.free_bytes;
+            return plan;
+        }
+        let allow = match data {
+            Data::Allow => true,
+            Data::WaitForWifi => false,
+            Data::Keep => self.cellular_ok(),
+        };
+        let first = stand == wire::AssistStand::NeedsModel;
+        if first && facts.network == Network::Cellular && !allow && data == Data::Keep {
+            plan.refusal = wire::AssistPlanRefusal::AskMobileData as i32;
+            return plan;
+        }
+        self.note_cellular(allow);
+        let waits = !allow && matches!(facts.network, Network::Cellular | Network::Offline);
+        plan.fetch = transition
+            .fetch
+            .iter()
+            .map(|pin| file_of(pin, allow, waits))
+            .collect();
+        plan
+    }
+
+    /// Computes a digest-diff plan against the committed `model.json`.
+    #[must_use]
+    pub fn plan(
+        &self,
+        models_dir: &str,
+        facts: &Facts,
+        intent: wire::AssistIntent,
+        data: Data,
+    ) -> wire::AssistPlan {
+        self.plan_for_spec(
+            asset::current_bundle(),
+            asset::compatible_bundles(),
+            models_dir,
+            facts,
+            intent,
+            data,
+        )
+    }
+
+    /// Handles `AssistFinishedRequest`: activates bundle if all digests are present and verified,
+    /// deferring reload if a turn is currently running.
+    #[must_use]
+    pub fn finished(
+        &self,
+        ok: bool,
+        models_dir: &str,
+        facts: &Facts,
+        turn_running: bool,
+        host: &ModelHost,
+    ) -> wire::AssistPlan {
+        self.set_dir(models_dir);
+        let target = asset::current_bundle();
+        let compat = asset::compatible_bundles();
+        let mut plan = self.plan_for_spec(
+            target,
+            compat,
+            models_dir,
+            facts,
+            wire::AssistIntent::Status,
+            Data::Keep,
+        );
+        if ok && plan.offer == wire::AssistOffer::Unspecified as i32 {
+            let dir = Path::new(models_dir);
+            if let Ok(active) = activate_bundle(dir, target, compat, host) {
+                let reload_now = self.mark_reload_pending(turn_running);
+                plan.reload = reload_now;
+                plan.load_path = if reload_now {
+                    asset::digest_path(dir, &active.base_sha256)
+                        .to_string_lossy()
+                        .into_owned()
+                } else {
+                    String::new()
+                };
             }
         }
         plan
     }
 
-    /// A transfer ended.
+    /// Handles `AssistOpenedRequest`: marks cold reopen (releasing prior rollback bundle) and
+    /// drains any deferred reload.
     #[must_use]
-    pub fn finished(
-        &self,
-        which: wire::AssistFinishedWhich,
-        ok: bool,
-        standing: impl Fn() -> Standing,
-        facts: &Facts,
-        models_dir: &str,
-        turn_running: bool,
-    ) -> wire::AssistPlan {
-        use wire::AssistFinishedWhich as W;
+    pub fn opened(&self, models_dir: &str, turn_running: bool) -> wire::AssistPlan {
         self.set_dir(models_dir);
-        let was_adapter = self.take_adapter_fetching();
-        let mut standing_now = standing();
-        match which {
-            W::Vision => wire::AssistPlan::default(),
-            W::Adapter => {
-                let now = self.adapter_landed(turn_running);
-                self.plan_after(&mut standing_now, now && ok, models_dir)
-            }
-            _ if !ok => {
-                // A model that did not arrive is a model to fetch again.
-                self.plan(
-                    &standing_now,
-                    facts,
-                    wire::AssistIntent::Status,
-                    Data::Keep,
-                    models_dir,
-                )
-            }
-            _ => {
-                // The model arrived. Its adapter is fetched next when the release ships one, none
-                // is on the phone and there is room; otherwise the model loads as it is.
-                let owed = !was_adapter
-                    && asset::adapter().is_some_and(|adapter| {
-                        standing_now.offer == Some(Offer::AdapterOnly)
-                            && !facts.too_little_space(adapter.bytes)
-                    });
-                let mut plan = self.plan(
-                    &standing_now,
-                    facts,
-                    wire::AssistIntent::Status,
-                    Data::Keep,
-                    models_dir,
-                );
-                if owed && let Some(adapter) = asset::adapter() {
-                    self.note_fetching(true, false);
-                    let allow = self.cellular_ok();
-                    let waits =
-                        !allow && matches!(facts.network, Network::Cellular | Network::Offline);
-                    plan.fetch = vec![file_of(adapter, allow, waits)];
-                    plan.load_path = String::new();
-                }
-                plan
-            }
-        }
-    }
-
-    fn plan_after(
-        &self,
-        standing: &mut Standing,
-        reload_now: bool,
-        models_dir: &str,
-    ) -> wire::AssistPlan {
+        let dir = Path::new(models_dir);
+        let _ = mark_cold_reopen(dir);
         let mut plan = self.plan(
-            standing,
+            models_dir,
             &Facts::default(),
             wire::AssistIntent::Status,
             Data::Keep,
-            models_dir,
         );
-        plan.reload = reload_now;
-        if !reload_now {
+        plan.reload = self.take_reload(turn_running);
+        if !plan.reload {
             plan.load_path = String::new();
         }
         plan
     }
 }
 
+// ---------------------------------------------------------------------------
+// Self-contained FIPS 180-4 SHA-256 (avoids adding `sha2` crate dependency).
+// ---------------------------------------------------------------------------
+
+const K: [u32; 64] = [
+    0x428a_2f98,
+    0x7137_4491,
+    0xb5c0_fbcf,
+    0xe9b5_dba5,
+    0x3956_c25b,
+    0x59f1_11f1,
+    0x923f_82a4,
+    0xab1c_5ed5,
+    0xd807_aa98,
+    0x1283_5b01,
+    0x2431_85be,
+    0x550c_7dc3,
+    0x72be_5d74,
+    0x80de_b1fe,
+    0x9bdc_06a7,
+    0xc19b_f174,
+    0xe49b_69c1,
+    0xefbe_4786,
+    0x0fc1_9dc6,
+    0x240c_a1cc,
+    0x2de9_2c6f,
+    0x4a74_84aa,
+    0x5cb0_a9dc,
+    0x76f9_88da,
+    0x983e_5152,
+    0xa831_c66d,
+    0xb003_27c8,
+    0xbf59_7fc7,
+    0xc6e0_0bf3,
+    0xd5a7_9147,
+    0x06ca_6351,
+    0x1429_2967,
+    0x27b7_0a85,
+    0x2e1b_2138,
+    0x4d2c_6dfc,
+    0x5338_0d13,
+    0x650a_7354,
+    0x766a_0abb,
+    0x81c2_c92e,
+    0x9272_2c85,
+    0xa2bf_e8a1,
+    0xa81a_664b,
+    0xc24b_8b70,
+    0xc76c_51a3,
+    0xd192_e819,
+    0xd699_0624,
+    0xf40e_3585,
+    0x106a_a070,
+    0x19a4_c116,
+    0x1e37_6c08,
+    0x2748_774c,
+    0x34b0_bcb5,
+    0x391c_0cb3,
+    0x4ed8_aa4a,
+    0x5b9c_ca4f,
+    0x682e_6ff3,
+    0x748f_82ee,
+    0x78a5_636f,
+    0x84c8_7814,
+    0x8cc7_0208,
+    0x90be_fffa,
+    0xa450_6ceb,
+    0xbef9_a3f7,
+    0xc671_78f2,
+];
+
+struct Sha256 {
+    state: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_bits: u64,
+}
+
+impl Sha256 {
+    const fn new() -> Self {
+        Self {
+            state: [
+                0x6a09_e667,
+                0xbb67_ae85,
+                0x3c6e_f372,
+                0xa54f_f53a,
+                0x510e_527f,
+                0x9b05_688c,
+                0x1f83_d9ab,
+                0x5be0_cd19,
+            ],
+            buf: [0; 64],
+            buf_len: 0,
+            total_bits: 0,
+        }
+    }
+
+    fn compress(&mut self, block: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                block[i * 4],
+                block[i * 4 + 1],
+                block[i * 4 + 2],
+                block[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        for (slot, delta) in self.state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+            *slot = slot.wrapping_add(delta);
+        }
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_bits = self.total_bits.wrapping_add((data.len() as u64) * 8);
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                let block = self.buf;
+                self.compress(&block);
+                self.buf_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&data[..64]);
+            self.compress(&block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
+    }
+
+    fn finalize_hex(mut self) -> String {
+        let mut pad = [0u8; 64];
+        pad[0] = 0x80;
+        let pad_len = if self.buf_len < 56 {
+            56 - self.buf_len
+        } else {
+            120 - self.buf_len
+        };
+        let total = self.total_bits;
+        self.update(&pad[..pad_len.min(64)]);
+        if pad_len > 64 {
+            self.update(&[0u8; 64][..pad_len - 64]);
+        }
+        let len_bytes = total.to_be_bytes();
+        // Append bit length without altering total_bits.
+        self.buf[56..64].copy_from_slice(&len_bytes);
+        let block = self.buf;
+        self.compress(&block);
+        let mut out = [0u8; 32];
+        for (i, word) in self.state.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        hex::encode(out)
+    }
+}
+
+/// Computes lowercase hex SHA-256 of an in-memory byte slice.
+#[must_use]
+pub fn sha256_bytes(data: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finalize_hex()
+}
+
+/// Computes lowercase hex SHA-256 of a file on disk using buffered streaming reads.
+///
+/// # Errors
+/// Returns an I/O error if the file cannot be opened or read.
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize_hex())
+}
+
 #[cfg(test)]
 mod tests {
-    use centraid_assist::record::{Adapter, Entry, Record, held_for};
+    use std::sync::Arc;
+
+    use centraid_assist::bundle::AdapterLineage;
+    use centraid_assist::model::{
+        BundlePaths, EngineHandle, GenerateOutput, GenerateRequest, Model, ModelError, ModelLoader,
+    };
 
     use super::*;
 
-    const ADAPTER_FILE: &str = "centraid-adapter-dddddddddddd.gguf";
+    struct StubModel {
+        has_adapter: bool,
+        fail_with_adapter: bool,
+    }
 
-    fn window_record() -> Record {
-        let current = centraid_assist::record::record().current;
-        let entry = |file: &str, sha: &str, bytes: u64| Entry {
-            url: format!(
-                "https://huggingface.co/x/y/resolve/{}/{file}",
-                "a".repeat(40)
-            ),
-            file_name: file.to_owned(),
-            sha256: sha.repeat(64),
-            bytes,
-            ..current.clone()
-        };
-        Record {
-            adapter: None,
-            current: entry("New-Q4_0.gguf", "b", 604_000_000),
-            previous: Some(entry("Old-Q4_0.gguf", "c", 563_000_000)),
+    impl Model for StubModel {
+        fn generate(
+            &self,
+            _request: &GenerateRequest,
+            _on_token: &mut dyn FnMut(&str),
+        ) -> Result<GenerateOutput, ModelError> {
+            if self.has_adapter && self.fail_with_adapter {
+                return Err(ModelError::Engine("bad adapter weights".to_owned()));
+            }
+            Ok(GenerateOutput {
+                text: "ok".to_owned(),
+                decision_prob: Some(0.99),
+                tokens_generated: 1,
+            })
+        }
+
+        fn has_vision(&self) -> bool {
+            true
+        }
+
+        fn has_adapter(&self) -> bool {
+            self.has_adapter
         }
     }
 
-    fn adapter_record() -> Record {
-        let mut record = window_record();
-        record.adapter = Some(Adapter {
+    struct StubLoader {
+        fail_with_adapter: bool,
+    }
+
+    impl ModelLoader for StubLoader {
+        fn load(&self, paths: &BundlePaths) -> Result<EngineHandle, ModelError> {
+            Ok(Arc::new(StubModel {
+                has_adapter: paths.adapter_path.is_some(),
+                fail_with_adapter: self.fail_with_adapter,
+            }))
+        }
+    }
+
+    fn write_asset(dir: &Path, content: &[u8]) -> AssetPin {
+        let sha = sha256_bytes(content);
+        fs::write(asset::digest_path(dir, &sha), content).expect("writes asset");
+        AssetPin {
             url: format!(
-                "https://huggingface.co/x/adapter/resolve/{}/a.gguf",
+                "https://huggingface.co/x/y/resolve/{}/{sha}.gguf",
                 "a".repeat(40)
             ),
-            file_name: "a.gguf".to_owned(),
-            sha256: "d".repeat(64),
-            bytes: 40_000_000,
-            base_sha256: record.current.sha256.clone(),
-            tools_hash: record.current.tools_hash.clone(),
-            prompt_hash: record.current.prompt_hash.clone(),
-            score: None,
-        });
-        record
+            file_name: asset::digest_file_name(&sha),
+            sha256: sha,
+            bytes: content.len() as u64,
+            special_tokens: vec!["<|im_end|>".to_owned()],
+            special_tokens_source: None,
+        }
     }
 
-    fn names(files: &[&str]) -> (bool, Vec<String>, Vec<String>) {
-        let prefix = centraid_assist::record::LOCAL_PREFIX;
-        let current = files.contains(&"New-Q4_0.gguf");
-        let others = files
-            .iter()
-            .filter(|name| **name != "New-Q4_0.gguf" && !name.starts_with(prefix))
-            .map(|name| (*name).to_owned())
-            .collect();
-        let adapters = files
-            .iter()
-            .filter(|name| name.starts_with(prefix))
-            .map(|name| (*name).to_owned())
-            .collect();
-        (current, others, adapters)
-    }
-
-    fn stand(files: &[&str]) -> Standing {
-        let (current, others, adapters) = names(files);
-        standing(current, &others, &adapters)
+    fn make_bundle(base: AssetPin, mmproj: AssetPin, adapter: Option<AssetPin>) -> BundleSpec {
+        BundleSpec {
+            protocol_hash: "proto-v0".to_owned(),
+            base: base.clone(),
+            mmproj,
+            adapter: adapter.map(|asset| AdapterLineage {
+                asset,
+                dataset_tag: "assist-data@v1".to_owned(),
+                dataset_sha256: "d".repeat(64),
+                heldout_tag: "assist-heldout@v1".to_owned(),
+                trained_catalog_hash: "cat-v0".to_owned(),
+                protocol_hash: "proto-v0".to_owned(),
+                base_sha256: base.sha256,
+                git_commit: "abc123".to_owned(),
+                seed: 1,
+                eval: None,
+            }),
+        }
     }
 
     #[test]
-    fn the_offer_cases_in_the_shared_fixture_hold() {
-        let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../contracts/assist/adapter-offer-cases.json"),
+    fn sha256_matches_fips_test_vectors() {
+        assert_eq!(
+            sha256_bytes(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_bytes(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn digest_diff_plan_quotes_only_missing_and_retains_prior_until_cold_reopen() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = write_asset(dir.path(), b"base-weights-v1");
+        let mmproj = write_asset(dir.path(), b"mmproj-weights-v1");
+        let old_adapter = write_asset(dir.path(), b"adapter-v1");
+        let new_adapter_bytes = b"adapter-v2";
+        let new_adapter_sha = sha256_bytes(new_adapter_bytes);
+        let new_adapter_pin = AssetPin {
+            url: format!(
+                "https://huggingface.co/x/y/resolve/{}/{new_adapter_sha}.gguf",
+                "a".repeat(40)
+            ),
+            file_name: asset::digest_file_name(&new_adapter_sha),
+            sha256: new_adapter_sha.clone(),
+            bytes: new_adapter_bytes.len() as u64,
+            special_tokens: Vec::new(),
+            special_tokens_source: None,
+        };
+
+        let host = ModelHost::new(Box::new(StubLoader {
+            fail_with_adapter: false,
+        }));
+        let b1 = make_bundle(base.clone(), mmproj.clone(), Some(old_adapter.clone()));
+        let active1 = activate_bundle(dir.path(), &b1, &[], &host).expect("activates v1");
+        assert_eq!(
+            active1.adapter_sha256.as_deref(),
+            Some(old_adapter.sha256.as_str())
+        );
+
+        // Plan transition to b2: base and mmproj are already on disk -> only new_adapter is quoted!
+        let b2 = make_bundle(base.clone(), mmproj.clone(), Some(new_adapter_pin.clone()));
+        let state = State::default();
+        let plan = state.plan_for_spec(
+            &b2,
+            &[],
+            dir.path().to_str().unwrap(),
+            &Facts {
+                network: Network::Wifi,
+                free_bytes: 10_000_000_000,
+                memory_bytes: 6_000_000_000,
+            },
+            wire::AssistIntent::Update,
+            Data::Keep,
+        );
+        assert_eq!(plan.offer, wire::AssistOffer::Bundle as i32);
+        assert_eq!(plan.offer_bytes, new_adapter_pin.bytes);
+        assert_eq!(plan.fetch.len(), 1);
+        assert_eq!(plan.fetch[0].digest, new_adapter_sha);
+
+        // Land new adapter and activate b2: prior bundle (old_adapter) is retained until cold reopen.
+        fs::write(
+            asset::digest_path(dir.path(), &new_adapter_sha),
+            new_adapter_bytes,
         )
         .unwrap();
-        let all: serde_json::Value = serde_json::from_str(&text).unwrap();
-        for case in all["cases"].as_array().unwrap() {
-            let name = case["name"].as_str().unwrap();
-            let files: Vec<&str> = case["files"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|file| file.as_str().unwrap())
-                .collect();
-            held_for(adapter_record(), || {
-                let standing = stand(&files);
-                assert_eq!(standing.offer.is_some(), case["row"], "{name}");
-                if let Some(offer) = standing.offer {
-                    let quote = case["row_size"].as_str().unwrap_or("40.0 MB");
-                    let bytes = offer.bytes();
-                    let text = if bytes >= 100_000_000 {
-                        format!("{} MB", bytes / 1_000_000)
-                    } else {
-                        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
-                    };
-                    assert_eq!(text, quote, "{name}");
-                }
-                let want: Vec<String> = case["deleted"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|file| file.as_str().unwrap().to_owned())
-                    .collect();
-                assert_eq!(standing.delete, want, "{name}");
-            });
-        }
+        let active2 = activate_bundle(dir.path(), &b2, &[], &host).expect("activates v2");
+        assert!(!active2.cold_reopened);
+        assert!(active2.prior.is_some());
+
+        let before_reopen = state.plan_for_spec(
+            &b2,
+            &[],
+            dir.path().to_str().unwrap(),
+            &Facts::default(),
+            wire::AssistIntent::Status,
+            Data::Keep,
+        );
+        assert!(
+            before_reopen.delete.is_empty(),
+            "prior bundle digest is retained across cold reopen"
+        );
+
+        // After cold reopen, superseded old_adapter appears in AssistPlan.delete.
+        mark_cold_reopen(dir.path()).expect("marks cold reopen");
+        let after_reopen = state.plan_for_spec(
+            &b2,
+            &[],
+            dir.path().to_str().unwrap(),
+            &Facts::default(),
+            wire::AssistIntent::Status,
+            Data::Keep,
+        );
+        assert_eq!(
+            after_reopen.delete,
+            vec![asset::digest_file_name(&old_adapter.sha256)]
+        );
     }
 
     #[test]
-    fn the_model_before_the_current_one_keeps_working_and_nothing_is_deleted_yet() {
-        held_for(window_record(), || {
-            let standing = stand(&["Old-Q4_0.gguf"]);
-            assert!(standing.on_previous());
-            assert_eq!(standing.offer, Some(Offer::Model));
-            assert_eq!(standing.model().unwrap().file_name, "Old-Q4_0.gguf");
-            assert!(standing.delete.is_empty());
-        });
-    }
+    fn bad_adapter_falls_back_to_detached_base_and_mmproj() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = write_asset(dir.path(), b"base-weights");
+        let mmproj = write_asset(dir.path(), b"mmproj-weights");
+        let bad_adapter = write_asset(dir.path(), b"bad-adapter-weights");
+        let spec = make_bundle(base.clone(), mmproj.clone(), Some(bad_adapter));
 
-    #[test]
-    fn once_the_current_model_is_in_use_the_old_files_beside_it_go() {
-        held_for(window_record(), || {
-            let standing = stand(&["New-Q4_0.gguf", "Old-Q4_0.gguf", "Ancient-Q4_0.gguf"]);
-            assert_eq!(standing.stand, Stand::UseCurrent);
-            assert_eq!(standing.offer, None);
-            assert_eq!(standing.delete, ["Old-Q4_0.gguf", "Ancient-Q4_0.gguf"]);
-        });
-    }
-
-    #[test]
-    fn a_model_older_than_the_window_says_an_update_is_needed_and_is_not_deleted_yet() {
-        held_for(window_record(), || {
-            let standing = stand(&["Ancient-Q4_0.gguf"]);
-            assert_eq!(
-                standing.stand,
-                Stand::NeedsModel {
-                    update_needed: true
-                }
-            );
-            assert!(standing.delete.is_empty());
-            assert_eq!(
-                stand(&[]).stand,
-                Stand::NeedsModel {
-                    update_needed: false
-                }
-            );
-        });
-    }
-
-    #[test]
-    fn an_adapter_alone_is_not_a_model_and_does_not_say_an_update_is_needed() {
-        held_for(adapter_record(), || {
-            assert_eq!(
-                stand(&[ADAPTER_FILE]).stand,
-                Stand::NeedsModel {
-                    update_needed: false
-                }
-            );
-        });
-    }
-
-    fn facts(network: Network, free: u64, memory: u64) -> Facts {
-        Facts {
-            network,
-            free_bytes: free,
-            memory_bytes: memory,
-        }
-    }
-
-    #[test]
-    fn the_quote_counts_the_adapter_so_a_phone_without_room_for_both_is_told_first() {
-        held_for(adapter_record(), || {
-            assert_eq!(asset::assistant_bytes(), 644_000_000);
-            let state = State::default();
-            let plan = state.plan(
-                &stand(&[]),
-                &facts(Network::Wifi, 620_000_000, 0),
-                wire::AssistIntent::Download,
-                Data::Keep,
-                "/m",
-            );
-            assert_eq!(plan.refusal, wire::AssistPlanRefusal::NoSpace as i32);
-            assert_eq!(
-                (plan.need_bytes, plan.free_bytes),
-                (644_000_000, 620_000_000)
-            );
-            assert!(
-                plan.fetch.is_empty(),
-                "nothing is fetched into a phone without room"
-            );
-        });
-    }
-
-    #[test]
-    fn an_unknown_amount_of_space_or_memory_is_not_too_little() {
-        held_for(window_record(), || {
-            let state = State::default();
-            let plan = state.plan(
-                &stand(&[]),
-                &facts(Network::Wifi, 0, 0),
-                wire::AssistIntent::Download,
-                Data::Keep,
-                "/m",
-            );
-            assert_eq!(plan.refusal, 0);
-            assert_eq!(plan.fetch.len(), 1);
-        });
-    }
-
-    #[test]
-    fn a_phone_with_too_little_memory_is_told_why_and_nothing_is_fetched() {
-        held_for(window_record(), || {
-            let plan = State::default().plan(
-                &stand(&[]),
-                &facts(Network::Wifi, 10_000_000_000, 3_000_000_000),
-                wire::AssistIntent::Download,
-                Data::Keep,
-                "/m",
-            );
-            assert_eq!(plan.refusal, wire::AssistPlanRefusal::NoMemory as i32);
-            assert!(plan.fetch.is_empty());
-        });
-    }
-
-    #[test]
-    fn on_mobile_data_the_member_is_asked_first_and_waiting_for_wifi_uses_none() {
-        held_for(window_record(), || {
-            let state = State::default();
-            let cellular = facts(Network::Cellular, 0, 0);
-            let asked = state.plan(
-                &stand(&[]),
-                &cellular,
-                wire::AssistIntent::Download,
-                Data::Keep,
-                "/m",
-            );
-            assert_eq!(asked.refusal, wire::AssistPlanRefusal::AskMobileData as i32);
-            assert!(asked.fetch.is_empty());
-
-            let waits = state.plan(
-                &stand(&[]),
-                &cellular,
-                wire::AssistIntent::Download,
-                Data::WaitForWifi,
-                "/m",
-            );
-            assert_eq!(waits.refusal, 0);
-            assert!(!waits.fetch[0].allow_mobile_data && waits.fetch[0].waits_for_wifi);
-
-            let spends = state.plan(
-                &stand(&[]),
-                &cellular,
-                wire::AssistIntent::Download,
-                Data::Allow,
-                "/m",
-            );
-            assert!(spends.fetch[0].allow_mobile_data && !spends.fetch[0].waits_for_wifi);
-            assert!(
-                state.cellular_ok(),
-                "the choice is kept for the next transfer"
-            );
-        });
-    }
-
-    #[test]
-    fn wifi_is_the_default_and_the_download_carries_no_permission_for_mobile_data() {
-        held_for(window_record(), || {
-            let plan = State::default().plan(
-                &stand(&[]),
-                &facts(Network::Wifi, 0, 0),
-                wire::AssistIntent::Download,
-                Data::Keep,
-                "/m",
-            );
-            let file = &plan.fetch[0];
-            assert_eq!(file.file_name, "New-Q4_0.gguf");
-            assert!(!file.allow_mobile_data && !file.waits_for_wifi);
-            assert_eq!(file.sha256, "b".repeat(64));
-        });
-    }
-
-    #[test]
-    fn nothing_is_fetched_until_the_member_taps_and_then_only_the_adapter() {
-        held_for(adapter_record(), || {
-            let state = State::default();
-            let standing = stand(&["New-Q4_0.gguf"]);
-            let status = state.plan(
-                &standing,
-                &Facts::default(),
-                wire::AssistIntent::Status,
-                Data::Keep,
-                "/m",
-            );
-            assert!(status.fetch.is_empty());
-            assert_eq!(status.offer, wire::AssistOffer::AdapterOnly as i32);
-            assert_eq!(status.offer_bytes, 40_000_000);
-            let update = state.plan(
-                &standing,
-                &Facts::default(),
-                wire::AssistIntent::Update,
-                Data::Keep,
-                "/m",
-            );
-            assert_eq!(update.fetch.len(), 1);
-            assert_eq!(update.fetch[0].file_name, ADAPTER_FILE);
-        });
-    }
-
-    #[test]
-    fn the_adapter_rides_after_the_model_and_a_missing_adapter_is_not_an_error() {
-        held_for(adapter_record(), || {
-            let state = State::default();
-            let first = state.plan(
-                &stand(&[]),
-                &Facts::default(),
-                wire::AssistIntent::Download,
-                Data::Keep,
-                "/m",
-            );
-            assert_eq!(
-                first
-                    .fetch
-                    .iter()
-                    .map(|f| f.file_name.as_str())
-                    .collect::<Vec<_>>(),
-                ["New-Q4_0.gguf"]
-            );
-
-            let after_model = state.finished(
-                wire::AssistFinishedWhich::Model,
-                true,
-                || stand(&["New-Q4_0.gguf"]),
-                &Facts::default(),
-                "/m",
-                false,
-            );
-            assert_eq!(
-                after_model.fetch[0].file_name, ADAPTER_FILE,
-                "the adapter follows its model"
-            );
-            assert!(
-                after_model.load_path.is_empty(),
-                "the model loads once the adapter is in"
-            );
-
-            let adapter_failed = state.finished(
-                wire::AssistFinishedWhich::Adapter,
-                false,
-                || stand(&["New-Q4_0.gguf"]),
-                &Facts::default(),
-                "/m",
-                false,
-            );
-            assert!(adapter_failed.fetch.is_empty());
-            assert_eq!(adapter_failed.refusal, 0, "the model runs alone");
-        });
-    }
-
-    #[test]
-    fn a_model_that_did_not_arrive_is_a_model_to_fetch_again() {
-        held_for(window_record(), || {
-            let state = State::default();
-            let plan = state.finished(
-                wire::AssistFinishedWhich::Model,
-                false,
-                || stand(&[]),
-                &Facts::default(),
-                "/m",
-                false,
-            );
-            assert_eq!(plan.stand, wire::AssistStand::NeedsModel as i32);
-            assert!(plan.load_path.is_empty());
-        });
-    }
-
-    #[test]
-    fn an_adapter_that_lands_under_a_running_turn_loads_when_the_chat_opens_again() {
-        held_for(adapter_record(), || {
-            let state = State::default();
-            let during = state.finished(
-                wire::AssistFinishedWhich::Adapter,
-                true,
-                || stand(&["New-Q4_0.gguf", ADAPTER_FILE]),
-                &Facts::default(),
-                "/m",
-                true,
-            );
-            assert!(!during.reload, "nothing reloads under a running turn");
-            assert!(
-                !state.take_reload(true),
-                "and the turn's end reloads nothing either"
-            );
-            assert!(
-                state.take_reload(false),
-                "the chat opening again loads, once"
-            );
-            assert!(!state.take_reload(false));
-        });
-    }
-
-    #[test]
-    fn an_adapter_that_lands_with_no_turn_running_loads_at_once() {
-        held_for(adapter_record(), || {
-            let plan = State::default().finished(
-                wire::AssistFinishedWhich::Adapter,
-                true,
-                || stand(&["New-Q4_0.gguf", ADAPTER_FILE]),
-                &Facts::default(),
-                "/m",
-                false,
-            );
-            assert!(plan.reload);
-            assert_eq!(plan.load_path, "/m/New-Q4_0.gguf");
-        });
-    }
-
-    #[test]
-    fn one_bar_runs_over_the_model_and_its_adapter() {
-        held_for(adapter_record(), || {
-            let model = fraction(302_000_000, 604_000_000, false, false, false).unwrap();
-            assert!((model - 302_000_000.0 / 644_000_000.0).abs() < 1e-6);
-            let adapter = fraction(20_000_000, 40_000_000, false, true, false).unwrap();
-            assert!((adapter - 624_000_000.0 / 644_000_000.0).abs() < 1e-6);
-            let alone = fraction(20_000_000, 40_000_000, false, true, true).unwrap();
-            assert!((alone - 0.5).abs() < 1e-6);
-            assert_eq!(fraction(1, 0, false, false, false), None);
-        });
+        let host = ModelHost::new(Box::new(StubLoader {
+            fail_with_adapter: true,
+        }));
+        let active = activate_bundle(dir.path(), &spec, &[], &host).expect("falls back");
+        assert_eq!(active.base_sha256, base.sha256);
+        assert_eq!(active.mmproj_sha256, mmproj.sha256);
+        assert_eq!(
+            active.adapter_sha256, None,
+            "detached fallback drops bad adapter"
+        );
     }
 }

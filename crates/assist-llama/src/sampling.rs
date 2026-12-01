@@ -85,6 +85,66 @@ pub fn pick(
     Some(pool[keep - 1].0)
 }
 
+/// Decision-token probability threshold below which conditional `beam=2` activates.
+pub const BEAM_PROB_THRESHOLD: f32 = 0.85;
+
+/// One candidate token with its raw logit and softmax probability.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScoredToken {
+    pub id: usize,
+    pub logit: f32,
+    pub prob: f32,
+}
+
+/// Computes numerically stable softmax probabilities over `candidates` and returns the top `k`.
+#[must_use]
+pub fn top_k_probs(candidates: &[(usize, f32)], k: usize) -> Vec<ScoredToken> {
+    if candidates.is_empty() || k == 0 {
+        return Vec::new();
+    }
+    let max_logit = candidates
+        .iter()
+        .map(|(_, l)| *l)
+        .fold(f32::NEG_INFINITY, f32::max);
+    if !max_logit.is_finite() {
+        return Vec::new();
+    }
+    let mut denom = 0.0f64;
+    for &(_, logit) in candidates {
+        if logit.is_finite() {
+            denom += f64::from(logit - max_logit).exp();
+        }
+    }
+    if denom <= 0.0 || !denom.is_finite() {
+        return Vec::new();
+    }
+    let mut pool: Vec<(usize, f32)> = candidates
+        .iter()
+        .copied()
+        .filter(|(_, l)| l.is_finite())
+        .collect();
+    let by_logit = |a: &(usize, f32), b: &(usize, f32)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
+    let take = k.min(pool.len());
+    if take < pool.len() {
+        pool.select_nth_unstable_by(take - 1, by_logit);
+        pool.truncate(take);
+    }
+    pool.sort_unstable_by(by_logit);
+    pool.into_iter()
+        .map(|(id, logit)| ScoredToken {
+            id,
+            logit,
+            prob: (f64::from(logit - max_logit).exp() / denom) as f32,
+        })
+        .collect()
+}
+
+/// Returns `true` when the first-token probability is below [`BEAM_PROB_THRESHOLD`].
+#[must_use]
+pub fn should_beam(decision_prob: Option<f32>) -> bool {
+    decision_prob.is_some_and(|p| p < BEAM_PROB_THRESHOLD)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

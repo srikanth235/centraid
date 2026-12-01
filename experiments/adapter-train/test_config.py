@@ -95,5 +95,11 @@ class ConfigTest(unittest.TestCase):
         self.assertRaises(config.ConfigError, config.loads, "{not json")
 
 
+    def test_vision_encoder_targets_are_refused(self):
+        for target in ("visual", "vision", "patch_embed", "merger", "mmproj"):
+            with self.assertRaisesRegex(config.ConfigError, "frozen"):
+                config.parse(job(lora={"targets": ["q_proj", target]}))
+
+
 if __name__ == "__main__":
     unittest.main()

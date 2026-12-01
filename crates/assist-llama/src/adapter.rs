@@ -16,6 +16,18 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
+/// Training lineage metadata stamped into an adapter's GGUF header (`centraid.*` keys).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GgufLineage {
+    pub protocol_hash: Option<String>,
+    pub base_sha256: Option<String>,
+    pub dataset_sha256: Option<String>,
+    pub dataset_tag: Option<String>,
+    pub heldout_tag: Option<String>,
+    pub trained_catalog_hash: Option<String>,
+    pub git_commit: Option<String>,
+}
+
 /// What an adapter file's header says.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdapterHeader {
@@ -25,6 +37,8 @@ pub struct AdapterHeader {
     pub alpha: Option<f32>,
     /// How many tensors the file holds: two per adapted module (`.lora_a`, `.lora_b`).
     pub tensors: u64,
+    /// Optional Centraid lineage metadata stamped into the header.
+    pub lineage: GgufLineage,
 }
 
 /// Why a file is not an adapter this engine can attach.
@@ -40,6 +54,14 @@ pub enum AdapterError {
     NotLora { adapter_type: String },
     /// A LoRA for another architecture than the loaded model's.
     WrongArchitecture { adapter: String, model: String },
+    /// A required `centraid.*` lineage key is absent from the GGUF header.
+    MissingLineage { field: &'static str },
+    /// A `centraid.*` lineage key does not match `model.json`.
+    LineageMismatch {
+        field: &'static str,
+        expected: String,
+        found: String,
+    },
 }
 
 impl std::fmt::Display for AdapterError {
@@ -58,6 +80,17 @@ impl std::fmt::Display for AdapterError {
             Self::WrongArchitecture { adapter, model } => write!(
                 f,
                 "the adapter was made for '{adapter}' and the model is '{model}'"
+            ),
+            Self::MissingLineage { field } => {
+                write!(f, "the adapter header is missing required key '{field}'")
+            }
+            Self::LineageMismatch {
+                field,
+                expected,
+                found,
+            } => write!(
+                f,
+                "the adapter header key '{field}' is '{found}', expected '{expected}'"
             ),
         }
     }
@@ -87,6 +120,55 @@ pub fn check(path: &Path, architecture: &str) -> Result<AdapterHeader, AdapterEr
     Ok(header)
 }
 
+/// Reads the `centraid.*` lineage keys from an adapter GGUF header without loading tensors.
+///
+/// # Errors
+/// Returns [`AdapterError`] if the file is unreadable or not a valid GGUF adapter.
+pub fn read_gguf_lineage(path: &Path) -> Result<GgufLineage, AdapterError> {
+    Ok(inspect(path)?.lineage)
+}
+
+/// Verifies `centraid.protocol_hash`, `centraid.base_sha256`, and `centraid.dataset_sha256` in the
+/// GGUF header at `path` against `expected` from `model.json`.
+///
+/// # Errors
+/// Returns [`AdapterError`] on unreadable/invalid GGUF or missing/mismatched lineage keys.
+pub fn verify_gguf_lineage(
+    path: &Path,
+    expected: &centraid_assist::bundle::AdapterLineage,
+) -> Result<GgufLineage, AdapterError> {
+    let lineage = read_gguf_lineage(path)?;
+    for (field, found, want) in [
+        (
+            "centraid.protocol_hash",
+            lineage.protocol_hash.as_deref(),
+            expected.protocol_hash.as_str(),
+        ),
+        (
+            "centraid.base_sha256",
+            lineage.base_sha256.as_deref(),
+            expected.base_sha256.as_str(),
+        ),
+        (
+            "centraid.dataset_sha256",
+            lineage.dataset_sha256.as_deref(),
+            expected.dataset_sha256.as_str(),
+        ),
+    ] {
+        let Some(actual) = found else {
+            return Err(AdapterError::MissingLineage { field });
+        };
+        if actual != want {
+            return Err(AdapterError::LineageMismatch {
+                field,
+                expected: want.to_owned(),
+                found: actual.to_owned(),
+            });
+        }
+    }
+    Ok(lineage)
+}
+
 /// Read the header of the adapter at `path` and require it to be a LoRA, for any architecture.
 ///
 /// # Errors
@@ -111,6 +193,7 @@ pub fn inspect(path: &Path) -> Result<AdapterHeader, AdapterError> {
     }
     let (mut general_type, mut adapter_type, mut architecture, mut alpha) =
         (None, None, None, None);
+    let mut lineage = GgufLineage::default();
     for _ in 0..keys {
         let key = string_of(&mut r)?;
         let kind = u32_of(&mut r)?;
@@ -119,6 +202,17 @@ pub fn inspect(path: &Path) -> Result<AdapterHeader, AdapterError> {
             ("adapter.type", STRING) => adapter_type = Some(string_of(&mut r)?),
             ("general.architecture", STRING) => architecture = Some(string_of(&mut r)?),
             ("adapter.lora.alpha", F32) => alpha = Some(f32::from_le_bytes(array_of(&mut r)?)),
+            ("centraid.protocol_hash", STRING) => lineage.protocol_hash = Some(string_of(&mut r)?),
+            ("centraid.base_sha256", STRING) => lineage.base_sha256 = Some(string_of(&mut r)?),
+            ("centraid.dataset_sha256", STRING) => {
+                lineage.dataset_sha256 = Some(string_of(&mut r)?);
+            }
+            ("centraid.dataset_tag", STRING) => lineage.dataset_tag = Some(string_of(&mut r)?),
+            ("centraid.heldout_tag", STRING) => lineage.heldout_tag = Some(string_of(&mut r)?),
+            ("centraid.trained_catalog_hash", STRING) => {
+                lineage.trained_catalog_hash = Some(string_of(&mut r)?);
+            }
+            ("centraid.git_commit", STRING) => lineage.git_commit = Some(string_of(&mut r)?),
             _ => skip(&mut r, kind)?,
         }
         // A model file says so in its first keys and carries a quarter of a million tokens after
@@ -141,6 +235,7 @@ pub fn inspect(path: &Path) -> Result<AdapterHeader, AdapterError> {
         architecture: architecture.unwrap_or_default(),
         alpha,
         tensors,
+        lineage,
     })
 }
 
@@ -256,17 +351,51 @@ pub mod fixture {
     /// # Errors
     /// The write failing.
     pub fn write(path: &Path, fixture: &Fixture<'_>) -> std::io::Result<()> {
+        write_with_lineage(path, fixture, None)
+    }
+
+    /// Write `fixture` with optional `centraid.*` lineage metadata keys.
+    ///
+    /// # Errors
+    /// The write failing.
+    pub fn write_with_lineage(
+        path: &Path,
+        fixture: &Fixture<'_>,
+        lineage: Option<&super::GgufLineage>,
+    ) -> std::io::Result<()> {
         const ALIGN: usize = 32;
+        let mut extra: Vec<(&str, &str)> = Vec::new();
+        if let Some(lineage) = lineage {
+            for (k, v) in [
+                ("centraid.protocol_hash", lineage.protocol_hash.as_deref()),
+                ("centraid.base_sha256", lineage.base_sha256.as_deref()),
+                ("centraid.dataset_sha256", lineage.dataset_sha256.as_deref()),
+                ("centraid.dataset_tag", lineage.dataset_tag.as_deref()),
+                ("centraid.heldout_tag", lineage.heldout_tag.as_deref()),
+                (
+                    "centraid.trained_catalog_hash",
+                    lineage.trained_catalog_hash.as_deref(),
+                ),
+                ("centraid.git_commit", lineage.git_commit.as_deref()),
+            ] {
+                if let Some(val) = v {
+                    extra.push((k, val));
+                }
+            }
+        }
         let mut out = b"GGUF".to_vec();
         out.extend_from_slice(&3u32.to_le_bytes());
         out.extend_from_slice(&(fixture.tensors.len() as u64).to_le_bytes());
-        out.extend_from_slice(&4u64.to_le_bytes());
+        out.extend_from_slice(&((4 + extra.len()) as u64).to_le_bytes());
         string_kv(&mut out, "general.architecture", fixture.architecture);
         string_kv(&mut out, "general.type", fixture.general_type);
         string_kv(&mut out, "adapter.type", fixture.adapter_type);
         text(&mut out, "adapter.lora.alpha");
         out.extend_from_slice(&6u32.to_le_bytes());
         out.extend_from_slice(&fixture.alpha.to_le_bytes());
+        for (k, v) in extra {
+            string_kv(&mut out, k, v);
+        }
         let mut offset = 0u64;
         for (name, dims, data) in &fixture.tensors {
             debug_assert_eq!(data.len() as u64, dims[0] * dims[1]);
@@ -525,5 +654,62 @@ mod tests {
         std::fs::write(&path, out).expect("writes");
         let header = check(&path, "qwen35").expect("read past the arrays");
         assert_eq!(header.alpha, None);
+    }
+
+    #[test]
+    fn gguf_lineage_is_read_and_verified_against_model_manifest() {
+        let path = dir().join("lineage.gguf");
+        let stamped = GgufLineage {
+            protocol_hash: Some("proto-hash-v0".to_owned()),
+            base_sha256: Some("b".repeat(64)),
+            dataset_sha256: Some("d".repeat(64)),
+            dataset_tag: Some("assist-data@v1".to_owned()),
+            heldout_tag: Some("assist-heldout@v1".to_owned()),
+            trained_catalog_hash: Some("cat-hash-v0".to_owned()),
+            git_commit: Some("abcdef123456".to_owned()),
+        };
+        fixture::write_with_lineage(&path, &lora(), Some(&stamped)).expect("writes");
+        assert_eq!(read_gguf_lineage(&path).expect("reads"), stamped);
+
+        let expected = centraid_assist::bundle::AdapterLineage {
+            asset: centraid_assist::bundle::AssetPin {
+                url: String::new(),
+                file_name: "adapter.gguf".to_owned(),
+                sha256: "e".repeat(64),
+                bytes: 123,
+                special_tokens: Vec::new(),
+                special_tokens_source: None,
+            },
+            dataset_tag: "assist-data@v1".to_owned(),
+            dataset_sha256: "d".repeat(64),
+            heldout_tag: "assist-heldout@v1".to_owned(),
+            trained_catalog_hash: "cat-hash-v0".to_owned(),
+            protocol_hash: "proto-hash-v0".to_owned(),
+            base_sha256: "b".repeat(64),
+            git_commit: "abcdef123456".to_owned(),
+            seed: 42,
+            eval: None,
+        };
+        verify_gguf_lineage(&path, &expected).expect("lineage matches");
+
+        let mut wrong_proto = expected.clone();
+        wrong_proto.protocol_hash = "different-proto".to_owned();
+        assert_eq!(
+            verify_gguf_lineage(&path, &wrong_proto).unwrap_err(),
+            AdapterError::LineageMismatch {
+                field: "centraid.protocol_hash",
+                expected: "different-proto".to_owned(),
+                found: "proto-hash-v0".to_owned(),
+            }
+        );
+
+        let bare = dir().join("no-lineage.gguf");
+        write(&bare, &lora()).expect("writes bare");
+        assert_eq!(
+            verify_gguf_lineage(&bare, &expected).unwrap_err(),
+            AdapterError::MissingLineage {
+                field: "centraid.protocol_hash",
+            }
+        );
     }
 }

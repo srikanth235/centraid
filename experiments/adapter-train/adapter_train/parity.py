@@ -29,24 +29,66 @@ def agree(a: list[int], b: list[int]) -> int:
     return n
 
 
+def _modality(row: dict) -> str:
+    if row.get("modality") == "multimodal" or row.get("image_path"):
+        return "multimodal"
+    return "text"
+
+
 def compare(trainer: list[dict], engine: list[dict], *, prefix: int = 16, min_match: float = 0.9) -> dict:
-    """The parity report. Both lists are matched by `id`; a prompt one side lacks is a failure, not a skip."""
-    by_id = {r["id"]: r["generated_ids"] for r in engine}
+    """The parity report for text and multimodal (`mmproj`) prompts.
+
+    Both lists are matched by `id`; a prompt one side lacks is a failure, not a skip.
+    When multimodal prompts are present, both text and multimodal shares must meet `min_match`.
+    """
+    by_id = {r["id"]: r for r in engine}
     rows, missing = [], []
     for r in trainer:
-        theirs = by_id.pop(r["id"], None)
-        if theirs is None:
+        other = by_id.pop(r["id"], None)
+        if other is None:
             missing.append(r["id"])
             continue
+        theirs = other["generated_ids"]
         want = min(prefix, len(r["generated_ids"]), len(theirs)) if (r["generated_ids"] and theirs) else 0
         n = agree(r["generated_ids"], theirs)
-        rows.append({"id": r["id"], "agree": n, "trainer_len": len(r["generated_ids"]), "engine_len": len(theirs),
-                     "prefix_ok": want > 0 and n >= want})
+        modality = _modality(r) if _modality(r) == "multimodal" else _modality(other)
+        rows.append({
+            "id": r["id"],
+            "modality": modality,
+            "agree": n,
+            "trainer_len": len(r["generated_ids"]),
+            "engine_len": len(theirs),
+            "prefix_ok": want > 0 and n >= want,
+        })
     extra = sorted(by_id)
     share = sum(1 for r in rows if r["prefix_ok"]) / len(rows) if rows else 0.0
-    return {"prompts": len(rows), "prefix": prefix, "prefix_match_share": share, "exact": sum(1 for r in rows if r["agree"] == r["trainer_len"] == r["engine_len"]),
-            "missing_in_engine": missing, "extra_in_engine": extra, "min_match": min_match,
-            "passed": bool(rows) and not missing and not extra and share >= min_match, "rows": rows}
+    text_rows = [r for r in rows if r["modality"] == "text"]
+    mm_rows = [r for r in rows if r["modality"] == "multimodal"]
+    text_share = sum(1 for r in text_rows if r["prefix_ok"]) / len(text_rows) if text_rows else 1.0
+    mm_share = sum(1 for r in mm_rows if r["prefix_ok"]) / len(mm_rows) if mm_rows else 1.0
+    passed = (
+        bool(rows)
+        and not missing
+        and not extra
+        and share >= min_match
+        and (not text_rows or text_share >= min_match)
+        and (not mm_rows or mm_share >= min_match)
+    )
+    return {
+        "prompts": len(rows),
+        "text_prompts": len(text_rows),
+        "multimodal_prompts": len(mm_rows),
+        "prefix": prefix,
+        "prefix_match_share": share,
+        "text_match_share": text_share,
+        "multimodal_match_share": mm_share,
+        "exact": sum(1 for r in rows if r["agree"] == r["trainer_len"] == r["engine_len"]),
+        "missing_in_engine": missing,
+        "extra_in_engine": extra,
+        "min_match": min_match,
+        "passed": passed,
+        "rows": rows,
+    }
 
 
 def make_prompts(records: list[dict], n: int) -> list[dict]:
@@ -56,13 +98,17 @@ def make_prompts(records: list[dict], n: int) -> list[dict]:
         ids, weights = r["input_ids"], r["weights"]
         cut = next((i for i, w in enumerate(weights) if w > 0), None)
         if cut:  # a record with nothing to learn from, or one that starts on a label, has no prompt
-            out.append({"id": r["id"], "prompt_ids": list(ids[:cut])})
+            entry = {"id": r["id"], "prompt_ids": list(ids[:cut])}
+            if r.get("image_path"):
+                entry["image_path"] = r["image_path"]
+                entry["modality"] = "multimodal"
+            out.append(entry)
         if len(out) == n:
             break
     return out
 
 
-def trainer_side(adapter_dir, model, prompts: list[dict], max_new_tokens: int, *, device="cpu") -> list[dict]:
+def trainer_side(adapter_dir, model, prompts: list[dict], max_new_tokens: int, *, device="cpu", mmproj: str | None = None) -> list[dict]:
     """Greedy ids from `model` (a base, loaded as the job loaded it) with the PEFT adapter at `adapter_dir` on."""
     import torch
     from peft import PeftModel
@@ -73,7 +119,10 @@ def trainer_side(adapter_dir, model, prompts: list[dict], max_new_tokens: int, *
         for p in prompts:
             ids = torch.tensor([p["prompt_ids"]], device=device)
             gen = peft_model.generate(input_ids=ids, attention_mask=torch.ones_like(ids), do_sample=False, max_new_tokens=max_new_tokens)
-            out.append({"id": p["id"], "generated_ids": gen[0, ids.shape[1]:].tolist()})
+            row = {"id": p["id"], "generated_ids": gen[0, ids.shape[1]:].tolist()}
+            if p.get("image_path") or mmproj:
+                row["modality"] = "multimodal" if p.get("image_path") else "text"
+            out.append(row)
     return out
 
 
@@ -86,7 +135,7 @@ def main(argv=None) -> int:
     c.add_argument("--prefix", type=int, default=16)
     c.add_argument("--min-match", type=float, default=0.9)
     m = sub.add_parser("prompts", help="cut N prompts from a datagen val file")
-    m.add_argument("--data", required=True, help="a local val.jsonl.zst")
+    m.add_argument("--data", required=True, help="a local val.jsonl or val.jsonl.zst")
     m.add_argument("--n", type=int, default=20)
     m.add_argument("--max-len", type=int, default=2048)
     m.add_argument("--out", required=True)
@@ -98,6 +147,7 @@ def main(argv=None) -> int:
     t.add_argument("--out", required=True)
     t.add_argument("--max-new-tokens", type=int, default=64)
     t.add_argument("--gguf", default=None, help="the phone's Q4_0 GGUF: load the base as a q4_0_dequantised job did, so both sides see the same weights")
+    t.add_argument("--mmproj", default=None, help="the phone's mmproj GGUF for multimodal (S10) parity runs")
     a = ap.parse_args(argv)
     if a.cmd == "compare":
         report = compare(json.load(open(a.trainer)), json.load(open(a.engine)), prefix=a.prefix, min_match=a.min_match)
@@ -120,7 +170,7 @@ def main(argv=None) -> int:
         from . import q4_0  # noqa: PLC0415
 
         q4_0.load_into(model, q4_0.read_tensors(a.gguf), torch=torch)
-    json.dump(trainer_side(a.adapter, model, json.load(open(a.prompts)), a.max_new_tokens), open(a.out, "w"))
+    json.dump(trainer_side(a.adapter, model, json.load(open(a.prompts)), a.max_new_tokens, mmproj=a.mmproj), open(a.out, "w"))
     return 0
 
 

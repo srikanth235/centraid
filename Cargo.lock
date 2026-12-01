@@ -602,7 +602,6 @@ dependencies = [
  "centraid-domain",
  "centraid-search",
  "centraid-vault",
- "flate2",
  "jiff",
  "serde",
  "serde_json",
@@ -616,12 +615,11 @@ dependencies = [
  "anyhow",
  "centraid-assist",
  "centraid-assist-llama",
- "centraid-nativetools",
+ "clap",
  "hex",
  "llama-cpp-2",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "thiserror 2.0.20",
 ]
@@ -663,7 +661,6 @@ dependencies = [
  "centraid-gateway",
  "centraid-identity",
  "centraid-media",
- "centraid-nativetools",
  "centraid-ontology",
  "centraid-protocol",
  "centraid-search",
@@ -719,17 +716,13 @@ dependencies = [
  "centraid-assist",
  "centraid-assist-eval",
  "centraid-domain",
- "centraid-nativetools",
  "clap",
- "fancy-regex",
  "hex",
- "jiff",
+ "image",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
- "unicode-normalization",
- "zstd",
 ]
 
 [[package]]
@@ -820,27 +813,6 @@ dependencies = [
  "thiserror 2.0.20",
  "zeroize",
  "zstd",
-]
-
-[[package]]
-name = "centraid-nativetools"
-version = "1.0.0-alpha.0"
-dependencies = [
- "base64 0.22.1",
- "blake3",
- "centraid-assist",
- "centraid-domain",
- "centraid-identity",
- "centraid-ontology",
- "centraid-search",
- "centraid-vault",
- "hex",
- "image",
- "jiff",
- "proptest",
- "serde",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -6225,6 +6197,7 @@ version = "1.0.0-alpha.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "centraid-assist",
  "centraid-design",
  "clap",
  "png",

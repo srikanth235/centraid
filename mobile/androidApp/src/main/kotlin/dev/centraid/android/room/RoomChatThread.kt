@@ -32,6 +32,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import centraid.core.v1.AssistChip
+import centraid.core.v1.AssistChipKind
+import centraid.core.v1.AssistChipTapRequest
+import centraid.core.v1.AssistGuide
+import centraid.core.v1.AssistRequest
+import centraid.core.v1.Request
 import centraid.core.v1.RoomChatComposer
 import centraid.core.v1.RoomChatItem
 import centraid.core.v1.RoomChatMessage
@@ -42,6 +50,7 @@ import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.StatusChipView
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
+import java.util.TimeZone
 
 /**
  * CHAT'S CONVERSATION (`PartChatThread.dc.html`): the member's words in ink bubbles on the right,
@@ -180,3 +189,107 @@ private fun ChatComposer(composer: RoomChatComposer, modifier: Modifier = Modifi
         }
     }
 }
+
+/**
+ * Quick-tap chips (`AssistAnswer.chips`) and deep-link guide card (`AssistAnswer.guide`)
+ * rendered beneath an assistant reply.
+ */
+@Composable
+internal fun AssistQuickTapBar(
+    answer: centraid.core.v1.AssistAnswer,
+    onChipTap: (AssistChip) -> Unit,
+    onOpenRoute: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AssistQuickTapBar(
+        chips = answer.chips,
+        guide = answer.guide,
+        onChipTap = onChipTap,
+        onOpenRoute = onOpenRoute,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun AssistQuickTapBar(
+    chips: List<AssistChip>,
+    guide: AssistGuide?,
+    onChipTap: (AssistChip) -> Unit,
+    onOpenRoute: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (guide != null && guide.route.isNotEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Surface.card)
+                    .border(1.dp, Surface.line, RoundedCornerShape(14.dp))
+                    .clickable { onOpenRoute(guide.route) }
+                    .testTag("assist-guide-${guide.id}")
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    guide.title,
+                    color = Surface.ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
+            }
+        }
+        if (chips.isNotEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                chips.forEach { chip ->
+                    Text(
+                        chip.label,
+                        color = Surface.ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Surface.card)
+                            .border(1.dp, Surface.border, CircleShape)
+                            .clickable {
+                                if (chip.kind == AssistChipKind.ASSIST_CHIP_KIND_OPEN_ROUTE && chip.payload.isNotEmpty()) {
+                                    onOpenRoute(chip.payload)
+                                } else {
+                                    onChipTap(chip)
+                                }
+                            }
+                            .testTag("assist-chip-${chip.id}")
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal object AssistChipActions {
+    fun chipTapRequest(
+        sessionId: Long,
+        turnId: Long,
+        chip: AssistChip,
+        timeZone: String = TimeZone.getDefault().id,
+    ): Request = Request(
+        assist = AssistRequest(
+            chip_tap = AssistChipTapRequest(
+                session_id = sessionId,
+                turn_id = turnId,
+                chip_id = chip.id,
+                tz = timeZone,
+            ),
+        ),
+    )
+}
+

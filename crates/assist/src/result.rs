@@ -1,25 +1,14 @@
-//! THE RESULT CARD: a reference to one real row.
-//!
-//! The model writes calls; the apps draw data. So a turn's rows reach the shell as
-//! **cards** — references to real rows (`app`, `entity`, `id`) that the app's own tile
-//! draws and taps through to, with just enough words to name them. The line beside them is
-//! composed by the runtime from the same rows (`native_turn`).
+//! Result cards, quick-tap chips, and guide deep-links returned by a turn.
 
-use crate::app::App;
-
-/// How many cards one answer shows. A screenful, not a list: past this the
-/// answer says "and N more" and the member opens the app.
+/// How many cards one answer page shows before a `[Show more]` chip paginates `@s*`.
 pub const CARD_CAP: usize = 6;
 
-/// A reference to one real row, with just enough to name it.
+/// A reference to one real row, with just enough words to name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
-    pub app: App,
-    /// What the row is, in the app's own vocabulary: `task`, `event`, `person`…
-    pub entity: &'static str,
+    pub app: String,
+    pub entity: String,
     pub id: String,
-    /// A second key the app's route takes beside `id` (a repeating event's
-    /// instance); empty when there is none.
     pub qualifier: String,
     pub title: String,
     pub subtitle: String,
@@ -27,17 +16,16 @@ pub struct Card {
 }
 
 impl Card {
-    /// A card with no qualifier and no secondary text.
     #[must_use]
     pub fn new(
-        app: App,
-        entity: &'static str,
+        app: impl Into<String>,
+        entity: impl Into<String>,
         id: impl Into<String>,
         title: impl Into<String>,
     ) -> Self {
         Self {
-            app,
-            entity,
+            app: app.into(),
+            entity: entity.into(),
             id: id.into(),
             qualifier: String::new(),
             title: title.into(),
@@ -65,37 +53,47 @@ impl Card {
     }
 }
 
+/// Kind of quick-tap chip rendered beside an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChipKind {
+    ResolveSlot,
+    ShowMore,
+    OpenRoute,
+}
+
+/// One 0-ms quick-tap chip (`PendingDraft` merge, `[Show more]` cursor, or route jump).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chip {
+    pub id: String,
+    pub label: String,
+    pub kind: ChipKind,
+    pub payload: String,
+}
+
+/// Deep-link guide card (e.g. `guide locker.* route=@screen.locker`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guide {
+    pub id: String,
+    pub title: String,
+    pub route: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_card_is_a_reference_with_words_to_name_it() {
-        let card = Card::new(App::Reminders, "task", "t1", "Pick up the dry cleaning")
+        let card = Card::new("reminders", "task", "t1", "Pick up the dry cleaning")
             .subtitle("2026-10-01")
             .meta("overdue")
             .qualifier("2026-10-08");
-        assert_eq!(
-            (
-                card.app,
-                card.entity,
-                card.id.as_str(),
-                card.title.as_str(),
-                card.subtitle.as_str(),
-                card.meta.as_str(),
-                card.qualifier.as_str()
-            ),
-            (
-                App::Reminders,
-                "task",
-                "t1",
-                "Pick up the dry cleaning",
-                "2026-10-01",
-                "overdue",
-                "2026-10-08"
-            )
-        );
-        let bare = Card::new(App::Notes, "note", "n1", "Trip");
-        assert!(bare.subtitle.is_empty() && bare.meta.is_empty() && bare.qualifier.is_empty());
+        assert_eq!(card.app, "reminders");
+        assert_eq!(card.entity, "task");
+        assert_eq!(card.id, "t1");
+        assert_eq!(card.title, "Pick up the dry cleaning");
+        assert_eq!(card.subtitle, "2026-10-01");
+        assert_eq!(card.meta, "overdue");
+        assert_eq!(card.qualifier, "2026-10-08");
     }
 }

@@ -50,4 +50,20 @@ catalog! {
     plain concept_merge_body = ("Everything under {from} moves to {into}. This cannot be undone.", "Everything under {from} moves to {into}. This cannot be undone.");
     plain concept_merge_confirm = ("Merge", "Merge");
     plain concept_merged = ("Merged", "Merged");
+
+    plain setup_title = ("Set up the assistant", "Set up the assistant");
+    plain setup_body = ("Download the assistant bundle ({size}) to ask questions about your vault and photos on this phone.", "Download the assistant bundle ({size}) to ask questions about your vault and photos on this phone.");
+    plain setup_action = ("Download ({size})", "Download ({size})");
+    plain setup_cellular_action = ("Download on mobile data", "Download on mobile data");
+    plain setup_wait_wifi = ("Wait for Wi-Fi", "Wait for Wi-Fi");
+    plain setup_check_again = ("Check again", "Check again");
+    plain setup_downloading = ("Downloading assistant ({done} of {total})…", "Downloading assistant ({done} of {total})…");
+    plain setup_no_space = ("Not enough free space. Needs {need}, {free} available.", "Not enough free space. Needs {need}, {free} available.");
+    plain setup_no_memory = ("This phone does not have enough memory to run the assistant.", "This phone does not have enough memory to run the assistant.");
+    plain setup_ask_mobile_data = ("You are on mobile data. Download {size} now or wait for Wi-Fi?", "You are on mobile data. Download {size} now or wait for Wi-Fi?");
+    plain update_bundle_title = ("Assistant update available", "Assistant update available");
+    plain update_bundle_body = ("Download the updated assistant bundle ({size}).", "Download the updated assistant bundle ({size}).");
+    plain update_adapter_body = ("Download a small assistant update ({size}).", "Download a small assistant update ({size}).");
+    plain update_action = ("Update ({size})", "Update ({size})");
+    plain guide_open_meta = ("Open", "Open");
 }
