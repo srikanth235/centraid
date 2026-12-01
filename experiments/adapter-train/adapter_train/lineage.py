@@ -63,6 +63,7 @@ LINEAGE_KEYS = (
     "centraid.trained_catalog_hash",
     "centraid.git_commit",
     "centraid.seed",
+    "centraid.eval",
 )
 
 
@@ -80,6 +81,7 @@ class AdapterLineage:
     git_commit: str
     seed: int
     heldout_tag: str = ""
+    eval: dict | None = None
 
     def validate(self) -> None:
         for field_name in (
@@ -88,11 +90,16 @@ class AdapterLineage:
             "dataset_tag",
             "dataset_sha256",
             "trained_catalog_hash",
+            "heldout_tag",
             "git_commit",
         ):
             val = getattr(self, field_name)
             if not isinstance(val, str) or not val.strip():
                 raise LineageError("AdapterLineage.%s must be a non-empty string" % field_name)
+        if not isinstance(self.eval, dict) or set(self.eval) != {"id_em", "unseen_em", "schema_mutation_em"} or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in self.eval.values()
+        ):
+            raise LineageError("eval needs the three measured exact-match rates")
         if not isinstance(self.seed, int) or isinstance(self.seed, bool) or self.seed < 0:
             raise LineageError("AdapterLineage.seed must be a non-negative integer")
 
@@ -106,6 +113,7 @@ class AdapterLineage:
             ("centraid.trained_catalog_hash", GGUF_TYPE_STRING, _pack_string(self.trained_catalog_hash)),
             ("centraid.git_commit", GGUF_TYPE_STRING, _pack_string(self.git_commit)),
             ("centraid.seed", GGUF_TYPE_UINT64, struct.pack("<Q", self.seed)),
+            ("centraid.eval", GGUF_TYPE_STRING, _pack_string(json.dumps(self.eval,sort_keys=True,separators=(",",":"),allow_nan=False))),
         ]
         if self.heldout_tag:
             pairs.insert(4, ("centraid.heldout_tag", GGUF_TYPE_STRING, _pack_string(self.heldout_tag)))
@@ -117,6 +125,7 @@ class AdapterLineage:
             protocol_hash=str(obj.get("protocol_hash", "")),
             base_sha256=str(obj.get("base_sha256", "")),
             dataset_tag=str(obj.get("dataset_tag", "")),
+            eval=obj.get("eval"),
             dataset_sha256=str(obj.get("dataset_sha256", "")),
             heldout_tag=str(obj.get("heldout_tag", "")),
             trained_catalog_hash=str(obj.get("trained_catalog_hash", "")),
