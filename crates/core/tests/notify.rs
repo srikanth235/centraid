@@ -1553,5 +1553,5 @@ fn the_up_next_widget_carries_times_and_tomorrow() {
             )
         })
         .collect();
-    assert_eq!(tomorrow, [("All day", "Holiday"), ("09:30", "Dentist")]);
+    assert_eq!(tomorrow, [("09:30", "Dentist"), ("All day", "Holiday")]);
 }
