@@ -1442,6 +1442,7 @@ fn short_code_pairing_resolves_sealed_envelope_and_backs_up() {
     let wire::response::Kind::PairPhone(paired) = ask(
         &phone,
         wire::request::Kind::PairPhone(wire::PairRequest {
+            credentials: None,
             payload: String::new(),
             short_code: code.format(),
         }),

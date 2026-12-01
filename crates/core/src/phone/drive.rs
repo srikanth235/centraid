@@ -171,6 +171,7 @@ fn directory_of(state: &DeviceState) -> Result<Directory> {
         .map_err(plane_error)?
         .into_iter()
         .map(|gateway| DirectoryEntry {
+            relay_custom: Some(gateway.relay_custom),
             gateway_id: gateway.gateway_id,
             relay_url: gateway.relay_url,
             addrs: gateway.addrs,
@@ -320,13 +321,16 @@ fn resolve_owed_claims(
         }
         let gw_hex = reached.gateway.gateway_id.clone();
         let gw_id = link::gateway_of(&gw_hex)?;
+        let Some(token) = plane.tokens().get(&gw_hex).copied() else {
+            continue;
+        };
         let Ok(Some(read_grant)) =
             super::pair::read_grant(reached.store.client(), keyring, &gw_id, runtime)
         else {
             continue;
         };
         reached.store.client().set_token(read_grant.token);
-        let Ok((mut epoch, mut head)) = reached.store.head_and_epoch() else {
+        let Ok((epoch, head)) = reached.store.head_and_epoch() else {
             continue;
         };
         if let Some(remote_head) = &head {
@@ -357,57 +361,33 @@ fn resolve_owed_claims(
                     tree::LineageOrder::Divergent | tree::LineageOrder::SecondNewer
                 ),
                 (None, Some(_)) => true,
-                _ => false,
+                (_, None) => continue,
             };
             if should_pin {
-                let _ = state.pin_checkpoint(
-                    &gw_hex,
-                    &remote_head.name,
-                    i64::try_from(now_ms).unwrap_or(i64::MAX),
-                );
+                state
+                    .pin_checkpoint(
+                        &gw_hex,
+                        &remote_head.name,
+                        i64::try_from(now_ms).unwrap_or(i64::MAX),
+                    )
+                    .map_err(plane_error)?;
             }
         }
-        let mut claimed = None;
-        for _ in 0..3 {
-            let head_wire = head.as_ref().map(|h| link::wire_name(&h.name));
-            match super::pair::try_claim(
-                reached.store.client(),
-                Some(plane),
-                keyring,
-                &gw_id,
-                epoch.saturating_add(1),
-                head_wire,
-                runtime,
-            ) {
-                Ok(super::pair::ClaimAnswer::Claimed(granted)) => {
-                    claimed = Some(granted);
-                    break;
-                }
-                Ok(super::pair::ClaimAnswer::Conflict {
-                    epoch: now_epoch,
-                    head: seen_head,
-                }) => {
-                    epoch = now_epoch;
-                    head = seen_head.map(|name| centraid_vault::backup::store::Head {
-                        name: Name::from_bytes(*name.as_bytes()),
-                        prev: None,
-                        epoch: now_epoch,
-                        generation: 0,
-                        writes: 0,
-                        taken_at_ms: 0,
-                        set_at_ms: 0,
-                    });
-                }
-                Err(_) => break,
-            }
-        }
-        if let Some(granted) = claimed {
+        let head_wire = head.as_ref().map(|h| link::wire_name(&h.name));
+        if let Ok(super::pair::ClaimAnswer::Claimed(granted)) = super::pair::try_claim(
+            reached.store.client(),
+            token,
+            keyring,
+            &gw_id,
+            epoch.saturating_add(1),
+            head_wire,
+            runtime,
+        ) {
             reached.store.claimed(granted.token, granted.epoch);
             if let Some(mut row) = state.gateway(&gw_hex).map_err(plane_error)? {
                 row.epoch = granted.epoch;
                 row.claim_owed = false;
                 state.add_gateway(&row).map_err(plane_error)?;
-                state.set_claim_owed(&gw_hex, false).map_err(plane_error)?;
                 reached.gateway = row;
             }
             kept.push(reached);

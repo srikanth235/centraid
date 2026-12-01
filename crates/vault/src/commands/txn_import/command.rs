@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -169,14 +169,6 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(None)
 }
 
-fn revision_head(connection: &Connection, id: &str) -> Result<i64> {
-    Ok(connection.query_row(
-        "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
-        [crate::id::parse_id_bytes(id)?],
-        |row| row.get(0),
-    )?)
-}
-
 fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: Input = ctx.parse_input()?;
     let connection = ctx.connection();
@@ -312,7 +304,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 }));
             }
         } else if updated_targets.contains(&id) {
-            let old_head = revision_head(connection, &id)?;
+            let old_head = crate::history::edit_version(connection, &id)?;
             updated_by_id.insert(id, old_head.saturating_add(1));
         }
     }

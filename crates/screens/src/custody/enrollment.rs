@@ -1239,6 +1239,8 @@ enum Awaiting {
 /// Drives one [`Job`] at a time for a screen.
 pub struct Runner {
     job: Option<Job>,
+    restore_request: Option<wire::RestoreRequest>,
+    grants: Option<secrets::GrantStorage>,
     sent: Vec<wire::SecretOp>,
     awaiting: Awaiting,
 }
@@ -1247,6 +1249,8 @@ impl Default for Runner {
     fn default() -> Self {
         Self {
             job: None,
+            restore_request: None,
+            grants: None,
             sent: Vec::new(),
             awaiting: Awaiting::Nothing,
         }
@@ -1264,6 +1268,8 @@ impl Runner {
     /// wanted.
     pub fn begin(&mut self, job: Job, env: &Env) -> Progress {
         self.job = Some(job);
+        self.restore_request = None;
+        self.grants = None;
         self.awaiting = Awaiting::Nothing;
         self.sent.clear();
         self.drive(env, None)
@@ -1273,6 +1279,43 @@ impl Runner {
     /// `result` answers something else.
     pub fn answered(&mut self, result: &wire::EffectResult, env: &Env) -> Option<Progress> {
         use wire::effect_result::Outcome;
+        if let Some(grants) = &mut self.grants {
+            let answers = match result.outcome.as_ref() {
+                Some(Outcome::Secrets(batch)) => &batch.answers[..],
+                Some(Outcome::Failed(_)) => &[],
+                _ => return None,
+            };
+            match grants.answered(env.secrets, answers) {
+                secrets::GrantStep::Store(ops) => {
+                    return Some(Progress {
+                        effects: vec![secrets::effect(ops)],
+                        out: None,
+                    });
+                }
+                secrets::GrantStep::Ready(tokens) => {
+                    let request = self.restore_request.as_mut()?;
+                    request
+                        .credentials
+                        .get_or_insert_default()
+                        .saved
+                        .extend(tokens);
+                    door::send_restore(env.ctx, request.clone());
+                    self.awaiting = Awaiting::Restore;
+                    self.grants = None;
+                    return Some(Progress::default());
+                }
+                secrets::GrantStep::Failed => {
+                    self.grants = None;
+                    self.restore_request = None;
+                    self.job = None;
+                    self.awaiting = Awaiting::Nothing;
+                    return Some(Progress {
+                        effects: Vec::new(),
+                        out: Some(Out::Restored(Restored::Refused(Refusal::StoreRefused))),
+                    });
+                }
+            }
+        }
         let reply = match (self.awaiting, result.outcome.as_ref()) {
             (Awaiting::Secrets, Some(Outcome::Secrets(batch))) => {
                 env.secrets.absorb(&self.sent, &batch.answers);
@@ -1298,7 +1341,20 @@ impl Runner {
             return None;
         }
         self.awaiting = Awaiting::Nothing;
-        Some(self.drive(env, Some(Reply::Restored(door::restored(done)))))
+        let answer = door::restored(done);
+        if let Ok(answer) = &answer
+            && !answer.credentials_to_store.is_empty()
+        {
+            let grants = secrets::GrantStorage::new(answer.credentials_to_store.clone());
+            let effect = grants.effect();
+            self.grants = Some(grants);
+            return Some(Progress {
+                effects: vec![effect],
+                out: None,
+            });
+        }
+        self.restore_request = None;
+        Some(self.drive(env, Some(Reply::Restored(answer))))
     }
 
     fn drive(&mut self, env: &Env, reply: Option<Reply>) -> Progress {
@@ -1331,7 +1387,9 @@ impl Runner {
                     self.awaiting = Awaiting::Probe;
                     return progress;
                 }
-                Step::Ask(Ask::Restore(request)) => {
+                Step::Ask(Ask::Restore(mut request)) => {
+                    request.credentials = Some(wire::WriterCredentials::default());
+                    self.restore_request = Some(request.clone());
                     door::send_restore(env.ctx, request);
                     self.awaiting = Awaiting::Restore;
                     return progress;

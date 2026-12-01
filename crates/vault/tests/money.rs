@@ -49,26 +49,14 @@ fn category(w: &World, title: &str, parent_id: Option<&str>) -> String {
 }
 
 fn rule_current(w: &World, id: &str) -> Value {
-    w.vault()
-        .read(|connection| {
-            let (pattern, category_id, display_name, position): (
-                String,
-                String,
-                Option<String>,
-                f64,
-            ) = connection.query_row(
-                "SELECT pattern, category_id, display_name, position FROM rule WHERE id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )?;
-            Ok(json!({
-                "pattern": pattern,
-                "category_id": category_id,
-                "display_name": display_name,
-                "position": position,
-            }))
-        })
-        .expect("the current rule state")
+    w.vault().read(|db| Ok(db.query_row(
+        "SELECT match_mode, match_text, min_minor, max_minor, category_id, display_name, position, account_id FROM rule WHERE id = ?",
+        [centraid_vault::id::parse_id_bytes(id)?], |r| Ok(json!({
+            "match_mode": r.get::<_,String>(0)?, "match_text": r.get::<_,String>(1)?,
+            "min_minor": r.get::<_,Option<i64>>(2)?, "max_minor": r.get::<_,Option<i64>>(3)?,
+            "category_id": centraid_vault::id::get_id(r,4)?, "display_name": r.get::<_,Option<String>>(5)?,
+            "position": r.get::<_,f64>(6)?, "account_id": centraid_vault::id::get_opt_id(r,7)?
+        })))?)).expect("the current rule state")
 }
 
 /// A hand line: the id.
@@ -335,8 +323,8 @@ fn changing_an_accounts_currency_rescales_every_figure_kept_in_it_and_refuses_a_
     );
     assert_eq!(
         w.one::<i64>(
-            "SELECT amount_minor FROM budget WHERE category_id = 'category:food'",
-            &[]
+            "SELECT amount_minor FROM budget WHERE category_id = ?1",
+            &["category:food"]
         ),
         1_234
     );
@@ -641,8 +629,10 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
     let error = w
         .vault()
         .commit(|tx| {
-            tx.connection()
-                .execute("UPDATE txn SET status = 'void' WHERE id = ?1", [&id])?;
+            tx.connection().execute(
+                "UPDATE txn SET status = 'void' WHERE id = ?1",
+                [centraid_vault::id::parse_id_bytes(&id)?],
+            )?;
             Ok(())
         })
         .expect_err("a status of the closed set");
@@ -863,8 +853,10 @@ fn a_statement_line_edit_survives_a_re_import_and_the_banks_figure_is_read_besid
     let error = w
         .vault()
         .commit(|tx| {
-            tx.connection()
-                .execute("UPDATE txn SET entered = 'hand' WHERE id = ?1", [&grocer])?;
+            tx.connection().execute(
+                "UPDATE txn SET entered = 'hand' WHERE id = ?1",
+                [centraid_vault::id::parse_id_bytes(&grocer)?],
+            )?;
             Ok(())
         })
         .expect_err("refused");
@@ -1318,27 +1310,31 @@ fn every_path_that_writes_a_line_or_its_parts_is_held_to_the_sum_by_the_commit_g
             { "category_id": "category:shopping.general", "amount_minor": -400 } ] }),
     );
     let fresh = w.mint();
+    let line_sql = common::sql_id(&line);
+    let fresh_sql = common::sql_id(&fresh);
+    let id_sql = common::sql_id(&id);
+    let fees_sql = common::sql_id("category:fees");
     let attempts: Vec<(&str, String)> = vec![
-        ("delete a part", format!("DELETE FROM txn_split WHERE txn_id = '{line}' AND position = 2")),
+        ("delete a part", format!("DELETE FROM txn_split WHERE txn_id = {line_sql} AND position = 2")),
         (
             "change a part's amount",
-            format!("UPDATE txn_split SET amount_minor = -500 WHERE txn_id = '{line}' AND position = 1"),
+            format!("UPDATE txn_split SET amount_minor = -500 WHERE txn_id = {line_sql} AND position = 1"),
         ),
         (
             "add a part",
-            format!("INSERT INTO txn_split (txn_id, position, category_id, amount_minor) VALUES ('{line}', 3, 'category:fees', -1)"),
+            format!("INSERT INTO txn_split (txn_id, position, category_id, amount_minor) VALUES ({line_sql}, 3, {fees_sql}, -1)"),
         ),
-        ("change the line's amount", format!("UPDATE txn SET amount_minor = -1_001 WHERE id = '{line}'")),
+        ("change the line's amount", format!("UPDATE txn SET amount_minor = -1_001 WHERE id = {line_sql}")),
         (
             "move a part to another line's key",
-            format!("UPDATE txn_split SET position = 1.5 WHERE txn_id = '{line}' AND position = 1; UPDATE txn_split SET amount_minor = 0 WHERE txn_id = '{line}' AND position = 1.5"),
+            format!("UPDATE txn_split SET position = 1.5 WHERE txn_id = {line_sql} AND position = 1; UPDATE txn_split SET amount_minor = 0 WHERE txn_id = {line_sql} AND position = 1.5"),
         ),
         (
             "a new line born with parts that do not add up",
             format!(
-                "INSERT INTO entity (id, kind, title, created_at, updated_at) VALUES ('{fresh}', 'txn', 'N', '2026-03-01T09:00:00.000Z', '2026-03-01T09:00:00.000Z');
-                 INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES ('{fresh}', '{id}', '2026-03-01', -10, 'hand');
-                 INSERT INTO txn_split (txn_id, position, category_id, amount_minor) VALUES ('{fresh}', 1, 'category:fees', -9)"
+                "INSERT INTO entity (id, kind, title, created_at, updated_at) VALUES ({fresh_sql}, 'txn', 'N', 1772355600000, 1772355600000);
+                 INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES ({fresh_sql}, {id_sql}, '2026-03-01', -10, 'hand');
+                 INSERT INTO txn_split (txn_id, position, category_id, amount_minor) VALUES ({fresh_sql}, 1, {fees_sql}, -9)"
             ),
         ),
     ];
@@ -1363,15 +1359,15 @@ fn every_path_that_writes_a_line_or_its_parts_is_held_to_the_sum_by_the_commit_g
     // The same rows written so that they do add up are one commit that lands.
     w.commit(|tx| {
         tx.connection().execute_batch(&format!(
-            "UPDATE txn SET amount_minor = -1001 WHERE id = '{line}';
-             UPDATE txn_split SET amount_minor = -601 WHERE txn_id = '{line}' AND position = 1"
+            "UPDATE txn SET amount_minor = -1001 WHERE id = {line_sql};
+             UPDATE txn_split SET amount_minor = -601 WHERE txn_id = {line_sql} AND position = 1"
         ))?;
         Ok(())
     });
     // A line with no parts is uncategorised, and always holds.
     w.commit(|tx| {
         tx.connection().execute_batch(&format!(
-            "DELETE FROM txn_split WHERE txn_id = '{line}'; UPDATE txn SET amount_minor = -5 WHERE id = '{line}'"
+            "DELETE FROM txn_split WHERE txn_id = {line_sql}; UPDATE txn SET amount_minor = -5 WHERE id = {line_sql}"
         ))?;
         Ok(())
     });
@@ -1480,8 +1476,8 @@ fn an_ungrouped_category_purge_refuses_multi_part_lines_until_explicit_reassignm
             let mut statement = connection.prepare(
                 "SELECT position, category_id, amount_minor, memo FROM txn_split WHERE txn_id = ?1 ORDER BY position"
             )?;
-            Ok(statement.query_map([id], |row| {
-                Ok((row.get::<_, f64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, Option<String>>(3)?))
+            Ok(statement.query_map([centraid_vault::id::parse_id_bytes(id)?], |row| {
+                Ok((row.get::<_, f64>(0)?, centraid_vault::id::get_id(row,1)?, row.get::<_, i64>(2)?, row.get::<_, Option<String>>(3)?))
             })?.collect::<rusqlite::Result<Vec<_>>>()?)
         }).expect("split rows")
     };
@@ -1491,7 +1487,7 @@ fn an_ungrouped_category_purge_refuses_multi_part_lines_until_explicit_reassignm
             "SELECT category_id, amount_minor, carry FROM budget WHERE month = '2026-03' ORDER BY category_id"
         )?;
         Ok(statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, bool>(2)?))
+            Ok((centraid_vault::id::get_id(row,0)?, row.get::<_, i64>(1)?, row.get::<_, bool>(2)?))
         })?.collect::<rusqlite::Result<Vec<_>>>()?)
     }).expect("budget rows")
     };
@@ -1622,7 +1618,7 @@ fn a_transfer_pairs_two_lines_of_two_accounts_in_one_currency_or_two_and_goes_wi
     // The lower id is `a`: one row for the pair, whichever half was named first.
     assert_eq!(
         w.one::<i64>(
-            "SELECT COUNT(*) FROM transfer WHERE a < b AND a IN (?1, ?2)",
+            "SELECT COUNT(*) FROM transfer WHERE outflow_id IN (?1, ?2) AND inflow_id IN (?1, ?2)",
             &[&out, &into]
         ),
         1
@@ -1823,7 +1819,10 @@ fn guarded_metadata_undo_restores_budget_and_checkpoint_only_when_the_written_st
     assert_eq!(receipt["expected_current"]["amount_minor"], 200);
     w.ok("history.restore_many", json!({ "budgets": [receipt] }));
     assert_eq!(
-        w.one::<i64>("SELECT amount_minor FROM budget WHERE category_id = 'category:food' AND month = '2026-03'", &[]),
+        w.one::<i64>(
+            "SELECT amount_minor FROM budget WHERE category_id = ?1 AND month = '2026-03'",
+            &["category:food"]
+        ),
         100
     );
 
@@ -1858,7 +1857,10 @@ fn guarded_metadata_undo_restores_budget_and_checkpoint_only_when_the_written_st
         1
     );
     assert_eq!(
-        w.one::<i64>("SELECT amount_minor FROM budget WHERE category_id = 'category:food' AND month = '2026-03'", &[]),
+        w.one::<i64>(
+            "SELECT amount_minor FROM budget WHERE category_id = ?1 AND month = '2026-03'",
+            &["category:food"]
+        ),
         300
     );
 
@@ -1934,7 +1936,10 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     );
     // The pattern is a JSON object the vault defines, with its version; the order is its position.
     assert_eq!(
-        w.one::<String>("SELECT json_extract(pattern, '$.v') || json_extract(pattern, '$.match') FROM rule ORDER BY position LIMIT 1", &[]),
+        w.one::<String>(
+            "SELECT '1' || match_mode FROM rule ORDER BY position LIMIT 1",
+            &[]
+        ),
         "1contains"
     );
     assert_eq!(
@@ -2016,10 +2021,7 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
         json!({ "id": first, "text": "espresso", "position": 9 }),
     );
     assert_eq!(
-        w.one::<String>(
-            "SELECT json_extract(pattern, '$.text') FROM rule WHERE id = ?1",
-            &[&first]
-        ),
+        w.one::<String>("SELECT match_text FROM rule WHERE id = ?1", &[&first]),
         "espresso"
     );
     w.ok(
@@ -2393,7 +2395,7 @@ fn currency_schema_accepts_only_three_ascii_letters() {
         .commit(|tx| {
             tx.connection().execute(
                 "UPDATE account SET currency = 'GBP' WHERE id = ?1",
-                [&account],
+                [centraid_vault::id::parse_id_bytes(&account)?],
             )?;
             tx.connection()
                 .execute("UPDATE vault SET currency = 'GBP' WHERE id = 1", [])?;
@@ -2404,7 +2406,7 @@ fn currency_schema_accepts_only_three_ascii_letters() {
         let result = w.vault().commit(|tx| {
             tx.connection().execute(
                 "UPDATE account SET currency = ?1 WHERE id = ?2",
-                [invalid, account.as_str()],
+                rusqlite::params![invalid, centraid_vault::id::parse_id_bytes(&account)?],
             )?;
             Ok(())
         });
@@ -2576,22 +2578,24 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
         edited["replaced"]["expected_current"], current,
         "the inverse guard names the exact state written by this edit"
     );
-    assert_ne!(current["pattern"], opened["pattern"]);
-    let pattern: Value = serde_json::from_str(current["pattern"].as_str().expect("pattern"))
-        .expect("the stored pattern is JSON");
-    assert_eq!(pattern["min"], 100, "an omitted limit stays stored");
-    assert_eq!(pattern["max"], 1000, "an omitted limit stays stored");
-    assert_eq!(
-        pattern["account"], account_id,
-        "an omitted account stays stored"
-    );
-    let stamp = w.one::<String>("SELECT created_at FROM rule WHERE id = ?1", &[&id]);
+    assert_ne!(current["match_text"], opened["match_text"]);
+    assert_eq!(current["min_minor"], 100);
+    assert_eq!(current["max_minor"], 1000);
+    assert_eq!(current["account_id"], account_id);
+    let stamp = w.one::<i64>("SELECT created_at FROM rule WHERE id=?1", &[&id]);
     let other_category = category(&w, "Travel", None);
-    for field in ["pattern", "category_id", "display_name", "position"] {
+    for field in [
+        "match_mode",
+        "account_id",
+        "category_id",
+        "display_name",
+        "position",
+    ] {
         let mut stale_snapshot = current.clone();
         let object = stale_snapshot.as_object_mut().expect("snapshot object");
         match field {
-            "pattern" => object.insert("pattern".to_owned(), json!("{}")),
+            "match_mode" => object.insert(field.to_owned(), json!("is")),
+            "account_id" => object.insert(field.to_owned(), Value::Null),
             "category_id" => object.insert("category_id".to_owned(), json!(other_category)),
             "display_name" => object.insert("display_name".to_owned(), json!("Someone else")),
             "position" => object.insert(
@@ -2616,7 +2620,7 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
         );
     }
     assert_eq!(
-        w.one::<String>("SELECT created_at FROM rule WHERE id = ?1", &[&id]),
+        w.one::<i64>("SELECT created_at FROM rule WHERE id = ?1", &[&id]),
         stamp
     );
 

@@ -684,6 +684,7 @@ fn try_pair(
     try_ask(
         handle,
         wire::request::Kind::PairPhone(wire::PairRequest {
+            credentials: None,
             payload: gateway.payload(),
             short_code: String::new(),
         }),

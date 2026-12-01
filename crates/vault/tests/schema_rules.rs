@@ -55,14 +55,24 @@ impl World {
 
     /// Raw SQL in a commit: `Ok` when the database took it.
     fn raw(&self, sql: &str) -> Result<(), String> {
-        self.scratch
-            .vault
-            .commit(|tx| {
-                tx.connection().execute_batch(sql)?;
-                Ok(())
-            })
-            .map_err(|error| error.to_string())
-            .map(|_| ())
+        let run = || -> rusqlite::Result<()> {
+            let mut db = rusqlite::Connection::open(self.scratch.vault.path())?;
+            db.pragma_update(None, "foreign_keys", true)?;
+            db.execute(
+                "ATTACH ?1 AS idx",
+                [self
+                    .scratch
+                    .vault
+                    .path()
+                    .with_extension("index.db")
+                    .to_str()
+                    .unwrap()],
+            )?;
+            let transaction = db.transaction()?;
+            transaction.execute_batch(sql)?;
+            transaction.commit()
+        };
+        run().map_err(|error| error.to_string())
     }
 
     fn takes(&self, sql: &str) {

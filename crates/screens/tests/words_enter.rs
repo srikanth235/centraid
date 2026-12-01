@@ -99,6 +99,7 @@ fn filled(route: wire::Route, pasted: Option<&str>) -> Phone {
 fn restore_answer(vaults: &[(&str, u32, i64, &str)], unclaimed: &[u32]) -> wire::OffThreadDone {
     let response = wire::Response {
         kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
+            credentials_to_store: Vec::new(),
             vaults: vaults
                 .iter()
                 .map(|(path, index, rows, safety)| wire::RestoredVault {
@@ -138,6 +139,7 @@ fn restore_answer(vaults: &[(&str, u32, i64, &str)], unclaimed: &[u32]) -> wire:
 fn restore_offer(newest_ms: i64, offered_ms: i64) -> wire::OffThreadDone {
     let response = wire::Response {
         kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
+            credentials_to_store: Vec::new(),
             vaults: Vec::new(),
             gap_scanned: 0,
             unclaimed: Vec::new(),

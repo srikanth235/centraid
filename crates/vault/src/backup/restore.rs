@@ -301,7 +301,7 @@ impl<'a> Restore<'a> {
             },
         };
         let plaintext = this.fetch_root(head)?;
-        this.root_ref = sealed::seal(keys, Class::Records, &plaintext)?.reference();
+        this.root_ref = sealed::records_ref(keys, head, &plaintext)?;
         let Node::Root(root) = Node::decode(&plaintext)? else {
             return Err(invariant("a head names something that is not a root"));
         };

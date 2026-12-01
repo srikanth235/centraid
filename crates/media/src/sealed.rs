@@ -645,6 +645,20 @@ pub fn seal_with_profile(
     })
 }
 
+/// Recover a records reference when the checkpoint stores only the keyed name.
+///
+/// # Errors
+/// Returns `Damaged` when no supported encoding names these bytes.
+pub fn records_ref(keys: &BackupKeys, name: &Name, plaintext: &[u8]) -> Result<Ref, SealedError> {
+    let profile = [EncodingProfile::Zstd157L3, EncodingProfile::Raw]
+        .into_iter()
+        .find(|&profile| name_of_with_profile(keys, Class::Records, profile, plaintext) == *name)
+        .ok_or(SealedError::Damaged(
+            "records name does not match its plaintext",
+        ))?;
+    Ok(seal_with_profile(keys, Class::Records, profile, plaintext)?.reference())
+}
+
 /// Seal one chunk using [`EncodingProfile::default_for`] its class.
 ///
 /// # Errors

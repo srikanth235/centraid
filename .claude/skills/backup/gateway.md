@@ -2,6 +2,8 @@
 
 [`crates/gateway`](../../../crates/gateway/README.md) is the protocol's rules, the gateway a member runs and the client a phone links. Its README holds the routes, refusal codes, CLI and data directory. This page is what to keep true when you change it. What a member is told about it: [product.md](./product.md). The protocol revision is [`contracts/backup/spec.md`](../../../contracts/backup/spec.md) §4; the decisions below are the ones that outlive it.
 
+At startup the gateway reconciles physical packs and the recovery journal with the SQLite catalog. A missing vault, an unindexed pack with unique contents, or a journal ahead of the catalog disables cleanup. The operator can run `centraid-gateway rebuild-catalog` to verify physical object digests and restore signed heads. A fully duplicated pack is eligible for collection only after the indexed copy has been read and verified.
+
 ## What it stores
 
 - One data directory of plain files. Copying it copies the gateway.

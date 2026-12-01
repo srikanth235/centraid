@@ -8,6 +8,7 @@
 //! member edits item by item), a picked folder's **files** (a document in a home it fills, bytes it
 //! claims) and the **camera roll** (a photo, which the vault keeps whatever the phone deletes).
 
+use rusqlite::OptionalExtension as _;
 use rusqlite::types::Value as Sql;
 use serde_json::{Value as Json, json};
 
@@ -64,6 +65,7 @@ fn a_photo_defaults(
     Ok(vec![
         ("media_type", Sql::Text("image/jpeg".to_owned())),
         ("form", Sql::Text("photo".to_owned())),
+        ("effective_at", Sql::Integer(0)),
     ])
 }
 
@@ -80,10 +82,11 @@ fn labels_of(text: Option<&str>) -> Vec<String> {
 }
 
 fn read_labels(connection: &rusqlite::Connection, id: &str) -> centraid_vault::Result<Json> {
-    let text: Option<String> =
-        connection.query_row("SELECT nickname FROM person WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })?;
+    let text: Option<String> = connection.query_row(
+        "SELECT nickname FROM person WHERE id = ?1",
+        [centraid_vault::id::parse_id_bytes(id)?],
+        |row| row.get(0),
+    )?;
     Ok(json!(labels_of(text.as_deref())))
 }
 
@@ -115,7 +118,7 @@ fn write_labels(
 ) -> centraid_vault::Result<()> {
     ctx.connection().execute(
         "UPDATE person SET nickname = ?2 WHERE id = ?1",
-        rusqlite::params![id, labels.join("|")],
+        rusqlite::params![centraid_vault::id::parse_id_bytes(id)?, labels.join("|")],
     )?;
     Ok(())
 }
@@ -130,9 +133,11 @@ fn merge_labels(
 ) -> centraid_vault::Result<bool> {
     let held = labels_of(
         ctx.connection()
-            .query_row("SELECT nickname FROM person WHERE id = ?1", [id], |row| {
-                row.get::<_, Option<String>>(0)
-            })?
+            .query_row(
+                "SELECT nickname FROM person WHERE id = ?1",
+                [centraid_vault::id::parse_id_bytes(id)?],
+                |row| row.get::<_, Option<String>>(0),
+            )?
             .as_deref(),
     );
     let (before, now) = (
@@ -164,9 +169,11 @@ fn take_labels(
     let stated = label_items(&canon_labels(stated));
     let held = labels_of(
         ctx.connection()
-            .query_row("SELECT nickname FROM person WHERE id = ?1", [id], |row| {
-                row.get::<_, Option<String>>(0)
-            })?
+            .query_row(
+                "SELECT nickname FROM person WHERE id = ?1",
+                [centraid_vault::id::parse_id_bytes(id)?],
+                |row| row.get::<_, Option<String>>(0),
+            )?
             .as_deref(),
     );
     let next: Vec<String> = match item {
@@ -426,8 +433,11 @@ impl Follow {
     pub fn one<T: rusqlite::types::FromSql>(&self, sql: &str, params: &[&str]) -> T {
         self.vault()
             .read(|connection| {
-                Ok(connection
-                    .query_row(sql, rusqlite::params_from_iter(params), |row| row.get(0))?)
+                Ok(connection.query_row(
+                    sql,
+                    rusqlite::params_from_iter(params.iter().map(|p| super::bind_param(p))),
+                    super::first_column,
+                )?)
             })
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
     }
@@ -436,10 +446,12 @@ impl Follow {
         self.vault()
             .read(|connection| {
                 Ok(connection
-                    .query_row(sql, rusqlite::params_from_iter(params), |row| {
-                        row.get::<_, Option<T>>(0)
-                    })
-                    .ok()
+                    .query_row(
+                        sql,
+                        rusqlite::params_from_iter(params.iter().map(|p| super::bind_param(p))),
+                        super::first_column::<Option<T>>,
+                    )
+                    .optional()?
                     .flatten())
             })
             .unwrap_or_else(|error| panic!("{sql}: {error}"))

@@ -48,6 +48,7 @@ struct Laptop {
     /// The token writes asked of the device store, whose answer is read back (a refusal rolls the
     /// cache's early copy back).
     writes: Vec<wire::SecretOp>,
+    grants: Option<secrets::GrantStorage>,
     notice: String,
     /// NEEDS_WORDS because the vault opened without its words, so re-key is the
     /// way on.
@@ -67,6 +68,7 @@ impl Default for Laptop {
             answer: None,
             secrets: VaultSecrets::default(),
             writes: Vec::new(),
+            grants: None,
             notice: String::new(),
             rekey: false,
             barred: false,
@@ -144,7 +146,7 @@ impl Laptop {
         }
         self.phase = Phase::Pairing;
         self.notice.clear();
-        door::pair(ctx, &ticket);
+        door::pair(ctx, &ticket, Vec::new());
     }
 
     fn answered(&mut self, ctx: &Ctx, locale: Locale, verdict: Verdict) -> Vec<wire::Effect> {
@@ -152,6 +154,12 @@ impl Laptop {
             return Vec::new();
         }
         match verdict {
+            Verdict::Prepare(tokens) => {
+                let grants = secrets::GrantStorage::new(tokens);
+                let effect = grants.effect();
+                self.grants = Some(grants);
+                vec![effect]
+            }
             // EACH REFUSAL ITS OWN SENTENCE (#1047 E5): a code the gateway did
             // not take wants a new code, not a gateway woken up.
             Verdict::Refused(because) => {
@@ -290,6 +298,25 @@ impl Screen for Laptop {
                 _ => {}
             },
             Some(E::EffectResult(result)) => {
+                if let Some(grants) = &mut self.grants {
+                    let answers = match &result.outcome {
+                        Some(wire::effect_result::Outcome::Secrets(batch)) => &batch.answers[..],
+                        Some(wire::effect_result::Outcome::Failed(_)) => &[],
+                        _ => return Vec::new(),
+                    };
+                    match grants.answered(&self.secrets, answers) {
+                        secrets::GrantStep::Store(ops) => return vec![secrets::effect(ops)],
+                        secrets::GrantStep::Ready(tokens) => {
+                            door::pair(ctx, &ticket_of(&self.payload), tokens)
+                        }
+                        secrets::GrantStep::Failed => {
+                            self.phase = Phase::Failed;
+                            self.notice = crate::strings::custody::keep_failed(ctx.locale());
+                        }
+                    }
+                    self.grants = None;
+                    return Vec::new();
+                }
                 match result.outcome {
                     Some(wire::effect_result::Outcome::CodeScanned(code)) => {
                         self.scanned(ctx, code.text);

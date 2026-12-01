@@ -781,7 +781,7 @@ fn save_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         output["created_ids"] = json!([id]);
         output["created_items"] = json!([{ "id": id, "expected_rev": 0 }]);
     } else if changed {
-        let seq = revision_head(connection, &id)?.saturating_add(1);
+        let seq = crate::history::edit_version(connection, &id)?.saturating_add(1);
         output["updated_items"] = json!([{ "id": id, "seq": seq, "expected_rev": seq }]);
     }
     entity::with_rev(ctx, &id, output)
@@ -1670,7 +1670,7 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
                     if !dry_run {
                         updated_before
                             .entry(person.clone())
-                            .or_insert(revision_head(ctx.connection(), &person)?);
+                            .or_insert(crate::history::edit_version(ctx.connection(), &person)?);
                         let person_bytes = crate::id::parse_id_bytes(&person)?;
                         let f = &adds.fields;
                         ctx.connection().execute(
@@ -1749,15 +1749,6 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
         "created_items": created_items,
         "updated_items": updated_items,
     }))
-}
-
-fn revision_head(connection: &rusqlite::Connection, id: &str) -> Result<i64> {
-    let id_bytes = crate::id::parse_id_bytes(id)?;
-    Ok(connection.query_row(
-        "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
-        [id_bytes],
-        |row| row.get(0),
-    )?)
 }
 
 fn import_vcf(ctx: &CommandCtx<'_, '_>) -> Result<Json> {

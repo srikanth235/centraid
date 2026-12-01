@@ -260,6 +260,7 @@ pub fn pair_with(handle: &Handle, payload: &str) -> wire::PairResponse {
     let wire::response::Kind::PairPhone(paired) = ask(
         handle,
         wire::request::Kind::PairPhone(wire::PairRequest {
+            credentials: None,
             payload: payload.to_owned(),
             short_code: String::new(),
         }),

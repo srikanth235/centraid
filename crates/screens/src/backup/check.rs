@@ -291,7 +291,7 @@ impl Check {
 
     fn held(locale: Locale, device: &wire::DeviceCheck) -> String {
         let opened = device.files_opened.to_string();
-        if device.files_held == 1 {
+        let files = if device.files_held == 1 {
             fill(&words::check_held_one(locale), &[("opened", &opened)])
         } else {
             fill(
@@ -301,7 +301,18 @@ impl Check {
                     ("opened", &opened),
                 ],
             )
+        };
+        if device.checked_bytes == 0 {
+            return files;
         }
+        let evidence = fill(
+            &words::check_original_bytes(locale),
+            &[
+                ("bytes", &super::claim::bytes(device.checked_bytes)),
+                ("sampled", &device.files_sampled.to_string()),
+            ],
+        );
+        format!("{files} {evidence}")
     }
 
     fn row(ctx: &Ctx, device: &wire::DeviceCheck) -> wire::BackupCheckRow {

@@ -765,9 +765,7 @@ pub(crate) fn keep(
         }
     }
     let blobs = lift_blobs(&mut parsed);
-    let seq: i64 = connection
-        .prepare_cached("SELECT COALESCE(MAX(seq), 0) + 1 FROM revision WHERE entity_id = ?1")?
-        .query_row([id_bytes], |row| row.get(0))?;
+    let seq = edit_version(connection, id)?;
     connection
         .prepare_cached(
             "INSERT INTO revision (entity_id, seq, at, actor, origin_id, cause, shape, state, body, autosave)

@@ -1172,6 +1172,7 @@ fn the_phones_four_flows_round_trip_through_call() {
         &envelope(
             13,
             wire::request::Kind::PairPhone(wire::PairRequest {
+                credentials: None,
                 payload: "not-a-pairing-code".to_owned(),
                 short_code: String::new(),
             }),
@@ -1525,6 +1526,7 @@ fn the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone() {
         47,
         wire::request::Kind::Released(wire::ReleasedRequest {
             content_hash: vec![vec![7; 32]],
+            ..Default::default()
         }),
     )) else {
         panic!("released answers");

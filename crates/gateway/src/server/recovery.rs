@@ -114,6 +114,7 @@ pub fn append_journal(
 ///
 /// A [`StoreFault`] if `packs/` or `state.db` cannot be inspected.
 pub fn catalog_needs_recovery(
+    data_dir: &Path,
     state_existed: bool,
     state: &SqliteState,
     store: &ObjectStore,
@@ -142,22 +143,70 @@ pub fn catalog_needs_recovery(
                 vault_packs.len()
             )));
         };
-        let mut any_indexed = false;
+        let head = state.head(&vault)?;
+        let mut unindexed = 0usize;
         for pack in &vault_packs {
-            if state.pack_has_objects(&vault, &pack.pack_id)? {
-                any_indexed = true;
-                break;
+            if !state.pack_has_objects(&vault, &pack.pack_id)?
+                && !fully_duplicated(state, store, &vault, &pack.pack_id)?
+            {
+                unindexed += 1;
             }
         }
-        if !any_indexed && (vault_rec.generation > 0 || state.head(&vault)?.is_some()) {
+        let journal = match read_journal(data_dir, &vault) {
+            Ok(journal) => journal,
+            Err(error) => {
+                return Ok(Some(format!(
+                    "Cannot reconcile the recovery journal: {error}. Cleanup is disabled."
+                )));
+            }
+        };
+        let journal_ahead = journal.iter().any(|entry| match entry {
+            JournalEntry::Head {
+                epoch,
+                generation,
+                name,
+                ..
+            } => head.is_none_or(|head| {
+                (*epoch, *generation) > (head.epoch, head.generation)
+                    || ((*epoch, *generation) == (head.epoch, head.generation)
+                        && *name != head.name)
+            }),
+            JournalEntry::Claim { epoch, .. } => *epoch > vault_rec.writer_epoch,
+            _ => false,
+        });
+        if unindexed > 0 || journal_ahead {
             return Ok(Some(format!(
-                "state.db has zero indexed objects for vault {} despite {} intact packfile(s) under packs/; started in read-only recovery mode with cleanup disabled. Run `centraid-gateway rebuild-catalog` to rebuild the catalog.",
-                &vault.hex()[..8],
-                vault_packs.len()
+                "state.db disagrees with the journal or pack inventory of vault {} ({unindexed} unindexed packs). Cleanup is disabled. Run `centraid-gateway rebuild-catalog`.",
+                &vault.hex()[..8]
             )));
         }
     }
     Ok(None)
+}
+
+fn fully_duplicated(
+    state: &SqliteState,
+    store: &ObjectStore,
+    vault: &VaultId,
+    pack: &crate::server::store::PackId,
+) -> Result<bool, StoreFault> {
+    let disk = |err: std::io::Error| StoreFault::new(err.to_string());
+    let source = std::fs::File::open(store.pack_path(vault, pack)).map_err(disk)?;
+    for (name, digest, _, len) in scan_pack_entries(&source).map_err(disk)? {
+        let Some((record, other)) = state.object_with_location(vault, &name)? else {
+            return Ok(false);
+        };
+        if record.digest != digest || record.size != len || record.damaged_at_ms.is_some() {
+            return Ok(false);
+        }
+        let Ok(copy) = std::fs::File::open(store.pack_path(vault, &other.pack_id)) else {
+            return Ok(false);
+        };
+        if !verify_pack_entry_digest(&copy, other.pack_offset, len, &digest).unwrap_or(false) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn verify_pack_entry_digest(
@@ -192,9 +241,10 @@ fn read_journal(data_dir: &Path, vault: &VaultId) -> Result<Vec<JournalEntry>, S
         if trimmed.is_empty() {
             continue;
         }
-        if let Ok(entry) = serde_json::from_str::<JournalEntry>(trimmed) {
-            entries.push(entry);
-        }
+        entries.push(
+            serde_json::from_str(trimmed)
+                .map_err(|e| StoreFault::new(format!("invalid catalog journal: {e}")))?,
+        );
     }
     Ok(entries)
 }
@@ -353,6 +403,13 @@ pub fn rebuild_catalog(shared: &Shared) -> Result<RebuildReport, Fault> {
                     .max_by_key(|h| (h.epoch, h.generation, h.writes, h.set_at_ms))
                     .copied();
                 if let Some(head) = latest_head
+                    && !scanned_objects
+                        .iter()
+                        .any(|(name, _, _, _, intact)| *name == head.name && *intact)
+                {
+                    return Err(StoreFault::new("the signed head has no intact manifest").into());
+                }
+                if let Some(head) = latest_head
                     && head.epoch >= vault_rec.writer_epoch
                 {
                     vault_rec.writer_epoch = head.epoch;
@@ -363,10 +420,14 @@ pub fn rebuild_catalog(shared: &Shared) -> Result<RebuildReport, Fault> {
                 state.put_vault(&vault_rec)?;
 
                 let mut present_names = std::collections::BTreeSet::new();
+                let mut verified_names = std::collections::BTreeSet::new();
                 for (name, digest, size, loc, intact) in &scanned_objects {
-                    present_names.insert(*name);
-                    if state.object(&vault, name)?.is_some() {
+                    let first = present_names.insert(*name);
+                    if !first && (!*intact || verified_names.contains(name)) {
                         continue;
+                    }
+                    if *intact {
+                        verified_names.insert(*name);
                     }
                     let hold = active_holds.get(name).map(|(at_ms, purge_after_ms)| Hold {
                         at_ms: *at_ms,

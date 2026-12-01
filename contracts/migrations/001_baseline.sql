@@ -1224,6 +1224,7 @@ CREATE TABLE checkpoint (
 CREATE TABLE rule (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
   match_mode    TEXT NOT NULL CHECK (match_mode IN ('is','contains','matches')),
+  account_id    BLOB REFERENCES account(id) ON DELETE CASCADE CHECK (account_id IS NULL OR length(account_id) = 16),
   match_text    TEXT NOT NULL CHECK (length(trim(match_text)) > 0),
   min_minor     INTEGER CHECK (min_minor IS NULL OR min_minor >= 0),
   max_minor     INTEGER CHECK (max_minor IS NULL OR max_minor >= 0),
@@ -1237,6 +1238,7 @@ CREATE TABLE rule (
   CHECK (min_minor IS NULL OR max_minor IS NULL OR min_minor <= max_minor),
   FOREIGN KEY (category_id, category_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
+CREATE INDEX rule_by_account ON rule(account_id) WHERE account_id IS NOT NULL;
 CREATE INDEX rule_by_category ON rule(category_id);
 
 -- L5: a chat is an ordinary trashable entity: trash, restore and Delete forever are `entity`'s,

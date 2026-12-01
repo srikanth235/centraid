@@ -312,6 +312,7 @@ message PairRequest {
   // Optional 8-character Crockford Base32 short pairing code (`XXXX-XXXX`).
   // Either `payload` or `short_code` may be provided.
   string short_code = 2;
+  WriterCredentials credentials = 3;
 }
 
 message PairResponse {
@@ -338,6 +339,7 @@ message PairResponse {
   // entry. The shell SETs it under `GatewayToken.key()`'s spelling in its
   // device secret store; the core keeps it in memory and writes it nowhere.
   repeated GatewayToken tokens = 6;
+  repeated GatewayToken credentials_to_store = 7;
 }
 
 // A GATEWAY'S BEARER TOKEN, as the shell keeps it (#1191, E12). Device store
@@ -357,6 +359,11 @@ message GatewayToken {
 // The tokens the shell holds for this vault, read at open (LIST the prefix
 // `gateway-token.<vault_id>.`, then GET). The core replaces its in-memory set
 // for the vault with these.
+// Presence requests a device-store handoff before any writer grant changes.
+message WriterCredentials {
+  repeated GatewayToken saved = 1;
+}
+
 message GatewayTokensRequest {
   repeated GatewayToken tokens = 1;
 }
@@ -418,6 +425,7 @@ message RestoreRequest {
   // the newest backup claims nothing and answers `unproven_newest`. Set, the same restore goes
   // ahead with the greatest head it could verify. Never set before the member said yes.
   bool confirm_unproven = 8;
+  WriterCredentials credentials = 9;
 }
 
 // One vault a restore brought back.
@@ -499,6 +507,7 @@ message RestoreResponse {
   // each such vault is offered here and `vaults` is empty. A second restore with
   // `RestoreRequest.confirm_unproven` goes ahead.
   repeated UnprovenNewest unproven_newest = 7;
+  repeated GatewayToken credentials_to_store = 8;
 }
 
 // The newest backup this restore could read for a vault it cannot prove is the newest.
@@ -985,8 +994,14 @@ message LibraryAsset {
 // confirmation. The core records that their bytes are no longer on this phone
 // and announces the ordinary `RowsChanged`, so a grid draws them as fetchable.
 message ReleasedRequest {
-  // 32 raw bytes each, as `Releasable.content_hash`.
+  // Legacy hash-only acknowledgements apply when exactly one library locator exists.
   repeated bytes content_hash = 1;
+  repeated ReleasedLocator locators = 2;
+}
+
+message ReleasedLocator {
+  bytes content_hash = 1;
+  string os_ref = 2;
 }
 
 message ReleasedResponse {
@@ -1210,6 +1225,9 @@ message DeviceCheck {
   NotRun not_run = 9;
   // When the newest backup would not open and an older one did: that older one, vault clock.
   int64 older_snapshot_ms = 10;
+  // Authenticated original bytes read during this check, including chunk samples.
+  uint64 checked_bytes = 11;
+  uint64 files_sampled = 12;
 
   enum Verdict {
     VERDICT_UNSPECIFIED = 0;

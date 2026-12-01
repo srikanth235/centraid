@@ -562,6 +562,7 @@ impl CategoryRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuleRow {
     pub id: String,
+    pub account_id: Option<String>,
     pub match_mode: String,
     pub match_text: String,
     pub min_minor: Option<i64>,
@@ -576,6 +577,7 @@ impl RuleRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
+            account_id: opt_id(row, "account_id")?,
             match_mode: row.get("match_mode")?,
             match_text: row.get("match_text")?,
             min_minor: row.get("min_minor")?,
@@ -1346,7 +1348,7 @@ pub const RULES_BY_CATEGORY: Read<RuleRow> = read(
     ReadDecl {
         name: "money.rules_by_category",
         shape: Shape::BoundedChild,
-        sql: "SELECT r.id AS id, r.match_mode AS match_mode, r.match_text AS match_text, \
+        sql: "SELECT r.id AS id, r.account_id AS account_id, r.match_mode AS match_mode, r.match_text AS match_text, \
                      r.min_minor AS min_minor, r.max_minor AS max_minor, \
                      r.display_name AS display_name, r.category_id AS category_id, \
                      ce.title AS category_title, r.position AS position \
@@ -1367,7 +1369,7 @@ pub const RULE_BY_ID: Read<RuleRow> = read(
     ReadDecl {
         name: "money.rule_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT rule.id AS id, rule.match_mode AS match_mode, rule.match_text AS match_text, \
+        sql: "SELECT rule.id AS id, rule.account_id AS account_id, rule.match_mode AS match_mode, rule.match_text AS match_text, \
                      rule.min_minor AS min_minor, rule.max_minor AS max_minor, \
                      rule.display_name AS display_name, rule.category_id AS category_id, \
                      entity.title AS category_title, rule.position AS position \

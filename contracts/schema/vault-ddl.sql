@@ -286,6 +286,9 @@ CREATE INDEX revision_blob_by_blob ON revision_blob(blob);
 -- index revision_by_origin on revision
 CREATE INDEX revision_by_origin ON revision(origin_id) WHERE origin_id IS NOT NULL;
 
+-- index rule_by_account on rule
+CREATE INDEX rule_by_account ON rule(account_id) WHERE account_id IS NOT NULL;
+
 -- index rule_by_category on rule
 CREATE INDEX rule_by_category ON rule(category_id);
 
@@ -1044,6 +1047,7 @@ CREATE TABLE revision_blob (
 CREATE TABLE rule (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
   match_mode    TEXT NOT NULL CHECK (match_mode IN ('is','contains','matches')),
+  account_id    BLOB REFERENCES account(id) ON DELETE CASCADE CHECK (account_id IS NULL OR length(account_id) = 16),
   match_text    TEXT NOT NULL CHECK (length(trim(match_text)) > 0),
   min_minor     INTEGER CHECK (min_minor IS NULL OR min_minor >= 0),
   max_minor     INTEGER CHECK (max_minor IS NULL OR max_minor >= 0),

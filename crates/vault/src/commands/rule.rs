@@ -144,7 +144,7 @@ fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Rule> {
         text: normalise(&match_text),
         min: row.get(3)?,
         max: row.get(4)?,
-        account: None,
+        account: crate::id::get_opt_id(row, 8)?,
         category: crate::id::get_id(row, 5)?,
         display_name: row.get(6)?,
         position: row.get(7)?,
@@ -155,7 +155,7 @@ fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Rule> {
 pub fn load(connection: &rusqlite::Connection) -> Result<Vec<Rule>> {
     let mut rules: Vec<Rule> = connection
         .prepare(
-            "SELECT id, match_mode, match_text, min_minor, max_minor, category_id, display_name, position FROM rule",
+            "SELECT id, match_mode, match_text, min_minor, max_minor, category_id, display_name, position, account_id FROM rule",
         )?
         .query_map([], from_row)?
         .collect::<rusqlite::Result<_>>()?;
@@ -232,7 +232,7 @@ fn stored(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<(Rule, String)>> 
     Ok(ctx
         .connection()
         .query_row(
-            "SELECT id, match_mode, match_text, min_minor, max_minor, category_id, display_name, position
+            "SELECT id, match_mode, match_text, min_minor, max_minor, category_id, display_name, position, account_id
                FROM rule WHERE id = ?1",
             [id_bytes],
             |row| Ok((from_row(row)?, row.get::<_, String>(2)?)),
@@ -284,8 +284,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?,
     };
     ctx.connection().execute(
-        "INSERT INTO rule (id, match_mode, match_text, min_minor, max_minor, category_id, display_name, position, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO rule (id, match_mode, match_text, min_minor, max_minor, category_id, display_name, position, created_at, account_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         rusqlite::params![
             crate::id::parse_id_bytes(&id)?,
             draft.kind,
@@ -295,7 +295,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             crate::id::parse_id_bytes(&draft.category)?,
             draft.display_name,
             position,
-            ctx.now_ms
+            ctx.now_ms,
+            crate::id::parse_opt_id_bytes(draft.account.as_deref())?,
         ],
     )?;
     Ok(json!({ "id": id, "position": position }))
@@ -335,6 +336,9 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             && expected_text == Some(held_text.as_str())
             && expected_min.unwrap_or(rule.min) == rule.min
             && expected_max.unwrap_or(rule.max) == rule.max
+            && expected
+                .get("account_id")
+                .is_none_or(|v| v.as_str() == rule.account.as_deref())
             && expected_category == Some(rule.category.as_str())
             && expected_name.is_some_and(|expected| expected == rule.display_name.as_deref())
             && expected_position
@@ -417,10 +421,10 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let changed = ctx.connection().execute(
         "UPDATE rule
             SET match_mode = ?2, match_text = ?3, min_minor = ?4, max_minor = ?5,
-                category_id = ?6, display_name = ?7, position = ?8
+                category_id = ?6, display_name = ?7, position = ?8, account_id = ?9
           WHERE id = ?1
-            AND (match_mode, match_text, min_minor, max_minor, category_id, display_name, position)
-                IS NOT (?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            AND (match_mode, match_text, min_minor, max_minor, category_id, display_name, position, account_id)
+                IS NOT (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         rusqlite::params![
             crate::id::parse_id_bytes(&input.id)?,
             &draft.kind,
@@ -430,6 +434,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             crate::id::parse_id_bytes(&current_category)?,
             &current_display_name,
             position,
+            crate::id::parse_opt_id_bytes(draft.account.as_deref())?,
         ],
     )? > 0;
     // A rule is no record, so the history keeps none: the answer names what each field the
@@ -466,6 +471,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 "match_mode": draft.kind,
                 "match_text": draft.text,
                 "min_minor": draft.min,
+                "account_id": draft.account,
                 "max_minor": draft.max,
                 "category_id": current_category,
                 "display_name": current_display_name,
@@ -657,6 +663,7 @@ const EDIT_SCHEMA: &str = concat!(
             "match_text": { "type": "string", "minLength": 1 },
             "min_minor": { "type": ["integer", "null"], "minimum": 0 },
             "max_minor": { "type": ["integer", "null"], "minimum": 0 },
+            "account_id": { "type": ["string", "null"] },
             "category_id": { "type": "string", "minLength": 1 },
             "display_name": { "type": ["string", "null"] },
             "position": { "type": "number", "minimum": 0 }

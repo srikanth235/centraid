@@ -98,6 +98,7 @@ fn paired_with(label: &str, address: &str, safety: &str) -> wire::VaultCalled {
     wire::VaultCalled {
         response: wire::Response {
             kind: Some(wire::response::Kind::PairPhone(wire::PairResponse {
+                credentials_to_store: Vec::new(),
                 safety_number: safety.to_owned(),
                 destination: Some(wire::Destination {
                     label: label.to_owned(),

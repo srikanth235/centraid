@@ -757,14 +757,20 @@ pub(crate) fn publish_discovery_slot_for(
         match pkarr {
             Ok(pkarr) => {
                 let outcome = runtime.block_on(async {
-                    tokio::time::timeout(
-                        DISCOVERY_PUBLISH_TIMEOUT,
-                        publish_discovery_slot(&k_backup, &slot, &pkarr),
-                    )
+                    tokio::time::timeout(DISCOVERY_PUBLISH_TIMEOUT, async {
+                        let packet = publish_discovery_slot(&k_backup, &slot, &pkarr).await?;
+                        let visible = centraid_gateway::client::pkarr::resolve_discovery_slot(
+                            &k_backup, slot_num, &pkarr,
+                        )
+                        .await?;
+                        Ok::<_, centraid_gateway::client::pkarr::PkarrError>(
+                            visible.filter(|read| read == &slot).map(|_| packet),
+                        )
+                    })
                     .await
                 });
                 match outcome {
-                    Ok(Ok(packet)) => Some(packet),
+                    Ok(Ok(packet)) => packet,
                     Ok(Err(error)) => {
                         tracing::debug!(%error, slot = slot_num, "Pkarr CD2 slot publish failed");
                         None
@@ -835,8 +841,29 @@ pub(crate) fn sync_dirty_discovery_slots(
         return;
     };
     for row in rows {
-        if row.discovery_dirty && row.moved_epoch.is_none() {
+        let expired = row.discovery_published_ms.is_none_or(|stamp| {
+            i64::try_from(now_ms())
+                .unwrap_or(i64::MAX)
+                .saturating_sub(stamp)
+                >= 24 * 60 * 60 * 1000
+        });
+        if (row.discovery_dirty || expired) && row.moved_epoch.is_none() {
             let _ = publish_discovery_slot_for(plane, keyring, state, &row, true, runtime);
+        }
+    }
+    for (slot, id) in state.discovery_removals().unwrap_or_default() {
+        let mut row = centraid_vault::backup::state::Gateway::paired(
+            id.clone(),
+            Vec::new(),
+            None,
+            false,
+            String::new(),
+            1,
+            now_ms(),
+        );
+        row.discovery_slot = Some(slot);
+        if publish_discovery_slot_for(plane, keyring, state, &row, false, runtime) {
+            let _ = state.finish_discovery_removal(slot, &id);
         }
     }
 }
@@ -1059,22 +1086,22 @@ pub fn forget_destination(
     // The row goes (with what it confirmed); the token is read from memory first.
     let token = plane.tokens().get(&request.gateway_id).copied();
     state
-        .remove_gateway(&request.gateway_id)
+        .forget_gateway(&request.gateway_id)
         .map_err(plane_error)?;
     plane
         .notes
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&request.gateway_id);
-    // THE DIRECTORY OF GATEWAYS CHANGED (E8): every gateway left owes a snapshot that writes it.
-    for left in state.gateways().map_err(plane_error)? {
-        state
-            .set_directory_dirty(&left.gateway_id, true)
-            .map_err(plane_error)?;
-    }
     plane.set_snapshot_owed(true);
     if let Some(keyring) = keyring {
-        let _ = publish_discovery_slot_for(plane, keyring, &state, &destination, false, runtime);
+        if publish_discovery_slot_for(plane, keyring, &state, &destination, false, runtime)
+            && let Some(slot) = destination.discovery_slot
+        {
+            state
+                .finish_discovery_removal(slot, &destination.gateway_id)
+                .map_err(plane_error)?;
+        }
     }
     let revoked = keyring.is_some_and(|keyring| revoke(&destination, token, keyring, runtime));
     Ok(wire::ForgetDestinationResponse {
@@ -1364,8 +1391,12 @@ pub fn releasable(
             continue;
         }
         fed += 1;
-        let verified_at_head = gateway.checked_ms.is_some()
-            && gateway.checked_head.is_some()
+        let verified_at_head = gateway.checked_ms.is_some_and(|time| {
+            let age = i64::try_from(now_ms())
+                .unwrap_or(i64::MAX)
+                .saturating_sub(time);
+            (0..=centraid_gateway::rules::limits::GRACE_MS).contains(&age)
+        }) && gateway.checked_head.is_some()
             && gateway.checked_head == gateway.conf.map(|(head, _)| head);
         if !verified_at_head {
             continue;
@@ -1465,16 +1496,34 @@ pub fn released(
     let ledger = plane.state()?;
     let mut recorded = 0_u32;
     let mut gone: BTreeSet<String> = BTreeSet::new();
+    let mut locators = BTreeSet::new();
+    for item in &request.locators {
+        if item.os_ref.is_empty() {
+            return Err(CoreError::InvalidRequest {
+                detail: "a released library item needs its identifier".to_owned(),
+            });
+        }
+        locators.insert((hash_of(&item.content_hash)?, item.os_ref.clone()));
+    }
     for raw in &request.content_hash {
-        let h = hash_of(raw)?;
-        let in_library = ledger
-            .local(&h)
+        let hash = hash_of(raw)?;
+        let refs: Vec<_> = ledger
+            .local_all(&hash)
             .map_err(plane_error)?
-            .is_some_and(|local| local.source == LocalSource::Os);
-        if in_library {
-            ledger.forget_local(&h).map_err(plane_error)?;
+            .into_iter()
+            .filter_map(|row| row.os_ref)
+            .collect();
+        if let [os_ref] = refs.as_slice() {
+            locators.insert((hash, os_ref.clone()));
+        }
+    }
+    for (hash, os_ref) in locators {
+        if ledger
+            .forget_local_ref(&hash, LocalSource::Os, Some(&os_ref))
+            .map_err(plane_error)?
+        {
             recorded = recorded.saturating_add(1);
-            gone.insert(h.to_hex());
+            gone.insert(hash.to_hex());
         }
     }
     let assets =

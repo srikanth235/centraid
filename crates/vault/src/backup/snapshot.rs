@@ -149,12 +149,7 @@ struct BlobScanOutcome {
 fn previous(state: &DeviceState, keys: &BackupKeys, device: &Device) -> Option<(Ref, Root)> {
     let (name, _) = device.newest?;
     let plaintext = state.get_node(&name).ok()??;
-    let reference = sealed::seal(keys, Class::Records, &plaintext)
-        .ok()?
-        .reference();
-    if reference.name != name {
-        return None;
-    }
+    let reference = sealed::records_ref(keys, &name, &plaintext).ok()?;
     let root = tree::root_of(state, &reference).ok()?;
     tree::ranges_of(state, &root).ok()?;
     Some((reference, root))

@@ -455,13 +455,9 @@ impl Vault {
             // A line's parts add up to its amount (E3): the one place that rule is held, for every
             // line this commit touched, whatever wrote it.
             crate::commands::txn::check_split_sums(&connection, &owed)?;
-            // Bidirectional entity-kind completeness: every entity written by a named producer
-            // must have its matching typed host row before commit.
-            if tx.producer.borrow().as_str() != "unnamed" {
-                let mut check_ids = owed.clone();
-                check_ids.extend(auto.history.iter().cloned());
-                check_entity_hosts(&connection, &check_ids)?;
-            }
+            let mut check_ids = owed.clone();
+            check_ids.extend(auto.history.iter().cloned());
+            check_entity_hosts(&connection, &check_ids)?;
             // Monotonic `edit_version`: bump once per commit for every pre-existing entity whose
             // row, host row, or owned child row changed (including folded quiet autosaves and undo).
             let version_candidates: BTreeSet<String> = {
@@ -475,15 +471,18 @@ impl Vault {
             if !version_candidates.is_empty() {
                 let snapshot = self.snapshot_connection()?;
                 let mut existed_stmt =
-                    snapshot.prepare_cached("SELECT 1 FROM entity WHERE id = ?1")?;
+                    snapshot.prepare_cached("SELECT edit_version FROM entity WHERE id = ?1")?;
                 let mut bump_stmt = connection.prepare_cached(
-                    "UPDATE entity SET edit_version = edit_version + 1 WHERE id = ?1",
+                    "UPDATE entity SET edit_version = edit_version + 1 WHERE id = ?1 AND edit_version = ?2",
                 )?;
                 for id in &version_candidates {
                     let id_bytes = crate::id::parse_id_bytes(id)?;
-                    let existed = existed_stmt.query_row([id_bytes], |_| Ok(())).is_ok();
-                    if existed {
-                        bump_stmt.execute([id_bytes])?;
+                    use rusqlite::OptionalExtension as _;
+                    if let Some(version) = existed_stmt
+                        .query_row([id_bytes], |r| r.get::<_, i64>(0))
+                        .optional()?
+                    {
+                        bump_stmt.execute(rusqlite::params![id_bytes, version])?;
                     }
                 }
             }

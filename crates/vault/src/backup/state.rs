@@ -27,7 +27,10 @@ use super::{Result, invariant};
 pub const STATE_APPLICATION_ID: i64 = 0x4342_5332;
 
 /// The rungs of the ladder, in order. `user_version` is how many are applied.
-const LADDER: &[&str] = &[include_str!("state_ladder/001_founding.sql")];
+const LADDER: &[&str] = &[
+    include_str!("state_ladder/001_founding.sql"),
+    include_str!("state_ladder/002_discovery_removal.sql"),
+];
 
 /// Whether a gateway can be reached, as the last pass found it (spec §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -553,6 +556,28 @@ impl DeviceState {
         Ok(())
     }
 
+    /// Forget membership and queue its discovery removal in the same transaction.
+    pub fn forget_gateway(&self, gateway_id: &str) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute("INSERT OR REPLACE INTO discovery_removal(slot, gateway_id) SELECT discovery_slot, gateway_id FROM gateway WHERE gateway_id=?1 AND discovery_slot IS NOT NULL",[gateway_id])?;
+        tx.execute("DELETE FROM gateway WHERE gateway_id=?1", [gateway_id])?;
+        tx.execute("UPDATE gateway SET directory_dirty=1", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn discovery_removals(&self) -> Result<Vec<(u8, String)>> {
+        Ok(self.connection.prepare("SELECT slot,gateway_id FROM discovery_removal WHERE slot NOT IN (SELECT discovery_slot FROM gateway WHERE discovery_slot IS NOT NULL) ORDER BY slot")?.query_map([],|row| Ok((row.get(0)?,row.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn finish_discovery_removal(&self, slot: u8, gateway: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM discovery_removal WHERE slot=?1 AND gateway_id=?2",
+            params![slot, gateway],
+        )?;
+        Ok(())
+    }
+
     /// Records are held whole at `head`: `conf`.
     ///
     /// # Errors
@@ -693,10 +718,13 @@ impl DeviceState {
     /// # Errors
     /// SQLite's refusal.
     pub fn set_discovery_published(&self, gateway_id: &str, now_ms: i64) -> Result<()> {
-        self.connection.execute(
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
             "UPDATE gateway SET discovery_dirty = 0, discovery_published_ms = ?2 WHERE gateway_id = ?1",
             params![gateway_id, now_ms],
         )?;
+        tx.execute("DELETE FROM discovery_removal WHERE slot=(SELECT discovery_slot FROM gateway WHERE gateway_id=?1)",[gateway_id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1290,16 +1318,15 @@ impl DeviceState {
         hash: &PlaintextHash,
         source: LocalSource,
         os_ref: Option<&str>,
-    ) -> Result<()> {
-        self.connection.execute(
+    ) -> Result<bool> {
+        Ok(self.connection.execute(
             "DELETE FROM local_bytes WHERE hash = ?1 AND source = ?2 AND ref = ?3",
             params![
                 hash.as_bytes().as_slice(),
                 source.as_str(),
-                os_ref.unwrap_or(""),
+                os_ref.unwrap_or("")
             ],
-        )?;
-        Ok(())
+        )? != 0)
     }
 
     /// All bytes for `hash` left this device: forget every locator for it.

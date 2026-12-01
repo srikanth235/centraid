@@ -41,7 +41,7 @@ fn refused(connection: &Connection, sql: &str, params: impl rusqlite::Params) ->
 }
 
 #[test]
-fn the_schema_has_no_outbox_and_one_rung() {
+fn the_device_ladder_keeps_pending_discovery_removals() {
     let (_dir, state) = open();
     let connection = state.connection();
     let mut tables: Vec<String> = connection
@@ -58,6 +58,7 @@ fn the_schema_has_no_outbox_and_one_rung() {
             "blob_chunk",
             "device",
             "dirty_range",
+            "discovery_removal",
             "gateway",
             "local_bytes",
             "node",
@@ -77,7 +78,7 @@ fn the_schema_has_no_outbox_and_one_rung() {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version"),
     );
-    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 1));
+    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 2));
     assert_eq!(STATE_APPLICATION_ID, 0x4342_5332);
 }
 
@@ -392,7 +393,7 @@ fn a_file_that_is_not_ours_or_is_newer_is_refused() {
     drop(DeviceState::open(&newer).expect("founds"));
     Connection::open(&newer)
         .expect("opens")
-        .pragma_update(None, "user_version", 2)
+        .pragma_update(None, "user_version", 3)
         .expect("a later rung");
     assert!(DeviceState::open(&newer).is_err());
 }

@@ -277,7 +277,7 @@ pub async fn handle_stream(
                 let data_dir = shared.data_dir().to_path_buf();
                 blocking(&shared, move |gateway| {
                     let answer = gateway.set_head(&vault, &token, &request, now)?;
-                    let _ = recovery::append_journal(
+                    recovery::append_journal(
                         &data_dir,
                         &vault,
                         &JournalEntry::Head {
@@ -290,7 +290,7 @@ pub async fn handle_stream(
                             set_at_ms: answer.set_at_ms,
                             signature: answer.signature,
                         },
-                    );
+                    )?;
                     Ok(answer)
                 })
                 .await
@@ -480,12 +480,12 @@ async fn handle_pair(shared: &Handle, request: PairRequest) -> RpcResponse {
     let nonce_copy = request.nonce;
     let token_hash_copy = request.token_hash;
     let data_dir = shared.data_dir().to_path_buf();
-    let outcome = blocking(shared, move |gateway| gateway.pair(&request, now)).await;
-    if let Ok(paired) = &outcome {
+    let outcome = blocking(shared, move |gateway| {
+        let paired = gateway.pair(&request, now)?;
         if kind == PairKind::Claim
             && let Some(claim) = claim_copy
         {
-            let _ = recovery::append_journal(
+            recovery::append_journal(
                 &data_dir,
                 &vault_id,
                 &JournalEntry::Claim {
@@ -496,8 +496,12 @@ async fn handle_pair(shared: &Handle, request: PairRequest) -> RpcResponse {
                     signature: claim.signature,
                     claimed_at_ms: now,
                 },
-            );
+            )?;
         }
+        Ok(paired)
+    })
+    .await;
+    if let Ok(paired) = &outcome {
         shared.announce(&Event::Paired {
             vault: vault_id,
             kind,
@@ -1161,7 +1165,7 @@ async fn handle_delete(
         }
         let deleted = gateway.delete(&vault, &token, &request, now, |_name| Ok(()))?;
         if !deleted.deleted.is_empty() {
-            let _ = recovery::append_journal(
+            recovery::append_journal(
                 worker.data_dir(),
                 &vault,
                 &JournalEntry::Hold {
@@ -1169,7 +1173,7 @@ async fn handle_delete(
                     held_at_ms: now,
                     purge_after_ms: now.saturating_add(crate::rules::limits::GRACE_MS),
                 },
-            );
+            )?;
         }
         let mut candidate_packs = BTreeSet::new();
         for freed_name in &deleted.freed {
@@ -1230,7 +1234,7 @@ async fn handle_undo(
     let names = request.names.clone();
     let outcome = blocking(shared, move |gateway| {
         let answer = gateway.undo(&vault, &token, &request)?;
-        let _ = recovery::append_journal(&data_dir, &vault, &JournalEntry::Unhold { names });
+        recovery::append_journal(&data_dir, &vault, &JournalEntry::Unhold { names })?;
         Ok(answer)
     })
     .await;

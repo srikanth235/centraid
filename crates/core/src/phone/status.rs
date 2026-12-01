@@ -56,10 +56,7 @@ const fn wait_reason_of(reach: Reach) -> Option<wire::WaitReason> {
 /// The sealed ref of a cached tree node, when the cache holds it and it still seals to its name.
 pub(crate) fn node_ref(state: &DeviceState, keys: &sealed::BackupKeys, name: &Name) -> Option<Ref> {
     let plaintext = state.get_node(name).ok()??;
-    let reference = sealed::seal(keys, Class::Records, &plaintext)
-        .ok()?
-        .reference();
-    (reference.name == *name).then_some(reference)
+    sealed::records_ref(keys, name, &plaintext).ok()
 }
 
 /// The blobs subtree ref of a confirmed root, reading only the root node (1 SQLite lookup).

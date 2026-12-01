@@ -2000,7 +2000,8 @@ fn a_restore_never_folds_even_marked_quiet() {
     save(quiet("entity.retitle", json!({"id": doc, "title": "C"})));
     assert_eq!(w.revisions(&doc).len(), 1, "the retitles folded");
     // Each restore, marked quiet by its caller, is a version of its own, and so is the one after.
-    for (n, seq) in [(2, 1), (3, 2), (4, 1), (5, 4)] {
+    for (n, index) in [(2, 0), (3, 1), (4, 0), (5, 3)] {
+        let seq = w.revisions(&doc)[index].seq;
         save(quiet(
             "history.restore_version",
             json!({"id": doc, "seq": seq}),

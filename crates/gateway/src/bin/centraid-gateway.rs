@@ -26,7 +26,7 @@ use centraid_gateway::server::serve::{Advertisement, Cable, GatewayEndpoint, Rel
 use centraid_gateway::server::service::{DEFAULT_LABEL, Platform, UnitSpec};
 use centraid_gateway::server::sweeps::{Schedule, scrub_once};
 use centraid_gateway::server::{
-    DEFAULT_PORT, OpenError, Shared, addrs, last_bound, last_served, record_served_with_relay,
+    DEFAULT_PORT, OpenError, Shared, addrs, last_bound, last_served, record_served_relay_policy,
     report, serve, service, sweeps, system_clock,
 };
 use clap::{Parser, Subcommand};
@@ -365,12 +365,13 @@ async fn run(
         RelayConfig::Custom(url) => Some(url.clone()),
         _ => None,
     });
-    record_served_with_relay(
+    record_served_relay_policy(
         data_dir,
         bound,
         Some(&resolved_name),
         &normalized_announce,
         active_relay.as_deref(),
+        matches!(relay_cfg, RelayConfig::Custom(_)),
     )?;
 
     println!("gateway   {gateway_id}");
@@ -396,10 +397,11 @@ async fn run(
         shared.rules(|gateway| Ok(gateway.secrets()?.iter().any(|secret| secret.is_live(now))))?;
     let mut short_code_mdns = None;
     if pairings.is_empty() && !waiting {
-        let payload = shared.payload(
+        let mut payload = shared.payload(
             addrs::advertised_with(bound, &normalized_announce),
             active_relay.clone(),
         )?;
+        payload.relay_custom = Some(matches!(relay_cfg, RelayConfig::Custom(_)));
         let code = shared.mint_short_code()?;
         if !matches!(relay_cfg, RelayConfig::Off)
             && let Ok(pkarr) = default_pkarr_client()
@@ -501,6 +503,11 @@ async fn pair(
             .map(|record| record.announce.clone())
             .unwrap_or_default()
     };
+    let relay_custom = match &relay_override {
+        Some(RelayConfig::Custom(_)) => true,
+        Some(_) => false,
+        None => persisted.as_ref().is_some_and(|record| record.relay_custom),
+    };
     let (relay_url, publish_pkarr) = match relay_override {
         Some(RelayConfig::Off) => (None, false),
         Some(RelayConfig::Custom(url)) => (Some(url), true),
@@ -511,10 +518,11 @@ async fn pair(
             (saved, should_publish)
         }
     };
-    let payload = shared.payload(
+    let mut payload = shared.payload(
         addrs::advertised_with(bound, &effective_announce),
         relay_url,
     )?;
+    payload.relay_custom = Some(relay_custom);
     let code = shared.mint_short_code()?;
     if publish_pkarr
         && let Ok(pkarr) = default_pkarr_client()

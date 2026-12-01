@@ -209,7 +209,7 @@ fn populate_every_blob_column(w: &World) {
         hash("avatar")
     ));
     c(format!(
-        "INSERT INTO document (id, blob, media_type) VALUES (X'{doc_hx}', X'{}', 'text/plain')",
+        "UPDATE document SET blob=X'{}' WHERE id=X'{doc_hx}'",
         hash("doc")
     ));
     // Replacing the bytes makes a version that names the earlier ones: a `revision_blob` row.
@@ -225,7 +225,7 @@ fn populate_every_blob_column(w: &World) {
         })
         .expect("replaces");
     c(format!(
-        "INSERT INTO photo (id, blob, media_type, form, motion_blob, effective_at) VALUES (X'{photo_hx}', X'{}', 'image/jpeg', 'photo', X'{}', {at_ms})",
+        "UPDATE photo SET blob=X'{}',motion_blob=X'{}',effective_at={at_ms} WHERE id=X'{photo_hx}'",
         hash("photo"),
         hash("motion")
     ));
@@ -245,8 +245,7 @@ fn populate_every_blob_column(w: &World) {
         )
     });
     c(format!(
-        "INSERT INTO thread (id) VALUES (X'{thread_hx}');
-         INSERT INTO message (thread_id, ordinal, role, text, outcome, created_at, updated_at)
+        "INSERT INTO message (thread_id, ordinal, role, text, outcome, created_at, updated_at)
          VALUES (X'{thread_hx}', 0, 'user', 'look', 'sent', {at_ms}, {at_ms});
          INSERT INTO message_attachment (thread_id, ordinal, position, form, label, thumb)
          VALUES (X'{thread_hx}', 0, 0, 'image', 'pasted.png', X'{}')",
@@ -254,7 +253,7 @@ fn populate_every_blob_column(w: &World) {
     ));
     c(format!(
         "INSERT INTO locker_key (key_id, created_at) VALUES ('k1', {at_ms});
-         INSERT INTO locker_item (id, type) VALUES (X'{item_hx}', 'document');
+         UPDATE locker_item SET type='document' WHERE id=X'{item_hx}';
          INSERT INTO locker_item_field (id, item_id, item_type, label, kind, value_sealed, value_blob, key_id,
                                         value_set_at, created_at, updated_at)
          VALUES (X'{field_hx}', X'{item_hx}', 'document', 'Scan', 'file', 'lk1:AAAA', X'{}', 'k1', {at_ms}, {at_ms}, {at_ms})",

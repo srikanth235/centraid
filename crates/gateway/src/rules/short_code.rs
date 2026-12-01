@@ -266,6 +266,7 @@ mod tests {
 
     fn sample_payload() -> PairPayload {
         PairPayload {
+            relay_custom: None,
             v: PAYLOAD_VERSION,
             gw: GatewayId::from_bytes([0x42; 32]),
             relay: Some("https://relay.example.com/".to_owned()),

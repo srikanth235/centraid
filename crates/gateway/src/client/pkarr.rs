@@ -412,12 +412,33 @@ pub async fn resolve_all_discovery_slots(
     k_backup: &[u8; 32],
     pkarr: &PkarrClient,
 ) -> Result<Vec<DiscoverySlot>, PkarrError> {
-    let mut found = Vec::new();
+    let mut reads = tokio::task::JoinSet::new();
     for slot in 0..MAX_DISCOVERY_SLOTS {
-        if let Some(record) = resolve_discovery_slot(k_backup, slot, pkarr).await? {
-            found.push(record);
+        let client = pkarr.clone();
+        let key = *k_backup;
+        reads.spawn(async move { resolve_discovery_slot(&key, slot, &client).await });
+    }
+    let mut found = Vec::new();
+    let mut failure = None;
+    let mut answered = false;
+    while let Some(result) = reads.join_next().await {
+        match result {
+            Ok(Ok(slot)) => {
+                answered = true;
+                found.extend(slot);
+            }
+            Ok(Err(error)) => {
+                failure.get_or_insert(error);
+            }
+            Err(error) => {
+                failure.get_or_insert(PkarrError::Resolve(error.to_string()));
+            }
         }
     }
+    if !answered && let Some(error) = failure {
+        return Err(error);
+    }
+    found.sort_by_key(|record| record.slot);
     Ok(found)
 }
 
@@ -432,6 +453,7 @@ mod tests {
     fn signed_packet_round_trips_short_code_and_cd2_discovery_slot() {
         let code = ShortCode::generate([1, 2, 3, 4, 5]);
         let payload = PairPayload {
+            relay_custom: None,
             v: PAYLOAD_VERSION,
             gw: GatewayId::from_bytes([0xaa; 32]),
             relay: Some("https://relay.example.com/".to_owned()),

@@ -620,6 +620,7 @@ fn files_of(
             }
         }
     }
+    let mut sampled = 0;
     let mut chunk_budget_remaining = SAMPLE_TOTAL_MAX_BYTES;
     for (at, indices) in present_large_chunks {
         if chunk_budget_remaining == 0 {
@@ -654,7 +655,7 @@ fn files_of(
             }
         }
         if file_ok {
-            opened += 1;
+            sampled += 1;
         }
     }
     let verdict = if damaged > 0 {
@@ -680,6 +681,8 @@ fn files_of(
         snapshot_ms,
         files_held: (files.len() as u64).saturating_sub(missing_files),
         files_opened: opened,
+        files_sampled: sampled,
+        checked_bytes,
         files_missing: missing_files,
         files_damaged: damaged,
         ..Default::default()

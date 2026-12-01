@@ -1339,13 +1339,16 @@ fn settle_absent(
               WHERE origin_id = ?1",
         )?
         .query_map([origin_id_bytes.as_slice()], |row| {
-            let stated: String = row.get(4)?;
+            let stated: Option<String> = row.get(4)?;
             Ok(Followed {
                 id: crate::id::get_id(row, 0)?,
                 external_id: row.get(1)?,
                 device_id: row.get(2)?,
                 entity_id: crate::id::get_opt_id(row, 3)?,
-                stated: serde_json::from_str(&stated).unwrap_or(Json::Null),
+                stated: stated
+                    .as_deref()
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .unwrap_or(Json::Null),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1394,7 +1397,7 @@ fn settle_absent(
                 .window
                 .and_then(|column| row.stated.get(column))
                 .and_then(Json::as_str);
-            if since.is_none_or(|since| dated.is_none_or(|dated| dated >= since)) {
+            if since.is_none_or(|since| dated.is_some_and(|dated| dated >= since)) {
                 connection.execute(
                     "DELETE FROM source WHERE id = ?1",
                     [row_id_bytes.as_slice()],

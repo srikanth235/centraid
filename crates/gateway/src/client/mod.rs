@@ -114,7 +114,7 @@ impl Destination {
             gateway_id: payload.gw,
             relay_url: payload.relay.clone(),
             addrs: payload.addrs.clone(),
-            custom_relay: false,
+            custom_relay: payload.relay_custom.unwrap_or(false),
         }
     }
 }
@@ -172,6 +172,8 @@ pub struct ObjectStat {
 /// when there is one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadState {
+    /// Writer credential fingerprint in the verified standing claim.
+    pub writer: Option<crate::rules::ids::TokenHash>,
     pub epoch: u64,
     pub head: Option<HeadView>,
 }
@@ -348,34 +350,48 @@ impl Client {
     /// connected or if no path is currently marked `is_selected()`.
     #[must_use]
     pub fn connection_path(&self) -> Option<ConnectionPath> {
-        let guard = self.live.try_lock().ok()?;
-        let live = guard.as_ref()?;
-        if live.conn.close_reason().is_some() {
-            return None;
+        match self.selected_path() {
+            SelectedPath::Direct => Some(ConnectionPath::Direct),
+            SelectedPath::CustomRelay | SelectedPath::PublicRelay => Some(ConnectionPath::Relayed),
+            SelectedPath::Unknown => None,
         }
-        let paths = live.conn.paths();
-        let selected = paths.iter().find(|p| p.is_selected())?;
-        Some(if selected.is_ip() {
-            ConnectionPath::Direct
-        } else {
-            ConnectionPath::Relayed
-        })
     }
 
     /// Explicit selected transport path on the active connection, derived
     /// strictly from `is_selected()` and `self.destination.custom_relay`.
     #[must_use]
     pub fn selected_path(&self) -> SelectedPath {
-        match self.connection_path() {
-            None => SelectedPath::Unknown,
-            Some(ConnectionPath::Direct) => SelectedPath::Direct,
-            Some(ConnectionPath::Relayed) => {
-                if self.destination.custom_relay {
+        let Ok(guard) = self.live.try_lock() else {
+            return SelectedPath::Unknown;
+        };
+        let Some(live) = guard
+            .as_ref()
+            .filter(|live| live.conn.close_reason().is_none())
+        else {
+            return SelectedPath::Unknown;
+        };
+        let paths = live.conn.paths();
+        let Some(selected) = paths.iter().find(|p| p.is_selected()) else {
+            return SelectedPath::Unknown;
+        };
+        match selected.remote_addr() {
+            iroh::TransportAddr::Ip(_) => SelectedPath::Direct,
+            iroh::TransportAddr::Relay(actual) => {
+                let approved = self.destination.custom_relay
+                    && self
+                        .destination
+                        .relay_url
+                        .as_deref()
+                        .and_then(|url| url.parse::<iroh::RelayUrl>().ok())
+                        .as_ref()
+                        == Some(actual);
+                if approved {
                     SelectedPath::CustomRelay
                 } else {
                     SelectedPath::PublicRelay
                 }
             }
+            _ => SelectedPath::Unknown,
         }
     }
 
@@ -593,7 +609,11 @@ impl Client {
             }
             epoch = epoch.max(claim.epoch);
         }
-        Ok(HeadState { epoch, head })
+        Ok(HeadState {
+            epoch,
+            head,
+            writer: claim.map(|c| c.token_hash),
+        })
     }
 
     /// `SetHead`: compare-and-set on `prev`.

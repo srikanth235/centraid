@@ -387,16 +387,18 @@ fn releasable_batch(door: &dyn Door) -> Result<Vec<wire::Releasable>, String> {
 }
 
 fn acknowledge_released(door: &dyn Door, items: &[wire::Releasable]) -> Result<u32, String> {
-    let mut hashes = items
+    let locators = items
         .iter()
-        .map(|item| item.content_hash.clone())
-        .collect::<Vec<_>>();
-    hashes.sort();
-    hashes.dedup();
+        .map(|item| wire::ReleasedLocator {
+            content_hash: item.content_hash.clone(),
+            os_ref: item.os_ref.clone(),
+        })
+        .collect();
     let response = door
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Released(wire::ReleasedRequest {
-                content_hash: hashes,
+                locators,
+                ..Default::default()
             })),
         })
         .map_err(|_| words::free_up_space_failed(EN))?;

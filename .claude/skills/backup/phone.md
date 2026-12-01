@@ -2,6 +2,12 @@
 
 What the phone does to back its vault up and to get it back. Wording and rules a member sees: [product.md](./product.md). The design: [`contracts/backup/spec.md`](../../../contracts/backup/spec.md) (section numbers below). Code: [`crates/vault/src/backup/`](../../../crates/vault/src/backup/mod.rs) (the plane: tree, snapshot, state, staging, the `Store` trait, the engine, retention, restore, written against `Store` and no socket) and [`crates/core/src/phone/`](../../../crates/core/src/phone/mod.rs) (a thin I/O driver over it and the gateway client).
 
+The first-party pairing and restore screens request writer credentials in two steps. Before the core spends a pairing secret or claims any gateway, the shell saves a separate random bearer for each vault and gateway in the device secret store and reads it back. An interrupted request reuses its pending bearer. A successful restore also returns the bearers for offline members. When one returns, the phone checks the signed head, pins a competing checkpoint and uses the saved bearer before clearing the outstanding claim.
+
+Discovery slots provide addresses. A restore queries the reachable gateways, compares their authenticated checkpoints and uses the chosen checkpoint’s sealed directory for secondary writer claims. Forgetting a gateway queues its slot removal with the local membership change. A backup pass retries pending removals and refreshes active records daily, with network readback. An explicitly configured relay is identified by its URL on the selected connection.
+
+Manual verification reports whole originals opened, additional originals sampled and authenticated original bytes read. Releasing library items requires verification of the current checkpoint within the gateway’s seven-day retention grace period. The release acknowledgement identifies each OS library location and content hash.
+
 ## State, and where it lives
 
 - The device state (`<stem>.state.db`) and the staging area (`<stem>.staging/`) sit beside the vault file, never inside it, and so does `<stem>.scratch/`, which exists only while "Check my backup" restores into it. The shells keep them out of OS backup.

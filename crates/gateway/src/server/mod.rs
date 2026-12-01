@@ -91,6 +91,8 @@ pub struct ServeRecord {
     pub announce: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    #[serde(default)]
+    pub relay_custom: bool,
 }
 
 /// Write `bytes` to `path` atomically: write a sibling `.tmp`, `sync_all()`,
@@ -171,11 +173,24 @@ pub fn record_served_with_relay(
     announce: &[String],
     relay: Option<&str>,
 ) -> std::io::Result<()> {
+    record_served_relay_policy(data_dir, bound, name, announce, relay, false)
+}
+
+/// Persist the selected relay and whether the operator configured it explicitly.
+pub fn record_served_relay_policy(
+    data_dir: &Path,
+    bound: SocketAddr,
+    name: Option<&str>,
+    announce: &[String],
+    relay: Option<&str>,
+    relay_custom: bool,
+) -> std::io::Result<()> {
     let text = serde_json::to_string(&ServeRecord {
         bind: bound.to_string(),
         name: name.map(str::to_owned),
         announce: announce.to_vec(),
         relay: relay.map(str::to_owned),
+        relay_custom,
     })
     .map_err(std::io::Error::other)?;
     atomic_write_synced(&data_dir.join(SERVE_FILE), text.as_bytes(), None)
@@ -379,7 +394,8 @@ impl Shared {
         let nonce_key = load_or_mint_nonce_key(data_dir)?;
         let store = ObjectStore::open(data_dir)
             .map_err(|error| OpenError::Io(data_dir.display().to_string(), error))?;
-        let recovery_reason = recovery::catalog_needs_recovery(state_existed, &state, &store)?;
+        let recovery_reason =
+            recovery::catalog_needs_recovery(data_dir, state_existed, &state, &store)?;
         if let Some(ref reason) = recovery_reason {
             tracing::warn!(%reason, "gateway entered read-only recovery mode");
         }
@@ -516,6 +532,7 @@ impl Shared {
         let now = self.now();
         let secret = self.mint_secret()?;
         Ok(PairPayload {
+            relay_custom: None,
             v: PAYLOAD_VERSION,
             gw: self.identity.gateway_id(),
             relay,

@@ -489,7 +489,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             if let Some(sentence) = pre_restore_pair(ctx, &item.id, item.seq)? {
                 return Ok(Some(sentence));
             }
-            if newest_for(ctx, &item.id)? != Some(item.expected_rev) {
+            if history::edit_version(ctx.connection(), &item.id)? != item.expected_rev {
                 return Ok(Some(CHANGED_SINCE.to_owned()));
             }
         }
@@ -599,7 +599,7 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                     kept_current: Vec::new(),
                 },
             );
-            if item.seq == item.expected_rev {
+            if newest_for(ctx, &item.id)? == Some(item.seq) {
                 history::unwind(ctx.tx, &item.id, item.seq)?;
             }
             restored.push(serde_json::json!({

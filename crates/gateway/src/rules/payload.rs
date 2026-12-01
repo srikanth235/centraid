@@ -39,6 +39,8 @@ pub struct PairPayload {
     pub gw: GatewayId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_custom: Option<bool>,
     #[serde(default)]
     pub addrs: Vec<String>,
     pub secret: Secret,
@@ -171,6 +173,7 @@ mod tests {
 
     fn payload() -> PairPayload {
         PairPayload {
+            relay_custom: None,
             v: PAYLOAD_VERSION,
             gw: GatewayId::from_bytes([0xa1; 32]),
             relay: Some("https://use1-1.relay.n0.iroh-canary.iroh.link/".to_owned()),

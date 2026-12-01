@@ -320,6 +320,7 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
     let wire::response::Kind::PairPhone(paired) = ask(
         &old,
         wire::request::Kind::PairPhone(wire::PairRequest {
+            credentials: None,
             payload: gateway.payload(),
             short_code: String::new(),
         }),

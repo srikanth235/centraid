@@ -453,7 +453,7 @@ pub fn head_after(
     if settling.quiet && super::folds(connection, id, &before, &after, now, settling)? {
         return Ok(head_now);
     }
-    Ok(head_now + 1)
+    Ok(edit_version(connection, id)? + 1)
 }
 
 /// How many earlier versions an entity holds: what a detail screen's "Earlier versions" entry
