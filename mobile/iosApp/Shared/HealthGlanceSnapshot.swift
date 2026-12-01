@@ -19,12 +19,17 @@ struct HealthGlanceSnapshot: Codable, Equatable, Sendable {
     var open: String?
     var refreshAfterMs: Int64?
     var staleSentence: String?
+    var stepsCaption: String?
+    var sleepLine: String?
 
     struct Metric: Codable, Equatable, Sendable, Identifiable {
         var metric: String
         var value: Double
         var unit: String
         var label: String
+        var name: String?
+        var figure: String?
+        var figureUnit: String?
         var id: String { metric }
     }
 

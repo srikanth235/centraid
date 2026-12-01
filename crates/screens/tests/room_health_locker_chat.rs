@@ -396,8 +396,8 @@ fn health_reading_purge_uses_the_reading_noun() {
 }
 
 #[test]
-fn health_day_navigation_returns_to_today_and_keeps_historical_typical_range() {
-    let door = TestDoor::new("health-day-navigation");
+fn health_summary_is_today_and_figures_are_edited_from_the_metric_page() {
+    let door = TestDoor::new("health-edit-from-metric");
     *door.health_enrolled.lock().unwrap() = true;
     door.ok(
         "measurement.record",
@@ -410,38 +410,41 @@ fn health_day_navigation_returns_to_today_and_keeps_historical_typical_range() {
     );
 
     let mut rooms = Rooms::new(shell::registry());
-    let today = rooms
+    let summary = rooms
         .open(&door, "health", "home", true)
         .expect("Health opens");
-    let yesterday = rooms
-        .event(&door, today.instance, &tap("key/prev"))
-        .expect("previous day tap")
-        .expect("historical day rebuilds");
-    let historical = snapshot::render(&yesterday.room);
+    let text = snapshot::render(&summary.room);
     assert!(
-        historical.contains("key/next"),
-        "next-day control appears in history: {historical}"
+        !text.contains("key/prev") && !text.contains("key/next") && !text.contains("key/edit"),
+        "Summary is today, with no day keys: {text}"
     );
-    assert!(
-        historical.contains("section/pinned"),
-        "historical comparison remains visible: {historical}"
-    );
-    let returned = rooms
-        .event(&door, yesterday.instance, &tap("key/next"))
-        .expect("next day tap")
-        .expect("today rebuilds");
-    assert_eq!(
-        returned
-            .room
-            .header
-            .as_ref()
-            .map(|header| header.subtitle.as_str()),
-        Some("Thursday 26 November · read from Apple Health")
-    );
-    assert!(
-        !snapshot::render(&returned.room).contains("key/next"),
-        "today has no future-day affordance"
-    );
+    let metric = rooms
+        .open(&door, "health/metric/steps", "health", false)
+        .expect("Steps opens");
+    let scrubbed = rooms
+        .event(
+            &door,
+            metric.instance,
+            &wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+                    selector_id: "chart/metric".to_owned(),
+                    kind: Some(wire::room_canvas_event::Kind::ChartScrub(
+                        wire::RoomChartScrubbed {
+                            point_id: "day:2026-11-20".to_owned(),
+                        },
+                    )),
+                })),
+            },
+        )
+        .expect("scrub")
+        .expect("metric rebuilds");
+    let text = snapshot::render(&scrubbed.room);
+    assert!(text.contains("\"Edit figures\""), "{text}");
+    let edit = rooms
+        .event(&door, scrubbed.instance, &tap("menu/edit"))
+        .expect("edit tap")
+        .expect("day form opens");
+    assert_eq!(edit.room.key, "health/day/2026-11-20/edit");
 }
 
 #[test]
@@ -1190,8 +1193,8 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
     let summary = rooms.open(&door, "health", "home", true).unwrap();
     let rendered = snapshot::render(&summary.room);
     assert!(
-        rendered.contains("Phone says"),
-        "missing Phone says: {rendered}"
+        rendered.contains("Apple Health says"),
+        "missing Apple Health says: {rendered}"
     );
     assert!(
         rendered.contains("8,100 steps"),
@@ -1227,7 +1230,7 @@ fn health_summary_phone_says_workouts_vitals_and_kinds_merge() {
         .unwrap();
     let restored_text = snapshot::render(&restored.room);
     assert!(
-        !restored_text.contains("Phone says"),
+        !restored_text.contains("Apple Health says"),
         "Phone says should disappear after clear: {restored_text}"
     );
     assert!(restored_text.contains("8,100"), "{restored_text}");
@@ -2554,4 +2557,23 @@ fn moving_a_workout_to_the_trash_from_its_page_returns_to_the_list() {
     assert_eq!(shown.instance, list.instance, "the list is shown again");
     assert!(shown.room.status_line.as_ref().is_some_and(|s| !s.refused));
     assert_eq!(rooms.depth("home"), 1);
+}
+
+#[test]
+fn health_connect_says_what_it_reads_and_connects_from_one_action() {
+    let door = TestDoor::new("health-connect");
+    let mut rooms = Rooms::new(shell::registry());
+    let connect = rooms
+        .open(&door, "health/connect", "health", false)
+        .expect("Connect opens");
+    let text = snapshot::render(&connect.room);
+    for words in [
+        "Your daily totals, kept with you",
+        "Active energy and exercise",
+        "Each one: kind, time, distance",
+        "Connect to Apple Health",
+    ] {
+        assert!(text.contains(words), "missing {words}: {text}");
+    }
+    assert!(text.contains("#connect/primary"), "{text}");
 }

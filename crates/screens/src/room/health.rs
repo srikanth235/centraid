@@ -28,6 +28,7 @@ pub const NEW_READING: &str = "health/reading/new";
 pub const KINDS: &str = "health/kinds";
 pub const EXPORT: &str = "health/export";
 pub const TRASH: &str = "health/trash";
+pub const CONNECT: &str = "health/connect";
 
 const EN: Locale = Locale::En;
 const MAX_TEXT: usize = 200;
@@ -46,13 +47,14 @@ const VITAL_METRICS: [&str; 4] = ["weight_kg", "blood_pressure", "glucose_mmol",
 #[must_use]
 pub fn registry() -> Registry {
     Registry::new()
-        .exact(TRENDS, || Box::new(TrendsRoom))
+        .exact(TRENDS, || Box::new(TrendsRoom::default()))
         .with(Box::new(|key| {
             key.strip_prefix("health/metric/")
                 .filter(|code| SUMMARY_METRICS.contains(code))
                 .map(|code| Box::new(MetricRoom::new(code)) as Box<dyn RoomScreen>)
         }))
-        .exact(HEALTH, || Box::new(SummaryRoom::default()))
+        .exact(HEALTH, || Box::new(SummaryRoom))
+        .exact(CONNECT, || Box::new(ConnectRoom))
         .exact(WORKOUTS, || Box::new(WorkoutsRoom::default()))
         .exact(NEW_WORKOUT, || Box::new(WorkoutForm::new_workout()))
         .exact(VITALS, || Box::new(VitalsRoom::default()))
@@ -188,15 +190,6 @@ fn fmt_distance(units: Units, metres: f64) -> String {
     crate::kit::quantity::Quantity::distance_m(metres).words(EN, quantity_pref(units))
 }
 
-fn fmt_climb(units: Units, metres: f64) -> String {
-    crate::kit::quantity::Quantity::climb_m(metres).words(EN, quantity_pref(units))
-}
-
-fn fmt_duration(seconds: i64) -> String {
-    crate::kit::quantity::Quantity::span_s(seconds)
-        .words(EN, crate::kit::quantity::UnitsPref::Metric)
-}
-
 fn quantity_pref(units: Units) -> crate::kit::quantity::UnitsPref {
     match units {
         Units::Metric => crate::kit::quantity::UnitsPref::Metric,
@@ -251,6 +244,12 @@ pub(super) fn owner_id(b: &mut Build<'_>) -> Result<String, super::door::Refused
 
 fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
     let follow_rows = super::follow::items(b, "health");
+    let turned_off = super::follow::status(b.door, "health").is_some_and(|status| {
+        matches!(
+            wire::FollowGrant::try_from(status.blocked),
+            Ok(wire::FollowGrant::Refused | wire::FollowGrant::Restricted)
+        )
+    });
     let sel = &mut b.sel;
     let tabs = vec![
         frame::tab(
@@ -302,8 +301,23 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         ),
         super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
+    let mut more_items = more_items;
+    if turned_off {
+        more_items.insert(
+            0,
+            super::more::row(
+                sel,
+                "more/reads",
+                &words::more_what_reads(EN),
+                "",
+                "Shield",
+                Handler::Open(CONNECT.to_owned()),
+            ),
+        );
+    }
     let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
-    let mut band = frame::band(tabs, Some(Handler::Tag("nav:home".to_owned())), None, sel);
+    let search = matches!(active_tab, HEALTH | WORKOUTS).then_some(Handler::SearchOpen);
+    let mut band = frame::band(tabs, Some(Handler::Tag("nav:home".to_owned())), search, sel);
     band.more_selector_id = sel.anchor("band/more");
     band.more = Some(more_menu);
     band
@@ -320,6 +334,76 @@ fn handle_band_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
         "tab:tab/trends" => Some(Outcome::replace(TRENDS)),
         "more:export" => Some(Outcome::push(EXPORT)),
         _ => None,
+    }
+}
+
+/// What Health reads from the phone's store, and the one action that connects it.
+struct ConnectRoom;
+
+impl RoomScreen for ConnectRoom {
+    fn key(&self) -> String {
+        CONNECT.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let store = store_name(b.door);
+        let with_store = |template: String| fill(&template, &[("store", &store)]);
+        let points = [
+            (
+                words::metric_steps(EN),
+                words::connect_steps(EN),
+                "Footprints",
+            ),
+            (words::metric_sleep(EN), words::connect_sleep(EN), "Moon"),
+            (
+                words::connect_energy_title(EN),
+                words::connect_energy(EN),
+                "Bolt",
+            ),
+            (
+                words::metric_resting_hr(EN),
+                words::connect_resting_hr(EN),
+                "Heart",
+            ),
+            (words::metric_weight(EN), words::connect_weight(EN), "Gauge"),
+            (
+                words::workouts_title(EN),
+                words::connect_workouts(EN),
+                "Gym",
+            ),
+        ]
+        .into_iter()
+        .map(|(title, body, icon)| wire::RoomIntroPoint {
+            glyph: Some(glyph(icon, "app.health")),
+            title,
+            body,
+        })
+        .collect();
+        let connect = blocks::action(
+            &mut b.sel,
+            "connect/primary",
+            &with_store(words::connect_action(EN)),
+            "",
+            first::import("health"),
+        );
+        room(wire::RoomKind::PushedPage, CONNECT)
+            .title(&words::connect_title(EN))
+            .back(&mut b.sel, &words::title(EN))
+            .ready(vec![
+                blocks::intro(
+                    &words::connect_heading(EN),
+                    &with_store(words::connect_body(EN)),
+                    points,
+                    connect,
+                    None,
+                ),
+                blocks::prose(&with_store(words::connect_note(EN))),
+            ])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        super::follow::handle(e, tag).unwrap_or_default()
     }
 }
 
@@ -378,14 +462,115 @@ impl RoomScreen for ExportChoiceRoom {
 }
 
 #[derive(Default)]
-struct SummaryRoom {
-    day: Option<String>,
+struct SummaryRoom;
+
+fn store_name(door: &dyn Door) -> String {
+    if door.reminders_source() {
+        words::store_apple(EN)
+    } else {
+        words::store_connect(EN)
+    }
 }
 
-impl SummaryRoom {
-    fn active_day(&mut self, door: &dyn Door) -> String {
-        self.day.get_or_insert_with(|| door.today()).clone()
+fn summary_failed(b: &mut Build<'_>, refused: &str) -> wire::Room {
+    room(wire::RoomKind::AppPlace, HEALTH)
+        .title(&words::tab_summary(EN))
+        .band(health_band(b, HEALTH))
+        .failed(&mut b.sel, refused, &shared::kit_retry(EN))
+        .build()
+}
+
+/// Summary's in-place search: the metrics whose names match, then the matching workouts.
+fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
+    if let Err(sentence) = search_view::load(b.ui, b.door, &["workout"], query) {
+        return summary_failed(b, &sentence);
     }
+    let needle = query.to_lowercase();
+    let mut rows: Vec<wire::RoomBlock> = SUMMARY_METRICS
+        .iter()
+        .filter(|metric| metric_label(metric).to_lowercase().contains(&needle))
+        .map(|metric| {
+            blocks::row(
+                &mut b.sel,
+                &format!("search/metric/{metric}"),
+                &metric_label(metric),
+                Handler::Open(format!("health/metric/{metric}")),
+            )
+            .mark(blocks::glyph_mark(metric_icon(metric), "app.health"))
+            .trailing(&words::search_kind_metric(EN), wire::RoomTone::Neutral)
+            .chevron()
+            .into_block()
+        })
+        .collect();
+    let workout_word = super::home::kind_label("workout");
+    for target in b.ui.search_hits().to_vec() {
+        let (meta, open) = if target.in_earlier_version {
+            (
+                shared::search_in_earlier_version(EN),
+                super::home::route_for_versions(&target.entity, &target.id),
+            )
+        } else {
+            (
+                String::new(),
+                super::home::route_for_entity(&target.entity, &target.id),
+            )
+        };
+        let workout = b
+            .run(&reads::WORKOUT_BY_ID, &Args::new().text("id", &target.id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next());
+        let title = match workout {
+            Some(workout) => {
+                let kind = b
+                    .run(
+                        &entity_reads::META_BY_ID,
+                        &Args::new().text("id", &workout.type_id),
+                    )
+                    .ok()
+                    .and_then(|answer| answer.rows.into_iter().next())
+                    .map_or_else(|| target.title.clone(), |meta| meta.title);
+                workout_name(b.door, &workout.title, &kind, &workout.starts)
+            }
+            None => target.title.clone(),
+        };
+        rows.push(
+            blocks::row(
+                &mut b.sel,
+                &format!("search/hit/{}", target.id),
+                &title,
+                Handler::Open(open),
+            )
+            .meta(&meta)
+            .mark(blocks::glyph_mark("Gym", "app.health"))
+            .trailing(&workout_word, wire::RoomTone::Neutral)
+            .chevron()
+            .into_block(),
+        );
+    }
+    let content = if rows.is_empty() {
+        vec![blocks::empty(
+            glyph("Search", "app.health"),
+            &words::empty_search_title(EN),
+            &fill(&words::empty_search_body(EN), &[("term", query)]),
+            None,
+        )]
+    } else {
+        let mut section = blocks::section(&mut b.sel, "search/results", "").blocks(rows);
+        if b.ui.search_next().is_some() {
+            section = section.next_page(&mut b.sel, "search/more");
+        }
+        vec![section.into_block()]
+    };
+    let mut built = room(wire::RoomKind::AppPlace, HEALTH)
+        .title(&words::tab_summary(EN))
+        .band(health_band(b, HEALTH))
+        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+        .ready(content)
+        .build();
+    if let Some(search) = built.search.as_mut() {
+        search_view::decorate(&mut b.sel, search, b.ui);
+    }
+    built
 }
 
 impl RoomScreen for SummaryRoom {
@@ -394,30 +579,22 @@ impl RoomScreen for SummaryRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let day = self.active_day(b.door);
+        let query = b.ui.search_term().trim().to_owned();
+        if !query.is_empty() {
+            return summary_search(b, &query);
+        }
+        let day = b.door.today();
         let units = member_units(b.door);
         let owner = match owner_id(b) {
             Ok(id) => id,
-            Err(refused) => {
-                return room(wire::RoomKind::AppPlace, HEALTH)
-                    .title(&words::tab_summary(EN))
-                    .band(health_band(b, HEALTH))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
+            Err(refused) => return summary_failed(b, &refused.0),
         };
         let totals = match b.run(
             &reads::DAY_TOTALS,
             &Args::new().text("person", &owner).day("day", &day),
         ) {
             Ok(ans) => ans.rows,
-            Err(refused) => {
-                return room(wire::RoomKind::AppPlace, HEALTH)
-                    .title(&words::tab_summary(EN))
-                    .band(health_band(b, HEALTH))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
+            Err(refused) => return summary_failed(b, &refused.0),
         };
 
         let mut series = BTreeMap::new();
@@ -426,17 +603,12 @@ impl RoomScreen for SummaryRoom {
                 Ok(rows) => {
                     series.insert(metric, rows);
                 }
-                Err(refused) => {
-                    return room(wire::RoomKind::AppPlace, HEALTH)
-                        .title(&words::tab_summary(EN))
-                        .band(health_band(b, HEALTH))
-                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                        .build();
-                }
+                Err(refused) => return summary_failed(b, &refused.0),
             }
         }
         let phone_health_enrolled =
             super::follow::status(b.door, "health").is_some_and(|status| status.enrolled);
+        let store = store_name(b.door);
 
         let mut blocks_out = Vec::new();
         if totals.is_empty()
@@ -462,7 +634,7 @@ impl RoomScreen for SummaryRoom {
                     icon: "Heart",
                     hue: "app.health",
                     sentence,
-                    action: Some((first::import("health"), label)),
+                    action: Some((Handler::Open(CONNECT.to_owned()), label)),
                     tail: first::Tail::None,
                     refused: None,
                 },
@@ -517,77 +689,30 @@ impl RoomScreen for SummaryRoom {
             if !says_fields.is_empty() {
                 blocks_out.push(blocks::says(
                     wire::RoomSaysSource::Phone,
-                    &words::phone_says(EN),
+                    &fill(&words::store_says(EN), &[("store", &store)]),
                     says_fields,
-                    &words::take_phone_value(EN),
+                    &fill(&words::take_store_value(EN), &[("store", &store)]),
                 ));
             }
         }
 
-        let mut builder = room(wire::RoomKind::AppPlace, HEALTH)
+        room(wire::RoomKind::AppPlace, HEALTH)
             .title(&words::tab_summary(EN))
             .subtitle(&fill(
                 &words::read_from(EN),
                 &[
                     ("day", &crate::kit::civil::long_day(EN, &day)),
-                    (
-                        "store",
-                        &if b.door.reminders_source() {
-                            words::store_apple(EN)
-                        } else {
-                            words::store_connect(EN)
-                        },
-                    ),
+                    ("store", &store),
                 ],
             ))
-            .key(
-                &mut b.sel,
-                "key/prev",
-                wire::RoomKeyRole::Tool,
-                "ChevronLeft",
-                &words::prev_day(EN),
-                Handler::Tag("day:prev".to_owned()),
-            )
-            .key(
-                &mut b.sel,
-                "key/edit",
-                wire::RoomKeyRole::Add,
-                "Pencil",
-                &words::summary_edit_action(EN),
-                Handler::Open(format!("health/day/{day}/edit")),
-            );
-        if day < b.door.today() {
-            builder = builder.key(
-                &mut b.sel,
-                "key/next",
-                wire::RoomKeyRole::Tool,
-                "ChevronRight",
-                &words::next_day(EN),
-                Handler::Tag("day:next".to_owned()),
-            );
-        }
-        builder
             .band(health_band(b, HEALTH))
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .ready(blocks_out)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(outcome) = handle_band_nav(e, tag) {
-            return outcome;
-        }
-        match tag {
-            "day:prev" => {
-                let current = self.active_day(e.door);
-                self.day = Some(shift_day(&current, -1));
-            }
-            "day:next" => {
-                let current = self.active_day(e.door);
-                self.day = Some(shift_day(&current, 1));
-            }
-            _ => {}
-        }
-        Outcome::default()
+        handle_band_nav(e, tag).unwrap_or_default()
     }
 }
 
@@ -758,6 +883,11 @@ fn summary_cards(
             _ => String::new(),
         };
         let label_words = metric_label(metric);
+        let when = if !wide && value.is_some() && !typical_line.is_empty() {
+            String::new()
+        } else {
+            when
+        };
         cards.push(wire::RoomHealthMetric {
             selector_id: sel.on(
                 format!("metric/{metric}"),
@@ -853,8 +983,149 @@ fn highlight_sentences(
         .collect()
 }
 
-/// Trends: each metric's last 30 days against the 30 before.
-struct TrendsRoom;
+/// Trends' span: the last 30 days, 90 days or year against the same span before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrendSpan {
+    Days30,
+    Days90,
+    Year,
+}
+
+impl TrendSpan {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Days30, "30"),
+        (Self::Days90, "90"),
+        (Self::Year, "year"),
+    ];
+
+    fn days(self) -> i64 {
+        match self {
+            Self::Days30 => 30,
+            Self::Days90 => 90,
+            Self::Year => 365,
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::Days30 => words::range_30_days(EN),
+            Self::Days90 => words::range_90_days(EN),
+            Self::Year => words::range_year(EN),
+        }
+    }
+
+    fn compare(self) -> String {
+        match self {
+            Self::Days30 => words::trends_compare(EN),
+            Self::Days90 => words::trends_compare_90(EN),
+            Self::Year => words::trends_compare_year(EN),
+        }
+    }
+
+    fn delta(self, delta: &str) -> String {
+        let template = match self {
+            Self::Days30 => words::trends_delta(EN),
+            Self::Days90 => words::trends_delta_90(EN),
+            Self::Year => words::trends_delta_year(EN),
+        };
+        fill(&template, &[("delta", delta)])
+    }
+}
+
+/// The mean of one metric's days in `[from, to]`, read as a sum and a count.
+fn span_mean(
+    b: &mut Build<'_>,
+    owner: &str,
+    metric: &str,
+    from: &str,
+    to: &str,
+) -> Result<Option<f64>, super::door::Refused> {
+    let span = b
+        .run(
+            &reads::METRIC_SPAN,
+            &Args::new()
+                .text("metric", metric)
+                .text("person", owner)
+                .day("from_day", from)
+                .day("to_day", to),
+        )?
+        .rows
+        .into_iter()
+        .next();
+    Ok(span
+        .filter(|span| span.days > 0)
+        .map(|span| span.total / span.days as f64))
+}
+
+fn signed(units: Units, metric: &str, unit: &str, diff: f64) -> String {
+    let (number, unit_label) = figure_parts(units, metric, unit, diff.abs());
+    let sign = if diff >= 0.0 { "+" } else { "\u{2212}" };
+    format!("{sign}{number} {unit_label}").trim().to_owned()
+}
+
+/// Trends' Weight card: the newest reading, and the span's mean against the span before.
+fn weight_trend(
+    b: &mut Build<'_>,
+    owner: &str,
+    units: Units,
+    span: TrendSpan,
+    today: &str,
+) -> Option<wire::RoomHealthMetric> {
+    let rows = b
+        .run(
+            &reads::READINGS_BY_METRIC,
+            &Args::new()
+                .text("person", owner)
+                .text("metric", "weight_kg"),
+        )
+        .ok()?
+        .rows;
+    let latest = rows.first()?;
+    let days = span.days();
+    let (now_from, before_from, before_to) = (
+        shift_day(today, -(days - 1)),
+        shift_day(today, -(2 * days - 1)),
+        shift_day(today, -days),
+    );
+    let mut now = Vec::new();
+    let mut before = Vec::new();
+    for row in &rows {
+        let local = b.door.wall_time(&row.at).unwrap_or_else(|| row.at.clone());
+        let day = local.get(..10).unwrap_or(&local).to_owned();
+        if day.as_str() >= now_from.as_str() && day.as_str() <= today {
+            now.push(row.value);
+        } else if day.as_str() >= before_from.as_str() && day.as_str() <= before_to.as_str() {
+            before.push(row.value);
+        }
+    }
+    let mean = |values: &[f64]| {
+        (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+    };
+    let (figure, label) = figure_parts(units, "weight_kg", &latest.unit, latest.value);
+    let label_words = metric_label("weight_kg");
+    let delta = mean(&now)
+        .zip(mean(&before))
+        .map(|(now, before)| signed(units, "weight_kg", &latest.unit, now - before));
+    Some(wire::RoomHealthMetric {
+        selector_id: b
+            .sel
+            .on("trend/weight_kg", Handler::Open(VITALS.to_owned())),
+        a11y_label: format!("{label_words}, {figure} {label}"),
+        label: label_words,
+        icon: metric_icon("weight_kg").to_owned(),
+        value: figure,
+        unit: label,
+        typical: delta.map(|delta| span.delta(&delta)).unwrap_or_default(),
+        wide: true,
+        ..Default::default()
+    })
+}
+
+/// Trends: each metric's last 30 days, 90 days or year against the span before it.
+#[derive(Default)]
+struct TrendsRoom {
+    span: Option<TrendSpan>,
+}
 
 impl RoomScreen for TrendsRoom {
     fn key(&self) -> String {
@@ -862,6 +1133,7 @@ impl RoomScreen for TrendsRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let span = self.span.unwrap_or(TrendSpan::Days30);
         let frame = room(wire::RoomKind::AppPlace, TRENDS).title(&words::tab_trends(EN));
         let today = b.door.today();
         let units = member_units(b.door);
@@ -874,21 +1146,32 @@ impl RoomScreen for TrendsRoom {
                     .build();
             }
         };
+        let days = span.days();
+        let bucket = days / 10;
         let mut cards = Vec::new();
         for metric in SUMMARY_METRICS {
-            let Ok(rows) = metric_days(b, &owner, metric, &shift_day(&today, -59), &today) else {
+            let unit = match metric_days(b, &owner, metric, &shift_day(&today, -6), &today) {
+                Ok(rows) => rows.first().map(|(_, _, u)| u.clone()),
+                Err(_) => continue,
+            };
+            let Ok(Some(now)) =
+                span_mean(b, &owner, metric, &shift_day(&today, -(days - 1)), &today)
+            else {
                 continue;
             };
-            let Some((now, _)) = mean_between(&rows, &shift_day(&today, -29), &today) else {
-                continue;
-            };
-            let unit = rows.first().map(|(_, _, u)| u.clone()).unwrap_or_default();
-            let (figure, label) = figure_parts(units, metric, &unit, now);
-            let delta = match (
+            let unit = unit.unwrap_or_else(|| default_unit(metric).to_owned());
+            let before = span_mean(
+                b,
+                &owner,
                 metric,
-                mean_between(&rows, &shift_day(&today, -59), &shift_day(&today, -30)),
-            ) {
-                ("steps" | "active_energy_kcal", Some((before, _))) if before > 0.0 => {
+                &shift_day(&today, -(2 * days - 1)),
+                &shift_day(&today, -days),
+            )
+            .ok()
+            .flatten();
+            let (figure, label) = figure_parts(units, metric, &unit, now);
+            let delta = match (metric, before) {
+                ("steps" | "active_energy_kcal", Some(before)) if before > 0.0 => {
                     let pct = (now - before) / before * 100.0;
                     format!(
                         "{}{:.0}%",
@@ -896,21 +1179,16 @@ impl RoomScreen for TrendsRoom {
                         pct.abs()
                     )
                 }
-                (_, Some((before, _))) => {
-                    let diff = now - before;
-                    let (number, unit_label) = figure_parts(units, metric, &unit, diff.abs());
-                    let sign = if diff >= 0.0 { "+" } else { "\u{2212}" };
-                    format!("{sign}{number} {unit_label}").trim().to_owned()
-                }
+                (_, Some(before)) => signed(units, metric, &unit, now - before),
                 _ => String::new(),
             };
             let label_words = metric_label(metric);
             let buckets: Vec<f64> = (0..10)
                 .rev()
-                .filter_map(|bucket| {
-                    let to = shift_day(&today, -(bucket * 3));
-                    let from = shift_day(&today, -(bucket * 3 + 2));
-                    mean_between(&rows, &from, &to).map(|(v, _)| v)
+                .filter_map(|index| {
+                    let to = shift_day(&today, -(index * bucket));
+                    let from = shift_day(&today, -(index * bucket + bucket - 1));
+                    span_mean(b, &owner, metric, &from, &to).ok().flatten()
                 })
                 .collect();
             let max = buckets.iter().copied().fold(0.0_f64, f64::max);
@@ -928,7 +1206,7 @@ impl RoomScreen for TrendsRoom {
                 typical: if delta.is_empty() {
                     String::new()
                 } else {
-                    fill(&words::trends_delta(EN), &[("delta", &delta)])
+                    span.delta(&delta)
                 },
                 good: false,
                 spark_bp: buckets
@@ -944,32 +1222,153 @@ impl RoomScreen for TrendsRoom {
                 wide: true,
             });
         }
+        if let Some(weight) = weight_trend(b, &owner, units, span, &today) {
+            cards.push(weight);
+        }
+        let choice = blocks::choice_block(blocks::choice(
+            &mut b.sel,
+            "span",
+            "",
+            wire::RoomChoiceStyle::Segmented,
+            false,
+            TrendSpan::ALL
+                .iter()
+                .map(|(each, id)| blocks::option(id, &each.label(), *each == span))
+                .collect(),
+            "span",
+        ));
         let content = if cards.is_empty() {
-            vec![blocks::empty(
-                glyph("BarChart2", "app.health"),
-                &words::trends_empty(EN),
-                "",
-                None,
-            )]
+            vec![
+                choice,
+                blocks::empty(
+                    glyph("BarChart2", "app.health"),
+                    &words::trends_empty(EN),
+                    "",
+                    None,
+                ),
+            ]
         } else {
             vec![
-                blocks::prose(&words::trends_compare(EN)),
+                choice,
+                blocks::prose(&span.compare()),
                 blocks::health_metrics(cards),
             ]
         };
         frame.band(health_band(b, TRENDS)).ready(content).build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let ("span", Input::Option(value)) = (tag, input) {
+            self.span = TrendSpan::ALL
+                .iter()
+                .find(|(_, id)| id == value)
+                .map(|(span, _)| *span);
+            return Outcome::default();
+        }
         handle_band_nav(e, tag).unwrap_or_default()
     }
 }
 
-/// One metric's page: the week or the month as bars against the member's typical, its daily
-/// average, best day, total and days above typical.
+fn default_unit(metric: &str) -> &'static str {
+    match metric {
+        "steps" => "count",
+        "active_energy_kcal" => "kcal",
+        "resting_hr_bpm" => "bpm",
+        _ => "min",
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Period {
+    Week,
+    Month,
+    SixMonths,
+    Year,
+}
+
+impl Period {
+    const ALL: [(Self, &'static str); 4] = [
+        (Self::Week, "week"),
+        (Self::Month, "month"),
+        (Self::SixMonths, "six_months"),
+        (Self::Year, "year"),
+    ];
+
+    fn label(self) -> String {
+        match self {
+            Self::Week => words::range_week(EN),
+            Self::Month => words::range_month(EN),
+            Self::SixMonths => words::range_six_months(EN),
+            Self::Year => words::range_year(EN),
+        }
+    }
+
+    fn months(self) -> Option<i64> {
+        match self {
+            Self::SixMonths => Some(6),
+            Self::Year => Some(12),
+            Self::Week | Self::Month => None,
+        }
+    }
+}
+
+/// `YYYY-MM-01` of the month `back` months before `day`'s.
+fn month_first(day: &str, back: i64) -> Option<String> {
+    let year: i64 = day.get(..4)?.parse().ok()?;
+    let month: i64 = day.get(5..7)?.parse().ok()?;
+    let index = year * 12 + (month - 1) - back;
+    Some(format!(
+        "{:04}-{:02}-01",
+        index.div_euclid(12),
+        index.rem_euclid(12) + 1
+    ))
+}
+
+/// "27 Oct – 2 Nov 2026".
+fn days_caption(first: &str, last: &str) -> String {
+    format!(
+        "{} – {} {}",
+        crate::kit::civil::short_date(EN, first),
+        crate::kit::civil::short_date(EN, last),
+        last.get(..4).unwrap_or_default()
+    )
+}
+
+fn month_short_of(day: &str) -> String {
+    day.get(5..7)
+        .and_then(|digits| digits.parse().ok())
+        .map(|month| crate::kit::civil::month_short(EN, month))
+        .unwrap_or_default()
+}
+
+fn about_words(metric: &str) -> Option<String> {
+    match metric {
+        "steps" => Some(words::about_steps(EN)),
+        "sleep_min" => Some(words::about_sleep(EN)),
+        "active_energy_kcal" => Some(words::about_energy(EN)),
+        "exercise_min" => Some(words::about_exercise(EN)),
+        "resting_hr_bpm" => Some(words::about_resting_hr(EN)),
+        _ => None,
+    }
+}
+
+/// One bar of a metric's chart: a day, or a month's daily average.
+struct Bar {
+    id: String,
+    x: f64,
+    value: f64,
+    unit: String,
+    x_label: String,
+    tick: String,
+    when: String,
+}
+
+/// One metric's page: bars against the member's typical (days for a week or a month, each month's
+/// daily average for six months or a year), its daily average, best day or month, total and days
+/// above typical, then what the figure is.
 struct MetricRoom {
     metric: String,
-    month: bool,
+    period: Period,
     readout_point_id: String,
 }
 
@@ -977,7 +1376,7 @@ impl MetricRoom {
     fn new(metric: &str) -> Self {
         Self {
             metric: metric.to_owned(),
-            month: false,
+            period: Period::Week,
             readout_point_id: String::new(),
         }
     }
@@ -991,10 +1390,34 @@ impl RoomScreen for MetricRoom {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let metric = self.metric.clone();
         let label_words = metric_label(&metric);
+        let today = b.door.today();
+        let edit_day = self
+            .readout_point_id
+            .strip_prefix("day:")
+            .unwrap_or(&today)
+            .to_owned();
+        let edit_menu = blocks::menu(
+            "header/menu",
+            vec![blocks::menu_section(
+                "",
+                vec![blocks::menu_item(
+                    &mut b.sel,
+                    "menu/edit",
+                    &words::summary_edit_action(EN),
+                    Handler::Open(format!("health/day/{edit_day}/edit")),
+                )],
+            )],
+            &mut b.sel,
+        );
         let frame = room(wire::RoomKind::PushedPage, &self.key())
             .title(&label_words)
-            .back(&mut b.sel, &words::tab_summary(EN));
-        let today = b.door.today();
+            .back(&mut b.sel, &words::tab_summary(EN))
+            .menu_key(
+                &mut b.sel,
+                "key/menu",
+                &words::workout_details(EN),
+                edit_menu,
+            );
         let units = member_units(b.door);
         let owner = match owner_id(b) {
             Ok(id) => id,
@@ -1012,8 +1435,6 @@ impl RoomScreen for MetricRoom {
                     .build();
             }
         };
-        let span = if self.month { 30 } else { 7 };
-        let first = shift_day(&today, -(span - 1));
         let unit = rows.first().map(|(_, _, u)| u.clone()).unwrap_or_default();
         let typical = reads::typical_range(
             &today,
@@ -1022,29 +1443,100 @@ impl RoomScreen for MetricRoom {
                 .map(|(d, v, _)| (d.clone(), *v))
                 .collect::<Vec<_>>(),
         );
-        let period: Vec<&(String, f64, String)> = rows
-            .iter()
-            .filter(|(d, _, _)| d.as_str() >= first.as_str())
-            .collect();
         let range_choice = blocks::choice_block(blocks::choice(
             &mut b.sel,
             "range",
-            &words::range_choice(EN),
+            "",
             wire::RoomChoiceStyle::Segmented,
             false,
-            vec![
-                blocks::option("week", &words::range_week(EN), !self.month),
-                blocks::option("month", &words::range_month(EN), self.month),
-            ],
+            Period::ALL
+                .iter()
+                .map(|(period, id)| blocks::option(id, &period.label(), *period == self.period))
+                .collect(),
             "range",
         ));
-        let caption = format!(
-            "{} – {}",
-            crate::kit::civil::dated(EN, &first),
-            crate::kit::civil::day_month(EN, &today)
-        );
+
+        let mut bars = Vec::new();
+        let mut total = 0.0;
+        let mut days = 0_i64;
+        let caption;
+        if let Some(months) = self.period.months() {
+            let first = month_first(&today, months - 1).unwrap_or_else(|| today.clone());
+            for back in (0..months).rev() {
+                let Some(from) = month_first(&today, back) else {
+                    continue;
+                };
+                let to = month_first(&today, back - 1)
+                    .map(|next| shift_day(&next, -1))
+                    .filter(|last| last.as_str() < today.as_str())
+                    .unwrap_or_else(|| today.clone());
+                let span = match b.run(
+                    &reads::METRIC_SPAN,
+                    &Args::new()
+                        .text("metric", &metric)
+                        .text("person", &owner)
+                        .day("from_day", &from)
+                        .day("to_day", &to),
+                ) {
+                    Ok(answer) => answer.rows.into_iter().next(),
+                    Err(refused) => {
+                        return frame
+                            .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                };
+                let Some(span) = span.filter(|span| span.days > 0) else {
+                    continue;
+                };
+                total += span.total;
+                days += span.days;
+                let short = month_short_of(&from);
+                bars.push(Bar {
+                    id: format!("month:{}", from.get(..7).unwrap_or_default()),
+                    x: (months - 1 - back) as f64,
+                    value: span.total / span.days as f64,
+                    unit: unit.clone(),
+                    tick: short.chars().next().map(String::from).unwrap_or_default(),
+                    x_label: short,
+                    when: crate::kit::civil::month_of(EN, &from),
+                });
+            }
+            caption = format!(
+                "{} – {} {}",
+                month_short_of(&first),
+                month_short_of(&today),
+                today.get(..4).unwrap_or_default()
+            );
+        } else {
+            let span = if self.period == Period::Month { 30 } else { 7 };
+            let first = shift_day(&today, -(span - 1));
+            for (day, value, row_unit) in
+                rows.iter().filter(|(d, _, _)| d.as_str() >= first.as_str())
+            {
+                total += value;
+                days += 1;
+                let x_label = crate::kit::civil::weekday_short(EN, day);
+                bars.push(Bar {
+                    id: format!("day:{day}"),
+                    x: crate::kit::civil::epoch_day_of(day)
+                        .zip(crate::kit::civil::epoch_day_of(&first))
+                        .map_or(0.0, |(d, f)| (d - f) as f64),
+                    value: *value,
+                    unit: row_unit.clone(),
+                    tick: if self.period == Period::Week {
+                        x_label.chars().next().map(String::from).unwrap_or_default()
+                    } else {
+                        String::new()
+                    },
+                    x_label,
+                    when: crate::kit::civil::short_day(EN, day),
+                });
+            }
+            caption = days_caption(&first, &today);
+        }
+
         let mut content = vec![range_choice];
-        if period.is_empty() {
+        if bars.is_empty() {
             content.push(blocks::empty(
                 glyph(metric_icon(&metric), "app.health"),
                 &words::period_empty(EN),
@@ -1053,7 +1545,7 @@ impl RoomScreen for MetricRoom {
             ));
             return frame.ready(content).build();
         }
-        let average = period.iter().map(|(_, v, _)| v).sum::<f64>() / period.len() as f64;
+        let average = total / days as f64;
         let (figure, figure_unit) = figure_parts(units, &metric, &unit, average);
         let versus = typical.map(|range| {
             let diff = average - range.median;
@@ -1094,23 +1586,40 @@ impl RoomScreen for MetricRoom {
         }
         content.push(blocks::figure_block(figure_block));
 
-        let points: Vec<wire::RoomChartPoint> = period
+        let lower_better = !higher_is_better(&metric);
+        let best = bars.iter().max_by(|a, b| {
+            if lower_better {
+                b.value.total_cmp(&a.value)
+            } else {
+                a.value.total_cmp(&b.value)
+            }
+        });
+        let shown = |bar: &Bar| {
+            let value = fmt_metric_value(units, &metric, &bar.unit, bar.value, None);
+            if bar.id.starts_with("month:") {
+                fill(&words::per_day_value(EN), &[("value", &value)])
+            } else {
+                value
+            }
+        };
+        let readout = if bars.iter().any(|bar| bar.id == self.readout_point_id) {
+            self.readout_point_id.clone()
+        } else {
+            best.map(|bar| bar.id.clone()).unwrap_or_default()
+        };
+        let points: Vec<wire::RoomChartPoint> = bars
             .iter()
-            .map(|(day, value, row_unit)| {
-                let formatted = fmt_metric_value(units, &metric, row_unit, *value, None);
-                let when = crate::kit::civil::dated(EN, day);
-                let x = crate::kit::civil::epoch_day_of(day)
-                    .zip(crate::kit::civil::epoch_day_of(&first))
-                    .map_or(0.0, |(d, f)| (d - f) as f64);
+            .map(|bar| {
+                let formatted = shown(bar);
                 wire::RoomChartPoint {
-                    id: format!("day:{day}"),
-                    x,
-                    y: *value,
+                    id: bar.id.clone(),
+                    x: bar.x,
+                    y: bar.value,
                     y_low: typical.map_or(0.0, |range| range.lower),
                     y_high: typical.map_or(0.0, |range| range.upper),
-                    x_label: crate::kit::civil::weekday_short(EN, day),
+                    x_label: bar.x_label.clone(),
                     y_label: formatted.clone(),
-                    a11y_label: format!("{when} · {formatted}"),
+                    a11y_label: format!("{} · {formatted}", bar.when),
                 }
             })
             .collect();
@@ -1124,24 +1633,16 @@ impl RoomScreen for MetricRoom {
                 hue_key: "app.health".to_owned(),
                 mark: wire::RoomChartMark::Bar as i32,
                 stack: String::new(),
-                points: points.clone(),
+                points,
             }],
-            x_ticks: if self.month {
-                Vec::new()
-            } else {
-                points
-                    .iter()
-                    .map(|p| wire::RoomChartTick {
-                        at: p.x,
-                        label: p
-                            .x_label
-                            .chars()
-                            .next()
-                            .map(String::from)
-                            .unwrap_or_default(),
-                    })
-                    .collect()
-            },
+            x_ticks: bars
+                .iter()
+                .filter(|bar| !bar.tick.is_empty())
+                .map(|bar| wire::RoomChartTick {
+                    at: bar.x,
+                    label: bar.tick.clone(),
+                })
+                .collect(),
             y_ticks: Vec::new(),
             rules: typical
                 .map(|range| {
@@ -1152,31 +1653,22 @@ impl RoomScreen for MetricRoom {
                     }]
                 })
                 .unwrap_or_default(),
-            readout_point_id: self.readout_point_id.clone(),
+            readout_point_id: readout,
             empty_sentence: words::period_empty(EN),
         }));
 
-        let lower_better = !higher_is_better(&metric);
-        let best = period.iter().copied().max_by(|a, b| {
-            if lower_better {
-                b.1.total_cmp(&a.1)
-            } else {
-                a.1.total_cmp(&b.1)
-            }
-        });
+        let by_month = self.period.months().is_some();
         let mut facts = Vec::new();
-        if let Some((day, value, row_unit)) = best {
+        if let Some(bar) = best {
+            let label = match (lower_better, by_month) {
+                (false, false) => words::fact_best_day(EN),
+                (true, false) => words::fact_lowest_day(EN),
+                (false, true) => words::fact_best_month(EN),
+                (true, true) => words::fact_lowest_month(EN),
+            };
             facts.push(blocks::fact(
-                &if lower_better {
-                    words::fact_lowest_day(EN)
-                } else {
-                    words::fact_best_day(EN)
-                },
-                &format!(
-                    "{} · {}",
-                    crate::kit::civil::dated(EN, day),
-                    fmt_metric_value(units, &metric, row_unit, *value, None)
-                ),
+                &label,
+                &format!("{} · {}", bar.when, shown(bar)),
                 wire::RoomFactKind::Text,
             ));
         }
@@ -1184,32 +1676,50 @@ impl RoomScreen for MetricRoom {
             metric.as_str(),
             "steps" | "active_energy_kcal" | "exercise_min"
         ) {
-            let total = period.iter().map(|(_, v, _)| v).sum::<f64>();
             facts.push(blocks::fact(
                 &words::fact_total(EN),
                 &fmt_metric_value(units, &metric, &unit, total, None),
                 wire::RoomFactKind::Text,
             ));
         }
-        if let Some(range) = typical {
-            let above = period.iter().filter(|(_, v, _)| *v > range.upper).count();
+        if let (Some(range), false) = (typical, by_month) {
+            let above = bars.iter().filter(|bar| bar.value > range.upper).count();
             facts.push(blocks::fact(
                 &words::fact_days_above(EN),
                 &fill(
                     &words::days_above_value(EN),
-                    &[("n", &above.to_string()), ("m", &period.len().to_string())],
+                    &[("n", &above.to_string()), ("m", &bars.len().to_string())],
                 ),
                 wire::RoomFactKind::Text,
             ));
         }
         content.push(blocks::facts(facts));
+        if let Some(about) = about_words(&metric) {
+            content.push(
+                blocks::section(
+                    &mut b.sel,
+                    "section/about",
+                    &fill(
+                        &words::about_heading(EN),
+                        &[("metric", &label_words.to_lowercase())],
+                    ),
+                )
+                .block(blocks::prose(&fill(
+                    &about,
+                    &[("store", &store_name(b.door))],
+                )))
+                .into_block(),
+            );
+        }
         frame.ready(content).build()
     }
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match (tag, input) {
             ("range", Input::Option(value)) => {
-                self.month = value == "month";
+                if let Some((period, _)) = Period::ALL.iter().find(|(_, id)| id == value) {
+                    self.period = *period;
+                }
                 self.readout_point_id.clear();
             }
             ("chart:metric", Input::Canvas(wire::room_canvas_event::Kind::ChartScrub(scrub))) => {
@@ -1373,14 +1883,6 @@ fn workout_selection_actions(
     );
     trash.destructive = true;
     let mut actions = Vec::new();
-    if super::organize::can_organize("workout") {
-        actions.push(blocks::menu_item(
-            sel,
-            "selection/organize",
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(ids)),
-        ));
-    }
     if let Some(unstar) = unstar {
         actions.push(blocks::menu_item(
             sel,
@@ -1520,23 +2022,20 @@ impl RoomScreen for WorkoutsRoom {
                 .rows
                 .iter()
                 .map(|w| {
-                    let title = if w.title.is_empty() {
-                        w.type_title.as_str()
-                    } else {
-                        w.title.as_str()
-                    };
-                    let mut parts = vec![w.type_title.clone(), {
+                    let title = workout_name(b.door, &w.title, &w.type_title, &w.starts);
+                    let title = title.as_str();
+                    let mut parts = vec![{
                         let local = b
                             .door
                             .wall_time(&w.starts)
                             .unwrap_or_else(|| w.starts.clone());
                         crate::kit::civil::day_month(EN, local.get(..10).unwrap_or(&local))
                     }];
-                    if let Some(secs) = w.moving_s {
-                        parts.push(fmt_duration(secs));
-                    }
                     if let Some(dist) = w.distance_m {
                         parts.push(fmt_distance(units, dist));
+                    }
+                    if let Some(secs) = w.moving_s {
+                        parts.push(crate::kit::quantity::stopwatch(secs));
                     }
                     let id = &w.id;
                     let starred = w.starred_at.is_some();
@@ -1582,6 +2081,14 @@ impl RoomScreen for WorkoutsRoom {
                             Handler::Act(star_act),
                         ),
                     ];
+                    if super::organize::can_organize("workout") {
+                        menu_items.push(blocks::menu_item(
+                            &mut b.sel,
+                            &format!("row/{id}/menu/organize"),
+                            &shared::organize(EN),
+                            Handler::Open(super::organize::route(std::slice::from_ref(id))),
+                        ));
+                    }
                     if !selecting {
                         menu_items.push(blocks::menu_item(
                             &mut b.sel,
@@ -1607,6 +2114,7 @@ impl RoomScreen for WorkoutsRoom {
                         },
                     )
                     .meta(&parts.join(" · "))
+                    .chip(blocks::chip(&w.type_title, wire::RoomTone::Neutral))
                     .selected(b.ui.is_picked(id));
                     if !selecting {
                         row = row.menu(menu).swipe(
@@ -1657,8 +2165,54 @@ impl RoomScreen for WorkoutsRoom {
     }
 }
 
+/// A workout's name: the member's title, or the kind named by its time of day ("Morning run").
+/// The vault titles an unnamed workout with its kind, as a phone store's workouts carry no name.
+fn workout_name(door: &dyn Door, title: &str, kind: &str, starts: &str) -> String {
+    if !title.is_empty() && !title.eq_ignore_ascii_case(kind) {
+        return title.to_owned();
+    }
+    let local = door.wall_time(starts).unwrap_or_else(|| starts.to_owned());
+    let hour: u32 = local.get(11..13).and_then(|h| h.parse().ok()).unwrap_or(12);
+    let template = match hour {
+        5..=11 => words::workout_name_morning(EN),
+        12..=16 => words::workout_name_afternoon(EN),
+        17..=21 => words::workout_name_evening(EN),
+        _ => words::workout_name_night(EN),
+    };
+    fill(&template, &[("kind", &kind.to_lowercase())])
+}
+
+fn workout_card(
+    label: &str,
+    (value, unit): (String, String),
+    wide: bool,
+) -> wire::RoomHealthMetric {
+    wire::RoomHealthMetric {
+        a11y_label: format!("{label}, {value} {unit}").trim().to_owned(),
+        label: label.to_owned(),
+        value,
+        unit,
+        wide,
+        ..Default::default()
+    }
+}
+
 struct WorkoutDetailRoom {
     id: String,
+}
+
+impl WorkoutDetailRoom {
+    fn gone(&self, b: &mut Build<'_>) -> wire::Room {
+        room(wire::RoomKind::PushedPage, &self.key())
+            .back(&mut b.sel, &words::workouts_title(EN))
+            .ready(vec![blocks::empty(
+                glyph("Gym", "app.health"),
+                &words::workout_gone(EN),
+                "",
+                None,
+            )])
+            .build()
+    }
 }
 
 impl RoomScreen for WorkoutDetailRoom {
@@ -1668,20 +2222,14 @@ impl RoomScreen for WorkoutDetailRoom {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let units = member_units(b.door);
+        let pref = quantity_pref(units);
         let detail = match b.run(&reads::WORKOUT_BY_ID, &Args::new().text("id", &self.id)) {
             Ok(ans) => match ans.rows.into_iter().next() {
                 Some(row) => row,
-                None => {
-                    return room(wire::RoomKind::PushedPage, &self.key())
-                        .title(&words::workouts_title(EN))
-                        .back(&mut b.sel, &words::workouts_title(EN))
-                        .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                        .build();
-                }
+                None => return self.gone(b),
             },
             Err(refused) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::workouts_title(EN))
                     .back(&mut b.sel, &words::workouts_title(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
@@ -1696,141 +2244,156 @@ impl RoomScreen for WorkoutDetailRoom {
             .and_then(|a| a.rows.into_iter().next())
             .map(|m| m.title)
             .unwrap_or_else(|| detail.type_id.clone());
-        let title = if detail.title.is_empty() {
-            type_title.as_str()
+        let title = workout_name(b.door, &detail.title, &type_title, &detail.starts);
+        let store = store_name(b.door);
+
+        let local_start = b
+            .door
+            .wall_time(&detail.starts)
+            .unwrap_or_else(|| detail.starts.clone());
+        let start_day = local_start.get(..10).unwrap_or(&local_start).to_owned();
+        let from = crate::kit::civil::clock(&local_start);
+        let to = detail
+            .ends
+            .as_deref()
+            .map(|ends| {
+                crate::kit::civil::clock(&b.door.wall_time(ends).unwrap_or_else(|| ends.to_owned()))
+            })
+            .unwrap_or_default();
+        let when = if to.is_empty() {
+            format!("{}, {from}", crate::kit::civil::day_month(EN, &start_day))
         } else {
-            detail.title.as_str()
+            fill(
+                &words::workout_span(EN),
+                &[
+                    ("day", &crate::kit::civil::day_month(EN, &start_day)),
+                    ("from", &from),
+                    ("to", &to),
+                ],
+            )
         };
 
-        let mut facts = vec![
-            blocks::fact(
-                &words::workout_type_label(EN),
-                &type_title,
-                wire::RoomFactKind::Text,
-            ),
-            blocks::fact(
-                &words::workout_starts_label(EN),
-                &{
-                    let local = b
-                        .door
-                        .wall_time(&detail.starts)
-                        .unwrap_or_else(|| detail.starts.clone());
-                    format!(
-                        "{} · {}",
-                        crate::kit::civil::day_month(EN, local.get(..10).unwrap_or(&local)),
-                        crate::kit::civil::clock(&local)
-                    )
-                },
-                wire::RoomFactKind::Date,
-            ),
-        ];
-        if let Some(secs) = detail.moving_s {
-            facts.push(blocks::fact(
-                &words::workout_duration_label(EN),
-                &fmt_duration(secs),
-                wire::RoomFactKind::Text,
+        let mut cards = Vec::new();
+        if let Some(dist) = detail.distance_m {
+            cards.push(workout_card(
+                &words::workout_distance_label(EN),
+                crate::kit::quantity::Quantity::distance_m(dist).figure(EN, pref),
+                true,
             ));
         }
-        if let Some(dist) = detail.distance_m {
-            facts.push(blocks::fact(
-                &words::workout_distance_label(EN),
-                &fmt_distance(units, dist),
-                wire::RoomFactKind::Text,
+        if let Some(secs) = detail.moving_s {
+            cards.push(workout_card(
+                &words::workout_time_label(EN),
+                (crate::kit::quantity::stopwatch(secs), String::new()),
+                false,
+            ));
+        }
+        if let Some(pace) = detail
+            .moving_s
+            .zip(detail.distance_m)
+            .and_then(|(secs, dist)| crate::kit::quantity::Quantity::pace(secs, dist))
+        {
+            cards.push(workout_card(
+                &words::workout_pace_label(EN),
+                pace.figure(EN, pref),
+                false,
             ));
         }
         if let Some(kcal) = detail.energy_kcal {
-            facts.push(blocks::fact(
-                &words::workout_energy_label(EN),
-                &crate::kit::quantity::Quantity::energy_kcal(kcal).words(EN, quantity_pref(units)),
-                wire::RoomFactKind::Text,
+            cards.push(workout_card(
+                &words::metric_energy(EN),
+                crate::kit::quantity::Quantity::energy_kcal(kcal).figure(EN, pref),
+                false,
             ));
         }
         if let Some(bpm) = detail.heart_bpm {
-            facts.push(blocks::fact(
-                &words::workout_heart_label(EN),
-                &format!("{bpm} {}", quantity_words::unit_bpm(EN)),
-                wire::RoomFactKind::Text,
+            cards.push(workout_card(
+                &words::workout_avg_heart_label(EN),
+                (bpm.to_string(), quantity_words::unit_bpm(EN)),
+                false,
             ));
         }
         if let Some(climb) = detail.climb_m {
-            facts.push(blocks::fact(
-                &words::workout_climb_label(EN),
-                &fmt_climb(units, climb),
-                wire::RoomFactKind::Text,
-            ));
-        }
-        if let Some(by) = detail.recorded_by.as_deref() {
-            facts.push(blocks::fact(
-                &words::workout_recorded_by(EN),
-                by,
-                wire::RoomFactKind::Text,
+            cards.push(workout_card(
+                &words::workout_elevation_label(EN),
+                crate::kit::quantity::Quantity::climb_m(climb).figure(EN, pref),
+                false,
             ));
         }
 
         let mut blocks_out = vec![
-            blocks::hero(title)
-                .noun(if title == type_title { "" } else { &type_title })
-                .mark(blocks::glyph_mark("Activity", "app.health"))
+            blocks::hero(&title)
+                .chip(blocks::chip(&type_title, wire::RoomTone::Neutral))
+                .line(&when)
                 .block(),
-            blocks::facts(facts),
         ];
-        if let Some(notes) = detail.notes.as_deref().filter(|s| !s.is_empty()) {
-            blocks_out.push(blocks::prose(notes));
-        }
 
         if let Ok(diffs) = b.run(
             &entity_reads::PHONE_DIFFERENCES,
             &Args::new().text("id", &self.id),
         ) && let Some(src) = diffs.rows.first()
             && let Ok(stated_json) = serde_json::from_str::<Value>(&src.stated)
+            && let Some(stated_dist) = stated_json.get("distance_m").and_then(Value::as_f64)
+            && detail
+                .distance_m
+                .is_some_and(|mine| (mine - stated_dist).abs() > 0.5)
         {
-            let mut says_fields = Vec::new();
-            if let Some(stated_dist) = stated_json.get("distance_m").and_then(Value::as_f64)
-                && detail
-                    .distance_m
-                    .is_some_and(|mine| (mine - stated_dist).abs() > 0.5)
-            {
-                says_fields.push(blocks::says_field(
-                    &mut b.sel,
-                    "says/distance",
-                    &words::workout_distance_label(EN),
-                    &fmt_distance(units, stated_dist),
-                    &fmt_distance(units, detail.distance_m.unwrap_or_default()),
-                    Handler::Act(Act::new(
-                        "follow.take_stated",
-                        json!({ "id": self.id, "fields": ["distance_m"] }),
-                    )),
-                ));
+            let says_fields = vec![blocks::says_field(
+                &mut b.sel,
+                "says/distance",
+                &words::workout_distance_label(EN),
+                &fmt_distance(units, stated_dist),
+                &fmt_distance(units, detail.distance_m.unwrap_or_default()),
+                Handler::Act(Act::new(
+                    "follow.take_stated",
+                    json!({ "id": self.id, "fields": ["distance_m"] }),
+                )),
+            )];
+            blocks_out.push(blocks::says(
+                wire::RoomSaysSource::Phone,
+                &fill(&words::store_says(EN), &[("store", &store)]),
+                says_fields,
+                &fill(&words::take_store_value(EN), &[("store", &store)]),
+            ));
+        }
+        if !cards.is_empty() {
+            for (index, card) in cards.iter_mut().enumerate() {
+                card.selector_id = b.sel.on(
+                    format!("figure/{index}"),
+                    Handler::Open(format!("health/workout/{}/edit", self.id)),
+                );
             }
-            if !says_fields.is_empty() {
-                blocks_out.push(blocks::says(
-                    wire::RoomSaysSource::Phone,
-                    &words::phone_says(EN),
-                    says_fields,
-                    &words::take_phone_value(EN),
-                ));
-            }
+            blocks_out.push(blocks::health_metrics(cards));
+        }
+        if let Some(device) = detail.recorded_by.as_deref().filter(|s| !s.is_empty()) {
+            blocks_out.push(blocks::prose(&fill(
+                &words::workout_recorded_line(EN),
+                &[("device", device), ("store", &store)],
+            )));
+        }
+        if let Some(notes) = detail.notes.as_deref().filter(|s| !s.is_empty()) {
+            blocks_out.push(blocks::prose(notes));
         }
 
-        if let Ok(atts) = b.run(
-            &entity_reads::ATTACHMENTS,
-            &Args::new().text("id", &self.id),
-        ) && !atts.rows.is_empty()
-        {
-            let rows = atts
-                .rows
-                .iter()
-                .map(|a| {
-                    super::attachments::item(
-                        &mut b.sel,
-                        a,
-                        Handler::Open(super::home::route_for_entity(&a.kind, &a.id)),
-                        "health",
-                    )
-                })
-                .collect();
-            blocks_out.push(blocks::attachments(rows, None));
-        }
+        let attachment_rows = b
+            .run(
+                &entity_reads::ATTACHMENTS,
+                &Args::new().text("id", &self.id),
+            )
+            .map(|answer| answer.rows)
+            .unwrap_or_default()
+            .iter()
+            .map(|a| {
+                super::attachments::item(
+                    &mut b.sel,
+                    a,
+                    Handler::Open(super::home::route_for_entity(&a.kind, &a.id)),
+                    "health",
+                )
+            })
+            .collect();
+        let attach_menu = super::attachments::add_menu(&mut b.sel);
+        blocks_out.push(blocks::attachments(attachment_rows, Some(attach_menu)));
 
         if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
             let rows = links
@@ -1937,6 +2500,12 @@ impl RoomScreen for WorkoutDetailRoom {
                         },
                         Handler::Act(star_act),
                     ),
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "menu/share",
+                        &words::workout_share(EN),
+                        Handler::Tag("share".to_owned()),
+                    ),
                     trash_item,
                 ],
             )],
@@ -1944,22 +2513,56 @@ impl RoomScreen for WorkoutDetailRoom {
         );
 
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(title)
             .back(&mut b.sel, &words::workouts_title(EN))
             .menu_key(&mut b.sel, "key/menu", &words::workout_details(EN), menu)
             .ready(blocks_out)
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
-        if tag == "link:add" {
-            Outcome::push(&format!("health/workout/{}/link", self.id))
-        } else {
-            Outcome::default()
+        if let Some(outcome) = super::attachments::handle(e, tag, input) {
+            return outcome;
         }
+        if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
+        if let Some(kind) = tag.strip_prefix("attach:") {
+            return super::attachments::ask(kind, &self.id);
+        }
+        match tag {
+            "link:add" => Outcome::push(&format!("health/workout/{}/link", self.id)),
+            "share" => self.share(e),
+            _ => Outcome::default(),
+        }
+    }
+}
+
+impl WorkoutDetailRoom {
+    fn share(&self, e: &mut Event<'_>) -> Outcome {
+        let Ok(reader) = e.door.reader() else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let Some(detail) = reader
+            .run(&reads::WORKOUT_BY_ID, &Args::new().text("id", &self.id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next())
+        else {
+            return Outcome::refuse(&words::workout_gone(EN));
+        };
+        let kind = reader
+            .run(
+                &entity_reads::META_BY_ID,
+                &Args::new().text("id", &detail.type_id),
+            )
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next())
+            .map(|meta| meta.title)
+            .unwrap_or_default();
+        let title = workout_name(e.door, &detail.title, &kind, &detail.starts);
+        super::export::share(&title, "workout", None, &words::workout_shared(EN))
     }
 }
 

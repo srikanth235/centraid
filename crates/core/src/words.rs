@@ -32,6 +32,17 @@ catalog! {
     plain widget_workout_one = ("1 workout", "1 workout");
     plain widget_workout_other = ("{count} workouts", "{count} workouts");
     plain widget_no_health_data_today = ("No health data today", "No health data today");
+    plain widget_health_not_connected = ("Connect Health to see today", "Connect Health to see today");
+    plain widget_name_steps = ("Steps", "Steps");
+    plain widget_name_slept = ("Slept", "Slept");
+    plain widget_name_energy = ("Active energy", "Active energy");
+    plain widget_name_exercise = ("Exercise", "Exercise");
+    plain widget_name_resting_hr = ("Resting heart rate", "Resting heart rate");
+    plain widget_steps_today = ("steps today", "steps today");
+    plain widget_slept_template = ("Slept {d}", "Slept {d}");
+    plain widget_kcal = ("kcal", "kcal");
+    plain widget_min = ("min", "min");
+    plain widget_bpm = ("bpm", "bpm");
 }
 
 fn fill(template: &str, values: &[(&str, &str)]) -> String {
@@ -40,6 +51,10 @@ fn fill(template: &str, values: &[(&str, &str)]) -> String {
         rendered = rendered.replace(&format!("{{{name}}}"), value);
     }
     rendered
+}
+
+pub(crate) fn widget_slept(d: &str) -> String {
+    fill(widget_slept_template(), &[("d", d)])
 }
 
 pub(crate) fn widget_steps(n: &str) -> String {
