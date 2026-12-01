@@ -63,6 +63,7 @@ centraid-media = { path = "../media" }
 # A library item is hashed as it streams through the stage door; BLAKE3 is the
 # one hash (D-1025-S4-1).
 blake3.workspace = true
+sha2.workspace = true
 # A vault id is hex in the ledger and on the wire.
 hex.workspace = true
 # The staging area's budget is a tenth of the free space on its volume (`statvfs`).

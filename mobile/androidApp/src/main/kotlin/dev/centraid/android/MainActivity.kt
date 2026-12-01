@@ -117,6 +117,9 @@ public class MainActivity : FragmentActivity() {
         } else {
             null
         }
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            intent?.getStringExtra(DEBUG_FACTS_EXTRA)?.let { dev.centraid.android.kit.ChatDeviceFacts.debugText = it }
+        }
         setContent {
             // THE MEMBER'S APPEARANCE (R-CHROME-7) is Rust's: Home's header key flips it.
             val phoneDark = isSystemInDarkTheme()
@@ -195,6 +198,9 @@ public class MainActivity : FragmentActivity() {
     private companion object {
         /** The launch extra a debug build reads its demo seed from. */
         const val DEV_SEED_EXTRA: String = "dev.centraid.DEV_SEED"
+
+        /** The launch extra a debug build reads the chat's device facts from (`ChatDeviceFacts.debugText`). */
+        const val DEBUG_FACTS_EXTRA: String = "dev.centraid.DEBUG_FACTS"
 
         /** One vault's file in its directory (`vault::files`). */
         const val VAULT_FILE: String = "vault.db"

@@ -21,7 +21,7 @@ const DRAFT_MAX_CHARS: usize = 4000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Load {
-    Unknown,
+    Failed,
     Loading,
     Ready,
     NoEngine,
@@ -55,6 +55,8 @@ struct Change {
 #[derive(Clone, Debug)]
 struct LiveTurn {
     turn_id: u64,
+    used_health_grant: bool,
+    grant_revoked: bool,
     question: String,
     attachments: Vec<wire::AssistAttachment>,
     text: String,
@@ -68,8 +70,8 @@ struct LiveTurn {
 #[derive(Clone, Debug)]
 struct Picked {
     label: String,
-    path: String,
-    media_type: String,
+    mime: String,
+    image: Vec<u8>,
     ocr_lines: Vec<String>,
 }
 
@@ -83,8 +85,10 @@ pub(super) enum Last {
 #[derive(Default)]
 pub(super) struct AssistChatState {
     models_dir: String,
+    cache_dir: String,
     plan: Option<wire::AssistPlan>,
     load: Option<Load>,
+    vision_ready: bool,
     queue: Vec<wire::AssistFile>,
     active_file: Option<wire::AssistFile>,
     total_bytes: u64,
@@ -92,7 +96,8 @@ pub(super) struct AssistChatState {
     download_gen: u64,
     paused: bool,
     ask_cellular: bool,
-    photo_offer: bool,
+    health_allowed: bool,
+    scope: Option<String>,
     deletes: Vec<String>,
     session_id: Option<u64>,
     next_turn_id: u64,
@@ -111,7 +116,9 @@ fn assist_call(
     kind: wire::assist_request::Kind,
 ) -> Option<wire::assist_response::Kind> {
     let req = wire::Request {
-        kind: Some(wire::request::Kind::Assist(wire::AssistRequest { kind: Some(kind) })),
+        kind: Some(wire::request::Kind::Assist(wire::AssistRequest {
+            kind: Some(kind),
+        })),
     };
     match door.call(&req).ok()?.kind {
         Some(wire::response::Kind::Assist(resp)) => resp.kind,
@@ -136,11 +143,6 @@ fn tz(door: &dyn Door) -> String {
     door.time_zone()
         .map(|tz| tz.name().to_owned())
         .unwrap_or_default()
-}
-
-fn facts_of(door: &dyn Door) -> Option<(wire::AssistFacts, String)> {
-    door.device_facts()
-        .map(|f| (f.facts.unwrap_or_default(), f.models_dir))
 }
 
 fn kind_word(kind: &str) -> String {
@@ -175,13 +177,14 @@ impl AssistChatState {
         intent: wire::AssistIntent,
         mobile_data: wire::AssistMobileData,
     ) -> Option<wire::AssistPlan> {
-        let (facts, models_dir) = facts_of(door)?;
-        self.models_dir = models_dir;
+        let facts = door.device_facts()?;
+        self.models_dir = facts.models_dir;
+        self.cache_dir = facts.cache_dir;
         let resp = assist_call(
             door,
             wire::assist_request::Kind::Plan(wire::AssistPlanRequest {
                 models_dir: self.models_dir.clone(),
-                facts: Some(facts),
+                facts: facts.facts,
                 intent: intent as i32,
                 mobile_data: mobile_data as i32,
             }),
@@ -204,18 +207,27 @@ impl AssistChatState {
             plan.stand(),
             wire::AssistStand::UseCurrent | wire::AssistStand::UsePrevious
         );
-        if !plan.mock && ready_stand && !plan.load_path.is_empty() && self.load.is_none() {
-            self.start_load(door, &plan.load_path);
+        let changed = self.plan.as_ref().is_some_and(|old| {
+            (&old.load_path, &old.projector_path, &old.adapter_path)
+                != (&plan.load_path, &plan.projector_path, &plan.adapter_path)
+        });
+        if !plan.mock
+            && ready_stand
+            && !plan.load_path.is_empty()
+            && (self.load.is_none() || changed || plan.reload)
+        {
+            self.start_load(door, &plan);
         }
         self.plan = Some(plan);
     }
 
-    fn start_load(&mut self, door: &dyn Door, model_path: &str) {
+    fn start_load(&mut self, door: &dyn Door, plan: &wire::AssistPlan) {
+        self.vision_ready = false;
         let status = assist_call(
             door,
             wire::assist_request::Kind::Status(wire::AssistStatusRequest {
-                model_path: model_path.to_owned(),
-                projector_path: String::new(),
+                model_path: plan.load_path.clone(),
+                projector_path: plan.projector_path.clone(),
             }),
         );
         let state = match status {
@@ -223,18 +235,32 @@ impl AssistChatState {
             _ => wire::AssistModelState::Unspecified,
         };
         self.load = Some(match state {
-            wire::AssistModelState::Ready => Load::Ready,
             wire::AssistModelState::NoEngine => Load::NoEngine,
             _ => {
-                let _ = assist_call(
+                let started = assist_call(
                     door,
                     wire::assist_request::Kind::Load(wire::AssistLoadRequest {
-                        model_path: model_path.to_owned(),
+                        model_path: plan.load_path.clone(),
+                        projector_path: plan.projector_path.clone(),
+                        adapter_path: plan.adapter_path.clone(),
+                        cache_dir: self.cache_dir.clone(),
                         detach: true,
-                        ..wire::AssistLoadRequest::default()
                     }),
                 );
-                Load::Loading
+                match started {
+                    Some(wire::assist_response::Kind::Status(s))
+                        if s.state() == wire::AssistModelState::Ready =>
+                    {
+                        self.vision_ready = s.vision() == wire::AssistVisionState::Ready;
+                        Load::Ready
+                    }
+                    Some(wire::assist_response::Kind::Status(s))
+                        if s.state() == wire::AssistModelState::Loading =>
+                    {
+                        Load::Loading
+                    }
+                    _ => Load::Failed,
+                }
             }
         });
     }
@@ -278,13 +304,17 @@ impl AssistChatState {
                 .as_ref()
                 .and_then(|f| door.download_progress(&f.file_name))
                 .is_some_and(|p| p.waiting_for_wifi);
-            return Some(if waiting { P::WaitingWifi } else { P::Downloading });
+            return Some(if waiting {
+                P::WaitingWifi
+            } else {
+                P::Downloading
+            });
         }
         let Some(plan) = &self.plan else {
             return Some(P::Checking);
         };
         if plan.mock {
-            return self.photo_offer.then_some(P::PhotoOffer);
+            return None;
         }
         match plan.refusal() {
             wire::AssistPlanRefusal::NoMemory => return Some(P::Unsupported),
@@ -301,7 +331,8 @@ impl AssistChatState {
             });
         }
         match self.load {
-            Some(Load::Ready) => self.photo_offer.then_some(P::PhotoOffer),
+            Some(Load::Ready) => None,
+            Some(Load::Failed) => Some(P::LoadFailed),
             Some(Load::NoEngine) => Some(P::Unsupported),
             _ => Some(P::Loading),
         }
@@ -313,7 +344,10 @@ impl AssistChatState {
             .as_ref()
             .and_then(|f| door.download_progress(&f.file_name))
             .map_or(0, |p| p.done_bytes);
-        let done = self.done_bytes.saturating_add(running).min(self.total_bytes);
+        let done = self
+            .done_bytes
+            .saturating_add(running)
+            .min(self.total_bytes);
         let total = self.total_bytes.max(1);
         let fraction_milli = u32::try_from(done.saturating_mul(1000) / total).unwrap_or(1000);
         let label_key = if self.phase(door) == Some(wire::RoomChatPhase::WaitingWifi) {
@@ -464,19 +498,14 @@ impl AssistChatState {
                 setup.body = words::empty_body(EN);
                 setup.icon = "Star4".to_owned();
             }
-            P::PhotoOffer => {
-                setup.title = words::photo_title(EN);
-                setup.body = fill(&words::photo_body(EN), &[("size", &size)]);
-                setup.actions = vec![
-                    wifi(sel),
-                    tag(
-                        sel,
-                        "assist/not_now",
-                        &words::not_now(EN),
-                        "chat:photo:not_now".to_owned(),
-                    ),
-                    mobile(sel),
-                ];
+            P::LoadFailed => {
+                setup.title = words::load_failed(EN);
+                setup.actions = vec![tag(
+                    sel,
+                    "assist/check",
+                    &words::setup_check_again(EN),
+                    "chat:plan:check".into(),
+                )];
             }
         }
         Some(setup)
@@ -512,9 +541,11 @@ impl AssistChatState {
         scope: Option<&str>,
         empty_thread: bool,
     ) -> Option<wire::RoomChatComposer> {
+        self.scope = scope.map(str::to_owned);
         if !self.is_ready() || self.phase(door).is_some() {
             return None;
         }
+        let photos = self.vision_ready || self.plan.as_ref().is_some_and(|p| p.mock);
         let (text_selector_id, draft) = draft(sel, fields);
         let streaming = self.streaming();
         let suggestions = if empty_thread && !streaming {
@@ -539,8 +570,10 @@ impl AssistChatState {
             .as_ref()
             .map(|p| {
                 let mut chip = blocks::chip(&p.label, wire::RoomTone::Neutral);
-                chip.remove_selector_id =
-                    sel.on("composer/attachment/remove", Handler::Tag("chat:unattach".to_owned()));
+                chip.remove_selector_id = sel.on(
+                    "composer/attachment/remove",
+                    Handler::Tag("chat:unattach".to_owned()),
+                );
                 vec![chip]
             })
             .unwrap_or_default();
@@ -552,13 +585,26 @@ impl AssistChatState {
             enabled: !streaming,
             note: if self.too_long {
                 words::too_long(EN)
+            } else if photos {
+                words::capability_photos(EN)
             } else {
-                String::new()
+                words::capability_text(EN)
             },
+            health_access: Some(tag(
+                sel,
+                "composer/health",
+                &words::health_in_chat(EN),
+                "chat:health".into(),
+            )),
+            health_allowed: self.health_allowed,
             text_selector_id,
             draft: Some(draft),
             send_selector_id: sel.on("composer/send", Handler::Tag("chat:send".to_owned())),
-            attach_selector_id: sel.on("composer/attach", Handler::Tag("chat:attach".to_owned())),
+            attach_selector_id: if photos {
+                sel.on("composer/attach", Handler::Tag("chat:attach".to_owned()))
+            } else {
+                String::new()
+            },
             streaming,
             stop_selector_id: if streaming {
                 sel.on("composer/stop", Handler::Tag("chat:stop".to_owned()))
@@ -608,6 +654,15 @@ impl AssistChatState {
                 key: format!("live/{id}/q"),
                 mine: true,
                 text: turn.question.clone(),
+                items: turn
+                    .attachments
+                    .iter()
+                    .map(|attachment| wire::RoomChatItem {
+                        title: attachment.label.clone(),
+                        meta: words::image_attachment(EN),
+                        ..Default::default()
+                    })
+                    .collect(),
                 actions: q_actions,
                 ..wire::RoomChatMessage::default()
             });
@@ -649,9 +704,10 @@ impl AssistChatState {
                 .notices
                 .contains(&(wire::AssistNotice::DocTruncated as i32))
             {
-                message
-                    .chips
-                    .push(blocks::chip(&words::notice_truncated(EN), wire::RoomTone::Seam));
+                message.chips.push(blocks::chip(
+                    &words::notice_truncated(EN),
+                    wire::RoomTone::Seam,
+                ));
             }
             if let Some(guide) = &answer.guide
                 && let Some(route_key) = assist_route_to_room_key(&guide.route)
@@ -670,29 +726,38 @@ impl AssistChatState {
                 });
             }
             for (idx, chip) in answer.chips.iter().enumerate() {
+                if !is_newest && chip.kind() != wire::AssistChipKind::OpenRoute {
+                    continue;
+                }
                 let handler = match chip.kind() {
                     wire::AssistChipKind::OpenRoute => assist_route_to_room_key(&chip.payload)
-                        .map_or_else(|| Handler::Tag(format!("chat:chip:{}", chip.id)), Handler::Open),
-                    _ => Handler::Tag(format!("chat:chip:{}", chip.id)),
+                        .map_or_else(
+                            || Handler::Tag(format!("chat:chip:{id}:{}", chip.id)),
+                            Handler::Open,
+                        ),
+                    _ => Handler::Tag(format!("chat:chip:{id}:{}", chip.id)),
                 };
-                message.items.push(wire::RoomChatItem {
-                    title: chip.label.clone(),
-                    selector_id: sel.on(format!("live/{id}/chip/{idx}"), handler),
-                    ..wire::RoomChatItem::default()
-                });
+                message.reply_chips.push(action(
+                    sel,
+                    &format!("live/{id}/chip/{idx}"),
+                    &chip.label,
+                    handler,
+                ));
             }
         }
         match turn.end {
             End::Streaming => {}
             End::Answered => {}
-            End::Stopped => message
-                .chips
-                .push(blocks::chip(&words::outcome_stopped(EN), wire::RoomTone::Neutral)),
+            End::Stopped => message.chips.push(blocks::chip(
+                &words::outcome_stopped(EN),
+                wire::RoomTone::Neutral,
+            )),
             End::Failed => {
                 if !turn.text.is_empty() {
-                    message
-                        .chips
-                        .push(blocks::chip(&words::did_not_finish(EN), wire::RoomTone::Warning));
+                    message.chips.push(blocks::chip(
+                        &words::did_not_finish(EN),
+                        wire::RoomTone::Warning,
+                    ));
                 }
                 message.notice = words::failed_notice(EN);
             }
@@ -739,8 +804,16 @@ impl AssistChatState {
             self.load = Some(match status.state() {
                 wire::AssistModelState::Ready => Load::Ready,
                 wire::AssistModelState::NoEngine => Load::NoEngine,
-                _ => Load::Unknown,
+                _ => Load::Failed,
             });
+            self.vision_ready = status.vision() == wire::AssistVisionState::Ready;
+            if self.load == Some(Load::Failed) {
+                let _ = self.refresh_plan(
+                    e.door,
+                    wire::AssistIntent::Status,
+                    wire::AssistMobileData::Keep,
+                );
+            }
             return Some(self.next_delete());
         }
         if self.session_id != Some(event.session_id) {
@@ -751,6 +824,9 @@ impl AssistChatState {
             return Some(Outcome::default());
         }
         let turn = self.turn_mut(event.turn_id)?;
+        if turn.grant_revoked {
+            return None;
+        }
         match event.kind.as_ref()? {
             K::Activity(activity) => {
                 let (_, app) = app_of_kind(&activity.app);
@@ -819,13 +895,30 @@ impl AssistChatState {
                 return Some(Outcome::default());
             }
             R::ModelAbsent => {
-                turn.end = End::Failed;
+                let question = turn.question.clone();
+                let picked = turn.attachments.first().and_then(|attachment| {
+                    let wire::assist_attachment::Kind::ImageBytes(image) =
+                        attachment.kind.as_ref()?
+                    else {
+                        return None;
+                    };
+                    Some(Picked {
+                        label: attachment.label.clone(),
+                        mime: image.mime.clone(),
+                        image: image.content.clone(),
+                        ocr_lines: attachment.ocr_lines.clone(),
+                    })
+                });
+                self.live_turns.retain(|t| t.turn_id != turn_id);
+                set_draft(fields, &question);
+                self.picked = picked;
                 self.plan = None;
                 self.load = None;
             }
             R::VisionAbsent => {
                 turn.end = End::Failed;
-                self.photo_offer = true;
+                self.vision_ready = false;
+                return Some(Outcome::refuse(&words::photo_unavailable(EN)));
             }
             R::AttachmentUnreadable | R::AttachmentUnsupported | R::AttachmentTooLarge => {
                 turn.end = End::Failed;
@@ -852,9 +945,25 @@ impl AssistChatState {
 
     /// The phone's facts moved: plan again, so the phase follows them.
     pub(super) fn on_device(&mut self, door: &dyn Door) -> Option<Outcome> {
-        let (_, models_dir) = facts_of(door)?;
+        let models_dir = door.device_facts()?.models_dir;
         if self.active_file.is_some() {
             return Some(Outcome::default());
+        }
+        if self.load == Some(Load::Ready)
+            && let Some(plan) = self.plan.as_ref()
+        {
+            let status = assist_call(
+                door,
+                wire::assist_request::Kind::Status(wire::AssistStatusRequest {
+                    model_path: plan.load_path.clone(),
+                    projector_path: plan.projector_path.clone(),
+                }),
+            );
+            if matches!(status, Some(wire::assist_response::Kind::Status(s)) if s.state() != wire::AssistModelState::Ready)
+            {
+                self.load = None;
+                self.vision_ready = false;
+            }
         }
         if models_dir != self.models_dir || !self.is_ready() {
             let _ = self.refresh_plan(
@@ -920,7 +1029,10 @@ impl AssistChatState {
             .active_file
             .as_ref()
             .map_or(wire::AssistFinishedWhich::Model, finished_which_for_file);
-        let facts = facts_of(door).map(|(f, _)| f).unwrap_or_default();
+        let facts = door
+            .device_facts()
+            .and_then(|f| f.facts)
+            .unwrap_or_default();
         let plan = match assist_call(
             door,
             wire::assist_request::Kind::Finished(wire::AssistFinishedRequest {
@@ -980,19 +1092,14 @@ impl AssistChatState {
         }
     }
 
-    fn ensure_session(
-        &mut self,
-        door: &dyn Door,
-        scope: Option<&str>,
-        thread_id: Option<&str>,
-    ) -> Option<u64> {
+    fn ensure_session(&mut self, door: &dyn Door, thread_id: Option<&str>) -> Option<u64> {
         if let Some(id) = self.session_id {
             return Some(id);
         }
         let resp = assist_call(
             door,
             wire::assist_request::Kind::Start(wire::AssistStartRequest {
-                app: scope.unwrap_or_default().to_owned(),
+                app: self.scope.clone().unwrap_or_default(),
                 thread_id: thread_id.unwrap_or_default().to_owned(),
             }),
         );
@@ -1010,15 +1117,26 @@ impl AssistChatState {
         question: String,
         attachments: Vec<wire::AssistAttachment>,
         regenerate: bool,
+        origin: &super::ui::ChatOrigin,
     ) -> Outcome {
-        let Some(session_id) = self.ensure_session(door, None, thread) else {
+        let Some(session_id) = self.ensure_session(door, thread) else {
             return Outcome::refuse(&words::failed_notice(EN));
         };
         self.next_turn_id = self.next_turn_id.saturating_add(1);
         let turn_id = self.next_turn_id;
+        for previous in &mut self.live_turns {
+            if previous.turn_id.saturating_add(2) <= turn_id {
+                for attachment in &mut previous.attachments {
+                    attachment.kind = None;
+                    attachment.ocr_lines.clear();
+                }
+            }
+        }
         self.too_long = false;
         self.live_turns.push(LiveTurn {
             turn_id,
+            used_health_grant: self.health_allowed,
+            grant_revoked: false,
             question: question.clone(),
             attachments: attachments.clone(),
             text: String::new(),
@@ -1038,6 +1156,8 @@ impl AssistChatState {
                 turn_id,
                 attachments,
                 detach: true,
+                focused_entity_id: origin.focused.clone(),
+                visible_entity_ids: origin.visible.clone(),
             }),
         );
         if !matches!(sent, Some(wire::assist_response::Kind::Sent(_)))
@@ -1067,14 +1187,11 @@ impl AssistChatState {
         let Some(picked) = self.picked.take() else {
             return Vec::new();
         };
-        let Ok(content) = std::fs::read(&picked.path) else {
-            return Vec::new();
-        };
         vec![wire::AssistAttachment {
             kind: Some(wire::assist_attachment::Kind::ImageBytes(
                 wire::AssistImageBytes {
-                    content,
-                    mime: picked.media_type,
+                    content: picked.image,
+                    mime: picked.mime,
                 },
             )),
             label: picked.label,
@@ -1130,7 +1247,6 @@ impl AssistChatState {
             "chat:pause" => return Some(Outcome::default()),
             "chat:delete" => return Some(self.next_delete()),
             "chat:plan:download" => {
-                self.photo_offer = false;
                 return Some(self.plan_and_fetch(
                     door,
                     self.mobile_intent(),
@@ -1138,7 +1254,6 @@ impl AssistChatState {
                 ));
             }
             "chat:plan:ask_cellular" => {
-                self.photo_offer = false;
                 self.ask_cellular = true;
                 return Some(Outcome::default());
             }
@@ -1157,11 +1272,8 @@ impl AssistChatState {
                 ));
             }
             "chat:plan:rest_cellular" => {
-                let _ = self.refresh_plan(
-                    door,
-                    self.mobile_intent(),
-                    wire::AssistMobileData::Allow,
-                );
+                let _ =
+                    self.refresh_plan(door, self.mobile_intent(), wire::AssistMobileData::Allow);
                 for file in &mut self.queue {
                     file.allow_mobile_data = true;
                     file.waits_for_wifi = false;
@@ -1180,6 +1292,7 @@ impl AssistChatState {
                 ));
             }
             "chat:plan:check" => {
+                self.load = None;
                 self.plan = None;
                 let _ = self.refresh_plan(
                     door,
@@ -1188,15 +1301,48 @@ impl AssistChatState {
                 );
                 return Some(Outcome::default());
             }
-            "chat:photo:not_now" => {
-                self.photo_offer = false;
-                return Some(Outcome::default());
+            "chat:health" => {
+                let Some(session_id) = self.ensure_session(door, thread) else {
+                    return Some(Outcome::refuse(&words::failed_notice(EN)));
+                };
+                let allow = !self.health_allowed;
+                let granted = assist_call(
+                    door,
+                    wire::assist_request::Kind::HealthAccess(wire::AssistHealthAccessRequest {
+                        session_id,
+                        allow,
+                    }),
+                );
+                if matches!(granted, Some(wire::assist_response::Kind::Ack(_))) {
+                    self.health_allowed = allow;
+                    if !allow {
+                        for turn in self.live_turns.iter_mut().filter(|t| t.used_health_grant) {
+                            turn.grant_revoked = true;
+                            if turn.end == End::Streaming {
+                                turn.end = End::Stopped;
+                                turn.activity.clear();
+                            }
+                            if let Some(answer) = &mut turn.answer {
+                                answer.chips.clear();
+                                answer.pending = None;
+                            }
+                            if let Some(change) = &mut turn.change {
+                                change.undo.clear();
+                                if change.state == ChangeState::Proposed {
+                                    change.state = ChangeState::Dismissed;
+                                }
+                            }
+                        }
+                    }
+                    return Some(Outcome::default());
+                }
+                return Some(Outcome::refuse(&words::failed_notice(EN)));
             }
             "chat:attach" => {
                 return Some(Outcome::effect(
                     "chat:picked",
                     wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto {
-                        read_text: true,
+                        for_chat: true,
                         ..wire::ShellPickPhoto::default()
                     }),
                 ));
@@ -1206,13 +1352,19 @@ impl AssistChatState {
                     && let Some(wire::shell_effect_result::Outcome::Picked(picked)) =
                         &result.outcome
                     && let Some(item) = picked.items.first()
+                    && matches!(item.media_type.as_str(), "image/jpeg" | "image/png")
+                    && !item.chat_image.is_empty()
+                    && item.chat_image.len() <= 1024 * 1024
                 {
                     self.picked = Some(Picked {
                         label: item.name.clone(),
-                        path: item.path.clone(),
-                        media_type: item.media_type.clone(),
+                        mime: item.media_type.clone(),
+                        image: item.chat_image.clone(),
                         ocr_lines: item.ocr_lines.clone(),
                     });
+                } else if matches!(input, Input::Effect(result) if matches!(result.outcome, Some(wire::shell_effect_result::Outcome::Failed(_) | wire::shell_effect_result::Outcome::Picked(_))))
+                {
+                    return Some(Outcome::refuse(&words::photo_unreadable(EN)));
                 }
                 return Some(Outcome::default());
             }
@@ -1240,13 +1392,12 @@ impl AssistChatState {
                 if self.streaming() {
                     return Some(Outcome::default());
                 }
-                let text = e
-                    .ui
-                    .fields
-                    .value(DRAFT)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned();
+                let text =
+                    e.ui.fields
+                        .value(DRAFT)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned();
                 if text.is_empty() {
                     return Some(Outcome::default());
                 }
@@ -1259,7 +1410,14 @@ impl AssistChatState {
                     }
                     None => false,
                 };
-                return Some(self.send(door, thread, text, attachments, regenerate));
+                return Some(self.send(
+                    door,
+                    thread,
+                    text,
+                    attachments,
+                    regenerate,
+                    &e.ui.chat_origin,
+                ));
             }
             _ => {}
         }
@@ -1286,8 +1444,7 @@ impl AssistChatState {
                 "vault" => self.last(vault_last).filter(|(l, _)| *l == Last::Vault),
                 id => {
                     let id = id.parse::<u64>().ok()?;
-                    self.last(vault_last)
-                        .filter(|(l, _)| *l == Last::Live(id))
+                    self.last(vault_last).filter(|(l, _)| *l == Last::Live(id))
                 }
             }?;
             set_draft(&mut e.ui.fields, &last.1);
@@ -1316,8 +1473,19 @@ impl AssistChatState {
                 Last::Vault => (true, Vec::new()),
             };
             self.drop_last(&last);
-            let text = if regenerate { String::new() } else { question.clone() };
-            let outcome = self.send(door, thread, text, attachments, regenerate);
+            let text = if regenerate {
+                String::new()
+            } else {
+                question.clone()
+            };
+            let outcome = self.send(
+                door,
+                thread,
+                text,
+                attachments,
+                regenerate,
+                &e.ui.chat_origin,
+            );
             if let Some(turn) = self.live_turns.last_mut() {
                 turn.question = question;
             }
@@ -1333,8 +1501,18 @@ impl AssistChatState {
             let (id, step) = rest.split_once(':')?;
             return Some(self.undo(door, id.parse().ok()?, step.parse().ok()?));
         }
-        if let Some(chip_id) = tag.strip_prefix("chat:chip:") {
-            let session_id = self.ensure_session(door, None, thread)?;
+        if let Some(rest) = tag.strip_prefix("chat:chip:") {
+            let (owner, chip_id) = rest.split_once(':')?;
+            let owner = owner.parse().ok()?;
+            let chip_kind = self
+                .turn_mut(owner)?
+                .answer
+                .as_ref()?
+                .chips
+                .iter()
+                .find(|chip| chip.id == chip_id)?
+                .kind();
+            let session_id = self.ensure_session(door, thread)?;
             self.next_turn_id = self.next_turn_id.saturating_add(1);
             let turn_id = self.next_turn_id;
             let resp = assist_call(
@@ -1346,29 +1524,32 @@ impl AssistChatState {
                     tz: tz(door),
                 }),
             );
-            if let Some(wire::assist_response::Kind::Sent(sent)) = resp
-                && let Some(wire::assist_sent::Outcome::Answered(answer)) = sent.outcome
-            {
-                let label = self
-                    .live_turns
+            let Some(wire::assist_response::Kind::Sent(sent)) = resp else {
+                return Some(Outcome::refuse(&words::failed_notice(EN)));
+            };
+            let Some(wire::assist_sent::Outcome::Answered(mut answer)) = sent.outcome else {
+                return Some(Outcome::refuse(&words::failed_notice(EN)));
+            };
+            let turn = self.turn_mut(owner)?;
+            if chip_kind == wire::AssistChipKind::ShowMore {
+                let mut previous = turn.answer.take()?.cards;
+                let mut seen = previous
                     .iter()
-                    .flat_map(|t| t.answer.iter())
-                    .flat_map(|a| a.chips.iter())
-                    .find(|c| c.id == chip_id)
-                    .map(|c| c.label.clone())
-                    .unwrap_or_default();
-                self.live_turns.push(LiveTurn {
-                    turn_id,
-                    question: label,
-                    attachments: Vec::new(),
-                    text: answer.text.clone(),
-                    activity: String::new(),
-                    end: End::Answered,
-                    cards: Vec::new(),
-                    change: answer.pending.clone().map(proposed),
-                    answer: Some(*answer),
-                });
+                    .map(|c| (c.entity.clone(), c.id.clone()))
+                    .collect::<std::collections::BTreeSet<_>>();
+                previous.extend(
+                    answer
+                        .cards
+                        .drain(..)
+                        .filter(|c| seen.insert((c.entity.clone(), c.id.clone()))),
+                );
+                answer.cards = previous;
+                answer.text.clone_from(&turn.text);
+            } else {
+                turn.text.clone_from(&answer.text);
             }
+            turn.change = answer.pending.clone().map(proposed);
+            turn.answer = Some(*answer);
             return Some(Outcome::default());
         }
         None
@@ -1447,15 +1628,21 @@ impl AssistChatState {
         if takes_ids && let Some(id) = input.remove("id") {
             input.insert("ids".to_owned(), Json::Array(vec![id]));
         }
-        let input = Json::Object(input);
-        match door.act(&Act::new(&inverse.action, input)) {
-            Ok(_) => {
+        let result = if inverse.app == "shell" && inverse.action == "history.restore_many" {
+            restore_receipt(input).and_then(|receipt| door.undo_assist_receipt(&receipt).ok())
+        } else {
+            door.act(&Act::new(&inverse.action, Json::Object(input)))
+                .ok()
+                .map(|_| ())
+        };
+        match result {
+            Some(()) => {
                 if let Some(slot) = change.undone.get_mut(step) {
                     *slot = true;
                 }
                 Outcome::default()
             }
-            Err(_) => {
+            None => {
                 if let Some(slot) = change.lost.get_mut(step) {
                     *slot = true;
                 }
@@ -1471,6 +1658,27 @@ impl AssistChatState {
     pub(super) fn editing_vault(&self) -> bool {
         self.editing == Some(Last::Vault)
     }
+}
+
+/// The scalar Assist value wire encodes each revision-receipt array as JSON text.
+fn restore_receipt(input: serde_json::Map<String, Json>) -> Option<Json> {
+    let mut receipt = serde_json::Map::new();
+    for (key, value) in input {
+        if !matches!(
+            key.as_str(),
+            "items"
+                | "trash_items"
+                | "statement_layouts"
+                | "checkpoints"
+                | "measurements"
+                | "budgets"
+        ) {
+            return None;
+        }
+        let rows = serde_json::from_str::<Vec<Json>>(value.as_str()?).ok()?;
+        receipt.insert(key, Json::Array(rows));
+    }
+    (!receipt.is_empty()).then_some(Json::Object(receipt))
 }
 
 fn proposed(pending: wire::AssistPending) -> Change {
@@ -1499,6 +1707,11 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
     let steps_len = change.pending.steps.len();
     let mut card = wire::RoomChatChange {
         destructive: change.pending.destructive,
+        remaining: match change.pending.more {
+            0 => String::new(),
+            1 => words::one_more_change(EN),
+            count => fill(&words::more_changes(EN), &[("count", &count.to_string())]),
+        },
         ..wire::RoomChatChange::default()
     };
     for (idx, step) in change.pending.steps.iter().enumerate() {
@@ -1515,6 +1728,7 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
                 step.title.clone()
             },
             meta,
+            changes: step.changes.clone(),
             app_key: app_key.to_owned(),
             app_label,
             ..wire::RoomChatChangeStep::default()
@@ -1613,5 +1827,8 @@ fn draft(sel: &mut Sel, fields: &mut Fields) -> (String, wire::RoomText) {
         max_chars: u32::try_from(DRAFT_MAX_CHARS).unwrap_or(u32::MAX),
         chips: Vec::new(),
     };
-    (sel.on("composer/text", Handler::Field(DRAFT.to_owned())), text)
+    (
+        sel.on("composer/text", Handler::Field(DRAFT.to_owned())),
+        text,
+    )
 }

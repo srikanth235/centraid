@@ -191,7 +191,7 @@ internal fun HostScreenEffects(
                     } else {
                         listOfNotNull(photoPickingSingle.ask { photoPickerSingle.launch(media) })
                     }
-                    pickedItems(context, session.core, result)
+                    pickedItems(context, session.core, result, forChat = pick.for_chat)
                 }
                 effect.scan_document != null -> captureDocument(
                     context,
@@ -238,7 +238,7 @@ internal fun HostScreenEffects(
                     } else {
                         failed(EffectReason.FAILED)
                     }
-                    effect.delete_model_file != null -> ChatEffects.deleteModelFile(effect.delete_model_file!!)
+                    effect.delete_model_file != null -> ChatEffects.deleteModelFile(context, effect.delete_model_file!!)
                     effect.export_originals != null ->
                         effectAttempt { performExportOriginals(context, session.core, effect.export_originals!!) }
                             .getOrElse { failed(EffectReason.FAILED) }
@@ -348,7 +348,12 @@ private suspend fun saveRoomFile(context: Context, file: centraid.core.v1.ShellS
     }
 }
 
-private suspend fun pickedItems(context: Context, core: dev.centraid.core.CentraidCore, uris: List<android.net.Uri>): ShellEffectResult {
+private suspend fun pickedItems(
+    context: Context,
+    core: dev.centraid.core.CentraidCore,
+    uris: List<android.net.Uri>,
+    forChat: Boolean = false,
+): ShellEffectResult {
     if (uris.isEmpty()) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
     return withContext(Dispatchers.IO) {
         try {
@@ -358,6 +363,9 @@ private suspend fun pickedItems(context: Context, core: dev.centraid.core.Centra
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }.orEmpty()
                 val mediaType = resolver.getType(uri).orEmpty().ifBlank { "application/octet-stream" }
+                if (forChat) {
+                    return@map AndroidOcrExtractor.prepare(context, uri, displayName) ?: error("unreadable image")
+                }
                 val handle = resolver.openInputStream(uri)?.use { input ->
                     when (val result = Stage.stage(core, mediaType, 0L, read = Stage.slices(input))) {
                         is Stage.Outcome.Staged -> result.handle

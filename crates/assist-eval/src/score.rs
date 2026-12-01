@@ -123,7 +123,7 @@ pub struct EvalCase {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PredictionRecord {
     pub id: String,
-    #[serde(alias = "predicted_ir", alias = "target_ir")]
+    #[serde(alias = "predicted_ir")]
     pub pred_ir: String,
 }
 
@@ -346,6 +346,7 @@ fn canonical_slot(val: &SlotValue) -> String {
         }
         SlotValue::Enum(s) => format!("enum:{s}"),
         SlotValue::Bool(b) => format!("bool:{b}"),
+        SlotValue::Json(value) => format!("json:{value}"),
         SlotValue::Text(t) => format!("text:{}", t.trim().to_ascii_lowercase()),
     }
 }
@@ -531,39 +532,43 @@ pub fn score_predictions(gold: &[EvalCase], preds: &[PredictionRecord]) -> EvalR
 /// # Errors
 /// Returns an error if the file cannot be read or contains invalid JSON.
 pub fn load_eval_cases_jsonl(path: &Path) -> Result<Vec<EvalCase>, String> {
-    let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
-    let reader = BufReader::new(file);
-    let mut out = Vec::new();
-    for (idx, line) in reader.lines().enumerate() {
-        let line = line.map_err(|e| format!("read {} line {}: {e}", path.display(), idx + 1))?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let rec: EvalCase = serde_json::from_str(trimmed)
-            .map_err(|e| format!("parse {} line {}: {e}", path.display(), idx + 1))?;
-        out.push(rec);
-    }
-    Ok(out)
+    read_unique_rows(path, |row: &EvalCase| &row.id)
 }
 
-/// Reads [`PredictionRecord`] entries from a JSONL file.
+/// Reads a prediction file and checks that every case ID is unique.
 ///
 /// # Errors
-/// Returns an error if the file cannot be read or contains invalid JSON.
+/// Returns an error if rows are empty, malformed or duplicated.
 pub fn load_predictions_jsonl(path: &Path) -> Result<Vec<PredictionRecord>, String> {
+    read_unique_rows(path, |row: &PredictionRecord| &row.id)
+}
+
+fn read_unique_rows<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    key: impl Fn(&T) -> &str,
+) -> Result<Vec<T>, String> {
     let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
-    let reader = BufReader::new(file);
-    let mut out = Vec::new();
-    for (idx, line) in reader.lines().enumerate() {
+    let mut rows = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (idx, line) in BufReader::new(file).lines().enumerate() {
         let line = line.map_err(|e| format!("read {} line {}: {e}", path.display(), idx + 1))?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if line.trim().is_empty() {
             continue;
         }
-        let rec: PredictionRecord = serde_json::from_str(trimmed)
+        let row = serde_json::from_str(&line)
             .map_err(|e| format!("parse {} line {}: {e}", path.display(), idx + 1))?;
-        out.push(rec);
+        let id = key(&row);
+        if id.trim().is_empty() || !seen.insert(id.to_owned()) {
+            return Err(format!(
+                "{} line {}: missing or duplicate case ID",
+                path.display(),
+                idx + 1
+            ));
+        }
+        rows.push(row);
     }
-    Ok(out)
+    if rows.is_empty() {
+        return Err(format!("no cases in {}", path.display()));
+    }
+    Ok(rows)
 }

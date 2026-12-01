@@ -8,22 +8,26 @@ use centraid_assist::model::{
 };
 use centraid_assist_llama::{Config, LlamaLoader};
 
-fn model() -> Option<Arc<dyn Model>> {
-    static MODEL: OnceLock<Option<Arc<dyn Model>>> = OnceLock::new();
+fn model() -> Arc<dyn Model> {
+    static MODEL: OnceLock<Arc<dyn Model>> = OnceLock::new();
     MODEL
         .get_or_init(|| {
-            let base_path = PathBuf::from(std::env::var_os("CENTRAID_ASSIST_MODEL")?);
+            let base_path = PathBuf::from(
+                std::env::var_os("CENTRAID_ASSIST_MODEL")
+                    .expect("set the model path for this ignored test"),
+            );
             let paths = BundlePaths {
                 base_path,
                 mmproj_path: None,
                 adapter_path: None,
                 kv_cache_dir: None,
             };
-            Some(
-                LlamaLoader::new(Config::default())
-                    .load(&paths)
-                    .expect("model loads"),
-            )
+            LlamaLoader::new(Config {
+                logs: true,
+                ..Config::default()
+            })
+            .load(&paths)
+            .expect("model loads")
         })
         .clone()
 }
@@ -31,7 +35,7 @@ fn model() -> Option<Arc<dyn Model>> {
 #[test]
 #[ignore = "needs a model file: set CENTRAID_ASSIST_MODEL"]
 fn greedy_decode_is_repeatable_and_honors_grammar() {
-    let Some(model) = model() else { return };
+    let model = model();
     let req = GenerateRequest {
         static_prefix: String::new(),
         dynamic_prompt: "<|im_start|>user\nSay yes<|im_end|>\n<|im_start|>assistant\n".to_owned(),
@@ -46,13 +50,21 @@ fn greedy_decode_is_repeatable_and_honors_grammar() {
     let a = model.generate(&req, &mut |_| {}).expect("first");
     let b = model.generate(&req, &mut |_| {}).expect("second");
     assert_eq!(a.text, b.text);
+    let (observed, ids) = model.generate_with_ids(&req).expect("native token output");
+    assert_eq!(observed.text, a.text);
+    assert!(!ids.is_empty());
+    let alternate = model
+        .alternate(&req)
+        .expect("second branch")
+        .expect("two legal answers");
+    assert_ne!(alternate.text, a.text);
     assert!(a.text == "yes" || a.text == "no", "got {:?}", a.text);
 }
 
 #[test]
 #[ignore = "needs a model file: set CENTRAID_ASSIST_MODEL"]
 fn cancelled_flag_returns_cancelled() {
-    let Some(model) = model() else { return };
+    let model = model();
     let cancel = CancelFlag::new();
     cancel.cancel();
     let req = GenerateRequest {

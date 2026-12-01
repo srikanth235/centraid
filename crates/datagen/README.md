@@ -13,3 +13,7 @@ Deterministic offline dataset generator for Centraid Assist v0 (`Qwen3.5-0.8B` M
 ## Lineage & Verification
 
 Every trained adapter stamps `dataset_tag`, `dataset_sha256`, `heldout_tag`, `trained_catalog_hash`, `protocol_hash`, `base_sha256`, `git_commit`, and `seed` into both its `.gguf` header and [`crates/assist/model.json`](../assist/model.json). Run `cargo xtask assist-drift` to check live `CATALOG_HASH` against the pinned adapter.
+
+The offline generator includes the complete BPE vocabulary, merge ranks, normalizer, pre-tokenizer and special tokens from the upstream revision `2fc06364715b967f1860aea9cf38778875588b17`. The upstream tokenizer.json SHA-256 is `5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42`. The asset is distributed under the [upstream Apache 2.0 license](assets/LICENSE-Qwen). [Tokenizer source](https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/2fc06364715b967f1860aea9cf38778875588b17/tokenizer.json)
+
+Rebuild the offline vocabulary with `python3 crates/datagen/assets/pack_tokenizer.py tokenizer.json crates/datagen/assets/qwen-bpe.json.zst`. The packer checks the upstream digest before converting merge pairs to vocabulary IDs.

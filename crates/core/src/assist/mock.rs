@@ -65,7 +65,9 @@ fn output(text: String) -> GenerateOutput {
 
 /// The member's words: the last line of the user block, after everything the harness grounded.
 fn question(prompt: &str) -> &str {
-    let user = prompt.rsplit_once("<|im_end|>").map_or(prompt, |(user, _)| user);
+    let user = prompt
+        .rsplit_once("<|im_end|>")
+        .map_or(prompt, |(user, _)| user);
     user.rsplit_once('\n').map_or(user, |(_, last)| last).trim()
 }
 

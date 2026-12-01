@@ -43,6 +43,8 @@ pub struct Said {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Saved {
     pub thread_id: String,
+    pub assistant_ordinal: i64,
+    pub created_at: i64,
     pub title: String,
 }
 
@@ -51,6 +53,7 @@ pub struct Turned<'a> {
     pub key: &'a str,
     pub thread: Option<&'a str>,
     pub replace_last: bool,
+    pub append_to: Option<i64>,
     pub scope: Option<&'a str>,
     pub question: &'a str,
     pub attachments: &'a [AttachmentRef],
@@ -204,6 +207,9 @@ fn command_input(turned: &Turned<'_>, thread: Option<&str>, replace: bool) -> se
     let mut input = serde_json::json!({ "turn": { "question": question, "answer": answer } });
     if let Some(thread) = thread {
         input["thread_id"] = serde_json::json!(thread);
+        if let Some(ordinal) = turned.append_to {
+            input["append_to"] = ordinal.into();
+        }
         if replace {
             input["replace_last"] = serde_json::json!(true);
         }
@@ -258,6 +264,11 @@ fn run_save(
     let output = outcome.output;
     Some(Saved {
         thread_id: output.get("thread_id")?.as_str()?.to_owned(),
+        assistant_ordinal: output.get("assistant_ordinal")?.as_i64()?,
+        created_at: output
+            .get("created_at")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or_default(),
         title: output
             .get("title")
             .and_then(serde_json::Value::as_str)
@@ -278,7 +289,16 @@ pub fn save(handle: &Handle, turned: &Turned<'_>) -> Option<Saved> {
     ) {
         return Some(saved);
     }
-    turned.thread.and_then(|_| {
+    if turned.append_to.is_some() {
+        return None;
+    }
+    turned.thread.and_then(|thread| {
+        if handle
+            .with_vault(|vault| Ok(vault.resume_thread(thread)?.is_some()))
+            .unwrap_or(true)
+        {
+            return None;
+        }
         run_save(
             handle,
             turned,
@@ -290,14 +310,22 @@ pub fn save(handle: &Handle, turned: &Turned<'_>) -> Option<Saved> {
 }
 
 /// Records how a parked proposal ended in the stored thread.
-pub fn settle(handle: &Handle, thread: &str, key: &str, outcome: &str, text: &str) -> bool {
+pub fn settle(
+    handle: &Handle,
+    thread: &str,
+    key: &str,
+    outcome: &str,
+    text: &str,
+    checkpoint: &TurnContextCheckpoint,
+    ordinal: i64,
+) -> bool {
     if !handle
         .with_vault(|vault| Ok(vault.chat_proposal_waiting(thread)?))
         .unwrap_or(false)
     {
         return false;
     }
-    let input = serde_json::json!({ "thread_id": thread, "outcome": outcome, "text": text });
+    let input = serde_json::json!({ "thread_id": thread, "outcome": outcome, "text": text, "turn_context":encode_checkpoint(checkpoint), "assistant_ordinal":ordinal });
     let Ok(input) = serde_json::to_vec(&input) else {
         return false;
     };
@@ -329,14 +357,14 @@ pub fn settle(handle: &Handle, thread: &str, key: &str, outcome: &str, text: &st
 /// Returns [`crate::error::CoreError`] when the vault cannot be read.
 pub fn reopen(handle: &Handle, thread_id: &str) -> crate::error::Result<Option<Reopened>> {
     handle.with_vault(|vault| {
-        let Some(stored) = vault.chat_thread(thread_id)? else {
+        let Some(stored) = vault.resume_thread(thread_id)? else {
             return Ok(None);
         };
         let scope = stored
             .thread
             .scope_app
             .filter(|app| !app.is_empty() && app != "locker");
-        let state = if let Some(raw) = stored.turn_context.as_deref()
+        let mut state = if let Some(raw) = stored.turn_context.as_deref()
             && let Some(checkpoint) = decode_checkpoint(raw)
         {
             SessionState::from_checkpoint(checkpoint)
@@ -355,6 +383,14 @@ pub fn reopen(handle: &Handle, thread_id: &str) -> crate::error::Result<Option<R
                 ..SessionState::default()
             }
         };
+        if state.health_context {
+            state = SessionState {
+                scope_app: scope.clone(),
+                ..Default::default()
+            };
+        } else if state.last_reply.is_none() {
+            state.last_reply = stored.last_reply;
+        }
         Ok(Some(Reopened {
             state,
             scope,
@@ -418,6 +454,7 @@ mod tests {
                 key: "test-checkpoint-save-1",
                 thread: None,
                 replace_last: false,
+                append_to: None,
                 scope: Some("reminders"),
                 question: "What is due?",
                 attachments: &[],

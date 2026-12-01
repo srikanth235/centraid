@@ -62,10 +62,10 @@ def lr_at(job, step: int) -> float:
 def load_base(job, device):
     """The base model as the job names it. `q4_0_dequantised` fits the adapter to the phone's own weights (`q4_0.py`)."""
     import torch
-    from transformers import AutoModelForCausalLM
+    from transformers import AutoModelForImageTextToText
 
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
-    model = AutoModelForCausalLM.from_pretrained(job.base_model, revision=job.base_revision, dtype=dtype)
+    model = AutoModelForImageTextToText.from_pretrained(job.base_model, revision=job.base_revision, dtype=dtype)
     if job.base_weights == "q4_0_dequantised":
         # Fit the adapter to what the phone runs: the same architecture, its language-model weights replaced by the Q4_0 file's, dequantised.
         from . import q4_0  # noqa: PLC0415
@@ -102,34 +102,33 @@ def wrap(model, job):
     return peft_model, adapted
 
 
-def _logits(model, ids, labels, device):
+def record_loss(model, rec, device, processor=None):
+    """Return the weighted causal loss, label count and correct-token count."""
     import torch
+    from .vision import prepare
 
-    x = torch.tensor([ids], device=device)
+    inputs, at, count = prepare(rec, processor, device)
+    labels, weights = list(rec["labels"]), list(rec["weights"])
+    if at is not None:
+        labels[at:at + 1] = [_datagen().IGNORE] * count
+        weights[at:at + 1] = [0.] * count
     y = torch.tensor(labels[1:], device=device)
     pos = torch.nonzero(y != _datagen().IGNORE).squeeze(1)
-    out = model(input_ids=x, logits_to_keep=pos, use_cache=False)
-    return out.logits[0].float(), y[pos], pos
-
-
-def record_loss(model, rec, device):
-    """`(weighted CE sum, label tokens, correct tokens)` of one record; the caller divides by the batch's weight mass."""
-    import torch
-
-    logits, tgt, pos = _logits(model, rec["input_ids"], rec["labels"], device)
-    w = torch.tensor(list(rec["weights"][1:]), dtype=torch.float32, device=device)[pos]
+    logits = model(**inputs, logits_to_keep=pos, use_cache=False).logits[0].float()
+    tgt = y[pos]
+    w = torch.tensor(weights[1:], dtype=torch.float32, device=device)[pos]
     ce = torch.nn.functional.cross_entropy(logits, tgt, reduction="none")
     return (ce * w).sum(), int(pos.numel()), int((logits.argmax(-1) == tgt).sum())
 
 
-def evaluate(model, records, device) -> dict:
+def evaluate(model, records, device, processor=None) -> dict:
     import torch
 
     model.eval()
     tot = mass = n = hit = 0.0
     with torch.no_grad():
         for rec in records:
-            s, k, c = record_loss(model, rec, device)
+            s, k, c = record_loss(model, rec, device, processor)
             tot += float(s)
             mass += float(sum(rec["weights"][1:]))
             n += k
@@ -199,6 +198,10 @@ def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=pri
 
     torch.manual_seed(job.schedule.seed)
     base = (base_loader or load_base)(job, device)
+    processor = None
+    if any(row.get("image_path") for row in train + val):
+        from transformers import AutoProcessor
+        processor = AutoProcessor.from_pretrained(job.base_model, revision=job.base_revision)
     peft_model, adapted = wrap(base, job)
     peft_model.train()
     params = [p for p in peft_model.parameters() if p.requires_grad]
@@ -221,7 +224,7 @@ def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=pri
         opt.zero_grad(set_to_none=True)
         total = 0.0
         for i in idx:
-            loss, _, _ = record_loss(peft_model, train[i], device)
+            loss, _, _ = record_loss(peft_model, train[i], device, processor)
             (loss / mass).backward()
             total += float(loss) / mass
         torch.nn.utils.clip_grad_norm_(params, s.grad_clip)
@@ -236,7 +239,7 @@ def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=pri
         if halted and step < s.steps:
             return {"done": False, "step": step, "metrics": {}}
 
-    metrics = evaluate(peft_model, val, device) if val else {}
+    metrics = evaluate(peft_model, val, device, processor) if val else {}
     out = work / "out"
     peft_model.save_pretrained(out / "adapter")
     files = {p.relative_to(out).as_posix(): record.sha256_file(p) for p in sorted((out / "adapter").rglob("*")) if p.is_file()}

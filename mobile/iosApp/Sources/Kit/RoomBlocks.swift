@@ -100,7 +100,7 @@ struct RoomBlockView: View {
         case .lockerCode(let code)?:
             RoomLockerCodeBlock(code: code, onTap: callbacks.tap)
         case .chatThread(let thread)?:
-            RoomChatThreadBlock(thread: thread, onTap: callbacks.tap)
+            RoomChatThreadBlock(thread: thread, callbacks: callbacks)
         case nil:
             EmptyView()
         }

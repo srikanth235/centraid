@@ -1,47 +1,45 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import Vision
 
-/// On-device Vision OCR helper for photo attachments sent to Chat.
-/// Runs off the main thread and returns top-to-bottom recognised lines
-/// to populate `AssistAttachment.ocrLines` before sending a turn.
 enum ChatImageOcr {
-    static func recognizeLines(from imageData: Data) async -> [String] {
-        guard !imageData.isEmpty else { return [] }
+    static func prepare(_ pick: Centraid_Core_V1_ShellPickedItem) async -> Centraid_Core_V1_ShellPickedItem? {
+        guard !pick.path.isEmpty else { return nil }
         return await Task.detached(priority: .userInitiated) {
-            Self.recognizeLinesSync(from: imageData)
+            let url = URL(fileURLWithPath: pick.path) as CFURL
+            guard let source = CGImageSourceCreateWithURL(url, nil),
+                  let image = thumbnail(source, edge: 2048),
+                  let preview = thumbnail(source, edge: 448) else { return nil }
+            let data = NSMutableData()
+            guard let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImage(output, preview, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+            guard CGImageDestinationFinalize(output) else { return nil }
+            var item = Centraid_Core_V1_ShellPickedItem()
+            item.name = pick.name
+            item.mediaType = "image/jpeg"
+            item.chatImage = data as Data
+            item.size = UInt64(data.length)
+            item.ocrLines = recognize(image)
+            return item
         }.value
     }
 
-    static func makeImageAttachment(
-        imageData: Data,
-        mime: String,
-        label: String
-    ) async -> Centraid_Core_V1_AssistAttachment {
-        let lines = await recognizeLines(from: imageData)
-        var attachment = Centraid_Core_V1_AssistAttachment()
-        var bytes = Centraid_Core_V1_AssistImageBytes()
-        bytes.content = imageData
-        bytes.mime = mime
-        attachment.imageBytes = bytes
-        attachment.label = label
-        attachment.ocrLines = lines
-        return attachment
+    private static func thumbnail(_ source: CGImageSource, edge: Int) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    private static func recognizeLinesSync(from imageData: Data) -> [String] {
+    private static func recognize(_ image: CGImage) -> [String] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        let handler = VNImageRequestHandler(data: imageData, options: [:])
-        do {
-            try handler.perform([request])
-        } catch {
-            return []
-        }
-        let observations = request.results ?? []
-        return observations.compactMap { observation in
-            let text = observation.topCandidates(1).first?.string
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch { return [] }
+        return (request.results ?? []).compactMap {
+            let text = $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return text.isEmpty ? nil : text
         }
     }

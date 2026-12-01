@@ -405,7 +405,7 @@ fn asked_digest(request: &wire::ActRequest, sealed: &[String]) -> String {
 /// text for a property typed array or object is its JSON; 0 or 1 for one typed
 /// boolean is a boolean. A property the schema does not name passes as the
 /// scalar it is and is the schema validator's to refuse.
-fn decode_input(
+pub(crate) fn decode_input(
     schema: &Value,
     input: &std::collections::HashMap<String, wire::Value>,
 ) -> std::result::Result<Value, String> {

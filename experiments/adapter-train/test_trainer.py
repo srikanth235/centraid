@@ -93,6 +93,43 @@ class StepsTest(unittest.TestCase):
         self.assertTrue(all(trainer.lr_at(j, s) >= trainer.lr_at(j, s + 1) for s in range(4, 14)))
 
 
+class VisionLossTest(unittest.TestCase):
+    def test_image_patches_reach_the_model_and_do_not_receive_label_weight(self):
+        import base64
+        import io
+        from types import SimpleNamespace
+        from PIL import Image
+        import torch
+        from adapter_train import trainer
+
+        buf = io.BytesIO()
+        Image.new("RGB", (16, 16), "red").save(buf, format="PNG")
+        record = {"input_ids": [1, 4, 2, 3], "labels": [-100, -100, -100, 3],
+                  "weights": [0., 0., 0., 3.], "image_png": base64.b64encode(buf.getvalue()).decode()}
+
+        class Pixels:
+            merge_size = 2
+            def __call__(self, images, return_tensors):
+                self.color = images[0].getpixel((0, 0))
+                return {"image_grid_thw": torch.tensor([[1, 4, 4]]), "pixel_values": torch.ones((16, 3))}
+
+        class RecordingModel:
+            def __call__(self, **inputs):
+                self.inputs = inputs
+                return SimpleNamespace(logits=torch.ones((1, len(inputs["logits_to_keep"]), 8),
+                                                         requires_grad=True))
+
+        model = RecordingModel()
+        pixels = Pixels()
+        processor = SimpleNamespace(image_processor=pixels, tokenizer=SimpleNamespace(convert_tokens_to_ids=lambda _: 4))
+        loss, count, _ = trainer.record_loss(model, record, "cpu", processor)
+        self.assertEqual(pixels.color, (255, 0, 0))
+        self.assertEqual(model.inputs["input_ids"].tolist(), [[1, 4, 4, 4, 4, 2, 3]])
+        self.assertEqual(model.inputs["logits_to_keep"].tolist(), [5])
+        self.assertEqual(count, 1)
+        loss.backward()
+
+
 class RunTest(Base):
     def test_only_the_adapters_train_and_they_sit_on_the_language_model_targets(self):
         peft_model, adapted = trainer.wrap(tiny_model(), self.job())

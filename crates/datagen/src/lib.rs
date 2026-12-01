@@ -2,6 +2,7 @@
 
 pub mod rng;
 pub mod synth;
+pub mod tokenizer;
 pub mod vision;
 pub mod weights;
 
@@ -127,6 +128,20 @@ pub fn build_dataset(out_dir: &Path, config: &BuildConfig) -> Result<BuildManife
             fs::read(&file_path).map_err(|e| format!("read back {}: {e}", file_path.display()))?;
         let hash = blake3::hash(&bytes).to_hex().to_string();
         file_blake3.insert(file_name, hash);
+        let name = format!("{}.inputs.jsonl", split.as_str());
+        let mut bytes = Vec::new();
+        for rec in &records {
+            let input = centraid_assist_eval::PredictionInput {
+                id: rec.id.clone(),
+                prompt: rec.prompt.clone(),
+                grammar: rec.grammar.clone(),
+                image_png: rec.image_png.clone(),
+            };
+            serde_json::to_writer(&mut bytes, &input).map_err(|e| e.to_string())?;
+            bytes.push(b'\n');
+        }
+        fs::write(out_dir.join(&name), &bytes).map_err(|e| e.to_string())?;
+        file_blake3.insert(name, blake3::hash(&bytes).to_hex().to_string());
     }
 
     let manifest = BuildManifest {
@@ -173,6 +188,12 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
     let mut overlap_count = 0usize;
 
     for split in Split::ALL {
+        let name = format!("{}.inputs.jsonl", split.as_str());
+        let features = fs::read(dir.join(&name)).map_err(|e| format!("read {name}: {e}"))?;
+        if manifest.file_blake3.get(&name) != Some(&blake3::hash(&features).to_hex().to_string()) {
+            blake3_ok = false;
+            errors.push(format!("{name} checksum mismatch"));
+        }
         let file_name = format!("{}.jsonl", split.as_str());
         let file_path = dir.join(&file_name);
         let bytes =
@@ -237,9 +258,15 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
 
             if let Some(rel_img) = &rec.image_path {
                 let img_path = dir.join(rel_img);
-                if !img_path.is_file() {
+                use base64::Engine as _;
+                let bytes = fs::read(&img_path).ok();
+                let inline = rec
+                    .image_png
+                    .as_ref()
+                    .and_then(|png| base64::engine::general_purpose::STANDARD.decode(png).ok());
+                if bytes.is_none() || inline != bytes {
                     errors.push(format!(
-                        "{}: missing S10 image {}",
+                        "{}: missing or mismatched image {}",
                         rec.id,
                         img_path.display()
                     ));

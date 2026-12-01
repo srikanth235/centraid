@@ -81,6 +81,16 @@ pub trait Door {
     /// The core's sentence for a refusal.
     fn act(&self, act: &Act) -> Result<Done, Refused>;
 
+    /// Apply a settled Assist step's guarded revision receipt as one vault transaction.
+    ///
+    /// # Errors
+    /// The vault rejects receipts whose records have changed since the step.
+    fn undo_assist_receipt(&self, _input: &serde_json::Value) -> Result<(), Refused> {
+        Err(Refused(crate::strings::room::act_refused(
+            crate::strings::Locale::En,
+        )))
+    }
+
     /// Run a read-only catalogue command and return its typed JSON output.
     ///
     /// # Errors

@@ -35,6 +35,7 @@ fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
             deleted: false,
         }],
         ambiguous: Vec::new(),
+        visible_ids: Vec::new(),
         candidate_ops: Vec::new(),
     };
     let baseline = structure(&plain.render_dynamic_prompt());
@@ -59,6 +60,7 @@ fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
                 deleted: false,
             }],
             ambiguous: Vec::new(),
+            visible_ids: Vec::new(),
             candidate_ops: Vec::new(),
         };
         assert_eq!(

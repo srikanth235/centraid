@@ -1,6 +1,10 @@
 import CryptoKit
 import Foundation
 
+extension Notification.Name {
+    static let chatModelFilesChanged = Notification.Name("centraid.chat.modelFilesChanged")
+}
+
 // THE ONLY THING CENTRAID EVER FETCHES: THE ON-DEVICE CHAT'S UNIFIED
 // `(base + mmproj + adapter)` BUNDLE, IN ONE SETUP/UPDATE FLOW.
 //
@@ -126,6 +130,37 @@ enum ChatModelStore {
         excludeFromBackup(cacheDirectory)
     }
 
+    /// Delete a file Rust no longer needs. Only a bare name inside this phone's models directory:
+    /// Rust's `models_dir` is never trusted to point anywhere else.
+    @discardableResult
+    static func deleteFile(named name: String, in directory: String) -> Bool {
+        guard URL(fileURLWithPath: directory, isDirectory: true).standardizedFileURL == self.directory.standardizedFileURL,
+              !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"),
+              name == URL(fileURLWithPath: name).lastPathComponent
+        else { return false }
+        let target = self.directory.appendingPathComponent(name)
+        let gone = !FileManager.default.fileExists(atPath: target.path) || (try? FileManager.default.removeItem(at: target)) != nil
+        if gone { NotificationCenter.default.post(name: .chatModelFilesChanged, object: nil) }
+        return gone
+    }
+
+    static func resumeURL(for asset: ChatAsset) -> URL {
+        // Foundation's resume blob retains the original request's cellular policy.
+        let network = asset.allowCellular == true ? "mobile" : "wifi"
+        return directory.appendingPathComponent(".resume-\(asset.sha256)-\(network)")
+    }
+
+    static func keepResumeData(_ data: Data, for asset: ChatAsset) {
+        prepareDirectory()
+        try? data.write(to: resumeURL(for: asset), options: .atomic)
+    }
+
+    static func takeResumeData(for asset: ChatAsset) -> Data? {
+        let url = resumeURL(for: asset)
+        defer { try? FileManager.default.removeItem(at: url) }
+        return try? Data(contentsOf: url)
+    }
+
     static func excludeFromBackup(_ url: URL) {
         var target = url
         var values = URLResourceValues()
@@ -192,7 +227,10 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     /// WHICH TRANSFERS MAY USE MOBILE DATA (by `vision`): the member's word, for the transfer that is
     /// going. Without it a transfer is held (suspended) while the phone is on mobile data and goes on
     /// by itself when Wi-Fi comes back (#1188 download rules).
-    @MainActor private var cellularAllowed: Set<Bool> = []
+    @MainActor private var cellularAllowed: Set<String> = []
+    @MainActor private var retries: [String: Int] = [:]
+    @MainActor private var waiting: [String: (asset: ChatAsset, task: Task<Void, Never>)] = [:]
+    @MainActor private var starting: [String: ChatAsset] = [:]
     @MainActor private var watching = false
     @MainActor private struct Waiter {
         let id: UUID
@@ -201,6 +239,9 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     }
     @MainActor private var completionWaiters: [String: [Waiter]] = [:]
     @MainActor private var activeTransferIDs: [String: String] = [:]
+    /// Bytes so far for a running transfer, and whether it is held for Wi-Fi.
+    @MainActor var onProgress: ((ChatAsset, UInt64, UInt64, Bool) -> Void)?
+    @MainActor private var pausedKeys: Set<String> = []
     private let redirectLock = NSLock()
     private var redirectCounts: [Int: Int] = [:]
 
@@ -212,9 +253,12 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
             DispatchQueue.main.async {
                 for task in tasks {
                     guard let asset = self.asset(of: task) else { continue }
-                    let allowed = !onMobileData || self.cellularAllowed.contains(asset.vision)
+                    let allowed = !onMobileData || self.cellularAllowed.contains(asset.key)
                     if allowed, task.state == .suspended { task.resume() }
-                    if !allowed, task.state == .running { task.suspend() }
+                    if !allowed, task.state == .running {
+                        task.suspend()
+                        self.onProgress?(asset, UInt64(max(0, task.countOfBytesReceived)), asset.bytes, true)
+                    }
                 }
             }
         }
@@ -224,7 +268,12 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     @MainActor func start(_ asset: ChatAsset) {
         guard asset.isValid, asset.encoded != nil else { finishWithoutTransfer(asset, kept: false); return }
         ChatModelStore.prepareDirectory()
-        if asset.allowCellular == true { cellularAllowed.insert(asset.vision) } else { cellularAllowed.remove(asset.vision) }
+        if asset.allowCellular == true { cellularAllowed.insert(asset.key) } else { cellularAllowed.remove(asset.key) }
+        if let deferred = waiting[asset.key], let id = deferred.asset.transferID {
+            waiting[asset.key] = (asset.forTransfer(id), deferred.task)
+            return
+        }
+        guard starting.updateValue(asset, forKey: asset.key) == nil else { return }
         if !watching {
             watching = true
             NotificationCenter.default.addObserver(forName: .chatNetworkChanged, object: nil, queue: .main) { [weak self] _ in
@@ -234,27 +283,43 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         let session = session
         session.getAllTasks { [weak self] tasks in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, let asset = self.starting.removeValue(forKey: asset.key) else { return }
                 if let running = tasks.first(where: {
                     self.asset(of: $0)?.key == asset.key && ($0.state == .running || $0.state == .suspended)
                 }) {
                     var runningAsset = self.asset(of: running) ?? asset
-                    if runningAsset.transferID == nil {
-                        runningAsset = self.trackTransfer(runningAsset, task: running)
-                    } else {
+                    if (runningAsset.allowCellular == true) == (asset.allowCellular == true) {
+                        if runningAsset.transferID == nil {
+                            runningAsset = self.trackTransfer(runningAsset, task: running)
+                        }
                         self.activeTransferIDs[asset.key] = runningAsset.transferID
+                        running.resume()
+                        self.enforce()
+                        return
                     }
-                    self.activeTransferIDs[asset.key] = runningAsset.transferID
-                    running.resume()
-                    self.enforce()
-                    return
+                    if let download = running as? URLSessionDownloadTask {
+                        let oldAsset = runningAsset
+                        download.cancel(byProducingResumeData: { data in
+                            if let data { ChatModelStore.keepResumeData(data, for: oldAsset) }
+                        })
+                    } else {
+                        running.cancel()
+                    }
                 }
                 guard let url = URL(string: asset.url), asset.isValid else {
                     self.finishWithoutTransfer(asset, kept: false)
                     return
                 }
                 let transferAsset = asset.forTransfer(UUID().uuidString)
-                let task = session.downloadTask(with: url)
+                self.pausedKeys.remove(asset.key)
+                let task: URLSessionDownloadTask
+                if let resume = ChatModelStore.takeResumeData(for: asset) {
+                    task = session.downloadTask(withResumeData: resume)
+                } else {
+                    var request = URLRequest(url: url)
+                    request.allowsCellularAccess = asset.allowCellular == true
+                    task = session.downloadTask(with: request)
+                }
                 _ = self.trackTransfer(transferAsset, task: task)
                 task.resume()
                 self.enforce()
@@ -266,7 +331,10 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         guard asset.isValid, asset.encoded != nil else { return .failed }
         guard !Task.isCancelled else { return .cancelled }
         let final = asset.directoryURL.appendingPathComponent(asset.fileName)
-        if Self.verified(final, asset: asset) { return .kept }
+        if await Task.detached(priority: .utility, operation: { Self.verified(final, asset: asset) }).value {
+            return .kept
+        }
+        guard !Task.isCancelled else { return .cancelled }
         return await waitForTransfer(
             asset,
             startTransfer: { self.start(asset) },
@@ -300,15 +368,21 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         guard let transferID = asset.transferID,
               activeTransferIDs[asset.key] == transferID else { return }
         activeTransferIDs[asset.key] = nil
+        waiting.removeValue(forKey: asset.key)?.task.cancel()
+        retries[asset.key] = nil
+        cellularAllowed.remove(asset.key)
         let waiters = completionWaiters.removeValue(forKey: asset.key) ?? []
-        let result: WaitResult = kept ? .kept : .failed
+        let result: WaitResult = kept ? .kept : pausedKeys.remove(asset.key) != nil ? .cancelled : .failed
         waiters.forEach { $0.continuation.resume(returning: result) }
     }
 
     @MainActor private func finishWithoutTransfer(_ asset: ChatAsset, kept: Bool) {
         guard activeTransferIDs[asset.key] == nil else { return }
         let waiters = completionWaiters.removeValue(forKey: asset.key) ?? []
-        waiters.forEach { $0.continuation.resume(returning: kept ? .kept : .failed) }
+        let result: WaitResult = kept ? .kept : pausedKeys.remove(asset.key) != nil ? .cancelled : .failed
+        retries[asset.key] = nil
+        cellularAllowed.remove(asset.key)
+        waiters.forEach { $0.continuation.resume(returning: result) }
     }
 
     @MainActor private func cancelWaiter(_ id: UUID, key: String) {
@@ -321,6 +395,11 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     }
 
     @MainActor private func cancelTransfer(key: String) {
+        starting.removeValue(forKey: key)
+        if let deferred = waiting[key] {
+            finish(deferred.asset, kept: false)
+            return
+        }
         guard let expectedTransferID = activeTransferIDs[key] else { return }
         session.getAllTasks { [weak self] tasks in
             Task { @MainActor [weak self] in
@@ -329,6 +408,32 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
                     expectedTransferID: expectedTransferID,
                     tasks: tasks
                 ) else { return }
+            }
+        }
+    }
+
+    /// Stop the transfer of `fileName`, keeping what arrived so the next start resumes it.
+    @MainActor func pause(fileName: String) {
+        for asset in starting.values.filter({ $0.fileName == fileName }) {
+            starting.removeValue(forKey: asset.key)
+            pausedKeys.insert(asset.key)
+            finishWithoutTransfer(asset, kept: false)
+        }
+        for deferred in waiting.values.filter({ $0.asset.fileName == fileName }) {
+            pausedKeys.insert(deferred.asset.key)
+            finish(deferred.asset, kept: false)
+        }
+        session.getAllTasks { [weak self] tasks in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                for task in tasks {
+                    guard let download = task as? URLSessionDownloadTask, let asset = self.asset(of: task),
+                          asset.fileName == fileName, task.state == .running || task.state == .suspended else { continue }
+                    self.pausedKeys.insert(asset.key)
+                    if let data = await download.cancelByProducingResumeData() {
+                        ChatModelStore.keepResumeData(data, for: asset)
+                    }
+                }
             }
         }
     }
@@ -379,6 +484,41 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         redirectLock.unlock()
     }
 
+    static func retryDelay(header: String?, attempt: Int, now: Date = Date()) -> TimeInterval? {
+        let value = header?.trimmingCharacters(in: .whitespaces)
+        if let value, let seconds = UInt64(value) {
+            return seconds <= 900 ? TimeInterval(seconds) : nil
+        }
+        if let value {
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.timeZone = TimeZone(secondsFromGMT: 0)
+            format.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss zzz"
+            if let time = format.date(from: value) {
+                let seconds = max(0, time.timeIntervalSince(now))
+                return seconds <= 900 ? seconds : nil
+            }
+        }
+        return TimeInterval(1 << min(max(0, attempt), 2))
+    }
+
+    @MainActor private func rateLimited(_ asset: ChatAsset, header: String?) {
+        guard let id = asset.transferID, activeTransferIDs[asset.key] == id else { return }
+        let attempt = retries[asset.key, default: 0]
+        guard attempt < 3, let seconds = Self.retryDelay(header: header, attempt: attempt) else {
+            finish(asset, kept: false)
+            return
+        }
+        retries[asset.key] = attempt + 1
+        let task = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) } catch { return }
+            guard let self, self.activeTransferIDs[asset.key] == id else { return }
+            let next = self.waiting.removeValue(forKey: asset.key)?.asset ?? asset
+            self.start(next)
+        }
+        waiting[asset.key] = (asset, task)
+    }
+
     // MARK: URLSessionDownloadDelegate
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
@@ -396,19 +536,25 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         ChatModelStore.prepareDirectory()
         let staging = asset.directoryURL.appendingPathComponent(asset.staging)
         try? FileManager.default.removeItem(at: staging)
-        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        let response = downloadTask.response as? HTTPURLResponse
+        let status = response?.statusCode ?? 0
+        if status == 429 {
+            let header = response?.value(forHTTPHeaderField: "Retry-After")
+            Task { @MainActor [weak self] in self?.rateLimited(asset, header: header) }
+            return
+        }
         do {
             try FileManager.default.moveItem(at: location, to: staging)
         } catch {
             Task { @MainActor [weak self] in self?.finish(asset, kept: false) }
             return
         }
-        guard status == 200 else {
+        guard status == 200 || status == 206 else {
             try? FileManager.default.removeItem(at: staging)
             Task { @MainActor [weak self] in self?.finish(asset, kept: false) }
             return
         }
-        guard let response = downloadTask.response,
+        guard let response, status == 206 ||
               response.expectedContentLength < 0 || UInt64(response.expectedContentLength) == asset.bytes
         else {
             try? FileManager.default.removeItem(at: staging)
@@ -422,11 +568,28 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         }
     }
 
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        guard let asset = asset(of: downloadTask) else { return }
+        let done = UInt64(max(0, totalBytesWritten))
+        Task { @MainActor [weak self] in self?.onProgress?(asset, done, asset.bytes, false) }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         clearRedirects(task.taskIdentifier)
         guard let asset = asset(of: task) else { return }
-        guard error != nil else { return }
-        Task { @MainActor [weak self] in self?.finish(asset, kept: false) }
+        guard let error else { return }
+        let resume = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+        Task { @MainActor [weak self] in
+            guard let self, self.activeTransferIDs[asset.key] == asset.transferID else { return }
+            if let resume { ChatModelStore.keepResumeData(resume, for: asset) }
+            self.finish(asset, kept: false)
+        }
     }
 
     func urlSession(
@@ -473,6 +636,7 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
             return false
         }
         ChatModelStore.excludeFromBackup(final)
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .chatModelFilesChanged, object: nil) }
         return true
     }
 
