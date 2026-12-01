@@ -179,7 +179,7 @@ fn has_the_audits_gaps(handle: &Handle) {
         .expect("reads");
     assert!(versions.len() >= 3, "{} versions", versions.len());
 
-    let ada = titled(handle, "person", "Ada Lovelace");
+    let ada = titled(handle, "person", "Ada Lindell");
     assert_eq!(count(handle, "source", "entity_id = ?", &[&ada]), 1);
 
     let stated = "entered = 'statement' AND amount_minor < 0";
