@@ -75,10 +75,19 @@ struct ConfirmSheet: View {
             // R4 (#1209): one amber line above the body, for a photograph no backup device holds
             // whole. The member can still delete; nothing else about the confirm changes.
             if !warning.isEmpty {
-                Text(warning)
-                    .kitType(.row)
-                    .foregroundStyle(StateColor.amber.text)
-                    .accessibilityIdentifier("kit-confirm-warning")
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    CentraidIconView(iconKey: "AlertTriangle", tint: StateColor.amber.text, size: 16)
+                        .accessibilityHidden(true)
+                    Text(warning)
+                        .kitType(.row)
+                        .foregroundStyle(StateColor.amber.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .background(StateColor.amber.tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("kit-confirm-warning")
             }
             if !bodyText.isEmpty {
                 Text(bodyText)
