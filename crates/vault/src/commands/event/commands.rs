@@ -714,8 +714,7 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         json!({ "id": id, "original_start": key, "changed": changed }),
     )?;
     if changed {
-        let expected_rev =
-            crate::history::head_after(connection, id, &ctx.now, &ctx.settling_as())?;
+        let expected_rev = crate::history::edit_version_after(connection, id)?;
         answer["replaced"] = inverse_occurrence(&before, after, id, key, expected_rev);
     }
     Ok(answer)

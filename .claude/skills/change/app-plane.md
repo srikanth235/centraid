@@ -63,7 +63,7 @@ Four reads, plans checked against `001_baseline.sql`. They are declared as `phot
 
 ## 3. The "With <name>" timeline (S11)
 
-A person's page holds one section per source; each is a `PagedList` on an index that already exists, and the preview shows the first page's first few rows with the section's own "Show all". No section shows a count (a count is an unbounded aggregate). `:person` is the person's id; `:after`, `:after_start` and `:after_id` are the first-page sentinel or the last row's key. Plans below were run against `001_baseline.sql`, and the registry test holds each: `people.with_events`, `with_payments`, `with_workouts`, `with_catch_ups`, `with_photos`, `with_docs` and `with_notes`.
+A person's page previews each source's first few rows in one "In your vault" group (notes in their own group), with a "Show all" row for a source that has more; each source is a `PagedList` on an index that already exists. No section shows a count (a count is an unbounded aggregate). `:person` is the person's id; `:after`, `:after_start` and `:after_id` are the first-page sentinel or the last row's key. Plans below were run against `001_baseline.sql`, and the registry test holds each: `people.with_events`, `with_payments`, `with_workouts`, `with_catch_ups`, `with_photos`, `with_docs` and `with_notes`.
 
 ```sql
 -- Events (ordered by when the event starts; event_guest.starts copies event.starts)

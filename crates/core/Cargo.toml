@@ -94,6 +94,7 @@ zeroize = "1"
 tracing.workspace = true
 
 [dev-dependencies]
+rusqlite.workspace = true
 serde_json.workspace = true
 jiff.workspace = true
 # The older-gateway stub of `tests/phone_backup.rs`: real TLS, `/v1/info` answering protocol 0.

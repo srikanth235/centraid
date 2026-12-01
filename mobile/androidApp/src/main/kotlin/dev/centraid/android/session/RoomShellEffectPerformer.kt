@@ -2,7 +2,9 @@ package dev.centraid.android.session
 
 import centraid.core.v1.ShellEffect
 import centraid.core.v1.ShellEffectResult
+import centraid.core.v1.ShellFailed
 import centraid.core.v1.RoomEvent
+import dev.centraid.android.kit.EffectReason
 import dev.centraid.core.ShellEffectAnswers
 
 internal class RoomShellEffectPerformer(
@@ -24,6 +26,7 @@ internal class RoomShellEffectPerformer(
         effect.photo_delete != null -> run(effect)
         effect.model_download != null -> run(effect)
         effect.permission_status != null -> run(effect)
+        effect.render_edit != null -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNSUPPORTED))
         else -> error("ShellEffect has no selected variant")
     }
 

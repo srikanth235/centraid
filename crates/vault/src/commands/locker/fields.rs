@@ -534,12 +534,17 @@ pub(super) fn apply(ctx: &CommandCtx<'_, '_>, item_id: &str, planned: &Plan) -> 
                     i64::try_from(size).unwrap_or(i64::MAX),
                 )?;
             }
+            let item_type: String = ctx.connection().query_row(
+                "SELECT type FROM locker_item WHERE id = ?1",
+                [item_id_bytes.as_slice()],
+                |row| row.get(0),
+            )?;
             ctx.connection().execute(
                 "INSERT INTO locker_item_field
-                   (id, item_id, field_key, single, claimed, section, label, kind, value_text,
+                   (id, item_id, item_type, field_key, single, claimed, section, label, kind, value_text,
                     value_sealed, value_blob, key_id, value_set_at, position, created_at,
                     updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
                  ON CONFLICT(id) DO UPDATE SET
                    section = excluded.section,
                    label = excluded.label,
@@ -553,6 +558,7 @@ pub(super) fn apply(ctx: &CommandCtx<'_, '_>, item_id: &str, planned: &Plan) -> 
                 rusqlite::params![
                     id_bytes.as_slice(),
                     item_id_bytes.as_slice(),
+                    item_type,
                     planned.field_key,
                     planned.single,
                     planned.claimed,

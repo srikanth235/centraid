@@ -58,6 +58,7 @@ pub const INDEX_PREFIX: &str = "vault-index.";
 /// A gateway's bearer token, in the DEVICE store only: `gateway-token.<vault_id>.<gateway_id>`
 /// (#1191 B15, E12 in `.claude/skills/backup/phone.md`, "Credentials"). The core holds it in memory and writes it nowhere.
 pub const GATEWAY_TOKEN_PREFIX: &str = "gateway-token.";
+const PENDING_GATEWAY_PREFIX: &str = "gateway-pending.";
 /// The highest index this phone ever recorded; never lowered.
 pub const INDEX_HIGH_WATER: &str = "vault-index-high-water";
 /// Device-only: the seed, when the synchronised store refused it.
@@ -181,6 +182,110 @@ fn synced(op: wire::secret_op::Op, key: &str, value: &str) -> wire::SecretOp {
 /// back as present is a credential the app believes it has).
 fn set_device(key: &str, value: &str) -> wire::SecretOp {
     device(wire::secret_op::Op::Set, key, value)
+}
+
+/// Read an existing writer credential or persist and verify its replacement before granting authority.
+pub(crate) struct GrantStorage {
+    tokens: Vec<wire::GatewayToken>,
+    stage: GrantStage,
+    ops: Vec<wire::SecretOp>,
+}
+
+enum GrantStage {
+    Existing,
+    Writing,
+    Verifying,
+}
+
+fn pending_key(t: &wire::GatewayToken) -> String {
+    format!("{PENDING_GATEWAY_PREFIX}{}.{}", t.vault_id, t.gateway_id)
+}
+
+pub(crate) enum GrantStep {
+    Store(Vec<wire::SecretOp>),
+    Ready(Vec<wire::GatewayToken>),
+    Failed,
+}
+
+impl GrantStorage {
+    pub(crate) fn new(tokens: Vec<wire::GatewayToken>) -> Self {
+        let ops = tokens
+            .iter()
+            .flat_map(|t| {
+                [
+                    device(wire::secret_op::Op::Get, &pending_key(t), ""),
+                    device(
+                        wire::secret_op::Op::Get,
+                        &token_key(&t.vault_id, &t.gateway_id),
+                        "",
+                    ),
+                ]
+            })
+            .collect();
+        Self {
+            tokens,
+            ops,
+            stage: GrantStage::Existing,
+        }
+    }
+
+    pub(crate) fn effect(&self) -> wire::Effect {
+        effect(self.ops.clone())
+    }
+
+    pub(crate) fn answered(
+        &mut self,
+        secrets: &VaultSecrets,
+        answers: &[wire::SecretAnswer],
+    ) -> GrantStep {
+        if answers.len() != self.ops.len() || answers.iter().any(|a| !a.ok) {
+            return GrantStep::Failed;
+        }
+        secrets.absorb(&self.ops, answers);
+        match self.stage {
+            GrantStage::Existing => {
+                let mut writes = Vec::new();
+                for (pair, token) in answers.chunks_exact(2).zip(&mut self.tokens) {
+                    let (answer, active) = (&pair[0], &pair[1]);
+                    if answer.found && !(active.found && active.value == answer.value) {
+                        let Ok(value) = std::str::from_utf8(&answer.value) else {
+                            return GrantStep::Failed;
+                        };
+                        if !is_hex(value, 64) {
+                            return GrantStep::Failed;
+                        }
+                        token.token = value.to_owned();
+                    } else {
+                        writes.push(set_device(&pending_key(token), &token.token));
+                    }
+                }
+                if writes.is_empty() {
+                    return GrantStep::Ready(std::mem::take(&mut self.tokens));
+                }
+                self.ops = writes;
+                self.stage = GrantStage::Writing;
+            }
+            GrantStage::Writing => {
+                self.ops = self
+                    .tokens
+                    .iter()
+                    .map(|t| device(wire::secret_op::Op::Get, &pending_key(t), ""))
+                    .collect();
+                self.stage = GrantStage::Verifying;
+            }
+            GrantStage::Verifying => {
+                if !answers
+                    .iter()
+                    .zip(&self.tokens)
+                    .all(|(a, t)| a.found && a.value == t.token.as_bytes())
+                {
+                    return GrantStep::Failed;
+                }
+                return GrantStep::Ready(std::mem::take(&mut self.tokens));
+            }
+        }
+        GrantStep::Store(self.ops.clone())
+    }
 }
 
 fn read_index(raw: Option<&str>) -> Vec<(String, String)> {
@@ -546,8 +651,12 @@ impl VaultSecrets {
         if let Some(token) = cache.device.remove(&key) {
             cache.unconfirmed_deletes.insert(key.clone(), token);
         }
-        drop(cache);
-        vec![device(wire::secret_op::Op::Delete, &key, "")]
+        let mut deletes = vec![device(wire::secret_op::Op::Delete, &key, "")];
+        let pending = format!("{PENDING_GATEWAY_PREFIX}{vault_id}.{gateway_id}");
+        if cache.device.contains_key(&pending) {
+            deletes.push(device(wire::secret_op::Op::Delete, &pending, ""));
+        }
+        deletes
     }
 
     /// Delete every token kept for `vault_id`: forgetting the vault (E12).
@@ -588,19 +697,24 @@ impl VaultSecrets {
     /// The tokens the shell holds for `vault_id`, to hand a core as it opens (`GatewayTokens`).
     #[must_use]
     pub fn tokens_for(&self, vault_id: &str) -> Vec<wire::GatewayToken> {
-        let prefix = format!("{GATEWAY_TOKEN_PREFIX}{vault_id}.");
-        self.cache()
-            .device
-            .iter()
-            .filter_map(|(key, token)| {
-                let gateway_id = key.strip_prefix(&prefix)?;
-                Some(wire::GatewayToken {
-                    vault_id: vault_id.to_owned(),
-                    gateway_id: gateway_id.to_owned(),
-                    token: token.clone(),
-                })
-            })
-            .collect()
+        let cache = self.cache();
+        let mut grants = BTreeMap::new();
+        for prefix in [PENDING_GATEWAY_PREFIX, GATEWAY_TOKEN_PREFIX] {
+            let prefix = format!("{prefix}{vault_id}.");
+            for (key, token) in &cache.device {
+                if let Some(id) = key.strip_prefix(&prefix) {
+                    grants.insert(
+                        id,
+                        wire::GatewayToken {
+                            vault_id: vault_id.to_owned(),
+                            gateway_id: id.to_owned(),
+                            token: token.clone(),
+                        },
+                    );
+                }
+            }
+        }
+        grants.into_values().collect()
     }
 
     /// Whether the acknowledged cache already contains this metadata write.

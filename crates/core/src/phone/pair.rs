@@ -61,15 +61,13 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_gateway::client::pkarr::{
     default_pkarr_client, pkarr_client_with_relays, resolve_short_code, resolve_short_code_mdns,
 };
-use centraid_gateway::client::{Client, ClientError};
+use centraid_gateway::client::{Client, ClientError, generate_token};
 use centraid_gateway::rules::code::Refusal;
 use centraid_gateway::rules::ids::{GatewayId, Nonce, Token};
 use centraid_gateway::rules::payload::{PAYLOAD_VERSION, PairPayload, PayloadError};
 use centraid_gateway::rules::short_code::ShortCode;
 use centraid_gateway::rules::signing::{sign_claim, sign_pair, sign_read};
-use centraid_gateway::rules::wire::{
-    ClaimBody, PairKind, PairRequest, Paired, ReadBody, SecretBody,
-};
+use centraid_gateway::rules::wire::{ClaimBody, PairKind, PairRequest, ReadBody, SecretBody};
 use centraid_media::sealed::{self, Class, Name as PlaneName};
 use centraid_vault::Vault;
 use centraid_vault::backup::state::{Gateway, Reach};
@@ -279,6 +277,51 @@ pub(crate) fn nonce(client: &Client, runtime: &tokio::runtime::Handle) -> Result
         .nonce)
 }
 
+/// A client-generated bearer token confirmed by the gateway at `epoch`.
+pub(crate) struct GrantedToken {
+    pub(crate) token: Token,
+    pub(crate) epoch: u64,
+    pub(crate) gateway_id: GatewayId,
+}
+
+fn new_token() -> Result<Token> {
+    generate_token().map_err(pairing_error)
+}
+
+pub(super) fn writer_token(
+    credentials: Option<&wire::WriterCredentials>,
+    vault: &str,
+    gateway: &str,
+) -> Result<(Token, bool)> {
+    if let Some(saved) = credentials.and_then(|set| {
+        set.saved
+            .iter()
+            .find(|given| given.vault_id == vault && given.gateway_id == gateway)
+    }) {
+        let token = saved.token.parse().map_err(|_| CoreError::InvalidRequest {
+            detail: "malformed stored gateway credential".to_owned(),
+        })?;
+        return Ok((token, true));
+    }
+    Ok((new_token()?, false))
+}
+
+fn existing_writer(
+    client: &Client,
+    keyring: &Keyring,
+    gateway: &GatewayId,
+    token: Token,
+    runtime: &tokio::runtime::Handle,
+) -> Option<centraid_gateway::client::HeadState> {
+    let probe = client.sibling();
+    probe.set_token(token);
+    let state = runtime
+        .block_on(probe.head_state(&keyring.vault_id(), gateway))
+        .ok()?;
+    (state.writer == Some(token.hash()) || (state.epoch == 1 && state.writer.is_none()))
+        .then_some(state)
+}
+
 /// A read-only grant for this vault: a token at epoch 0 that reads the head
 /// and never writes, signed over a fresh nonce. `None` for a vault the
 /// gateway does not hold.
@@ -287,21 +330,33 @@ pub(crate) fn read_grant(
     keyring: &Keyring,
     gateway: &GatewayId,
     runtime: &tokio::runtime::Handle,
-) -> Result<Option<Paired>> {
+) -> Result<Option<GrantedToken>> {
     let nonce = nonce(client, runtime)?;
+    let token = new_token()?;
+    let token_hash = token.hash();
     let request = PairRequest {
         vault_id: keyring.vault_id(),
         label: DEVICE_LABEL.to_owned(),
         kind: PairKind::Read,
         nonce,
+        token_hash,
         secret: None,
         claim: None,
         read: Some(ReadBody {
-            signature: sign_read(keyring.vault.identity.signing(), gateway, &nonce),
+            signature: sign_read(
+                keyring.vault.identity.signing(),
+                gateway,
+                &nonce,
+                &token_hash,
+            ),
         }),
     };
-    match runtime.block_on(client.pair(&request)) {
-        Ok(paired) => Ok(Some(paired)),
+    match runtime.block_on(client.pair_with_token(&request, token)) {
+        Ok(paired) => Ok(Some(GrantedToken {
+            token,
+            epoch: paired.epoch,
+            gateway_id: paired.gateway_id,
+        })),
         // A VAULT THE GATEWAY HAS NEVER SEEN answers as a stranger does.
         Err(ClientError::Refused(Refusal::Unauthorized)) => Ok(None),
         Err(error) => Err(pairing_error(error)),
@@ -311,7 +366,7 @@ pub(crate) fn read_grant(
 /// What one claim came to.
 pub(crate) enum ClaimAnswer {
     /// The writer epoch moved to this phone; the token writes at it.
-    Claimed(Paired),
+    Claimed(GrantedToken),
     /// The epoch or the head is not what the claim named: here is where they
     /// stand. Nothing moved.
     Conflict {
@@ -324,18 +379,38 @@ pub(crate) enum ClaimAnswer {
 /// — the head the claimer checked — signed by the vault's identity key.
 pub(crate) fn try_claim(
     client: &Client,
+    token: Token,
     keyring: &Keyring,
     gateway: &GatewayId,
     epoch: u64,
     head_seen: Option<centraid_gateway::rules::ids::Name>,
     runtime: &tokio::runtime::Handle,
 ) -> Result<ClaimAnswer> {
+    if let Some(state) = existing_writer(client, keyring, gateway, token, runtime)
+        && state.epoch >= epoch.saturating_sub(1)
+        && state.writer == Some(token.hash())
+    {
+        if state.head.map(|h| h.name) != head_seen {
+            return Ok(ClaimAnswer::Conflict {
+                epoch: state.epoch,
+                head: state.head.map(|h| h.name),
+            });
+        }
+        client.set_token(token);
+        return Ok(ClaimAnswer::Claimed(GrantedToken {
+            token,
+            epoch: state.epoch,
+            gateway_id: *gateway,
+        }));
+    }
     let nonce = nonce(client, runtime)?;
+    let token_hash = token.hash();
     let request = PairRequest {
         vault_id: keyring.vault_id(),
         label: DEVICE_LABEL.to_owned(),
         kind: PairKind::Claim,
         nonce,
+        token_hash,
         secret: None,
         claim: Some(ClaimBody {
             epoch,
@@ -346,12 +421,17 @@ pub(crate) fn try_claim(
                 epoch,
                 head_seen.as_ref(),
                 &nonce,
+                &token_hash,
             ),
         }),
         read: None,
     };
-    match runtime.block_on(client.pair(&request)) {
-        Ok(paired) => Ok(ClaimAnswer::Claimed(paired)),
+    match runtime.block_on(client.pair_with_token(&request, token)) {
+        Ok(paired) => Ok(ClaimAnswer::Claimed(GrantedToken {
+            token,
+            epoch: paired.epoch,
+            gateway_id: paired.gateway_id,
+        })),
         Err(ClientError::Refused(
             Refusal::EpochConflict { epoch, head } | Refusal::HeadConflict { epoch, head },
         )) => Ok(ClaimAnswer::Conflict {
@@ -429,35 +509,36 @@ fn head_is_ahead(
 /// nobody ([`head_is_ahead`], the sweep's F4).
 pub(crate) fn take_over(
     client: &Client,
+    token: Token,
     keyring: &Keyring,
     gateway: &GatewayId,
     held: Option<u64>,
     own: Option<&History>,
     runtime: &tokio::runtime::Handle,
-) -> Result<(Paired, Option<centraid_gateway::rules::ids::Name>)> {
+) -> Result<(GrantedToken, Option<centraid_gateway::rules::ids::Name>)> {
     let Some(grant) = read_grant(client, keyring, gateway, runtime)? else {
         return Err(CoreError::GatewayRefused {
             reason: "the gateway does not hold this vault".to_owned(),
         });
     };
     client.set_token(grant.token);
-    let state = runtime
-        .block_on(client.head_state(&keyring.vault_id(), gateway))
-        .map_err(pairing_error)?;
-    // AN OLDER COPY CLAIMS NOTHING (the sweep's F4): the head is checked
-    // against this phone's own copy before any claim is made.
-    if let (Some(head), Some(own)) = (state.head.as_ref(), own)
-        && head_is_ahead(client, keyring, head, own, runtime)?
-    {
-        return Err(superseded(state.epoch));
-    }
-    let (mut epoch, mut head) = (state.epoch, state.head.map(|head| head.name));
     for _ in 0..CLAIM_ATTEMPTS {
+        let state = runtime
+            .block_on(client.head_state(&keyring.vault_id(), gateway))
+            .map_err(pairing_error)?;
+        let epoch = state.epoch;
         if held.is_some_and(|mine| epoch > mine) {
             return Err(superseded(epoch));
         }
+        if let (Some(head), Some(own)) = (state.head.as_ref(), own)
+            && head_is_ahead(client, keyring, head, own, runtime)?
+        {
+            return Err(superseded(epoch));
+        }
+        let head = state.head.map(|head| head.name);
         match try_claim(
             client,
+            token,
             keyring,
             gateway,
             epoch.saturating_add(1),
@@ -465,13 +546,7 @@ pub(crate) fn take_over(
             runtime,
         )? {
             ClaimAnswer::Claimed(paired) => return Ok((paired, head)),
-            ClaimAnswer::Conflict {
-                epoch: now,
-                head: seen,
-            } => {
-                epoch = now;
-                head = seen;
-            }
+            ClaimAnswer::Conflict { .. } => {}
         }
     }
     Err(CoreError::GatewayRefused {
@@ -518,17 +593,35 @@ pub fn pair(
     if let Some(epoch) = before.as_ref().and_then(|row| row.moved_epoch) {
         return Err(superseded(epoch));
     }
+    let slot = super::allocate_discovery_slot(&ledger, Some(&gateway_hex))?;
+    let (secret_token, durable) = writer_token(
+        request.credentials.as_ref(),
+        &keyring.vault_hex(),
+        &gateway_hex,
+    )?;
+    if !durable {
+        return Ok(wire::PairResponse {
+            credentials_to_store: vec![wire::GatewayToken {
+                vault_id: keyring.vault_hex(),
+                gateway_id: gateway_hex,
+                token: secret_token.hex(),
+            }],
+            ..Default::default()
+        });
+    }
     let held = before.map(|row| row.epoch);
     let client = first_contact(&payload, runtime)?;
     // THE SECRET PROVES NOTHING ALONE (E7): the vault key signs it with the
     // gateway's id and a fresh nonce, so a photograph of the code cannot
     // admit somebody else's vault id.
     let nonce = nonce(&client, runtime)?;
+    let secret_token_hash = secret_token.hash();
     let secret = PairRequest {
         vault_id: keyring.vault_id(),
         label: DEVICE_LABEL.to_owned(),
         kind: PairKind::Secret,
         nonce,
+        token_hash: secret_token_hash,
         secret: Some(SecretBody {
             secret: payload.secret,
             signature: sign_pair(
@@ -536,43 +629,86 @@ pub fn pair(
                 &payload.gw,
                 &payload.secret,
                 &nonce,
+                &secret_token_hash,
             ),
         }),
         claim: None,
         read: None,
     };
-    let (paired, head) = match runtime.block_on(client.pair(&secret)) {
-        // A SECRET ADMITS ONLY A VAULT THE GATEWAY HOLDS NOTHING OF: no head.
-        Ok(paired) => (paired, None),
-        Err(ClientError::Refused(Refusal::VaultKnown)) => {
-            match take_over(&client, keyring, &payload.gw, held, own, runtime) {
-                // LEARNED HERE, AS A PASS WOULD HAVE: the phone freezes.
-                Err(CoreError::VaultMoved { current_epoch, .. }) => {
-                    if ledger.gateway(&gateway_hex).map_err(plane_error)?.is_some() {
-                        ledger
-                            .set_reach(&gateway_hex, Reach::Moved, Some(current_epoch), now_ms())
-                            .map_err(plane_error)?;
+    let existing = existing_writer(&client, keyring, &payload.gw, secret_token, runtime);
+    let (paired, head) = if let Some(state) = existing {
+        client.set_token(secret_token);
+        (
+            GrantedToken {
+                token: secret_token,
+                epoch: state.epoch,
+                gateway_id: payload.gw,
+            },
+            state.head.map(|h| h.name),
+        )
+    } else {
+        match runtime.block_on(client.pair_with_token(&secret, secret_token)) {
+            // A SECRET ADMITS ONLY A VAULT THE GATEWAY HOLDS NOTHING OF: no head.
+            Ok(paired) => (
+                GrantedToken {
+                    token: secret_token,
+                    epoch: paired.epoch,
+                    gateway_id: paired.gateway_id,
+                },
+                None,
+            ),
+            Err(ClientError::Refused(Refusal::VaultKnown)) => {
+                match take_over(
+                    &client,
+                    secret_token,
+                    keyring,
+                    &payload.gw,
+                    held,
+                    own,
+                    runtime,
+                ) {
+                    // LEARNED HERE, AS A PASS WOULD HAVE: the phone freezes.
+                    Err(CoreError::VaultMoved { current_epoch, .. }) => {
+                        if ledger.gateway(&gateway_hex).map_err(plane_error)?.is_some() {
+                            ledger
+                                .set_reach(
+                                    &gateway_hex,
+                                    Reach::Moved,
+                                    Some(current_epoch),
+                                    now_ms(),
+                                )
+                                .map_err(plane_error)?;
+                        }
+                        return Err(superseded(current_epoch));
                     }
-                    return Err(superseded(current_epoch));
+                    taken => taken?,
                 }
-                taken => taken?,
+            }
+            Err(error) => {
+                return Err(pairing_error(error));
             }
         }
-        Err(error) => return Err(pairing_error(error)),
     };
     let token: Token = paired.token;
+    let mut held_tokens = plane.tokens();
+    held_tokens.insert(gateway_hex.clone(), token);
+    plane.set_tokens(held_tokens);
     let gateway_id = paired.gateway_id.hex();
     let now = now_ms();
     let mut destination = Gateway::paired(
         gateway_id.clone(),
         payload.addrs.clone(),
         payload.relay.clone(),
-        false,
+        payload
+            .relay_custom
+            .unwrap_or_else(|| super::is_custom_relay_url(payload.relay.as_deref())),
         label_of(&payload),
         paired.epoch,
         now,
     );
     destination.reach_ms = Some(now);
+    destination.discovery_slot = Some(slot);
+    destination.discovery_dirty = true;
     // The head the claim named is where the engine's first pass reads from: the pass learns the
     // gateway's head itself, so nothing of it is kept here.
     let _ = head;
@@ -646,8 +782,9 @@ pub fn pair(
         held.insert(gateway_id.clone(), token);
         held
     });
-    super::publish_discovery_best_effort(plane, keyring, &ledger, runtime);
+    super::sync_dirty_discovery_slots(plane, keyring, &ledger, runtime);
     Ok(wire::PairResponse {
+        credentials_to_store: Vec::new(),
         safety_number: safety_number(keyring, &payload.gw),
         destination: Some(wire_destination(&destination)),
         tokens: vec![wire::GatewayToken {

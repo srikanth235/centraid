@@ -6580,6 +6580,7 @@ impl RoomScreen for CategoryEditForm {
 
 #[derive(Clone)]
 struct RuleEditSnapshot {
+    account_id: Option<String>,
     match_mode: String,
     match_text: String,
     min_minor: Option<i64>,
@@ -6665,6 +6666,7 @@ impl RoomScreen for RuleEditForm {
             self.category_id.clone_from(&rule.category_id);
             self.position = rule.position;
             self.expected = Some(RuleEditSnapshot {
+                account_id: rule.account_id,
                 match_mode: rule.match_mode,
                 match_text: rule.match_text,
                 min_minor: rule.min_minor,
@@ -6859,6 +6861,7 @@ impl RoomScreen for RuleEditForm {
                         "match_mode": expected.match_mode,
                         "match_text": expected.match_text,
                         "min_minor": expected.min_minor,
+                        "account_id": expected.account_id,
                         "max_minor": expected.max_minor,
                         "category_id": expected.category_id,
                         "display_name": expected.display_name,

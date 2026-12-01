@@ -13,7 +13,7 @@
 //! `CENTRAID_UPDATE_FIXTURES=1` regenerates the file; the comparison runs
 //! either way, so the variable is a generator and never a way to go green.
 
-use centraid_media::sealed::{self, BackupKeys, Class, Ref};
+use centraid_media::sealed::{self, BackupKeys, Class, EncodingProfile, REF_BYTES, Ref};
 use serde_json::{Value, json};
 
 fn root() -> [u8; 32] {
@@ -48,12 +48,12 @@ fn samples() -> Vec<(&'static str, Class, Vec<u8>)> {
             b"thumbnail thumbnail thumbnail thumbnail thumbnail".to_vec(),
         ),
         (
-            "padme bucket 80, 67-byte original (73-byte inner)",
+            "padme bucket 80, 67-byte original (74-byte inner)",
             Class::Originals,
             vec![0xa1; 67],
         ),
         (
-            "padme bucket 80, 72-byte original (78-byte inner)",
+            "padme bucket 80, 72-byte original (79-byte inner)",
             Class::Originals,
             vec![0xb2; 72],
         ),
@@ -70,6 +70,7 @@ fn generate() -> Value {
             json!({
                 "input": what,
                 "class": class.byte(),
+                "profile": sealed.profile.byte(),
                 "plaintextHex": hex::encode(&plain),
                 "name": sealed.name.to_hex(),
                 "flags": sealed.flags,
@@ -111,8 +112,13 @@ fn the_committed_vectors_are_what_this_build_derives_and_open() {
     for case in committed["cases"].as_array().expect("cases") {
         let object = hex::decode(case["objectHex"].as_str().expect("hex")).expect("hex");
         let plain = hex::decode(case["plaintextHex"].as_str().expect("hex")).expect("hex");
-        let reference = Ref::decode(&hex::decode(case["ref"].as_str().expect("ref")).expect("hex"))
-            .expect("ref");
+        let ref_bytes = hex::decode(case["ref"].as_str().expect("ref")).expect("hex");
+        assert_eq!(ref_bytes.len(), REF_BYTES);
+        let reference = Ref::decode(&ref_bytes).expect("ref");
+        assert_eq!(
+            u64::from(reference.profile.byte()),
+            case["profile"].as_u64().expect("profile")
+        );
         assert_eq!(
             sealed::open(&keys(), &reference, &object).expect("opens"),
             plain
@@ -165,8 +171,67 @@ fn nearby_sizes_share_a_padme_bucket() {
     let len_b = bucket_cases[1]["objectLen"].as_u64().expect("objectLen");
     assert_eq!(bucket_cases[0]["paddedLen"].as_u64(), Some(80));
     assert_eq!(bucket_cases[1]["paddedLen"].as_u64(), Some(80));
-    assert_eq!(len_a, len_b, "73B and 78B inner frames share a bucket");
+    assert_eq!(len_a, len_b, "74B and 79B inner frames share a bucket");
     assert_eq!(len_a, 125);
     assert_ne!(bucket_cases[0]["name"], bucket_cases[1]["name"]);
     assert_ne!(bucket_cases[0]["digest"], bucket_cases[1]["digest"]);
+}
+
+#[test]
+fn zstd157l3_and_raw_objects_repair_byte_for_byte_from_ref_profile() {
+    let keys = keys();
+    let compressible = b"SQLite format 3\0 page after page of core_party rows. ".repeat(40);
+    let media_bytes = b"\xff\xd8\xff\xe0 a photograph's first bytes".to_vec();
+
+    let zstd_obj = sealed::seal_with_profile(
+        &keys,
+        Class::Records,
+        EncodingProfile::Zstd157L3,
+        &compressible,
+    )
+    .expect("seals zstd");
+    let raw_records_obj =
+        sealed::seal_with_profile(&keys, Class::Records, EncodingProfile::Raw, &compressible)
+            .expect("seals raw records");
+    let raw_media_obj =
+        sealed::seal_with_profile(&keys, Class::Originals, EncodingProfile::Raw, &media_bytes)
+            .expect("seals raw original");
+
+    assert_eq!(zstd_obj.profile, EncodingProfile::Zstd157L3);
+    assert_eq!(zstd_obj.flags, sealed::FLAG_ZSTD);
+    assert_eq!(raw_records_obj.profile, EncodingProfile::Raw);
+    assert_eq!(raw_records_obj.flags, 0);
+    assert_ne!(zstd_obj.name, raw_records_obj.name);
+    assert_ne!(zstd_obj.digest, raw_records_obj.digest);
+    assert!(
+        sealed::seal_with_profile(
+            &keys,
+            Class::Originals,
+            EncodingProfile::Zstd157L3,
+            &media_bytes
+        )
+        .is_err(),
+        "media classes refuse zstd encoding profiles"
+    );
+
+    for (original, plain) in [
+        (&zstd_obj, compressible.as_slice()),
+        (&raw_records_obj, compressible.as_slice()),
+        (&raw_media_obj, media_bytes.as_slice()),
+    ] {
+        let encoded_ref = original.reference().encode();
+        assert_eq!(encoded_ref.len(), REF_BYTES);
+        let decoded_ref = Ref::decode(&encoded_ref).expect("decodes 70-byte ref");
+        let repaired =
+            sealed::seal_with_profile(&keys, decoded_ref.class, decoded_ref.profile, plain)
+                .expect("repairs from ref profile");
+        assert_eq!(repaired.object, original.object);
+        assert_eq!(repaired.name, decoded_ref.name);
+        assert_eq!(repaired.digest, decoded_ref.digest);
+        assert_eq!(repaired.reference(), decoded_ref);
+        assert_eq!(
+            sealed::open(&keys, &decoded_ref, &repaired.object).expect("opens repaired"),
+            plain
+        );
+    }
 }

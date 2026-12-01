@@ -305,6 +305,7 @@ fn everything() -> (wire::Room, Sel) {
         cover: None,
         glyph: Some(glyph("Layers", "photos")),
         a11y_label: "Summer, 48".to_owned(),
+        ..Default::default()
     }]);
     let health = blocks::health_metrics(vec![wire::RoomHealthMetric {
         selector_id: s.on("metric/steps", open("health/metric/steps")),

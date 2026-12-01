@@ -325,12 +325,15 @@ struct RoomView: View {
 
     @ToolbarContentBuilder
     private func roomLeadingItems(largeLeadingTitle: Bool) -> some ToolbarContent {
-        if room.hasHeader, room.header.hasBack {
-            RoomBackItem(back: room.header.back, round: titleInContent, onTap: callbacks.tap)
-        } else if room.hasHeader, room.header.hasLead {
-            RoomLeadChip(key: room.header.lead, onTap: callbacks.tap)
-        } else if largeLeadingTitle, room.hasHeader, !room.header.title.isEmpty {
-            RootBarTitle(title: room.header.title)
+        let header = room.header
+        if header.hasBack {
+            RoomBackItem(back: header.back, round: titleInContent, onTap: callbacks.tap)
+        }
+        if !header.hasBack && header.hasLead {
+            RoomLeadChip(key: header.lead, onTap: callbacks.tap)
+        }
+        if largeLeadingTitle && !header.hasBack && !header.hasLead && !header.title.isEmpty {
+            RootBarTitle(title: header.title)
         }
     }
 

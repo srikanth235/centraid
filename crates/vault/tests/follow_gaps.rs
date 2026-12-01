@@ -56,7 +56,7 @@ fn a_record_gone_from_a_complete_read_trashes_its_row_and_its_return_undoes_exac
         "the row it trashed comes back, the same row"
     );
     assert_eq!(
-        f.maybe::<String>("SELECT gone_at FROM source WHERE entity_id = ?1", &[&ada]),
+        f.maybe::<i64>("SELECT gone_at FROM source WHERE entity_id = ?1", &[&ada]),
         None
     );
     assert_eq!(
@@ -81,7 +81,8 @@ fn a_row_the_member_trashed_stays_trashed_and_one_they_edited_is_kept_when_its_r
 
     // The member edits one; the phone deletes it: the row stays and only its link is forgotten.
     f.raw(&format!(
-        "UPDATE person SET given = 'Rear Admiral' WHERE id = '{grace}'"
+        "UPDATE person SET given = 'Rear Admiral' WHERE id = {}",
+        common::sql_id(&grace)
     ));
     let out = f.pass(CONTACTS, origin.clone(), &read(&all, &["c1"]), true);
     assert_eq!(out["forgotten"].as_i64(), Some(1), "{out}");
@@ -134,7 +135,8 @@ fn a_purged_rows_source_is_a_tombstone_and_a_record_that_returns_adds_no_row() {
     let grace = f.by_title("person", "Grace");
     let error = f
         .raw_result(&format!(
-            "UPDATE source SET entity_id = '{grace}', entity_kind = 'person' WHERE external_id = 'c0'"
+            "UPDATE source SET entity_id = {}, entity_kind = 'person' WHERE external_id = 'c0'",
+            common::sql_id(&grace)
         ))
         .expect_err("refused");
     assert!(error.contains("never takes a row again"), "{error}");
@@ -148,7 +150,7 @@ fn a_purged_rows_source_is_a_tombstone_and_a_record_that_returns_adds_no_row() {
 }
 
 #[test]
-fn another_phone_finds_a_purged_rows_tombstone_and_never_revives_the_row() {
+fn a_replacement_keeps_a_new_contact_that_only_shares_a_purged_name() {
     let f = Follow::new("gaps_second_phone");
     f.pass(
         CONTACTS,
@@ -166,18 +168,10 @@ fn another_phone_finds_a_purged_rows_tombstone_and_never_revives_the_row() {
         &[("n9", json!({ "title": "Ada", "given": "Ada" }))],
         true,
     );
-    assert_eq!(out["added"].as_i64(), Some(0), "{out}");
+    assert_eq!(out["added"].as_i64(), Some(1), "{out}");
     assert_eq!(
-        f.count("SELECT COUNT(*) FROM entity WHERE title = 'Ada'", &[]),
-        0
-    );
-    assert_eq!(
-        f.one::<String>(
-            "SELECT external_id || ':' || device_id FROM source WHERE entity_id IS NULL",
-            &[]
-        ),
-        "n9:phone-2",
-        "the tombstone now answers to the new phone's id"
+        f.count("SELECT COUNT(*) FROM entity WHERE title='Ada'", &[]),
+        1
     );
 }
 
@@ -257,7 +251,9 @@ fn photo(f: &Follow, external: &str, letter: char) -> String {
             let origin = f.vault().ids().next();
             f.raw(&format!(
                 "INSERT INTO origin (id, system, ref, label, device_id, created_at)
-                 VALUES ('{origin}', 'camera_roll', 'Camera roll', 'Camera roll', 'phone-1', '{now}')"
+                 VALUES ({}, 'camera_roll', 'Camera roll', 'Camera roll', 'phone-1', {})",
+                common::sql_id(&origin),
+                centraid_vault::clock::parse_iso_ms(&now).unwrap()
             ));
             origin
         });
@@ -266,23 +262,23 @@ fn photo(f: &Follow, external: &str, letter: char) -> String {
             tx.insert_entity(&id, Kind::Photo, "", &now)?;
             tx.connection().execute(
                 "INSERT INTO blob (hash, size) VALUES (?1, 3) ON CONFLICT DO NOTHING",
-                [&hash],
+                [hex::decode(&hash).unwrap()],
             )?;
             tx.connection().execute(
-                "INSERT INTO photo (id, blob, media_type, form) VALUES (?1, ?2, 'image/jpeg', 'photo')",
-                [&id, &hash],
+                "INSERT INTO photo (id, blob, media_type, form,effective_at) VALUES (?1, ?2, 'image/jpeg', 'photo',0)",
+                rusqlite::params![centraid_vault::id::parse_id_bytes(&id)?, hex::decode(&hash).unwrap()],
             )?;
             tx.connection().execute(
                 "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id,
                                      entity_kind, stated, seen_at)
                  VALUES (?1, ?2, 'camera_roll', ?3, 'phone-1', ?4, 'photo', ?5, ?6)",
                 rusqlite::params![
-                    source,
-                    origin_id,
+                    centraid_vault::id::parse_id_bytes(&source)?,
+                    centraid_vault::id::parse_id_bytes(&origin_id)?,
                     external,
-                    id,
+                    centraid_vault::id::parse_id_bytes(&id)?,
                     json!({ "blob": hash }).to_string(),
-                    now
+                    centraid_vault::clock::parse_iso_ms(&now).unwrap()
                 ],
             )?;
             Ok(())
@@ -444,9 +440,9 @@ fn a_changed_record_still_writes_its_source_and_a_returned_one_clears_gone() {
     assert_eq!(written(&f, "source"), 1, "only the record that changed");
     // Bo leaves a complete read (trashed, marked gone), then returns: the link is written once.
     f.pass(CONTACTS, origin.clone(), &read(&changed, &["c1"]), true);
-    let gone: Option<String> = f.one("SELECT gone_at FROM source WHERE external_id = 'c1'", &[]);
+    let gone: Option<i64> = f.one("SELECT gone_at FROM source WHERE external_id = 'c1'", &[]);
     assert!(gone.is_some());
     f.pass(CONTACTS, origin, &read(&changed, &[]), true);
-    let gone: Option<String> = f.one("SELECT gone_at FROM source WHERE external_id = 'c1'", &[]);
+    let gone: Option<i64> = f.one("SELECT gone_at FROM source WHERE external_id = 'c1'", &[]);
     assert!(gone.is_none());
 }

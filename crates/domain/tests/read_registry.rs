@@ -789,7 +789,7 @@ fn file_source_ids_are_unique_keyset_pages_over_the_origin_device() {
             centraid_vault::id::parse_id_bytes(&format!("source:{index:03}")).expect("source id");
         tx.execute(
             "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
-             VALUES (?1, ?2, 'files', ?3, 'phone-a', NULL, NULL, '{}', ?4)",
+             VALUES (?1, ?2, 'files', ?3, 'phone-a', NULL, NULL, NULL, ?4)",
             rusqlite::params![
                 source_b.as_slice(),
                 origin_b.as_slice(),
@@ -2315,4 +2315,167 @@ fn populated_keyset_walks_match_sqlite_order_for_text_integer_ties_and_both_dire
         let int_desc = read(INT_DESC, |row| Ok((row.get(0)?, row.get(1)?)));
         prop_assert_eq!(collect(&connection, &int_desc), int_expected);
     });
+}
+
+#[test]
+fn calendar_person_date_counts_uses_bounded_cte_and_plan_gate_rejects_aliased_scans() {
+    let world = World::new("calendar-person-date-counts-cte");
+    for (name, dates) in [
+        (
+            "Ada",
+            vec![
+                ("birthday", "1996-02-29"),
+                ("anniversary", "2020-01-01"),
+                ("other", "--07-04"),
+            ],
+        ),
+        (
+            "Grace",
+            vec![("birthday", "2024-02-29"), ("other", "2025-12-31")],
+        ),
+        ("Linus", vec![("birthday", "2028-02-29")]),
+        ("Margot", vec![("birthday", "2023-02-28")]),
+    ] {
+        let person = world.ok("person.add", serde_json::json!({ "title": name }))["id"]
+            .as_str()
+            .expect("person id")
+            .to_owned();
+        for (kind, date) in dates {
+            world.ok(
+                "person.add_date",
+                serde_json::json!({ "id": person, "kind": kind, "date": date }),
+            );
+        }
+    }
+
+    let reader = world.reader();
+    let inspection = reader
+        .inspect(&apps::calendar::PERSON_DATE_COUNTS_BY_MD.decl)
+        .expect("inspect person date counts");
+    assert!(
+        inspection.findings.is_empty(),
+        "expected no findings, got {:?}\nplan: {:#?}",
+        inspection.findings,
+        inspection.plan
+    );
+    assert!(
+        inspection.plan.iter().any(|line| line
+            .detail
+            .contains("SEARCH d USING INDEX person_date_by_day")),
+        "expected person_date_by_day index seek: {:#?}",
+        inspection.plan
+    );
+
+    // Verify counts across 4 mixed leap and non-leap years (2023, 2024, 2025, 2028).
+    let expected: [(i64, &[(&str, i64)]); 4] = [
+        (
+            2023,
+            &[
+                ("01-01", 1),
+                ("02-28", 1),
+                ("02-29", 1),
+                ("07-04", 1),
+                ("12-31", 0),
+            ],
+        ),
+        (
+            2024,
+            &[
+                ("01-01", 1),
+                ("02-28", 1),
+                ("02-29", 2),
+                ("07-04", 1),
+                ("12-31", 0),
+            ],
+        ),
+        (
+            2025,
+            &[
+                ("01-01", 1),
+                ("02-28", 1),
+                ("02-29", 2),
+                ("07-04", 1),
+                ("12-31", 1),
+            ],
+        ),
+        (
+            2028,
+            &[
+                ("01-01", 1),
+                ("02-28", 1),
+                ("02-29", 3),
+                ("07-04", 1),
+                ("12-31", 1),
+            ],
+        ),
+    ];
+
+    for (year, checks) in expected {
+        let answer = reader
+            .run(
+                &apps::calendar::PERSON_DATE_COUNTS_BY_MD,
+                &Args::new().int("year", year),
+            )
+            .expect("person date counts");
+        assert_eq!(
+            answer.rows.len(),
+            366,
+            "year {year} emits all 366 MM-DD rows"
+        );
+        assert_eq!(answer.rows.first().map(|r| r.day.as_str()), Some("01-01"));
+        assert_eq!(answer.rows.last().map(|r| r.day.as_str()), Some("12-31"));
+        let by_day: BTreeMap<&str, i64> = answer
+            .rows
+            .iter()
+            .map(|row| (row.day.as_str(), row.count))
+            .collect();
+        assert_eq!(by_day.len(), 366, "year {year} has 366 distinct MM-DD days");
+        for &(md, count) in checks {
+            assert_eq!(by_day.get(md).copied(), Some(count), "year {year} day {md}");
+        }
+    }
+
+    // `SELECT * FROM entity e` (`SCAN e`) must STILL be rejected as a full table scan.
+    let aliased_scan = ReadDecl {
+        name: "t.aliased_scan",
+        shape: Shape::Aggregate,
+        sql: "SELECT * FROM entity e",
+        params: &[],
+        reads: &["entity"],
+        across: &[],
+        bound: 10,
+        cursor: &[],
+    };
+    let found = reader
+        .inspect(&aliased_scan)
+        .expect("aliased scan prepares")
+        .findings;
+    assert!(
+        found
+            .iter()
+            .any(|finding| matches!(finding, Finding::Scan(detail) if detail.contains("SCAN e"))),
+        "expected SCAN e rejection, got {found:?}"
+    );
+
+    // Aliasing a real table as `centraid_year_days` must ALSO be rejected.
+    let spoofed_alias = ReadDecl {
+        name: "t.spoofed_cte_alias",
+        shape: Shape::Aggregate,
+        sql: "SELECT COUNT(*) FROM entity AS centraid_year_days",
+        params: &[],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    };
+    let spoofed = reader
+        .inspect(&spoofed_alias)
+        .expect("spoofed alias prepares")
+        .findings;
+    assert!(
+        spoofed
+            .iter()
+            .any(|finding| matches!(finding, Finding::Scan(_))),
+        "expected aliased centraid_year_days rejection, got {spoofed:?}"
+    );
 }

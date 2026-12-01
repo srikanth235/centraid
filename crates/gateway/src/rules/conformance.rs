@@ -846,10 +846,29 @@ fn object(seed: &str) -> (Name, Vec<u8>) {
     (name, bytes)
 }
 
-/// A paired phone as the suite plays it: the token the gateway minted, the
-/// vault key it signs with, and the counter every signed record advances.
+/// A completed pairing, claim, or read grant together with the client-generated
+/// bearer token (the raw token never crosses the wire in `Paired`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Granted {
+    token: Token,
+    epoch: u64,
+    gateway_id: GatewayId,
+}
+
+fn next_token() -> Token {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Token::from_bytes(blake3::derive_key(
+        "centraid conformance client token",
+        &n.to_be_bytes(),
+    ))
+}
+
+/// A paired phone as the suite plays it: the client-generated token admitted by
+/// the gateway, the vault key it signs with, and the counter every signed record
+/// advances.
 struct Phone {
-    paired: Paired,
+    paired: Granted,
     key: SigningKey,
     gateway: GatewayId,
     generation: Cell<u64>,
@@ -859,15 +878,15 @@ struct Phone {
 }
 
 impl Deref for Phone {
-    type Target = Paired;
+    type Target = Granted;
 
-    fn deref(&self) -> &Paired {
+    fn deref(&self) -> &Granted {
         &self.paired
     }
 }
 
 impl Phone {
-    fn new(paired: Paired, key: &SigningKey, gateway: GatewayId) -> Self {
+    fn new(paired: Granted, key: &SigningKey, gateway: GatewayId) -> Self {
         Self {
             paired,
             key: key.clone(),
@@ -979,24 +998,61 @@ async fn fresh_nonce<T: Target>(target: &mut T) -> Result<Nonce, Failure> {
     Ok(target.nonce().await?.nonce)
 }
 
-/// A pairing by secret, signed by `key` with a fresh nonce, as built (not
-/// yet sent).
-async fn secret_request<T: Target>(
+/// A pairing by secret, signed by `key` with a fresh nonce and client-generated
+/// token, as built (not yet sent).
+async fn secret_request_with_token<T: Target>(
     target: &mut T,
     key: &SigningKey,
     secret: Secret,
+    token: Token,
 ) -> Result<PairRequest, Failure> {
     let nonce = fresh_nonce(target).await?;
+    let token_hash = token.hash();
     Ok(PairRequest {
         vault_id: vault_of(key),
         label: "phone".to_owned(),
         kind: PairKind::Secret,
         nonce,
+        token_hash,
         secret: Some(SecretBody {
             secret,
-            signature: sign_pair(key, &target.gateway_id(), &secret, &nonce),
+            signature: sign_pair(key, &target.gateway_id(), &secret, &nonce, &token_hash),
         }),
         claim: None,
+        read: None,
+    })
+}
+
+async fn secret_request<T: Target>(
+    target: &mut T,
+    key: &SigningKey,
+    secret: Secret,
+) -> Result<PairRequest, Failure> {
+    secret_request_with_token(target, key, secret, next_token()).await
+}
+
+async fn claim_request_with_token<T: Target>(
+    target: &mut T,
+    key: &SigningKey,
+    gateway: &GatewayId,
+    epoch: u64,
+    head_seen: Option<Name>,
+    token: Token,
+) -> Result<PairRequest, Failure> {
+    let nonce = fresh_nonce(target).await?;
+    let token_hash = token.hash();
+    Ok(PairRequest {
+        vault_id: vault_of(key),
+        label: "restored phone".to_owned(),
+        kind: PairKind::Claim,
+        nonce,
+        token_hash,
+        secret: None,
+        claim: Some(ClaimBody {
+            epoch,
+            head_seen,
+            signature: sign_claim(key, gateway, epoch, head_seen.as_ref(), &nonce, &token_hash),
+        }),
         read: None,
     })
 }
@@ -1008,19 +1064,28 @@ async fn claim_request<T: Target>(
     epoch: u64,
     head_seen: Option<Name>,
 ) -> Result<PairRequest, Failure> {
+    claim_request_with_token(target, key, gateway, epoch, head_seen, next_token()).await
+}
+
+async fn read_request_with_token<T: Target>(
+    target: &mut T,
+    key: &SigningKey,
+    gateway: &GatewayId,
+    token: Token,
+) -> Result<PairRequest, Failure> {
     let nonce = fresh_nonce(target).await?;
+    let token_hash = token.hash();
     Ok(PairRequest {
         vault_id: vault_of(key),
-        label: "restored phone".to_owned(),
-        kind: PairKind::Claim,
+        label: "restoring phone".to_owned(),
+        kind: PairKind::Read,
         nonce,
+        token_hash,
         secret: None,
-        claim: Some(ClaimBody {
-            epoch,
-            head_seen,
-            signature: sign_claim(key, gateway, epoch, head_seen.as_ref(), &nonce),
+        claim: None,
+        read: Some(ReadBody {
+            signature: sign_read(key, gateway, &nonce, &token_hash),
         }),
-        read: None,
     })
 }
 
@@ -1029,28 +1094,23 @@ async fn read_request<T: Target>(
     key: &SigningKey,
     gateway: &GatewayId,
 ) -> Result<PairRequest, Failure> {
-    let nonce = fresh_nonce(target).await?;
-    Ok(PairRequest {
-        vault_id: vault_of(key),
-        label: "restoring phone".to_owned(),
-        kind: PairKind::Read,
-        nonce,
-        secret: None,
-        claim: None,
-        read: Some(ReadBody {
-            signature: sign_read(key, gateway, &nonce),
-        }),
-    })
+    read_request_with_token(target, key, gateway, next_token()).await
 }
 
-/// Pair by secret, the way a phone does: nonce, signature, request.
+/// Pair by secret, the way a phone does: nonce, client token, signature, request.
 async fn pair_secret<T: Target>(
     target: &mut T,
     key: &SigningKey,
     secret: Secret,
-) -> Result<Paired, Failure> {
-    let request = secret_request(target, key, secret).await?;
-    target.pair(&request).await
+) -> Result<Granted, Failure> {
+    let token = next_token();
+    let request = secret_request_with_token(target, key, secret, token).await?;
+    let paired = target.pair(&request).await?;
+    Ok(Granted {
+        token,
+        epoch: paired.epoch,
+        gateway_id: paired.gateway_id,
+    })
 }
 
 /// Claim `epoch` as `key`'s vault, the way a phone does.
@@ -1059,17 +1119,29 @@ async fn pair_claim<T: Target>(
     key: &SigningKey,
     epoch: u64,
     head_seen: Option<Name>,
-) -> Result<Paired, Failure> {
+) -> Result<Granted, Failure> {
     let gateway = target.gateway_id();
-    let request = claim_request(target, key, &gateway, epoch, head_seen).await?;
-    target.pair(&request).await
+    let token = next_token();
+    let request = claim_request_with_token(target, key, &gateway, epoch, head_seen, token).await?;
+    let paired = target.pair(&request).await?;
+    Ok(Granted {
+        token,
+        epoch: paired.epoch,
+        gateway_id: paired.gateway_id,
+    })
 }
 
 /// A read grant, the way a restoring phone asks.
-async fn pair_read<T: Target>(target: &mut T, key: &SigningKey) -> Result<Paired, Failure> {
+async fn pair_read<T: Target>(target: &mut T, key: &SigningKey) -> Result<Granted, Failure> {
     let gateway = target.gateway_id();
-    let request = read_request(target, key, &gateway).await?;
-    target.pair(&request).await
+    let token = next_token();
+    let request = read_request_with_token(target, key, &gateway, token).await?;
+    let paired = target.pair(&request).await?;
+    Ok(Granted {
+        token,
+        epoch: paired.epoch,
+        gateway_id: paired.gateway_id,
+    })
 }
 
 /// Every snapshot of a vault, paged by name.
@@ -1107,7 +1179,7 @@ async fn paired<T: Target>(target: &mut T, key: &SigningKey) -> Result<Phone, St
 /// Store one object, expecting new bytes.
 async fn store<T: Target>(
     target: &mut T,
-    phone: &Paired,
+    phone: &Granted,
     vault: &VaultId,
     (name, bytes): &(Name, Vec<u8>),
 ) -> Outcome {
@@ -2347,7 +2419,14 @@ async fn claim_refusals<T: Target>(target: &mut T) -> Outcome {
         "a claim",
     )?;
     if let Some(claim) = forged.claim.as_mut() {
-        claim.signature = sign_claim(&identity(9), &gateway, 2, None, &forged.nonce);
+        claim.signature = sign_claim(
+            &identity(9),
+            &gateway,
+            2,
+            None,
+            &forged.nonce,
+            &forged.token_hash,
+        );
     }
     refused(
         target.pair(&forged).await,
@@ -2401,7 +2480,7 @@ async fn read_grant<T: Target>(target: &mut T) -> Outcome {
     )?;
     let mut forged = ok(read_request(target, &key, &gateway).await, "a read")?;
     forged.read = Some(ReadBody {
-        signature: sign_read(&identity(9), &gateway, &forged.nonce),
+        signature: sign_read(&identity(9), &gateway, &forged.nonce, &forged.token_hash),
     });
     refused(
         target.pair(&forged).await,
@@ -3022,6 +3101,7 @@ async fn moved_claim_is_bound<T: Target>(target: &mut T) -> Outcome {
             claim.epoch,
             claim.head_seen.as_ref(),
             &claim.nonce,
+            &claim.token_hash,
             &claim.signature,
         ),
         || "the carried claim does not verify at this gateway".to_owned(),
@@ -3033,6 +3113,7 @@ async fn moved_claim_is_bound<T: Target>(target: &mut T) -> Outcome {
             claim.epoch,
             claim.head_seen.as_ref(),
             &claim.nonce,
+            &claim.token_hash,
             &claim.signature,
         ),
         || "the claim verifies at another gateway".to_owned(),
@@ -3376,14 +3457,16 @@ async fn pair_needs_signature<T: Target>(target: &mut T) -> Outcome {
     let gateway = target.gateway_id();
     // The attacker has the QR's secret and the member's vault id.
     let nonce = fresh_nonce(target).await.map_err(|f| format!("{f:?}"))?;
+    let token_hash = next_token().hash();
     let squat = PairRequest {
         vault_id: vault_of(&member),
         label: "photographer".to_owned(),
         kind: PairKind::Secret,
         nonce,
+        token_hash,
         secret: Some(SecretBody {
             secret,
-            signature: sign_pair(&photographer, &gateway, &secret, &nonce),
+            signature: sign_pair(&photographer, &gateway, &secret, &nonce, &token_hash),
         }),
         claim: None,
         read: None,
@@ -3401,21 +3484,23 @@ async fn pair_needs_signature<T: Target>(target: &mut T) -> Outcome {
     Ok(())
 }
 
-/// E7: the pairing signature binds the secret, the gateway and the nonce.
+/// E7: the pairing signature binds the secret, the gateway, the nonce, and `token_hash`.
 async fn pair_signature_binds<T: Target>(target: &mut T) -> Outcome {
     target.reset().await?;
     let key = identity(1);
     let gateway = target.gateway_id();
     let (one, two) = (target.mint_secret().await?, target.mint_secret().await?);
     let nonce = fresh_nonce(target).await.map_err(|f| format!("{f:?}"))?;
+    let th1 = next_token().hash();
     let request = |secret: Secret, signed_secret: Secret, signed_gateway: &GatewayId| PairRequest {
         vault_id: vault_of(&key),
         label: "phone".to_owned(),
         kind: PairKind::Secret,
         nonce,
+        token_hash: th1,
         secret: Some(SecretBody {
             secret,
-            signature: sign_pair(&key, signed_gateway, &signed_secret, &nonce),
+            signature: sign_pair(&key, signed_gateway, &signed_secret, &nonce, &th1),
         }),
         claim: None,
         read: None,
@@ -3427,11 +3512,19 @@ async fn pair_signature_binds<T: Target>(target: &mut T) -> Outcome {
     )?;
     // That refusal left the nonce unspent (R2); a fresh one for each try.
     let nonce2 = fresh_nonce(target).await.map_err(|f| format!("{f:?}"))?;
+    let th2 = next_token().hash();
     let elsewhere = PairRequest {
         nonce: nonce2,
+        token_hash: th2,
         secret: Some(SecretBody {
             secret: two,
-            signature: sign_pair(&key, &GatewayId::from_bytes([0xee; 32]), &two, &nonce2),
+            signature: sign_pair(
+                &key,
+                &GatewayId::from_bytes([0xee; 32]),
+                &two,
+                &nonce2,
+                &th2,
+            ),
         }),
         ..request(two, two, &gateway)
     };
@@ -3441,23 +3534,27 @@ async fn pair_signature_binds<T: Target>(target: &mut T) -> Outcome {
         "a signature made for another gateway",
     )?;
     let nonce3 = fresh_nonce(target).await.map_err(|f| format!("{f:?}"))?;
+    let th3 = next_token().hash();
     let good = PairRequest {
         nonce: nonce3,
+        token_hash: th3,
         secret: Some(SecretBody {
             secret: one,
-            signature: sign_pair(&key, &gateway, &one, &nonce3),
+            signature: sign_pair(&key, &gateway, &one, &nonce3, &th3),
         }),
         ..request(one, one, &gateway)
     };
     let good = ok(target.pair(&good).await, "the good pairing")?;
     ensure(good.epoch == 1, || format!("{good:?}"))?;
     // A spent nonce, signed afresh over another secret, is still spent.
+    let th4 = next_token().hash();
     let spent = PairRequest {
         vault_id: vault_of(&identity(2)),
         nonce: nonce3,
+        token_hash: th4,
         secret: Some(SecretBody {
             secret: two,
-            signature: sign_pair(&identity(2), &gateway, &two, &nonce3),
+            signature: sign_pair(&identity(2), &gateway, &two, &nonce3, &th4),
         }),
         ..request(two, two, &gateway)
     };
@@ -3473,18 +3570,32 @@ async fn pair_signature_binds<T: Target>(target: &mut T) -> Outcome {
     Ok(())
 }
 
-/// E5: a nonce is good for one pair request.
+/// E5: a nonce is good for one pair request (an exact retry of the same active
+/// grant returns `Paired` idempotently; reusing the nonce for any different
+/// token hash is refused `UNAUTHORIZED`).
 async fn nonce_single_use<T: Target>(target: &mut T) -> Outcome {
     target.reset().await?;
     let key = identity(1);
     paired(target, &key).await?;
     let gateway = target.gateway_id();
     let grant = ok(read_request(target, &key, &gateway).await, "a read")?;
-    ok(target.pair(&grant).await, "the read grant")?;
+    let first = ok(target.pair(&grant).await, "the read grant")?;
+    let retry = ok(target.pair(&grant).await, "exact retry while active")?;
+    ensure(first == retry, || {
+        format!("exact retry must return identical Paired: {first:?} vs {retry:?}")
+    })?;
+    let other_hash = next_token().hash();
+    let reused_nonce = PairRequest {
+        token_hash: other_hash,
+        read: Some(ReadBody {
+            signature: sign_read(&key, &gateway, &grant.nonce, &other_hash),
+        }),
+        ..grant
+    };
     refused(
-        target.pair(&grant).await,
+        target.pair(&reused_nonce).await,
         Code::Unauthorized,
-        "the recorded read grant, replayed",
+        "a spent nonce reused for a new token",
     )?;
     Ok(())
 }
@@ -3497,16 +3608,17 @@ async fn claim_not_replayable<T: Target>(target: &mut T) -> Outcome {
     let vault = vault_of(&key);
     let gateway = target.gateway_id();
     let (manifest, _) = headed(target, &phone, &vault, "claimed", None, 1).await?;
+    let second_token = next_token();
     let claim = ok(
-        claim_request(target, &key, &gateway, 2, Some(manifest.0)).await,
+        claim_request_with_token(target, &key, &gateway, 2, Some(manifest.0), second_token).await,
         "a claim",
     )?;
-    let second = ok(target.pair(&claim).await, "the claim")?;
-    ok(target.revoke(&second.token, &vault).await, "the revoke")?;
+    ok(target.pair(&claim).await, "the claim")?;
+    ok(target.revoke(&second_token, &vault).await, "the revoke")?;
     refused(
         target.pair(&claim).await,
         Code::Unauthorized,
-        "the claim bytes replayed",
+        "the claim bytes replayed after revoke",
     )?;
     ensure(target.token_epochs(&vault).await?.is_empty(), || {
         "a replayed claim minted a token".to_owned()
@@ -3599,16 +3711,20 @@ async fn nonce_is_checked<T: Target>(target: &mut T) -> Outcome {
     let key = identity(1);
     paired(target, &key).await?;
     let gateway = target.gateway_id();
-    let signed_read = |nonce: Nonce, by: &SigningKey| PairRequest {
-        vault_id: vault_of(&key),
-        label: "restoring phone".to_owned(),
-        kind: PairKind::Read,
-        nonce,
-        secret: None,
-        claim: None,
-        read: Some(ReadBody {
-            signature: sign_read(by, &gateway, &nonce),
-        }),
+    let signed_read = |nonce: Nonce, by: &SigningKey| {
+        let token_hash = next_token().hash();
+        PairRequest {
+            vault_id: vault_of(&key),
+            label: "restoring phone".to_owned(),
+            kind: PairKind::Read,
+            nonce,
+            token_hash,
+            secret: None,
+            claim: None,
+            read: Some(ReadBody {
+                signature: sign_read(by, &gateway, &nonce, &token_hash),
+            }),
+        }
     };
     let baseline = target.nonce_rows().await?.len();
     let honest = ok(target.nonce().await, "a nonce")?.nonce;

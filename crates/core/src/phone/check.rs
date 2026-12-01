@@ -327,6 +327,7 @@ fn one(
                     keyring,
                     &store,
                     &restore,
+                    &name,
                     newest_ms,
                     request,
                     cancellation,
@@ -435,12 +436,71 @@ pub fn pick_sample(lens: &[u64], offset: usize) -> Vec<usize> {
     picked
 }
 
+/// Maximum size of one whole large original verified end-to-end during a check.
+pub const LARGE_WHOLE_MAX_BYTES: u64 = 128 << 20;
+
+/// How many chunks to sample per large file (> SAMPLE_FILE_MAX_BYTES) within the byte budget.
+pub const LARGE_CHUNKS_PER_FILE: usize = 2;
+
+/// Pick chunk indices to sample for files larger than [`SAMPLE_FILE_MAX_BYTES`], plus at most one
+/// whole large original (<= [`LARGE_WHOLE_MAX_BYTES`]) rotated by `offset`.
+#[must_use]
+pub fn pick_large_samples(
+    lens: &[u64],
+    chunk_counts: &[usize],
+    offset: usize,
+) -> (Option<usize>, Vec<(usize, Vec<usize>)>) {
+    let large: Vec<usize> = lens
+        .iter()
+        .enumerate()
+        .filter(|(_, len)| **len > SAMPLE_FILE_MAX_BYTES)
+        .map(|(i, _)| i)
+        .collect();
+    if large.is_empty() {
+        return (None, Vec::new());
+    }
+    let whole_candidates: Vec<usize> = large
+        .iter()
+        .copied()
+        .filter(|&i| lens[i] <= LARGE_WHOLE_MAX_BYTES)
+        .collect();
+    let whole = if whole_candidates.is_empty() {
+        None
+    } else {
+        Some(whole_candidates[offset % whole_candidates.len()])
+    };
+    let mut chunk_picks = Vec::new();
+    for &i in &large {
+        if Some(i) == whole {
+            continue;
+        }
+        let count = chunk_counts[i];
+        if count == 0 {
+            continue;
+        }
+        let want = LARGE_CHUNKS_PER_FILE.min(count);
+        let mut indices = Vec::with_capacity(want);
+        for k in 0..want {
+            let idx = (offset
+                .wrapping_add(i)
+                .wrapping_add(k * (count / want.max(1)).max(1)))
+                % count;
+            if !indices.contains(&idx) {
+                indices.push(idx);
+            }
+        }
+        chunk_picks.push((i, indices));
+    }
+    (whole, chunk_picks)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn files_of(
     destination: &Destination,
     keyring: &Keyring,
     store: &GatewayStore,
     restore: &Restore<'_>,
+    head_name: &Name,
     snapshot_ms: i64,
     request: &wire::CheckBackupRequest,
     cancellation: &Cancellation,
@@ -448,7 +508,7 @@ fn files_of(
     ledger: &DeviceState,
 ) -> Result<wire::DeviceCheck> {
     let keys = &keyring.backup;
-    let entries = tree::entries_of(restore, &restore.root.blobs).map_err(plane_error)?;
+    let entries = restore.entries().map_err(plane_error)?;
     // A video the member left out is not held, and the records are not wrong to name it.
     let mut files: Vec<Listed> = Vec::new();
     for entry in entries {
@@ -507,35 +567,48 @@ fn files_of(
             .map_err(plane_error)?;
     }
 
-    // 3. A SAMPLE, READ BACK WHOLE.
+    // 3. SAMPLE ACROSS ALL FILE SIZES: whole files <= 8 MiB, plus chunk samples across every
+    //    large file (> 8 MiB) and one rotated whole large original so no size tier is a blindspot.
+    let offset = usize::try_from(snapshot_ms.unsigned_abs()).unwrap_or(0);
     let lens: Vec<u64> = files.iter().map(|file| file.entry.size).collect();
-    let picked = pick_sample(
-        &lens,
-        usize::try_from(snapshot_ms.unsigned_abs()).unwrap_or(0),
-    );
+    let chunk_counts: Vec<usize> = files.iter().map(|file| file.refs().len()).collect();
+    let mut picked = pick_sample(&lens, offset);
+    let (whole_large, large_chunks) = pick_large_samples(&lens, &chunk_counts, offset);
+    if let Some(whole_idx) = whole_large
+        && !picked.contains(&whole_idx)
+    {
+        picked.push(whole_idx);
+    }
     let present: Vec<usize> = picked
         .into_iter()
         .filter(|at| !lacks(&files[*at]))
         .collect();
-    progress.plan(
-        present
-            .iter()
-            .map(|at| files[*at].refs().len() as u64)
-            .sum(),
-    );
-    let (mut opened, mut damaged) = (0_u64, 0_u64);
+    let present_large_chunks: Vec<(usize, Vec<usize>)> = large_chunks
+        .into_iter()
+        .filter(|(at, _)| !lacks(&files[*at]))
+        .collect();
+    let planned_chunks: u64 = present
+        .iter()
+        .map(|at| files[*at].refs().len() as u64)
+        .sum::<u64>()
+        .saturating_add(
+            present_large_chunks
+                .iter()
+                .map(|(_, idxs)| idxs.len() as u64)
+                .sum::<u64>(),
+        );
+    progress.plan(planned_chunks);
+    let (mut opened, mut damaged, mut checked_bytes) = (0_u64, 0_u64, 0_u64);
     for at in present {
         progress.halt(cancellation)?;
         match open_file(store, keys, &files[at], progress) {
-            Ok(()) => opened += 1,
+            Ok(bytes) => {
+                opened += 1;
+                checked_bytes = checked_bytes.saturating_add(bytes);
+            }
             Err(OpenFailed::Silent) => return Ok(not_run(destination, NotRun::DidNotAnswer)),
             Err(OpenFailed::Bad(name)) => {
                 damaged += 1;
-                // A DAMAGED COPY is deleted (a damaged name is freed at once, decision 30) and
-                // every claim is withdrawn, so the file is sent anew.
-                // The gateway is asked to hash the stored bytes against the digest it recorded (a
-                // bit flipped on its disk is invisible to its index): only then does a signed
-                // delete free the name at once instead of holding it (decisions 30 and 34).
                 if let Some(name) = name {
                     let head = store.head().ok().flatten().map(|head| head.name);
                     let _ = store.check_name(&name);
@@ -547,11 +620,58 @@ fn files_of(
             }
         }
     }
+    let mut sampled = 0;
+    let mut chunk_budget_remaining = SAMPLE_TOTAL_MAX_BYTES;
+    for (at, indices) in present_large_chunks {
+        if chunk_budget_remaining == 0 {
+            break;
+        }
+        let refs = files[at].refs();
+        let mut file_ok = true;
+        for idx in indices {
+            progress.halt(cancellation)?;
+            let Some(reference) = refs.get(idx) else {
+                continue;
+            };
+            match open_chunk(store, keys, reference, progress) {
+                Ok(bytes) => {
+                    checked_bytes = checked_bytes.saturating_add(bytes);
+                    chunk_budget_remaining = chunk_budget_remaining.saturating_sub(bytes);
+                }
+                Err(OpenFailed::Silent) => return Ok(not_run(destination, NotRun::DidNotAnswer)),
+                Err(OpenFailed::Bad(name)) => {
+                    file_ok = false;
+                    damaged += 1;
+                    if let Some(name) = name {
+                        let head = store.head().ok().flatten().map(|head| head.name);
+                        let _ = store.check_name(&name);
+                        let _ = store.delete(&[name], head.as_ref());
+                    }
+                    ledger
+                        .withdraw(&destination.gateway_id)
+                        .map_err(plane_error)?;
+                    break;
+                }
+            }
+        }
+        if file_ok {
+            sampled += 1;
+        }
+    }
     let verdict = if damaged > 0 {
         Verdict::DamagedFile
     } else if missing_files > 0 {
         Verdict::MissingFiles
     } else {
+        let checked_at = i64::try_from(super::now_ms()).unwrap_or(0);
+        ledger
+            .set_checked(
+                &destination.gateway_id,
+                head_name,
+                checked_bytes,
+                checked_at,
+            )
+            .map_err(plane_error)?;
         Verdict::Opens
     };
     Ok(wire::DeviceCheck {
@@ -561,6 +681,8 @@ fn files_of(
         snapshot_ms,
         files_held: (files.len() as u64).saturating_sub(missing_files),
         files_opened: opened,
+        files_sampled: sampled,
+        checked_bytes,
         files_missing: missing_files,
         files_damaged: damaged,
         ..Default::default()
@@ -574,31 +696,49 @@ enum OpenFailed {
     Bad(Option<Name>),
 }
 
+/// Fetch one chunk and prove its AEAD opening matches `reference`.
+fn open_chunk(
+    store: &GatewayStore,
+    keys: &BackupKeys,
+    reference: &Ref,
+    progress: &Progress,
+) -> std::result::Result<u64, OpenFailed> {
+    let mut object = Vec::new();
+    match store.get(&reference.name, &mut object) {
+        Ok(_) => {}
+        Err(error) if unreachable(&error) => return Err(OpenFailed::Silent),
+        Err(StoreError::Damaged(_)) => return Err(OpenFailed::Bad(Some(reference.name))),
+        Err(_) => return Err(OpenFailed::Bad(None)),
+    }
+    let plain = sealed::open(keys, reference, &object).map_err(|_| OpenFailed::Bad(None))?;
+    progress.step();
+    Ok(plain.len() as u64)
+}
+
 /// Fetch every chunk of `file` and prove the whole is the file its hash names.
 fn open_file(
     store: &GatewayStore,
     keys: &BackupKeys,
     file: &Listed,
     progress: &Progress,
-) -> std::result::Result<(), OpenFailed> {
+) -> std::result::Result<u64, OpenFailed> {
     let mut hasher = blake3::Hasher::new();
+    let mut total = 0_u64;
     for reference in file.refs() {
         let mut object = Vec::new();
         match store.get(&reference.name, &mut object) {
             Ok(_) => {}
             Err(error) if unreachable(&error) => return Err(OpenFailed::Silent),
-            // A CHUNK THE GATEWAY KNOWS IS DAMAGED is freed by a signed delete at once; one it
-            // serves as sound and that will not open is the gateway's scrub to find (deleting it
-            // would only hold it, decision 30).
             Err(StoreError::Damaged(_)) => return Err(OpenFailed::Bad(Some(reference.name))),
             Err(_) => return Err(OpenFailed::Bad(None)),
         }
         let plain = sealed::open(keys, reference, &object).map_err(|_| OpenFailed::Bad(None))?;
+        total = total.saturating_add(plain.len() as u64);
         hasher.update(&plain);
         progress.step();
     }
     if PlaintextHash::from_bytes(*hasher.finalize().as_bytes()) == file.entry.h {
-        Ok(())
+        Ok(total)
     } else {
         Err(OpenFailed::Bad(None))
     }

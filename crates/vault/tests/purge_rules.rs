@@ -110,24 +110,29 @@ fn the_database_refuses_to_delete_what_a_row_still_points_at() {
             Ok(())
         })
         .expect("a notebook with a note");
+    let book_hex = hex::encode(centraid_vault::id::parse_id_bytes(&book).expect("book id"));
+    let run_bytes = centraid_vault::id::parse_id_bytes("workout_kind:run").expect("run id");
+    let run_hex = hex::encode(run_bytes);
+    let at_ms = centraid_vault::clock::parse_iso_ms(at).expect("valid instant");
     for sql in [
         // A holder under what it holds.
-        format!("DELETE FROM entity WHERE id = '{book}'"),
+        format!("DELETE FROM entity WHERE id = X'{book_hex}'"),
         // The owner, which the vault row names.
         "DELETE FROM entity WHERE id = (SELECT self_id FROM vault)".to_owned(),
         // A kind of workout a workout names.
-        "DELETE FROM entity WHERE id = 'workout_kind:run'".to_owned(),
+        format!("DELETE FROM entity WHERE id = X'{run_hex}'"),
     ] {
-        if sql.contains("workout_kind") {
+        if sql.contains(&run_hex) {
             // A workout row names this kind, so the database must reject deleting its target.
             let workout = scratch.vault.ids().next();
+            let workout_bytes = centraid_vault::id::parse_id_bytes(&workout).expect("workout id");
             scratch
                 .vault
                 .commit(|tx| {
                     tx.insert_entity(&workout, centraid_vault::model::Kind::Workout, "Run", at)?;
                     tx.connection().execute(
-                        "INSERT INTO workout (id, type_id, starts) VALUES (?1, 'workout_kind:run', ?2)",
-                        rusqlite::params![workout, at],
+                        "INSERT INTO workout (id, type_id, starts) VALUES (?1, ?2, ?3)",
+                        rusqlite::params![workout_bytes.as_slice(), run_bytes.as_slice(), at_ms],
                     )?;
                     Ok(())
                 })

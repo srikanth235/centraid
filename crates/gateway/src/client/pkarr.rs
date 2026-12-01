@@ -3,20 +3,23 @@
 //! - Short pairing codes (`XXXX-XXXX`): publish and resolve encrypted `CP1`
 //!   [`PairPayload`] records via Pkarr, with a local mDNS fallback
 //!   (`_centraid-pair._udp.local.`) for `--relay off` LANs.
-//! - Vault gateway discovery (`CD1`): publish and resolve encrypted
-//!   [`DiscoveryRecord`]s derived solely from `k_backup` (the member's 24
-//!   words).
+//! - Vault gateway discovery (`CD2`): publish and resolve compact per-gateway
+//!   [`DiscoverySlot`]s (`0..MAX_DISCOVERY_SLOTS`) derived solely from
+//!   `k_backup` (the member's 24 words), encoded as binary + base64url TXT
+//!   records strictly under the 1,000-byte Pkarr `SignedPacket` budget.
 
 use std::time::Duration;
 
+use bytes::Bytes;
 use pkarr::dns::Name as DnsName;
 use pkarr::dns::rdata::{RData, TXT};
 use pkarr::errors::ResolveError;
-use pkarr::{Client as PkarrClient, Keypair, ResolvePolicy, SignedPacket};
+use pkarr::{Client as PkarrClient, Keypair, PublicKey, ResolvePolicy, SignedPacket, Timestamp};
 use rand::TryRngCore as _;
 
 use crate::rules::discovery::{
-    DiscoveryError, DiscoveryRecord, discovery_sign_seed, open_discovery, seal_discovery,
+    DiscoveryError, DiscoverySlot, MAX_DISCOVERY_PACKET_BYTES, MAX_DISCOVERY_SLOTS,
+    decode_base64url, encode_base64url, open_discovery_slot, seal_discovery_slot, slot_sign_seed,
 };
 use crate::rules::payload::PairPayload;
 use crate::rules::short_code::{ShortCode, ShortCodeError};
@@ -34,6 +37,10 @@ pub enum PkarrError {
     Build(String),
     #[error("building Pkarr signed packet: {0}")]
     Packet(String),
+    #[error(
+        "discovery packet is {size} bytes, exceeding the {limit}-byte Pkarr SignedPacket budget"
+    )]
+    PacketTooLarge { size: usize, limit: usize },
     #[error("publishing Pkarr record: {0}")]
     Publish(String),
     #[error("resolving Pkarr record: {0}")]
@@ -80,7 +87,7 @@ pub fn pkarr_client_with_relays(relays: &[&str]) -> Result<PkarrClient, PkarrErr
 }
 
 /// Build a signed Pkarr packet carrying `sealed` bytes as chunked hex TXT
-/// records under `record_name`.
+/// records under `record_name` (used by short-code pairing).
 ///
 /// # Errors
 ///
@@ -91,25 +98,38 @@ pub fn build_txt_packet(
     sealed: &[u8],
     ttl: u32,
 ) -> Result<SignedPacket, PkarrError> {
+    let encoded = hex::encode(sealed);
+    build_encoded_txt_packet(seed, record_name, &encoded, ttl, None)
+}
+
+fn build_encoded_txt_packet(
+    seed: &[u8; 32],
+    record_name: &str,
+    encoded: &str,
+    ttl: u32,
+    timestamp: Option<Timestamp>,
+) -> Result<SignedPacket, PkarrError> {
     let keypair = Keypair::from_secret_key(seed);
     let name = DnsName::new(record_name).map_err(|error| PkarrError::Packet(error.to_string()))?;
-    let encoded = hex::encode(sealed);
     let mut txt = TXT::new();
-    for chunk in encoded.as_bytes().chunks(200) {
+    for chunk in encoded.as_bytes().chunks(250) {
         let piece =
             std::str::from_utf8(chunk).map_err(|error| PkarrError::Packet(error.to_string()))?;
         txt = txt
             .with_string(piece)
             .map_err(|error| PkarrError::Packet(error.to_string()))?;
     }
-    SignedPacket::builder()
-        .txt(name, txt, ttl)
+    let mut builder = SignedPacket::builder().txt(name, txt, ttl);
+    if let Some(ts) = timestamp {
+        builder = builder.timestamp(ts);
+    }
+    builder
         .sign(&keypair)
         .map_err(|error| PkarrError::Packet(error.to_string()))
 }
 
-/// Extract and hex-decode the chunked TXT payload from a [`SignedPacket`].
-fn extract_txt_bytes(packet: &SignedPacket, record_name: &str) -> Option<Vec<u8>> {
+/// Extract concatenated raw TXT character strings under `record_name`.
+fn extract_txt_string(packet: &SignedPacket, record_name: &str) -> Option<String> {
     let mut combined = String::new();
     for rr in packet.resource_records(record_name) {
         if let RData::TXT(txt) = &rr.rdata {
@@ -129,7 +149,42 @@ fn extract_txt_bytes(packet: &SignedPacket, record_name: &str) -> Option<Vec<u8>
     if combined.is_empty() {
         return None;
     }
+    Some(combined)
+}
+
+/// Extract and hex-decode the chunked TXT payload from a [`SignedPacket`].
+fn extract_txt_bytes(packet: &SignedPacket, record_name: &str) -> Option<Vec<u8>> {
+    let combined = extract_txt_string(packet, record_name)?;
     hex::decode(combined.trim()).ok()
+}
+
+/// Extract and base64url-decode the chunked TXT payload from a [`SignedPacket`].
+fn extract_txt_base64url(packet: &SignedPacket, record_name: &str) -> Option<Vec<u8>> {
+    let combined = extract_txt_string(packet, record_name)?;
+    decode_base64url(combined.trim()).ok()
+}
+
+/// Parse and cryptographically verify raw [`SignedPacket::as_bytes`] bytes
+/// (`<32 pubkey><64 sig><8 timestamp><dns packet>`) without needing any private
+/// signing key.
+///
+/// # Errors
+///
+/// [`PkarrError::Packet`] if truncated, malformed, or signature verification fails.
+pub fn parse_signed_packet_bytes(bytes: &[u8]) -> Result<SignedPacket, PkarrError> {
+    if bytes.len() < 32 {
+        return Err(PkarrError::Packet(
+            "signed packet shorter than 32 bytes".to_owned(),
+        ));
+    }
+    let pk_arr: &[u8; 32] = bytes[..32]
+        .try_into()
+        .map_err(|_| PkarrError::Packet("invalid public key slice".to_owned()))?;
+    let public_key =
+        PublicKey::try_from(pk_arr).map_err(|error| PkarrError::Packet(error.to_string()))?;
+    let payload = Bytes::copy_from_slice(&bytes[32..]);
+    SignedPacket::from_relay_payload(&public_key, &payload)
+        .map_err(|error| PkarrError::Packet(error.to_string()))
 }
 
 /// Publish an encrypted [`PairPayload`] to Pkarr under `code`'s deterministic
@@ -226,24 +281,92 @@ pub fn resolve_short_code_mdns(
     Ok(found)
 }
 
-/// Publish an encrypted [`DiscoveryRecord`] to Pkarr under the vault's
-/// `k_backup`-derived keypair.
+/// Build and sign a `CD2` [`SignedPacket`] for one [`DiscoverySlot`], enforcing
+/// the strict `< 1,000`-byte `SignedPacket` wire budget.
 ///
 /// # Errors
 ///
-/// [`PkarrError`] if randomness, packet signing, or publishing fails.
-pub async fn publish_discovery(
+/// [`PkarrError::PacketTooLarge`] if the signed packet reaches or exceeds 1,000 bytes.
+pub fn build_discovery_slot_packet(
     k_backup: &[u8; 32],
-    record: &DiscoveryRecord,
-    pkarr: &PkarrClient,
-) -> Result<(), PkarrError> {
+    slot: &DiscoverySlot,
+) -> Result<SignedPacket, PkarrError> {
     let mut nonce = [0_u8; 24];
     rand::rngs::OsRng
         .try_fill_bytes(&mut nonce)
         .map_err(|error| PkarrError::Random(error.to_string()))?;
-    let sealed = seal_discovery(k_backup, nonce, record);
-    let seed = discovery_sign_seed(k_backup);
-    let packet = build_txt_packet(&seed, DISCOVERY_RECORD_NAME, &sealed, DISCOVERY_TTL_SECS)?;
+    build_discovery_slot_packet_with_nonce(k_backup, nonce, slot, None)
+}
+
+/// Build a `CD2` [`SignedPacket`] with explicit nonce and optional timestamp
+/// (used for deterministic tests and backdated re-announcement checks).
+///
+/// # Errors
+///
+/// [`PkarrError::PacketTooLarge`] if the signed packet reaches or exceeds 1,000 bytes.
+pub fn build_discovery_slot_packet_with_nonce(
+    k_backup: &[u8; 32],
+    nonce: [u8; 24],
+    slot: &DiscoverySlot,
+    timestamp: Option<Timestamp>,
+) -> Result<SignedPacket, PkarrError> {
+    let sealed = seal_discovery_slot(k_backup, nonce, slot)?;
+    let encoded = encode_base64url(&sealed);
+    if encoded.len() >= MAX_DISCOVERY_PACKET_BYTES {
+        return Err(PkarrError::PacketTooLarge {
+            size: encoded.len(),
+            limit: MAX_DISCOVERY_PACKET_BYTES,
+        });
+    }
+    let seed = slot_sign_seed(k_backup, slot.slot);
+    let packet = build_encoded_txt_packet(
+        &seed,
+        DISCOVERY_RECORD_NAME,
+        &encoded,
+        DISCOVERY_TTL_SECS,
+        timestamp,
+    )?;
+    let wire_len = packet.as_bytes().len();
+    if wire_len >= MAX_DISCOVERY_PACKET_BYTES {
+        return Err(PkarrError::PacketTooLarge {
+            size: wire_len,
+            limit: MAX_DISCOVERY_PACKET_BYTES,
+        });
+    }
+    Ok(packet)
+}
+
+/// Build, sign, and publish one [`DiscoverySlot`] to Pkarr, returning the
+/// signed packet so the phone can upload its opaque bytes to the gateway for
+/// hourly re-announcement.
+///
+/// # Errors
+///
+/// [`PkarrError`] if randomness, signing, budget enforcement, or publishing fails.
+pub async fn publish_discovery_slot(
+    k_backup: &[u8; 32],
+    slot: &DiscoverySlot,
+    pkarr: &PkarrClient,
+) -> Result<SignedPacket, PkarrError> {
+    let packet = build_discovery_slot_packet(k_backup, slot)?;
+    pkarr
+        .publish(&packet)
+        .await
+        .map_err(|error| PkarrError::Publish(error.to_string()))?;
+    Ok(packet)
+}
+
+/// Re-announce opaque [`SignedPacket::as_bytes`] bytes via Pkarr without any
+/// signing or decryption key.
+///
+/// # Errors
+///
+/// [`PkarrError`] if the bytes are not a valid signed packet or publishing fails.
+pub async fn publish_raw_discovery_packet(
+    packet_bytes: &[u8],
+    pkarr: &PkarrClient,
+) -> Result<(), PkarrError> {
+    let packet = parse_signed_packet_bytes(packet_bytes)?;
     pkarr
         .publish(&packet)
         .await
@@ -251,18 +374,21 @@ pub async fn publish_discovery(
     Ok(())
 }
 
-/// Resolve and decrypt the vault's [`DiscoveryRecord`] from Pkarr using only
-/// `k_backup` (derived from the member's 24 words). Returns `Ok(None)` when no
-/// discovery record has been published yet.
+/// Resolve and decrypt one [`DiscoverySlot`] (`0..8`) from Pkarr using only
+/// `k_backup`. Returns `Ok(None)` when the slot has no published packet.
 ///
 /// # Errors
 ///
-/// [`PkarrError`] on network or decryption failure.
-pub async fn resolve_discovery(
+/// [`PkarrError`] on invalid slot, network, or decryption failure.
+pub async fn resolve_discovery_slot(
     k_backup: &[u8; 32],
+    slot: u8,
     pkarr: &PkarrClient,
-) -> Result<Option<DiscoveryRecord>, PkarrError> {
-    let keypair = Keypair::from_secret_key(&discovery_sign_seed(k_backup));
+) -> Result<Option<DiscoverySlot>, PkarrError> {
+    if slot >= MAX_DISCOVERY_SLOTS {
+        return Err(DiscoveryError::InvalidSlot(slot).into());
+    }
+    let keypair = Keypair::from_secret_key(&slot_sign_seed(k_backup, slot));
     let packet = match pkarr
         .resolve(&keypair.public_key(), ResolvePolicy::NetworkOnly)
         .await
@@ -271,22 +397,63 @@ pub async fn resolve_discovery(
         Err(ResolveError::NotFound) => return Ok(None),
         Err(error) => return Err(PkarrError::Resolve(error.to_string())),
     };
-    let sealed = extract_txt_bytes(&packet, DISCOVERY_RECORD_NAME)
+    let sealed = extract_txt_base64url(&packet, DISCOVERY_RECORD_NAME)
         .ok_or(DiscoveryError::MalformedEnvelope)?;
-    Ok(Some(open_discovery(k_backup, &sealed)?))
+    Ok(Some(open_discovery_slot(k_backup, slot, &sealed)?))
+}
+
+/// Resolve and decrypt all populated `CD2` discovery slots (`0..MAX_DISCOVERY_SLOTS`)
+/// using only `k_backup`.
+///
+/// # Errors
+///
+/// [`PkarrError`] on network or decryption failure.
+pub async fn resolve_all_discovery_slots(
+    k_backup: &[u8; 32],
+    pkarr: &PkarrClient,
+) -> Result<Vec<DiscoverySlot>, PkarrError> {
+    let mut reads = tokio::task::JoinSet::new();
+    for slot in 0..MAX_DISCOVERY_SLOTS {
+        let client = pkarr.clone();
+        let key = *k_backup;
+        reads.spawn(async move { resolve_discovery_slot(&key, slot, &client).await });
+    }
+    let mut found = Vec::new();
+    let mut failure = None;
+    let mut answered = false;
+    while let Some(result) = reads.join_next().await {
+        match result {
+            Ok(Ok(slot)) => {
+                answered = true;
+                found.extend(slot);
+            }
+            Ok(Err(error)) => {
+                failure.get_or_insert(error);
+            }
+            Err(error) => {
+                failure.get_or_insert(PkarrError::Resolve(error.to_string()));
+            }
+        }
+    }
+    if !answered && let Some(error) = failure {
+        return Err(error);
+    }
+    found.sort_by_key(|record| record.slot);
+    Ok(found)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::discovery::{DISCOVERY_VERSION, DiscoveryGateway};
+    use crate::rules::discovery::DISCOVERY_VERSION;
     use crate::rules::ids::{GatewayId, Secret};
     use crate::rules::payload::PAYLOAD_VERSION;
 
     #[test]
-    fn signed_packet_round_trips_short_code_and_discovery_envelopes() {
+    fn signed_packet_round_trips_short_code_and_cd2_discovery_slot() {
         let code = ShortCode::generate([1, 2, 3, 4, 5]);
         let payload = PairPayload {
+            relay_custom: None,
             v: PAYLOAD_VERSION,
             gw: GatewayId::from_bytes([0xaa; 32]),
             relay: Some("https://relay.example.com/".to_owned()),
@@ -307,26 +474,78 @@ mod tests {
         assert_eq!(code.open_pair_payload(&extracted), Ok(payload));
 
         let k_backup = [0x44; 32];
-        let record = DiscoveryRecord {
+        let slot = DiscoverySlot {
             v: DISCOVERY_VERSION,
+            slot: 2,
             updated_ms: 1_800_000_000_000,
-            gateways: vec![DiscoveryGateway {
-                gw: GatewayId::from_bytes([0xcc; 32]),
-                relay: Some("https://relay.example.com/".to_owned()),
-                addrs: vec!["10.0.0.2:8443".to_owned()],
-                label: Some("Studio".to_owned()),
-            }],
+            active: true,
+            gw: GatewayId::from_bytes([0xcc; 32]),
+            relay_custom: false,
+            relay: Some("https://relay.example.com/".to_owned()),
+            addrs: vec!["10.0.0.2:8443".to_owned()],
         };
-        let sealed_disc = seal_discovery(&k_backup, [0x77; 24], &record);
-        let disc_packet = build_txt_packet(
-            &discovery_sign_seed(&k_backup),
-            DISCOVERY_RECORD_NAME,
-            &sealed_disc,
-            DISCOVERY_TTL_SECS,
-        )
-        .expect("builds discovery packet");
+        let disc_packet =
+            build_discovery_slot_packet_with_nonce(&k_backup, [0x77; 24], &slot, None)
+                .expect("builds CD2 discovery packet");
+        assert!(disc_packet.as_bytes().len() < MAX_DISCOVERY_PACKET_BYTES);
+        let reparsed = parse_signed_packet_bytes(disc_packet.as_bytes()).expect("reparses");
         let extracted_disc =
-            extract_txt_bytes(&disc_packet, DISCOVERY_RECORD_NAME).expect("extracts discovery");
-        assert_eq!(open_discovery(&k_backup, &extracted_disc), Ok(record));
+            extract_txt_base64url(&reparsed, DISCOVERY_RECORD_NAME).expect("extracts discovery");
+        assert_eq!(open_discovery_slot(&k_backup, 2, &extracted_disc), Ok(slot));
+    }
+
+    #[test]
+    fn worst_case_relay_and_announce_hints_fit_under_1000_byte_budget() {
+        let k_backup = [0x91; 32];
+        let slot = DiscoverySlot {
+            v: DISCOVERY_VERSION,
+            slot: 7,
+            updated_ms: 1_800_000_000_000,
+            active: true,
+            gw: GatewayId::from_bytes([0xde; 32]),
+            relay_custom: true,
+            relay: Some(
+                "https://relay-us-east-1.home-backup-gateway.centraid.example.com:8443/v1/relay"
+                    .to_owned(),
+            ),
+            addrs: vec![
+                "gateway-home-nas-01.tailnet-abc123.ts.net:8443".to_owned(),
+                "[2001:0db8:85a3:0000:0000:8a2e:0370:7334]:8443".to_owned(),
+                "192.168.100.250:8443".to_owned(),
+                "10.20.30.40:8443".to_owned(),
+                "backup.my-personal-domain.example.org:443".to_owned(),
+            ],
+        };
+        let packet = build_discovery_slot_packet_with_nonce(&k_backup, [0x22; 24], &slot, None)
+            .expect("worst-case realistic slot must fit under 1000 bytes");
+        assert!(
+            packet.as_bytes().len() < MAX_DISCOVERY_PACKET_BYTES,
+            "packet len {} >= {}",
+            packet.as_bytes().len(),
+            MAX_DISCOVERY_PACKET_BYTES
+        );
+        let extracted =
+            extract_txt_base64url(&packet, DISCOVERY_RECORD_NAME).expect("extracts TXT");
+        assert_eq!(open_discovery_slot(&k_backup, 7, &extracted), Ok(slot));
+    }
+
+    #[test]
+    fn oversized_discovery_slot_is_rejected_by_packet_budget() {
+        let k_backup = [0x92; 32];
+        let huge = DiscoverySlot {
+            v: DISCOVERY_VERSION,
+            slot: 0,
+            updated_ms: 1_800_000_000_000,
+            active: true,
+            gw: GatewayId::from_bytes([0xab; 32]),
+            relay_custom: true,
+            relay: Some(format!("https://{}.example.com/", "a".repeat(200))),
+            addrs: (0..12)
+                .map(|i| format!("very-long-gateway-hostname-{i:02}.internal.example.com:8443"))
+                .collect(),
+        };
+        let err = build_discovery_slot_packet_with_nonce(&k_backup, [0x33; 24], &huge, None)
+            .expect_err("oversized slot must be rejected");
+        assert!(matches!(err, PkarrError::PacketTooLarge { .. }), "{err:?}");
     }
 }

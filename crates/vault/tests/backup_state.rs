@@ -2,7 +2,7 @@
 //! constraint the code states written with raw SQL, and the crash a rename leaves behind.
 //! Counts and rows, never durations.
 
-use centraid_media::sealed::{Class, Digest, Name, PlaintextHash, Ref};
+use centraid_media::sealed::{Class, Digest, EncodingProfile, Name, PlaintextHash, Ref};
 use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::staging::{self, Staging};
 use centraid_vault::backup::state::{
@@ -41,7 +41,7 @@ fn refused(connection: &Connection, sql: &str, params: impl rusqlite::Params) ->
 }
 
 #[test]
-fn the_schema_has_no_outbox_and_one_rung() {
+fn the_device_ladder_keeps_pending_discovery_removals() {
     let (_dir, state) = open();
     let connection = state.connection();
     let mut tables: Vec<String> = connection
@@ -58,13 +58,16 @@ fn the_schema_has_no_outbox_and_one_rung() {
             "blob_chunk",
             "device",
             "dirty_range",
+            "discovery_removal",
             "gateway",
             "local_bytes",
             "node",
+            "pinned_checkpoint",
+            "sqlite_sequence",
             "staged",
             "undone"
         ],
-        "pairings, what each confirmed, the node cache, staging, the device row, folded dirty ranges, undone names, local bytes and blob chunk refs"
+        "pairings, what each confirmed, the node cache, pinned checkpoints, staging, the device row, folded dirty ranges, undone names, local bytes and blob chunk refs"
     );
     assert!(!tables.iter().any(|table| table.contains("outbox")));
     let (application_id, version): (i64, i64) = (
@@ -75,7 +78,7 @@ fn the_schema_has_no_outbox_and_one_rung() {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("version"),
     );
-    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 1));
+    assert_eq!((application_id, version), (STATE_APPLICATION_ID, 2));
     assert_eq!(STATE_APPLICATION_ID, 0x4342_5332);
 }
 
@@ -390,7 +393,7 @@ fn a_file_that_is_not_ours_or_is_newer_is_refused() {
     drop(DeviceState::open(&newer).expect("founds"));
     Connection::open(&newer)
         .expect("opens")
-        .pragma_update(None, "user_version", 2)
+        .pragma_update(None, "user_version", 3)
         .expect("a later rung");
     assert!(DeviceState::open(&newer).is_err());
 }
@@ -632,12 +635,14 @@ fn gateway_notes_blob_chunks_and_dirty_ranges_round_trip() {
         digest: Digest::of(b"thumb"),
         len: 120,
         class: Class::Thumbnails,
+        profile: EncodingProfile::Raw,
     };
     let orig_ref = Ref {
         name: name(11),
         digest: Digest::of(b"orig"),
         len: 4096,
         class: Class::Originals,
+        profile: EncodingProfile::Raw,
     };
     assert!(
         state

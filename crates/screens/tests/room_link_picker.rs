@@ -272,7 +272,7 @@ fn staged_file_picker_adds_a_real_homed_attachment_with_undo() {
         let done = handle.command(command, &input, key).expect("seed command");
         assert_eq!(done.status, centraid_vault::CommandStatus::Executed);
     }
-    let note = open(&handle, &format!("notes/note/{NOTE}"));
+    let note = open(&handle, &format!("notes/note/{NOTE}/attachments"));
     let chosen = send_response(&handle, note.instance, tap("attach/add/file"));
     let effect = chosen
         .effects

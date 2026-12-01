@@ -17,6 +17,7 @@ use crate::strings::{Locale, docs as words, fill, home as home_words, shared};
 
 pub const DOCS: &str = "docs";
 pub const FOLDERS: &str = "docs/folders";
+pub const STARRED: &str = "docs/starred";
 pub const FOLLOWED: &str = "docs/followed";
 pub const ADD_SHEET: &str = "docs/add";
 pub const NEW_FOLDER: &str = "docs/folders/new";
@@ -26,9 +27,1185 @@ pub const TRASH: &str = "docs/trash";
 const EN: Locale = Locale::En;
 const MAX_NAME_CHARS: usize = 200;
 const MAX_BODY_CHARS: usize = 60_000;
-const FILTER_STARRED: &str = "filter/starred";
-const SORT_UPDATED: &str = "sort/updated";
-const SORT_TITLE: &str = "sort/title";
+const MAX_FOLDER_DEPTH: usize = 8;
+const DAY_MS: i64 = 86_400_000;
+
+const TYPE_FILTERS: [(&str, &str); 5] = [
+    ("type/pdf", "application/pdf"),
+    ("type/image", "image/"),
+    ("type/text", "text/"),
+    ("type/audio", "audio/"),
+    ("type/video", "video/"),
+];
+const MODIFIED_FILTERS: [(&str, i64); 3] = [
+    ("modified/week", 7),
+    ("modified/month", 30),
+    ("modified/year", 365),
+];
+const LABEL_FILTER: &str = "label/";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Newest,
+    Oldest,
+    NameAz,
+    NameZa,
+}
+
+impl Sort {
+    const ALL: [Self; 4] = [Self::Newest, Self::Oldest, Self::NameAz, Self::NameZa];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Newest => "sort/changed-newest",
+            Self::Oldest => "sort/changed-oldest",
+            Self::NameAz => "sort/name-az",
+            Self::NameZa => "sort/name-za",
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::Newest => words::sort_changed_newest(EN),
+            Self::Oldest => words::sort_changed_oldest(EN),
+            Self::NameAz => words::sort_name_az(EN),
+            Self::NameZa => words::sort_name_za(EN),
+        }
+    }
+
+    fn read(self) -> &'static Read<reads::DocRow> {
+        match self {
+            Self::Newest => &reads::LIBRARY,
+            Self::Oldest => &reads::LIBRARY_OLDEST,
+            Self::NameAz => &reads::LIBRARY_BY_TITLE,
+            Self::NameZa => &reads::LIBRARY_BY_TITLE_DESC,
+        }
+    }
+}
+
+fn type_label(id: &str) -> String {
+    match id {
+        "type/pdf" => words::type_pdf(EN),
+        "type/image" => words::type_image(EN),
+        "type/text" => words::type_text(EN),
+        "type/audio" => words::type_audio(EN),
+        "type/video" => words::type_video(EN),
+        _ => words::type_any(EN),
+    }
+}
+
+fn modified_label(id: &str) -> String {
+    match id {
+        "modified/week" => words::modified_week(EN),
+        "modified/month" => words::modified_month(EN),
+        "modified/year" => words::modified_year(EN),
+        _ => words::modified_any(EN),
+    }
+}
+
+fn when(door: &dyn Door, iso: &str) -> String {
+    let local = door.wall_time(iso).unwrap_or_else(|| iso.to_owned());
+    let Some(day) = local.get(..10) else {
+        return iso.to_owned();
+    };
+    let today = door.today();
+    if day == today {
+        shared::today(EN)
+    } else if crate::kit::civil::plus_days(&today, -1).as_deref() == Some(day) {
+        shared::yesterday(EN)
+    } else {
+        crate::kit::civil::short_date(EN, day)
+    }
+}
+
+fn kind_icon(kind: super::doc_kind::Kind) -> &'static str {
+    use super::doc_kind::Kind;
+    match kind {
+        Kind::Image => "Image",
+        Kind::Video => "Video",
+        Kind::Audio => "Music",
+        Kind::Spreadsheet => "Table",
+        Kind::Pdf | Kind::Presentation | Kind::Document | Kind::Other => "FileText",
+    }
+}
+
+fn badge(media_type: &str, title: &str) -> String {
+    super::doc_kind::extension_of(title)
+        .or_else(|| super::doc_kind::extension_for(media_type))
+        .map_or_else(
+            || super::doc_kind::kind_of(media_type, title).name(EN),
+            |ext| ext.to_ascii_uppercase(),
+        )
+}
+
+fn file_name(title: &str, media_type: &str) -> String {
+    if super::doc_kind::extension_of(title).is_some() {
+        return title.to_owned();
+    }
+    match super::doc_kind::extension_for(media_type) {
+        Some(ext) => format!("{title}.{ext}"),
+        None => title.to_owned(),
+    }
+}
+
+fn kind_size(media_type: &str, title: &str, size: i64) -> String {
+    fill(
+        &shared::footer_kind_size(EN),
+        &[
+            ("kind", &badge(media_type, title)),
+            ("size", &format_bytes(size)),
+        ],
+    )
+}
+
+fn folder_path(b: &mut Build<'_>, folder: &str) -> Vec<(String, String)> {
+    let mut path = Vec::new();
+    let mut next = Some(folder.to_owned());
+    while let Some(id) = next.take() {
+        if path.len() >= MAX_FOLDER_DEPTH {
+            break;
+        }
+        let Some(meta) = b
+            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next())
+            .filter(|meta| meta.kind == "folder")
+        else {
+            break;
+        };
+        next = meta.parent_id.clone();
+        path.push((meta.id, meta.title));
+    }
+    path.reverse();
+    path
+}
+
+fn breadcrumb<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    names.into_iter().fold(words::title(EN), |trail, name| {
+        fill(
+            &words::breadcrumb(EN),
+            &[("parent", &trail), ("child", name)],
+        )
+    })
+}
+
+fn docs_in(b: &mut Build<'_>, folder: &str) -> u64 {
+    b.run(
+        &entity_reads::HELD_COUNTS,
+        &Args::new().text("home", folder),
+    )
+    .map(|answer| {
+        answer
+            .rows
+            .iter()
+            .filter(|held| held.kind == "document")
+            .map(|held| held.count.max(0) as u64)
+            .sum()
+    })
+    .unwrap_or(0)
+}
+
+fn docs_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
+    let follow_rows = super::follow::items(b, "files");
+    let sel = &mut b.sel;
+    let tabs = vec![
+        frame::tab(
+            sel,
+            "tab/recents",
+            &words::tab_recents(EN),
+            "Clock",
+            active_tab == DOCS,
+        ),
+        frame::tab(
+            sel,
+            "tab/browse",
+            &words::tab_browse(EN),
+            "Folder",
+            active_tab == FOLDERS,
+        ),
+        frame::tab(
+            sel,
+            "tab/starred",
+            &words::tab_starred(EN),
+            "Star",
+            active_tab == STARRED,
+        ),
+    ];
+    let more_items = vec![
+        super::more::row(
+            sel,
+            "more/followed",
+            &words::more_followed(EN),
+            &words::more_followed_meta(EN),
+            "Folder",
+            Handler::Open(FOLLOWED.to_owned()),
+        ),
+        super::more::row(
+            sel,
+            "more/export",
+            &words::more_export(EN),
+            &words::more_export_meta(EN),
+            "Upload",
+            Handler::Tag("more:export".to_owned()),
+        ),
+        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
+    ];
+    let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
+    let mut band = frame::band(
+        tabs,
+        Some(Handler::Tag("nav:home".to_owned())),
+        Some(Handler::SearchOpen),
+        sel,
+    );
+    band.more_selector_id = sel.anchor("band/more");
+    band.more = Some(more_menu);
+    band
+}
+
+fn handle_more_or_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
+    if let Some(outcome) = super::follow::handle(e, tag) {
+        return Some(outcome);
+    }
+    match tag {
+        "nav:home" => Some(Outcome::replace(super::shell::HOME)),
+        "tab:tab/recents" => Some(Outcome::replace(DOCS)),
+        "tab:tab/browse" => Some(Outcome::replace(FOLDERS)),
+        "tab:tab/starred" => Some(Outcome::replace(STARRED)),
+        "more:export" => Some(super::export::ask(
+            "document.export_zip",
+            json!({}),
+            &shared::owner_reason_export(EN),
+        )),
+        _ => None,
+    }
+}
+
+fn share_doc(e: &mut Event<'_>, id: &str) -> Outcome {
+    let Ok(reader) = e.door.reader() else {
+        return Outcome::refuse(&shared::read_failed(EN));
+    };
+    let detail = match reader.run(&reads::BY_ID, &Args::new().text("id", id)) {
+        Ok(answer) => answer.rows.into_iter().next(),
+        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
+    };
+    let Some(doc) = detail else {
+        return Outcome::refuse(&words::not_found(EN));
+    };
+    super::export::share(
+        &doc.title,
+        "document",
+        doc.body_text.as_deref(),
+        &words::shared(EN),
+    )
+}
+
+fn star_act(id: &str, starred: bool) -> Act {
+    let verb = if starred {
+        "flag.clear/starred"
+    } else {
+        "flag.set/starred"
+    };
+    Act::new(verb, json!({ "flag": "starred", "ids": [id] }))
+}
+
+fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomMenu {
+    let id = &doc.id;
+    let mut trash = blocks::menu_item(
+        sel,
+        &format!("{prefix}/{id}/menu/trash"),
+        &shared::trash_move(EN),
+        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+    );
+    trash.destructive = true;
+    let star_label = if doc.starred {
+        words::menu_unstar(EN)
+    } else {
+        words::menu_star(EN)
+    };
+    let items = vec![
+        blocks::menu_item(
+            sel,
+            &format!("{prefix}/{id}/menu/open"),
+            &words::menu_open(EN),
+            Handler::Open(format!("docs/doc/{id}")),
+        ),
+        blocks::menu_item(
+            sel,
+            &format!("{prefix}/{id}/menu/star"),
+            &star_label,
+            Handler::Act(star_act(id, doc.starred)),
+        ),
+        blocks::menu_item(
+            sel,
+            &format!("{prefix}/{id}/menu/share"),
+            &words::menu_share(EN),
+            Handler::Tag(format!("share:{id}")),
+        ),
+        blocks::menu_item(
+            sel,
+            &format!("{prefix}/{id}/menu/select"),
+            &words::menu_select(EN),
+            Handler::SelectMode(true),
+        ),
+        trash,
+    ];
+    blocks::menu(
+        &format!("{prefix}/{id}/menu"),
+        vec![blocks::menu_section("", items)],
+        sel,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowStyle {
+    Library,
+    InFolder,
+}
+
+fn build_doc_row(
+    door: &dyn Door,
+    sel: &mut Sel,
+    doc: &reads::DocRow,
+    style: RowStyle,
+    selecting: bool,
+    selected: bool,
+) -> wire::RoomBlock {
+    let prefix = "doc";
+    let id = &doc.id;
+    let tap = if selecting {
+        Handler::Pick(id.clone())
+    } else {
+        Handler::Open(format!("docs/doc/{id}"))
+    };
+    let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &doc.title, tap).selected(selected);
+    row = match style {
+        RowStyle::Library => {
+            let glyph = kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title));
+            row.meta(&fill(
+                &shared::footer_kind_size(EN),
+                &[
+                    ("kind", &when(door, &doc.at)),
+                    ("size", &format_bytes(doc.size)),
+                ],
+            ))
+            .mark(blocks::glyph_mark(glyph, "docs"))
+        }
+        RowStyle::InFolder => row.trailing(
+            &kind_size(&doc.media_type, &doc.title, doc.size),
+            wire::RoomTone::Neutral,
+        ),
+    };
+    if !selecting {
+        let menu = doc_row_menu(sel, prefix, doc);
+        row = row.menu(menu).swipe(
+            sel,
+            &format!("{prefix}/{id}/swipe"),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+        );
+    }
+    row.into_block()
+}
+
+fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let mut trash = blocks::menu_item(
+        sel,
+        "selection/trash",
+        &shared::trash_move(EN),
+        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+    );
+    trash.destructive = true;
+    vec![
+        blocks::menu_item(
+            sel,
+            "selection/organize",
+            &shared::organize(EN),
+            Handler::Open(super::organize::route(ids)),
+        ),
+        blocks::menu_item(
+            sel,
+            "selection/star",
+            &words::menu_star(EN),
+            Handler::Act(Act::new(
+                "flag.set/starred",
+                json!({ "flag": "starred", "ids": ids }),
+            )),
+        ),
+        trash,
+    ]
+}
+
+fn add_key(room: frame::Frame, sel: &mut Sel, route: String) -> frame::Frame {
+    room.key(
+        sel,
+        "header/add",
+        wire::RoomKeyRole::Add,
+        "Plus",
+        &words::add_menu(EN),
+        Handler::Open(route),
+    )
+}
+
+struct Filters {
+    media_type: &'static str,
+    since_ms: i64,
+    label: String,
+}
+
+impl Filters {
+    fn of(ui: &super::ui::Ui, now_ms: i64) -> Self {
+        let media_type = TYPE_FILTERS
+            .iter()
+            .find(|(id, _)| ui.is_filtered(id))
+            .map_or("", |(_, prefix)| prefix);
+        let since_ms = MODIFIED_FILTERS
+            .iter()
+            .find(|(id, _)| ui.is_filtered(id))
+            .map_or(0, |(_, days)| now_ms.saturating_sub(days * DAY_MS));
+        Self {
+            media_type,
+            since_ms,
+            label: String::new(),
+        }
+    }
+
+    fn args(&self) -> Args {
+        Args::new()
+            .int("since", self.since_ms)
+            .text("mt", self.media_type)
+            .text("label", self.label.clone())
+    }
+}
+
+/// The shell keys menu rows by id: without one, three submenus draw as the first.
+fn group(
+    sel: &mut Sel,
+    id: &str,
+    label: &str,
+    items: Vec<wire::RoomMenuItem>,
+) -> wire::RoomMenuItem {
+    wire::RoomMenuItem {
+        selector_id: sel.anchor(id),
+        ..blocks::submenu(label, items)
+    }
+}
+
+fn choice(sel: &mut Sel, id: &str, label: &str, on: bool) -> wire::RoomMenuItem {
+    let mut item = blocks::menu_item(sel, id, label, Handler::Tag(format!("pick:{id}")));
+    item.checked = on;
+    item
+}
+
+struct DocsList {
+    loaded: usize,
+    sort: Sort,
+    labels: Vec<(String, String)>,
+}
+
+impl Default for DocsList {
+    fn default() -> Self {
+        Self {
+            loaded: 50,
+            sort: Sort::Newest,
+            labels: Vec::new(),
+        }
+    }
+}
+
+impl DocsList {
+    fn filter_menu(&self, b: &mut Build<'_>) -> wire::RoomMenu {
+        let type_on = TYPE_FILTERS
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|id| b.ui.is_filtered(id));
+        let mut types = vec![choice(
+            &mut b.sel,
+            "type/any",
+            &words::type_any(EN),
+            type_on.is_none(),
+        )];
+        for (id, _) in TYPE_FILTERS {
+            let on = b.ui.is_filtered(id);
+            types.push(choice(&mut b.sel, id, &type_label(id), on));
+        }
+        let modified_on = MODIFIED_FILTERS
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|id| b.ui.is_filtered(id));
+        let mut modified = vec![choice(
+            &mut b.sel,
+            "modified/any",
+            &words::modified_any(EN),
+            modified_on.is_none(),
+        )];
+        for (id, _) in MODIFIED_FILTERS {
+            let on = b.ui.is_filtered(id);
+            modified.push(choice(&mut b.sel, id, &modified_label(id), on));
+        }
+        let label_on = self
+            .labels
+            .iter()
+            .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")));
+        let label_name = label_on.map_or_else(|| words::label_any(EN), |(_, title)| title.clone());
+        let mut labels = vec![choice(
+            &mut b.sel,
+            "label/any",
+            &words::label_any(EN),
+            label_on.is_none(),
+        )];
+        for (id, title) in &self.labels {
+            let key = format!("{LABEL_FILTER}{id}");
+            let on = b.ui.is_filtered(&key);
+            labels.push(choice(&mut b.sel, &key, title, on));
+        }
+        let sorts: Vec<_> = Sort::ALL
+            .into_iter()
+            .map(|sort| {
+                let mut item = blocks::menu_item(
+                    &mut b.sel,
+                    sort.id(),
+                    &sort.label(),
+                    Handler::Tag(sort.id().to_owned()),
+                );
+                item.checked = self.sort == sort;
+                item
+            })
+            .collect();
+        blocks::menu(
+            "docs-filter-menu",
+            vec![
+                blocks::menu_section(
+                    "",
+                    vec![
+                        group(
+                            &mut b.sel,
+                            "filter/type",
+                            &fill(
+                                &words::filter_type(EN),
+                                &[("value", &type_label(type_on.unwrap_or("")))],
+                            ),
+                            types,
+                        ),
+                        group(
+                            &mut b.sel,
+                            "filter/modified",
+                            &fill(
+                                &words::filter_modified(EN),
+                                &[("value", &modified_label(modified_on.unwrap_or("")))],
+                            ),
+                            modified,
+                        ),
+                        group(
+                            &mut b.sel,
+                            "filter/label",
+                            &fill(&words::filter_label(EN), &[("value", &label_name)]),
+                            labels,
+                        ),
+                    ],
+                ),
+                blocks::menu_section(&words::filter_section_sort(EN), sorts),
+            ],
+            &mut b.sel,
+        )
+    }
+
+    fn pick(&self, e: &mut Event<'_>, id: &str) {
+        let group: Vec<String> = if id.starts_with("type/") {
+            TYPE_FILTERS
+                .iter()
+                .map(|(id, _)| (*id).to_owned())
+                .collect()
+        } else if id.starts_with("modified/") {
+            MODIFIED_FILTERS
+                .iter()
+                .map(|(id, _)| (*id).to_owned())
+                .collect()
+        } else {
+            self.labels
+                .iter()
+                .map(|(label, _)| format!("{LABEL_FILTER}{label}"))
+                .collect()
+        };
+        for other in &group {
+            if other != id && e.ui.is_filtered(other) {
+                e.ui.toggle_filter(other);
+            }
+        }
+        if group.iter().any(|known| known == id) && !e.ui.is_filtered(id) {
+            e.ui.toggle_filter(id);
+        }
+    }
+}
+
+impl RoomScreen for DocsList {
+    fn key(&self) -> String {
+        DOCS.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let term = b.ui.search_term().trim().to_owned();
+        self.labels = b
+            .run(&centraid_domain::apps::notes::TAGS, &Args::new())
+            .map(|answer| {
+                answer
+                    .rows
+                    .into_iter()
+                    .map(|tag| (tag.id, tag.title))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut filters = Filters::of(b.ui, b.door.now_ms());
+        filters.label = self
+            .labels
+            .iter()
+            .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")))
+            .map(|(id, _)| id.clone())
+            .unwrap_or_default();
+        let answer = match load_pages(b, self.sort.read(), &filters.args(), self.loaded) {
+            Ok(answer) => answer,
+            Err(err) => {
+                return room(wire::RoomKind::AppPlace, DOCS)
+                    .title(&words::recents_title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let total = b
+            .run(&reads::LIBRARY_COUNT, &Args::new())
+            .ok()
+            .and_then(|answer| answer.rows.first().copied())
+            .unwrap_or(0);
+        let rows = answer.rows;
+
+        if !term.is_empty()
+            && let Err(sentence) = search_view::load(b.ui, b.door, &["document", "folder"], &term)
+        {
+            return room(wire::RoomKind::AppPlace, DOCS)
+                .title(&words::recents_title(EN))
+                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                .build();
+        }
+
+        let ids: Vec<String> = if term.is_empty() {
+            rows.iter().map(|r| r.id.clone()).collect()
+        } else {
+            b.ui.search_hits().iter().map(|r| r.id.clone()).collect()
+        };
+        b.ui.list(ids);
+
+        let selecting = b.ui.selecting();
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let filter_menu = self.filter_menu(b);
+
+        let mut content = Vec::new();
+        if !term.is_empty() {
+            content = search_view::rows(&mut b.sel, b.ui, selecting);
+            if content.is_empty() {
+                let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
+                content.push(blocks::empty(
+                    glyph("Search", "docs"),
+                    &words::empty_search_title(EN),
+                    &body,
+                    None,
+                ));
+            }
+        } else if rows.is_empty() && b.ui.filtering() {
+            content.push(blocks::empty(
+                glyph("FileText", "docs"),
+                &words::empty_filtered_title(EN),
+                &words::empty_filtered_body(EN),
+                None,
+            ));
+        } else if rows.is_empty() {
+            let add_label = words::add_document(EN);
+            content.push(first::first_open(
+                b,
+                first::FirstOpen {
+                    app: "docs",
+                    icon: "FileText",
+                    hue: "docs",
+                    sentence: home_words::first_open_docs(EN),
+                    action: Some((Handler::Open(ADD_SHEET.to_owned()), add_label)),
+                    tail: first::Tail::None,
+                    refused: None,
+                },
+            ));
+        } else {
+            let docs: Vec<_> = rows
+                .iter()
+                .map(|row| {
+                    let on = b.ui.is_picked(&row.id);
+                    build_doc_row(b.door, &mut b.sel, row, RowStyle::Library, selecting, on)
+                })
+                .collect();
+            let mut sec = blocks::section(&mut b.sel, "section/documents", "").blocks(docs);
+            if answer.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/documents/more");
+            }
+            content.push(sec.into_block());
+        }
+
+        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
+        let band = docs_band(b, DOCS);
+        let place = room(wire::RoomKind::AppPlace, DOCS)
+            .title(&words::recents_title(EN))
+            .subtitle(&if total > 0 {
+                words::recents_count(EN, u64::try_from(total).unwrap_or(0))
+            } else {
+                String::new()
+            })
+            .filter(&mut b.sel, filter_menu, b.ui);
+        let mut built = add_key(place, &mut b.sel, ADD_SHEET.to_owned())
+            .band(band)
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
+            .ready(content)
+            .build();
+        if let Some(search) = built.search.as_mut() {
+            search_view::decorate(&mut b.sel, search, b.ui);
+        }
+        built
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(out) = super::export::handle(e, tag, input) {
+            return out;
+        }
+        if let Some(out) = handle_more_or_nav(e, tag) {
+            return out;
+        }
+        if let Some(id) = tag.strip_prefix("pick:") {
+            self.pick(e, id);
+            self.loaded = 50;
+            return Outcome::default();
+        }
+        if let Some(sort) = Sort::ALL.into_iter().find(|sort| sort.id() == tag) {
+            self.sort = sort;
+            self.loaded = 50;
+            return Outcome::default();
+        }
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
+        if let Some(id) = tag.strip_prefix("share:") {
+            return share_doc(e, id);
+        }
+        Outcome::default()
+    }
+}
+
+struct StarredList {
+    loaded: usize,
+}
+
+impl RoomScreen for StarredList {
+    fn key(&self) -> String {
+        STARRED.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let answer = match load_pages(b, &reads::STARRED, &Args::new(), self.loaded) {
+            Ok(answer) => answer,
+            Err(err) => {
+                return room(wire::RoomKind::AppPlace, STARRED)
+                    .title(&words::starred_title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        let total = b
+            .run(&reads::STARRED_COUNT, &Args::new())
+            .ok()
+            .and_then(|answer| answer.rows.first().copied())
+            .map_or(0, |n| u64::try_from(n).unwrap_or(0));
+        let selecting = b.ui.selecting();
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let content = if answer.rows.is_empty() {
+            vec![blocks::empty(
+                glyph("Star", "docs"),
+                &words::empty_starred_title(EN),
+                &words::empty_starred_body(EN),
+                None,
+            )]
+        } else {
+            let docs: Vec<_> = answer
+                .rows
+                .iter()
+                .map(|row| {
+                    let on = b.ui.is_picked(&row.id);
+                    build_doc_row(b.door, &mut b.sel, row, RowStyle::Library, selecting, on)
+                })
+                .collect();
+            let mut sec = blocks::section(&mut b.sel, "section/starred", "").blocks(docs);
+            if answer.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/starred/more");
+            }
+            vec![sec.into_block()]
+        };
+        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
+        let band = docs_band(b, STARRED);
+        let place = room(wire::RoomKind::AppPlace, STARRED)
+            .title(&words::starred_title(EN))
+            .subtitle(&words::docs_count(EN, total));
+        add_key(place, &mut b.sel, ADD_SHEET.to_owned())
+            .band(band)
+            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if let Some(out) = handle_more_or_nav(e, tag) {
+            return out;
+        }
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
+        if let Some(id) = tag.strip_prefix("share:") {
+            return share_doc(e, id);
+        }
+        Outcome::default()
+    }
+}
+
+struct AddDocSheet {
+    folder_id: Option<String>,
+}
+
+impl RoomScreen for AddDocSheet {
+    fn key(&self) -> String {
+        match &self.folder_id {
+            Some(id) => format!("docs/add/in/{id}"),
+            None => ADD_SHEET.to_owned(),
+        }
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let text_route = match &self.folder_id {
+            Some(id) => format!("docs/new-text/in/{id}"),
+            None => NEW_TEXT.to_owned(),
+        };
+        let folder_route = match &self.folder_id {
+            Some(id) => format!("docs/folders/new/in/{id}"),
+            None => NEW_FOLDER.to_owned(),
+        };
+        let menu = blocks::menu(
+            "add/menu",
+            vec![blocks::menu_section(
+                "",
+                vec![
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "add/scan",
+                        &words::add_scan(EN),
+                        Handler::Tag("scan".to_owned()),
+                    ),
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "add/file",
+                        &words::add_choose_file(EN),
+                        Handler::Tag("file".to_owned()),
+                    ),
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "add/text",
+                        &words::add_text_doc(EN),
+                        Handler::Open(text_route),
+                    ),
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "add/folder",
+                        &words::add_folder(EN),
+                        Handler::Open(folder_route),
+                    ),
+                ],
+            )],
+            &mut b.sel,
+        );
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&words::add_menu(EN))
+            .ready(vec![blocks::menu_block(menu)])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::attachments::handle(e, tag, input) {
+            return outcome;
+        }
+        match tag {
+            "scan" => super::attachments::ask("scan", self.folder_id.as_deref().unwrap_or("")),
+            "file" => super::attachments::ask("file", self.folder_id.as_deref().unwrap_or("")),
+            _ => Outcome::default(),
+        }
+    }
+}
+
+fn folder_row(b: &mut Build<'_>, folder: &reads::FolderRow, with_menu: bool) -> wire::RoomBlock {
+    let id = folder.id.clone();
+    let count = words::docs_count(EN, docs_in(b, &id));
+    let mut row = blocks::row(
+        &mut b.sel,
+        &format!("folder/{id}"),
+        &folder.title,
+        Handler::Open(format!("docs/folder/{id}")),
+    )
+    .meta(&count)
+    .mark(blocks::glyph_mark("Folder", "docs"));
+    if with_menu {
+        let mut trash = blocks::menu_item(
+            &mut b.sel,
+            &format!("folder/{id}/menu/trash"),
+            &shared::trash_move(EN),
+            Handler::Open(format!("docs/folder/{id}/trash-confirm")),
+        );
+        trash.destructive = true;
+        let menu = blocks::menu(
+            &format!("folder/{id}/menu"),
+            vec![blocks::menu_section(
+                "",
+                vec![
+                    blocks::menu_item(
+                        &mut b.sel,
+                        &format!("folder/{id}/menu/open"),
+                        &words::menu_open(EN),
+                        Handler::Open(format!("docs/folder/{id}")),
+                    ),
+                    trash,
+                ],
+            )],
+            &mut b.sel,
+        );
+        row = row.menu(menu);
+    }
+    row.into_block()
+}
+
+struct FoldersList {
+    loaded: usize,
+}
+
+impl RoomScreen for FoldersList {
+    fn key(&self) -> String {
+        FOLDERS.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let folders = match b.run(&reads::FOLDERS, &Args::new()) {
+            Ok(answer) => answer.rows,
+            Err(err) => {
+                return room(wire::RoomKind::AppPlace, FOLDERS)
+                    .title(&words::browse_title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let loose = match load_pages(b, &reads::TOP_LEVEL, &Args::new(), self.loaded) {
+            Ok(answer) => answer,
+            Err(err) => {
+                return room(wire::RoomKind::AppPlace, FOLDERS)
+                    .title(&words::browse_title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let mut content = Vec::new();
+        if folders.is_empty() && loose.rows.is_empty() {
+            let add = blocks::action(
+                &mut b.sel,
+                "empty/add",
+                &words::add_folder(EN),
+                "FolderPlus",
+                Handler::Open(NEW_FOLDER.to_owned()),
+            );
+            content.push(blocks::empty(
+                glyph("Folder", "docs"),
+                &words::empty_folders_title(EN),
+                &words::empty_folders_body(EN),
+                Some(add),
+            ));
+        } else {
+            if !folders.is_empty() {
+                let rows: Vec<_> = folders.iter().map(|f| folder_row(b, f, true)).collect();
+                content.push(
+                    blocks::section(&mut b.sel, "section/folders", &words::section_folders(EN))
+                        .blocks(rows)
+                        .into_block(),
+                );
+            }
+            if !loose.rows.is_empty() {
+                let rows: Vec<_> = loose
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        build_doc_row(b.door, &mut b.sel, row, RowStyle::Library, false, false)
+                    })
+                    .collect();
+                let mut sec = blocks::section(
+                    &mut b.sel,
+                    "section/documents",
+                    &words::section_documents(EN),
+                )
+                .blocks(rows);
+                if loose.next.is_some() {
+                    sec = sec.next_page(&mut b.sel, "section/documents/more");
+                }
+                content.push(sec.into_block());
+            }
+        }
+        let band = docs_band(b, FOLDERS);
+        let place = room(wire::RoomKind::AppPlace, FOLDERS)
+            .title(&words::browse_title(EN))
+            .subtitle(&words::folders_count(EN, folders.len() as u64));
+        add_key(place, &mut b.sel, ADD_SHEET.to_owned())
+            .band(band)
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if let Some(out) = handle_more_or_nav(e, tag) {
+            return out;
+        }
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
+        if let Some(id) = tag.strip_prefix("share:") {
+            return share_doc(e, id);
+        }
+        Outcome::default()
+    }
+}
+
+struct FolderDetail {
+    id: String,
+    loaded: usize,
+}
+
+impl RoomScreen for FolderDetail {
+    fn key(&self) -> String {
+        format!("docs/folder/{}", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let path = folder_path(b, &self.id);
+        let Some((_, title)) = path.last().cloned() else {
+            return room(wire::RoomKind::PushedPage, &self.key())
+                .title(&words::browse_title(EN))
+                .back(&mut b.sel, &words::browse_title(EN))
+                .ready(vec![blocks::empty(
+                    glyph("Folder", "docs"),
+                    &words::folder_not_found(EN),
+                    "",
+                    None,
+                )])
+                .build();
+        };
+        let parent = path
+            .len()
+            .checked_sub(2)
+            .and_then(|i| path.get(i))
+            .map_or_else(|| words::browse_title(EN), |(_, name)| name.clone());
+
+        let subfolders = b
+            .run(&reads::SUBFOLDERS, &Args::new().text("folder", &self.id))
+            .map(|a| a.rows)
+            .unwrap_or_default();
+        let docs = match load_pages(
+            b,
+            &reads::IN_FOLDER,
+            &Args::new().text("folder", &self.id),
+            self.loaded,
+        ) {
+            Ok(answer) => answer,
+            Err(err) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&title)
+                    .back(&mut b.sel, &parent)
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+
+        let add_in_folder = format!("docs/add/in/{}", self.id);
+        let mut content = Vec::new();
+        if subfolders.is_empty() && docs.rows.is_empty() {
+            let add = blocks::action(
+                &mut b.sel,
+                "empty/add",
+                &words::add_menu(EN),
+                "",
+                Handler::Open(add_in_folder.clone()),
+            );
+            content.push(blocks::empty(
+                glyph("Folder", "docs"),
+                &words::empty_folder_title(EN),
+                &words::empty_folder_body(EN),
+                Some(add),
+            ));
+        } else {
+            if !subfolders.is_empty() {
+                let rows: Vec<_> = subfolders.iter().map(|f| folder_row(b, f, true)).collect();
+                content.push(
+                    blocks::section(&mut b.sel, "section/folders", "")
+                        .blocks(rows)
+                        .into_block(),
+                );
+            }
+            if !docs.rows.is_empty() {
+                let rows: Vec<_> = docs
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        build_doc_row(b.door, &mut b.sel, row, RowStyle::InFolder, false, false)
+                    })
+                    .collect();
+                let mut sec = blocks::section(&mut b.sel, "section/documents", "").blocks(rows);
+                if docs.next.is_some() {
+                    sec = sec.next_page(&mut b.sel, "section/documents/more");
+                }
+                content.push(sec.into_block());
+            }
+        }
+
+        let count = docs_in(b, &self.id);
+        let trail = breadcrumb(path.iter().map(|(_, name)| name.as_str()));
+        let subtitle = if subfolders.is_empty() && docs.rows.is_empty() {
+            trail
+        } else {
+            fill(
+                &words::folder_subtitle(EN),
+                &[("path", &trail), ("count", &words::docs_count(EN, count))],
+            )
+        };
+        let page = room(wire::RoomKind::PushedPage, &self.key())
+            .title(&title)
+            .subtitle(&subtitle)
+            .back(&mut b.sel, &parent);
+        add_key(page, &mut b.sel, add_in_folder)
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
+        if let Some(id) = tag.strip_prefix("share:") {
+            return share_doc(e, id);
+        }
+        Outcome::default()
+    }
+}
 
 fn load_pages<R: 'static>(
     b: &mut Build<'_>,
@@ -57,7 +1234,8 @@ fn load_pages<R: 'static>(
 pub fn registry() -> Registry {
     Registry::new()
         .exact(DOCS, || Box::new(DocsList::default()))
-        .exact(FOLDERS, || Box::new(FoldersList))
+        .exact(FOLDERS, || Box::new(FoldersList { loaded: 50 }))
+        .exact(STARRED, || Box::new(StarredList { loaded: 50 }))
         .exact(FOLLOWED, || Box::new(FollowedFoldersPage))
         .exact(ADD_SHEET, || Box::new(AddDocSheet { folder_id: None }))
         .exact(NEW_FOLDER, || Box::new(NewFolderForm::new(None)))
@@ -160,771 +1338,6 @@ fn draft_key(door: &dyn Door, kind: &str) -> Option<String> {
 pub(super) fn format_bytes(bytes: i64) -> String {
     crate::kit::quantity::Quantity::bytes(bytes.max(0))
         .words(EN, crate::kit::quantity::UnitsPref::Metric)
-}
-
-fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
-    super::said::day(EN, door, iso)
-}
-
-fn docs_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
-    let follow_rows = super::follow::items(b, "files");
-    let sel = &mut b.sel;
-    let tabs = vec![
-        frame::tab(
-            sel,
-            "tab/docs",
-            &words::tab_docs(EN),
-            "FileText",
-            active_tab == DOCS,
-        ),
-        frame::tab(
-            sel,
-            "tab/folders",
-            &words::tab_folders(EN),
-            "Folder",
-            active_tab == FOLDERS,
-        ),
-    ];
-    let more_items = vec![
-        super::more::row(
-            sel,
-            "more/followed",
-            &words::more_followed(EN),
-            &words::more_followed_meta(EN),
-            "Folder",
-            Handler::Open(FOLLOWED.to_owned()),
-        ),
-        super::more::row(
-            sel,
-            "more/export",
-            &words::more_export(EN),
-            &words::more_export_meta(EN),
-            "Upload",
-            Handler::Tag("more:export".to_owned()),
-        ),
-        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
-    ];
-    let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
-    let mut band = frame::band(
-        tabs,
-        Some(Handler::Tag("nav:home".to_owned())),
-        Some(Handler::SearchOpen),
-        sel,
-    );
-    band.more_selector_id = sel.anchor("band/more");
-    band.more = Some(more_menu);
-    band
-}
-
-fn handle_more_or_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
-    if let Some(outcome) = super::follow::handle(e, tag) {
-        return Some(outcome);
-    }
-    match tag {
-        "nav:home" => Some(Outcome::replace(super::shell::HOME)),
-        "tab:tab/docs" => Some(Outcome::replace(DOCS)),
-        "tab:tab/folders" => Some(Outcome::replace(FOLDERS)),
-        "more:export" => Some(super::export::ask(
-            "document.export_zip",
-            json!({}),
-            &shared::owner_reason_export(EN),
-        )),
-        _ => None,
-    }
-}
-
-fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomMenu {
-    let id = &doc.id;
-    let star_act = if doc.starred {
-        Act::new(
-            "flag.clear/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    } else {
-        Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    };
-    let mut trash = blocks::menu_item(
-        sel,
-        &format!("{prefix}/{id}/menu/trash"),
-        &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-    );
-    trash.destructive = true;
-    let star_label = if doc.starred {
-        words::menu_unstar(EN)
-    } else {
-        words::menu_star(EN)
-    };
-    let items = vec![
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/open"),
-            &words::menu_open(EN),
-            Handler::Open(format!("docs/doc/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/star"),
-            &star_label,
-            Handler::Act(star_act),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/share"),
-            &words::menu_share(EN),
-            Handler::Tag(format!("share:{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/select"),
-            &words::menu_select(EN),
-            Handler::SelectMode(true),
-        ),
-        trash,
-    ];
-    blocks::menu(
-        &format!("{prefix}/{id}/menu"),
-        vec![blocks::menu_section("", items)],
-        sel,
-    )
-}
-
-fn build_doc_row(
-    door: &dyn super::door::Door,
-    sel: &mut Sel,
-    prefix: &str,
-    doc: &reads::DocRow,
-    selecting: bool,
-    selected: bool,
-) -> wire::RoomBlock {
-    let id = &doc.id;
-    let tap = if selecting {
-        Handler::Pick(id.clone())
-    } else {
-        Handler::Open(format!("docs/doc/{id}"))
-    };
-    let meta = format!("{} · {}", short_day(door, &doc.at), format_bytes(doc.size));
-    let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &doc.title, tap)
-        .meta(&meta)
-        .mark(blocks::glyph_mark("FileText", "docs"))
-        .selected(selected);
-    if doc.starred {
-        row = row.chip(blocks::chip(
-            &words::starred_chip(EN),
-            wire::RoomTone::Accent,
-        ));
-    }
-    if !selecting {
-        let menu = doc_row_menu(sel, prefix, doc);
-        row = row.menu(menu).swipe(
-            sel,
-            &format!("{prefix}/{id}/swipe"),
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-        );
-    }
-    row.into_block()
-}
-
-fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
-    if ids.is_empty() {
-        return Vec::new();
-    }
-    let mut trash = blocks::menu_item(
-        sel,
-        "selection/trash",
-        &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
-    );
-    trash.destructive = true;
-    vec![
-        blocks::menu_item(
-            sel,
-            "selection/organize",
-            &shared::organize(EN),
-            Handler::Open(super::organize::route(ids)),
-        ),
-        blocks::menu_item(
-            sel,
-            "selection/star",
-            &words::menu_star(EN),
-            Handler::Act(Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": ids }),
-            )),
-        ),
-        trash,
-    ]
-}
-
-struct DocsList {
-    loaded: usize,
-    sort: &'static str,
-}
-
-impl Default for DocsList {
-    fn default() -> Self {
-        Self {
-            loaded: 50,
-            sort: SORT_UPDATED,
-        }
-    }
-}
-
-impl RoomScreen for DocsList {
-    fn key(&self) -> String {
-        DOCS.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let only_starred = b.ui.is_filtered(FILTER_STARRED);
-        let term = b.ui.search_term().trim().to_owned();
-
-        let answer = if only_starred {
-            if self.sort == SORT_TITLE {
-                load_pages(b, &reads::STARRED_BY_TITLE, &Args::new(), self.loaded)
-            } else {
-                load_pages(b, &reads::STARRED, &Args::new(), self.loaded)
-            }
-        } else if self.sort == SORT_TITLE {
-            load_pages(b, &reads::TOP_LEVEL_BY_TITLE, &Args::new(), self.loaded)
-        } else {
-            load_pages(b, &reads::TOP_LEVEL, &Args::new(), self.loaded)
-        };
-        let answer = match answer {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::AppPlace, DOCS)
-                    .title(&words::title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-
-        let rows = answer.rows;
-
-        if !term.is_empty()
-            && let Err(sentence) = search_view::load(b.ui, b.door, &["document", "folder"], &term)
-        {
-            return room(wire::RoomKind::AppPlace, DOCS)
-                .title(&words::title(EN))
-                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
-                .build();
-        }
-
-        let ids: Vec<String> = if term.is_empty() {
-            rows.iter().map(|r| r.id.clone()).collect()
-        } else {
-            b.ui.search_hits().iter().map(|r| r.id.clone()).collect()
-        };
-        b.ui.list(ids);
-
-        let selecting = b.ui.selecting();
-        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let count_str = words::docs_count(
-            EN,
-            if term.is_empty() {
-                rows.len()
-            } else {
-                b.ui.search_hits().len()
-            } as u64,
-        );
-
-        let mut filter_starred = blocks::menu_item(
-            &mut b.sel,
-            FILTER_STARRED,
-            &words::filter_starred(EN),
-            Handler::Filter(FILTER_STARRED.to_owned()),
-        );
-        filter_starred.checked = only_starred;
-        let mut sort_updated = blocks::menu_item(
-            &mut b.sel,
-            SORT_UPDATED,
-            &words::sort_updated(EN),
-            Handler::Tag(SORT_UPDATED.to_owned()),
-        );
-        sort_updated.checked = self.sort == SORT_UPDATED;
-        let mut sort_title = blocks::menu_item(
-            &mut b.sel,
-            SORT_TITLE,
-            &words::sort_title(EN),
-            Handler::Tag(SORT_TITLE.to_owned()),
-        );
-        sort_title.checked = self.sort == SORT_TITLE;
-
-        let filter_menu = blocks::menu(
-            "docs-filter-menu",
-            vec![
-                blocks::menu_section(&words::filter_section_show(EN), vec![filter_starred]),
-                blocks::menu_section(
-                    &words::filter_section_sort(EN),
-                    vec![sort_updated, sort_title],
-                ),
-            ],
-            &mut b.sel,
-        );
-
-        let mut content = Vec::new();
-        if !term.is_empty() {
-            content = search_view::rows(&mut b.sel, b.ui, selecting);
-            if content.is_empty() {
-                let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
-                content.push(blocks::empty(
-                    glyph("Search", "docs"),
-                    &words::empty_search_title(EN),
-                    &body,
-                    None,
-                ));
-            }
-        } else if rows.is_empty() {
-            if term.is_empty() {
-                let add = blocks::action(
-                    &mut b.sel,
-                    "empty/add",
-                    &words::add_menu(EN),
-                    "Plus",
-                    Handler::Open(ADD_SHEET.to_owned()),
-                );
-                let add_label = add.label.clone();
-                let add_handler = Handler::Open(ADD_SHEET.to_owned());
-                drop(add);
-                content.push(first::first_open(
-                    b,
-                    first::FirstOpen {
-                        app: "docs",
-                        icon: "FileText",
-                        hue: "docs",
-                        sentence: home_words::first_open_docs(EN),
-                        action: Some((add_handler, add_label)),
-                        tail: first::Tail::None,
-                        refused: None,
-                    },
-                ));
-            } else {
-                let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
-                content.push(blocks::empty(
-                    glyph("Search", "docs"),
-                    &words::empty_search_title(EN),
-                    &body,
-                    None,
-                ));
-            }
-        } else {
-            let blocks_docs: Vec<_> = rows
-                .iter()
-                .map(|row| {
-                    let sel_on = b.ui.is_picked(&row.id);
-                    build_doc_row(b.door, &mut b.sel, "doc", row, selecting, sel_on)
-                })
-                .collect();
-            let mut sec = blocks::section(
-                &mut b.sel,
-                "section/documents",
-                &words::section_documents(EN),
-            )
-            .blocks(blocks_docs);
-            if answer.next.is_some() {
-                sec = sec.next_page(&mut b.sel, "section/documents/more");
-            }
-            content.push(sec.into_block());
-        }
-
-        let sel_actions = selection_actions(&mut b.sel, &picked);
-        let sel_label = words::selected_count(EN, picked.len() as u64);
-        let band = docs_band(b, DOCS);
-
-        let mut built = room(wire::RoomKind::AppPlace, DOCS)
-            .title(&words::title(EN))
-            .subtitle(&count_str)
-            .filter(&mut b.sel, filter_menu, b.ui)
-            .key(
-                &mut b.sel,
-                "header/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::add_menu(EN),
-                Handler::Open(ADD_SHEET.to_owned()),
-            )
-            .band(band)
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
-            .ready(content)
-            .build();
-        if let Some(search) = built.search.as_mut() {
-            search_view::decorate(&mut b.sel, search, b.ui);
-        }
-        built
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(out) = super::export::handle(e, tag, input) {
-            return out;
-        }
-        if let Some(out) = handle_more_or_nav(e, tag) {
-            return out;
-        }
-        if tag == SORT_UPDATED {
-            self.sort = SORT_UPDATED;
-            return Outcome::default();
-        }
-        if tag == SORT_TITLE {
-            self.sort = SORT_TITLE;
-            return Outcome::default();
-        }
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
-            return Outcome::default();
-        }
-        if tag.starts_with("share:") {
-            let id = tag.trim_start_matches("share:");
-            let reader = match e.door.reader() {
-                Ok(reader) => reader,
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let detail = match reader.run(&reads::BY_ID, &Args::new().text("id", id)) {
-                Ok(answer) => answer.rows.into_iter().next(),
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let Some(doc) = detail else {
-                return Outcome::refuse(&words::not_found(EN));
-            };
-            return super::export::share(
-                &doc.title,
-                "document",
-                doc.body_text.as_deref(),
-                &words::shared(EN),
-            );
-        }
-        Outcome::default()
-    }
-}
-
-struct AddDocSheet {
-    folder_id: Option<String>,
-}
-
-impl RoomScreen for AddDocSheet {
-    fn key(&self) -> String {
-        match &self.folder_id {
-            Some(id) => format!("docs/add/in/{id}"),
-            None => ADD_SHEET.to_owned(),
-        }
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let text_route = match &self.folder_id {
-            Some(id) => format!("docs/new-text/in/{id}"),
-            None => NEW_TEXT.to_owned(),
-        };
-        let folder_route = match &self.folder_id {
-            Some(id) => format!("docs/folders/new/in/{id}"),
-            None => NEW_FOLDER.to_owned(),
-        };
-        let menu = blocks::menu(
-            "add/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "add/scan",
-                        &words::add_scan(EN),
-                        Handler::Tag("scan".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "add/file",
-                        &words::add_choose_file(EN),
-                        Handler::Tag("file".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "add/text",
-                        &words::add_text_doc(EN),
-                        Handler::Open(text_route),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "add/folder",
-                        &words::add_folder(EN),
-                        Handler::Open(folder_route),
-                    ),
-                ],
-            )],
-            &mut b.sel,
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::add_menu(EN))
-            .ready(vec![blocks::menu_block(menu)])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::attachments::handle(e, tag, input) {
-            return outcome;
-        }
-        match tag {
-            "scan" => super::attachments::ask("scan", self.folder_id.as_deref().unwrap_or("")),
-            "file" => super::attachments::ask("file", self.folder_id.as_deref().unwrap_or("")),
-            _ => Outcome::default(),
-        }
-    }
-}
-
-struct FoldersList;
-
-impl RoomScreen for FoldersList {
-    fn key(&self) -> String {
-        FOLDERS.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let folders = match b.run(&reads::FOLDERS, &Args::new()) {
-            Ok(answer) => answer.rows,
-            Err(err) => {
-                return room(wire::RoomKind::AppPlace, FOLDERS)
-                    .title(&words::folders_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let count_str = words::folders_count(EN, folders.len() as u64);
-        let mut content = Vec::new();
-        if folders.is_empty() {
-            let add = blocks::action(
-                &mut b.sel,
-                "empty/add",
-                &words::add_folder(EN),
-                "FolderPlus",
-                Handler::Open(NEW_FOLDER.to_owned()),
-            );
-            content.push(blocks::empty(
-                glyph("Folder", "docs"),
-                &words::empty_folders_title(EN),
-                &words::empty_folders_body(EN),
-                Some(add),
-            ));
-        } else {
-            let rows: Vec<_> = folders
-                .iter()
-                .map(|folder| {
-                    let id = &folder.id;
-                    let mut trash = blocks::menu_item(
-                        &mut b.sel,
-                        &format!("folder/{id}/menu/trash"),
-                        &shared::trash_move(EN),
-                        Handler::Open(format!("docs/folder/{id}/trash-confirm")),
-                    );
-                    trash.destructive = true;
-                    let menu = blocks::menu(
-                        &format!("folder/{id}/menu"),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("folder/{id}/menu/open"),
-                                    &words::menu_open(EN),
-                                    Handler::Open(format!("docs/folder/{id}")),
-                                ),
-                                trash,
-                            ],
-                        )],
-                        &mut b.sel,
-                    );
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("folder/{id}"),
-                        &folder.title,
-                        Handler::Open(format!("docs/folder/{id}")),
-                    )
-                    .mark(blocks::glyph_mark("Folder", "docs"))
-                    .menu(menu)
-                    .into_block()
-                })
-                .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/folders", &words::section_folders(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
-        }
-
-        let band = docs_band(b, FOLDERS);
-        room(wire::RoomKind::AppPlace, FOLDERS)
-            .title(&words::folders_title(EN))
-            .subtitle(&count_str)
-            .key(
-                &mut b.sel,
-                "header/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::add_folder(EN),
-                Handler::Open(NEW_FOLDER.to_owned()),
-            )
-            .band(band)
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        handle_more_or_nav(e, tag).unwrap_or_default()
-    }
-}
-
-struct FolderDetail {
-    id: String,
-    loaded: usize,
-}
-
-impl RoomScreen for FolderDetail {
-    fn key(&self) -> String {
-        format!("docs/folder/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let meta = match b.run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows.into_iter().next(),
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::folders_title(EN))
-                    .back(&mut b.sel, &words::folders_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let Some(folder) = meta else {
-            return room(wire::RoomKind::PushedPage, &self.key())
-                .title(&words::folders_title(EN))
-                .back(&mut b.sel, &words::folders_title(EN))
-                .ready(vec![blocks::empty(
-                    glyph("Folder", "docs"),
-                    &words::folder_not_found(EN),
-                    "",
-                    None,
-                )])
-                .build();
-        };
-
-        let subfolders = b
-            .run(&reads::SUBFOLDERS, &Args::new().text("folder", &self.id))
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let docs = match load_pages(
-            b,
-            &reads::IN_FOLDER,
-            &Args::new().text("folder", &self.id),
-            self.loaded,
-        ) {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&folder.title)
-                    .back(&mut b.sel, &words::folders_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-
-        let add_in_folder = format!("docs/add/in/{}", self.id);
-        let mut content = Vec::new();
-        if subfolders.is_empty() && docs.rows.is_empty() {
-            let add = blocks::action(
-                &mut b.sel,
-                "empty/add",
-                &words::add_menu(EN),
-                "Plus",
-                Handler::Open(add_in_folder.clone()),
-            );
-            content.push(blocks::empty(
-                glyph("Folder", "docs"),
-                &words::empty_folder_title(EN),
-                &words::empty_folder_body(EN),
-                Some(add),
-            ));
-        } else {
-            if !subfolders.is_empty() {
-                let rows: Vec<_> = subfolders
-                    .iter()
-                    .map(|sub| {
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("sub/{}", sub.id),
-                            &sub.title,
-                            Handler::Open(format!("docs/folder/{}", sub.id)),
-                        )
-                        .mark(blocks::glyph_mark("Folder", "docs"))
-                        .into_block()
-                    })
-                    .collect();
-                content.push(
-                    blocks::section(&mut b.sel, "section/folders", &words::section_folders(EN))
-                        .blocks(rows)
-                        .into_block(),
-                );
-            }
-            if !docs.rows.is_empty() {
-                let rows: Vec<_> = docs
-                    .rows
-                    .iter()
-                    .map(|row| build_doc_row(b.door, &mut b.sel, "doc", row, false, false))
-                    .collect();
-                let mut sec = blocks::section(
-                    &mut b.sel,
-                    "section/documents",
-                    &words::section_documents(EN),
-                )
-                .blocks(rows);
-                if docs.next.is_some() {
-                    sec = sec.next_page(&mut b.sel, "section/documents/more");
-                }
-                content.push(sec.into_block());
-            }
-        }
-
-        let mut trash = blocks::menu_item(
-            &mut b.sel,
-            "header/menu/trash",
-            &shared::trash_move(EN),
-            Handler::Open(format!("docs/folder/{}/trash-confirm", self.id)),
-        );
-        trash.destructive = true;
-        let menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "header/menu/add",
-                        &words::add_menu(EN),
-                        Handler::Open(add_in_folder),
-                    ),
-                    trash,
-                ],
-            )],
-            &mut b.sel,
-        );
-
-        let count_str = words::docs_count(EN, docs.rows.len() as u64);
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&folder.title)
-            .subtitle(&count_str)
-            .back(&mut b.sel, &words::folders_title(EN))
-            .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
-    }
 }
 
 struct NewFolderForm {
@@ -1166,6 +1579,9 @@ struct TextDocForm {
     confirm_discard: bool,
     autosave_phase: wire::RoomAutosavePhase,
     autosave_label: String,
+    no_text: bool,
+    markdown: bool,
+    version: i64,
 }
 
 impl TextDocForm {
@@ -1182,6 +1598,9 @@ impl TextDocForm {
             confirm_discard: false,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
+            no_text: false,
+            markdown: false,
+            version: 0,
         }
     }
 
@@ -1198,6 +1617,9 @@ impl TextDocForm {
             confirm_discard: false,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
+            no_text: false,
+            markdown: false,
+            version: 0,
         }
     }
 }
@@ -1237,6 +1659,8 @@ impl RoomScreen for TextDocForm {
                 if let Ok(answer) = b.run(&reads::BY_ID, &Args::new().text("id", id))
                     && let Some(doc) = answer.rows.into_iter().next()
                 {
+                    self.no_text = !doc.media_type.to_ascii_lowercase().starts_with("text/");
+                    self.markdown = is_markdown(&doc.media_type, &doc.title);
                     b.ui.fields.get_or("name", &doc.title);
                     b.ui.fields
                         .get_or("body", doc.body_text.as_deref().unwrap_or(""));
@@ -1244,6 +1668,7 @@ impl RoomScreen for TextDocForm {
                 if let Ok(answer) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
                 {
                     self.expected_rev = answer.rows.first().map(|row| row.seq);
+                    self.version = answer.rows.first().map_or(0, |row| row.count);
                 }
             } else if let Some(key) = draft_key(b.door, "document")
                 && let Some(raw) = b.door.device_get(&key)
@@ -1259,6 +1684,14 @@ impl RoomScreen for TextDocForm {
                 }
             }
         }
+        if self.no_text {
+            let name = b.ui.fields.value("name").unwrap_or("").to_owned();
+            return room(wire::RoomKind::Editor, &self.key())
+                .title(&name)
+                .back(&mut b.sel, &words::title(EN))
+                .ready(vec![blocks::prose(&words::no_text_to_edit(EN))])
+                .build();
+        }
         let mut name_field = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -1268,12 +1701,14 @@ impl RoomScreen for TextDocForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
+        if self.id.is_none() {
+            name_field = name_field.focused();
+        }
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }
-        let body_field = form::text(
+        let mut body_field = form::text(
             &mut b.sel,
             &mut b.ui.fields,
             "body",
@@ -1282,6 +1717,18 @@ impl RoomScreen for TextDocForm {
             "",
             MAX_BODY_CHARS,
         );
+        if self.markdown {
+            body_field = body_field.chip(blocks::chip(
+                &words::markdown_chip(EN),
+                wire::RoomTone::Accent,
+            ));
+        }
+        if self.id.is_some() {
+            body_field = body_field.hint(&fill(
+                &words::version_label(EN),
+                &[("n", &(self.version + 1).to_string())],
+            ));
+        }
         let save = if self.id.is_some() {
             Save::Autosave(form::autosave(self.autosave_phase, &self.autosave_label))
         } else {
@@ -1422,7 +1869,7 @@ impl TextDocForm {
                 self.body_dirty = false;
                 self.autosave_phase = wire::RoomAutosavePhase::Saved;
                 self.autosave_label = shared::autosave_saved(EN);
-                Outcome::done(&words::doc_saved(EN), done.undo)
+                Outcome::default()
             }
             Err(refused) => {
                 self.autosave_phase = wire::RoomAutosavePhase::Refused;
@@ -1513,9 +1960,9 @@ impl RoomScreen for DocDetail {
 
         let mut content = Vec::new();
         let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
-        let mut text_block = None;
+        let markdown = is_markdown(&doc.media_type, &doc.title);
         if let Some(body) = doc.body_text.as_deref().filter(|s| !s.is_empty()) {
-            if is_markdown(&doc.media_type, &doc.title) {
+            if markdown {
                 let mut check = |sel: &mut Sel, line: usize| -> String {
                     sel.on(
                         format!("check/{line}"),
@@ -1532,57 +1979,87 @@ impl RoomScreen for DocDetail {
                     },
                     text_doc.then_some(&mut check as rich_text::CheckSelector<'_>),
                 );
-                text_block = Some(blocks::rich_prose(body, rich));
+                content.push(blocks::rich_prose(body, rich));
             } else {
-                text_block = Some(blocks::prose(body));
+                content.push(blocks::prose(body));
             }
         }
         if text_doc {
-            content.extend(text_block.take());
-        }
-        let facts = vec![
-            blocks::fact(
-                &words::fact_type(EN),
-                &super::doc_kind::kind_of(&doc.media_type, &doc.title).name(EN),
-                wire::RoomFactKind::Text,
-            ),
-            blocks::fact(
-                &words::fact_size(EN),
-                &format_bytes(doc.size),
-                wire::RoomFactKind::Text,
-            ),
-            blocks::fact(
-                &words::fact_updated(EN),
-                &short_day(b.door, &doc.updated_at),
-                wire::RoomFactKind::Date,
-            ),
-            blocks::fact(
-                &words::fact_created(EN),
-                &short_day(b.door, &doc.created_at),
-                wire::RoomFactKind::Date,
-            ),
-        ];
-        content.push(
-            blocks::section(&mut b.sel, "section/details", &words::section_details(EN))
-                .block(blocks::facts(facts))
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "body/edit",
+                    &words::menu_edit(EN),
+                    Handler::Open(format!("docs/doc/{}/edit", self.id)),
+                )
+                .mark(blocks::glyph_mark("FileEdit", "docs"))
                 .into_block(),
-        );
-        content.extend(text_block);
+            );
+        }
 
-        if let Ok(head) = b.run(
-            &entity_reads::REVISION_HEAD,
+        let day = when(b.door, &doc.updated_at);
+        let day = if day == shared::today(EN) || day == shared::yesterday(EN) {
+            day.to_lowercase()
+        } else {
+            day
+        };
+        let changed = fill(&words::fact_changed(EN), &[("day", &day)]);
+        let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title).name(EN);
+        let mut facts = vec![blocks::fact(
+            &fill(
+                &shared::footer_kind_size(EN),
+                &[("kind", &kind), ("size", &format_bytes(doc.size))],
+            ),
+            &changed,
+            wire::RoomFactKind::Text,
+        )];
+        if let Ok(labels) = b.run(
+            &centraid_domain::apps::notes::NOTE_TAGS,
             &Args::new().text("id", &self.id),
-        ) && let Some(row) = head.rows.first()
-            && row.count > 0
+        ) && !labels.rows.is_empty()
         {
-            let count = u32::try_from(row.count).unwrap_or(u32::MAX);
-            let summary = words::versions_summary(EN, row.count as u64);
-            content.push(blocks::earlier_versions(
-                &mut b.sel,
-                &summary,
-                count,
-                Handler::Open(format!("docs/doc/{}/versions", self.id)),
+            let titles: Vec<&str> = labels.rows.iter().map(|tag| tag.title.as_str()).collect();
+            facts.push(blocks::fact(
+                &words::fact_labels(EN),
+                &titles.join(" · "),
+                wire::RoomFactKind::Text,
             ));
+        }
+        content.push(blocks::facts(facts));
+        if text_doc {
+            let format = if markdown {
+                words::format_markdown(EN)
+            } else {
+                words::format_text(EN)
+            };
+            content.push(
+                blocks::section(&mut b.sel, "section/details", &words::section_details(EN))
+                    .block(blocks::facts(vec![blocks::fact(
+                        &words::fact_format(EN),
+                        &format,
+                        wire::RoomFactKind::Text,
+                    )]))
+                    .into_block(),
+            );
+        }
+
+        if let Ok(att) = b.run(
+            &entity_reads::ATTACHMENTS,
+            &Args::new().text("id", &self.id),
+        ) {
+            let items: Vec<_> = att
+                .rows
+                .iter()
+                .map(|item| {
+                    super::attachments::item(
+                        &mut b.sel,
+                        item,
+                        Handler::Open(super::home::route_for_entity(&item.kind, &item.id)),
+                        "docs",
+                    )
+                })
+                .collect();
+            content.push(blocks::attachments(items, None));
         }
 
         if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
@@ -1615,6 +2092,22 @@ impl RoomScreen for DocDetail {
             content.push(blocks::linked(linked_rows, Some(add_link)));
         }
 
+        if let Ok(head) = b.run(
+            &entity_reads::REVISION_HEAD,
+            &Args::new().text("id", &self.id),
+        ) && let Some(row) = head.rows.first()
+            && row.count > 0
+        {
+            let count = u32::try_from(row.count).unwrap_or(u32::MAX);
+            let summary = words::versions_summary(EN, row.count as u64);
+            content.push(blocks::earlier_versions(
+                &mut b.sel,
+                &summary,
+                count,
+                Handler::Open(format!("docs/doc/{}/versions", self.id)),
+            ));
+        }
+
         if let Ok(backlinks) = b.run(
             &entity_reads::MENTIONED_IN,
             &Args::new().text("id", &self.id),
@@ -1641,26 +2134,8 @@ impl RoomScreen for DocDetail {
             content.push(blocks::origin(&mut b.sel, &line, None));
         }
 
-        let star_act = if doc.starred {
-            Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": [&self.id] }),
-            )
-        } else {
-            Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [&self.id] }),
-            )
-        };
+        let star_act = star_act(&self.id, doc.starred);
         let mut menu_items = Vec::new();
-        if doc.media_type.starts_with("text/") {
-            menu_items.push(blocks::menu_item(
-                &mut b.sel,
-                "header/menu/edit",
-                &words::menu_edit(EN),
-                Handler::Open(format!("docs/doc/{}/edit", self.id)),
-            ));
-        }
         let star_label = if doc.starred {
             words::menu_unstar(EN)
         } else {
@@ -1705,9 +2180,17 @@ impl RoomScreen for DocDetail {
             &mut b.sel,
         );
 
+        let path = match doc.parent_id.as_deref() {
+            Some(folder) => folder_path(b, folder),
+            None => Vec::new(),
+        };
+        let parent = path
+            .last()
+            .map_or_else(|| words::title(EN), |(_, name)| name.clone());
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&doc.title)
-            .back(&mut b.sel, &words::title(EN))
+            .title(&file_name(&doc.title, &doc.media_type))
+            .subtitle(&breadcrumb(path.iter().map(|(_, name)| name.as_str())))
+            .back(&mut b.sel, &parent)
             .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
             .ready(content)
             .build()
@@ -1741,25 +2224,7 @@ impl RoomScreen for DocDetail {
                 };
                 super::export::download_original(e, &doc.blob)
             }
-            "share" => {
-                let reader = match e.door.reader() {
-                    Ok(reader) => reader,
-                    Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-                };
-                let detail = match reader.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
-                    Ok(answer) => answer.rows.into_iter().next(),
-                    Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-                };
-                let Some(doc) = detail else {
-                    return Outcome::refuse(&words::not_found(EN));
-                };
-                super::export::share(
-                    &doc.title,
-                    "document",
-                    doc.body_text.as_deref(),
-                    &words::shared(EN),
-                )
-            }
+            "share" => share_doc(e, &self.id),
             "trash" => {
                 let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
                 match e.door.act(&act) {
@@ -1794,8 +2259,12 @@ impl RoomScreen for FollowedFoldersPage {
                     .build();
             }
         };
+        let live: Vec<_> = origins
+            .into_iter()
+            .filter(|origin| origin.retired_at.is_none())
+            .collect();
         let mut content = Vec::new();
-        if origins.is_empty() {
+        if live.is_empty() {
             content.push(blocks::empty(
                 glyph("Folder", "docs"),
                 &words::empty_followed_title(EN),
@@ -1803,49 +2272,26 @@ impl RoomScreen for FollowedFoldersPage {
                 None,
             ));
         } else {
-            let rows: Vec<_> = origins
+            let rows: Vec<_> = live
                 .iter()
                 .map(|origin| {
-                    let state = if origin.retired_at.is_some() {
-                        words::followed_stopped(EN)
-                    } else {
-                        words::followed_active(EN)
-                    };
-                    let mut row = blocks::still_row(
+                    let held = origin
+                        .fills
+                        .as_deref()
+                        .map_or(0, |folder| docs_in(b, folder));
+                    blocks::row(
                         &mut b.sel,
                         &format!("followed/{}", origin.id),
-                        &origin.label,
+                        &fill(&words::followed_stop_row(EN), &[("name", &origin.label)]),
+                        Handler::Open(format!("follow/stop/files:{}", origin.external_ref)),
                     )
-                    .meta(&origin.external_ref)
-                    .trailing(&state, wire::RoomTone::Neutral)
-                    .mark(blocks::glyph_mark("Folder", "docs"));
-                    if origin.retired_at.is_none() {
-                        let menu = blocks::menu(
-                            &format!("followed/{}/menu", origin.id),
-                            vec![blocks::menu_section(
-                                "",
-                                vec![blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("followed/{}/stop", origin.id),
-                                    &words::menu_stop_following(EN),
-                                    Handler::Open(format!(
-                                        "follow/stop/files:{}",
-                                        origin.external_ref
-                                    )),
-                                )],
-                            )],
-                            &mut b.sel,
-                        );
-                        row = row.menu(menu);
-                    }
-                    row.into_block()
+                    .meta(&words::followed_stays(EN, held))
+                    .mark(blocks::glyph_mark("Folder", ""))
+                    .into_block()
                 })
                 .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/followed", &words::section_followed(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
+            content.extend(rows);
+            content.push(blocks::prose(&words::followed_body(EN)));
         }
         room(wire::RoomKind::PushedPage, FOLLOWED)
             .title(&words::followed_title(EN))

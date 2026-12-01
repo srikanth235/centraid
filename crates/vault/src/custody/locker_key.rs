@@ -730,9 +730,9 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO locker_item_field \
-                   (id, item_id, field_key, section, label, kind, value_sealed, \
+                   (id, item_id, item_type, field_key, single, section, label, kind, value_sealed, \
                     created_at, updated_at, key_id, value_set_at) \
-                 VALUES (?1, ?2, 'password', '', 'Password', 'sealed', ?3, \
+                 VALUES (?1, ?2, 'login', 'password', 1, '', 'Password', 'sealed', ?3, \
                          1767225600000, 1767225600000, ?4, 1767225600000)",
                 rusqlite::params![field_bytes, item_bytes, password, key_id],
             )

@@ -1,3 +1,5 @@
+mod editor;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
@@ -23,11 +25,13 @@ const SHELF_STARRED: &str = "photos/shelf/starred";
 const SHELF_VIDEOS: &str = "photos/shelf/videos";
 const SHELF_ARCHIVED: &str = "photos/shelf/archived";
 pub const PLACES: &str = "photos/places";
+const UNPLACED: &str = "photos/places/unplaced";
 pub const NEW_ALBUM: &str = "photos/albums/new";
 pub const NEW_PLACE: &str = "photos/places/new";
 pub const TRASH: &str = "photos/trash";
 const FREE_SPACE: &str = "photos/free-space";
 const FREE_SPACE_BATCH: u64 = 100;
+const EMPTY_TRASH_COUNTED: usize = 2_000;
 
 const EN: Locale = Locale::En;
 
@@ -165,6 +169,7 @@ pub fn registry() -> Registry {
         .exact(SHELF_VIDEOS, || Box::new(ShelfPage::new(Shelf::Videos)))
         .exact(SHELF_ARCHIVED, || Box::new(ShelfPage::new(Shelf::Archived)))
         .exact(PLACES, || Box::new(PlacesList::default()))
+        .exact(UNPLACED, || Box::new(ShelfPage::new(Shelf::Unplaced)))
         .exact(NEW_ALBUM, || Box::new(NewAlbumForm::default()))
         .exact(NEW_PLACE, || Box::new(NewPlaceForm::default()))
         .exact(TRASH, || Box::new(PhotosTrash::default()))
@@ -184,6 +189,9 @@ pub fn registry() -> Registry {
                         format!("photos/photo/{id}"),
                         words::title(EN),
                     )));
+                }
+                if let Some(id) = rest.strip_suffix("/edit") {
+                    return Some(Box::new(editor::PhotoEditor::new(id.to_owned())));
                 }
                 if let Some(id) = rest.strip_suffix("/edited-copy") {
                     return Some(Box::new(EditedCopyPage {
@@ -340,6 +348,30 @@ fn originals_unbacked_up(door: &dyn Door) -> bool {
     }
 }
 
+/// How many of these files no backup device holds whole; every one of them when the backup can't say.
+fn unheld_count(door: &dyn Door, blobs: &[String]) -> usize {
+    let hashes: Vec<Vec<u8>> = blobs
+        .iter()
+        .filter_map(|blob| centraid_vault::blob::decode_hash(blob))
+        .map(|hash| hash.to_vec())
+        .collect();
+    if hashes.len() != blobs.len() {
+        return blobs.len();
+    }
+    let Ok(resp) = door.call(&wire::Request {
+        kind: Some(wire::request::Kind::HeldWhole(wire::HeldWholeRequest {
+            content_hash: Vec::new(),
+            content_hashes: hashes,
+        })),
+    }) else {
+        return blobs.len();
+    };
+    match resp.kind {
+        Some(wire::response::Kind::HeldWhole(answer)) => answer.not_held.len(),
+        _ => blobs.len(),
+    }
+}
+
 fn releasable_batch(door: &dyn Door) -> Result<Vec<wire::Releasable>, String> {
     let response = door
         .call(&wire::Request {
@@ -355,16 +387,18 @@ fn releasable_batch(door: &dyn Door) -> Result<Vec<wire::Releasable>, String> {
 }
 
 fn acknowledge_released(door: &dyn Door, items: &[wire::Releasable]) -> Result<u32, String> {
-    let mut hashes = items
+    let locators = items
         .iter()
-        .map(|item| item.content_hash.clone())
-        .collect::<Vec<_>>();
-    hashes.sort();
-    hashes.dedup();
+        .map(|item| wire::ReleasedLocator {
+            content_hash: item.content_hash.clone(),
+            os_ref: item.os_ref.clone(),
+        })
+        .collect();
     let response = door
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Released(wire::ReleasedRequest {
-                content_hash: hashes,
+                locators,
+                ..Default::default()
             })),
         })
         .map_err(|_| words::free_up_space_failed(EN))?;
@@ -1104,6 +1138,12 @@ fn capture_local(door: &dyn Door, photo: &reads::PhotoDetail) -> CaptureLocal {
 }
 
 /// The camera a file names: its model ("iPhone 16 Pro"), else its make.
+/// The one place a photo's coordinates are printed, behind the member's own tap.
+fn exact_location(lat: Option<f64>, lon: Option<f64>) -> Option<String> {
+    let (lat, lon) = (lat?, lon?);
+    (lat.is_finite() && lon.is_finite()).then(|| format!("{lat:.5}, {lon:.5}"))
+}
+
 fn camera_name(exif: Option<&str>) -> String {
     let Some(exif) = exif.and_then(|raw| serde_json::from_str::<Value>(raw).ok()) else {
         return String::new();
@@ -1266,7 +1306,17 @@ impl RoomScreen for PhotoViewer {
                             &words::place_remove(EN),
                             Handler::Tag("place:remove".to_owned()),
                         ),
-                    ],
+                    ]
+                    .into_iter()
+                    .chain(exact_location(photo.lat, photo.lon).map(|_| {
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "fact/place/copy",
+                            &words::place_copy_exact(EN),
+                            Handler::Tag("place:copy".to_owned()),
+                        )
+                    }))
+                    .collect(),
                 )],
                 &mut b.sel,
             );
@@ -1298,20 +1348,24 @@ impl RoomScreen for PhotoViewer {
                 wire::RoomFactKind::Text,
             ));
         }
+        if !kept_in.is_empty() {
+            details_blocks.push(blocks::facts(kept_in));
+        }
         if let Ok(labels) = b.run(
             &centraid_domain::apps::notes::NOTE_TAGS,
             &Args::new().text("id", &self.id),
-        ) && !labels.rows.is_empty()
-        {
+        ) {
+            let organize = Handler::Open(super::organize::route(std::slice::from_ref(&self.id)));
             let titles: Vec<&str> = labels.rows.iter().map(|tag| tag.title.as_str()).collect();
-            kept_in.push(blocks::fact(
-                &words::fact_labels(EN),
-                &titles.join(" · "),
-                wire::RoomFactKind::Text,
-            ));
-        }
-        if !kept_in.is_empty() {
-            details_blocks.push(blocks::facts(kept_in));
+            let row = if titles.is_empty() {
+                blocks::row(&mut b.sel, "fact/labels", &words::label_add(EN), organize)
+            } else {
+                let listed = titles.join(" · ");
+                blocks::row(&mut b.sel, "fact/labels", &listed, organize)
+                    .trailing(&words::label_add(EN), wire::RoomTone::Accent)
+                    .a11y(&format!("{}: {listed}", words::fact_labels(EN)))
+            };
+            details_blocks.push(row.mark(blocks::glyph_mark("Tag", "photos")).into_block());
         }
         if let Ok(att) = b.run(
             &entity_reads::ATTACHMENTS,
@@ -1522,7 +1576,7 @@ impl RoomScreen for PhotoViewer {
                     "edit",
                     &words::verb_edit(EN),
                     "Pencil",
-                    Handler::Tag("edited-copy".to_owned()),
+                    Handler::Open(format!("photos/photo/{}/edit", self.id)),
                     false,
                 );
                 if let Some(action) = edit.action.as_mut() {
@@ -1674,6 +1728,20 @@ impl RoomScreen for PhotoViewer {
                 match e.door.act(&act) {
                     Ok(done) => Outcome::done(&done.sentence, done.undo),
                     Err(refused) => Outcome::refuse(&refused.0),
+                }
+            }
+            "place:copy" => {
+                let reader = match e.door.reader() {
+                    Ok(reader) => reader,
+                    Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
+                };
+                let photo = match reader.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
+                    Ok(answer) => answer.rows.into_iter().next(),
+                    Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
+                };
+                match photo.and_then(|photo| exact_location(photo.lat, photo.lon)) {
+                    Some(text) => super::export::copy(&text, &words::place_copied(EN)),
+                    None => Outcome::refuse(&shared::read_failed(EN)),
                 }
             }
             "send-copy" => send_copy(e, &self.id),
@@ -2712,6 +2780,7 @@ fn shelf(
             hue_key: "photos".to_owned(),
         }),
         glyph: Some(mark),
+        ..Default::default()
     }
 }
 
@@ -2720,6 +2789,7 @@ enum Shelf {
     Starred,
     Archived,
     Videos,
+    Unplaced,
 }
 
 /// A pinned shelf opened from Collections: the starred, archived or video photos, as a grid.
@@ -2740,6 +2810,7 @@ impl RoomScreen for ShelfPage {
             Shelf::Starred => SHELF_STARRED,
             Shelf::Archived => SHELF_ARCHIVED,
             Shelf::Videos => SHELF_VIDEOS,
+            Shelf::Unplaced => UNPLACED,
         }
         .to_owned()
     }
@@ -2764,13 +2835,22 @@ impl RoomScreen for ShelfPage {
                     self.loaded,
                 ),
             ),
+            Shelf::Unplaced => (
+                words::unplaced_title(EN),
+                reload_pages(b, &reads::UNPLACED, Args::new(), self.loaded),
+            ),
+        };
+        let back = if matches!(self.shelf, Shelf::Unplaced) {
+            words::places_title(EN)
+        } else {
+            words::collections_title(EN)
         };
         let answer = match answer {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &key)
                     .title(&title)
-                    .back(&mut b.sel, &words::collections_title(EN))
+                    .back(&mut b.sel, &back)
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -2806,7 +2886,7 @@ impl RoomScreen for ShelfPage {
         };
         room(wire::RoomKind::PushedPage, &key)
             .title(&title)
-            .back(&mut b.sel, &words::collections_title(EN))
+            .back(&mut b.sel, &back)
             .ready(content)
             .build()
     }
@@ -2821,12 +2901,104 @@ impl RoomScreen for ShelfPage {
 
 struct PlacesList {
     loaded: usize,
+    map: bool,
 }
 
 impl Default for PlacesList {
     fn default() -> Self {
-        Self { loaded: 50 }
+        Self {
+            loaded: 50,
+            map: false,
+        }
     }
+}
+
+/// One area of the map: where it stands, its places and its photos.
+#[derive(Debug, Clone, PartialEq)]
+struct MapArea {
+    x_milli: u32,
+    y_milli: u32,
+    weight_milli: u32,
+    photos: i64,
+    /// Its most photographed place, which names the area and opens from it.
+    lead: usize,
+}
+
+/// The member's own coordinates projected onto a plate of three columns and two rows, with no
+/// basemap and no request to anyone: each place falls in one of six areas by where it stands
+/// among the others, west to east and north to south. `places` is `(lat, lon, photos)`.
+fn map_areas(places: &[(f64, f64, i64)]) -> Vec<MapArea> {
+    let finite: Vec<usize> = (0..places.len())
+        .filter(|&i| places[i].0.is_finite() && places[i].1.is_finite())
+        .collect();
+    let Some(&first) = finite.first() else {
+        return Vec::new();
+    };
+    let (mut min_lat, mut max_lat) = (places[first].0, places[first].0);
+    let (mut min_lon, mut max_lon) = (places[first].1, places[first].1);
+    for &i in &finite {
+        min_lat = min_lat.min(places[i].0);
+        max_lat = max_lat.max(places[i].0);
+        min_lon = min_lon.min(places[i].1);
+        max_lon = max_lon.max(places[i].1);
+    }
+    let spread = |value: f64, low: f64, high: f64| {
+        if (high - low).abs() < f64::EPSILON {
+            0.5
+        } else {
+            (value - low) / (high - low)
+        }
+    };
+    let mut areas = std::collections::BTreeMap::<(u32, u32), Vec<usize>>::new();
+    for &i in &finite {
+        let x = spread(places[i].1, min_lon, max_lon);
+        let y = 1.0 - spread(places[i].0, min_lat, max_lat);
+        let column = if x < 1.0 / 3.0 {
+            0
+        } else if x < 2.0 / 3.0 {
+            1
+        } else {
+            2
+        };
+        areas
+            .entry((u32::from(y >= 0.5), column))
+            .or_default()
+            .push(i);
+    }
+    let flat_west_east = (max_lon - min_lon).abs() < f64::EPSILON;
+    let flat_north_south = (max_lat - min_lat).abs() < f64::EPSILON;
+    let mut out: Vec<MapArea> = areas
+        .into_iter()
+        .filter_map(|((row, column), members)| {
+            let lead = *members
+                .iter()
+                .max_by_key(|&&i| (places[i].2, usize::MAX - i))?;
+            Some(MapArea {
+                x_milli: if flat_west_east {
+                    500
+                } else {
+                    (column * 2 + 1) * 1000 / 6
+                },
+                y_milli: if flat_north_south {
+                    500
+                } else {
+                    (row * 2 + 1) * 1000 / 4
+                },
+                weight_milli: 0,
+                photos: members.iter().map(|&i| places[i].2).sum(),
+                lead,
+            })
+        })
+        .collect();
+    let heaviest = out.iter().map(|area| area.photos).max().unwrap_or(0);
+    for area in &mut out {
+        area.weight_milli = if heaviest <= 0 {
+            1000
+        } else {
+            ((area.photos as f64).sqrt() / (heaviest as f64).sqrt() * 1000.0).round() as u32
+        };
+    }
+    out
 }
 
 impl RoomScreen for PlacesList {
@@ -2835,8 +3007,17 @@ impl RoomScreen for PlacesList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match reload_pages(b, &reads::PLACES, Args::new(), self.loaded) {
-            Ok(answer) => answer,
+        let read = reload_pages(b, &reads::PLACES, Args::new(), self.loaded).and_then(|places| {
+            let tallies = b.run(&reads::PLACE_COUNTS, &Args::new())?;
+            let unplaced = b.run(&reads::UNPLACED_COUNT, &Args::new())?;
+            Ok((
+                places,
+                tallies.rows,
+                unplaced.rows.first().map_or(0, |row| row.count),
+            ))
+        });
+        let (answer, tallies, unplaced) = match read {
+            Ok(read) => read,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, PLACES)
                     .title(&words::places_title(EN))
@@ -2845,8 +3026,9 @@ impl RoomScreen for PlacesList {
                     .build();
             }
         };
+        let tally = |id: &str| tallies.iter().find(|tally| tally.place == id);
         let mut content = Vec::new();
-        if answer.rows.is_empty() {
+        if answer.rows.is_empty() && unplaced == 0 {
             let add = blocks::action(
                 &mut b.sel,
                 "empty/add",
@@ -2860,80 +3042,157 @@ impl RoomScreen for PlacesList {
                 &words::empty_places_body(EN),
                 Some(add),
             ));
-        } else {
-            let rows: Vec<_> = answer
+            return room(wire::RoomKind::PushedPage, PLACES)
+                .title(&words::places_title(EN))
+                .back(&mut b.sel, &words::collections_title(EN))
+                .ready(content)
+                .build();
+        }
+        content.push(blocks::choice_block(blocks::choice(
+            &mut b.sel,
+            "places/view",
+            &words::places_view(EN),
+            wire::RoomChoiceStyle::Segmented,
+            false,
+            vec![
+                blocks::option("cards", &words::places_cards(EN), !self.map),
+                blocks::option("map", &words::places_map(EN), self.map),
+            ],
+            "view",
+        )));
+        if self.map {
+            let pinned: Vec<(usize, (f64, f64, i64))> = answer
+                .rows
+                .iter()
+                .enumerate()
+                .filter_map(|(i, place)| {
+                    let count = tally(&place.id).map_or(0, |tally| tally.count);
+                    Some((i, (place.lat?, place.lon?, count)))
+                })
+                .collect();
+            let coordinates: Vec<(f64, f64, i64)> = pinned.iter().map(|(_, at)| *at).collect();
+            let areas = map_areas(&coordinates);
+            if areas.is_empty() {
+                content.push(blocks::empty(
+                    glyph("MapPin", "photos"),
+                    &words::places_map_empty_title(EN),
+                    &words::places_map_empty_body(EN),
+                    None,
+                ));
+            } else {
+                let mut spots = Vec::new();
+                let mut lines = Vec::new();
+                for area in &areas {
+                    let place = &answer.rows[pinned[area.lead].0];
+                    let open = Handler::Open(format!("photos/place/{}", place.id));
+                    let photos = words::photos_count(EN, area.photos as u64);
+                    let line = fill(
+                        &words::places_area_line(EN),
+                        &[("place", &place.title), ("photos", &photos)],
+                    );
+                    spots.push(wire::RoomPhotoShelf {
+                        selector_id: b.sel.on(format!("map/{}", place.id), open.clone()),
+                        title: place.title.clone(),
+                        count_label: area.photos.to_string(),
+                        glyph: Some(glyph("MapPin", "photos")),
+                        a11y_label: line.clone(),
+                        spot_x_milli: area.x_milli,
+                        spot_y_milli: area.y_milli,
+                        weight_milli: area.weight_milli,
+                        ..Default::default()
+                    });
+                    lines.push(
+                        blocks::row(&mut b.sel, &format!("area/{}", place.id), &line, open)
+                            .into_block(),
+                    );
+                }
+                let mut plate = blocks::photo_shelves(spots);
+                if let Some(wire::room_block::Kind::PhotoShelves(shelves)) = plate.kind.as_mut() {
+                    shelves.layout = wire::RoomPhotoShelvesLayout::Map as i32;
+                    shelves.north_label = words::places_north(EN);
+                }
+                content.push(plate);
+                content.push(blocks::prose(&words::places_map_note(EN)));
+                content.push(
+                    blocks::section(&mut b.sel, "section/areas", "")
+                        .blocks(lines)
+                        .into_block(),
+                );
+            }
+            let unpinned = answer.rows.len() - pinned.len();
+            if unpinned > 0 {
+                content.push(blocks::prose(&words::places_unpinned(EN, unpinned as u64)));
+            }
+        } else if !answer.rows.is_empty() {
+            let cards: Vec<_> = answer
                 .rows
                 .iter()
                 .map(|place| {
                     let id = &place.id;
-                    let meta = place
-                        .locality
-                        .as_deref()
-                        .or(place.address.as_deref())
-                        .unwrap_or("");
-                    let menu = blocks::menu(
-                        &format!("place/{id}/menu"),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("place/{id}/menu/open"),
-                                    &shared::kit_open(EN),
-                                    Handler::Open(format!("photos/place/{id}")),
-                                ),
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("place/{id}/menu/rename"),
-                                    &words::menu_rename(EN),
-                                    Handler::Open(format!("photos/place/{id}/rename")),
-                                ),
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("place/{id}/menu/merge"),
-                                    &words::menu_merge(EN),
-                                    Handler::Open(format!("photos/place/{id}/merge")),
-                                ),
-                            ],
-                        )],
-                        &mut b.sel,
-                    );
-                    blocks::row(
+                    let found = tally(id);
+                    let mut card = shelf(
                         &mut b.sel,
                         &format!("place/{id}"),
                         &place.title,
+                        found.map_or(0, |tally| tally.count),
+                        found.map(|tally| tally.cover.as_str()),
+                        glyph("MapPin", "photos"),
                         Handler::Open(format!("photos/place/{id}")),
-                    )
-                    .meta(meta)
-                    .mark(blocks::glyph_mark("MapPin", "photos"))
-                    .menu(menu)
-                    .into_block()
+                    );
+                    card.count_label = found.map_or_else(
+                        || words::count_empty(EN),
+                        |tally| words::photos_count(EN, tally.count as u64),
+                    );
+                    card.action = Some(blocks::action(
+                        &mut b.sel,
+                        &format!("place/{id}/name"),
+                        &words::places_name_this(EN),
+                        "",
+                        Handler::Open(format!("photos/place/{id}/rename")),
+                    ));
+                    card
                 })
                 .collect();
-            let mut sec = blocks::section(&mut b.sel, "section/places", &words::section_places(EN))
-                .blocks(rows);
-            if answer.next.is_some() {
-                sec = sec.next_page(&mut b.sel, "section/places/more");
+            let mut grid = blocks::photo_shelves(cards);
+            if let Some(wire::room_block::Kind::PhotoShelves(shelves)) = grid.kind.as_mut() {
+                shelves.layout = wire::RoomPhotoShelvesLayout::Grid as i32;
             }
-            content.push(sec.into_block());
+            content.push(grid);
+            if answer.next.is_some() {
+                content.push(
+                    blocks::section(&mut b.sel, "section/places", "")
+                        .next_page(&mut b.sel, "section/places/more")
+                        .into_block(),
+                );
+            }
+        }
+        if unplaced > 0 {
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "places/unplaced",
+                    &words::places_unplaced(EN, unplaced as u64),
+                    Handler::Open(UNPLACED.to_owned()),
+                )
+                .trailing(&words::places_open_them(EN), wire::RoomTone::Accent)
+                .into_block(),
+            );
         }
 
         room(wire::RoomKind::PushedPage, PLACES)
             .title(&words::places_title(EN))
             .back(&mut b.sel, &words::collections_title(EN))
-            .key(
-                &mut b.sel,
-                "header/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::add_place(EN),
-                Handler::Open(NEW_PLACE.to_owned()),
-            )
             .ready(content)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "view" {
+            if let Input::Option(view) = input {
+                self.map = view == "map";
+            }
+            return Outcome::default();
+        }
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
@@ -3857,11 +4116,12 @@ impl RoomScreen for PurgeConfirm {
             }
         };
         let title = fill(&shared::trash_purge_title(EN), &[("noun", &noun)]);
-        let body = format!(
-            "{} {}",
-            shared::trash_purge_lead(EN),
-            shared::trash_cannot_undo(EN)
-        );
+        let lead = if kind == "photo" {
+            words::purge_goes_too(EN)
+        } else {
+            shared::trash_purge_lead(EN)
+        };
+        let body = format!("{lead} {}", shared::trash_cannot_undo(EN));
         // #1209: warn before deleting an original not confirmed held whole at a backup device.
         let warning = if originals_unbacked_up(b.door) {
             words::unbacked_up_warning_one(EN)
@@ -3911,26 +4171,62 @@ impl RoomScreen for EmptyTrashConfirm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let warning = if originals_unbacked_up(b.door) {
-            words::unbacked_up_empty_warning(EN)
-        } else {
-            String::new()
+        let photos = reload_pages(b, &reads::TRASH_PHOTOS, Args::new(), EMPTY_TRASH_COUNTED);
+        let (title, body, confirm_label, warning) = match photos {
+            Ok(answer) if !answer.rows.is_empty() && answer.next.is_none() => {
+                let blobs: Vec<String> = answer.rows.iter().map(|row| row.blob.clone()).collect();
+                let unheld = unheld_count(b.door, &blobs);
+                let warning = match unheld {
+                    0 => String::new(),
+                    1 if blobs.len() == 1 => words::unbacked_up_warning_one(EN),
+                    n => words::unbacked_up_warning_many(EN, n as u64),
+                };
+                (
+                    words::purge_photos_title(EN, blobs.len() as u64),
+                    format!(
+                        "{} {}",
+                        words::purge_goes_too(EN),
+                        shared::trash_cannot_undo(EN)
+                    ),
+                    shared::trash_purge(EN),
+                    warning,
+                )
+            }
+            Ok(answer) => {
+                let warning = if answer.rows.is_empty() || !originals_unbacked_up(b.door) {
+                    String::new()
+                } else {
+                    words::unbacked_up_empty_warning(EN)
+                };
+                (
+                    shared::trash_empty_title(EN),
+                    shared::trash_empty_body(EN),
+                    shared::trash_empty_action(EN),
+                    warning,
+                )
+            }
+            Err(refused) => {
+                return room(wire::RoomKind::Sheet, "photos/trash/empty")
+                    .title(&shared::trash_empty_title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
         };
         let block = blocks::confirm(
             &mut b.sel,
             Confirm {
                 class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
+                title: &title,
+                body: &body,
                 warning: &warning,
-                confirm_label: &shared::trash_empty_action(EN),
+                confirm_label: &confirm_label,
                 confirm: Handler::Tag("confirm".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Back,
             },
         );
         room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_empty_title(EN))
+            .title(&title)
             .ready(vec![block])
             .build()
     }
@@ -3951,6 +4247,41 @@ impl RoomScreen for EmptyTrashConfirm {
             };
         }
         Outcome::default()
+    }
+}
+
+#[cfg(test)]
+mod map_tests {
+    use super::map_areas;
+
+    #[test]
+    fn places_fall_into_six_areas_west_to_east_and_north_to_south() {
+        let areas = map_areas(&[
+            (13.0, 77.0, 9),
+            (12.0, 80.0, 1),
+            (12.1, 79.9, 3),
+            (f64::NAN, 1.0, 50),
+        ]);
+        let spots: Vec<(u32, u32, i64)> = areas
+            .iter()
+            .map(|area| (area.x_milli, area.y_milli, area.photos))
+            .collect();
+        assert_eq!(spots, [(166, 250, 9), (833, 750, 4)]);
+        assert_eq!(areas[0].lead, 0);
+        assert_eq!(
+            areas[1].lead, 2,
+            "the area is named by its most photographed place"
+        );
+        assert_eq!(areas[0].weight_milli, 1000);
+        assert_eq!(areas[1].weight_milli, 667);
+    }
+
+    #[test]
+    fn no_coordinates_draw_no_area_and_one_spot_stands_in_the_middle() {
+        assert!(map_areas(&[]).is_empty());
+        let lone = map_areas(&[(51.5, -0.1, 0)]);
+        assert_eq!((lone[0].x_milli, lone[0].y_milli), (500, 500));
+        assert_eq!(lone[0].weight_milli, 1000);
     }
 }
 

@@ -876,7 +876,6 @@ private fun RoomBlock.selectorIdOf(): String = when {
     choice != null -> choice!!.selector_id
     figure != null -> figure!!.selector_id
     media != null -> media!!.selector_id
-    glance != null -> glance!!.selector_id
     menu != null -> menu!!.selector_id
     earlier_versions != null -> earlier_versions!!.selector_id
     origin != null -> origin!!.selector_id

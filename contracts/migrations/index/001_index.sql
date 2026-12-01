@@ -64,12 +64,16 @@ CREATE INDEX alert_by_entity ON alert(n, reminder_id);
 CREATE VIRTUAL TABLE geo USING rtree(n, min_lon, max_lon, min_lat, max_lat);
 
 -- What this file is a copy of, as one row of typed columns (a singleton, not a table of names and values).
---   self_id    the vault's owner person: a file that belongs to another vault is rebuilt, not trusted.
---   tokenizer  the version of `text::index_words`: a tokenizer change rebuilds the file.
---   built_at   when the last full rebuild finished, on the vault's clock.
+--   self_id          the vault's owner person: a file that belongs to another vault is rebuilt, not trusted.
+--   tokenizer        the version of `text::index_words`: a tokenizer change rebuilds the file.
+--   built_at         when the last full rebuild finished, on the vault's clock.
+--   ready            1 once the rebuild has committed every chunk; 0 while a rebuild is in progress.
+--   built_through_n  highest `entity.n` whose FTS chunk has committed during a rebuild.
 CREATE TABLE index_state (
-  id        INTEGER PRIMARY KEY CHECK (id = 1),
-  self_id   TEXT NOT NULL CHECK (length(trim(self_id)) > 0),
-  tokenizer INTEGER NOT NULL CHECK (tokenizer >= 1),
-  built_at  TEXT NOT NULL CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', built_at) IS built_at)
+  id              INTEGER PRIMARY KEY CHECK (id = 1),
+  self_id         TEXT NOT NULL CHECK (length(trim(self_id)) > 0),
+  tokenizer       INTEGER NOT NULL CHECK (tokenizer >= 1),
+  built_at        TEXT NOT NULL CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', built_at) IS built_at),
+  ready           INTEGER NOT NULL DEFAULT 0 CHECK (ready IN (0, 1)),
+  built_through_n INTEGER NOT NULL DEFAULT 0 CHECK (built_through_n >= 0)
 ) STRICT;

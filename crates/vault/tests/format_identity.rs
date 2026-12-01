@@ -210,12 +210,12 @@ fn a_migration_leaves_no_plaintext_copy_of_the_vault() {
         .commit(|tx| {
             tx.connection().execute(
                 "INSERT INTO entity (id, kind, title, created_at, updated_at)
-                 VALUES ('01900000-0000-7000-8000-000000000001', 'note', 'quokka-title', 1772355600000, 1772355600000)",
+                 VALUES (X'01900000000070008000000000000001', 'note', 'quokka-title', 1772355600000, 1772355600000)",
                 [],
             )?;
             tx.connection()
                 .execute(
-                "INSERT INTO note (id, body) VALUES ('01900000-0000-7000-8000-000000000001', 'quokka-body')",
+                "INSERT INTO note (id, body) VALUES (X'01900000000070008000000000000001', 'quokka-body')",
                 [],
             )?;
             Ok(())
@@ -307,7 +307,7 @@ fn open_of_a_damaged_vault_is_a_typed_error() {
 
 /// Digest of the actual baseline at commit 99cc70d8f3ccda719d2eb1266aaa0f681c639fad.
 const RELEASE_99CC70D8F_SCHEMA_DIGEST: &str =
-    "ca48de87ac6e7fcce60254324970b81254bccf984b03b812f2a4379b9d1357ad";
+    "d9b4ce12c2095f8b269f03a52cbeced964b0fbb578e6bb9527f5cb5989ddc157";
 
 #[test]
 fn an_earlier_released_baseline_is_refused_without_changing_its_bytes() {

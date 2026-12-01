@@ -132,31 +132,35 @@ struct EditItemInput {
 /// field: still its own label and value, no longer a built-in the type's template knows.
 fn retype(ctx: &CommandCtx<'_, '_>, item_id: &str, new_type: &str) -> Result<()> {
     let item_id_bytes = crate::id::parse_id_bytes(item_id)?;
-    ctx.connection().execute(
-        "UPDATE locker_item SET type = ?2 WHERE id = ?1",
-        rusqlite::params![item_id_bytes.as_slice(), new_type],
-    )?;
-    let keys: Vec<(String, Option<String>)> = {
+    let keys: Vec<(String, String, String, bool)> = {
         let mut statement = ctx.connection().prepare(
-            "SELECT id, field_key FROM locker_item_field WHERE item_id = ?1 AND field_key IS NOT NULL",
+            "SELECT id, field_key, kind, single FROM locker_item_field WHERE item_id = ?1 AND field_key IS NOT NULL",
         )?;
         let rows = statement.query_map([item_id_bytes.as_slice()], |row| {
-            Ok((crate::id::get_id(row, 0)?, row.get(1)?))
+            Ok((
+                crate::id::get_id(row, 0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get::<_, i64>(3)? != 0,
+            ))
         })?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    for (id, key) in keys {
-        if key
-            .as_deref()
-            .is_some_and(|key| built_in(new_type, key).is_none())
-        {
+    for (id, key, kind, single) in keys {
+        let keeps_builtin =
+            built_in(new_type, &key).is_some_and(|spec| spec.kind == kind && spec.single == single);
+        if !keeps_builtin {
             let id_bytes = crate::id::parse_id_bytes(&id)?;
             ctx.connection().execute(
-                "UPDATE locker_item_field SET single = 0, claimed = 0 WHERE id = ?1",
+                "UPDATE locker_item_field SET field_key = NULL, single = 0, claimed = 0 WHERE id = ?1",
                 [id_bytes.as_slice()],
             )?;
         }
     }
+    ctx.connection().execute(
+        "UPDATE locker_item SET type = ?2 WHERE id = ?1",
+        rusqlite::params![item_id_bytes.as_slice(), new_type],
+    )?;
     Ok(())
 }
 

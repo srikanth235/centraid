@@ -1,7 +1,6 @@
 catalog! {
     plain title = ("Notes", "Notes");
     plain notebooks_title = ("Notebooks", "Notebooks");
-    plain journal_title = ("Journal", "Journal");
     plain tags_title = ("Tags", "Tags");
     plain new_note_title = ("New note", "New note");
     plain new_notebook_title = ("New notebook", "New notebook");
@@ -23,7 +22,9 @@ catalog! {
 
     plain filter_section_show = ("Show", "Show");
     plain filter_pinned = ("Pinned", "Pinned");
-    plain filter_journal = ("Journal", "Journal");
+    plain filter_about_people = ("About people", "About people");
+    plain filter_about_events = ("About events", "About events");
+    plain about_line = ("About · {title}", "About · {title}");
     plain filter_section_sort = ("Sort", "Sort");
     plain sort_updated = ("Recently updated", "Recently updated");
     plain sort_title = ("Title", "Title");
@@ -34,6 +35,7 @@ catalog! {
     plain section_entries = ("Journal", "Journal");
     plain section_tags = ("Tags", "Tags");
     plain section_mentions = ("Mentions", "Mentions");
+    plain section_starters = ("To get you started", "To get you started");
 
     plain empty_notes_title = ("No notes yet", "No notes yet");
     plain empty_notes_body = ("Write down what matters.", "Write down what matters.");
@@ -41,8 +43,8 @@ catalog! {
     plain empty_notebooks_body = ("Keep related notes together in a notebook.", "Keep related notes together in a notebook.");
     plain empty_notebook_title = ("Notebook is empty", "Notebook is empty");
     plain empty_notebook_body = ("Add a note here to file it in this notebook.", "Add a note here to file it in this notebook.");
-    plain empty_journal_title = ("No journal entries", "No journal entries");
-    plain empty_journal_body = ("Start an entry for today.", "Start an entry for today.");
+    plain empty_journal_title = ("No journal entries yet", "No journal entries yet");
+    plain empty_journal_body = ("A mood and a few lines about your day.", "A mood and a few lines about your day.");
     plain empty_tags_title = ("No tags yet", "No tags yet");
     plain empty_tags_body = ("Tag a note to group ideas across notebooks.", "Tag a note to group ideas across notebooks.");
     plain empty_tag_notes_title = ("No notes with this tag", "No notes with this tag");
@@ -55,7 +57,6 @@ catalog! {
     plain tag_not_found = ("This tag isn't here.", "This tag isn't here.");
 
     plain pinned_chip = ("Pinned", "Pinned");
-    plain journal_chip = ("Journal", "Journal");
     plain row_edited = ("Edited {day}", "Edited {day}");
     plain row_tally = ("{done} of {total} done", "{done} of {total} done");
     counted notes_count = ("1 note", "{n} notes");
@@ -74,6 +75,10 @@ catalog! {
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
     plain menu_versions = ("Earlier versions", "Earlier versions");
+    plain menu_attachments = ("Attachments", "Attachments");
+    plain menu_linked = ("Linked to", "Linked to");
+    plain missing_title = ("No note called {title}", "No note called {title}");
+    plain missing_create = ("Create note", "Create note");
 
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
@@ -91,11 +96,13 @@ catalog! {
     plain format_link = ("Link", "Link");
     plain format_mention = ("Mention", "Mention");
     plain field_journal_on = ("Journal date", "Journal date");
+    plain field_mood = ("Mood", "Mood");
+    plain field_entry = ("Entry", "Entry");
+    plain entry_saved = ("Entry saved", "Entry saved");
     plain field_notebook_name = ("Notebook name", "Notebook name");
     plain field_tag_name = ("Tag name", "Tag name");
 
     plain note_created = ("Note created", "Note created");
-    plain note_saved = ("Note saved", "Note saved");
     plain notebook_created = ("Notebook created", "Notebook created");
     plain tag_renamed = ("Tag renamed", "Tag renamed");
     plain tag_merged = ("Tags merged", "Tags merged");

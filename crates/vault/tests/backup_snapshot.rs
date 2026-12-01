@@ -1061,6 +1061,7 @@ fn hydrate_blob_chunks_from_root_recovers_cloud_only_originals_across_lose_state
     stack.extend(restore.root.range_leaves.iter().copied());
     let root_bytes =
         centraid_vault::backup::tree::Node::Root(Box::new(restore.root.clone())).encode();
+    let _ = restore.entries().expect("loads blob tree");
     rig.state
         .put_node(&restore.root_ref.name, &root_bytes)
         .expect("puts root");

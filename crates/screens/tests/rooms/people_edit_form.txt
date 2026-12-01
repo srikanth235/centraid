@@ -7,7 +7,12 @@ room editor key="person/01900000-0000-7000-8000-000000000010/edit"
       text #field/org "Organisation" "Studio North" rev=0
       text #field/nickname "Nickname" "Pri" rev=0
       text #field/met "How you met" "Design week" rev=0
-      text #field/cadence "Catch-up days" "14" rev=0
+      choice #field/cadence_every "Reach out every"
+        option "Never"
+        option "7 days"
+        option "14 days" selected
+        option "30 days"
+        option "90 days"
       repeat "Contact points" #repeat/contacts
         group #repeat/cp/1 remove=#repeat/cp/1/remove
           choice #field/cp_1_kind "Type"

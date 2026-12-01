@@ -23,7 +23,7 @@ pub const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 /// the outer header `"CSB4"` (4) ‖ `u8(4)` (1) ‖ XChaCha20 `nonce` (24) = 29,
 /// the inner header `flags` (1) ‖ `class` (1) ‖ `u32be(len)` (4) = 6,
 /// and the Poly1305 `tag` (16) = 51 bytes (Padmé adds zero padding at `CHUNK_BYTES`).
-pub const SEAL_OVERHEAD_BYTES: u64 = (4 + 1 + 24) + (1 + 1 + 4) + 16;
+pub const SEAL_OVERHEAD_BYTES: u64 = (4 + 1 + 24) + (1 + 1 + 1 + 4) + 16;
 
 /// THE LARGEST OBJECT A BUNDLE FRAME MAY CARRY: one sealed chunk.
 ///
@@ -127,9 +127,9 @@ mod tests {
     /// 16 tag bytes, and a body of at most the chunk.
     #[test]
     fn the_object_cap_is_the_largest_sealed_chunk() {
-        assert_eq!(SEAL_OVERHEAD_BYTES, 51);
-        assert_eq!(MAX_OBJECT_BYTES, 4_194_304 + 51);
-        assert_eq!(MAX_OBJECT_BYTES, 4_194_355);
+        assert_eq!(SEAL_OVERHEAD_BYTES, 52);
+        assert_eq!(MAX_OBJECT_BYTES, 4_194_304 + 52);
+        assert_eq!(MAX_OBJECT_BYTES, 4_194_356);
         const { assert!(MAX_OBJECT_BYTES < MAX_BUNDLE_BYTES) };
     }
 }

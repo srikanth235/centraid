@@ -1097,9 +1097,21 @@ message RoomPhotoViewer {
   string close_selector_id = 14;
 }
 
-// A strip of shelf cards that scrolls sideways (PartPhotoShelves): an album or a pinned shelf.
+// Shelf cards (PartPhotoShelves): albums and pinned shelves in a sideways strip, places as cards or a map.
 message RoomPhotoShelves {
   repeated RoomPhotoShelf shelves = 1;
+  RoomPhotoShelvesLayout layout = 2;
+  // MAP: the mark for north at the plate's top corner ("N").
+  string north_label = 3;
+}
+
+enum RoomPhotoShelvesLayout {
+  // A strip of square cards that scrolls sideways.
+  ROOM_PHOTO_SHELVES_LAYOUT_UNSPECIFIED = 0;
+  // Cover cards two to a row (Places' Cards).
+  ROOM_PHOTO_SHELVES_LAYOUT_GRID = 1;
+  // A private plate with no basemap: each shelf a square at its `spot`, wearing its count (Places' Map).
+  ROOM_PHOTO_SHELVES_LAYOUT_MAP = 2;
 }
 
 message RoomPhotoShelf {
@@ -1111,6 +1123,13 @@ message RoomPhotoShelf {
   RoomThumb cover = 4;
   RoomGlyph glyph = 5;
   string a11y_label = 6;
+  // A link under the count ("Name this place").
+  RoomAction action = 7;
+  // MAP: where the shelf stands on the plate, 0 to 1000 from the left and from the top (north up).
+  uint32 spot_x_milli = 8;
+  uint32 spot_y_milli = 9;
+  // MAP: its photos as a share of the most photographed shelf's, 0 to 1000; a heavier square is larger.
+  uint32 weight_milli = 10;
 }
 
 // Health's metric cards (PartHealthMetrics): wide cards one under another, then small tiles two
@@ -1429,6 +1448,7 @@ message ShellEffect {
     ShellModelDownload model_download = 14;
     ShellPermissionStatus permission_status = 15;
     ShellOpenScreen open_screen = 16;
+    ShellRenderEdit render_edit = 17;
   }
 }
 
@@ -1536,6 +1556,24 @@ message ShellPickPhoto {
 
 // The document scanner. Answered with `ShellPicked` (one page per item).
 message ShellScanDocument {}
+
+// Draw an edited copy of the photo the core materialised at `path`: flip, turn, then crop, and
+// encode it as a JPEG named `name`. The original is never written. Answered with `ShellPicked`
+// (the new file, staged), like a picked photo.
+message ShellRenderEdit {
+  string path = 1;
+  string name = 2;
+  // Quarter turns clockwise, 0 to 3.
+  uint32 quarters = 3;
+  // Degrees clockwise on top of the quarter turns, -15 to 15.
+  sint32 straighten = 4;
+  bool flip_horizontal = 5;
+  // The crop, in thousandths of the turned frame: left, top, width, height.
+  uint32 crop_x_milli = 6;
+  uint32 crop_y_milli = 7;
+  uint32 crop_w_milli = 8;
+  uint32 crop_h_milli = 9;
+}
 
 // Copy to the clipboard. `sealed` marks it sensitive; it is cleared after `lease_s` seconds if still ours.
 message ShellClipboardCopy {

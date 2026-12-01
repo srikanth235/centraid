@@ -1226,6 +1226,18 @@ impl HandleState {
         let _ = self.notify.set(crate::notify::Service::new(words));
     }
 
+    /// [`Self::attach_notify`], hearing the phone's cap, zone and locale through `said`, which
+    /// the shelf's door and the other vaults' cores share. Once per core.
+    pub fn attach_notify_sharing(
+        &self,
+        words: Arc<dyn crate::notify::Words>,
+        said: crate::notify::Said,
+    ) {
+        let _ = self
+            .notify
+            .set(crate::notify::Service::sharing(words, said));
+    }
+
     /// The directory of vaults this core is the door to, when it was opened as
     /// one ([`crate::CoreConfig::fronting`]).
     #[must_use]
@@ -4603,6 +4615,7 @@ mod tests {
             &scratch,
             wire::request::Kind::Released(wire::ReleasedRequest {
                 content_hash: vec![vec![7; 32]],
+                ..Default::default()
             }),
         ) else {
             panic!("released answers");
@@ -4647,6 +4660,7 @@ mod tests {
             ),
             (
                 wire::request::Kind::PairPhone(wire::PairRequest {
+                    credentials: None,
                     payload: "not-a-pairing-code".to_owned(),
                     short_code: String::new(),
                 }),

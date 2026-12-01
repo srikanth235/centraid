@@ -46,6 +46,7 @@ pub mod identity;
 pub mod knobs;
 pub mod operator;
 pub mod qr;
+pub mod recovery;
 pub mod report;
 pub mod rpc;
 pub mod serve;
@@ -90,6 +91,8 @@ pub struct ServeRecord {
     pub announce: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    #[serde(default)]
+    pub relay_custom: bool,
 }
 
 /// Write `bytes` to `path` atomically: write a sibling `.tmp`, `sync_all()`,
@@ -170,11 +173,24 @@ pub fn record_served_with_relay(
     announce: &[String],
     relay: Option<&str>,
 ) -> std::io::Result<()> {
+    record_served_relay_policy(data_dir, bound, name, announce, relay, false)
+}
+
+/// Persist the selected relay and whether the operator configured it explicitly.
+pub fn record_served_relay_policy(
+    data_dir: &Path,
+    bound: SocketAddr,
+    name: Option<&str>,
+    announce: &[String],
+    relay: Option<&str>,
+    relay_custom: bool,
+) -> std::io::Result<()> {
     let text = serde_json::to_string(&ServeRecord {
         bind: bound.to_string(),
         name: name.map(str::to_owned),
         announce: announce.to_vec(),
         relay: relay.map(str::to_owned),
+        relay_custom,
     })
     .map_err(std::io::Error::other)?;
     atomic_write_synced(&data_dir.join(SERVE_FILE), text.as_bytes(), None)
@@ -276,6 +292,9 @@ pub struct Shared {
     /// Detached bundle workers still streaming or committing completed frames
     /// after an HTTP/2 stream reset.
     active_bundles: (Mutex<usize>, std::sync::Condvar),
+    /// Non-empty when intact packs exist without matching catalog rows: all
+    /// destructive sweeps and mutating RPCs stand aside until rebuilt.
+    recovery_reason: Mutex<Option<String>>,
 }
 
 /// A commit between rename and row. While one is alive the orphan sweep
@@ -365,7 +384,9 @@ impl Shared {
         // a newer one, or another program's file, is refused before anything
         // else is written: no identity is minted beside it, no directory made
         // (#1191, R7), so the folder is exactly as the member left it.
-        let state = SqliteState::open(&data_dir.join(STATE_FILE)).map_err(|error| match error {
+        let state_path = data_dir.join(STATE_FILE);
+        let state_existed = state_path.is_file();
+        let state = SqliteState::open(&state_path).map_err(|error| match error {
             OpenStateError::Refused(sentence) => OpenError::Refused(sentence),
             OpenStateError::Fault(fault) => OpenError::State(fault),
         })?;
@@ -373,6 +394,11 @@ impl Shared {
         let nonce_key = load_or_mint_nonce_key(data_dir)?;
         let store = ObjectStore::open(data_dir)
             .map_err(|error| OpenError::Io(data_dir.display().to_string(), error))?;
+        let recovery_reason =
+            recovery::catalog_needs_recovery(data_dir, state_existed, &state, &store)?;
+        if let Some(ref reason) = recovery_reason {
+            tracing::warn!(%reason, "gateway entered read-only recovery mode");
+        }
         let persisted_name = last_served(data_dir).and_then(|record| record.name);
         let default_label = addrs::clean_gateway_name(persisted_name.as_deref());
         Ok(Self {
@@ -387,6 +413,7 @@ impl Shared {
             announcer: None,
             committing: std::sync::atomic::AtomicUsize::new(0),
             active_bundles: (Mutex::new(0), std::sync::Condvar::new()),
+            recovery_reason: Mutex::new(recovery_reason),
         })
     }
 
@@ -456,6 +483,33 @@ impl Shared {
         &self.data_dir
     }
 
+    /// Whether the gateway started in read-only recovery mode due to missing or
+    /// inconsistent catalog metadata beside intact packfiles.
+    #[must_use]
+    pub fn is_recovery_mode(&self) -> bool {
+        self.recovery_reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Why the gateway is in read-only recovery mode, if it is.
+    #[must_use]
+    pub fn recovery_reason(&self) -> Option<String> {
+        self.recovery_reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Exit read-only recovery mode after a successful catalog rebuild.
+    pub fn clear_recovery_mode(&self) {
+        *self
+            .recovery_reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
     /// The operator's `pair` verb: a fresh secret, good for one new vault for
     /// a day. Its plaintext exists only in what this returns.
     ///
@@ -478,6 +532,7 @@ impl Shared {
         let now = self.now();
         let secret = self.mint_secret()?;
         Ok(PairPayload {
+            relay_custom: None,
             v: PAYLOAD_VERSION,
             gw: self.identity.gateway_id(),
             relay,

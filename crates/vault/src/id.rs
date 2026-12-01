@@ -295,7 +295,6 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("mention", "note_id" | "to_id")
             | (
                 "concept"
-                    | "container"
                     | "person"
                     | "place"
                     | "note"
@@ -305,8 +304,10 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
                     | "locker_item",
                 "id"
             )
+            | ("container", "id" | "cover_photo_id")
             | ("origin", "id" | "fills")
             | ("source", "id" | "origin_id" | "entity_id")
+            | ("source_fingerprint", "source_id" | "origin_id")
             | ("revision", "entity_id" | "origin_id")
             | ("revision_blob", "entity_id")
             | ("search_owed", "after")
@@ -324,7 +325,8 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("measurement", "person_id" | "origin_id")
             | ("note_asset", "id" | "note_id")
             | ("photo", "id" | "edited_from" | "place_id")
-            | ("txn", "id" | "account_id" | "transfer_peer_id")
+            | ("txn", "id" | "account_id")
+            | ("transfer", "outflow_id" | "inflow_id")
             | ("txn_split", "txn_id" | "category_id")
             | ("txn_match_dismissal", "hand_id" | "statement_id")
             | ("budget", "category_id")

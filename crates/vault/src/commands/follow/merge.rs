@@ -1,6 +1,8 @@
 //! The follow merge engine: origin upsert, matching, scalar/child merge,
 //! tombstones, absence settling, and `apply`.
 
+use std::collections::BTreeSet;
+
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value as Json};
 
@@ -502,11 +504,14 @@ fn source_of(connection: &Connection, origin: &str, record: &Record) -> Result<O
                 record.device_id.as_deref().unwrap_or("")
             ],
             |row| {
-                let stated: String = row.get(2)?;
+                let stated: Option<String> = row.get(2)?;
                 Ok((
                     crate::id::get_id(row, 0)?,
                     crate::id::get_opt_id(row, 1)?,
-                    serde_json::from_str(&stated).unwrap_or(Json::Null),
+                    stated
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str(s).ok())
+                        .unwrap_or(Json::Null),
                     row.get(3)?,
                 ))
             },
@@ -752,18 +757,229 @@ fn matchable(map: &SystemMap, record: &Record) -> bool {
             .all(|key| record.fields.contains_key(key.field()))
 }
 
-/// The first row of this kind that nothing follows and the record's match key
-/// names, never the owner. A row followed only by another phone's id (a vault
-/// restored onto a new phone) is not followed: its source is that phone's, and
-/// the row is the new phone's to re-find. A row whose only sources belong to a RETIRED origin is
-/// not followed either (a reconnected folder's new origin re-finds what the old one filled).
+fn vault_match_secret(connection: &Connection) -> Result<[u8; 32]> {
+    let raw: Vec<u8> =
+        connection.query_row("SELECT match_secret FROM vault WHERE id = 1", [], |r| {
+            r.get(0)
+        })?;
+    <[u8; 32]>::try_from(raw.as_slice()).map_err(|_| VaultError::Invariant {
+        context: "vault.match_secret is not 32 bytes".to_owned(),
+    })
+}
+
+fn normalize_contact_point(kind: &str, value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match kind {
+        "email" => Some(format!("email:{}", trimmed.to_lowercase())),
+        "phone" => {
+            let plus = trimmed.starts_with('+');
+            let digits: String = trimmed.chars().filter(char::is_ascii_digit).collect();
+            if digits.is_empty() {
+                return None;
+            }
+            if plus {
+                Some(format!("phone:+{digits}"))
+            } else {
+                Some(format!("phone:{digits}"))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Extract normalized `(kind:value)` qualifying contact points (phone or email) from a JSON
+/// `points` array on a person record or stated payload.
+fn person_contact_points(fields: &serde_json::Map<String, Json>) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    let Some(points) = fields.get("points").and_then(Json::as_array) else {
+        return Vec::new();
+    };
+    for point in points {
+        let Some(obj) = point.as_object() else {
+            continue;
+        };
+        let kind = obj.get("kind").and_then(Json::as_str).unwrap_or_default();
+        let value = obj.get("value").and_then(Json::as_str).unwrap_or_default();
+        if let Some(norm) = normalize_contact_point(kind, value) {
+            out.insert(norm);
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Compute versioned, vault-keyed BLAKE3 suppression/matching fingerprints for a record or
+/// stated payload. For `Kind::Person`, produces one fingerprint per qualifying `(name, contact_point)`
+/// pair (order-independent across reordered numbers/emails; empty for bare-name-only contacts).
+fn compute_fingerprints(
+    secret: &[u8; 32],
+    map: &SystemMap,
+    fields: &serde_json::Map<String, Json>,
+) -> Vec<[u8; 32]> {
+    if map.kind == crate::model::Kind::Person {
+        let Some(title) = fields
+            .get("title")
+            .and_then(Json::as_str)
+            .map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty())
+        else {
+            return Vec::new();
+        };
+        let points = person_contact_points(fields);
+        return points
+            .into_iter()
+            .map(|pt| {
+                let input = format!("fp:v1:person:{title}:{pt}");
+                *blake3::keyed_hash(secret, input.as_bytes()).as_bytes()
+            })
+            .collect();
+    }
+    if map.match_on.is_empty() {
+        return Vec::new();
+    }
+    let mut parts = Vec::with_capacity(map.match_on.len());
+    for key in map.match_on {
+        let Some(val) = fields.get(key.field()) else {
+            return Vec::new();
+        };
+        if val.is_null() {
+            return Vec::new();
+        }
+        let norm = match key {
+            Match::Title => val.as_str().map(|s| s.trim().to_lowercase()),
+            Match::Minute(_) => val.as_str().map(|s| s.chars().take(16).collect::<String>()),
+            Match::Column(_) => Some(match val {
+                Json::String(s) => s.clone(),
+                other => other.to_string(),
+            }),
+        };
+        let Some(norm) = norm.filter(|s| !s.is_empty()) else {
+            return Vec::new();
+        };
+        parts.push(format!("{}={norm}", key.field()));
+    }
+    let input = format!("fp:v1:{}:{}", map.system, parts.join("|"));
+    vec![*blake3::keyed_hash(secret, input.as_bytes()).as_bytes()]
+}
+
+/// Convert every `source` row linked to `entity_id_bytes` into a plaintext-free tombstone in
+/// the same transaction as entity purge, storing only vault-keyed `source_fingerprint` entries
+/// for replacement-phone suppression.
+pub(crate) fn tombstone_sources_for_entity(
+    connection: &Connection,
+    entity_id_bytes: &[u8; 16],
+) -> Result<()> {
+    let secret = vault_match_secret(connection)?;
+    let rows: Vec<(Vec<u8>, String, Option<String>)> = connection
+        .prepare("SELECT id, system, stated FROM source WHERE entity_id = ?1")?
+        .query_map([entity_id_bytes.as_slice()], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut insert_fp = connection.prepare_cached(
+        "INSERT OR IGNORE INTO source_fingerprint (source_id, fingerprint) VALUES (?1, ?2)",
+    )?;
+    let mut clear_source = connection.prepare_cached(
+        "UPDATE source
+            SET entity_id = NULL, entity_kind = NULL, stated = NULL, stated_title = NULL, gone_at = NULL
+          WHERE id = ?1",
+    )?;
+    for (source_id, system, stated_raw) in rows {
+        if let Some(map) = super::systems::SYSTEMS.iter().find(|m| m.system == system)
+            && let Some(raw) = stated_raw
+            && let Ok(Json::Object(fields)) = serde_json::from_str::<Json>(&raw)
+        {
+            for fp in compute_fingerprints(&secret, map, &fields) {
+                insert_fp.execute(rusqlite::params![source_id.as_slice(), fp.as_slice()])?;
+            }
+        }
+        clear_source.execute([source_id.as_slice()])?;
+    }
+    Ok(())
+}
+
+/// Conservative cross-device matching for an unseen record:
+/// - Never matches when the incoming batch itself has bilateral ambiguity.
+/// - For `Kind::Person`: never auto-merges into hand-created people or on bare name alone;
+///   only re-links a replacement phone's contact to a unique (`len == 1`) same-origin prior-device
+///   person sharing normalized name and at least one normalized phone or email.
+/// - For all other kinds: requires a unique (`len == 1`) non-owner candidate.
 fn match_existing(
     connection: &Connection,
     map: &SystemMap,
+    origin: &OriginRow,
     record: &Record,
+    ambiguous_in_batch: bool,
 ) -> Result<Option<String>> {
-    if !matchable(map, record) {
+    if ambiguous_in_batch || !matchable(map, record) {
         return Ok(None);
+    }
+    if map.kind == crate::model::Kind::Person {
+        let Some(device_id) = record.device_id.as_deref() else {
+            return Ok(None);
+        };
+        let Some(title) = record
+            .fields
+            .get("title")
+            .and_then(Json::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        else {
+            return Ok(None);
+        };
+        let incoming_points: BTreeSet<String> =
+            person_contact_points(&record.fields).into_iter().collect();
+        if incoming_points.is_empty() {
+            return Ok(None);
+        }
+        let origin_bytes = crate::id::parse_id_bytes(&origin.id)?;
+        // Only candidates that were followed by this SAME origin on a DIFFERENT device (replacement phone).
+        let candidates: Vec<String> = connection
+            .prepare(
+                "SELECT DISTINCT e.id FROM entity e
+                   JOIN source s ON s.entity_id = e.id
+                  WHERE e.kind = 'person' AND e.deleted_at IS NULL
+                    AND e.title = ?1 COLLATE NOCASE
+                    AND s.origin_id = ?2
+                    AND s.device_id IS NOT NULL AND s.device_id <> ?3
+                    AND NOT EXISTS (
+                        SELECT 1 FROM source s2
+                         WHERE s2.entity_id = e.id
+                           AND s2.origin_id = ?2
+                           AND s2.device_id = ?3
+                    )
+                  ORDER BY e.created_at, e.id",
+            )?
+            .query_map(
+                rusqlite::params![title, origin_bytes.as_slice(), device_id],
+                |row| crate::id::get_id(row, 0),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut matched = Vec::new();
+        for id in candidates {
+            if entity::is_self(connection, &id)? {
+                continue;
+            }
+            let id_bytes = crate::id::parse_id_bytes(&id)?;
+            let mut pt_stmt = connection
+                .prepare_cached("SELECT kind, value FROM contact_point WHERE person_id = ?1")?;
+            let has_shared_point = pt_stmt
+                .query_map([id_bytes.as_slice()], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .filter_map(std::result::Result::ok)
+                .filter_map(|(k, v)| normalize_contact_point(&k, &v))
+                .any(|norm| incoming_points.contains(&norm));
+            if has_shared_point {
+                matched.push(id);
+            }
+        }
+        return Ok((matched.len() == 1).then(|| matched.remove(0)));
     }
     let host = map.kind.host();
     let mut clauses = Vec::new();
@@ -815,72 +1031,54 @@ fn match_existing(
             crate::id::get_id(row, 0)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut eligible = Vec::new();
     for id in candidates {
         if !entity::is_self(connection, &id)? {
-            return Ok(Some(id));
+            eligible.push(id);
         }
     }
-    Ok(None)
+    Ok((eligible.len() == 1).then(|| eligible.remove(0)))
 }
 
-/// Whether a record's value for a match key is the one a tombstone last stated.
-fn key_agrees(key: Match, stated: Option<&Json>, now: &Json) -> bool {
-    let (Some(stated), now) = (stated, now) else {
-        return false;
-    };
-    match key {
-        Match::Title => matches!(
-            (stated.as_str(), now.as_str()),
-            (Some(a), Some(b)) if a.to_lowercase() == b.to_lowercase()
-        ),
-        Match::Column(_) => same(Some(stated), Some(now)),
-        Match::Minute(_) => matches!(
-            (stated.as_str(), now.as_str()),
-            (Some(a), Some(b)) if a.chars().take(16).eq(b.chars().take(16))
-        ),
-    }
-}
-
-/// The tombstone of another phone's record that this record is: a row purged
-/// from the vault whose source remembers the words the first phone stated. A
-/// second phone re-finds it by the same key it re-finds rows by, so a purged row
-/// is not added back under the new phone's ids.
+/// Match a replacement phone's record against a purged source tombstone using vault-keyed
+/// `source_fingerprint` entries (zero plaintext stored on tombstones). Refuses ambiguous matches.
 fn match_tombstone(
     connection: &Connection,
     map: &SystemMap,
     origin: &OriginRow,
     record: &Record,
+    ambiguous_in_batch: bool,
 ) -> Result<Option<String>> {
-    if !matchable(map, record) {
+    if ambiguous_in_batch || !matchable(map, record) {
+        return Ok(None);
+    }
+    let secret = vault_match_secret(connection)?;
+    let fps = compute_fingerprints(&secret, map, &record.fields);
+    if fps.is_empty() {
         return Ok(None);
     }
     let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
-    let rows: Vec<(String, Json)> = connection
-        .prepare(
-            "SELECT id, stated FROM source
-              WHERE origin_id = ?1 AND entity_id IS NULL
-                AND device_id IS NOT NULL AND device_id IS NOT ?2
-              ORDER BY seen_at, id",
-        )?
-        .query_map(
-            rusqlite::params![origin_id_bytes.as_slice(), record.device_id],
-            |row| {
-                let stated: String = row.get(1)?;
-                Ok((
-                    crate::id::get_id(row, 0)?,
-                    serde_json::from_str(&stated).unwrap_or(Json::Null),
-                ))
-            },
-        )?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(rows
-        .into_iter()
-        .find(|(_, stated)| {
-            map.match_on
-                .iter()
-                .all(|key| key_agrees(*key, stated.get(key.field()), &record.fields[key.field()]))
-        })
-        .map(|(id, _)| id))
+    let mut matched = BTreeSet::new();
+    let mut stmt = connection.prepare_cached(
+        "SELECT s.id
+           FROM source_fingerprint sf INDEXED BY source_fingerprint_by_fp
+           JOIN source s ON s.id = sf.source_id
+          WHERE sf.fingerprint = ?1
+            AND s.origin_id = ?2
+            AND s.entity_id IS NULL
+            AND s.device_id IS NOT NULL
+            AND s.device_id IS NOT ?3",
+    )?;
+    for fp in &fps {
+        let rows = stmt
+            .query_map(
+                rusqlite::params![fp.as_slice(), origin_id_bytes.as_slice(), record.device_id],
+                |row| crate::id::get_id(row, 0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        matched.extend(rows);
+    }
+    Ok((matched.len() == 1).then(|| matched.into_iter().next().unwrap()))
 }
 
 /// Whether the member changed any field the source last stated of a row.
@@ -917,13 +1115,14 @@ fn merge_record(
     record: &Record,
     tally: &mut Tally,
     new_home: Option<&str>,
+    ambiguous_in_batch: bool,
 ) -> Result<()> {
     let connection = ctx.connection();
     let Some((source_id, entity_id, stated, gone_at)) = source_of(connection, &origin.id, record)?
     else {
-        // A record the vault has not seen: match it to a row of the member's
-        // own first, then to another phone's tombstone, and only then add one.
-        if let Some(id) = match_existing(connection, map, record)? {
+        // A record the vault has not seen: match it conservatively to a prior-device row first,
+        // then to another phone's tombstone fingerprint, and only then add one.
+        if let Some(id) = match_existing(connection, map, origin, record, ambiguous_in_batch)? {
             let held = current(connection, map, &id)?;
             // The row is the member's, so what it holds stands; a blank takes
             // the source's word.
@@ -950,23 +1149,29 @@ fn merge_record(
             )?;
             link(ctx, map, origin, record, &id)?;
             tally.matched += 1;
-        } else if let Some(tombstone) = match_tombstone(connection, map, origin, record)? {
+        } else if let Some(tombstone) =
+            match_tombstone(connection, map, origin, record, ambiguous_in_batch)?
+        {
             // The row this record is was purged: the tombstone now answers to
-            // this phone's id, and the row stays purged.
+            // this phone's id, keeps zero plaintext, and refreshes its keyed fingerprints.
             let tombstone_bytes = crate::id::parse_id_bytes(&tombstone)?;
             connection.execute(
-                "UPDATE source SET external_id = ?2, device_id = ?3, stated = ?4, stated_title = ?5,
-                        seen_at = ?6
+                "UPDATE source SET external_id = ?2, device_id = ?3, seen_at = ?4
                   WHERE id = ?1",
                 rusqlite::params![
                     tombstone_bytes.as_slice(),
                     record.external_id,
                     record.device_id,
-                    Json::Object(record.fields.clone()).to_string(),
-                    record.fields.get("title").and_then(Json::as_str),
                     ctx.now_ms
                 ],
             )?;
+            let secret = vault_match_secret(connection)?;
+            let mut insert_fp = connection.prepare_cached(
+                "INSERT OR IGNORE INTO source_fingerprint (source_id, fingerprint) VALUES (?1, ?2)",
+            )?;
+            for fp in compute_fingerprints(&secret, map, &record.fields) {
+                insert_fp.execute(rusqlite::params![tombstone_bytes.as_slice(), fp.as_slice()])?;
+            }
             tally.unchanged += 1;
         } else {
             let id = add(ctx, map, origin, record, new_home)?;
@@ -1134,13 +1339,16 @@ fn settle_absent(
               WHERE origin_id = ?1",
         )?
         .query_map([origin_id_bytes.as_slice()], |row| {
-            let stated: String = row.get(4)?;
+            let stated: Option<String> = row.get(4)?;
             Ok(Followed {
                 id: crate::id::get_id(row, 0)?,
                 external_id: row.get(1)?,
                 device_id: row.get(2)?,
                 entity_id: crate::id::get_opt_id(row, 3)?,
-                stated: serde_json::from_str(&stated).unwrap_or(Json::Null),
+                stated: stated
+                    .as_deref()
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .unwrap_or(Json::Null),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1189,7 +1397,7 @@ fn settle_absent(
                 .window
                 .and_then(|column| row.stated.get(column))
                 .and_then(Json::as_str);
-            if since.is_none_or(|since| dated.is_none_or(|dated| dated >= since)) {
+            if since.is_none_or(|since| dated.is_some_and(|dated| dated >= since)) {
                 connection.execute(
                     "DELETE FROM source WHERE id = ?1",
                     [row_id_bytes.as_slice()],
@@ -1386,12 +1594,34 @@ pub fn apply_input_with_home(
         refused: refused.len(),
         ..Tally::default()
     };
+    // Bilateral ambiguity check: if two incoming records in the same batch share a matching
+    // fingerprint (e.g. two contacts sharing a family number and name), neither auto-merges or
+    // tombstone-suppresses.
+    let mut fp_counts: std::collections::HashMap<[u8; 32], usize> =
+        std::collections::HashMap::new();
+    let batch_fps: Vec<Vec<[u8; 32]>> = if let Ok(secret) = vault_match_secret(ctx.connection()) {
+        records
+            .iter()
+            .map(|r| {
+                let fps = compute_fingerprints(&secret, map, &r.fields);
+                for &fp in &fps {
+                    *fp_counts.entry(fp).or_insert(0) += 1;
+                }
+                fps
+            })
+            .collect()
+    } else {
+        vec![Vec::new(); records.len()]
+    };
     // A record the system could not read is still there: its row is not absent.
     let mut seen = refused;
     seen.reserve(records.len());
-    for record in &records {
+    for (record, fps) in records.iter().zip(batch_fps.iter()) {
+        let ambiguous = fps
+            .iter()
+            .any(|fp| fp_counts.get(fp).copied().unwrap_or(0) > 1);
         claim(ctx, map, record)?;
-        merge_record(ctx, map, &origin, record, &mut tally, new_home)?;
+        merge_record(ctx, map, &origin, record, &mut tally, new_home, ambiguous)?;
         seen.push((record.external_id.clone(), record.device_id.clone()));
     }
     keep_in_a_trashed_home(ctx, &origin)?;

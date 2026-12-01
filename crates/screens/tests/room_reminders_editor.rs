@@ -351,7 +351,7 @@ fn the_detail_reads_as_the_details_board() {
         "#when/time \"Time\"",
         "#when/early \"Early reminder\"",
         "\"At due time\"",
-        "\"Monthly, on day 3\"",
+        "\"Monthly, on the 3rd\"",
         "#organise/star \"Star\"",
         "\"Medium\"",
     ] {

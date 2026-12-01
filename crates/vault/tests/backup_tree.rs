@@ -88,6 +88,8 @@ fn header() -> Header {
         taken_at_ms: 1_000,
         census: BTreeMap::from([("core_party".to_owned(), 3_u64)]),
         db_hash: None,
+        parent_root: None,
+        ancestors: Vec::new(),
     }
 }
 
@@ -772,12 +774,14 @@ fn directory_v2_entries_seal_into_root_and_round_trip() {
     let gw_b = "bb".repeat(32);
     let directory = Directory::new(vec![
         DirectoryEntry {
+            relay_custom: None,
             gateway_id: gw_b.clone(),
             relay_url: Some("https://relay.example.com".to_owned()),
             addrs: vec!["192.168.1.20:7000".to_owned()],
             label: "office".to_owned(),
         },
         DirectoryEntry {
+            relay_custom: None,
             gateway_id: gw_a.clone(),
             relay_url: None,
             addrs: vec!["192.168.1.10:7000".to_owned()],

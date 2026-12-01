@@ -1,10 +1,9 @@
 room pushed_page key="docs/doc/01900000-0000-7000-8000-000000002030"
-  header title="Lease Summary"
+  header title="Lease Summary.txt" subtitle="Docs"
     back "Docs" #back
     key menu sym="MoreHoriz" "More" #header/more
       menu #header/menu
         section
-          item "Edit" #header/menu/edit
           item "Star" #header/menu/star
           item "Download original" #header/menu/download
           item "Earlier versions" #header/menu/versions
@@ -12,12 +11,13 @@ room pushed_page key="docs/doc/01900000-0000-7000-8000-000000002030"
           item "Move to trash" destructive #header/menu/trash
   ready
     prose "Monthly rent due on the first. Renewal in May."
+    row #body/edit "Edit" mark=glyph:FileEdit
+    facts
+      fact "Document · 1 KB" "Changed today" kind=text
     section #section/details "Details"
       facts
-        fact "Type" "Document" kind=text
-        fact "Size" "1 KB" kind=text
-        fact "Updated" "Today" kind=date
-        fact "Added" "Today" kind=date
-    earlier_versions "1 earlier version" count=1 #earlier
+        fact "Format" "Text document" kind=text
+    attachments
     linked
       add "Add link" #footer/linked/add
+    earlier_versions "1 earlier version" count=1 #earlier

@@ -249,10 +249,11 @@ pub const REVISION_HEAD: Read<RevisionHead> = read(
     ReadDecl {
         name: "entity.revision_head",
         shape: Shape::Aggregate,
-        sql: "SELECT coalesce(max(seq), 0) AS seq, count(*) AS count \
+        sql: "SELECT coalesce((SELECT e.edit_version FROM entity e WHERE e.id = :id), 0) AS seq, \
+                     count(*) AS count \
               FROM revision WHERE entity_id = :id",
         params: &[param("id", ParamTy::Id)],
-        reads: &["revision"],
+        reads: &["revision", "entity"],
         across: &[],
         bound: 1,
         cursor: &[],

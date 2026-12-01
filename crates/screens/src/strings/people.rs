@@ -36,6 +36,7 @@ catalog! {
     plain edit_person_title = ("Edit person", "Edit person");
     plain new_list = ("New list", "New list");
     plain new_list_title = ("New list", "New list");
+    plain rename_list_title = ("Rename list", "Rename list");
 
     plain filter_section_show = ("Show", "Show");
     plain filter_starred = ("Starred", "Starred");
@@ -74,6 +75,7 @@ catalog! {
     plain menu_merge = ("Merge", "Merge");
     plain menu_here = ("Add here", "Add here");
     plain menu_select = ("Select", "Select");
+    plain menu_rename = ("Rename", "Rename");
     plain menu_add_member = ("Add person", "Add person");
     plain menu_remove_member = ("Remove from list", "Remove from list");
     plain menu_delete_list = ("Move to trash", "Move to trash");
@@ -84,7 +86,6 @@ catalog! {
 
     plain section_contact = ("Contact", "Contact");
     plain section_dates = ("Dates", "Dates");
-    plain section_relations = ("Relationships", "Relationships");
     plain section_events = ("Events", "Events");
     plain section_notes = ("Notes", "Notes");
     plain section_photos = ("Photos", "Photos");
@@ -92,6 +93,10 @@ catalog! {
     plain section_workouts = ("Workouts", "Workouts");
     plain section_catch_ups = ("Touches", "Touches");
     plain section_docs = ("Docs", "Docs");
+    plain section_in_your_vault = ("In your vault", "In your vault");
+    plain no_notes = ("No notes.", "No notes.");
+    plain related = ("Related", "Related");
+    plain preferred = ("preferred", "preferred");
     plain show_all = ("Show all", "Show all");
 
     plain remind_me = ("Remind me", "Remind me");
@@ -102,7 +107,6 @@ catalog! {
     plain shared = ("Ready to share", "Ready to share");
 
     plain footer_add_link = ("Add link", "Add link");
-    plain footer_mentioned = ("Mentioned in", "Mentioned in");
     plain footer_versions = ("Earlier versions", "Earlier versions");
     counted versions_summary = ("1 earlier version", "{n} earlier versions");
 
@@ -116,8 +120,9 @@ catalog! {
     plain field_org = ("Organisation", "Organisation");
     plain field_nickname = ("Nickname", "Nickname");
     plain field_met = ("How you met", "How you met");
-    plain field_cadence = ("Catch-up days", "Catch-up days");
-    plain field_cadence_invalid = ("Enter a positive number of days", "Enter a positive number of days");
+    plain field_cadence = ("Reach out every", "Reach out every");
+    plain cadence_never = ("Never", "Never");
+    counted cadence_option = ("1 day", "{n} days");
     plain field_list_name = ("List name", "List name");
     plain repeat_contact = ("Contact points", "Contact points");
     plain add_contact = ("Add contact", "Add contact");
@@ -146,6 +151,7 @@ catalog! {
 
     plain person_saved = ("Person saved", "Person saved");
     plain list_saved = ("List created", "List created");
+    plain list_renamed = ("List renamed", "List renamed");
     plain member_added = ("Added to list", "Added to list");
     plain member_removed = ("Removed from list", "Removed from list");
 
@@ -174,8 +180,14 @@ catalog! {
     plain follow_contacts_note = ("Phone contacts following is managed in device settings.", "Phone contacts following is managed in device settings.");
     plain import_note = ("Choose a vCard or CSV file on this phone to import.", "Choose a vCard or CSV file on this phone to import.");
     plain import_failed = ("This contacts file could not be imported.", "This contacts file could not be imported.");
-    plain import_review_title = ("Review contacts import", "Review contacts import");
-    plain import_review_body = ("{added} new, {merged} updates, {unchanged} unchanged, {declined} skipped.", "{added} new, {merged} updates, {unchanged} unchanged, {declined} skipped.");
+    plain import_review_title = ("Import people", "Import people");
+    plain import_intro = ("vCard files. People you already have are merged, not repeated.", "vCard files. People you already have are merged, not repeated.");
+    plain import_new_people = ("New people", "New people");
+    plain import_merge_into = ("Merge into someone you have", "Merge into someone you have");
+    plain import_already_here = ("Already here", "Already here");
+    plain import_skipped = ("Skipped", "Skipped");
+    plain import_merges = ("Merges {name}", "Merges {name}");
     counted import_truncated = ("1 contact was omitted by the import limit.", "{n} contacts were omitted by the import limit.");
-    plain import_review_confirm = ("Import contacts", "Import contacts");
+    counted import_review_confirm = ("Import 1 person", "Import {n} people");
+    plain import_choose_again = ("Choose again", "Choose again");
 }

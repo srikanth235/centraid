@@ -316,8 +316,7 @@ impl<'a> Env<'a> {
         let Some(plaintext) = self.state.get_node(name)? else {
             return Ok(None);
         };
-        let sealed = sealed::seal(self.keys, Class::Records, &plaintext)?;
-        Ok((sealed.name == *name).then(|| sealed.reference()))
+        Ok(sealed::records_ref(self.keys, name, &plaintext).ok())
     }
 
     fn remember(&self, name: Name, object: Vec<u8>) -> Vec<u8> {
@@ -346,8 +345,13 @@ impl<'a> Env<'a> {
         match reference.class {
             Class::Records => {
                 if let Some(plaintext) = self.state.get_node(&reference.name)? {
-                    let sealed = sealed::seal(self.keys, Class::Records, &plaintext)?;
-                    if sealed.name == reference.name {
+                    let sealed = sealed::seal_with_profile(
+                        self.keys,
+                        reference.class,
+                        reference.profile,
+                        &plaintext,
+                    )?;
+                    if sealed.reference() == *reference {
                         return Ok(Some(self.remember(reference.name, sealed.object)));
                     }
                 }
@@ -833,8 +837,13 @@ impl<'e, 's> GatewayPass<'e, 's> {
             return Ok(None);
         }
         let range_bytes = pin.range(index)?;
-        let sealed = sealed::seal(self.env.keys, Class::Records, range_bytes)?;
-        if sealed.name != reference.name || Digest::of(&sealed.object) != reference.digest {
+        let sealed = sealed::seal_with_profile(
+            self.env.keys,
+            reference.class,
+            reference.profile,
+            range_bytes,
+        )?;
+        if sealed.reference() != *reference {
             return Ok(None);
         }
         Ok(Some(self.env.remember(reference.name, sealed.object)))

@@ -268,7 +268,10 @@ fn staged_vcard_is_previewed_before_confirmed_import() {
     );
     let review = preview.shown.last().expect("People review is shown");
     let review_text = snapshot::render(review.room.as_ref().expect("review room exists"));
-    assert!(review_text.contains("1 new"), "{review_text}");
+    assert!(review_text.contains("\"Import people\""), "{review_text}");
+    assert!(review_text.contains("New people · 1"), "{review_text}");
+    assert!(review_text.contains("Import 2 people"), "{review_text}");
+    assert!(review_text.contains("Choose again"), "{review_text}");
     assert!(review_text.contains("confirm/yes"), "{review_text}");
     assert!(
         preview.effects.is_empty(),
@@ -442,7 +445,7 @@ fn touch_tab_import_uses_the_same_picker_preview_and_confirm_flow() {
     );
     let review_text = snapshot::render(review.room.as_ref().expect("review room exists"));
     assert!(review_text.contains("Import"), "{review_text}");
-    assert!(review_text.contains("2 new"), "{review_text}");
+    assert!(review_text.contains("New people · 2"), "{review_text}");
     assert!(review_text.contains("#confirm/yes"), "{review_text}");
     assert!(
         preview.effects.is_empty(),

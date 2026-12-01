@@ -140,6 +140,9 @@ pub fn failed_at(every: Duration, now_ms: i64) -> i64 {
 ///
 /// A store fault.
 pub fn purge_once(shared: &Shared, last_purge_ms: i64) -> Result<u64, Fault> {
+    if shared.is_recovery_mode() {
+        return Ok(0);
+    }
     let now = shared.now();
     let unwatched = shared.rules(|gateway| gateway.account_for_gap(last_purge_ms, now))?;
     if unwatched > 0 {
@@ -221,6 +224,9 @@ struct PackCandidate {
 ///
 /// A store fault or I/O failure.
 pub fn compact_packs_once(shared: &Shared) -> Result<u64, Fault> {
+    if shared.is_recovery_mode() {
+        return Ok(0);
+    }
     if shared.commits_in_flight() {
         return Ok(0);
     }
@@ -457,7 +463,7 @@ fn compact_bucket(
 ///
 /// A store fault, or a directory read error.
 pub fn orphans_once(shared: &Shared) -> Result<u64, Fault> {
-    if shared.commits_in_flight() || shared.bundles_in_flight() {
+    if shared.is_recovery_mode() || shared.commits_in_flight() || shared.bundles_in_flight() {
         return Ok(0);
     }
     let now = shared.now();
@@ -608,14 +614,81 @@ pub fn scrub_once(shared: &Shared) -> Result<ScrubCounts, Fault> {
     }
 }
 
+/// Re-announce every stored opaque signed Pkarr discovery packet via `pkarr`
+/// without holding any signing or decryption key. Answers how many packets
+/// were republished.
+///
+/// # Errors
+///
+/// A store fault reading `discovery_packet` rows. Individual network publish
+/// failures are logged as counts and skipped so one transient failure does not
+/// block other vaults.
+pub async fn republish_discovery_once(
+    shared: &Shared,
+    pkarr: &pkarr::Client,
+) -> Result<u64, Fault> {
+    if shared.is_recovery_mode() {
+        return Ok(0);
+    }
+    let mut after: Option<VaultId> = None;
+    let mut republished = 0_u64;
+    let mut failed = 0_u64;
+    loop {
+        let page =
+            shared.rules(|gateway| Ok(gateway.state.discovery_packets(after.as_ref(), PAGE)?))?;
+        let done = page.len() < PAGE;
+        if let Some(last) = page.last() {
+            after = Some(last.vault);
+        }
+        for record in page {
+            match crate::client::pkarr::publish_raw_discovery_packet(&record.packet, pkarr).await {
+                Ok(()) => republished += 1,
+                Err(_) => failed += 1,
+            }
+        }
+        if done {
+            break;
+        }
+    }
+    if failed > 0 {
+        tracing::warn!(
+            republished,
+            failed,
+            "discovery republish sweep had failures"
+        );
+    }
+    Ok(republished)
+}
+
 /// Run both sweeps on their cadences, forever. Spawned beside the listener.
 pub async fn run(shared: Handle, schedule: Schedule) {
+    run_with_relay(shared, schedule, crate::server::serve::RelayConfig::Off).await;
+}
+
+/// Run both sweeps on their cadences, forever, also re-announcing stored
+/// discovery packets hourly whenever `relay` is not [`RelayConfig::Off`].
+pub async fn run_with_relay(
+    shared: Handle,
+    schedule: Schedule,
+    relay: crate::server::serve::RelayConfig,
+) {
     const TICK: Duration = Duration::from_secs(60);
     let mut finished = match Finished::load_or_start(shared.data_dir(), shared.now()) {
         Ok(finished) => finished,
         Err(error) => {
             tracing::warn!(%error, "the sweeps cannot record their times; not sweeping");
             return;
+        }
+    };
+    let pkarr_client = if matches!(relay, crate::server::serve::RelayConfig::Off) {
+        None
+    } else {
+        match crate::client::pkarr::default_pkarr_client() {
+            Ok(client) => Some(client),
+            Err(error) => {
+                tracing::warn!(%error, "cannot build Pkarr client for hourly discovery republish");
+                None
+            }
         }
     };
     loop {
@@ -638,6 +711,17 @@ pub async fn run(shared: Handle, schedule: Schedule) {
                         failed_at(schedule.purge_every, shared.now())
                     }
                 };
+            if let Some(ref pkarr) = pkarr_client {
+                match republish_discovery_once(&shared, pkarr).await {
+                    Ok(republished) if republished > 0 => {
+                        tracing::info!(republished, "discovery republish sweep");
+                    }
+                    Ok(_) => {}
+                    Err(fault) => {
+                        tracing::warn!(%fault, "discovery republish sweep failed");
+                    }
+                }
+            }
             record(&shared, &finished);
         }
         if due(schedule.scrub_every, finished.scrub_ms, shared.now()) {

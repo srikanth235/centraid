@@ -58,6 +58,7 @@ pub struct EventDetail {
     pub busy: bool,
     pub location: Option<String>,
     pub url: Option<String>,
+    pub travel_min: Option<i64>,
     pub description: Option<String>,
     pub starred_at: Option<String>,
     pub arrived_via: Option<String>,
@@ -120,6 +121,7 @@ impl EventDetail {
             busy: row.get::<_, i64>("busy")? != 0,
             location: row.get("location")?,
             url: row.get("url")?,
+            travel_min: row.get("travel_min")?,
             description: row.get("description")?,
             starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
@@ -463,6 +465,7 @@ pub const BY_ID: Read<EventDetail> = read(
                 event.starts AS starts, event.ends AS ends, event.timing AS timing, \
                 event.zone AS zone, event.rule AS rule, event.status AS status, \
                 event.busy AS busy, event.location AS location, event.url AS url, \
+                event.travel_min AS travel_min, \
                 event.description AS description, entity.starred_at AS starred_at, \
                 entity.arrived_via AS arrived_via, entity.arrived_label AS arrived_label, \
                 entity.created_at AS created_at \

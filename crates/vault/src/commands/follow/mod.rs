@@ -55,7 +55,7 @@
 //! [`definitions_for`].
 
 mod commands;
-mod merge;
+pub(crate) mod merge;
 mod sources;
 mod systems;
 mod totals;

@@ -9,7 +9,7 @@ pub mod scheduler;
 
 pub use desired::{Desired, Extra, Inputs, Words, categories, category_of, id_of};
 pub use outbox::{DeviceLedger, Ledger, MemoryLedger, Ran, Runner, replay};
-pub use scheduler::{Offer, Scheduler, watches};
+pub use scheduler::{Offer, Said, Scheduler, watches};
 
 pub mod service;
 pub use service::Service;

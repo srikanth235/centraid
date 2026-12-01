@@ -107,14 +107,18 @@ impl Gateway {
     }
 }
 
+#[path = "../../core/tests/common/writer.rs"]
+mod test_writer;
+
 fn ask(handle: &Handle, kind: wire::request::Kind) -> wire::response::Kind {
-    handle
-        .call(&wire::Request {
-            kind: Some(kind.clone()),
-        })
-        .unwrap_or_else(|error| panic!("refused: {error}"))
-        .kind
-        .expect("an answer has a kind")
+    test_writer::with_writer_credentials(kind, |request| {
+        handle
+            .call(&wire::Request {
+                kind: Some(request),
+            })
+            .map(|reply| reply.kind.expect("an answer has a kind"))
+    })
+    .unwrap_or_else(|error| panic!("refused: {error}"))
 }
 
 /// Bytes nobody else has: a label's hash, stretched.
@@ -320,6 +324,7 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
     let wire::response::Kind::PairPhone(paired) = ask(
         &old,
         wire::request::Kind::PairPhone(wire::PairRequest {
+            credentials: None,
             payload: gateway.payload(),
             short_code: String::new(),
         }),

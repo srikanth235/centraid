@@ -6,8 +6,7 @@ use crate::read::{
 };
 
 use super::{
-    Held, Titled, Trashed, blob_hash, id, instant, instant_or_text, opt_blob_hash, opt_id,
-    opt_instant, trash,
+    Held, Titled, Trashed, blob_hash, id, instant, instant_or_text, opt_id, opt_instant, trash,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,7 +132,7 @@ impl AlbumRow {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
-            cover: opt_blob_hash(row, "cover")?,
+            cover: opt_id(row, "cover")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
         })
@@ -179,6 +178,56 @@ impl PlaceRow {
             lat: row.get("lat")?,
             lon: row.get("lon")?,
             zone: row.get("zone")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashedPhoto {
+    pub id: String,
+    pub blob: String,
+    pub deleted_at: String,
+    pub n: i64,
+}
+
+impl TrashedPhoto {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            blob: blob_hash(row, "blob")?,
+            deleted_at: instant(row, "deleted_at")?,
+            n: row.get("n")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceTally {
+    pub place: String,
+    pub count: i64,
+    /// A photo id at the place: the newest.
+    pub cover: String,
+}
+
+impl PlaceTally {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            place: id(row, "place")?,
+            count: row.get("count")?,
+            cover: id(row, "cover")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Count {
+    pub count: i64,
+}
+
+impl Count {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            count: row.get("count")?,
         })
     }
 }
@@ -363,7 +412,7 @@ pub const ALBUMS: Read<AlbumRow> = read(
     ReadDecl {
         name: "photos.albums",
         shape: Shape::BoundedChild,
-        sql: "SELECT c.id, e.title, c.cover, c.color, c.icon \
+        sql: "SELECT c.id, e.title, c.cover_photo_id AS cover, c.color, c.icon \
               FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'album' AND e.deleted_at IS NULL \
               ORDER BY c.id ASC LIMIT 101",
@@ -404,23 +453,21 @@ pub const SHELF_COUNTS: Read<Held> = read(
 );
 
 /// Each album's live library photos: how many, and the cover a shell can draw (a photo id: the
-/// member whose file is the album's chosen cover, else the newest member). An empty album has no
-/// row.
+/// album's chosen cover member, else the newest member). An empty album has no row.
 pub const ALBUM_COUNTS: Read<AlbumTally> = read(
     ReadDecl {
         name: "photos.album_counts",
         shape: Shape::Aggregate,
         sql: "SELECT c.id AS album, count(*) AS count, \
-                     coalesce(max(CASE WHEN p.blob = c.cover THEN e.id END), max(e.id)) AS cover \
+                     coalesce(max(CASE WHEN e.id = c.cover_photo_id THEN e.id END), max(e.id)) AS cover \
               FROM container c INDEXED BY container_by_kind \
               JOIN edge x ON x.from_id = c.id AND x.rel = 'contains' \
               JOIN entity e ON e.id = x.to_id \
-              JOIN photo p ON p.id = e.id \
               WHERE c.kind = 'album' AND e.kind = 'photo' \
                 AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               GROUP BY c.id",
         params: &[],
-        reads: &["container", "edge", "entity", "photo"],
+        reads: &["container", "edge", "entity"],
         across: &[],
         bound: 100,
         cursor: &[],
@@ -574,6 +621,85 @@ pub const AT_PLACE_TOUCHES: Read<PlaceItem> = read(
     PlaceItem::of,
 );
 
+/// Each place's live library photos: how many, and the newest as the card's cover. A place with
+/// no photo has no row.
+pub const PLACE_COUNTS: Read<PlaceTally> = read(
+    ReadDecl {
+        name: "photos.place_counts",
+        shape: Shape::Aggregate,
+        sql: "SELECT pe.id AS place, count(*) AS count, max(p.id) AS cover \
+              FROM entity pe INDEXED BY entity_by_created \
+              CROSS JOIN photo p INDEXED BY photo_by_place ON p.place_id = pe.id \
+              CROSS JOIN entity e ON e.id = p.id \
+              WHERE pe.kind = 'place' AND pe.deleted_at IS NULL \
+                AND e.parent_id IS NULL AND e.deleted_at IS NULL \
+              GROUP BY pe.created_at, pe.id",
+        params: &[],
+        reads: &["entity", "photo"],
+        across: &[],
+        bound: 200,
+        cursor: &[],
+    },
+    PlaceTally::of,
+);
+
+/// Library photos with no place, for Places' "N photos have no place".
+pub const UNPLACED_COUNT: Read<Count> = read(
+    ReadDecl {
+        name: "photos.unplaced_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count \
+              FROM entity e INDEXED BY entity_live_kind JOIN photo p ON p.id = e.id \
+              WHERE e.kind = 'photo' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
+                AND e.archived_at IS NULL AND p.place_id IS NULL",
+        params: &[],
+        reads: &["entity", "photo"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    Count::of,
+);
+
+pub const UNPLACED: Read<PhotoTile> = read(
+    ReadDecl {
+        name: "photos.unplaced",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
+                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+              FROM entity e JOIN photo p ON p.id = e.id \
+              WHERE e.kind = 'photo' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
+                AND e.archived_at IS NULL AND p.place_id IS NULL \
+                AND (e.created_at, e.id) < (:a, :b) \
+              ORDER BY e.created_at DESC, e.id DESC LIMIT :n",
+        params: &[],
+        reads: &["entity", "photo"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    PhotoTile::of,
+);
+
+/// The photos in trash with their files: what a delete forever asks the backup about.
+pub const TRASH_PHOTOS: Read<TrashedPhoto> = read(
+    ReadDecl {
+        name: "photos.trash_photos",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, p.blob, e.deleted_at, e.n \
+              FROM entity e INDEXED BY entity_trashed JOIN photo p ON p.id = e.id \
+              WHERE e.deleted_at IS NOT NULL AND e.trashed_by IS NULL AND e.kind = 'photo' \
+                AND (e.deleted_at, e.n) < (:a, :b) \
+              ORDER BY e.deleted_at DESC, e.n DESC LIMIT :n",
+        params: &[],
+        reads: &["entity", "photo"],
+        across: &[],
+        bound: 200,
+        cursor: &[desc_int("deleted_at", "a"), desc_int("n", "b")],
+    },
+    TrashedPhoto::of,
+);
+
 pub const TRASH: Read<Trashed> = trash!("photos.trash", "'photo', 'album', 'place'");
 
 pub const READS: &[ReadDecl] = &[
@@ -596,6 +722,10 @@ pub const READS: &[ReadDecl] = &[
     AT_PLACE_EVENTS.decl,
     AT_PLACE_WORKOUTS.decl,
     AT_PLACE_TOUCHES.decl,
+    PLACE_COUNTS.decl,
+    UNPLACED_COUNT.decl,
+    UNPLACED.decl,
+    TRASH_PHOTOS.decl,
     TRASH.decl,
 ];
 

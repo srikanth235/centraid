@@ -6,7 +6,12 @@ room editor key="people/new"
       text #field/role "Role"  rev=0
       text #field/nickname "Nickname"  rev=0
       text #field/met "How you met"  rev=0
-      text #field/cadence "Catch-up days"  rev=0
+      choice #field/cadence_every "Reach out every"
+        option "Never" selected
+        option "7 days"
+        option "14 days"
+        option "30 days"
+        option "90 days"
       repeat "Contact points" #repeat/contacts
         add "Add contact" sym="plus" #repeat/contacts/add
       repeat "Dates" #repeat/dates

@@ -10,7 +10,7 @@
 use std::sync::{Arc, Mutex};
 
 use centraid_gateway::client::{Client, ClientError, Destination};
-use centraid_gateway::rules::ids::{GatewayId, Name, Nonce, Signature, Token, VaultId};
+use centraid_gateway::rules::ids::{GatewayId, Name, Nonce, Signature, Token, TokenHash, VaultId};
 use centraid_gateway::rules::signing::{HeadFields, sign_claim, sign_head};
 use centraid_gateway::rules::wire::{ClaimView, HeadView, RpcResponse};
 use centraid_gateway::server::identity::Identity;
@@ -28,6 +28,7 @@ fn genuine(key: &ed25519_dalek::SigningKey, gateway: &GatewayId) -> HeadView {
         prev: Some(Name::from_bytes([4; 32])),
     };
     let nonce = Nonce::from_bytes([6; 40]);
+    let token_hash = TokenHash::from_bytes([8; 32]);
     HeadView {
         name: manifest,
         prev: fields.prev,
@@ -41,7 +42,8 @@ fn genuine(key: &ed25519_dalek::SigningKey, gateway: &GatewayId) -> HeadView {
             epoch: 3,
             head_seen: Some(manifest),
             nonce,
-            signature: sign_claim(key, gateway, 3, Some(&manifest), &nonce),
+            token_hash,
+            signature: sign_claim(key, gateway, 3, Some(&manifest), &nonce, &token_hash),
         }),
     }
 }

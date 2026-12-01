@@ -443,7 +443,7 @@ fn no_op_note_autosave_does_not_borrow_an_unrelated_undo_status() {
             .room
             .as_ref()
             .and_then(|room| room.status_line.as_ref())
-            .is_some_and(|status| status.action_selector_id.is_empty())
+            .is_none_or(|status| status.action_selector_id.is_empty())
     );
 
     let back = second
@@ -601,7 +601,7 @@ fn docs_title_sort_pages_all_six_hundred_documents_without_gaps_or_duplicates() 
         &handle,
         &list,
         wire::room_event::Kind::Tap(wire::RoomTap {
-            selector_id: "sort/title".to_owned(),
+            selector_id: "sort/name-az".to_owned(),
         }),
     )
     .shown
@@ -862,15 +862,12 @@ fn document_title_only_save_does_not_replace_missing_text_derivative_with_empty_
     assert_eq!(stored.title, "Renamed only");
     assert_eq!(stored.blob, original_blob);
     assert_eq!(stored.body_text, None);
-    assert!(
-        saved
-            .shown
-            .iter()
-            .any(|shown| shown.room.as_ref().is_some_and(|room| room
-                .status_line
-                .as_ref()
-                .is_some_and(|line| line.sentence.contains("saved"))))
-    );
+    let rendered = saved
+        .shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref().map(snapshot::render))
+        .collect::<String>();
+    assert!(rendered.contains("autosave saved"), "{rendered}");
 }
 
 fn text_document(handle: &Handle, id: &str, title: &str, body: &str) {

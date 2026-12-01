@@ -157,6 +157,7 @@ fn seed_scoped_page_boundaries(
     }
     tx.commit().expect("commit scoped document fixture rows");
 
+    let mut scoped_notes = Vec::new();
     for index in 0..55 {
         let note = world.made(
             "note.create",
@@ -164,6 +165,7 @@ fn seed_scoped_page_boundaries(
                     "body": "bounded audit note", "notebook_id": notebook }),
         );
         world.ok("tag.add", json!({ "id": note, "label": "audit-pages" }));
+        scoped_notes.push(note);
 
         world.made(
             "task.add",
@@ -183,6 +185,12 @@ fn seed_scoped_page_boundaries(
                 .collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .expect("read fixture people through the founded vault");
+    for (note, person) in scoped_notes.iter().zip(&people) {
+        world.ok(
+            "edge.add",
+            json!({ "from": note, "rel": "about", "to": person }),
+        );
+    }
     for person in people.into_iter().skip(1) {
         world.ok(
             "edge.add",
@@ -796,7 +804,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         );
     }
     assert_eq!(
-        checked, 97,
+        checked, 102,
         "all registered PagedList declarations were visited"
     );
     assert!(
@@ -809,10 +817,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "calendar.range_short",
                 "chat.threads",
                 "docs.top_level",
-                "docs.top_level_by_title",
+                "docs.library",
+                "docs.library_oldest",
+                "docs.library_by_title",
+                "docs.library_by_title_desc",
                 "docs.in_folder",
                 "docs.starred",
-                "docs.starred_by_title",
                 "entity.in_home",
                 "entity.by_kind_recent",
                 "entity.titles_by_kind_page",
@@ -826,6 +836,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "notes.list_by_title",
                 "notes.in_notebook",
                 "notes.by_tag",
+                "notes.about_kind",
                 "people.list",
                 "people.contact_points",
                 "people.list_members",
@@ -834,11 +845,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "photos.by_taken",
                 "photos.by_form",
                 "photos.album_members",
+                "photos.unplaced",
                 "reminders.open_undated",
                 "reminders.inbox",
                 "reminders.in_list",
             ],
-        "expected the known 30 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
+        "expected the known 34 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
 }
 

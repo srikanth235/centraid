@@ -5,6 +5,19 @@ catalog! {
     plain new_album_title = ("New album", "New album");
     plain new_place_title = ("New place", "New place");
     plain rename_place_title = ("Rename place", "Rename place");
+    plain places_view = ("Show", "Show");
+    plain places_cards = ("Cards", "Cards");
+    plain places_map = ("Map", "Map");
+    plain places_name_this = ("Name this place", "Name this place");
+    plain places_north = ("N", "N");
+    plain places_map_note = ("Places are grouped by area from your own coordinates.", "Places are grouped by area from your own coordinates.");
+    plain places_map_empty_title = ("No place has a location yet", "No place has a location yet");
+    plain places_map_empty_body = ("Photos with a location appear on the map.", "Photos with a location appear on the map.");
+    counted places_unpinned = ("1 place has no location, so it isn't on the map.", "{n} places have no location, so they aren't on the map.");
+    plain places_area_line = ("{place}, {photos}", "{place}, {photos}");
+    counted places_unplaced = ("1 photo has no place.", "{n} photos have no place.");
+    plain places_open_them = ("Open them.", "Open them.");
+    plain unplaced_title = ("No place", "No place");
 
     plain tab_library = ("Library", "Library");
     plain tab_collections = ("Collections", "Collections");
@@ -100,6 +113,9 @@ catalog! {
     plain fact_labels = ("Labels", "Labels");
     plain place_change = ("Change", "Change");
     plain place_remove = ("Remove", "Remove");
+    plain place_copy_exact = ("Copy exact location", "Copy exact location");
+    plain place_copied = ("Exact location copied", "Exact location copied");
+    plain label_add = ("Add a label", "Add a label");
     plain fact_dimensions = ("Dimensions", "Dimensions");
     plain fact_size = ("Size", "Size");
     plain fact_place = ("Place", "Place");
@@ -122,6 +138,23 @@ catalog! {
     plain place_merged = ("Places merged", "Places merged");
     plain added_to_album = ("Added to album", "Added to album");
     plain removed_from_album = ("Removed from album", "Removed from album");
+    plain editor_title = ("Crop and rotate", "Crop and rotate");
+    plain edit_save = ("Save new photo", "Save new photo");
+    plain edit_crop = ("Crop", "Crop");
+    plain edit_ratio_original = ("Original", "Original");
+    plain edit_ratio_square = ("1 : 1", "1 : 1");
+    plain edit_ratio_three_two = ("3 : 2", "3 : 2");
+    plain edit_rotate = ("Rotate 90°", "Rotate 90°");
+    plain edit_flip = ("Flip", "Flip");
+    plain edit_reset = ("Reset", "Reset");
+    plain edit_status_crop = ("Cropped to {ratio}", "Cropped to {ratio}");
+    plain edit_status_rotate = ("Rotated {degrees}", "Rotated {degrees}");
+    plain edit_status_flip = ("Flipped left to right", "Flipped left to right");
+    plain edit_explanation = ("Saves a new photo with the original's date and place; the original stays untouched.", "Saves a new photo with the original's date and place; the original stays untouched.");
+    plain edit_from_dated = ("from a photo taken {date}", "from a photo taken {date}");
+    plain edit_nothing = ("Crop, turn or flip the photo first.", "Crop, turn or flip the photo first.");
+    plain edit_not_a_photo = ("Crop and rotate work on photos only.", "Crop and rotate work on photos only.");
+    plain edit_saved = ("Saved as a new photo", "Saved as a new photo");
     plain edited_copy_action = ("Add edited copy", "Add edited copy");
     plain edited_copy_title = ("Add an edited copy", "Add an edited copy");
     plain edited_copy_body = ("Choose the edited image. A new photo links to this one and keeps its date and place. The original stays unchanged.", "Choose the edited image. A new photo links to this one and keeps its date and place. The original stays unchanged.");
@@ -142,6 +175,8 @@ catalog! {
     plain unbacked_up_warning_one = ("This photo isn't backed up yet. No backup device can bring it back.", "This photo isn't backed up yet. No backup device can bring it back.");
     counted unbacked_up_warning_many = ("1 of these photos isn't backed up yet. No backup device can bring it back.", "{n} of these photos aren't backed up yet. No backup device can bring them back.");
     plain unbacked_up_empty_warning = ("Some photos in trash aren't backed up yet. No backup device can bring them back.", "Some photos in trash aren't backed up yet. No backup device can bring them back.");
+    counted purge_photos_title = ("Delete this photo forever?", "Delete {n} photos forever?");
+    plain purge_goes_too = ("Captions, tags and album entries go too.", "Captions, tags and album entries go too.");
 
     plain merge_place_title = ("Merge place", "Merge place");
     plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");

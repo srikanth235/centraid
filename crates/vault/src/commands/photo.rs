@@ -585,20 +585,14 @@ struct SetCoverInput {
 fn set_cover(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: SetCoverInput = ctx.parse_input()?;
     let id_bytes = crate::id::parse_id_bytes(&input.id)?;
-    let blob: Option<Vec<u8>> = match input.photo_id.as_deref() {
-        Some(photo) => {
-            let photo_bytes = crate::id::parse_id_bytes(photo)?;
-            Some(ctx.connection().query_row(
-                "SELECT blob FROM photo WHERE id = ?1",
-                [photo_bytes],
-                |row| row.get(0),
-            )?)
-        }
-        None => None,
-    };
+    let cover_photo: Option<[u8; 16]> = input
+        .photo_id
+        .as_deref()
+        .map(crate::id::parse_id_bytes)
+        .transpose()?;
     ctx.connection().execute(
-        "UPDATE container SET cover = ?2 WHERE id = ?1",
-        rusqlite::params![id_bytes, blob],
+        "UPDATE container SET cover_photo_id = ?2 WHERE id = ?1",
+        rusqlite::params![id_bytes, cover_photo],
     )?;
     ctx.touch(&input.id)?;
     Ok(serde_json::json!({ "id": input.id }))
