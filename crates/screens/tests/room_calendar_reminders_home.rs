@@ -283,11 +283,19 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
     let rendered = snapshot::render(room_of(&week));
     assert!(rendered.contains("calendar_grid week"), "{rendered}");
 
-    // Filter to Needs reply: only Design review remains.
-    let filtered = send(&handle, week.instance, tap("key/view/menu/needs-reply")).remove(0);
-    let ftext = snapshot::render(room_of(&filtered));
-    assert!(ftext.contains("Design review"), "{ftext}");
-    assert!(!ftext.contains("Morning standup"), "{ftext}");
+    // RSVP and "Needs reply" are dropped (ruling O-10): a reply can't reach the organiser.
+    assert!(!rendered.contains("needs-reply"), "{rendered}");
+    assert!(!rendered.contains("Needs reply"), "{rendered}");
+    let invite = open(
+        &handle,
+        &format!("calendar/event/{EV_INVITE}"),
+        "calendar",
+        false,
+    );
+    let invite_text = snapshot::render(room_of(&invite));
+    assert!(invite_text.contains("Design review"), "{invite_text}");
+    assert!(!invite_text.contains("Needs reply"), "{invite_text}");
+    assert!(!invite_text.contains("guest/accept"), "{invite_text}");
 
     // Open event detail.
     let detail = open(

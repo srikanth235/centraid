@@ -92,8 +92,14 @@ fn device_of(endpoint: &str) -> Option<String> {
         .map(str::to_owned);
     named.or_else(|| {
         let first = payload.addrs.first()?;
-        let host = first.rsplit_once(':').map_or(first.as_str(), |(host, _)| host);
-        Some(host.trim_start_matches('[').trim_end_matches(']').to_owned())
+        let host = first
+            .rsplit_once(':')
+            .map_or(first.as_str(), |(host, _)| host);
+        Some(
+            host.trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_owned(),
+        )
     })
 }
 

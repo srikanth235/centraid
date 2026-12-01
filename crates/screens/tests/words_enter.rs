@@ -855,7 +855,10 @@ fn a_stopped_restore_names_a_device_without_a_label_by_its_host() {
     let unnamed = NAMED_CODE.replace(r#","label":"Srikanth’s Mac mini""#, "");
     let mut phone = filled(routes::restore(), Some(&unnamed));
     primary(&mut phone);
-    deliver(&mut phone, restore_refused(wire::ErrorCode::BackupUnreadable));
+    deliver(
+        &mut phone,
+        restore_refused(wire::ErrorCode::BackupUnreadable),
+    );
     assert_eq!(phone.enter().offer_rows[0].title, "192.168.1.20");
 }
 

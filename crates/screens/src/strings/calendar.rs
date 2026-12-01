@@ -6,6 +6,7 @@ catalog! {
     plain year_month_heading = ("{month} {year}", "{month} {year}");
     plain calendar_item_a11y_template = ("{title}{timing}{state}", "{title}{timing}{state}");
     plain calendar_state_needs_reply = ("Needs reply", "Needs reply");
+    plain calendar_state_tentative = ("Tentative", "Tentative");
     plain calendar_state_done = ("Completed", "Completed");
     plain calendar_state_overdue = ("Overdue", "Overdue");
     plain app_title = ("Calendar", "Calendar");
@@ -36,8 +37,6 @@ catalog! {
     plain previous_weeks = ("Earlier", "Earlier");
     plain next_weeks = ("Later", "Later");
     plain grid_all_day = ("all-day", "all-day");
-    plain show_heading = ("Show", "Show");
-    plain filter_needs_reply = ("Needs reply", "Needs reply");
     plain search_placeholder = ("Search Calendar", "Search Calendar");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No event or task matches “{term}”.", "No event or task matches “{term}”.");
@@ -60,7 +59,6 @@ catalog! {
     plain empty_calendars_title = ("No calendars yet", "No calendars yet");
     plain empty_calendars_body = ("Create a calendar to group events.", "Create a calendar to group events.");
     plain overdue_heading = ("Overdue", "Overdue");
-    plain needs_reply_chip = ("Needs reply", "Needs reply");
     plain all_day_label = ("All day", "All day");
     plain weekday_mon = ("Mon", "Mon");
     plain weekday_tue = ("Tue", "Tue");
@@ -136,6 +134,7 @@ catalog! {
     plain section_details = ("Details", "Details");
     plain section_guests = ("Guests", "Guests");
     plain guest_fallback = ("Guest", "Guest");
+    plain guest_invited = ("Invited", "Invited");
     plain guest_accepted = ("Accepted", "Accepted");
     plain guest_declined = ("Declined", "Declined");
     plain guest_tentative = ("Maybe", "Maybe");
@@ -162,9 +161,6 @@ catalog! {
     plain cancel_event_title = ("Cancel event?", "Cancel event?");
     plain cancel_event_body = ("Cancel “{title}”? It will be marked cancelled. Undo brings it back.", "Cancel “{title}”? It will be marked cancelled. Undo brings it back.");
     plain cancel_series_body = ("Cancel the entire “{title}” series? Every occurrence will be marked cancelled. Undo brings it back.", "Cancel the entire “{title}” series? Every occurrence will be marked cancelled. Undo brings it back.");
-    plain action_accept = ("Accept", "Accept");
-    plain action_decline = ("Decline", "Decline");
-    plain action_tentative = ("Maybe", "Maybe");
     plain action_import = ("Import", "Import");
     plain status_event_saved = ("Event saved", "Event saved");
     plain status_event_created = ("Event added", "Event added");
@@ -425,7 +421,7 @@ pub fn calendar_item_a11y(
     title: &str,
     time_label: &str,
     all_day: bool,
-    needs_reply: bool,
+    tentative: bool,
     done: bool,
     overdue: bool,
 ) -> String {
@@ -437,8 +433,8 @@ pub fn calendar_item_a11y(
         format!(", {time_label}")
     };
     let mut states = Vec::new();
-    if needs_reply {
-        states.push(calendar_state_needs_reply(locale));
+    if tentative {
+        states.push(calendar_state_tentative(locale));
     }
     if done {
         states.push(calendar_state_done(locale));
@@ -478,7 +474,7 @@ mod a11y_tests {
         assert_eq!(calendar_year_month(EN, "November", "2026"), "November 2026");
         assert_eq!(
             calendar_item_a11y(EN, "Dentist", "9:00 AM", false, true, false, false),
-            "Dentist, 9:00 AM. Needs reply"
+            "Dentist, 9:00 AM. Tentative"
         );
         assert_eq!(
             calendar_item_a11y(EN, "Overdue task", "", true, false, true, true),
