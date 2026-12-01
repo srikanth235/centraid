@@ -360,7 +360,7 @@ fn details_list_the_labels_and_offer_to_add_one() {
 }
 
 #[test]
-fn places_are_cards_that_name_their_place_then_a_map_of_areas() {
+fn places_are_cards_that_name_their_place_with_no_map() {
     let dir = tempfile::tempdir().expect("temporary vault dir");
     let handle = phone(dir.path());
     let shown = open(&handle, "photos/places");
@@ -382,43 +382,12 @@ fn places_are_cards_that_name_their_place_then_a_map_of_areas() {
     assert!(text.contains("1 photo has no place."), "{text}");
     assert!(text.contains("Open them."), "{text}");
 
-    let choice = blocks(&shown)
-        .into_iter()
-        .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Choice(choice)) => Some(choice.clone()),
-            _ => None,
-        })
-        .expect("the Cards and Map choice");
-    let options: Vec<&str> = choice
-        .options
-        .iter()
-        .map(|option| option.label.as_str())
-        .collect();
-    assert_eq!(options, ["Cards", "Map"]);
-    let map = send(
-        &handle,
-        shown.instance,
-        wire::room_event::Kind::Change(wire::RoomChange {
-            selector_id: choice.selector_id.clone(),
-            seq: 1,
-            value: Some(wire::room_change::Value::Option("map".to_owned())),
-        }),
-    );
-    let plate = shelves(&map);
-    assert_eq!(plate.layout, wire::RoomPhotoShelvesLayout::Map as i32);
-    assert_eq!(plate.north_label, "N");
-    assert_eq!(plate.shelves.len(), 1);
-    assert_eq!(plate.shelves[0].count_label, "1");
-    assert_eq!(
-        (plate.shelves[0].spot_x_milli, plate.shelves[0].spot_y_milli),
-        (500, 500)
-    );
-    let text = rendered(&map);
     assert!(
-        text.contains("Places are grouped by area from your own coordinates."),
-        "{text}"
+        blocks(&shown)
+            .iter()
+            .all(|block| !matches!(block.kind, Some(wire::room_block::Kind::Choice(_)))),
+        "Places draws no Cards and Map switch"
     );
-    assert!(text.contains("Cubbon Park, 1 photo"), "{text}");
 }
 
 #[test]

@@ -5,16 +5,7 @@ catalog! {
     plain new_album_title = ("New album", "New album");
     plain new_place_title = ("New place", "New place");
     plain rename_place_title = ("Rename place", "Rename place");
-    plain places_view = ("Show", "Show");
-    plain places_cards = ("Cards", "Cards");
-    plain places_map = ("Map", "Map");
     plain places_name_this = ("Name this place", "Name this place");
-    plain places_north = ("N", "N");
-    plain places_map_note = ("Places are grouped by area from your own coordinates.", "Places are grouped by area from your own coordinates.");
-    plain places_map_empty_title = ("No place has a location yet", "No place has a location yet");
-    plain places_map_empty_body = ("Photos with a location appear on the map.", "Photos with a location appear on the map.");
-    counted places_unpinned = ("1 place has no location, so it isn't on the map.", "{n} places have no location, so they aren't on the map.");
-    plain places_area_line = ("{place}, {photos}", "{place}, {photos}");
     counted places_unplaced = ("1 photo has no place.", "{n} photos have no place.");
     plain places_open_them = ("Open them.", "Open them.");
     plain unplaced_title = ("No place", "No place");
