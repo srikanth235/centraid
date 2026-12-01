@@ -196,8 +196,8 @@ enum CalendarGridMath {
     }
 
     static func monthAccessibilityLabel(_ group: CalendarMonthGroup) -> String {
-        let year = group.id.prefix(4)
-        return year.isEmpty ? group.title : "\(group.title) \(year)"
+        let year = String(group.id.prefix(4))
+        return year.isEmpty || group.title.contains(year) ? group.title : "\(group.title) \(year)"
     }
 
     /// Blank cells after a month's last day, so every month fills six weeks.
