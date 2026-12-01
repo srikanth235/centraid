@@ -540,6 +540,7 @@ fn everything() -> (wire::Room, Sel) {
             note: "Not yet.".into(),
             ..wire::RoomChatComposer::default()
         }),
+        ..wire::RoomChatThread::default()
     }));
     let locker_code = blocks::block(B::LockerCode(wire::RoomLockerCode {
         label: "Verification code".into(),

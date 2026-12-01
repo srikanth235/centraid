@@ -90,6 +90,31 @@ fn app_for_prefix(prefix: &str) -> &'static str {
     }
 }
 
+/// The catalogue's paired inverse over the row a write touched (a reminder Chat added goes to the
+/// trash). Empty when the action pairs with none: Undo is then not offered.
+fn paired_undo(app: &str, command: &str, entity_id: &str) -> wire::AssistUndo {
+    let pair = centraid_domain::ACTIONS
+        .iter()
+        .find(|a| a.command == command)
+        .and_then(|decl| match decl.inverse {
+            centraid_domain::action::Inverse::Pair(name) => Some(name),
+            _ => None,
+        });
+    match pair {
+        Some(name) if !entity_id.is_empty() => wire::AssistUndo {
+            app: app.to_owned(),
+            action: name.to_owned(),
+            input: std::collections::HashMap::from([(
+                "id".to_owned(),
+                wire::Value {
+                    kind: Some(wire::value::Kind::Text(entity_id.to_owned())),
+                },
+            )]),
+        },
+        _ => wire::AssistUndo::default(),
+    }
+}
+
 /// Resolves an `ActCall.op` to `(app, action_name, command_name)`.
 fn resolve_op(op: &str) -> (&'static str, String, String) {
     if let Some(decl) = centraid_domain::ACTIONS
@@ -493,7 +518,7 @@ impl CoreDoor {
                             input: inverse.input,
                         });
                     } else {
-                        undo_list.push(wire::AssistUndo::default());
+                        undo_list.push(paired_undo(app, &command, &entity_id));
                     }
 
                     if !entity_id.is_empty() {
