@@ -237,26 +237,65 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
     /// Bytes so far for a running transfer, and whether it is held for Wi-Fi.
     @MainActor var onProgress: ((ChatAsset, UInt64, UInt64, Bool) -> Void)?
     @MainActor private var pausedKeys: Set<String> = []
+    /// Transfers kept from the network until Wi-Fi comes or the member allows mobile data. A task's
+    /// `suspend()` does not stop bytes already on their way, so a held transfer has no task: it is
+    /// cancelled with its resume data kept, and started again from it.
+    @MainActor private var held: [String: ChatAsset] = [:]
+    @MainActor private var cancelling: Set<String> = []
     private let redirectLock = NSLock()
     private var redirectCounts: [Int: Int] = [:]
 
+    @MainActor private func mayUseNetwork(_ asset: ChatAsset) -> Bool {
+        ChatDeviceWatcher.shared.network != .cellular || cellularAllowed.contains(asset.vision)
+    }
+
     /// Hold or let go each transfer by the network now and the member's word.
     @MainActor func enforce() {
-        let onMobileData = ChatDeviceWatcher.shared.network == .cellular
         session.getAllTasks { [weak self] tasks in
             guard let self else { return }
             DispatchQueue.main.async {
                 for task in tasks {
-                    guard let asset = self.asset(of: task) else { continue }
-                    let allowed = !onMobileData || self.cellularAllowed.contains(asset.vision)
-                    if allowed, task.state == .suspended { task.resume() }
-                    if !allowed, task.state == .running {
-                        task.suspend()
-                        self.onProgress?(asset, UInt64(max(0, task.countOfBytesReceived)), asset.bytes, true)
+                    guard let asset = self.asset(of: task), task.state == .running || task.state == .suspended else { continue }
+                    if self.mayUseNetwork(asset) {
+                        if task.state == .suspended { task.resume() }
+                    } else if let download = task as? URLSessionDownloadTask {
+                        self.hold(download, asset)
                     }
+                }
+                for (key, asset) in self.held where self.mayUseNetwork(asset) && !self.cancelling.contains(key) {
+                    self.held[key] = nil
+                    self.launch(asset)
                 }
             }
         }
+    }
+
+    @MainActor private func hold(_ task: URLSessionDownloadTask, _ asset: ChatAsset) {
+        held[asset.key] = asset
+        cancelling.insert(asset.key)
+        let received = UInt64(max(0, task.countOfBytesReceived))
+        Task { @MainActor [weak self] in
+            if let data = await task.cancelByProducingResumeData() { ChatModelStore.keepResumeData(data, for: asset) }
+            self?.cancelling.remove(asset.key)
+            self?.onProgress?(asset, received, asset.bytes, true)
+            self?.enforce()
+        }
+    }
+
+    @MainActor private func launch(_ asset: ChatAsset) {
+        guard let url = URL(string: asset.url), asset.isValid else {
+            finishWithoutTransfer(asset, kept: false)
+            return
+        }
+        pausedKeys.remove(asset.key)
+        let task: URLSessionDownloadTask
+        if let resume = ChatModelStore.takeResumeData(for: asset) {
+            task = session.downloadTask(withResumeData: resume)
+        } else {
+            task = session.downloadTask(with: url)
+        }
+        _ = trackTransfer(asset, task: task)
+        task.resume()
     }
 
     /// Start the transfer of `asset`, or pick up the one already running.
@@ -288,21 +327,19 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
                     self.enforce()
                     return
                 }
-                guard let url = URL(string: asset.url), asset.isValid else {
+                guard asset.isValid else {
                     self.finishWithoutTransfer(asset, kept: false)
                     return
                 }
+                self.held[asset.key] = nil
                 let transferAsset = asset.forTransfer(UUID().uuidString)
-                self.pausedKeys.remove(asset.key)
-                let task: URLSessionDownloadTask
-                if let resume = ChatModelStore.takeResumeData(for: asset) {
-                    task = session.downloadTask(withResumeData: resume)
+                if self.mayUseNetwork(transferAsset) {
+                    self.launch(transferAsset)
                 } else {
-                    task = session.downloadTask(with: url)
+                    self.activeTransferIDs[asset.key] = transferAsset.transferID
+                    self.held[asset.key] = transferAsset
+                    self.onProgress?(transferAsset, 0, transferAsset.bytes, true)
                 }
-                _ = self.trackTransfer(transferAsset, task: task)
-                task.resume()
-                self.enforce()
             }
         }
     }
@@ -380,6 +417,11 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
 
     /// Stop the transfer of `fileName`, keeping what arrived so the next start resumes it.
     @MainActor func pause(fileName: String) {
+        if let (key, asset) = held.first(where: { $0.value.fileName == fileName }) {
+            held[key] = nil
+            pausedKeys.insert(key)
+            finish(asset, kept: false)
+        }
         session.getAllTasks { [weak self] tasks in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -500,7 +542,10 @@ final class ChatModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         clearRedirects(task.taskIdentifier)
         guard let asset = asset(of: task) else { return }
         guard error != nil else { return }
-        Task { @MainActor [weak self] in self?.finish(asset, kept: false) }
+        Task { @MainActor [weak self] in
+            guard let self, self.held[asset.key] == nil else { return }
+            self.finish(asset, kept: false)
+        }
     }
 
     func urlSession(

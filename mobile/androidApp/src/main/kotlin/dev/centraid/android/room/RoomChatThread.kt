@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -568,7 +569,9 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
             }
         }
         Spacer(Modifier.height(4.dp))
-        if (progressPhase) {
+        if (setup.phase == RoomChatPhase.ROOM_CHAT_PHASE_WAITING_WIFI) {
+            setup.actions.forEach { action -> SetupButton(action, false, onTap) }
+        } else if (progressPhase) {
             setup.actions.forEach { action ->
                 Text(
                     action.label,
@@ -577,13 +580,13 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
-                        .width(160.dp)
+                        .widthIn(min = 160.dp)
                         .clip(CircleShape)
                         .background(Surface.card)
                         .border(1.dp, Surface.border, CircleShape)
                         .clickable(enabled = action.enabled) { onTap(action.selector_id) }
                         .testTag(action.selector_id)
-                        .padding(vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 )
             }
         } else {

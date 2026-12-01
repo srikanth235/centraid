@@ -530,12 +530,21 @@ struct ChatSetupView: View {
             HStack {
                 ForEach(setup.actions, id: \.selectorID) { action in
                     Button { onTap(action.selectorID) } label: {
-                        Text(action.label)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Surface.ink)
-                            .frame(width: 160, height: 44)
-                            .background(Surface.card, in: Capsule())
-                            .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
+                        if setup.phase == .waitingWifi {
+                            Text(action.label)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(AppAccent("calendar").text)
+                                .frame(minHeight: 44)
+                                .padding(.horizontal, 8)
+                        } else {
+                            Text(action.label)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Surface.ink)
+                                .padding(.horizontal, 16)
+                                .frame(minWidth: 160, minHeight: 44)
+                                .background(Surface.card, in: Capsule())
+                                .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
+                        }
                     }
                     .buttonStyle(.plain)
                     .disabled(!action.enabled)
