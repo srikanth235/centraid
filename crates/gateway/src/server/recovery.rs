@@ -174,7 +174,7 @@ pub fn catalog_needs_recovery(
             JournalEntry::Claim { epoch, .. } => *epoch > vault_rec.writer_epoch,
             _ => false,
         });
-        if unindexed > 0 || journal_ahead {
+        if unindexed > 0 || journal_ahead || has_cancelled_hold(state, &vault, &journal)? {
             return Ok(Some(format!(
                 "state.db disagrees with the journal or pack inventory of vault {} ({unindexed} unindexed packs). Cleanup is disabled. Run `centraid-gateway rebuild-catalog`.",
                 &vault.hex()[..8]
@@ -182,6 +182,52 @@ pub fn catalog_needs_recovery(
         }
     }
     Ok(None)
+}
+
+fn has_cancelled_hold(
+    state: &SqliteState,
+    vault: &VaultId,
+    journal: &[JournalEntry],
+) -> Result<bool, StoreFault> {
+    if !journal.iter().any(|entry| {
+        matches!(
+            entry,
+            JournalEntry::Unhold { .. } | JournalEntry::Claim { .. }
+        )
+    }) {
+        return Ok(false);
+    }
+    let mut holds = BTreeMap::new();
+    let mut cleared = false;
+    for entry in journal {
+        match entry {
+            JournalEntry::Hold { names, .. } => {
+                holds.extend(names.iter().map(|name| (*name, true)))
+            }
+            JournalEntry::Unhold { names: Some(names) } => {
+                holds.extend(names.iter().map(|name| (*name, false)))
+            }
+            JournalEntry::Unhold { names: None } | JournalEntry::Claim { .. } => {
+                holds.clear();
+                cleared = true;
+            }
+            JournalEntry::Head { .. } => {}
+        }
+    }
+    let mut after = None;
+    loop {
+        let batch = state.held_objects(vault, after.as_ref(), 256)?;
+        let Some(last) = batch.last() else {
+            return Ok(false);
+        };
+        after = Some(last.name);
+        if batch
+            .iter()
+            .any(|record| !holds.get(&record.name).copied().unwrap_or(!cleared))
+        {
+            return Ok(true);
+        }
+    }
 }
 
 fn fully_duplicated(

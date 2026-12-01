@@ -1094,14 +1094,13 @@ pub fn forget_destination(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&request.gateway_id);
     plane.set_snapshot_owed(true);
-    if let Some(keyring) = keyring {
-        if publish_discovery_slot_for(plane, keyring, &state, &destination, false, runtime)
-            && let Some(slot) = destination.discovery_slot
-        {
-            state
-                .finish_discovery_removal(slot, &destination.gateway_id)
-                .map_err(plane_error)?;
-        }
+    if let Some(keyring) = keyring
+        && let Some(slot) = destination.discovery_slot
+        && publish_discovery_slot_for(plane, keyring, &state, &destination, false, runtime)
+    {
+        state
+            .finish_discovery_removal(slot, &destination.gateway_id)
+            .map_err(plane_error)?;
     }
     let revoked = keyring.is_some_and(|keyring| revoke(&destination, token, keyring, runtime));
     Ok(wire::ForgetDestinationResponse {

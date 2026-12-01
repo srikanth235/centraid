@@ -119,3 +119,77 @@ async fn missing_state_db_with_intact_pack_enters_recovery_and_rebuilds_catalog(
         })
         .expect("catalog contains rebuilt objects and head");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rolled_back_deletion_hold_cannot_purge_a_restored_object() {
+    use centraid_gateway::rules::signing::{sign_delete, sign_undo};
+    use centraid_gateway::rules::wire::{DeleteRequest, UndoRequest};
+    use centraid_gateway::server::system_clock;
+
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = spawn(dir.path()).await.unwrap();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[65; 32]);
+    let vault = VaultId::from_bytes(key.verifying_key().to_bytes());
+    let paired = pair_secret(
+        &gateway.first_contact(),
+        &key,
+        "phone",
+        gateway.mint_pairing_secret(),
+    )
+    .await
+    .unwrap();
+    let phone = gateway.client(paired.token);
+    let name = Name::from_bytes([28; 32]);
+    phone
+        .bundle(&vault, &[Frame::of(name, vec![7; 128])])
+        .await
+        .unwrap();
+    phone
+        .delete(
+            &vault,
+            &DeleteRequest {
+                names: vec![name],
+                generation: 1,
+                head_root: None,
+                signature: sign_delete(&key, &gateway.gateway_id, paired.epoch, 1, None, &[name]),
+            },
+        )
+        .await
+        .unwrap();
+    let held = phone.held(&vault, None, 10).await.unwrap();
+    assert_eq!(held.len(), 1);
+    let old_hold = gateway
+        .shared()
+        .rules(|gw| Ok(gw.state.object(&vault, &name)?.unwrap().hold))
+        .unwrap();
+    phone
+        .undo(
+            &vault,
+            &UndoRequest {
+                names: Some(vec![name]),
+                generation: 2,
+                signature: sign_undo(&key, &gateway.gateway_id, paired.epoch, 2, Some(&[name])),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(phone.held(&vault, None, 10).await.unwrap().is_empty());
+    gateway
+        .shared()
+        .rules(|gw| {
+            gw.state
+                .set_hold(&vault, &name, old_hold)
+                .map_err(Into::into)
+        })
+        .unwrap();
+    drop(phone);
+    gateway.shutdown().await;
+
+    let reopened = Shared::open(dir.path(), system_clock()).unwrap();
+    assert!(reopened.is_recovery_mode());
+    rebuild_catalog(&reopened).unwrap();
+    let restored = reopened
+        .rules(|gw| Ok(gw.state.object(&vault, &name)?.unwrap()))
+        .unwrap();
+    assert!(restored.hold.is_none());
+}
