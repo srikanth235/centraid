@@ -13,8 +13,7 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
     hero "Priya Nair" mark=initials:PN/rose/round chips="Starred"
       line "Architect · Studio North"
       line "Pri"
-      line "Design week 2024"
-      line "Every 14 days"
+      line "Every 14 days · last touch today"
       primary "Log a touch" sym="Activity" #hero/catch_up
       menu #hero/here
         section "Add here"
@@ -22,16 +21,16 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
           item "New note" #here/note
     section #section/contact "Contact"
       facts
-        fact "Mobile" "+1 555 010 2020" kind=phone copy=#cp/8f928980-91ce-7f37-8c0d-975d651f8f9a/copy
+        fact "Mobile · preferred" "+1 555 010 2020" kind=phone copy=#cp/8f928980-91ce-7f37-8c0d-975d651f8f9a/copy
         fact "Work" "priya@studionorth.example" kind=email copy=#cp/f49b838c-3ed7-74bb-8e7f-c0b9db7a6f9c/copy
-    section #section/dates "Dates"
-      row #date/7defe8e9-66d7-7ccc-85f1-fb6eac58e4bb "Birthday" meta="14 May 1990" trailing="Remind me"
-    section #with/events "Events"
-      row #with/events/01900000-0000-7000-8000-000000000070 "Site visit" meta="Sat 28 November"
+    section #section/about
+      row #date/7defe8e9-66d7-7ccc-85f1-fb6eac58e4bb "Birthday" meta="14 May" trailing="Remind me"
+      row #about/met "How you met" meta="Design week 2024"
+    section #section/vault "In your vault"
+      row #with/events/01900000-0000-7000-8000-000000000070 "Site visit" meta="Event · Sat 28 November"
+      row #with/catch_ups/01900000-0000-7000-8000-000000000080 "Call" meta="Touch"
     section #with/notes "Notes"
       row #with/notes/01900000-0000-7000-8000-000000000060 "Kitchen plans"
-    section #with/catch_ups "Touches"
-      row #with/catch_ups/01900000-0000-7000-8000-000000000080 "Call"
     linked "Linked to"
       row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note"
         menu #linked/01900000-0000-7000-8000-000000000090/menu

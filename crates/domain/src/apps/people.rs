@@ -54,6 +54,7 @@ pub struct PersonDetail {
     pub arrived_via: Option<String>,
     pub arrived_label: Option<String>,
     pub updated_at: String,
+    pub last_touch: Option<String>,
 }
 
 impl PersonDetail {
@@ -73,6 +74,7 @@ impl PersonDetail {
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
             updated_at: instant(row, "updated_at")?,
+            last_touch: opt_instant(row, "last_touch")?,
         })
     }
 }
@@ -384,7 +386,7 @@ pub const BY_ID: Read<PersonDetail> = read(
                      person.role AS role, person.org AS org, person.met AS met, \
                      person.cadence_days AS cadence_days, entity.starred_at AS starred_at, \
                      entity.arrived_via AS arrived_via, entity.arrived_label AS arrived_label, \
-                     entity.updated_at AS updated_at \
+                     entity.updated_at AS updated_at, person.last_touch_at AS last_touch \
               FROM entity JOIN person ON person.id = entity.id \
               WHERE entity.id = :id AND entity.deleted_at IS NULL",
         params: BY_ID_PARAM,

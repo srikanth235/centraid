@@ -84,6 +84,8 @@ pub const TOUCH: &str = "people/touch";
 const UPCOMING_DAYS: i64 = 30;
 const SORT_NAME: &str = "sort/name";
 const SORT_RECENT: &str = "sort/recent";
+const CADENCE_NEVER: &str = "never";
+const CADENCE_CHOICES: [u32; 4] = [7, 14, 30, 90];
 
 fn import_file_name(name: &str) -> String {
     let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
@@ -109,6 +111,12 @@ pub fn registry() -> Registry {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
             if let Some(rest) = key.strip_prefix("people/list/") {
+                if let Some(id) = rest.strip_suffix("/rename") {
+                    return Some(Box::new(NewListForm {
+                        renaming: Some(id.to_owned()),
+                        ..NewListForm::default()
+                    }));
+                }
                 if let Some(id) = rest.strip_suffix("/add") {
                     return Some(Box::new(AddToList { id: id.to_owned() }));
                 }
@@ -424,9 +432,9 @@ fn days_until_month_day(md: &str, today: &str) -> Option<i64> {
 
 /// Home's People figure, so the tile, this footer and Touch never disagree.
 fn counted_people(b: &mut Build<'_>, circle: &Circle) -> usize {
-    first::counts(b)
-        .and_then(|counts| counts.get("person").copied())
-        .unwrap_or(circle.people.len())
+    first::counts(b).map_or(circle.people.len(), |counts| {
+        counts.get("person").copied().unwrap_or_default()
+    })
 }
 
 impl Circle {
@@ -593,10 +601,14 @@ fn when_words(days: i64) -> String {
 
 /// "last touch 12 days ago", or "No touch logged yet".
 fn last_touch_words(person: &Folded) -> String {
-    if !person.touched {
+    last_touch_line(person.touched, person.since)
+}
+
+fn last_touch_line(touched: bool, since: i64) -> String {
+    if !touched {
         return words::last_touch_never(EN);
     }
-    match person.since {
+    match since {
         0 => words::last_touch_today(EN),
         1 => words::last_touch_yesterday(EN),
         n => words::last_touch_days(EN, n.unsigned_abs()),
@@ -688,6 +700,28 @@ fn roster_row(
         );
     }
     row.into_block()
+}
+
+/// A person's "with" source as its page heads it: Events, Notes, Photos.
+fn with_heading(source: &str) -> String {
+    match source {
+        "events" => words::section_events(EN),
+        "notes" => words::section_notes(EN),
+        "photos" => words::section_photos(EN),
+        "payments" => words::section_payments(EN),
+        "workouts" => words::section_workouts(EN),
+        "catch_ups" => words::section_catch_ups(EN),
+        "docs" => words::section_docs(EN),
+        _ => words::title(EN),
+    }
+}
+
+fn lowered(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_lowercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 fn capitalised(text: &str) -> String {
@@ -880,22 +914,7 @@ impl RoomScreen for TouchPage {
             &words::touch_nothing_logged(EN),
         ));
         if let Some(pending) = &self.pending_import {
-            out.insert(
-                0,
-                blocks::confirm(
-                    &mut b.sel,
-                    Confirm {
-                        class: wire::RoomConfirmClass::Outlined,
-                        title: &words::import_review_title(EN),
-                        body: &pending.preview,
-                        warning: "",
-                        confirm_label: &words::import_review_confirm(EN),
-                        confirm: Handler::Tag("import:confirm".to_owned()),
-                        cancel_label: &shared::kit_cancel(EN),
-                        cancel: Handler::Tag("import:cancel".to_owned()),
-                    },
-                ),
-            );
+            out.insert(0, import_review(b, pending));
         }
         frame.ready(out).build()
     }
@@ -940,6 +959,25 @@ struct PendingPeopleImport {
     command: &'static str,
     input: serde_json::Value,
     preview: String,
+    total: u64,
+}
+
+/// The import review: what the file holds against the circle, "Import 14 people" and "Choose
+/// again".
+fn import_review(b: &mut Build<'_>, pending: &PendingPeopleImport) -> wire::RoomBlock {
+    blocks::confirm(
+        &mut b.sel,
+        Confirm {
+            class: wire::RoomConfirmClass::Outlined,
+            title: &words::import_review_title(EN),
+            body: &pending.preview,
+            warning: "",
+            confirm_label: &words::import_review_confirm(EN, pending.total),
+            confirm: Handler::Tag("import:confirm".to_owned()),
+            cancel_label: &words::import_choose_again(EN),
+            cancel: Handler::Tag("import:again".to_owned()),
+        },
+    )
 }
 
 fn handle_people_import(
@@ -995,52 +1033,60 @@ fn handle_people_import(
                                 .unwrap_or(0)
                                 .to_string()
                         };
-                        let added = count("added");
-                        let merged = count("merged");
-                        let unchanged = count("unchanged");
-                        let declined = count("declined");
-                        let truncated = preview_result
-                            .get("truncated")
-                            .and_then(serde_json::Value::as_u64)
-                            .unwrap_or(0);
-                        let mut preview = fill(
-                            &words::import_review_body(EN),
-                            &[
-                                ("added", &added),
-                                ("merged", &merged),
-                                ("unchanged", &unchanged),
-                                ("declined", &declined),
-                            ],
-                        );
-                        if truncated > 0 {
-                            let sentence = words::import_truncated(EN, truncated);
-                            preview.push(' ');
-                            preview.push_str(&sentence);
+                        let n = |key: &str| {
+                            preview_result
+                                .get(key)
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or(0)
+                        };
+                        let mut lines = vec![
+                            words::import_intro(EN),
+                            String::new(),
+                            format!("{} · {}", words::import_new_people(EN), count("added")),
+                            format!("{} · {}", words::import_merge_into(EN), count("merged")),
+                            format!(
+                                "{} · {}",
+                                words::import_already_here(EN),
+                                count("unchanged")
+                            ),
+                        ];
+                        if n("declined") > 0 {
+                            lines.push(format!(
+                                "{} · {}",
+                                words::import_skipped(EN),
+                                count("declined")
+                            ));
                         }
                         if let Some(proposals) = preview_result
                             .get("proposals")
                             .and_then(serde_json::Value::as_array)
                         {
-                            for proposal in proposals.iter().filter_map(serde_json::Value::as_str) {
-                                preview.push('\n');
-                                preview.push_str(proposal);
-                            }
+                            lines.extend(
+                                proposals
+                                    .iter()
+                                    .filter_map(serde_json::Value::as_str)
+                                    .map(|name| fill(&words::import_merges(EN), &[("name", name)])),
+                            );
+                        }
+                        if n("truncated") > 0 {
+                            lines.push(words::import_truncated(EN, n("truncated")));
                         }
                         *pending_import = Some(PendingPeopleImport {
                             command,
                             input: command_input,
-                            preview: preview.clone(),
+                            preview: lines.join("\n"),
+                            total: n("added") + n("merged"),
                         });
-                        Outcome::say(&preview)
+                        Outcome::default()
                     }
                     Err(_) => Outcome::refuse(&words::import_failed(EN)),
                 })
             }
             _ => Some(Outcome::refuse(&words::import_failed(EN))),
         }
-    } else if tag == "import:cancel" {
+    } else if tag == "import:again" {
         *pending_import = None;
-        Some(Outcome::default())
+        handle_more_or_nav(e, "more:import")
     } else if tag == "import:confirm" {
         let Some(mut pending) = pending_import.take() else {
             return Some(Outcome::refuse(&words::import_failed(EN)));
@@ -1308,22 +1354,7 @@ impl RoomScreen for PeopleList {
 
         let mut blocks_out = blocks_out;
         if let Some(pending) = &self.pending_import {
-            blocks_out.insert(
-                0,
-                blocks::confirm(
-                    &mut b.sel,
-                    Confirm {
-                        class: wire::RoomConfirmClass::Outlined,
-                        title: &words::import_review_title(EN),
-                        body: &pending.preview,
-                        warning: "",
-                        confirm_label: &words::import_review_confirm(EN),
-                        confirm: Handler::Tag("import:confirm".to_owned()),
-                        cancel_label: &shared::kit_cancel(EN),
-                        cancel: Handler::Tag("import:cancel".to_owned()),
-                    },
-                ),
-            );
+            blocks_out.insert(0, import_review(b, pending));
         }
         if !visible.is_empty() && term.is_empty() && !first::holds(b, "person") {
             let card = people_first_card(b);
@@ -1430,36 +1461,46 @@ struct PersonDetail {
 }
 
 impl PersonDetail {
-    fn timeline_section(
+    /// One source's first rows in "In your vault", each "Event · Sat 7 Nov" under its title, and a
+    /// row that opens the whole source when there is more.
+    fn vault_rows(
         b: &mut Build<'_>,
+        out: &mut Vec<wire::RoomBlock>,
         person_id: &str,
-        source_key: &str,
-        heading: &str,
+        source: &str,
+        kind: &str,
         items: &[(String, String, String)],
         has_more: bool,
-    ) -> Option<wire::RoomBlock> {
-        if items.is_empty() {
-            return None;
+    ) {
+        let kind_word = if kind == "touch" {
+            words::touch_kind(EN)
+        } else {
+            super::home::kind_label(kind)
+        };
+        for (item_id, title, when) in items.iter().take(PREVIEW_LIMIT) {
+            let meta = if when.is_empty() {
+                kind_word.clone()
+            } else {
+                format!("{kind_word} · {when}")
+            };
+            out.push(
+                blocks::still_row(&mut b.sel, &format!("with/{source}/{item_id}"), title)
+                    .meta(&meta)
+                    .into_block(),
+            );
         }
-        let mut sec = blocks::section(&mut b.sel, &format!("with/{source_key}"), heading);
         if items.len() > PREVIEW_LIMIT || has_more {
-            sec = sec.trailing(blocks::action(
-                &mut b.sel,
-                &format!("with/{source_key}/all"),
-                &words::show_all(EN),
-                "",
-                Handler::Open(format!("person/{person_id}/with/{source_key}")),
-            ));
+            out.push(
+                blocks::row(
+                    &mut b.sel,
+                    &format!("with/{source}/all"),
+                    &with_heading(source),
+                    Handler::Open(format!("person/{person_id}/with/{source}")),
+                )
+                .trailing(&words::show_all(EN), wire::RoomTone::Accent)
+                .into_block(),
+            );
         }
-        for (item_id, title, meta) in items.iter().take(PREVIEW_LIMIT) {
-            let mut row =
-                blocks::still_row(&mut b.sel, &format!("with/{source_key}/{item_id}"), title);
-            if !meta.is_empty() {
-                row = row.meta(meta);
-            }
-            sec = sec.block(row.into_block());
-        }
-        Some(sec.into_block())
     }
 }
 
@@ -1596,13 +1637,21 @@ impl RoomScreen for PersonDetail {
         if let Some(nick) = person.nickname.as_deref().filter(|s| !s.is_empty()) {
             hero = hero.line(nick);
         }
-        if let Some(met) = person.met.as_deref().filter(|s| !s.is_empty()) {
-            hero = hero.line(met);
-        }
-        if let Some(days) = person.cadence_days
-            && let Ok(n) = u64::try_from(days)
-        {
-            hero = hero.line(&words::cadence_days(EN, n));
+        let touch = match person.last_touch.as_deref() {
+            Some(at) => {
+                let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
+                days_between(local.get(..10).unwrap_or(&local), &b.door.today())
+                    .map(|since| last_touch_line(true, since.max(0)))
+            }
+            None => None,
+        };
+        let cadence = person
+            .cadence_days
+            .and_then(|days| u64::try_from(days).ok())
+            .map(|n| words::cadence_days(EN, n));
+        let rhythm: Vec<String> = [cadence, touch].into_iter().flatten().collect();
+        if !rhythm.is_empty() {
+            hero = hero.line(&capitalised(&rhythm.join(" · ")));
         }
         if starred {
             hero = hero.chip(blocks::chip(
@@ -1639,8 +1688,9 @@ impl RoomScreen for PersonDetail {
             && !points.is_empty()
         {
             points.sort_by(|a, c| {
-                a.position
-                    .total_cmp(&c.position)
+                c.preferred
+                    .cmp(&a.preferred)
+                    .then_with(|| a.position.total_cmp(&c.position))
                     .then_with(|| a.id.cmp(&c.id))
             });
             let facts: Vec<wire::RoomFact> = points
@@ -1651,6 +1701,11 @@ impl RoomScreen for PersonDetail {
                         .as_deref()
                         .filter(|s| !s.is_empty())
                         .map_or_else(|| contact_kind_label(&point.kind), str::to_owned);
+                    let label = if point.preferred {
+                        format!("{label} · {}", words::preferred(EN))
+                    } else {
+                        label
+                    };
                     let base = blocks::fact(&label, &point.value, fact_kind(&point.kind));
                     blocks::fact_actions(
                         &mut b.sel,
@@ -1668,6 +1723,7 @@ impl RoomScreen for PersonDetail {
             );
         }
 
+        let mut about_rows = Vec::new();
         if let Ok(dates) = read_person_pages(b, &reads::DATES, person_arg.clone())
             && !dates.is_empty()
         {
@@ -1676,13 +1732,21 @@ impl RoomScreen for PersonDetail {
                 .into_iter()
                 .map(|reminder| (reminder.date_id, reminder.reminder_id))
                 .collect::<BTreeMap<String, String>>();
-            let mut date_rows = Vec::new();
+            let today = b.door.today();
             for date in &dates {
-                let label = date
+                let mut label = date
                     .label
                     .as_deref()
                     .filter(|s| !s.is_empty())
                     .map_or_else(|| date_kind_label(&date.kind), str::to_owned);
+                let md = date
+                    .date
+                    .get(date.date.len().saturating_sub(5)..)
+                    .unwrap_or("");
+                if let Some(days) = days_until_month_day(md, &today).filter(|d| *d <= UPCOMING_DAYS)
+                {
+                    label = format!("{label} · {}", lowered(&when_words(days)));
+                }
                 let (trailing, handler) = match reminder_by_date.get(&date.id) {
                     Some(rem_id) => (
                         words::reminder_on(EN),
@@ -1693,174 +1757,128 @@ impl RoomScreen for PersonDetail {
                         Handler::Tag(format!("rem:on:{}", date.id)),
                     ),
                 };
-                date_rows.push(
+                about_rows.push(
                     blocks::row(&mut b.sel, &format!("date/{}", date.id), &label, handler)
                         .meta(&person_date(&date.date))
                         .trailing(&trailing, wire::RoomTone::Neutral)
                         .into_block(),
                 );
             }
+        }
+        if let Some(met) = person.met.as_deref().filter(|s| !s.is_empty()) {
+            about_rows.push(
+                blocks::still_row(&mut b.sel, "about/met", &words::field_met(EN))
+                    .meta(met)
+                    .into_block(),
+            );
+        }
+        if let Ok(relations) = b.run(&reads::RELATIONS, &person_arg) {
+            for rel in &relations.rows {
+                let value = if rel.relation.is_empty() {
+                    rel.name.clone()
+                } else {
+                    format!("{} · {}", rel.name, rel.relation)
+                };
+                about_rows.push(
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("rel/{}", rel.id),
+                        &words::related(EN),
+                        Handler::Open(format!("person/{}", rel.id)),
+                    )
+                    .meta(&value)
+                    .into_block(),
+                );
+            }
+        }
+        if !about_rows.is_empty() {
             blocks_out.push(
-                blocks::section(&mut b.sel, "section/dates", &words::section_dates(EN))
-                    .blocks(date_rows)
+                blocks::section(&mut b.sel, "section/about", "")
+                    .blocks(about_rows)
                     .into_block(),
             );
         }
 
-        if let Ok(relations) = b.run(&reads::RELATIONS, &person_arg)
-            && !relations.rows.is_empty()
-        {
-            let rows: Vec<wire::RoomBlock> = relations
-                .rows
-                .iter()
-                .map(|rel| {
-                    let mut row = blocks::row(
-                        &mut b.sel,
-                        &format!("rel/{}", rel.id),
-                        &rel.name,
-                        Handler::Open(format!("person/{}", rel.id)),
-                    );
-                    if !rel.relation.is_empty() {
-                        row = row.meta(&rel.relation);
-                    }
-                    row.into_block()
-                })
-                .collect();
-            blocks_out.push(
-                blocks::section(
-                    &mut b.sel,
-                    "section/relations",
-                    &words::section_relations(EN),
-                )
-                .blocks(rows)
-                .into_block(),
-            );
-        }
-
-        // "With <name>" timeline (S11): one section per source, previewing first rows, no counts.
+        let mut vault_rows = Vec::new();
         if let Ok(events) = b.run(&reads::EVENTS, &person_arg) {
             let items: Vec<(String, String, String)> = events
                 .rows
                 .into_iter()
-                .map(|ev| (ev.id, ev.title, day_words(&ev.starts)))
+                .map(|ev| {
+                    let when = day_words(&ev.starts);
+                    (ev.id, ev.title, when)
+                })
                 .collect();
-            if let Some(sec) = Self::timeline_section(
+            Self::vault_rows(
                 b,
+                &mut vault_rows,
                 &self.id,
                 "events",
-                &words::section_events(EN),
+                "event",
                 &items,
                 events.next.is_some(),
-            ) {
-                blocks_out.push(sec);
+            );
+        }
+        for (source, kind, read) in [
+            ("photos", "photo", &reads::PHOTOS),
+            ("payments", "txn", &reads::PAYMENTS),
+            ("workouts", "workout", &reads::WORKOUTS),
+            ("catch_ups", "touch", &reads::CATCH_UPS),
+            ("docs", "document", &reads::DOCS),
+        ] {
+            if let Ok(answer) = b.run(read, &person_arg) {
+                let more = answer.next.is_some();
+                let items: Vec<(String, String, String)> = answer
+                    .rows
+                    .into_iter()
+                    .map(|r| (r.id, r.title, String::new()))
+                    .collect();
+                Self::vault_rows(b, &mut vault_rows, &self.id, source, kind, &items, more);
             }
         }
+        if !vault_rows.is_empty() {
+            blocks_out.push(
+                blocks::section(
+                    &mut b.sel,
+                    "section/vault",
+                    &words::section_in_your_vault(EN),
+                )
+                .blocks(vault_rows)
+                .into_block(),
+            );
+        }
+
+        let mut notes_section =
+            blocks::section(&mut b.sel, "with/notes", &words::section_notes(EN));
+        let mut note_rows = Vec::new();
         if let Ok(notes) = b.run(&reads::NOTES, &person_arg) {
-            let mut items = Vec::new();
-            for note_id in notes.rows.iter().take(PREVIEW_LIMIT + 1) {
+            if notes.rows.len() > PREVIEW_LIMIT || notes.next.is_some() {
+                notes_section = notes_section.trailing(blocks::action(
+                    &mut b.sel,
+                    "with/notes/all",
+                    &words::show_all(EN),
+                    "",
+                    Handler::Open(format!("person/{}/with/notes", self.id)),
+                ));
+            }
+            for note_id in notes.rows.iter().take(PREVIEW_LIMIT) {
                 let title = b
                     .run(&reads::ENTITY_TITLE, &Args::new().text("id", &note_id.0))
                     .ok()
                     .and_then(|a| a.rows.into_iter().next())
                     .map_or_else(|| shared::trash_untitled(EN), |r| r.title);
-                items.push((note_id.0.clone(), title, String::new()));
-            }
-            if let Some(sec) = Self::timeline_section(
-                b,
-                &self.id,
-                "notes",
-                &words::section_notes(EN),
-                &items,
-                notes.next.is_some(),
-            ) {
-                blocks_out.push(sec);
+                note_rows.push(
+                    blocks::still_row(&mut b.sel, &format!("with/notes/{}", note_id.0), &title)
+                        .into_block(),
+                );
             }
         }
-        if let Ok(photos) = b.run(&reads::PHOTOS, &person_arg) {
-            let items: Vec<(String, String, String)> = photos
-                .rows
-                .into_iter()
-                .map(|r| (r.id, r.title, String::new()))
-                .collect();
-            if let Some(sec) = Self::timeline_section(
-                b,
-                &self.id,
-                "photos",
-                &words::section_photos(EN),
-                &items,
-                photos.next.is_some(),
-            ) {
-                blocks_out.push(sec);
-            }
+        if note_rows.is_empty() {
+            note_rows.push(
+                blocks::still_row(&mut b.sel, "with/notes/none", &words::no_notes(EN)).into_block(),
+            );
         }
-        if let Ok(payments) = b.run(&reads::PAYMENTS, &person_arg) {
-            let items: Vec<(String, String, String)> = payments
-                .rows
-                .into_iter()
-                .map(|r| (r.id, r.title, String::new()))
-                .collect();
-            if let Some(sec) = Self::timeline_section(
-                b,
-                &self.id,
-                "payments",
-                &words::section_payments(EN),
-                &items,
-                payments.next.is_some(),
-            ) {
-                blocks_out.push(sec);
-            }
-        }
-        if let Ok(workouts) = b.run(&reads::WORKOUTS, &person_arg) {
-            let items: Vec<(String, String, String)> = workouts
-                .rows
-                .into_iter()
-                .map(|r| (r.id, r.title, String::new()))
-                .collect();
-            if let Some(sec) = Self::timeline_section(
-                b,
-                &self.id,
-                "workouts",
-                &words::section_workouts(EN),
-                &items,
-                workouts.next.is_some(),
-            ) {
-                blocks_out.push(sec);
-            }
-        }
-        if let Ok(catch_ups) = b.run(&reads::CATCH_UPS, &person_arg) {
-            let items: Vec<(String, String, String)> = catch_ups
-                .rows
-                .into_iter()
-                .map(|r| (r.id, r.title, String::new()))
-                .collect();
-            if let Some(sec) = Self::timeline_section(
-                b,
-                &self.id,
-                "catch_ups",
-                &words::section_catch_ups(EN),
-                &items,
-                catch_ups.next.is_some(),
-            ) {
-                blocks_out.push(sec);
-            }
-        }
-        if let Ok(docs) = b.run(&reads::DOCS, &person_arg) {
-            let items: Vec<(String, String, String)> = docs
-                .rows
-                .into_iter()
-                .map(|r| (r.id, r.title, String::new()))
-                .collect();
-            if let Some(sec) = Self::timeline_section(
-                b,
-                &self.id,
-                "docs",
-                &words::section_docs(EN),
-                &items,
-                docs.next.is_some(),
-            ) {
-                blocks_out.push(sec);
-            }
-        }
+        blocks_out.push(notes_section.blocks(note_rows).into_block());
 
         // Footers: linked, mentioned_in, attachments, earlier_versions, origin.
         let linked_rows = b
@@ -2220,16 +2238,7 @@ impl RoomScreen for WithSection {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let heading = match self.source.as_str() {
-            "events" => words::section_events(EN),
-            "notes" => words::section_notes(EN),
-            "photos" => words::section_photos(EN),
-            "payments" => words::section_payments(EN),
-            "workouts" => words::section_workouts(EN),
-            "catch_ups" => words::section_catch_ups(EN),
-            "docs" => words::section_docs(EN),
-            _ => words::title(EN),
-        };
+        let heading = with_heading(&self.source);
         let person_name = b
             .run(&reads::BY_ID, &Args::new().text("id", &self.id))
             .ok()
@@ -2367,7 +2376,6 @@ struct PersonForm {
     drafted: bool,
     confirm_discard: bool,
     name_error: String,
-    cadence_error: String,
     contact_errors: std::collections::BTreeMap<usize, String>,
     date_errors: std::collections::BTreeMap<usize, String>,
     contacts: Vec<ContactDraft>,
@@ -2386,7 +2394,6 @@ impl PersonForm {
             drafted: false,
             confirm_discard: false,
             name_error: String::new(),
-            cadence_error: String::new(),
             contact_errors: std::collections::BTreeMap::new(),
             date_errors: std::collections::BTreeMap::new(),
             contacts: Vec::new(),
@@ -2405,7 +2412,6 @@ impl PersonForm {
             drafted: false,
             confirm_discard: false,
             name_error: String::new(),
-            cadence_error: String::new(),
             contact_errors: std::collections::BTreeMap::new(),
             date_errors: std::collections::BTreeMap::new(),
             contacts: Vec::new(),
@@ -2703,20 +2709,28 @@ impl RoomScreen for PersonForm {
             )
             .build(),
             {
-                let field = form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "cadence",
-                    &words::field_cadence(EN),
-                    wire::RoomTextKind::Number,
-                    "",
-                    6,
-                );
-                if self.cadence_error.is_empty() {
-                    field
-                } else {
-                    field.error(&self.cadence_error)
+                let current = b.ui.fields.get_or("cadence", "").value().trim().to_owned();
+                let mut every: Vec<String> =
+                    CADENCE_CHOICES.iter().map(ToString::to_string).collect();
+                if !current.is_empty() && !every.contains(&current) {
+                    every.push(current.clone());
                 }
+                let mut options = vec![blocks::option(
+                    CADENCE_NEVER,
+                    &words::cadence_never(EN),
+                    current.is_empty(),
+                )];
+                options.extend(every.iter().map(|days| {
+                    let n = days.parse::<u64>().unwrap_or_default();
+                    blocks::option(days, &words::cadence_option(EN, n), *days == current)
+                }));
+                form::choice(
+                    &mut b.sel,
+                    "cadence_every",
+                    &words::field_cadence(EN),
+                    wire::RoomChoiceStyle::Chips,
+                    options,
+                )
                 .build()
             },
         ]);
@@ -2949,22 +2963,14 @@ impl RoomScreen for PersonForm {
                     return Outcome::default();
                 }
                 self.name_error.clear();
-                self.cadence_error.clear();
                 self.contact_errors.clear();
                 self.date_errors.clear();
-                let cadence_raw = e.ui.fields.get("cadence").map_or("", |f| f.value()).trim();
-                let cadence = if cadence_raw.is_empty() {
-                    Value::Null
-                } else if let Ok(days) = cadence_raw.parse::<i64>() {
-                    if days < 1 {
-                        self.cadence_error = words::field_cadence_invalid(EN);
-                        return Outcome::default();
-                    }
-                    Value::from(days)
-                } else {
-                    self.cadence_error = words::field_cadence_invalid(EN);
-                    return Outcome::default();
-                };
+                let cadence =
+                    e.ui.fields
+                        .get("cadence")
+                        .and_then(|f| f.value().trim().parse::<i64>().ok())
+                        .filter(|days| *days > 0)
+                        .map_or(Value::Null, Value::from);
 
                 let mut contacts = Vec::new();
                 for cp in &self.contacts {
@@ -3109,6 +3115,19 @@ impl RoomScreen for PersonForm {
         }
 
         if let Input::Option(choice) = input {
+            if tag == "cadence_every" {
+                let days = if choice == CADENCE_NEVER {
+                    ""
+                } else {
+                    choice.as_str()
+                };
+                if let Some(field) = e.ui.fields.get_mut("cadence") {
+                    field.set(days);
+                } else {
+                    e.ui.fields.get_or("cadence", days);
+                }
+                self.persist_draft(e);
+            }
             if let Some(rest) = tag.strip_prefix("cp_")
                 && let Some(slot_str) = rest.strip_suffix("_kind")
                 && let Ok(slot) = slot_str.parse::<usize>()
@@ -3455,6 +3474,12 @@ impl RoomScreen for ListsPage {
                                 &shared::kit_open(EN),
                                 Handler::Open(format!("people/list/{}", list.id)),
                             ),
+                            blocks::menu_item(
+                                &mut b.sel,
+                                &format!("list/{}/rename", list.id),
+                                &words::menu_rename(EN),
+                                Handler::Open(format!("people/list/{}/rename", list.id)),
+                            ),
                             del,
                         ],
                     )],
@@ -3468,6 +3493,7 @@ impl RoomScreen for ListsPage {
                     Handler::Open(format!("people/list/{}", list.id)),
                 )
                 .meta(&words::people_count(EN, n))
+                .mark(blocks::glyph_mark("List", "people"))
                 .chevron()
                 .menu(menu)
                 .swipe(
@@ -3506,6 +3532,8 @@ impl RoomScreen for ListsPage {
 
 #[derive(Default)]
 struct NewListForm {
+    renaming: Option<String>,
+    was_title: String,
     loaded: bool,
     dirty: bool,
     drafted: bool,
@@ -3514,10 +3542,32 @@ struct NewListForm {
 
 impl RoomScreen for NewListForm {
     fn key(&self) -> String {
-        NEW_LIST.to_owned()
+        match &self.renaming {
+            Some(id) => format!("people/list/{id}/rename"),
+            None => NEW_LIST.to_owned(),
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !self.loaded
+            && let Some(id) = self.renaming.clone()
+        {
+            match b.run(&reads::LIST_BY_ID, &Args::new().text("id", &id)) {
+                Ok(answer) => {
+                    self.loaded = true;
+                    if let Some(list) = answer.rows.into_iter().next() {
+                        b.ui.fields.get_or("title", &list.title);
+                        self.was_title = list.title;
+                    }
+                }
+                Err(refused) => {
+                    return room(wire::RoomKind::Sheet, &self.key())
+                        .title(&words::rename_list_title(EN))
+                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            }
+        }
         if !self.loaded {
             self.loaded = true;
             if let Some(key) = draft_key_for(b.door, "list")
@@ -3548,10 +3598,10 @@ impl RoomScreen for NewListForm {
         if !self.error.is_empty() {
             field = field.error(&self.error);
         }
-        let save_enabled =
-            b.ui.fields
-                .get("title")
-                .is_some_and(|f| !f.value().trim().is_empty());
+        let save_enabled = b.ui.fields.get("title").is_some_and(|f| {
+            let title = f.value().trim();
+            !title.is_empty() && title != self.was_title
+        });
         let explicit = form::explicit(
             &mut b.sel,
             Explicit {
@@ -3565,18 +3615,34 @@ impl RoomScreen for NewListForm {
             },
         );
         let form_block = form::form(vec![field.build()], Vec::new(), Save::Explicit(explicit));
-        room(wire::RoomKind::Sheet, NEW_LIST)
-            .title(&words::new_list_title(EN))
+        let title = if self.renaming.is_some() {
+            words::rename_list_title(EN)
+        } else {
+            words::new_list_title(EN)
+        };
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
             .ready(vec![form_block])
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "cancel" && self.renaming.is_some() {
+            return Outcome::pop();
+        }
         if tag == "cancel" {
             if let Some(key) = draft_key_for(e.door, "list") {
                 let _ = e.door.device_delete(&key);
             }
             return Outcome::pop();
+        }
+        if tag == "title" && self.renaming.is_some() {
+            self.dirty = true;
+            self.error.clear();
+            if let (Input::Text(text), Some(field)) = (input, e.ui.fields.get_mut("title")) {
+                field.set(text);
+            }
+            return Outcome::default();
         }
         if tag == "title" {
             self.dirty = true;
@@ -3612,6 +3678,23 @@ impl RoomScreen for NewListForm {
             if title.is_empty() {
                 self.error = words::field_name_required(EN);
                 return Outcome::default();
+            }
+            if let Some(id) = &self.renaming {
+                return match e.door.act(&Act::new(
+                    "entity.retitle",
+                    json!({ "id": id, "title": title }),
+                )) {
+                    Ok(done) => Outcome {
+                        nav: super::screen::Nav::Pop,
+                        status: Some(super::screen::Status {
+                            sentence: done.sentence,
+                            undo: done.undo,
+                            refused: false,
+                        }),
+                        ..Outcome::default()
+                    },
+                    Err(refused) => Outcome::refuse(&refused.0),
+                };
             }
             let act = Act::new(
                 "container.create",
@@ -3708,6 +3791,12 @@ impl RoomScreen for ListDetail {
                         "menu/add_member",
                         &words::menu_add_member(EN),
                         Handler::Open(format!("people/list/{}/add", self.id)),
+                    ),
+                    blocks::menu_item(
+                        &mut b.sel,
+                        "menu/rename",
+                        &words::menu_rename(EN),
+                        Handler::Open(format!("people/list/{}/rename", self.id)),
                     ),
                     trash_list,
                 ],
@@ -3934,13 +4023,13 @@ fn day_words(iso: &str) -> String {
     crate::kit::civil::day_month(EN, short_day(iso))
 }
 
-/// A stored person date as a member reads it: `14 August` for a yearless `--08-14`, `14 August 1990`
-/// for a full day, the stored text otherwise.
+/// A stored person date as a member reads it, day and month: `14 August` for `--08-14` and for
+/// `1990-08-14`, the stored text otherwise.
 fn person_date(stored: &str) -> String {
-    let (year, rest) = match stored.strip_prefix("--") {
-        Some(rest) => ("", rest),
+    let rest = match stored.strip_prefix("--") {
+        Some(rest) => rest,
         None => match stored.split_once('-') {
-            Some((year, rest)) => (year, rest),
+            Some((_, rest)) => rest,
             None => return stored.to_owned(),
         },
     };
@@ -3954,11 +4043,7 @@ fn person_date(stored: &str) -> String {
     if name.is_empty() {
         return stored.to_owned();
     }
-    if year.is_empty() {
-        format!("{day} {name}")
-    } else {
-        format!("{day} {name} {year}")
-    }
+    format!("{day} {name}")
 }
 
 impl RoomScreen for PeopleTrash {

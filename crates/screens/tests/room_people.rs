@@ -133,6 +133,14 @@ fn text_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
     })
 }
 
+fn option_change(id: &str, seq: u64, value: &str) -> wire::room_event::Kind {
+    wire::room_event::Kind::Change(wire::RoomChange {
+        selector_id: id.to_owned(),
+        seq,
+        value: Some(wire::room_change::Value::Option(value.to_owned())),
+    })
+}
+
 fn flag_change(id: &str, seq: u64, value: bool) -> wire::room_event::Kind {
     wire::room_event::Kind::Change(wire::RoomChange {
         selector_id: id.to_owned(),
@@ -501,7 +509,7 @@ fn person_detail_shows_timeline_footers_catch_up_and_date_reminder_toggle() {
     );
     let copy_selector = detail_facts
         .iter()
-        .find(|fact| fact.label == "Mobile")
+        .find(|fact| fact.label == "Mobile · preferred")
         .map(|fact| fact.copy_selector_id.clone())
         .filter(|selector| !selector.is_empty())
         .expect("phone has a copy action");
@@ -898,10 +906,14 @@ fn person_edit_can_clear_optional_profile_fields() {
         ("field/org", 1),
         ("field/nickname", 1),
         ("field/met", 1),
-        ("field/cadence", 1),
     ] {
         send(&handle, edit.instance, text_change(selector, seq, ""));
     }
+    send(
+        &handle,
+        edit.instance,
+        option_change("field/cadence_every", 1, "never"),
+    );
     send(&handle, edit.instance, tap("form/save"));
     let detail = Reader::open(handle.path())
         .unwrap()
@@ -1289,4 +1301,45 @@ fn home_people_tile_and_the_list_footer_count_the_same_people() {
         touch.contains(&format!("tile \"{count}\" subtitle=\"People\"")),
         "Touch counts the tile's {count}: {touch}"
     );
+}
+
+#[test]
+fn a_list_renames_in_its_own_sheet() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_people(&handle);
+    cmd(
+        &handle,
+        "container.create",
+        json!({ "id": LIST_ID, "kind": "list", "title": "Studio" }),
+        "seed-list",
+    );
+    let sheet = open(
+        &handle,
+        &format!("people/list/{LIST_ID}/rename"),
+        &format!("people/list/{LIST_ID}"),
+        false,
+    );
+    let text = snapshot::render(sheet.room.as_ref().unwrap());
+    assert!(text.contains("room sheet"), "{text}");
+    assert!(text.contains("\"Rename list\""), "{text}");
+    assert!(
+        text.contains("\"Studio\""),
+        "the sheet starts from the name: {text}"
+    );
+    send(
+        &handle,
+        sheet.instance,
+        text_change("field/title", 1, "Family"),
+    );
+    send(&handle, sheet.instance, tap("form/save"));
+    let list = Reader::open(handle.path())
+        .unwrap()
+        .run(&people_reads::LIST_BY_ID, &Args::new().text("id", LIST_ID))
+        .unwrap()
+        .rows
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(list.title, "Family");
 }

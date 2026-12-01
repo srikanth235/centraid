@@ -5,6 +5,7 @@ room pushed_page key="people/list/01900000-0000-7000-8000-000000000040"
       menu #menu/more
         section
           item "Add person" #menu/add_member
+          item "Rename" #menu/rename
           item "Move to trash" destructive #menu/trash_list
   ready
     section #section/members "Studio"
