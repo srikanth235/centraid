@@ -162,7 +162,12 @@ pub fn registry() -> Registry {
         .exact(NEW_ACCOUNT, || Box::new(NewAccountForm::default()))
         .exact(BUDGETS, || Box::new(BudgetsRoom::default()))
         .exact(RULES, || Box::new(RulesRoom::default()))
-        .exact(NEW_RULE, || Box::new(RulesRoom::default()))
+        .exact(NEW_RULE, || {
+            Box::new(RulesRoom {
+                adding: true,
+                ..RulesRoom::default()
+            })
+        })
         .exact(CATEGORIES, || Box::new(CategoriesRoom::default()))
         .exact(NEW_CATEGORY, || {
             Box::new(CategoriesRoom {
@@ -5330,6 +5335,8 @@ impl RoomScreen for BudgetsRoom {
 }
 
 struct RulesRoom {
+    /// The new-rule sheet the header's + opens, rather than the list.
+    adding: bool,
     fields: Fields,
     match_kind: String,
     category_id: String,
@@ -5341,6 +5348,7 @@ struct RulesRoom {
 impl Default for RulesRoom {
     fn default() -> Self {
         Self {
+            adding: false,
             fields: Fields::default(),
             match_kind: "contains".to_owned(),
             category_id: String::new(),
@@ -5430,11 +5438,113 @@ impl RulesRoom {
         }
         self.drafted = false;
     }
+
+    fn add_sheet(&mut self, b: &mut Build<'_>, categories: &[reads::CategoryRow]) -> wire::Room {
+        let match_field = form::choice(
+            &mut b.sel,
+            "match",
+            &words::field_rule_match(EN),
+            wire::RoomChoiceStyle::Segmented,
+            vec![
+                blocks::option(
+                    "contains",
+                    &words::match_contains(EN),
+                    self.match_kind == "contains",
+                ),
+                blocks::option("is", &words::match_is(EN), self.match_kind == "is"),
+                blocks::option(
+                    "matches",
+                    &words::match_matches(EN),
+                    self.match_kind == "matches",
+                ),
+            ],
+        );
+        let text_field = form::text(
+            &mut b.sel,
+            &mut self.fields,
+            "text",
+            &words::field_rule_text(EN),
+            wire::RoomTextKind::Line,
+            "",
+            MAX_TEXT,
+        )
+        .required();
+        let display_field = form::text(
+            &mut b.sel,
+            &mut self.fields,
+            "display",
+            &words::field_rule_display(EN),
+            wire::RoomTextKind::Line,
+            "",
+            MAX_TEXT,
+        );
+        let cat_opts: Vec<wire::RoomOption> = categories
+            .iter()
+            .map(|c| blocks::option(&c.id, &c.title, c.id == self.category_id))
+            .collect();
+        let cat_field = form::choice(
+            &mut b.sel,
+            "category",
+            &words::field_category(EN),
+            wire::RoomChoiceStyle::Menu,
+            cat_opts,
+        );
+        let save = Save::Explicit(form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &shared::kit_save(EN),
+                save: Handler::Tag("rule:add".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Tag("cancel".to_owned()),
+                save_enabled: !self.fields.get_or("text", "").value().trim().is_empty()
+                    && !self.category_id.is_empty(),
+                dirty: self.dirty,
+                drafted: self.drafted,
+            },
+        ));
+        room(wire::RoomKind::Sheet, NEW_RULE)
+            .title(&words::rule_add_heading(EN))
+            .back(&mut b.sel, &words::rules_title(EN))
+            .ready(vec![form::form(
+                vec![
+                    match_field.build(),
+                    text_field.build(),
+                    display_field.build(),
+                    cat_field.build(),
+                ],
+                Vec::new(),
+                save,
+            )])
+            .build()
+    }
+}
+
+/// "contains · files under Groceries · shown as Market Fresh · amount limits": the rule in words,
+/// after its bank text.
+fn rule_meta(rule: &reads::RuleRow) -> String {
+    let mut parts = vec![
+        match rule.match_mode.as_str() {
+            "is" => words::rule_mode_is(EN),
+            "matches" => words::rule_mode_matches(EN),
+            _ => words::rule_mode_contains(EN),
+        },
+        fill(
+            &words::rule_files_under(EN),
+            &[("category", &rule.category_title)],
+        ),
+    ];
+    if let Some(name) = rule.display_name.as_deref().filter(|name| !name.is_empty()) {
+        parts.push(fill(&words::rule_shown_as(EN), &[("name", name)]));
+    }
+    if rule.min_minor.is_some() || rule.max_minor.is_some() {
+        parts.push(words::rule_amount_limits(EN));
+    }
+    parts.join(" · ")
 }
 
 impl RoomScreen for RulesRoom {
     fn key(&self) -> String {
-        RULES.to_owned()
+        if self.adding { NEW_RULE } else { RULES }.to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -5453,7 +5563,10 @@ impl RoomScreen for RulesRoom {
         {
             self.category_id = first.id.clone();
         }
-        self.restore_draft(b.door, &categories);
+        if self.adding {
+            self.restore_draft(b.door, &categories);
+            return self.add_sheet(b, &categories);
+        }
 
         let mut all_rules = Vec::new();
         for cat in &categories {
@@ -5485,8 +5598,7 @@ impl RoomScreen for RulesRoom {
             let rows: Vec<wire::RoomBlock> = all_rules
                 .iter()
                 .map(|r| {
-                    let text = r.match_text.as_str();
-                    let title = r.display_name.as_deref().unwrap_or(text);
+                    let meta = rule_meta(r);
                     let menu = blocks::menu(
                         &format!("rule/{}/menu", r.id),
                         vec![blocks::menu_section(
@@ -5503,10 +5615,10 @@ impl RoomScreen for RulesRoom {
                     blocks::row(
                         &mut b.sel,
                         &format!("rule/{}", r.id),
-                        title,
+                        &r.match_text,
                         Handler::Open(format!("money/rule/{}/edit", r.id)),
                     )
-                    .meta(&format!("{text} → {}", r.category_title))
+                    .meta(&meta)
                     .chevron()
                     .menu(menu)
                     .swipe(
@@ -5519,7 +5631,7 @@ impl RoomScreen for RulesRoom {
                 })
                 .collect();
             blocks_out.push(
-                blocks::section(&mut b.sel, "section/rules", &words::rules_title(EN))
+                blocks::section(&mut b.sel, "section/rules", "")
                     .trailing(blocks::action(
                         &mut b.sel,
                         "rules/apply",
@@ -5532,88 +5644,18 @@ impl RoomScreen for RulesRoom {
             );
         }
 
-        if !categories.is_empty() {
-            let match_field = form::choice(
-                &mut b.sel,
-                "match",
-                &words::field_rule_match(EN),
-                wire::RoomChoiceStyle::Segmented,
-                vec![
-                    blocks::option(
-                        "contains",
-                        &words::match_contains(EN),
-                        self.match_kind == "contains",
-                    ),
-                    blocks::option("is", &words::match_is(EN), self.match_kind == "is"),
-                    blocks::option(
-                        "matches",
-                        &words::match_matches(EN),
-                        self.match_kind == "matches",
-                    ),
-                ],
-            );
-            let text_field = form::text(
-                &mut b.sel,
-                &mut self.fields,
-                "text",
-                &words::field_rule_text(EN),
-                wire::RoomTextKind::Line,
-                "",
-                MAX_TEXT,
-            )
-            .required();
-            let display_field = form::text(
-                &mut b.sel,
-                &mut self.fields,
-                "display",
-                &words::field_rule_display(EN),
-                wire::RoomTextKind::Line,
-                "",
-                MAX_TEXT,
-            );
-            let cat_opts: Vec<wire::RoomOption> = categories
-                .iter()
-                .map(|c| blocks::option(&c.id, &c.title, c.id == self.category_id))
-                .collect();
-            let cat_field = form::choice(
-                &mut b.sel,
-                "category",
-                &words::field_category(EN),
-                wire::RoomChoiceStyle::Menu,
-                cat_opts,
-            );
-            let save = Save::Explicit(form::explicit(
-                &mut b.sel,
-                Explicit {
-                    save_label: &shared::kit_save(EN),
-                    save: Handler::Tag("rule:add".to_owned()),
-                    cancel_label: &shared::kit_cancel(EN),
-                    cancel: Handler::Tag("cancel".to_owned()),
-                    save_enabled: !self.fields.get_or("text", "").value().trim().is_empty()
-                        && !self.category_id.is_empty(),
-                    dirty: self.dirty,
-                    drafted: self.drafted,
-                },
-            ));
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/add", &words::rule_add_heading(EN))
-                    .block(form::form(
-                        vec![
-                            match_field.build(),
-                            text_field.build(),
-                            display_field.build(),
-                            cat_field.build(),
-                        ],
-                        Vec::new(),
-                        save,
-                    ))
-                    .into_block(),
-            );
-        }
-
         room(wire::RoomKind::PushedPage, RULES)
             .title(&words::rules_title(EN))
+            .subtitle(&words::rules_count(EN, all_rules.len() as u64))
             .back(&mut b.sel, &words::title(EN))
+            .key(
+                &mut b.sel,
+                "key/add",
+                wire::RoomKeyRole::Add,
+                "Plus",
+                &words::rule_add_heading(EN),
+                Handler::Open(NEW_RULE.to_owned()),
+            )
             .ready(blocks_out)
             .build()
     }
@@ -5668,7 +5710,9 @@ impl RoomScreen for RulesRoom {
                         self.fields.set_str("text", "");
                         self.fields.set_str("display", "");
                         self.clear_draft(e.door);
-                        Outcome::done(&words::rule_saved(EN), done.undo)
+                        let mut outcome = Outcome::done(&words::rule_saved(EN), done.undo);
+                        outcome.nav = super::screen::Nav::Pop;
+                        outcome
                     }
                     Err(refused) => Outcome::refuse(&refused.0),
                 }

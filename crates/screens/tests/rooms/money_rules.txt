@@ -1,46 +1,11 @@
 room pushed_page key="money/rules"
-  header title="Rules"
+  header title="Rules" subtitle="1 rule"
     back "Money" #back
+    key add sym="Plus" "New rule" #key/add
   ready
-    section #section/rules "Rules"
-      trailing "Apply rules" sym="CheckCircle" #rules/apply
-      row #rule/01900000-0000-7000-8000-000000000401 "Market Fresh" meta="MKT FRESH → Groceries" chevron swipe="Delete" #rule/01900000-0000-7000-8000-000000000401/delete
+    section #section/rules
+      trailing "Apply to earlier rows" sym="CheckCircle" #rules/apply
+      row #rule/01900000-0000-7000-8000-000000000401 "MKT FRESH" meta="contains · files under Groceries · shown as Market Fresh" chevron swipe="Delete" #rule/01900000-0000-7000-8000-000000000401/delete
         menu #rule/01900000-0000-7000-8000-000000000401/menu
           section
             item "Edit" #rule/01900000-0000-7000-8000-000000000401/edit
-    section #section/add "New rule"
-      form
-        choice #field/match "Match"
-          option "Contains" selected
-          option "Is"
-          option "Matches"
-        text #field/text "Bank text"  rev=0 required
-        text #field/display "Payee name"  rev=0
-        choice #field/category "Category"
-          option "Clothes and household" selected
-          option "Dining"
-          option "Dining out"
-          option "Entertainment and travel"
-          option "Fees and taxes"
-          option "Food"
-          option "Food & Drink"
-          option "Fuel"
-          option "Fun and travel"
-          option "Groceries"
-          option "Groceries"
-          option "Health"
-          option "Health care"
-          option "Home and repairs"
-          option "Housing"
-          option "Income"
-          option "Other income"
-          option "Pay"
-          option "Phone and internet"
-          option "Power, gas and water"
-          option "Rent or mortgage"
-          option "Shopping"
-          option "Subscriptions"
-          option "Transit and rideshare"
-          option "Transport"
-          option "Utilities"
-        explicit save="Save"#form/save cancel="Cancel"#form/cancel save_disabled

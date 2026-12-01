@@ -275,6 +275,13 @@ catalog! {
     plain rules_empty_title = ("No rules yet", "No rules yet");
     plain rules_empty_body = ("Rules name payees and file lines into categories.", "Rules name payees and file lines into categories.");
     plain rule_add_heading = ("New rule", "New rule");
+    counted rules_count = ("1 rule", "{n} rules");
+    plain rule_mode_contains = ("contains", "contains");
+    plain rule_mode_is = ("is exactly", "is exactly");
+    plain rule_mode_matches = ("matches pattern", "matches pattern");
+    plain rule_files_under = ("files under {category}", "files under {category}");
+    plain rule_shown_as = ("shown as {name}", "shown as {name}");
+    plain rule_amount_limits = ("amount limits", "amount limits");
     plain rule_edit_title = ("Edit rule", "Edit rule");
     plain field_rule_match = ("Match", "Match");
     plain match_contains = ("Contains", "Contains");
@@ -289,7 +296,7 @@ catalog! {
     plain rule_move_later = ("Move later", "Move later");
     plain rule_deleted = ("Rule deleted", "Rule deleted");
     plain rule_applied = ("Rules applied", "Rules applied");
-    plain apply_rules = ("Apply rules", "Apply rules");
+    plain apply_rules = ("Apply to earlier rows", "Apply to earlier rows");
 
     plain categories_title = ("Categories", "Categories");
     plain category_no_group = ("No group", "No group");

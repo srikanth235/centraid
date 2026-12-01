@@ -1709,6 +1709,30 @@ fn category_create_draft_survives_reopen_without_writing_a_category() {
 }
 
 #[test]
+fn rules_list_reads_the_bank_text_and_adds_from_the_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+
+    let rules = open(&handle, "money/rules", "home", true);
+    let text = snapshot::render(rules.room.as_ref().unwrap());
+    assert!(text.contains("subtitle=\"1 rule\""), "the count is the scope line: {text}");
+    assert!(
+        text.contains(&format!(
+            "row #rule/{RULE_ID} \"MKT FRESH\" meta=\"contains · files under Groceries · shown as Market Fresh\""
+        )),
+        "the bank's words lead and the rule is said in words: {text}"
+    );
+    assert!(!text.contains("section #section/add"), "no inline form: {text}");
+    assert!(text.contains("\"Apply to earlier rows\""), "{text}");
+    let sheet = send(&handle, rules.instance, tap("key/add")).remove(0);
+    let sheet_room = sheet.room.as_ref().unwrap();
+    assert_eq!(sheet_room.key, "money/rules/new");
+    let sheet_text = snapshot::render(sheet_room);
+    assert!(sheet_text.contains("text #field/text \"Bank text\""), "{sheet_text}");
+}
+
+#[test]
 fn rule_create_draft_survives_reopen_without_writing_a_rule() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
