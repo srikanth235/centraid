@@ -12,6 +12,12 @@ use crate::strings::{Locale, fill, shared};
 const EN: Locale = Locale::En;
 const PREFIX: &str = "attachment:pick:";
 
+/// The tag an edited copy of `home` comes back under, however the shell made it.
+#[must_use]
+pub fn edited_tag(home: &str) -> String {
+    format!("{PREFIX}edited:{home}")
+}
+
 pub fn ask(kind: &str, home: &str) -> Outcome {
     let suffix = format!("{kind}:{home}");
     match kind {

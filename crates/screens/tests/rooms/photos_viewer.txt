@@ -37,6 +37,7 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
               item "Remove" #fact/place/remove
         facts
           fact "Albums" "Coastline" kind=text
+        row #fact/labels "Add a label" mark=glyph:Tag
         attachments
           menu #attach/add
             section

@@ -628,7 +628,10 @@ pub fn health_metrics(metrics: Vec<wire::RoomHealthMetric>) -> wire::RoomBlock {
 /// A strip of photo shelf cards (Collections).
 #[must_use]
 pub fn photo_shelves(shelves: Vec<wire::RoomPhotoShelf>) -> wire::RoomBlock {
-    block(B::PhotoShelves(wire::RoomPhotoShelves { shelves }))
+    block(B::PhotoShelves(wire::RoomPhotoShelves {
+        shelves,
+        ..Default::default()
+    }))
 }
 
 /// Home's widgets, folded: the widgets in board order and the rows they pack into.

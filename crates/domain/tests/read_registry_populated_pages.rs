@@ -804,7 +804,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         );
     }
     assert_eq!(
-        checked, 98,
+        checked, 100,
         "all registered PagedList declarations were visited"
     );
     assert!(
@@ -843,6 +843,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "photos.by_taken",
                 "photos.by_form",
                 "photos.album_members",
+                "photos.unplaced",
                 "reminders.open_undated",
                 "reminders.inbox",
                 "reminders.in_list",
