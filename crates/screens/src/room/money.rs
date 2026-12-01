@@ -667,26 +667,8 @@ pub(super) fn month_spend(
     )))
 }
 
-fn month_abbr(month: u32) -> String {
-    match month {
-        1 => "Jan",
-        2 => "Feb",
-        3 => "Mar",
-        4 => "Apr",
-        5 => "May",
-        6 => "Jun",
-        7 => "Jul",
-        8 => "Aug",
-        9 => "Sep",
-        10 => "Oct",
-        11 => "Nov",
-        _ => "Dec",
-    }
-    .to_owned()
-}
-
 fn short_month_label(year: i32, month: u32) -> String {
-    format!("{} {year}", month_abbr(month))
+    format!("{} {year}", crate::kit::civil::month_short(EN, month))
 }
 
 fn try_vault_currency(b: &mut Build<'_>) -> Result<String, super::door::Refused> {
@@ -1593,7 +1575,7 @@ impl RoomScreen for CashflowRoom {
                 Err(refused) => return failed(b, &refused.0),
             };
             let index = offset + 5;
-            months.push((index, short_month_label(y, m), ym_string(y, m), month_abbr(m)));
+            months.push((index, short_month_label(y, m), ym_string(y, m), crate::kit::civil::month_short(EN, m)));
             for row in rows {
                 by_currency
                     .entry(row.currency.clone())
@@ -1690,7 +1672,7 @@ impl RoomScreen for CashflowRoom {
                 empty_sentence: words::cashflow_empty(EN),
             });
             let month = blocks::figure_block(wire::RoomFigure {
-                label: month_abbr(end_m),
+                label: crate::kit::civil::month_short(EN, end_m),
                 columns: vec![
                     wire::RoomFigureColumn {
                         label: words::overview_in(EN),
