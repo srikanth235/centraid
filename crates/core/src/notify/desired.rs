@@ -5,6 +5,11 @@
 //!
 //! A person's date and a Locker date fire at 09:00 local on the day; a Locker alert says only
 //! that something in Locker expires soon, and names no item and no field.
+//!
+//! WHEN THE CAP CANNOT HOLD EVERY ALERT, the last slot is "Reminders paused": it sounds with the
+//! last alert held, so the member learns reminders have stopped before one is missed; opening
+//! Centraid refills the cap. It is the only notification Centraid sends about itself and has no
+//! buttons (the NotifyPaused board).
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_vault::alerts::{self, Alert, KEEP_PAST_MS, Notice, ResolvedAlert, Timing};
@@ -48,6 +53,8 @@ pub trait Words: Send + Sync + crate::device::widget::Words {
     fn private(&self, kind: &str) -> (String, String);
     /// Title and body of a Locker alert: "An item in Locker expires soon", and nothing else.
     fn locker(&self) -> (String, String);
+    /// Title and body of the notice that the cap is full: "Reminders paused".
+    fn paused(&self) -> (String, String);
     fn done_label(&self) -> String;
     fn snooze_label(&self) -> String;
     fn channel_name(&self) -> String;
@@ -160,6 +167,27 @@ pub(crate) fn extra_id(owner_vault_id: &str, id: &str) -> String {
     format!("extra|{owner_vault_id}|{id}")
 }
 
+/// The stable id of a vault's "Reminders paused" notice.
+#[must_use]
+pub fn paused_id(owner_vault_id: &str) -> String {
+    format!("paused|{owner_vault_id}")
+}
+
+fn paused_of(fire: i64, zone: &FireZone, inputs: &Inputs<'_>) -> wire::PendingNotification {
+    let (title, body) = inputs.words.paused();
+    wire::PendingNotification {
+        notification_id: paused_id(inputs.owner_vault_id),
+        owner_vault_id: inputs.owner_vault_id.to_owned(),
+        fire_local: local_of(zone, fire),
+        zone: zone.name().to_owned(),
+        fire_at_ms: fire,
+        title,
+        body,
+        thread_id: THREAD_REMINDERS.to_owned(),
+        ..wire::PendingNotification::default()
+    }
+}
+
 fn pending_of(
     alert: &Alert,
     resolved: &ResolvedAlert,
@@ -261,7 +289,12 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
         .filter(|(fire, _)| (now..=horizon).contains(fire))
         .collect();
     timed.sort_by(|a, b| (a.0, &a.1.reminder_id).cmp(&(b.0, &b.1.reminder_id)));
-    timed.truncate(room);
+    let overflows = timed.len() > room;
+    timed.truncate(if overflows {
+        room.saturating_sub(1)
+    } else {
+        room
+    });
     let reminder_ids: Vec<&str> = timed
         .iter()
         .map(|(_, alert)| alert.reminder_id.as_str())
@@ -275,6 +308,9 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
         if let Some(resolved) = notices.get(&alert.reminder_id) {
             all.push(pending_of(alert, resolved, *fire, &zone, inputs));
         }
+    }
+    if overflows && let Some((last_held, _)) = timed.last() {
+        all.push(paused_of(*last_held, &zone, inputs));
     }
     all.extend(
         extras
