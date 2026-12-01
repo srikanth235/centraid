@@ -8,7 +8,7 @@ use centraid_vault::CommandStatus;
 
 use super::desired::Words;
 use super::outbox::{self, Ran, Runner};
-use super::scheduler::{Scheduler, watches};
+use super::scheduler::{Said, Scheduler, watches};
 use crate::error::Result;
 use crate::handle::HandleState;
 use crate::screens::ScreenCtx;
@@ -21,8 +21,15 @@ pub struct Service {
 impl Service {
     #[must_use]
     pub fn new(words: Arc<dyn Words>) -> Self {
+        Self::sharing(words, Said::default())
+    }
+
+    /// A service whose scheduler hears what the shell said through `said`, as the other cores
+    /// on the phone that share it do.
+    #[must_use]
+    pub fn sharing(words: Arc<dyn Words>, said: Said) -> Self {
         Self {
-            scheduler: Scheduler::new(),
+            scheduler: Scheduler::sharing(said),
             words,
         }
     }

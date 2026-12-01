@@ -144,13 +144,15 @@ enum BackgroundPasses {
 
     @available(iOS 26.0, *)
     private static func registerContinued() {
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: continuedIdentifier, using: nil) { task in
+        // Delivered on the main queue, so the task never leaves the thread it arrived on.
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: continuedIdentifier, using: .main) { task in
             guard let continued = task as? BGContinuedProcessingTask else {
                 task.setTaskCompleted(success: false)
                 return
             }
-            Task { @MainActor in
-                ContinuedRun.shared.attach(continued)
+            let arrived = ArrivedOnMain(task: continued)
+            MainActor.assumeIsolated {
+                ContinuedRun.shared.attach(arrived.task)
             }
         }
     }
@@ -286,6 +288,13 @@ private final class TaskCompletion: @unchecked Sendable {
         done = true
         task.setTaskCompleted(success: success)
     }
+}
+
+/// A continued task handed from its launch handler, which runs on the main queue, to the main
+/// actor on that same thread.
+@available(iOS 26.0, *)
+private struct ArrivedOnMain: @unchecked Sendable {
+    let task: BGContinuedProcessingTask
 }
 
 /// iOS 26+ `BGContinuedProcessingTask` controller for foreground-initiated long

@@ -92,13 +92,14 @@ targets:
         # (`SystemConfiguration`, `Network`); rustls' platform verifier reaches
         # `SecTrust*` (`Security`); ggml's Metal backend calls `MTL*` and `MTK*`
         # and uses libc++ (`Metal`, `MetalKit`, `Foundation`, `Accelerate`,
-        # `-lc++`).
+        # `-lc++`); iroh's DNS resolver reads the system's name servers with
+        # `res_9_ninit` (`-lresolv`).
         #
         # THE ARCHIVE IS A BUILT FILE AND XCODE DOES NOT KNOW IT IS STALE:
         # re-run `ios-core.sh` after every `crates/core` change
         # (`.claude/skills/land/mobile.md`).
         CENTRAID_CORE_LINK: >-
-          -Wl,-u,_centraid_open -Wl,-u,_centraid_call -Wl,-u,_centraid_next_event -Wl,-u,_centraid_free -Wl,-u,_centraid_close -framework SystemConfiguration -framework Network -framework Security -framework Metal -framework MetalKit -framework Foundation -framework Accelerate -lc++
+          -Wl,-u,_centraid_open -Wl,-u,_centraid_call -Wl,-u,_centraid_next_event -Wl,-u,_centraid_free -Wl,-u,_centraid_close -framework SystemConfiguration -framework Network -framework Security -framework Metal -framework MetalKit -framework Foundation -framework Accelerate -lc++ -lresolv
         CENTRAID_CORE_TARGET: $(SRCROOT)/../../target
         "OTHER_LDFLAGS[sdk=iphoneos*]": >-
           $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios/debug/libcentraid_core_ffi.a
