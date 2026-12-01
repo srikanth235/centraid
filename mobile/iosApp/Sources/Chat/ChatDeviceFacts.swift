@@ -43,12 +43,13 @@ final class ChatDeviceFacts {
         return result
     }
 
-    private let onChange: (Centraid_Core_V1_AssistFacts) -> Void
+    private let send: (Centraid_Core_V1_AssistFacts) async -> Bool
     private var lastSent: Centraid_Core_V1_AssistFacts?
     private var observations: [NotificationObservation] = []
 
-    init(onChange: @escaping (Centraid_Core_V1_AssistFacts) -> Void) {
-        self.onChange = onChange
+    /// `send` answers whether the core took the facts; only facts it took count as said.
+    init(send: @escaping (Centraid_Core_V1_AssistFacts) async -> Bool) {
+        self.send = send
         ChatModelStore.prepareDirectory()
         observations = [
             .chatNetworkChanged,
@@ -67,8 +68,10 @@ final class ChatDeviceFacts {
     func refresh(force: Bool = false) {
         let facts = Self.read()
         guard force || facts != lastSent else { return }
-        lastSent = facts
-        onChange(facts)
+        Task { [weak self] in
+            guard let self, await self.send(facts) else { return }
+            self.lastSent = facts
+        }
     }
 
     nonisolated static func read() -> Centraid_Core_V1_AssistFacts {

@@ -81,6 +81,9 @@ internal class RoomClient internal constructor(
     @Volatile private var backgrounded = false
     /** Secure snapshots older than this epoch must never re-enter the rendered cache. */
     @Volatile private var minimumSecureEpoch = 0L
+    /** A chat room arrived that was not shown before: the facts it decides its phase from go again. */
+    @Volatile var onChatRoomShown: (() -> Unit)? = null
+    private val chatRoomsShown = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
     @Volatile var shellEffectPerformer: (suspend (ShellEffect) -> ShellEffectResult)? = null
     @Volatile var followReadPerformer: (suspend (ShellEffect) -> FollowRequest)? = null
     private val roomEffectDispatcher = RoomShellEffectPerformer(::performShellEffect)
@@ -576,6 +579,7 @@ internal class RoomClient internal constructor(
                 minimumSecureEpoch = maxOf(minimumSecureEpoch, shown.secure_epoch)
             }
             val tab = shown.tab.ifEmpty { DEFAULT_TAB }
+            if (tab == CHAT_TAB && chatRoomsShown.add(shown.instance)) onChatRoomShown?.invoke()
             val current = byTab.value[tab]
             if (current?.instance == shown.instance && shown.revision <= current.revision) return
             val inactiveSecureReload = shown.room?.secure == true &&
@@ -638,6 +642,7 @@ internal class RoomClient internal constructor(
     companion object {
         const val PLATFORM: String = "android"
         const val DEFAULT_TAB: String = "home"
+        const val CHAT_TAB: String = "chat"
         const val APPEARANCE_KEY: String = "settings.appearance"
         const val APPEARANCE_SYSTEM: String = "system"
         const val APPEARANCE_LIGHT: String = "light"

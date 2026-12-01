@@ -103,6 +103,44 @@ class ModelFileTransferTest {
         assertEquals("previous verified model", target.readText())
     }
 
+    @Test
+    fun pausedTransferKeepsItsBytesAndTheNextOneResumesWithARange() = runTest {
+        val bytes = ByteArray(3 * 1024 * 1024) { (it % 251).toByte() }
+        val transfer = request("https://models.example/model", bytes)
+        val paused = java.util.concurrent.atomic.AtomicBoolean(false)
+        ModelFileTransfer.onProgress = { _, done, _ -> if (done >= 1024 * 1024) paused.set(true) }
+        try {
+            val first = ModelFileTransfer.downloadTo(transfer, unmetered = true, paused = paused) { url ->
+                Connection(url, 200, body = bytes)
+            }
+            assertFalse(first)
+            assertFalse(modelFile(transfer).exists())
+            val kept = temp.root.listFiles()!!.single { it.name.endsWith(".part") }.length()
+            assertTrue(kept in 1 until bytes.size)
+
+            val ranges = mutableListOf<String?>()
+            val second = ModelFileTransfer.downloadTo(transfer, unmetered = true) { url ->
+                object : HttpURLConnection(url) {
+                    private var range: String? = null
+                    override fun setRequestProperty(key: String?, value: String?) { if (key == "Range") range = value }
+                    override fun connect() { ranges += range }
+                    override fun disconnect() = Unit
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 206
+                    override fun getHeaderField(name: String?): String? = null
+                    override fun getInputStream(): InputStream = ByteArrayInputStream(bytes, kept.toInt(), bytes.size - kept.toInt())
+                    override fun getContentLengthLong(): Long = bytes.size - kept
+                }
+            }
+            assertTrue(second)
+            assertEquals(listOf<String?>("bytes=$kept-"), ranges)
+            assertEquals(bytes.toList(), modelFile(transfer).readBytes().toList())
+            assertTrue(temp.root.listFiles()!!.none { it.name.endsWith(".part") })
+        } finally {
+            ModelFileTransfer.onProgress = null
+        }
+    }
+
     private fun request(url: String, bytes: ByteArray) = ModelDownload(
         url = url,
         file_name = "model.bin",

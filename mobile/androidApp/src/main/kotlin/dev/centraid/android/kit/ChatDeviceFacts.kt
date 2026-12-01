@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.os.StatFs
 import centraid.core.v1.AssistFacts
 import centraid.core.v1.AssistNetwork
+import kotlinx.coroutines.launch
 
 /**
  * What the phone says of itself for the chat's model plan: network, free space and memory. It is
@@ -15,13 +16,15 @@ import centraid.core.v1.AssistNetwork
  */
 internal class ChatDeviceFacts(
     private val context: Context,
-    private val onChange: (AssistFacts) -> Unit,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    /** Whether the core took the facts; only facts it took count as said. */
+    private val send: suspend (AssistFacts) -> Boolean,
 ) {
     data class Override(val network: AssistNetwork? = null, val freeBytes: Long? = null, val memoryBytes: Long? = null)
 
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    private var lastSent: AssistFacts? = null
-    private val refresher: () -> Unit = ::refresh
+    @Volatile private var lastSent: AssistFacts? = null
+    private val refresher: () -> Unit = { refresh() }
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = refresh()
         override fun onLost(network: Network) = refresh()
@@ -39,12 +42,12 @@ internal class ChatDeviceFacts(
         if (listener === refresher) listener = null
     }
 
-    @Synchronized
-    fun refresh() {
+    fun refresh() = refresh(force = false)
+
+    fun refresh(force: Boolean) {
         val facts = read()
-        if (facts == lastSent) return
-        lastSent = facts
-        onChange(facts)
+        if (!force && facts == lastSent) return
+        scope.launch { if (send(facts)) lastSent = facts }
     }
 
     fun read(): AssistFacts {

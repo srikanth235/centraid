@@ -183,9 +183,16 @@ pub const REGISTER: &[Entry] = &[
     ),
     ("AssistCard.qualifier", rust_only(ASSIST_RUST_ONLY)),
     (
-        "AssistEvent.activity",
+        "AssistAttachment.image_bytes",
         rust_only_named(
-            "Rust runtime streams AssistEvent.activity; Kotlin's `activity` is Android's Activity",
+            "Chat's photo rides as a staged ShellPickedItem with ocr_lines; no shell builds AssistImageBytes",
+            Missing::Both,
+        ),
+    ),
+    (
+        "AssistImageBytes.mime",
+        rust_only_named(
+            "Chat's photo rides as a staged ShellPickedItem; Kotlin's `mime` is another symbol",
             Missing::Ios,
         ),
     ),
@@ -204,22 +211,6 @@ pub const REGISTER: &[Entry] = &[
         rust_only(ASSIST_RUST_ONLY),
     ),
     ("AssistSettled.pending_id", rust_only(ASSIST_RUST_ONLY)),
-    (
-        "AssistSettled.undo",
-        rust_only_named(
-            "Rust screens/core handle AssistSettled.undo; Swift's `undo` is another symbol",
-            Missing::Android,
-        ),
-    ),
-    (
-        "AssistFacts.network",
-        rust_only_named(
-            "Rust screens/core handle AssistFacts.network; Swift's `network` is ChatDeviceWatcher.network",
-            Missing::Android,
-        ),
-    ),
-    ("AssistFacts.free_bytes", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistFacts.memory_bytes", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPlanRequest.intent", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPlanRequest.mobile_data", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPlan.stand", rust_only(ASSIST_RUST_ONLY)),
@@ -241,7 +232,6 @@ pub const REGISTER: &[Entry] = &[
     ),
     ("AssistPlan.fetch", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPlan.need_bytes", rust_only(ASSIST_RUST_ONLY)),
-    ("AssistPlan.free_bytes", rust_only(ASSIST_RUST_ONLY)),
     ("AssistPlan.update_needed", rust_only(ASSIST_RUST_ONLY)),
     ("AssistFinishedRequest.which", rust_only(ASSIST_RUST_ONLY)),
     (

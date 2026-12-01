@@ -321,9 +321,10 @@ internal object AppSession {
         dev.centraid.android.kit.ModelFileTransfer.onProgress = { transfer, done, waiting ->
             scope.launch { rooms.reportDownloadProgress(transfer.file_name, done, transfer.bytes, waiting) }
         }
-        val chatFacts = dev.centraid.android.kit.ChatDeviceFacts(context.applicationContext) { facts ->
-            scope.launch { rooms.reportDeviceFacts(facts, modelsDir) }
+        val chatFacts = dev.centraid.android.kit.ChatDeviceFacts(context.applicationContext, scope) { facts ->
+            rooms.reportDeviceFacts(facts, modelsDir) is CoreOutcome.Answered
         }
+        rooms.onChatRoomShown = { chatFacts.refresh(force = true) }
         chatFacts.start()
         scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { chatFacts.stop() }
         val open = Open(core, screens, rooms, scope, effects, context.applicationContext)

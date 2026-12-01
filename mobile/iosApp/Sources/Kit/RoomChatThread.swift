@@ -18,7 +18,9 @@ struct RoomChatThreadBlock: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                // Lazy, so the bottom marker's appear and disappear follow scrolling: that is what
+                // shows Latest and stops streaming text dragging a reader who scrolled up.
+                LazyVStack(alignment: .leading, spacing: 12) {
                     if thread.hasSetup {
                         ChatSetupView(setup: thread.setup, onTap: onTap)
                     }
