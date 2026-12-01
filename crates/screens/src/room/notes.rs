@@ -352,13 +352,18 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
     )
 }
 
+/// What a note row names beside its own words: its notebook, and what it is about.
+struct RowLabels<'a> {
+    notebooks: &'a BTreeMap<String, String>,
+    about: &'a BTreeMap<String, String>,
+}
+
 fn build_note_row(
     door: &dyn super::door::Door,
     sel: &mut Sel,
     prefix: &str,
     note: &reads::NoteRow,
-    notebooks: &BTreeMap<String, String>,
-    about: Option<&str>,
+    labels: &RowLabels<'_>,
     selecting: bool,
     selected: bool,
 ) -> wire::RoomBlock {
@@ -379,14 +384,18 @@ fn build_note_row(
             &[("day", &super::said::day_in_line(EN, door, &note.at))],
         ),
     };
-    if let Some(book) = note.parent_id.as_ref().and_then(|id| notebooks.get(id)) {
+    if let Some(book) = note
+        .parent_id
+        .as_ref()
+        .and_then(|id| labels.notebooks.get(id))
+    {
         meta = format!("{meta} · {book}");
     }
     let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &title, tap)
         .snippet(&snippet_of(&note.head, &title))
         .meta(&meta)
         .selected(selected);
-    if let Some(about) = about {
+    if let Some(about) = labels.about.get(id) {
         row = row.chip(blocks::chip(
             &fill(&words::about_line(EN), &[("title", about)]),
             wire::RoomTone::Neutral,
@@ -793,8 +802,10 @@ impl RoomScreen for NotesList {
                         &mut b.sel,
                         "note",
                         row,
-                        &notebooks,
-                        about.get(&row.id).map(String::as_str),
+                        &RowLabels {
+                            notebooks: &notebooks,
+                            about: &about,
+                        },
                         selecting,
                         sel_on,
                     )
@@ -824,8 +835,10 @@ impl RoomScreen for NotesList {
                             &mut b.sel,
                             "pinned",
                             row,
-                            &notebooks,
-                            about.get(&row.id).map(String::as_str),
+                            &RowLabels {
+                                notebooks: &notebooks,
+                                about: &about,
+                            },
                             selecting,
                             sel_on,
                         )
@@ -848,8 +861,10 @@ impl RoomScreen for NotesList {
                             &mut b.sel,
                             "note",
                             row,
-                            &notebooks,
-                            about.get(&row.id).map(String::as_str),
+                            &RowLabels {
+                                notebooks: &notebooks,
+                                about: &about,
+                            },
                             selecting,
                             sel_on,
                         )
@@ -1174,7 +1189,16 @@ impl RoomScreen for NotebookDetail {
                 .iter()
                 .map(|row| {
                     build_note_row(
-                        b.door, &mut b.sel, "note", row, &notebooks, None, false, false,
+                        b.door,
+                        &mut b.sel,
+                        "note",
+                        row,
+                        &RowLabels {
+                            notebooks: &notebooks,
+                            about: &BTreeMap::new(),
+                        },
+                        false,
+                        false,
                     )
                 })
                 .collect();
@@ -1448,7 +1472,16 @@ impl RoomScreen for JournalList {
                 .iter()
                 .map(|row| {
                     build_note_row(
-                        b.door, &mut b.sel, "journal", row, &notebooks, None, false, false,
+                        b.door,
+                        &mut b.sel,
+                        "journal",
+                        row,
+                        &RowLabels {
+                            notebooks: &notebooks,
+                            about: &BTreeMap::new(),
+                        },
+                        false,
+                        false,
                     )
                 })
                 .collect();
@@ -2458,7 +2491,16 @@ impl RoomScreen for TagDetail {
                 .iter()
                 .map(|row| {
                     build_note_row(
-                        b.door, &mut b.sel, "note", row, &notebooks, None, false, false,
+                        b.door,
+                        &mut b.sel,
+                        "note",
+                        row,
+                        &RowLabels {
+                            notebooks: &notebooks,
+                            about: &BTreeMap::new(),
+                        },
+                        false,
+                        false,
                     )
                 })
                 .collect();
