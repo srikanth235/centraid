@@ -177,6 +177,9 @@ message AssistLoadRequest {
   string adapter_path = 3;
   // Optional directory for disk-backed KV-Cartridge static-prefix snapshots.
   string cache_dir = 4;
+  // Answer at once with `ASSIST_MODEL_STATE_LOADING` and load on the core's own thread; the
+  // result arrives as `AssistEvent.loaded`. A room asks this way so the load holds no room.
+  bool detach = 5;
 }
 
 // Free the model's memory. A shell does this under memory pressure; the next
@@ -277,6 +280,11 @@ message AssistSendRequest {
   // What rides on this question. At most one image (`vault_photo` or
   // `image_bytes`) and one `vault_doc`; more is `ERROR_CODE_INVALID_REQUEST`.
   repeated AssistAttachment attachments = 6;
+  // Answer at once and run the turn on the core's own thread. The outcome then arrives ONLY as
+  // events (`saved` when the turn was stored, then exactly one of `answer` and `failed`, a busy
+  // session included), and the response is an `AssistSent` with no outcome. A room sends this way:
+  // a blocking send would hold every room until the turn ends and no token could be drawn.
+  bool detach = 7;
 }
 
 message AssistAttachment {
@@ -397,6 +405,8 @@ message AssistAnswer {
   repeated AssistChip chips = 5;
   // Deep-link guide card when the assistant routes to a screen (including Locker).
   AssistGuide guide = 6;
+  // The read ran and matched no row: the shell says "Nothing in your vault answers that."
+  bool found_nothing = 7;
 }
 
 enum AssistChipKind {
@@ -499,7 +509,18 @@ message AssistEvent {
     AssistReading reading = 8;
     // A write was parked: the card to draw. After `cards`, before `answer`.
     AssistPending pending = 9;
+    // The turn was stored: a new chat's first turn names its thread here. Before `answer`.
+    AssistSaved saved = 10;
+    // A detached load ended (`AssistLoadRequest.detach`): where the model stands now.
+    // `session_id` and `turn_id` are 0.
+    AssistStatus loaded = 11;
   }
+}
+
+message AssistSaved {
+  string thread_id = 1;
+  // The thread's title, as stored.
+  string thread_title = 2;
 }
 
 // The model is reading an attachment before it answers: "Reading the photo".
@@ -732,6 +753,9 @@ message AssistPlan {
   bool reload = 10;
   // The chat needs the current model and an older one is still on the phone.
   bool update_needed = 11;
+  // A deterministic stand-in model answers instead of a file: a debug build run with
+  // `CENTRAID_MOCK_MODEL=1`, or a test. Nothing is fetched or loaded; the chat is ready.
+  bool mock = 12;
 }
 
 enum AssistFinishedWhich {

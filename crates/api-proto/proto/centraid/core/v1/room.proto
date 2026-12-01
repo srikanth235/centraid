@@ -7,6 +7,7 @@ syntax = "proto3";
 
 package centraid.core.v1;
 
+import "centraid/core/v1/assist.proto";
 import "centraid/core/v1/chat_screens.proto";
 import "centraid/core/v1/content.proto";
 import "centraid/core/v1/route.proto";
@@ -213,7 +214,17 @@ message RoomBlock {
 // whether sending works; the shell draws it.
 message RoomChatThread {
   repeated RoomChatMessage messages = 1;
+  // Absent until the model is ready: no composer is drawn before it can send (principle 10).
   RoomChatComposer composer = 2;
+  // The model's lifecycle while Chat cannot answer yet (checking, download, Wi-Fi, space, update,
+  // unsupported). Absent once it is ready.
+  RoomChatSetup setup = 3;
+  // "A newer model is ready": an offer drawn above the composer while the chat still answers.
+  RoomChatBanner banner = 4;
+  // The empty thread's line ("Ask about anything in your vault."); empty once it has messages.
+  string intro = 5;
+  // The pill that scrolls back to the newest message while the member reads above it ("Latest").
+  string latest_label = 6;
 }
 
 message RoomChatMessage {
@@ -224,6 +235,116 @@ message RoomChatMessage {
   // "Stopped", "Proposed", "The document was cut short".
   repeated RoomChip chips = 4;
   repeated RoomChatItem items = 5;
+  // The answer is still arriving: `text` grows with each room the core pushes.
+  bool streaming = 6;
+  // What a streaming answer is doing ("Looking in Money…"); empty when nothing is said.
+  string activity = 7;
+  // The message's own actions, in order: Copy, Edit, Try again.
+  repeated RoomAction actions = 8;
+  // A write the answer proposed or made, as a card.
+  RoomChatChange change = 9;
+  // A line under the message ("Chat could not answer. Try again.").
+  string notice = 10;
+}
+
+enum RoomChatChangeState {
+  ROOM_CHAT_CHANGE_STATE_UNSPECIFIED = 0;
+  // Waiting for the member's tap: nothing is written.
+  ROOM_CHAT_CHANGE_STATE_PROPOSED = 1;
+  ROOM_CHAT_CHANGE_STATE_DONE = 2;
+  ROOM_CHAT_CHANGE_STATE_UNDONE = 3;
+  // The tap wrote nothing: the rows moved, or an item is gone.
+  ROOM_CHAT_CHANGE_STATE_NOT_DONE = 4;
+  ROOM_CHAT_CHANGE_STATE_DISMISSED = 5;
+}
+
+// A CHANGE CARD (`ChatCards`, `ChatCardsMore`): one write the chat proposed, and how it ended.
+message RoomChatChange {
+  RoomChatChangeState state = 1;
+  // "Proposed change", "Done", "Done: 2 changes", "Not done", "Undone".
+  string heading = 2;
+  repeated RoomChatChangeStep steps = 3;
+  // While proposed: the confirm ("Add reminder") then "Not now".
+  repeated RoomAction actions = 4;
+  // "Made by Chat", "That changed since. Ask again.", "This item is gone."
+  string note = 5;
+  // The write deletes, cancels or cannot be taken back: the confirm is the destructive control.
+  bool destructive = 6;
+}
+
+message RoomChatChangeStep {
+  string title = 1;
+  // "Reminders · today, 10:45", "Reminders · done".
+  string meta = 2;
+  string app_key = 3;
+  string app_label = 4;
+  // Takes this step back; absent when it cannot be ("This can no longer be undone…" is then `note`).
+  RoomAction undo = 5;
+  string note = 6;
+}
+
+enum RoomChatPhase {
+  ROOM_CHAT_PHASE_UNSPECIFIED = 0;
+  // The shell has not said what this phone has yet (`RoomDeviceFacts`).
+  ROOM_CHAT_PHASE_CHECKING = 1;
+  // "Chat runs on this phone": the first download, on Wi-Fi or mobile data.
+  ROOM_CHAT_PHASE_OFFER = 2;
+  // "Use mobile data?" with the size.
+  ROOM_CHAT_PHASE_ASK_MOBILE_DATA = 3;
+  ROOM_CHAT_PHASE_WAITING_WIFI = 4;
+  ROOM_CHAT_PHASE_DOWNLOADING = 5;
+  ROOM_CHAT_PHASE_PAUSED = 6;
+  ROOM_CHAT_PHASE_LOW_STORAGE = 7;
+  // "Chat needs a newer model": the release pins a model this phone does not have.
+  ROOM_CHAT_PHASE_UPDATE_NEEDED = 8;
+  // The phone cannot run the model.
+  ROOM_CHAT_PHASE_UNSUPPORTED = 9;
+  // The files are here and the model is loading.
+  ROOM_CHAT_PHASE_LOADING = 10;
+  // The photo reader's own download, asked from the attach button.
+  ROOM_CHAT_PHASE_PHOTO_OFFER = 11;
+}
+
+// THE MODEL'S LIFECYCLE as one block: what the phase says and what the member can do.
+message RoomChatSetup {
+  RoomChatPhase phase = 1;
+  string title = 2;
+  string body = 3;
+  // A second, quieter line ("Photos need another 205 MB download, asked when you attach one.").
+  string note = 4;
+  // While downloading or waiting for Wi-Fi.
+  RoomChatProgress progress = 5;
+  // In order; the first is the primary ("Download on Wi-Fi", "Pause", "Check again").
+  repeated RoomAction actions = 6;
+  // A question over the block ("Use mobile data?"), with its own answers.
+  RoomChatAsk ask = 7;
+  // The glyph the unsupported state wears; empty for none.
+  string icon = 8;
+}
+
+message RoomChatProgress {
+  uint64 done_bytes = 1;
+  uint64 total_bytes = 2;
+  // "231 MB of 563 MB" (or "231 MB of 563 MB saved" while waiting).
+  string label = 3;
+  // "41%".
+  string percent_label = 4;
+  // 0 to 1000.
+  uint32 fraction_milli = 5;
+}
+
+message RoomChatAsk {
+  string title = 1;
+  string body = 2;
+  repeated RoomAction actions = 3;
+}
+
+message RoomChatBanner {
+  // "A newer model is ready".
+  string title = 1;
+  // "604 MB".
+  string meta = 2;
+  RoomAction action = 3;
 }
 
 message RoomChatItem {
@@ -249,6 +370,31 @@ message RoomChatComposer {
   // Sending works. False while the assistant isn't available; `note` then says so.
   bool enabled = 5;
   string note = 6;
+  // The draft is a text field: edits are `RoomChange.text` on this selector, accepted by `seq`.
+  string text_selector_id = 7;
+  // The draft as Rust holds it. Prefilled by Edit; kept when a message is too long.
+  RoomText draft = 8;
+  // A tap sends the draft Rust holds.
+  string send_selector_id = 9;
+  // A tap picks a photo (or offers the photo reader's download first).
+  string attach_selector_id = 10;
+  // While an answer streams, Stop replaces Send.
+  bool streaming = 11;
+  string stop_selector_id = 12;
+  string stop_label = 13;
+  // What rides on the next send (a photo), each removable.
+  repeated RoomChip attachments = 14;
+  // Questions this vault can answer, drawn above the composer on an empty thread.
+  repeated RoomAction suggestions = 15;
+  // Editing an earlier question: "Editing your question", what sending does, and Cancel.
+  RoomChatEditing editing = 16;
+}
+
+message RoomChatEditing {
+  string title = 1;
+  string body = 2;
+  string cancel_selector_id = 3;
+  string cancel_label = 4;
 }
 
 // LOCKER'S ONE-TIME CODE (`PartLockerCode.dc.html`): the current code, never the setup key. The room
@@ -1375,7 +1521,30 @@ message RoomRequest {
     RoomOpen open = 1;
     RoomSend send = 2;
     RoomLifecycle lifecycle = 3;
+    // What the phone says of itself, sent at launch and whenever a fact changes.
+    RoomDeviceFacts facts = 4;
+    // How far a model transfer has come, sent as it moves.
+    RoomDownloadProgress progress = 5;
   }
+}
+
+// THE PHONE'S FACTS for Chat's model (owner ruling 2026-12-01): network, free space, memory and
+// where the model files live. Rust keeps the latest and decides the phase from them; a zero is
+// "not said". Answered with the chat rooms that changed.
+message RoomDeviceFacts {
+  AssistFacts facts = 1;
+  // The directory the shell downloads model files into.
+  string models_dir = 2;
+}
+
+// A running `ShellModelDownload`, by file name. Not an effect result: the transfer's own effect
+// stays open until it ends with `ShellDone` or `ShellFailed`.
+message RoomDownloadProgress {
+  string file_name = 1;
+  uint64 done_bytes = 2;
+  uint64 total_bytes = 3;
+  // The transfer is held until the phone joins Wi-Fi.
+  bool waiting_for_wifi = 4;
 }
 
 message RoomLifecycle {
@@ -1449,7 +1618,17 @@ message ShellEffect {
     ShellPermissionStatus permission_status = 15;
     ShellOpenScreen open_screen = 16;
     ShellRenderEdit render_edit = 17;
+    ShellModelDownloadPause model_download_pause = 18;
+    DeleteModelFile delete_model_file = 19;
   }
+}
+
+// Stop the running transfer of `name`, keeping what arrived so a new `model_download` resumes it.
+// Answered with `ShellDone`; the transfer's own effect then ends with `ShellFailed{cancelled}`.
+// `delete_model_file` is answered with `ShellDone` too.
+message ShellModelDownloadPause {
+  string name = 1;
+  string models_dir = 2;
 }
 
 // Read a phone store (app-plane §16). `ask_permission` is true only in the ask a member's tap made.
@@ -1631,6 +1810,8 @@ message ShellPickedItem {
   string media_type = 3;
   uint64 size = 4;
   StageHandle stage_handle = 5;
+  // A picked photo's text, read on the phone (Vision, ML Kit) for Chat; empty otherwise.
+  repeated string ocr_lines = 6;
 }
 
 message ShellPicked {
