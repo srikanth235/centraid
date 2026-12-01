@@ -238,7 +238,7 @@ internal fun HostScreenEffects(
                     } else {
                         failed(EffectReason.FAILED)
                     }
-                    effect.delete_model_file != null -> ChatEffects.deleteModelFile(effect.delete_model_file!!)
+                    effect.delete_model_file != null -> ChatEffects.deleteModelFile(context, effect.delete_model_file!!)
                     effect.export_originals != null ->
                         effectAttempt { performExportOriginals(context, session.core, effect.export_originals!!) }
                             .getOrElse { failed(EffectReason.FAILED) }

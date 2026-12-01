@@ -2,12 +2,11 @@ import Foundation
 import Network
 
 extension Notification.Name {
-    /// The network the phone is on changed.
     static let chatNetworkChanged = Notification.Name("centraid.chat.networkChanged")
 }
 
-/// THE NETWORK THE PHONE IS ON (Wi-Fi, mobile data, none), which the downloader reads to hold a
-/// transfer to Wi-Fi.
+/// The network the phone is on, which the downloader reads to hold a transfer to Wi-Fi and the
+/// device facts report to Rust.
 final class ChatDeviceWatcher: @unchecked Sendable {
     static let shared = ChatDeviceWatcher()
 
@@ -36,6 +35,9 @@ final class ChatDeviceWatcher: @unchecked Sendable {
     }
 
     var network: Network {
+        // The DEBUG network override must reach the downloader too, or Rust would draw
+        // "Waiting for Wi-Fi" while the transfer runs on the real Wi-Fi.
+        if let forced = ChatDeviceFacts.debugOverride.network { return forced }
         lock.lock()
         defer { lock.unlock() }
         return current

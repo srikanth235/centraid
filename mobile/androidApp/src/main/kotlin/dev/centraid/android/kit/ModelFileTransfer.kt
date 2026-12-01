@@ -58,21 +58,51 @@ internal object ModelFileTransfer {
         ),
     )
 
-    suspend fun download(context: Context, transfer: ModelDownload): Boolean {
-        // `allow_cellular` is the member's per-transfer consent for each file in the unified
-        // `(base + mmproj + adapter)` bundle. If cellular is not allowed, pin every redirect and
-        // byte read to the unmetered network we approved; a Wi-Fi loss must fail this attempt
-        // instead of silently moving the socket onto mobile data.
-        val approvedNetwork = if (transfer.allow_cellular) null else awaitUnmeteredNetwork(context) ?: return false
-        return downloadTo(
-            transfer,
-            unmetered = transfer.allow_cellular || approvedNetwork != null,
-            open = connectionOpener(
+    enum class Outcome { KEPT, FAILED, PAUSED }
+
+    /** Bytes so far for `file_name`, and whether the transfer is held for Wi-Fi. */
+    @Volatile var onProgress: ((ModelDownload, Long, Boolean) -> Unit)? = null
+
+    private val pauseFlags = ConcurrentHashMap<String, AtomicBoolean>()
+
+    private fun key(transfer: ModelDownload) = "${transfer.models_dir}/${transfer.file_name}"
+
+    /** Stop the running transfer of `fileName`, keeping what arrived so the next download resumes it. */
+    fun pause(modelsDir: String, fileName: String) {
+        pauseFlags["$modelsDir/$fileName"]?.set(true)
+    }
+
+    suspend fun download(context: Context, transfer: ModelDownload): Boolean =
+        downloadOutcome(context, transfer) == Outcome.KEPT
+
+    suspend fun downloadOutcome(context: Context, transfer: ModelDownload): Outcome {
+        val flag = AtomicBoolean(false)
+        pauseFlags[key(transfer)] = flag
+        try {
+            if (!transfer.allow_cellular && onUnmeteredNetwork(context) == null) onProgress?.invoke(transfer, 0L, true)
+            // Without the member's consent to mobile data every redirect and byte read is pinned to
+            // the unmetered network approved here: a Wi-Fi loss fails this attempt rather than
+            // silently moving the socket onto mobile data.
+            val approved = if (transfer.allow_cellular) null else awaitUnmeteredNetwork(context) ?: return Outcome.FAILED
+            if (flag.get()) return Outcome.PAUSED
+            val kept = downloadTo(
                 transfer,
-                openApproved = { url -> (approvedNetwork?.openConnection(url) ?: url.openConnection()) as HttpURLConnection },
-                openDefault = { url -> url.openConnection() as HttpURLConnection },
-            ),
-        )
+                unmetered = transfer.allow_cellular || approved != null,
+                open = connectionOpener(
+                    transfer,
+                    openApproved = { url -> (approved?.openConnection(url) ?: url.openConnection()) as HttpURLConnection },
+                    openDefault = { url -> url.openConnection() as HttpURLConnection },
+                ),
+                paused = flag,
+            )
+            return when {
+                kept -> Outcome.KEPT
+                flag.get() -> Outcome.PAUSED
+                else -> Outcome.FAILED
+            }
+        } finally {
+            pauseFlags.remove(key(transfer), flag)
+        }
     }
 
     /** Cellular consent is per named bundle file transfer, not a one-time Wi-Fi check. */
@@ -86,16 +116,17 @@ internal object ModelFileTransfer {
         transfer: ModelDownload,
         unmetered: Boolean,
         open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+        paused: AtomicBoolean = AtomicBoolean(false),
     ): Boolean = withContext(Dispatchers.IO) {
-        val key = "${transfer.models_dir}/${transfer.file_name}"
-        val mutex = transferLocks.computeIfAbsent(key) { Mutex() }
-        mutex.withLock { downloadLocked(transfer, unmetered, open) }
+        val mutex = transferLocks.computeIfAbsent(key(transfer)) { Mutex() }
+        mutex.withLock { downloadLocked(transfer, unmetered, open, paused) }
     }
 
     private suspend fun downloadLocked(
         transfer: ModelDownload,
         unmetered: Boolean,
         open: (URL) -> HttpURLConnection,
+        paused: AtomicBoolean,
     ): Boolean {
         val name = transfer.file_name
         val expectedBytes = transfer.bytes
@@ -113,14 +144,17 @@ internal object ModelFileTransfer {
         if (!transfer.allow_cellular && !unmetered) return false
         if (!directory.exists() && !directory.mkdirs()) return false
         val modelKind = if (transfer.vision) "vision" else "bundle"
-        // A process death can leave a previous transfer's private partial behind. Transfers for
-        // the same target are serialized above, so these target-specific partials are stale.
+        // One partial per file and digest, kept across a pause so the next transfer resumes it;
+        // any other partial of this file is stale (transfers for one target are serialized above).
+        val partial = File(directory, ".$modelKind-$name.$expectedHash.part")
         directory.listFiles()
-            ?.filter { it.name.startsWith(".$modelKind-$name.") && it.name.endsWith(".part") }
+            ?.filter { it.name.startsWith(".$modelKind-$name.") && it.name.endsWith(".part") && it != partial }
             ?.forEach(File::delete)
-        if (directory.usableSpace < expectedBytes) return false
-        val partial = File(directory, ".$modelKind-$name.${java.util.UUID.randomUUID()}.part")
+        val resumeFrom = partial.length().takeIf { partial.exists() && it in 1 until expectedBytes } ?: 0L
+        if (resumeFrom == 0L) partial.delete()
+        if (directory.usableSpace < expectedBytes - resumeFrom) return false
         var connection: HttpURLConnection? = null
+        var keepPartial = false
         return try {
             var currentUrl = url
             var redirects = 0
@@ -131,6 +165,7 @@ internal object ModelFileTransfer {
                     connectTimeout = 30_000
                     readTimeout = 30_000
                     requestMethod = "GET"
+                    if (resumeFrom > 0) setRequestProperty("Range", "bytes=$resumeFrom-")
                     connect()
                 }
                 connection = nextConnection
@@ -150,20 +185,41 @@ internal object ModelFileTransfer {
             }
             val finalConnection = responseConnection
             if (finalConnection.responseCode !in 200..299) return false
-            if (finalConnection.contentLengthLong >= 0 && finalConnection.contentLengthLong != expectedBytes) return false
+            val resumed = resumeFrom > 0 && finalConnection.responseCode == 206
+            val start = if (resumed) resumeFrom else 0L
+            if (finalConnection.contentLengthLong >= 0 && finalConnection.contentLengthLong != expectedBytes - start) return false
             val digest = MessageDigest.getInstance("SHA-256")
-            var copied = 0L
+            if (resumed) {
+                partial.inputStream().use { existing ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val size = existing.read(buffer)
+                        if (size < 0) break
+                        digest.update(buffer, 0, size)
+                    }
+                }
+            }
+            var copied = start
+            var reported = start
             finalConnection.inputStream.use { input ->
-                partial.outputStream().buffered().use { output ->
+                java.io.FileOutputStream(partial, resumed).buffered().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         coroutineContext.ensureActive()
+                        if (paused.get()) {
+                            keepPartial = true
+                            return false
+                        }
                         val size = input.read(buffer)
                         if (size < 0) break
                         copied += size
                         if (copied > expectedBytes) return false
                         digest.update(buffer, 0, size)
                         output.write(buffer, 0, size)
+                        if (copied - reported >= PROGRESS_STEP) {
+                            reported = copied
+                            onProgress?.invoke(transfer, copied, false)
+                        }
                     }
                 }
             }
@@ -173,12 +229,16 @@ internal object ModelFileTransfer {
             ) return false
             replaceVerified(target, partial)
         } catch (cancelled: CancellationException) {
+            keepPartial = true
             throw cancelled
+        } catch (_: java.io.IOException) {
+            keepPartial = true
+            false
         } catch (_: Exception) {
             false
         } finally {
             connection?.disconnect()
-            partial.delete()
+            if (!keepPartial) partial.delete()
         }
     }
 
@@ -236,6 +296,7 @@ internal object ModelFileTransfer {
         if (previous != null && !target.renameTo(previous)) return false
         if (partial.renameTo(target)) {
             previous?.delete()
+            ChatDeviceFacts.filesChanged()
             return true
         }
         if (previous != null) previous.renameTo(target)
@@ -243,6 +304,7 @@ internal object ModelFileTransfer {
     }
 
     private const val MAX_REDIRECTS = 5
+    private const val PROGRESS_STEP = 1L shl 20
     private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     private val transferLocks = ConcurrentHashMap<String, Mutex>()
 }
