@@ -315,7 +315,7 @@ fn custom_repeat_builds_its_rule_and_summary() {
         page.contains("Every 2 weeks on Monday and Friday, until Thursday 31 December 2026"),
         "{page}"
     );
-    let back = send(&handle, form.instance, tap("key/done"));
+    let back = send(&handle, form.instance, tap("form/save"));
     let page = render(back.last().expect("the editor"));
     assert!(
         page.contains("#field/title"),
@@ -340,7 +340,7 @@ fn custom_repeat_ends_after_a_count() {
     let _ = send(&handle, form.instance, option("freq", "daily"));
     let _ = send(&handle, form.instance, option("repeat_ends", "after"));
     let _ = send(&handle, form.instance, text("count", 1, "5"));
-    let _ = send(&handle, form.instance, tap("key/done"));
+    let _ = send(&handle, form.instance, tap("form/save"));
     let _ = send(&handle, form.instance, tap("form/save"));
     assert_eq!(
         titled(&handle, "Course").rule.as_deref(),
@@ -407,4 +407,26 @@ fn the_event_detail_is_one_card_with_its_repeat_chip_and_new_facts() {
     ] {
         assert!(page.contains(part), "no {part}\n{page}");
     }
+}
+
+#[test]
+fn custom_repeat_on_a_date_defaults_to_a_month_after_the_start() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let form = open(&handle, "calendar/new");
+    let _ = send(&handle, form.instance, text("title", 1, "Physio"));
+    let _ = send(&handle, form.instance, moment("starts", "2026-06-15T09:00"));
+    let _ = send(&handle, form.instance, option("repeat", "custom"));
+    let shown = send(&handle, form.instance, option("repeat_ends", "on"));
+    let page = render(shown.last().expect("the sheet"));
+    assert!(
+        page.contains("Every week on Monday, until Wednesday 15 July 2026"),
+        "{page}"
+    );
+    let _ = send(&handle, form.instance, tap("form/save"));
+    let _ = send(&handle, form.instance, tap("form/save"));
+    assert_eq!(
+        titled(&handle, "Physio").rule.as_deref(),
+        Some("FREQ=WEEKLY;BYDAY=MO;UNTIL=20260715")
+    );
 }

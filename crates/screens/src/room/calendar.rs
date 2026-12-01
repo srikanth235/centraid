@@ -2099,27 +2099,27 @@ impl RoomScreen for NewCalendarForm {
             Vec::new(),
             Save::Explicit(save_spec),
         )];
-        let mut frame = room(wire::RoomKind::Editor, &self.key()).title(&self.title());
         if let Some(id) = &self.editing {
             if self.followed {
                 content.push(blocks::prose(&words::calendar_phone_note(EN)));
             } else {
-                let mut trash = blocks::menu_item(
-                    &mut b.sel,
-                    "menu/trash",
-                    &shared::trash_move(EN),
-                    Handler::Open(format!("calendar/calendar/{id}/trash-confirm")),
+                // The editor's header holds only Cancel and Save, so the trash verb is a row.
+                content.push(
+                    blocks::row(
+                        &mut b.sel,
+                        "calendar/trash",
+                        &shared::trash_move(EN),
+                        Handler::Open(format!("calendar/calendar/{id}/trash-confirm")),
+                    )
+                    .mark(blocks::glyph_mark("Trash", ""))
+                    .into_block(),
                 );
-                trash.destructive = true;
-                let menu = blocks::menu(
-                    "calendar/menu",
-                    vec![blocks::menu_section("", vec![trash])],
-                    &mut b.sel,
-                );
-                frame = frame.menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), menu);
             }
         }
-        frame.ready(content).build()
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&self.title())
+            .ready(content)
+            .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
@@ -3701,8 +3701,10 @@ impl RepeatSheet {
             None => ("weekly", 1, start_token.into_iter().collect(), "never"),
         };
         fields.reset("interval", interval.to_string());
-        if fields.value("until").unwrap_or("").is_empty() {
-            fields.reset("until", shift_month(start_day, 1, 0));
+        if fields.value("until").unwrap_or("").is_empty()
+            && let Some((_, _, day)) = parse_ymd(start_day)
+        {
+            fields.reset("until", shift_month(start_day, 1, day));
         }
         if fields.value("count").unwrap_or("").is_empty() {
             fields.reset("count", "10");
@@ -3711,7 +3713,8 @@ impl RepeatSheet {
             freq: freq.to_owned(),
             weekdays,
             ends: ends.to_owned(),
-            touched: false,
+            // With no rule yet, the opening weekly choice is itself what Done keeps.
+            touched: rule.is_none(),
         }
     }
 
@@ -3746,7 +3749,7 @@ impl RepeatSheet {
             "after" => (Some(number("count")?), None),
             "on" => {
                 let day = fields.value("until").unwrap_or("");
-                parse_ymd(day)?;
+                crate::kit::civil::epoch_day_of(day)?;
                 (None, Some(day.replace('-', "")))
             }
             _ => (None, None),
@@ -3888,24 +3891,24 @@ impl RepeatSheet {
             }
             _ => {}
         }
-        let mut content = vec![form::form(
-            fields,
-            Vec::new(),
-            Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
-        )];
+        let save = form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &words::custom_repeat_done(EN),
+                save: Handler::Tag("repeat:done".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Tag("repeat:cancel".to_owned()),
+                save_enabled: true,
+                dirty: false,
+                drafted: false,
+            },
+        );
+        let mut content = vec![form::form(fields, Vec::new(), Save::Explicit(save))];
         if let Some(rule) = self.rule(&b.ui.fields) {
             content.push(blocks::prose(&words::calendar_repeat_rule(EN, &rule)));
         }
-        room(wire::RoomKind::Sheet, key)
+        room(wire::RoomKind::Editor, key)
             .title(&words::custom_repeat_title(EN))
-            .key(
-                &mut b.sel,
-                "key/done",
-                wire::RoomKeyRole::Verb,
-                "Check",
-                &words::custom_repeat_done(EN),
-                Handler::Tag("repeat:done".to_owned()),
-            )
             .ready(content)
             .build()
     }
@@ -4756,6 +4759,10 @@ impl RoomScreen for EventForm {
                         _ => {}
                     }
                 }
+                Outcome::default()
+            }
+            "repeat:cancel" => {
+                self.sheet = None;
                 Outcome::default()
             }
             "repeat:done" => {
