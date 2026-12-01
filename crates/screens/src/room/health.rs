@@ -358,14 +358,14 @@ impl RoomScreen for ConnectRoom {
             (
                 words::connect_energy_title(EN),
                 words::connect_energy(EN),
-                "Bolt",
+                "Flame",
             ),
             (
                 words::metric_resting_hr(EN),
                 words::connect_resting_hr(EN),
-                "Heart",
+                "HeartFilled",
             ),
-            (words::metric_weight(EN), words::connect_weight(EN), "Gauge"),
+            (words::metric_weight(EN), words::connect_weight(EN), "Scale"),
             (
                 words::workouts_title(EN),
                 words::connect_workouts(EN),
@@ -787,9 +787,10 @@ fn metric_icon(metric: &str) -> &'static str {
     match metric {
         "steps" => "Footprints",
         "sleep_min" => "Moon",
-        "active_energy_kcal" => "Bolt",
+        "active_energy_kcal" => "Flame",
         "exercise_min" => "Activity",
-        "resting_hr_bpm" => "Heart",
+        "resting_hr_bpm" => "HeartFilled",
+        "weight_kg" => "Scale",
         _ => "Gauge",
     }
 }
@@ -1693,7 +1694,7 @@ impl RoomScreen for MetricRoom {
                 wire::RoomFactKind::Text,
             ));
         }
-        content.push(blocks::facts(facts));
+        content.push(blocks::inline_facts(facts));
         if let Some(about) = about_words(&metric) {
             content.push(
                 blocks::section(

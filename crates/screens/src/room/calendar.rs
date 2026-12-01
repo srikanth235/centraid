@@ -1244,7 +1244,7 @@ impl RoomScreen for CalendarRoot {
                     ),
                     done: false,
                     overdue: false,
-                    needs_reply: tentative,
+                    tentative,
                     a11y_label,
                     detail: ev.location.clone().unwrap_or_default(),
                 });
@@ -1290,7 +1290,7 @@ impl RoomScreen for CalendarRoot {
                     hue_key: String::new(),
                     done,
                     overdue,
-                    needs_reply: false,
+                    tentative: false,
                     a11y_label,
                     detail: String::new(),
                 });
@@ -1357,7 +1357,7 @@ impl RoomScreen for CalendarRoot {
                         hue_key: String::new(),
                         done: false,
                         overdue: false,
-                        needs_reply: false,
+                        tentative: false,
                         a11y_label,
                         detail: String::new(),
                     });

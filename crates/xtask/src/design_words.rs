@@ -49,7 +49,10 @@ const CONSTANTS: [(&str, &str); 80] = [
     ("BAND_MORE", "kit_band_more"),
     ("CANCEL", "kit_cancel"),
     ("CALENDAR_STATE_OVERDUE", "calendar::calendar_state_overdue"),
-    ("CALENDAR_STATE_TENTATIVE", "calendar::calendar_state_tentative"),
+    (
+        "CALENDAR_STATE_TENTATIVE",
+        "calendar::calendar_state_tentative",
+    ),
     ("CAMERA_ROLL_LABEL", "follow::store_camera_roll"),
     ("CLEAR_FILTERS", "kit_clear_filters"),
     ("CLEAR_SEARCH", "kit_clear_search"),

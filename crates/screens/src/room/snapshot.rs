@@ -1141,7 +1141,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ("all_day", flag(item.all_day)),
                             ("done", flag(item.done)),
                             ("overdue", flag(item.overdue)),
-                            ("needs_reply", flag(item.needs_reply)),
+                            ("tentative", flag(item.tentative)),
                             ("start", num(item.start_minute)),
                             ("end", num(item.end_minute)),
                             ("hue", q(&item.hue_key)),

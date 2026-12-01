@@ -1,14 +1,12 @@
 room sheet key="settings/details"
   header title="Notifications"
-    back "Dismiss" #back
   ready
     form
-      toggle #field/details "Show details on the lock screen" on
+      toggle #field/details "Show details on the lock screen" on hint="On: reminders and events show their title, time and place. Off: they show only that a reminder or an event is due. Locker never appears in a notification."
       autosave clean
-    prose "On: reminders and events show their title, time and place. Off: they show only that a reminder or an event is due. Locker never appears in a notification."
     section #section/on "On" style=eyebrow
-      row #section/on/0 "Call the dentist" snippet="Centraid · now" meta="Tomorrow at 09:00 · Home" mark=glyph:Bell
-      row #section/on/1 "Design review" snippet="Centraid · now" meta="Today at 14:00 · Studio B" mark=glyph:Bell
+      notice #section/on/0 sym="Bell" source="Centraid · now" "Call the dentist" body="Tomorrow at 09:00 · Home"
+      notice #section/on/1 sym="Bell" source="Centraid · now" "Design review" body="Today at 14:00 · Studio B"
     section #section/off "Off" style=eyebrow
-      row #section/off/0 "Reminder" snippet="Centraid · now" meta="Open Centraid to see it." mark=glyph:Bell
-      row #section/off/1 "Event" snippet="Centraid · now" meta="Open Centraid to see it." mark=glyph:Bell
+      notice #section/off/0 sym="Bell" source="Centraid · now" "Reminder" body="Open Centraid to see it."
+      notice #section/off/1 sym="Bell" source="Centraid · now" "Event" body="Open Centraid to see it."

@@ -1064,7 +1064,7 @@ message RoomCalendarItem {
   bool done = 9;
   bool overdue = 10;
   // A tentative event: the canvas draws it dashed amber.
-  bool needs_reply = 11;
+  bool tentative = 11;
   string a11y_label = 12;
   // The finished second line: the place or the calendar ("Café Lume", "Errands"). `time_label` is the span.
   string detail = 13;

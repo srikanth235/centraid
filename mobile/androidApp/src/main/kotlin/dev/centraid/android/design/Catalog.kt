@@ -318,6 +318,9 @@ public object CentraidCatalog {
             NativeIconPath(d = "M5 21V4", filled = false, evenOdd = false),
             NativeIconPath(d = "M5 4h12l-2.5 4L17 12H5", filled = false, evenOdd = false),
         ),
+        "Flame" to listOf(
+            NativeIconPath(d = "M12 3c3 4 5 6 5 10a5 5 0 01-10 0c0-2 1-4 2-5 0 2 1 3 2 3 0-3 0-5 1-8z", filled = false, evenOdd = false),
+        ),
         "Folder" to listOf(
             NativeIconPath(d = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", filled = false, evenOdd = false),
         ),
@@ -358,6 +361,9 @@ public object CentraidCatalog {
         ),
         "Heart" to listOf(
             NativeIconPath(d = "M12 20s-7-4.4-7-9.4A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.6c0 5-7 9.4-7 9.4z", filled = false, evenOdd = false),
+        ),
+        "HeartFilled" to listOf(
+            NativeIconPath(d = "M12 20s-7-4.4-7-9.4A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.6c0 5-7 9.4-7 9.4z", filled = true, evenOdd = false),
         ),
         "History" to listOf(
             NativeIconPath(d = "M3 12a9 9 0 1 0 3-6.7L3 8", filled = false, evenOdd = false),
@@ -548,6 +554,10 @@ public object CentraidCatalog {
             NativeIconPath(d = "M5 4h11l4 4v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z", filled = false, evenOdd = false),
             NativeIconPath(d = "M8 4v5h7V4M8 14h8v7H8z", filled = false, evenOdd = false),
         ),
+        "Scale" to listOf(
+            NativeIconPath(d = "M8 4h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z", filled = false, evenOdd = false),
+            NativeIconPath(d = "M9 10l3 3 3-4", filled = false, evenOdd = false),
+        ),
         "ScanFace" to listOf(
             NativeIconPath(d = "M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2", filled = false, evenOdd = false),
             NativeIconPath(d = "M9 9v1.5M15 9v1.5M12 9v4h-1M9.5 16a4 4 0 0 0 5 0", filled = false, evenOdd = false),
@@ -623,6 +633,9 @@ public object CentraidCatalog {
         ),
         "Trash" to listOf(
             NativeIconPath(d = "M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14M10 11v6M14 11v6", filled = false, evenOdd = false),
+        ),
+        "TrendingUp" to listOf(
+            NativeIconPath(d = "M4 16l6-6 4 4 6-6M14 8h6v6", filled = false, evenOdd = false),
         ),
         "Upload" to listOf(
             NativeIconPath(d = "M12 15V3m0 0 4 4m-4-4-4 4M5 21h14", filled = false, evenOdd = false),

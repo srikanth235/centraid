@@ -16,10 +16,10 @@ room app_place key="health"
       health_metrics
         metric "Steps" when="So far today" value="9,000" unit="steps" typical="Above your typical 2,500–5,500" good wide spark=2222,3333,4444,5556,6667,7778,10000 sym="Footprints" #metric/steps
         metric "Sleep" when="Last night" value="7 h 30 min" wide spark=-1,-1,-1,-1,-1,-1,10000 sym="Moon" #metric/sleep_min
-        metric "Active energy" when="Nothing yet today" value="—" sym="Bolt" #metric/active_energy_kcal
+        metric "Active energy" when="Nothing yet today" value="—" sym="Flame" #metric/active_energy_kcal
         metric "Exercise" when="Nothing yet today" value="—" sym="Activity" #metric/exercise_min
-        metric "Resting heart rate" when="Nothing yet today" value="—" sym="Heart" #metric/resting_hr_bpm
-        metric "Weight" when="Today" value="72.4" unit="kg" sym="Gauge" #metric/weight_kg
+        metric "Resting heart rate" when="Nothing yet today" value="—" sym="HeartFilled" #metric/resting_hr_bpm
+        metric "Weight" when="Today" value="72.4" unit="kg" sym="Scale" #metric/weight_kg
     says phone "Apple Health says" take="Use Apple Health’s"
       field "Steps" stated="8,100 steps" mine="9,000 steps" #says/clear/steps
   search placeholder="Search Health" #search
