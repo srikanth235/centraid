@@ -30,6 +30,7 @@ pub fn ask(kind: &str, home: &str) -> Outcome {
             wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto {
                 multiple: false,
                 video: false,
+                for_chat: false,
             }),
         ),
         _ => Outcome::effect(

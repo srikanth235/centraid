@@ -20,6 +20,20 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Generate blind predictions using the phone's constrained decoder.
+    #[cfg(feature = "engine")]
+    Predict {
+        #[arg(long)]
+        inputs: PathBuf,
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        mmproj: Option<PathBuf>,
+        #[arg(long)]
+        adapter: Option<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Score predictions JSONL against gold cases JSONL.
     Score {
         #[arg(long)]
@@ -37,12 +51,29 @@ enum Command {
         cand: PathBuf,
         #[arg(long, default_value_t = DEFAULT_MIN_Z)]
         min_z: f64,
+        /// Enforce the full held-out release coverage and minimum promotion threshold.
+        #[arg(long)]
+        promotion: bool,
     },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.cmd {
+        #[cfg(feature = "engine")]
+        Command::Predict {
+            inputs,
+            model,
+            mmproj,
+            adapter,
+            out,
+        } => {
+            if let Err(e) = predict(&inputs, model, mmproj, adapter, &out) {
+                eprintln!("{e:#}");
+                return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
+        }
         Command::Score { pred, gold, out } => {
             let gold_cases = match load_eval_cases_jsonl(&gold) {
                 Ok(c) => c,
@@ -58,6 +89,17 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            let ids = gold_cases
+                .iter()
+                .map(|case| case.id.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            if let Some(extra) = pred_records
+                .iter()
+                .find(|prediction| !ids.contains(prediction.id.as_str()))
+            {
+                eprintln!("prediction has no matching gold case: {}", extra.id);
+                return ExitCode::FAILURE;
+            }
             let report = score_predictions(&gold_cases, &pred_records);
             let json = match serde_json::to_string_pretty(&report) {
                 Ok(j) => j,
@@ -75,7 +117,12 @@ fn main() -> ExitCode {
             println!("{json}");
             ExitCode::SUCCESS
         }
-        Command::Compare { base, cand, min_z } => {
+        Command::Compare {
+            base,
+            cand,
+            min_z,
+            promotion,
+        } => {
             let base_report: EvalReport = match fs::read_to_string(&base)
                 .map_err(|e| format!("read {}: {e}", base.display()))
                 .and_then(|s| serde_json::from_str(&s).map_err(|e| format!("parse base: {e}")))
@@ -96,6 +143,20 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            if promotion {
+                for report in [&base_report, &cand_report] {
+                    if let Err(e) =
+                        centraid_assist_eval::compare::require_promotion_coverage(report)
+                    {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                if min_z < DEFAULT_MIN_Z {
+                    eprintln!("promotion requires z >= {DEFAULT_MIN_Z}");
+                    return ExitCode::FAILURE;
+                }
+            }
             let comparison = match compare_reports(&base_report, &cand_report, min_z) {
                 Ok(c) => c,
                 Err(e) => {
@@ -117,4 +178,88 @@ fn main() -> ExitCode {
             }
         }
     }
+}
+
+#[cfg(feature = "engine")]
+fn predict(
+    inputs: &std::path::Path,
+    base_path: PathBuf,
+    mmproj_path: Option<PathBuf>,
+    adapter_path: Option<PathBuf>,
+    out: &std::path::Path,
+) -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    use centraid_assist::model::{BundlePaths, ModelLoader};
+    use centraid_assist_eval::{PredictionInput, PredictionRecord};
+    use centraid_assist_llama::{Config, LlamaLoader, wire::Request};
+    use std::collections::BTreeSet;
+    use std::io::{BufRead, BufReader};
+
+    let paths = BundlePaths {
+        base_path,
+        mmproj_path,
+        adapter_path,
+        kv_cache_dir: None,
+    };
+    let model = LlamaLoader::for_evaluation(Config::default()).load(&paths)?;
+    let reader = BufReader::new(
+        fs::File::open(inputs).with_context(|| format!("open {}", inputs.display()))?,
+    );
+    let mut ids = BTreeSet::new();
+    let mut predictions = Vec::new();
+    for (idx, line) in reader.lines().enumerate() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let input: PredictionInput =
+            serde_json::from_str(&line).with_context(|| format!("blind input line {}", idx + 1))?;
+        ensure!(
+            !input.id.is_empty() && ids.insert(input.id.clone()),
+            "missing or duplicate case ID on line {}",
+            idx + 1
+        );
+        ensure!(
+            !input.grammar.trim().is_empty(),
+            "missing per-turn grammar for {}",
+            input.id
+        );
+        let prefix = centraid_assist::state::static_system_prefix();
+        let dynamic = input
+            .prompt
+            .strip_prefix(prefix)
+            .context("input uses a different system protocol")?;
+        let dynamic_prompt = if input.image_png.is_some() {
+            let body = dynamic
+                .strip_prefix("<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>")
+                .context("missing image slot at start of user turn")?;
+            format!("<|im_start|>user\n<__media__>{body}")
+        } else {
+            dynamic.to_owned()
+        };
+        let request = Request {
+            static_prefix: prefix.to_owned(),
+            dynamic_prompt,
+            gbnf_grammar: Some(input.grammar),
+            lora_on: paths.adapter_path.is_some(),
+            max_tokens: 96,
+            stop: vec!["<|im_end|>".into()],
+            image_png: input.image_png,
+            return_ids: false,
+        }
+        .to_generate_request()
+        .map_err(anyhow::Error::msg)?;
+        let generated = model.generate(&request, &mut |_| {})?;
+        serde_json::to_writer(
+            &mut predictions,
+            &PredictionRecord {
+                id: input.id,
+                pred_ir: generated.text,
+            },
+        )?;
+        predictions.push(b'\n');
+    }
+    ensure!(!predictions.is_empty(), "no blind inputs");
+    fs::write(out, predictions)?;
+    Ok(())
 }

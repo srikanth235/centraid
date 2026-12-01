@@ -2,30 +2,36 @@
 
 use std::path::PathBuf;
 
-use centraid_assist::model::{
-    BundlePaths, CancelFlag, GenerateRequest, LoraMode, ModelLoader, VisionInput,
-};
+use centraid_assist::model::{BundlePaths, CancelFlag, GenerateRequest, LoraMode, VisionInput};
 use centraid_assist_llama::generate::MEDIA_MARKER;
 use centraid_assist_llama::{Config, LlamaLoader};
 
 #[test]
 #[ignore = "needs CENTRAID_ASSIST_MODEL and CENTRAID_ASSIST_PROJECTOR"]
 fn vision_bundle_loads_and_describes_image() {
-    let Some(base_path) = std::env::var_os("CENTRAID_ASSIST_MODEL").map(PathBuf::from) else {
-        return;
-    };
-    let Some(mmproj_path) = std::env::var_os("CENTRAID_ASSIST_PROJECTOR").map(PathBuf::from) else {
-        return;
-    };
+    let base_path = std::env::var_os("CENTRAID_ASSIST_MODEL")
+        .map(PathBuf::from)
+        .expect("set the model path for this ignored test");
+    let mmproj_path = std::env::var_os("CENTRAID_ASSIST_PROJECTOR")
+        .map(PathBuf::from)
+        .expect("set the projector path for this ignored test");
     let paths = BundlePaths {
         base_path,
         mmproj_path: Some(mmproj_path),
         adapter_path: None,
         kv_cache_dir: None,
     };
-    let model = LlamaLoader::new(Config::default())
-        .load(&paths)
-        .expect("vision bundle loads");
+    let host = centraid_assist::host::ModelHost::new(Box::new(LlamaLoader::new(Config {
+        logs: true,
+        ..Config::default()
+    })));
+    let model = host
+        .load_verified(paths.clone())
+        .expect("tool and two pixel-dependent answers pass");
+    assert!(std::sync::Arc::ptr_eq(
+        &model,
+        &host.load_verified(paths).unwrap()
+    ));
     assert!(model.has_vision());
 
     let mut png = Vec::new();

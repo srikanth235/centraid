@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start a simulator from the demo world: reinstall the app, seed the demo vault, enrol Face ID
-# and launch it with the demo seed.
+# and launch it with the demo seed and Chat's mock model.
 #
 #   mobile/scripts/reseed-sim.sh <udid> <path/to/Centraid.app>
 #
@@ -31,6 +31,8 @@ CENTRAID_SIMULATOR="$udid" CENTRAID_DEMO_DIR="$staging" \
 xcrun simctl spawn "$udid" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
 xcrun simctl spawn "$udid" notifyutil -p com.apple.BiometricKit.enrollmentChanged
 seed="$(sed -n 's/^CENTRAID_DEMO_SEED=//p' "$staging/seed.log")"
-SIMCTL_CHILD_CENTRAID_DEV_SEED="$seed" \
+# A simulator cannot hold the real model, so Chat answers from the core's mock engine unless
+# CENTRAID_MOCK_MODEL=0 is set.
+SIMCTL_CHILD_CENTRAID_DEV_SEED="$seed" SIMCTL_CHILD_CENTRAID_MOCK_MODEL="${CENTRAID_MOCK_MODEL:-1}" \
   xcrun simctl launch --terminate-running-process "$udid" dev.centraid.Centraid >/dev/null
 echo "==> $udid seeded from $staging; CENTRAID_DEMO_SEED=$seed"

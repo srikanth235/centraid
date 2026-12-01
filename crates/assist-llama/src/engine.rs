@@ -35,8 +35,9 @@ use llama_cpp_2::{LogOptions, send_logs_to_tracing};
 use crate::Config;
 use crate::adapter;
 use crate::cartridge::CartridgeStore;
-use crate::generate::{Backend, MEDIA_MARKER, run};
+use crate::generate::{Backend, MEDIA_MARKER, run_observed};
 use crate::sampling;
+use crate::token_embeddings::TokenEmbeddings;
 
 fn backend(config: &Config) -> Result<&'static LlamaBackend, ModelError> {
     static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
@@ -77,13 +78,34 @@ fn free_every_model_at_exit() {
 #[derive(Debug, Clone, Default)]
 pub struct LlamaLoader {
     config: Config,
+    evaluation: bool,
 }
 
 impl LlamaLoader {
     #[must_use]
     pub const fn new(config: Config) -> Self {
-        Self { config }
+        Self {
+            config,
+            evaluation: false,
+        }
     }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl LlamaLoader {
+    #[must_use]
+    pub const fn for_evaluation(config: Config) -> Self {
+        Self {
+            config,
+            evaluation: true,
+        }
+    }
+}
+
+fn address(path: &Path) -> Option<&str> {
+    path.file_stem()?
+        .to_str()
+        .filter(|s| centraid_assist::bundle::is_sha256_hex(s))
 }
 
 impl ModelLoader for LlamaLoader {
@@ -96,19 +118,41 @@ impl ModelLoader for LlamaLoader {
         }
         let backend = backend(&self.config)?;
         let params = LlamaModelParams::default().with_n_gpu_layers(self.config.gpu_layers);
+        let params = if self.config.gpu_layers == 0 {
+            params
+                .with_devices(&[])
+                .map_err(|e| failed("select CPU backend", e))?
+        } else {
+            params
+        };
         let weights =
             Weights::load_from_file(backend, &paths.base_path, &params).map_err(|error| {
                 ModelError::Engine(format!("llama.cpp could not read base: {error}"))
             })?;
 
         let vision = match &paths.mmproj_path {
-            Some(mmproj) if mmproj.is_file() => {
-                Some(open_vision(weights_ref(&weights), mmproj, &self.config)?)
-            }
-            _ => None,
+            Some(mmproj) => Some(open_vision(weights_ref(&weights), mmproj, &self.config)?),
+            None => None,
         };
         let adapter = match &paths.adapter_path {
-            Some(file) => Some(attach(&weights, file)?),
+            Some(file) => {
+                if !self.evaluation {
+                    let manifest = centraid_assist::bundle::manifest();
+                    let expected = std::iter::once(&manifest.current)
+                        .chain(&manifest.compatible)
+                        .filter(|b| Some(b.base.sha256.as_str()) == address(&paths.base_path))
+                        .filter_map(|b| b.adapter.as_ref())
+                        .find(|a| Some(a.asset.sha256.as_str()) == address(file))
+                        .ok_or_else(|| {
+                            ModelError::Engine(
+                                "adapter is not part of the active pinned bundle".into(),
+                            )
+                        })?;
+                    adapter::verify_gguf_lineage(file, expected)
+                        .map_err(|e| failed("adapter lineage", e))?;
+                }
+                Some(attach(&weights, file)?)
+            }
             None => None,
         };
         let cartridge = paths.kv_cache_dir.clone().map(CartridgeStore::new);
@@ -119,6 +163,13 @@ impl ModelLoader for LlamaLoader {
             adapter: Mutex::new(adapter),
             weights: Mutex::new(Some(weights)),
             cartridge,
+            base_digest: address(&paths.base_path).map(str::to_owned),
+            adapter_digest: paths
+                .adapter_path
+                .as_deref()
+                .and_then(address)
+                .map(str::to_owned),
+            embeddings: TokenEmbeddings::open(&paths.base_path).ok(),
             config: self.config.clone(),
         });
         {
@@ -187,6 +238,9 @@ pub struct LlamaModel {
     adapter: Mutex<Option<Attached>>,
     weights: Mutex<Option<Weights>>,
     cartridge: Option<CartridgeStore>,
+    base_digest: Option<String>,
+    adapter_digest: Option<String>,
+    embeddings: Option<TokenEmbeddings>,
     config: Config,
 }
 
@@ -230,6 +284,77 @@ impl Model for LlamaModel {
         request: &GenerateRequest,
         on_token: &mut dyn FnMut(&str),
     ) -> Result<GenerateOutput, ModelError> {
+        self.generate_branch(request, on_token, false, &mut |_| {})
+            .map(|(output, _)| output)
+    }
+
+    fn alternate(&self, request: &GenerateRequest) -> Result<Option<GenerateOutput>, ModelError> {
+        let (output, branched) = self.generate_branch(request, &mut |_| {}, true, &mut |_| {})?;
+        Ok(branched.then_some(output))
+    }
+
+    fn cartridge_key(&self, prefix: &str, mode: LoraMode) -> Option<KvCartridgeKey> {
+        self.cartridge.as_ref()?;
+        let adapter_sha256 = if mode == LoraMode::On && self.has_adapter() {
+            Some(self.adapter_digest.clone()?)
+        } else {
+            None
+        };
+        Some(KvCartridgeKey {
+            base_sha256: self.base_digest.clone()?,
+            adapter_sha256,
+            protocol_hash: centraid_assist::manifest::PROTOCOL_HASH.to_owned(),
+            prefix_hash: blake3::hash(prefix.as_bytes()).to_hex().to_string(),
+        })
+    }
+
+    fn generate_with_ids(
+        &self,
+        request: &GenerateRequest,
+    ) -> Result<(GenerateOutput, Vec<i32>), ModelError> {
+        let mut ids = Vec::new();
+        let (output, _) =
+            self.generate_branch(request, &mut |_| {}, false, &mut |t| ids.push(t.0))?;
+        Ok((output, ids))
+    }
+
+    fn context_capacity(&self) -> Option<usize> {
+        Some(self.config.context as usize)
+    }
+
+    fn token_count(&self, text: &str) -> Option<usize> {
+        let held = self.weights.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(
+            held.as_ref()?
+                .vocab()
+                .tokenize(text.as_bytes(), false, true)
+                .len(),
+        )
+    }
+
+    fn token_embedding(&self, word: &str) -> Option<Vec<f32>> {
+        let held = self.weights.lock().unwrap_or_else(PoisonError::into_inner);
+        let ids = held
+            .as_ref()?
+            .vocab()
+            .tokenize(word.as_bytes(), false, false);
+        self.embeddings
+            .as_ref()?
+            .mean(ids.into_iter().map(|token| token.0))
+    }
+}
+
+impl LlamaModel {
+    fn generate_branch(
+        &self,
+        request: &GenerateRequest,
+        on_token: &mut dyn FnMut(&str),
+        alternate: bool,
+        observer: &mut dyn FnMut(LlamaToken),
+    ) -> Result<(GenerateOutput, bool), ModelError> {
+        if request.cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
+        }
         let held = self.weights.lock().unwrap_or_else(PoisonError::into_inner);
         let weights = held
             .as_ref()
@@ -238,7 +363,9 @@ impl Model for LlamaModel {
         let mut attached = self.adapter.lock().unwrap_or_else(PoisonError::into_inner);
         let adapter_handle = attached.as_mut().map(|a| &mut a.handle);
         let mut session = Session::open(self, weights, vision.as_ref(), adapter_handle, request)?;
-        run(&mut session, request, on_token)
+        session.alternate = alternate;
+        let output = run_observed(&mut session, request, on_token, observer)?;
+        Ok((output, session.branched))
     }
 }
 
@@ -249,7 +376,9 @@ fn failed(what: &str, error: impl std::fmt::Display) -> ModelError {
 struct Session<'m> {
     weights: &'m Weights,
     vision: Option<&'m MtmdContext>,
-    cartridge: Option<&'m CartridgeStore>,
+    cartridge: Option<CartridgeStore>,
+    alternate: bool,
+    branched: bool,
     prepared_image: Option<MtmdInputChunks>,
     context: LlamaContext<'m>,
     batch: LlamaBatch<'m>,
@@ -310,7 +439,14 @@ impl<'m> Session<'m> {
         Ok(Self {
             weights,
             vision,
-            cartridge: model.cartridge.as_ref(),
+            cartridge: model.cartridge.as_ref().map(|s| {
+                CartridgeStore::new(
+                    s.dir()
+                        .join(if grammar.is_some() { "router" } else { "chat" }),
+                )
+            }),
+            alternate: false,
+            branched: false,
             prepared_image: None,
             context_size: context.n_ctx(),
             context,
@@ -343,13 +479,13 @@ impl Backend for Session<'_> {
         key: &KvCartridgeKey,
         prefix_tokens: &[LlamaToken],
     ) -> Result<bool, ModelError> {
-        let Some(store) = self.cartridge else {
+        let Some(store) = &self.cartridge else {
             return Ok(false);
         };
         let Some(path) = store.lookup(key) else {
             return Ok(false);
         };
-        match self.context.load_session_file(&path, prefix_tokens.len()) {
+        match self.context.state_load_file(&path, prefix_tokens.len()) {
             Ok(loaded) if loaded == prefix_tokens => {
                 self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
                 Ok(true)
@@ -366,13 +502,13 @@ impl Backend for Session<'_> {
         key: &KvCartridgeKey,
         prefix_tokens: &[LlamaToken],
     ) -> Result<(), ModelError> {
-        let Some(store) = self.cartridge else {
+        let Some(store) = &self.cartridge else {
             return Ok(());
         };
         let Ok(path) = store.prepare_write(key) else {
             return Ok(());
         };
-        if self.context.save_session_file(&path, prefix_tokens).is_ok() {
+        if self.context.state_save_file(&path, prefix_tokens).is_ok() {
             let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
             let _ = store.record_saved(key, count);
         }
@@ -381,7 +517,7 @@ impl Backend for Session<'_> {
 
     fn image_tokens(&mut self, vision: &VisionInput) -> Result<u32, ModelError> {
         let ctx = self.vision.ok_or(ModelError::VisionAbsent)?;
-        let bitmap = MtmdBitmap::from_buffer(ctx, &vision.bytes)
+        let bitmap = MtmdBitmap::from_buffer(ctx, &vision.bytes, false)
             .map_err(|error| failed("image would not decode", error))?;
         let chunks = ctx
             .tokenize(
@@ -439,27 +575,30 @@ impl Backend for Session<'_> {
         let mut one = LlamaTokenDataArray::new(vec![LlamaTokenData::new(best, score, 0.0)], false);
         grammar.apply(&mut one);
         let allowed = |logit: f32| !(logit.is_infinite() && logit < 0.0);
-        let (token, prob) = if one.data.first().is_some_and(|data| allowed(data.logit())) {
-            let prob = compute_prob.then(|| token_prob(logits, score));
-            (best, prob)
-        } else {
-            let mut all = self.context.token_data_array();
-            grammar.apply(&mut all);
-            let candidates: Vec<(usize, f32)> = all
-                .data
-                .iter()
-                .filter(|data| allowed(data.logit()))
-                .map(|data| (usize::try_from(data.id().0).unwrap_or(0), data.logit()))
-                .collect();
-            let top = sampling::top_k_probs(&candidates, 2);
-            let chosen = top
-                .first()
-                .ok_or_else(|| ModelError::Engine("grammar allows no token here".to_owned()))?;
-            (
-                LlamaToken::new(i32::try_from(chosen.id).unwrap_or(i32::MAX)),
-                compute_prob.then_some(chosen.prob),
-            )
-        };
+        let (token, prob) =
+            if !compute_prob && one.data.first().is_some_and(|data| allowed(data.logit())) {
+                let prob = compute_prob.then(|| token_prob(logits, score));
+                (best, prob)
+            } else {
+                let mut all = self.context.token_data_array();
+                grammar.apply(&mut all);
+                let candidates: Vec<(usize, f32)> = all
+                    .data
+                    .iter()
+                    .filter(|data| allowed(data.logit()))
+                    .map(|data| (usize::try_from(data.id().0).unwrap_or(0), data.logit()))
+                    .collect();
+                let top = sampling::top_k_probs(&candidates, 2);
+                let rank = usize::from(self.alternate && compute_prob && top.len() > 1);
+                self.branched |= rank > 0;
+                let chosen = top
+                    .get(rank)
+                    .ok_or_else(|| ModelError::Engine("grammar allows no token here".to_owned()))?;
+                (
+                    LlamaToken::new(i32::try_from(chosen.id).unwrap_or(i32::MAX)),
+                    compute_prob.then_some(chosen.prob),
+                )
+            };
         if !self.weights.vocab().is_eog(token) {
             grammar.accept(token);
         }

@@ -229,4 +229,9 @@ pub trait RoomHost: Send + Sync {
 
     /// A commit wrote these tables: rooms that read them are built again and shown.
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]);
+
+    /// The assistant's stream: the chat rooms draw the turn as it happens.
+    fn assist(&self, ctx: &dyn RoomCtx, event: &wire::AssistEvent) {
+        let _ = (ctx, event);
+    }
 }

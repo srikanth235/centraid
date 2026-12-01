@@ -11,6 +11,7 @@ fn runtime_added_and_mutated_action_cards_pass_retrieval_gbnf_and_resolution_wit
  {
     let base_catalog = CatalogManifest::compiled();
     let base_hash = base_catalog.compute_catalog_hash();
+    assert_eq!(base_hash, base_catalog.catalog_hash);
     let base_proto = base_catalog.protocol_hash.clone();
 
     let mut mutated = base_catalog;

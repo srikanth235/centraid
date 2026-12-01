@@ -1365,8 +1365,13 @@ impl HandleState {
                         // THE ASSISTANT'S STREAM goes to the screens that listen (the chat)
                         // and on to the shell too, like a change: the stream is part of the ABI,
                         // and a shell with a runtime simply ignores it.
-                        (Some(wire::event::Kind::Assist(assist)), Some(host)) => {
-                            host.assist(self, assist);
+                        (Some(wire::event::Kind::Assist(assist)), host) => {
+                            if let Some(rooms) = self.rooms.get() {
+                                rooms.assist(self, assist);
+                            }
+                            if let Some(host) = host {
+                                host.assist(self, assist);
+                            }
                             return Ok(Some(event));
                         }
                         (Some(wire::event::Kind::Change(change)), host) => {

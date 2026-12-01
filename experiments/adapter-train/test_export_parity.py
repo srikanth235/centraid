@@ -43,11 +43,12 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(parity.agree([1, 2, 3], [1, 2, 9]), 2)
         self.assertEqual(parity.agree([], [1]), 0)
 
-    def test_a_run_that_agrees_for_the_prefix_passes_even_if_it_later_diverges(self):
+    def test_text_prefix_can_match_without_meeting_the_image_gate(self):
         a = self.rows(list(range(40)), list(range(40)))
         b = self.rows(list(range(20)) + [999] * 20, list(range(40)))
         r = parity.compare(a, b, prefix=16, min_match=1.0)
-        self.assertTrue(r["passed"])
+        self.assertFalse(r["passed"])  # promotion also requires image coverage
+        self.assertEqual(r["prefix_match_share"], 1.0)
         self.assertEqual(r["exact"], 1)
 
     def test_a_diverging_prompt_lowers_the_share_and_the_floor_fails_it(self):
@@ -71,6 +72,14 @@ class ParityTest(unittest.TestCase):
         r = parity.compare(self.rows([]), self.rows([]), prefix=4, min_match=0.1)
         self.assertFalse(r["passed"])
 
+
+    def test_identical_short_sequences_pass_but_a_truncated_output_or_duplicate_id_fails(self):
+        rows = [{"id": "text", "modality": "text", "generated_ids": [7, 2]},
+                {"id": "photo", "modality": "multimodal", "generated_ids": [9, 2]}]
+        self.assertTrue(parity.compare(rows, rows)["passed"])
+        truncated = [dict(rows[0], generated_ids=[7]), rows[1]]
+        self.assertFalse(parity.compare(rows, truncated)["passed"])
+        self.assertFalse(parity.compare(rows, [*rows, rows[1]])["passed"])
 
     def test_multimodal_prompts_are_gated_separately_from_text(self):
         trainer = [

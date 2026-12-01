@@ -3,23 +3,26 @@
 
 pub mod asset;
 pub mod attach;
+mod changes;
 pub mod door;
 pub mod files;
+#[cfg(debug_assertions)]
+pub mod mock;
+mod query;
 pub mod store;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::host::ModelHost;
 use centraid_assist::ir::SlotValue;
-use centraid_assist::manifest::CatalogManifest;
-use centraid_assist::model::{BundlePaths, CancelFlag, ModelError};
+use centraid_assist::model::{BundlePaths, CancelFlag, EngineHandle, ModelError};
 use centraid_assist::result::{Card, Chip, ChipKind, Guide};
-use centraid_assist::state::{RecentTurn, SALIENCE_RING_CAP, SessionState};
+use centraid_assist::state::SessionState;
 use centraid_assist::suggest::suggest_in;
 use centraid_assist::turn::{CommitOutcome, TurnEngine, TurnEvent, TurnOutcome};
 
@@ -72,9 +75,11 @@ pub(crate) struct Slot {
     pub(crate) last_tz: Mutex<String>,
     pub(crate) cancel: Mutex<CancelFlag>,
     pub(crate) running: AtomicBool,
+    pub(crate) allow_health: Arc<AtomicBool>,
     pub(crate) thread: Mutex<Option<String>>,
     pub(crate) last_attachments: Mutex<Vec<store::AttachmentRef>>,
     pub(crate) last_saved: AtomicBool,
+    last_ordinal: AtomicI64,
 }
 
 struct Running<'a>(&'a AtomicBool);
@@ -96,6 +101,7 @@ pub struct Hub {
     host: Mutex<Arc<ModelHost>>,
     sessions: Mutex<Sessions>,
     pub(crate) files: files::State,
+    mock: AtomicBool,
 }
 
 impl Default for Hub {
@@ -111,7 +117,35 @@ impl Hub {
             host: Mutex::new(Arc::new(ModelHost::without_engine())),
             sessions: Mutex::new(Sessions::default()),
             files: files::State::default(),
+            mock: AtomicBool::new(mock_wanted()),
         }
+    }
+
+    /// Answer with the deterministic stand-in model whenever no real model is loaded. Debug
+    /// builds only: a release build carries no mock.
+    #[cfg(debug_assertions)]
+    pub fn use_mock_model(&self) {
+        self.mock.store(true, Ordering::SeqCst);
+    }
+
+    fn mock_on(&self) -> bool {
+        self.mock.load(Ordering::SeqCst)
+    }
+
+    /// The model a turn runs on: the loaded one, else the stand-in when it is on.
+    fn engine(&self) -> Option<EngineHandle> {
+        self.host().engine().or_else(|| self.mock_engine())
+    }
+
+    #[cfg(debug_assertions)]
+    fn mock_engine(&self) -> Option<EngineHandle> {
+        self.mock_on()
+            .then(|| Arc::new(mock::MockModel) as EngineHandle)
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn mock_engine(&self) -> Option<EngineHandle> {
+        None
     }
 
     fn turn_running(&self) -> bool {
@@ -143,7 +177,9 @@ impl Hub {
                 last_tz: Mutex::new("UTC".to_owned()),
                 cancel: Mutex::new(CancelFlag::new()),
                 running: AtomicBool::new(false),
+                allow_health: Arc::new(AtomicBool::new(false)),
                 last_saved: AtomicBool::new(thread.is_some()),
+                last_ordinal: AtomicI64::new(-1),
                 thread: Mutex::new(thread),
                 last_attachments: Mutex::new(Vec::new()),
             }),
@@ -167,6 +203,16 @@ impl Hub {
     pub(crate) fn slot(&self, id: u64) -> Option<Arc<Slot>> {
         locked(&self.sessions).slots.get(&id).cloned()
     }
+}
+
+#[cfg(debug_assertions)]
+fn mock_wanted() -> bool {
+    mock::wanted()
+}
+
+#[cfg(not(debug_assertions))]
+fn mock_wanted() -> bool {
+    false
 }
 
 impl Handle {
@@ -214,58 +260,50 @@ fn guide_to_wire(guide: &Guide) -> wire::AssistGuide {
     }
 }
 
-fn pending_from_proposal(
-    proposal: &centraid_assist::state::PendingProposal,
-    cached: Option<&wire::AssistPending>,
-) -> wire::AssistPending {
-    if let Some(hit) = cached
-        && hit.pending_id == proposal.pending_id
-    {
-        return hit.clone();
+fn bind_saved_proposal(state: &mut SessionState, saved: &store::Saved, text: &str) {
+    if let Some(proposal) = &mut state.pending_proposal {
+        proposal
+            .pre_images
+            .retain(|id, _| !id.starts_with("proposal/"));
+        proposal.pre_images.insert(
+            format!("proposal/{}/{}", saved.thread_id, saved.assistant_ordinal),
+            changes::digest(&serde_json::json!(["proposed", saved.created_at, text])),
+        );
     }
-    let verbs: Vec<String> = proposal
-        .calls
+}
+
+fn inverse_calls(inverses: &[wire::AssistUndo]) -> Vec<centraid_assist::ir::ActCall> {
+    inverses
         .iter()
-        .map(|c| c.op.split('.').nth(1).unwrap_or(&c.op).to_owned())
-        .collect();
-    let steps: Vec<wire::AssistPendingStep> = proposal
-        .calls
-        .iter()
-        .map(|c| {
-            let verb = c.op.split('.').nth(1).unwrap_or(&c.op).to_owned();
-            let kind = c.op.split('.').next().unwrap_or("item").to_owned();
-            let title = c
-                .slots
-                .get("title")
-                .or_else(|| c.slots.get("name"))
-                .map(|v| match v {
-                    SlotValue::Text(s) | SlotValue::Enum(s) => s.clone(),
-                    _ => String::new(),
-                })
-                .unwrap_or_default();
-            let summary = if title.is_empty() {
-                format!("{verb} {kind}")
-            } else {
-                format!("{verb} {kind} \"{title}\"")
-            };
-            wire::AssistPendingStep {
-                verb,
-                kind,
-                title,
-                summary,
-                destructive: proposal.destructive,
-                when: String::new(),
-                changes: String::new(),
+        .rev()
+        .filter(|undo| !undo.action.is_empty())
+        .map(|undo| {
+            if undo.action.is_empty() {
+                return None;
             }
+            let schema = crate::catalog::app(&undo.app)
+                .and_then(|app| app.manifest().action(&undo.action))
+                .or_else(|| {
+                    crate::catalog::app(crate::shell::ID)
+                        .and_then(|app| app.manifest().action(&undo.action))
+                });
+            let input = crate::act::decode_input(
+                schema.map_or(&serde_json::Value::Null, |entry| &entry.input),
+                &undo.input,
+            )
+            .ok()?;
+            let slots = input
+                .as_object()?
+                .iter()
+                .map(|(k, v)| (k.clone(), SlotValue::Json(v.clone())))
+                .collect();
+            Some(centraid_assist::ir::ActCall {
+                op: undo.action.clone(),
+                slots,
+            })
         })
-        .collect();
-    wire::AssistPending {
-        pending_id: proposal.pending_id.clone(),
-        verbs,
-        steps,
-        destructive: proposal.destructive,
-        more: 0,
-    }
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 fn response(kind: wire::assist_response::Kind) -> wire::AssistResponse {
@@ -400,6 +438,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             &asked.model_path,
             &asked.projector_path,
         )),
+        K::Load(asked) if asked.detach => load_detached(handle, asked),
         K::Load(asked) => {
             let host = hub.host();
             let paths = BundlePaths {
@@ -411,11 +450,15 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 kv_cache_dir: (!asked.cache_dir.is_empty())
                     .then(|| PathBuf::from(&asked.cache_dir)),
             };
-            host.load(paths).map_err(|e| invalid(e.to_string()))?;
+            let loaded = hub.files.load(&host, paths).map_err(invalid)?;
             Ok(status_response(
                 &host,
-                &asked.model_path,
-                &asked.projector_path,
+                &loaded.base_path.to_string_lossy(),
+                loaded
+                    .mmproj_path
+                    .as_deref()
+                    .and_then(Path::to_str)
+                    .unwrap_or_default(),
             ))
         }
         K::Unload(_) => {
@@ -451,10 +494,18 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 },
             )))
         }
-        K::Send(asked) => send(handle, asked),
+        K::Send(asked) if asked.detach => send_detached(handle, asked),
+        K::Send(asked) => send(handle, asked, false),
         K::ChipTap(asked) => chip_tap(handle, asked),
         K::Confirm(asked) => confirm(handle, asked),
         K::Dismiss(asked) => dismiss(handle, asked),
+        K::Plan(_) if hub.mock_on() && hub.host().engine().is_none() => Ok(response(
+            wire::assist_response::Kind::Plan(wire::AssistPlan {
+                stand: wire::AssistStand::UseCurrent as i32,
+                mock: true,
+                ..wire::AssistPlan::default()
+            }),
+        )),
         K::Plan(asked) => {
             let facts = files::Facts::of(asked.facts.as_ref());
             let intent =
@@ -469,13 +520,16 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
         K::Finished(asked) => {
             let facts = files::Facts::of(asked.facts.as_ref());
             let host = hub.host();
-            let plan = hub.files.finished(
-                asked.ok,
-                &asked.models_dir,
-                &facts,
-                hub.turn_running(),
-                &host,
-            );
+            let plan = hub
+                .files
+                .finished(
+                    asked.ok,
+                    &asked.models_dir,
+                    &facts,
+                    hub.turn_running(),
+                    &host,
+                )
+                .map_err(invalid)?;
             Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
         K::Opened(asked) => {
@@ -512,6 +566,28 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 wire::AssistAck {},
             )))
         }
+        K::HealthAccess(asked) => {
+            let slot = hub
+                .slot(asked.session_id)
+                .ok_or_else(|| invalid("no such chat"))?;
+            let previous = slot.allow_health.swap(asked.allow, Ordering::SeqCst);
+            if previous && !asked.allow {
+                locked(&slot.cancel).cancel();
+                let mut state = locked(&slot.state);
+                *state = SessionState {
+                    scope_app: state.scope_app.clone(),
+                    ..Default::default()
+                };
+                locked(&slot.last_chips).clear();
+                *locked(&slot.last_pending_wire) = None;
+                locked(&slot.last_attachments).clear();
+            } else if asked.allow {
+                locked(&slot.state).health_context = true;
+            }
+            Ok(response(wire::assist_response::Kind::Ack(
+                wire::AssistAck {},
+            )))
+        }
         K::Clear(asked) => {
             let slot = hub
                 .slot(asked.session_id)
@@ -528,6 +604,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             *locked(&slot.thread) = None;
             slot.last_saved.store(false, Ordering::SeqCst);
             locked(&slot.last_attachments).clear();
+            slot.allow_health.store(false, Ordering::SeqCst);
             *locked(&slot.cancel) = CancelFlag::new();
             Ok(response(wire::assist_response::Kind::Ack(
                 wire::AssistAck {},
@@ -546,7 +623,76 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
     }
 }
 
-fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::AssistResponse> {
+/// A room's send: checked here, run on the core's own thread, told only through events.
+fn send_detached(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::AssistResponse> {
+    let (session_id, turn_id) = (asked.session_id, asked.turn_id);
+    if handle.assist.slot(session_id).is_none() {
+        return Err(invalid("no such chat"));
+    }
+    if !asked.regenerate && asked.text.trim().is_empty() {
+        return Err(invalid("a message with no text"));
+    }
+    attach::validate(&asked.attachments)?;
+    let owned = crate::handle::Handle::of(handle).ok_or(CoreError::Closed)?;
+    let asked = asked.clone();
+    std::thread::spawn(move || {
+        if let Err(error) = send(&owned, &asked, true) {
+            emit(
+                &owned,
+                session_id,
+                turn_id,
+                wire::assist_event::Kind::Failed(wire::AssistRefusal {
+                    reason: wire::AssistRefusalReason::Unspecified as i32,
+                    detail: error.to_string(),
+                }),
+            );
+        }
+    });
+    Ok(response(wire::assist_response::Kind::Sent(
+        wire::AssistSent {
+            session_id,
+            turn_id,
+            ..wire::AssistSent::default()
+        },
+    )))
+}
+
+fn load_detached(handle: &Handle, asked: &wire::AssistLoadRequest) -> Result<wire::AssistResponse> {
+    let owned = crate::handle::Handle::of(handle).ok_or(CoreError::Closed)?;
+    let asked = wire::AssistLoadRequest {
+        detach: false,
+        ..asked.clone()
+    };
+    std::thread::spawn(move || {
+        let status = match answer(
+            &owned,
+            &wire::AssistRequest {
+                kind: Some(wire::assist_request::Kind::Load(asked.clone())),
+            },
+        ) {
+            Ok(wire::AssistResponse {
+                kind: Some(wire::assist_response::Kind::Status(status)),
+            }) => status,
+            _ => match status_response(&owned.assist.host(), &asked.model_path, "").kind {
+                Some(wire::assist_response::Kind::Status(status)) => status,
+                _ => wire::AssistStatus::default(),
+            },
+        };
+        emit(&owned, 0, 0, wire::assist_event::Kind::Loaded(status));
+    });
+    Ok(response(wire::assist_response::Kind::Status(
+        wire::AssistStatus {
+            state: wire::AssistModelState::Loading as i32,
+            ..wire::AssistStatus::default()
+        },
+    )))
+}
+
+fn send(
+    handle: &Handle,
+    asked: &wire::AssistSendRequest,
+    detached: bool,
+) -> Result<wire::AssistResponse> {
     let hub = &handle.assist;
     let (session_id, turn_id) = (asked.session_id, asked.turn_id);
     let slot = hub
@@ -564,7 +710,7 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
             wire::AssistRefusalReason::Busy,
             String::new(),
             None,
-            false,
+            detached,
         ));
     }
     let _running = Running(&slot.running);
@@ -572,9 +718,6 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
     *locked(&slot.cancel) = cancel.clone();
 
     let mut state = locked(&slot.state);
-    // A new message dismisses any unconfirmed proposal waiting in memory.
-    state.pending_proposal = None;
-    *locked(&slot.last_pending_wire) = None;
 
     let text = if asked.regenerate && asked.text.trim().is_empty() {
         state
@@ -592,7 +735,7 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
     };
     *locked(&slot.last_tz) = tz.clone();
 
-    let Some(model) = hub.host().engine() else {
+    let Some(model) = hub.engine() else {
         return Ok(refusal_response(
             handle,
             session_id,
@@ -645,11 +788,15 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
         }
     };
 
-    let door = handle.assist_door();
-    let engine = TurnEngine::new(CatalogManifest::empty());
+    let door = handle
+        .assist_door()
+        .for_session(&slot)
+        .with_focus(&asked.focused_entity_id, &asked.visible_entity_ids);
+    let engine = TurnEngine::compiled();
     let vision = resolved_attachments.vision_input();
     let ocr_lines = &resolved_attachments.ocr_lines;
 
+    let mut read_ran = false;
     let outcome = engine.run_turn(
         model.as_ref(),
         &door,
@@ -660,12 +807,15 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
         &tz,
         cancel,
         &mut |event| match event {
-            TurnEvent::Activity { app, op } => emit(
-                handle,
-                session_id,
-                turn_id,
-                wire::assist_event::Kind::Activity(wire::AssistActivity { app, tool: op }),
-            ),
+            TurnEvent::Activity { app, op } => {
+                read_ran = true;
+                emit(
+                    handle,
+                    session_id,
+                    turn_id,
+                    wire::assist_event::Kind::Activity(wire::AssistActivity { app, tool: op }),
+                );
+            }
             TurnEvent::Cards(cards) => emit(
                 handle,
                 session_id,
@@ -681,7 +831,12 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
                 wire::assist_event::Kind::Token(wire::AssistToken { text: piece }),
             ),
             TurnEvent::Pending(proposal) => {
-                let wire_pending = pending_from_proposal(&proposal, None);
+                let Some(wire_pending) = locked(&door.pending)
+                    .clone()
+                    .filter(|p| p.pending_id == proposal.pending_id)
+                else {
+                    return;
+                };
                 *locked(&slot.last_pending_wire) = Some(wire_pending.clone());
                 emit(
                     handle,
@@ -701,20 +856,12 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
             guide,
             pending,
         }) => {
+            let pending = pending.or_else(|| state.pending_proposal.clone());
             let parked = pending.is_some();
-            if let Some(prop) = &pending {
-                state.pending_proposal = Some(prop.clone());
+            if !parked {
+                *locked(&slot.last_pending_wire) = None;
             }
             *locked(&slot.last_chips) = chips.clone();
-            state.last_reply = Some(reply_text.clone());
-            state.recent_turns.push(RecentTurn {
-                user: text.trim().to_owned(),
-                assistant: reply_text.clone(),
-            });
-            if state.recent_turns.len() > 2 {
-                let keep_from = state.recent_turns.len() - 2;
-                state.recent_turns.drain(..keep_from);
-            }
             let checkpoint = state.to_checkpoint();
             let scope = state.scope_app.clone();
             let refs = store::refs_of(&asked.attachments, Some(&resolved_attachments));
@@ -734,6 +881,7 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
                     key: &format!("thread.save_turn:{session_id}:{turn_id}"),
                     thread: thread.as_deref(),
                     replace_last: replace,
+                    append_to: None,
                     scope: scope.as_deref(),
                     question: text.trim(),
                     attachments: &refs,
@@ -744,18 +892,41 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
             *locked(&slot.last_attachments) = refs;
             slot.last_saved.store(saved.is_some(), Ordering::SeqCst);
             if let Some(s) = &saved {
+                bind_saved_proposal(&mut state, s, &reply_text);
+                slot.last_ordinal
+                    .store(s.assistant_ordinal, Ordering::SeqCst);
                 *locked(&slot.thread) = Some(s.thread_id.clone());
+                emit(
+                    handle,
+                    session_id,
+                    turn_id,
+                    wire::assist_event::Kind::Saved(wire::AssistSaved {
+                        thread_id: s.thread_id.clone(),
+                        thread_title: s.title.clone(),
+                    }),
+                );
             }
             let cached_pending = locked(&slot.last_pending_wire).clone();
+            let found_nothing = read_ran
+                && cards.is_empty()
+                && !parked
+                && guide.is_none()
+                && state
+                    .working_sets
+                    .last()
+                    .is_some_and(|s| s.total_count == 0);
             let wire_answer = wire::AssistAnswer {
                 text: reply_text,
                 cards: cards.iter().map(card_to_wire).collect(),
                 notices: Vec::new(),
-                pending: pending
-                    .as_ref()
-                    .map(|p| pending_from_proposal(p, cached_pending.as_ref())),
+                pending: cached_pending.filter(|p| {
+                    pending
+                        .as_ref()
+                        .is_some_and(|prop| p.pending_id == prop.pending_id)
+                }),
                 chips: chips.iter().map(chip_to_wire).collect(),
                 guide: guide.as_ref().map(guide_to_wire),
+                found_nothing,
             };
             emit(
                 handle,
@@ -817,7 +988,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
     let slot = hub
         .slot(session_id)
         .ok_or_else(|| invalid("no such chat"))?;
-    if slot.running.load(Ordering::SeqCst) {
+    if slot.running.swap(true, Ordering::SeqCst) {
         return Ok(refusal_response(
             handle,
             session_id,
@@ -829,6 +1000,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         ));
     }
 
+    let _running = Running(&slot.running);
     let chip = locked(&slot.last_chips)
         .iter()
         .find(|c| c.id == asked.chip_id)
@@ -840,190 +1012,120 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         asked.tz.clone()
     };
 
-    let door = handle.assist_door();
+    let door = handle.assist_door().for_session(&slot);
     let mut state = locked(&slot.state);
 
-    match chip.kind {
-        ChipKind::ShowMore => {
-            // Payload format: "<set_handle>:<next_page>" (e.g. "@s1:1")
-            let (set_handle, next_page) = parse_show_more_payload(&chip.payload);
-            let set = state
-                .working_sets
-                .iter()
-                .find(|s| s.handle == set_handle)
-                .cloned()
-                .ok_or_else(|| invalid(format!("working set `{set_handle}` not found")))?;
-            let page_res = door
-                .paginate_working_set(&set, next_page, &tz)
-                .map_err(invalid)?;
-
-            if let Some(existing) = state
-                .working_sets
-                .iter_mut()
-                .find(|s| s.handle == set_handle)
-            {
-                *existing = page_res.working_set.clone();
-            }
-
-            let mut next_chips = Vec::new();
-            if page_res.has_more {
-                next_chips.push(Chip {
-                    id: format!("show-more:{set_handle}:{}", next_page + 1),
-                    label: "Show more".to_owned(),
-                    kind: ChipKind::ShowMore,
-                    payload: format!("{set_handle}:{}", next_page + 1),
-                });
-            }
-            *locked(&slot.last_chips) = next_chips.clone();
-
-            let wire_cards: Vec<wire::AssistCard> =
-                page_res.cards.iter().map(card_to_wire).collect();
-            emit(
-                handle,
-                session_id,
-                turn_id,
-                wire::assist_event::Kind::Cards(wire::AssistCards {
-                    cards: wire_cards.clone(),
-                }),
-            );
-            let wire_answer = wire::AssistAnswer {
-                text: format!("Showing {} more.", wire_cards.len()),
-                cards: wire_cards,
-                notices: Vec::new(),
-                pending: None,
-                chips: next_chips.iter().map(chip_to_wire).collect(),
-                guide: None,
-            };
-            emit(
-                handle,
-                session_id,
-                turn_id,
-                wire::assist_event::Kind::Answer(Box::new(wire_answer.clone())),
-            );
-            Ok(response(wire::assist_response::Kind::Sent(
-                wire::AssistSent {
-                    session_id,
-                    turn_id,
-                    outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
-                    thread_id: locked(&slot.thread).clone().unwrap_or_default(),
-                    thread_title: String::new(),
-                },
-            )))
-        }
-        ChipKind::ResolveSlot => {
-            // Payload format: "<slot>=<value>"
-            let (slot_name, value) = chip
-                .payload
-                .split_once('=')
-                .ok_or_else(|| invalid("resolve chip payload must be slot=value"))?;
-            let mut draft = state
-                .pending_draft
-                .take()
-                .ok_or_else(|| invalid("no pending draft awaiting slot resolution"))?;
-            if let Some(call) = draft.calls.first_mut() {
-                call.slots
-                    .insert(slot_name.to_owned(), SlotValue::Text(value.to_owned()));
-            }
-            draft.missing_slots.retain(|s| s != slot_name);
-
-            if draft.missing_slots.is_empty() {
-                let detailed = door
-                    .dry_run_savepoint_detailed(&draft.calls, &tz)
-                    .map_err(invalid)?;
-                let wire_pending = wire::AssistPending {
-                    pending_id: detailed.preview.proposal.pending_id.clone(),
-                    verbs: detailed.verbs,
-                    steps: detailed.steps,
-                    destructive: detailed.preview.proposal.destructive,
-                    more: detailed.more,
-                };
-                state.pending_proposal = Some(detailed.preview.proposal);
-                *locked(&slot.last_pending_wire) = Some(wire_pending.clone());
-                locked(&slot.last_chips).clear();
-                emit(
-                    handle,
-                    session_id,
-                    turn_id,
-                    wire::assist_event::Kind::Pending(wire_pending.clone()),
-                );
-                let text = detailed.preview.summary_lines.join("; ");
-                let wire_answer = wire::AssistAnswer {
-                    text,
-                    cards: Vec::new(),
-                    notices: Vec::new(),
-                    pending: Some(wire_pending),
-                    chips: Vec::new(),
-                    guide: None,
-                };
-                emit(
-                    handle,
-                    session_id,
-                    turn_id,
-                    wire::assist_event::Kind::Answer(Box::new(wire_answer.clone())),
-                );
-                Ok(response(wire::assist_response::Kind::Sent(
-                    wire::AssistSent {
-                        session_id,
-                        turn_id,
-                        outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
-                        thread_id: locked(&slot.thread).clone().unwrap_or_default(),
-                        thread_title: String::new(),
-                    },
-                )))
+    let outcome =
+        TurnEngine::compiled().handle_chip_tap(&chip, &door, &mut state, &tz, &mut |_| {});
+    let TurnOutcome::Answered {
+        text,
+        cards,
+        chips,
+        guide,
+        pending,
+    } = outcome
+    else {
+        let TurnOutcome::Refused { detail, .. } = outcome else {
+            unreachable!()
+        };
+        return Ok(refusal_response(
+            handle,
+            session_id,
+            turn_id,
+            wire::AssistRefusalReason::NoToolFits,
+            detail,
+            None,
+            true,
+        ));
+    };
+    *locked(&slot.last_chips) = chips.clone();
+    let pending = pending.and_then(|proposal| {
+        locked(&door.pending)
+            .clone()
+            .filter(|p| p.pending_id == proposal.pending_id)
+    });
+    if let Some(verified) = &pending {
+        *locked(&slot.last_pending_wire) = Some(verified.clone());
+        emit(
+            handle,
+            session_id,
+            turn_id,
+            wire::assist_event::Kind::Pending(verified.clone()),
+        );
+    }
+    if slot.last_saved.load(Ordering::SeqCst)
+        && let Some(thread) = locked(&slot.thread).clone()
+        && let Some(turn) = state.recent_turns.last()
+    {
+        let checkpoint = state.to_checkpoint();
+        let refs = locked(&slot.last_attachments);
+        let said = store::Said {
+            outcome: if pending.is_some() {
+                "proposed"
             } else {
-                let remaining = draft.missing_slots.clone();
-                state.pending_draft = Some(draft);
-                let wire_answer = wire::AssistAnswer {
-                    text: format!("Still need: {}", remaining.join(", ")),
-                    cards: Vec::new(),
-                    notices: Vec::new(),
-                    pending: None,
-                    chips: Vec::new(),
-                    guide: None,
-                };
-                Ok(response(wire::assist_response::Kind::Sent(
-                    wire::AssistSent {
-                        session_id,
-                        turn_id,
-                        outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
-                        thread_id: locked(&slot.thread).clone().unwrap_or_default(),
-                        thread_title: String::new(),
-                    },
-                )))
-            }
+                "answered"
+            },
+            text: text.clone(),
+            refusal: None,
+            notice: None,
+            cards: cards.clone(),
+        };
+        let saved = store::save(
+            handle,
+            &store::Turned {
+                key: &format!("thread.save_turn:{session_id}:{turn_id}:chip:{}", chip.id),
+                thread: Some(&thread),
+                replace_last: chip.kind != ChipKind::ShowMore,
+                append_to: (chip.kind == ChipKind::ShowMore)
+                    .then(|| slot.last_ordinal.load(Ordering::SeqCst)),
+                scope: state.scope_app.as_deref(),
+                question: &turn.user,
+                attachments: &refs,
+                said: &said,
+                checkpoint: Some(&checkpoint),
+            },
+        );
+        if pending.is_some()
+            && let Some(saved) = &saved
+        {
+            bind_saved_proposal(&mut state, saved, &text);
         }
-        ChipKind::OpenRoute => {
-            let wire_answer = wire::AssistAnswer {
-                text: chip.label.clone(),
-                cards: Vec::new(),
-                notices: Vec::new(),
-                pending: None,
-                chips: Vec::new(),
-                guide: Some(wire::AssistGuide {
-                    id: chip.id,
-                    title: chip.label,
-                    route: chip.payload,
-                }),
-            };
-            Ok(response(wire::assist_response::Kind::Sent(
-                wire::AssistSent {
-                    session_id,
-                    turn_id,
-                    outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
-                    thread_id: locked(&slot.thread).clone().unwrap_or_default(),
-                    thread_title: String::new(),
-                },
-            )))
-        }
+        slot.last_saved.store(saved.is_some(), Ordering::SeqCst);
     }
-}
-
-fn parse_show_more_payload(payload: &str) -> (String, u32) {
-    if let Some((handle, page)) = payload.split_once(':') {
-        (handle.to_owned(), page.parse::<u32>().unwrap_or(1))
-    } else {
-        (payload.to_owned(), 1)
+    let cards = cards.iter().map(card_to_wire).collect::<Vec<_>>();
+    if !cards.is_empty() {
+        emit(
+            handle,
+            session_id,
+            turn_id,
+            wire::assist_event::Kind::Cards(wire::AssistCards {
+                cards: cards.clone(),
+            }),
+        );
     }
+    let wire_answer = wire::AssistAnswer {
+        text,
+        cards,
+        pending,
+        chips: chips.iter().map(chip_to_wire).collect(),
+        guide: guide.as_ref().map(guide_to_wire),
+        ..Default::default()
+    };
+    emit(
+        handle,
+        session_id,
+        turn_id,
+        wire::assist_event::Kind::Answer(Box::new(wire_answer.clone())),
+    );
+    Ok(response(wire::assist_response::Kind::Sent(
+        wire::AssistSent {
+            session_id,
+            turn_id,
+            outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(wire_answer))),
+            thread_id: locked(&slot.thread).clone().unwrap_or_default(),
+            thread_title: String::new(),
+        },
+    )))
 }
 
 fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::AssistResponse> {
@@ -1031,13 +1133,14 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
         .assist
         .slot(asked.session_id)
         .ok_or_else(|| invalid("no such chat"))?;
-    if slot.running.load(Ordering::SeqCst) {
+    if slot.running.swap(true, Ordering::SeqCst) {
         return Err(invalid("a turn is still running in that chat"));
     }
+    let _running = Running(&slot.running);
     let proposal = {
-        let mut state = locked(&slot.state);
+        let state = locked(&slot.state);
         match state.pending_proposal.as_ref() {
-            Some(prop) if prop.pending_id == asked.pending_id => state.pending_proposal.take(),
+            Some(prop) if prop.pending_id == asked.pending_id => state.pending_proposal.clone(),
             _ => None,
         }
     };
@@ -1050,14 +1153,14 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
             Vec::new(),
         ));
     };
-    *locked(&slot.last_pending_wire) = None;
-
     let tz = locked(&slot.last_tz).clone();
-    let door = handle.assist_door();
+    let door = handle.assist_door().for_session(&slot);
     let committed = door
         .commit_pending_detailed(&proposal, &tz)
         .map_err(invalid)?;
 
+    locked(&slot.state).pending_proposal = None;
+    *locked(&slot.last_pending_wire) = None;
     let (wire_outcome, word, line) = match committed.outcome {
         CommitOutcome::Applied {
             line,
@@ -1067,11 +1170,20 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
             for entity in &mut state.salience_ring {
                 entity.last_committed = false;
             }
-            for entity in committed_entities {
-                state.salience_ring.insert(0, entity);
-            }
-            state.salience_ring.truncate(SALIENCE_RING_CAP);
-            state.last_undo_summary = Some(line.clone());
+            state.set_visible_entities(committed_entities);
+            state.last_undo_calls = if committed.complete_undo {
+                inverse_calls(&committed.undo)
+            } else {
+                Vec::new()
+            };
+            state.last_undo_summary = (!state.last_undo_calls.is_empty()).then(|| {
+                proposal
+                    .calls
+                    .iter()
+                    .map(|call| call.op.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            });
             (wire::AssistSettleOutcome::Applied, Some("applied"), line)
         }
         CommitOutcome::Stale { line } => (wire::AssistSettleOutcome::Stale, Some("stale"), line),
@@ -1090,6 +1202,8 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
             &format!("thread.settle_proposal:{}:{word}", asked.pending_id),
             word,
             &line,
+            &locked(&slot.state).to_checkpoint(),
+            slot.last_ordinal.load(Ordering::SeqCst),
         );
     }
 
@@ -1107,9 +1221,10 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
         .assist
         .slot(asked.session_id)
         .ok_or_else(|| invalid("no such chat"))?;
-    if slot.running.load(Ordering::SeqCst) {
+    if slot.running.swap(true, Ordering::SeqCst) {
         return Err(invalid("a turn is still running in that chat"));
     }
+    let _running = Running(&slot.running);
     let dismissed = {
         let mut state = locked(&slot.state);
         if state
@@ -1134,6 +1249,8 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
                 &format!("thread.settle_proposal:{}:dismissed", asked.pending_id),
                 "dismissed",
                 "Not done.",
+                &locked(&slot.state).to_checkpoint(),
+                slot.last_ordinal.load(Ordering::SeqCst),
             );
         }
         (wire::AssistSettleOutcome::Dismissed, "Not done.".to_owned())
@@ -1155,7 +1272,13 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
 /// Helper for tests and callers to inspect whether a models directory has a verified active bundle.
 #[must_use]
 pub fn active_bundle_ready(models_dir: &Path) -> bool {
-    files::read_active_pointer(models_dir).is_some()
+    files::read_active_pointer(models_dir).is_some_and(|p| {
+        p.digests().iter().all(|sha| {
+            centraid_assist::bundle::is_sha256_hex(sha)
+                && files::sha256_file(&asset::digest_path(models_dir, sha))
+                    .is_ok_and(|actual| actual == *sha)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -1230,16 +1353,19 @@ mod tests {
             .unwrap();
         assert_eq!(page0.cards.len(), 6);
         assert!(page0.has_more);
-        let set_handle = page0.working_set.handle.clone();
+        let set_handle = "@s1".to_owned();
 
         {
             let slot = handle.assist.slot(session_id).unwrap();
-            locked(&slot.state).working_sets.push(page0.working_set);
+            assert_eq!(
+                locked(&slot.state).register_working_set(page0.working_set),
+                set_handle
+            );
             locked(&slot.last_chips).push(Chip {
                 id: "chip-more-1".to_owned(),
                 label: "Show more".to_owned(),
                 kind: ChipKind::ShowMore,
-                payload: format!("{set_handle}:1"),
+                payload: set_handle,
             });
         }
 
@@ -1275,14 +1401,16 @@ mod tests {
                     op: "task.add".to_owned(),
                     slots: BTreeMap::new(),
                 }],
-                missing_slots: vec!["title".to_owned()],
+                missing_slots: vec!["0:title".to_owned()],
             });
-            locked(&slot.last_chips).push(Chip {
+            let offered = Chip {
                 id: "chip-title".to_owned(),
                 label: "Call dentist".to_owned(),
                 kind: ChipKind::ResolveSlot,
-                payload: "title=Call dentist".to_owned(),
-            });
+                payload: "0:title=Call dentist".to_owned(),
+            };
+            locked(&slot.state).draft_choices = vec![offered.clone()];
+            locked(&slot.last_chips).push(offered);
         }
 
         let resolved = answer(

@@ -912,6 +912,83 @@ pub const ENUM_CUES: &[(&str, &str, &[EnumCue])] = &[
     ),
 ];
 
+/// Member-facing phrases that distinguish common intents whose command names use different words.
+/// These supplement schema-derived retrieval and are never emitted as actions or values.
+pub const OPERATION_CUES: &[(&str, &[&str])] = &[
+    (
+        "task.add",
+        &[
+            "remind me",
+            "set a reminder",
+            "add a reminder",
+            "to do",
+            "todo",
+        ],
+    ),
+    (
+        "task.complete",
+        &[
+            "mark complete",
+            "mark done",
+            "check off",
+            "finished the task",
+        ],
+    ),
+    ("task.reopen", &["reopen", "mark incomplete", "uncheck"]),
+    (
+        "task",
+        &["my reminders", "my tasks", "to do list", "what is due"],
+    ),
+    (
+        "event.propose",
+        &[
+            "schedule a meeting",
+            "book a meeting",
+            "add an event",
+            "calendar appointment",
+        ],
+    ),
+    ("event.add_guest", &["invite", "add a guest"]),
+    (
+        "event",
+        &[
+            "my calendar",
+            "my schedule",
+            "my meetings",
+            "my appointments",
+        ],
+    ),
+    ("person.add", &["add a contact", "new contact"]),
+    ("person", &["my contacts", "address book"]),
+    (
+        "note.create",
+        &["take a note", "write a note", "make a note", "jot down"],
+    ),
+    ("note", &["my notes", "find a note"]),
+    (
+        "txn.add",
+        &["i spent", "i paid", "log an expense", "record a purchase"],
+    ),
+    (
+        "transaction",
+        &["my spending", "my expenses", "how much did i spend"],
+    ),
+    (
+        "workout.log",
+        &["i ran", "i cycled", "log a workout", "record a workout"],
+    ),
+    ("photo", &["my pictures", "my photos"]),
+    ("document", &["my files", "my documents"]),
+];
+
+#[must_use]
+pub fn operation_cues(op: &str) -> &'static [&'static str] {
+    OPERATION_CUES
+        .iter()
+        .find(|(name, _)| *name == op)
+        .map_or(&[], |(_, cues)| *cues)
+}
+
 pub const STRUCTURAL_SIBLINGS: &[(&str, &[&str])] = &[
     (
         "person",

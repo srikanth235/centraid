@@ -47,6 +47,7 @@ impl Place {
 
 #[derive(Debug, Clone, Default)]
 pub struct Ui {
+    pub(super) chat_origin: ChatOrigin,
     search_open: bool,
     search_generation: u64,
     term: String,
@@ -66,7 +67,100 @@ pub struct Ui {
     pub fields: Fields,
 }
 
+#[derive(Debug, Clone, Default)]
+pub(super) struct ChatOrigin {
+    pub app: Option<String>,
+    pub focused: String,
+    pub visible: Vec<String>,
+}
+
+pub(super) fn detail_entity_id(route: &str) -> Option<&str> {
+    let (kind, id) = route.rsplit_once('/')?;
+    if !matches!(
+        kind,
+        "person"
+            | "people/person"
+            | "calendar/event"
+            | "reminders/task"
+            | "money/txn"
+            | "money/account"
+            | "notes/note"
+            | "docs/doc"
+            | "photos/photo"
+            | "health/workout"
+    ) {
+        return None;
+    }
+    (!id.is_empty()).then_some(id)
+}
+
 impl Ui {
+    pub(super) fn origin_for_chat(
+        &self,
+        route: &str,
+        handlers: &super::selector::HandlerMap,
+    ) -> ChatOrigin {
+        use super::selector::Handler;
+        let app = route.split('/').next().unwrap_or_default();
+        if !matches!(
+            app,
+            "home"
+                | "people"
+                | "person"
+                | "calendar"
+                | "reminders"
+                | "money"
+                | "notes"
+                | "docs"
+                | "photos"
+                | "health"
+        ) {
+            return ChatOrigin::default();
+        }
+        let focused = detail_entity_id(route).unwrap_or_default().to_owned();
+        let anchor = self
+            .scroll
+            .as_ref()
+            .and_then(|s| handlers.get(&s.anchor))
+            .and_then(|h| match h {
+                Handler::Open(route) => detail_entity_id(route),
+                Handler::Pick(id) => Some(id.as_str()),
+                _ => None,
+            });
+        let visible = if self.search_open && !self.term.is_empty() {
+            self.search_hits
+                .iter()
+                .filter(|hit| !hit.entity.starts_with("locker"))
+                .map(|hit| &hit.id)
+                .skip_while(|id| anchor.is_some_and(|a| a != id.as_str()))
+                .take(6)
+                .cloned()
+                .collect()
+        } else {
+            let rows = if self.listed.is_empty() {
+                &handlers.rows
+            } else {
+                &self.listed
+            };
+            let mut seen = BTreeSet::new();
+            rows.iter()
+                .skip_while(|id| anchor.is_some_and(|a| a != id.as_str()))
+                .filter(|id| seen.insert(id.as_str()))
+                .take(6)
+                .cloned()
+                .collect()
+        };
+        let app = match app {
+            "home" => None,
+            "person" => Some("people".to_owned()),
+            app => Some(app.to_owned()),
+        };
+        ChatOrigin {
+            app,
+            focused,
+            visible,
+        }
+    }
     #[must_use]
     pub fn search_open(&self) -> bool {
         self.search_open
@@ -288,5 +382,32 @@ impl Ui {
         self.fields.reset("search", self.term.clone());
         self.filters = place.filters.iter().cloned().collect();
         self.lens = (!place.lens.is_empty()).then(|| place.lens.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::selector::{Handler, Sel};
+    use super::*;
+
+    #[test]
+    fn chat_uses_the_detail_and_first_six_rows_from_the_scroll_anchor() {
+        let mut ui = Ui::default();
+        ui.list((0..12).map(|i| format!("note-{i}")));
+        let mut sel = Sel::new();
+        let anchor = sel.on("row/4", Handler::Open("notes/note/note-4".into()));
+        ui.scrolled(Scroll {
+            anchor,
+            fraction_milli: 200,
+        });
+        let handlers = sel.finish().expect("valid row");
+        let origin = ui.origin_for_chat("notes/note/current", &handlers);
+        assert_eq!(origin.focused, "current");
+        assert_eq!(
+            origin.visible,
+            (4..10).map(|i| format!("note-{i}")).collect::<Vec<_>>()
+        );
+        let locker = ui.origin_for_chat("locker/item/hidden", &handlers);
+        assert!(locker.focused.is_empty() && locker.visible.is_empty());
     }
 }

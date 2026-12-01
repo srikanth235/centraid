@@ -81,6 +81,9 @@ internal class RoomClient internal constructor(
     @Volatile private var backgrounded = false
     /** Secure snapshots older than this epoch must never re-enter the rendered cache. */
     @Volatile private var minimumSecureEpoch = 0L
+    /** A chat room arrived that was not shown before: the facts it decides its phase from go again. */
+    @Volatile var onChatRoomShown: (() -> Unit)? = null
+    private val chatRoomsShown = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
     @Volatile var shellEffectPerformer: (suspend (ShellEffect) -> ShellEffectResult)? = null
     @Volatile var followReadPerformer: (suspend (ShellEffect) -> FollowRequest)? = null
     private val roomEffectDispatcher = RoomShellEffectPerformer(::performShellEffect)
@@ -151,6 +154,37 @@ internal class RoomClient internal constructor(
             )
             val result = applyResponse(outcome, asker = instance)
             result
+        }
+
+    /** What the phone says of itself, for Chat's model plan; sent at launch and on every change. */
+    suspend fun reportDeviceFacts(facts: centraid.core.v1.AssistFacts, modelsDir: String, cacheDir: String): CoreOutcome<Unit> =
+        sendRequest(RoomRequest(facts = centraid.core.v1.RoomDeviceFacts(facts = facts, models_dir = modelsDir, cache_dir = cacheDir)))
+
+    private val lastProgress = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Boolean>>()
+
+    /** How far a model transfer has come, at most once per tenth of a percent. */
+    suspend fun reportDownloadProgress(fileName: String, done: Long, total: Long, waiting: Boolean): CoreOutcome<Unit> {
+        val permille = if (total <= 0L) 0L else (done * 1000L / total).coerceAtMost(1000L)
+        if (lastProgress.put(fileName, permille to waiting) == (permille to waiting)) return CoreOutcome.Answered(Unit)
+        return sendRequest(
+            RoomRequest(
+                progress = centraid.core.v1.RoomDownloadProgress(
+                    file_name = fileName,
+                    done_bytes = done,
+                    total_bytes = total,
+                    waiting_for_wifi = waiting,
+                ),
+            ),
+        )
+    }
+
+    /** What the phone reports on its own: the member did nothing, so a refusal shows no sentence. */
+    private suspend fun sendRequest(request: RoomRequest): CoreOutcome<Unit> =
+        sendLock.withLock {
+            when (val outcome = callCore(Envelope(request_id = 0, request = Request(room = request)))) {
+                is CoreOutcome.Failed -> outcome
+                is CoreOutcome.Answered -> applyResponse(outcome, asker = null)
+            }
         }
 
     suspend fun tap(instance: Long, selectorId: String): CoreOutcome<Unit> =
@@ -545,6 +579,7 @@ internal class RoomClient internal constructor(
                 minimumSecureEpoch = maxOf(minimumSecureEpoch, shown.secure_epoch)
             }
             val tab = shown.tab.ifEmpty { DEFAULT_TAB }
+            if (tab == CHAT_TAB && chatRoomsShown.add(shown.instance)) onChatRoomShown?.invoke()
             val current = byTab.value[tab]
             if (current?.instance == shown.instance && shown.revision <= current.revision) return
             val inactiveSecureReload = shown.room?.secure == true &&
@@ -607,6 +642,7 @@ internal class RoomClient internal constructor(
     companion object {
         const val PLATFORM: String = "android"
         const val DEFAULT_TAB: String = "home"
+        const val CHAT_TAB: String = "chat"
         const val APPEARANCE_KEY: String = "settings.appearance"
         const val APPEARANCE_SYSTEM: String = "system"
         const val APPEARANCE_LIGHT: String = "light"

@@ -628,6 +628,8 @@ dependencies = [
 name = "centraid-assist-llama"
 version = "1.0.0-alpha.0"
 dependencies = [
+ "base64 0.22.1",
+ "blake3",
  "centraid-assist",
  "image",
  "llama-cpp-2",
@@ -678,6 +680,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
+ "sha2",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
@@ -713,17 +716,21 @@ name = "centraid-datagen"
 version = "1.0.0-alpha.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "blake3",
  "centraid-assist",
  "centraid-assist-eval",
  "centraid-domain",
  "clap",
+ "fancy-regex",
  "hex",
  "image",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "unicode-normalization",
+ "zstd",
 ]
 
 [[package]]

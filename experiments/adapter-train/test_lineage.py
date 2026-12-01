@@ -1,3 +1,4 @@
+import json
 import shutil
 import struct
 import tempfile
@@ -50,6 +51,7 @@ class LineageTest(unittest.TestCase):
             trained_catalog_hash="c" * 64,
             git_commit="1234567890abcdef",
             seed=42,
+            eval={"id_em":0.91,"unseen_em":0.8,"schema_mutation_em":0.85},
         )
         lineage.stamp_gguf(src, dst, meta)
 
@@ -61,6 +63,7 @@ class LineageTest(unittest.TestCase):
         self.assertEqual(got["centraid.heldout_tag"], "assist-heldout@v0.1")
         self.assertEqual(got["centraid.trained_catalog_hash"], "c" * 64)
         self.assertEqual(got["centraid.git_commit"], "1234567890abcdef")
+        self.assertEqual(json.loads(got["centraid.eval"]), meta.eval)
         self.assertEqual(got["centraid.seed"], 42)
         self.assertTrue(dst.read_bytes().endswith(payload))
 
@@ -101,6 +104,8 @@ class LineageTest(unittest.TestCase):
             trained_catalog_hash="c" * 64,
             git_commit="deadbeef",
             seed=7,
+            heldout_tag="assist-heldout@v1",
+            eval={"id_em":0.91,"unseen_em":0.8,"schema_mutation_em":0.85},
         )
         export.export(tmp, tmp, out, tmp / "tree", run=fake_convert, adapter_lineage=meta)
         got = lineage.read_gguf_lineage(out)

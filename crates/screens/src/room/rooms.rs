@@ -289,6 +289,7 @@ impl Rooms {
         tab: &str,
         root: bool,
     ) -> Result<Shown, Refusal> {
+        let source_tab = self.active_tab.clone();
         if self
             .active_tab
             .as_deref()
@@ -305,13 +306,13 @@ impl Rooms {
             }
         }
         self.active_tab = Some(tab.to_owned());
-        let shown = self.open_with_question(door, key, tab, root, None)?;
+        let shown = self.open_with_question(door, key, tab, root, None, source_tab.as_deref())?;
         // Home may initially render the welcome stage. Do not consume the cold-start check until
         // the actual Home room is shown (the welcome action replaces the same stack entry).
         if key == "home" && shown.room.key == super::shell::HOME && !self.cold_home_draft_checked {
             self.cold_home_draft_checked = true;
             if let Some(route) = newest_draft_route(door) {
-                let resumed = self.open_with_question(door, &route, tab, false, None)?;
+                let resumed = self.open_with_question(door, &route, tab, false, None, None)?;
                 self.transitions.push(resumed);
             }
         }
@@ -325,6 +326,7 @@ impl Rooms {
         tab: &str,
         root: bool,
         question: Option<&str>,
+        source_tab: Option<&str>,
     ) -> Result<Shown, Refusal> {
         let key = if key.starts_with("locker/") && !door.locker_unlocked() {
             super::locker::LOCKER
@@ -345,6 +347,19 @@ impl Rooms {
         let hue_key = hue_key_for_room(key, inherited_hue);
         let id = self.next;
         let mut ui = Ui::default();
+        if key == super::chat::CHAT
+            && let Some(source) = source_tab
+                .and_then(|tab| self.stacks.get(tab))
+                .and_then(|stack| stack.last())
+            && source
+                .last
+                .as_ref()
+                .is_some_and(|room| matches!(room.state, Some(wire::room::State::Ready(_))))
+        {
+            ui.chat_origin = source
+                .ui
+                .origin_for_chat(&source.screen.key(), &source.handlers);
+        }
         if let Some(question) = question {
             ui.set_term(question);
         }
@@ -716,9 +731,14 @@ impl Rooms {
             .unwrap_or_default();
         let shown = match nav {
             Nav::Push(key) => self.open(door, &key, tab, false)?,
-            Nav::Ask(question) => {
-                self.open_with_question(door, super::chat::CHAT, tab, false, Some(&question))?
-            }
+            Nav::Ask(question) => self.open_with_question(
+                door,
+                super::chat::CHAT,
+                tab,
+                false,
+                Some(&question),
+                Some(tab),
+            )?,
             Nav::Replace(key) => self.open(door, &key, tab, true)?,
             Nav::Pop => self.pop(door, tab)?,
             Nav::Stay => self
@@ -882,6 +902,53 @@ impl Rooms {
                     // A covered screen keeps its UI cache. Invalidate it too so returning
                     // to an open search cannot resurrect a row that another room changed.
                     entry.ui.refresh_search();
+                    top_changed |= index == last;
+                }
+            }
+            if top_changed {
+                let entry = stack.last_mut().expect("nonempty stack");
+                if rebuild(entry, door).is_ok() {
+                    shown.push(self.shown(&tab, Move::Reload));
+                }
+            }
+        }
+        shown
+    }
+
+    /// The assistant's stream: every room that hears it is told, and each top room that asks is
+    /// drawn again.
+    pub fn assist(&mut self, door: &dyn Door, event: &wire::AssistEvent) -> Vec<Shown> {
+        self.tell_each(door, |screen, e| screen.on_assist(e, event))
+    }
+
+    /// The phone's facts or a transfer's progress moved.
+    pub fn device(&mut self, door: &dyn Door) -> Vec<Shown> {
+        self.tell_each(door, |screen, e| screen.on_device(e))
+    }
+
+    fn tell_each(
+        &mut self,
+        door: &dyn Door,
+        mut tell: impl FnMut(&mut dyn RoomScreen, &mut Event<'_>) -> Option<Outcome>,
+    ) -> Vec<Shown> {
+        let mut shown = Vec::new();
+        let tabs: Vec<String> = self.stacks.keys().cloned().collect();
+        for tab in tabs {
+            let stack = self.stacks.get_mut(&tab).expect("listed");
+            let Some(last) = stack.len().checked_sub(1) else {
+                continue;
+            };
+            let mut top_changed = false;
+            for (index, entry) in stack.iter_mut().enumerate() {
+                let outcome = {
+                    let mut e = Event {
+                        ui: &mut entry.ui,
+                        door,
+                    };
+                    tell(entry.screen.as_mut(), &mut e)
+                };
+                if let Some(outcome) = outcome {
+                    take_outcome(entry, outcome);
                     top_changed |= index == last;
                 }
             }
@@ -1446,6 +1513,13 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
         super::follow::handle(&mut event, tag)
             .unwrap_or_else(|| entry.screen.on(&mut event, tag, input))
     };
+    match take_outcome(entry, outcome) {
+        Nav::Stay => Then::Rebuild,
+        other => Then::Go(other),
+    }
+}
+
+fn take_outcome(entry: &mut Entry, outcome: Outcome) -> Nav {
     if let Some(status) = outcome.status {
         entry.status = Some(status);
     }
@@ -1458,10 +1532,7 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
             kind: Some(kind),
         });
     }
-    match outcome.nav {
-        Nav::Stay => Then::Rebuild,
-        other => Then::Go(other),
-    }
+    outcome.nav
 }
 
 fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {

@@ -89,7 +89,12 @@ def encode(rec: dict) -> dict:
     if not any(x > 0.0 for x in weights[1:]):
         raise RecordError("%s: no token carries loss (every weight after the first is 0)" % rid)
     labels = [t if x > 0.0 else IGNORE for t, x in zip(ids, weights)]
-    return {"id": rid, "input_ids": ids, "labels": labels, "weights": weights, "pair": pair_of(rec)}
+    result = {"id": rid, "input_ids": ids, "labels": labels, "weights": weights, "pair": pair_of(rec)}
+    if rec.get("image_path"):
+        result["image_path"] = rec["image_path"]
+        if rec.get("image_png"):
+            result["image_png"] = rec["image_png"]
+    return result
 
 
 def load(path, max_len: int, limit: int = 0) -> tuple[list[dict], dict]:
@@ -103,6 +108,12 @@ def load(path, max_len: int, limit: int = 0) -> tuple[list[dict], dict]:
             break
         stats["read"] += 1
         enc = encode(rec)
+        if enc.get("image_path") and not enc.get("image_png"):
+            root = Path(path).resolve().parent
+            image = (root / enc["image_path"]).resolve()
+            if not image.is_relative_to(root) or not image.is_file():
+                raise RecordError(f"{enc['id']}: missing image in the pinned dataset")
+            enc["image_path"] = str(image)
         if len(enc["input_ids"]) > max_len:
             stats["dropped_too_long"] += 1
             continue

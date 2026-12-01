@@ -129,7 +129,7 @@ The output is an F16 `general.type=adapter` GGUF. Quick check that the engine ac
 CENTRAID_ASSIST_MODEL=PATH/Qwen3.5-0.8B-Q4_0.gguf cargo test --release -p centraid-assist-llama --features engine --test real_model -- --ignored
 ```
 
-(those tests use synthetic adapters; Part F's `assist-eval --adapter out/centraid-adapter.gguf` is the first use of the real one.)
+(those tests use synthetic adapters; `assist-eval predict --adapter out/centraid-adapter.gguf` is the first use of the real one.)
 
 ## 7. Parity: does the phone's engine say what the trainer says?
 
@@ -139,7 +139,8 @@ docker run --rm -v $PWD:/w --entrypoint python $IMAGE -m adapter_train.parity pr
 docker run --rm --gpus all -v $PWD:/w --entrypoint python $IMAGE -m adapter_train.parity trainer \
     --adapter /w/out/adapter --base Qwen/Qwen3.5-0.8B --revision BASE_COMMIT_SHA --gguf /w/Qwen3.5-0.8B-Q4_0.gguf \
     --prompts /w/prompts.json --out /w/trainer.json          # drop --gguf for a base.weights "hf" run
-# engine side: Part F's command, greedy, the same prompts.json, the adapter on; it writes engine.json as [{"id", "generated_ids"}]
+cargo build --release -p centraid-assist-llama --features engine --bin assist-step
+python -m adapter_train.parity engine --binary ../../target/release/assist-step --model Qwen3.5-0.8B-Q4_0.gguf --mmproj Qwen3.5-0.8B-mmproj-F16.gguf --adapter out/centraid-adapter.gguf --tokenizer tokenizer.json --prompts prompts.json --out engine.json
 python -m adapter_train.parity compare trainer.json engine.json --min-match 0.9
 ```
 

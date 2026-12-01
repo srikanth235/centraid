@@ -645,11 +645,8 @@ final class ScreenStore: ObservableObject {
             ChatModelDownloader.shared.start(ChatAsset(download))
             answer(request, done)
         case .deleteModelFile(let gone)?:
-            if !gone.fileName.isEmpty, !gone.fileName.contains("/"), !gone.fileName.contains("..") {
-                try? FileManager.default.removeItem(
-                    at: URL(fileURLWithPath: gone.modelsDir).appendingPathComponent(gone.fileName))
-            }
-            answer(request, done)
+            answer(request, ChatModelStore.deleteFile(named: gone.fileName, in: gone.modelsDir)
+                ? done : .failed(Self.failure(EffectReason.unwritable)))
         case .screenshotShield(let shield)?:
             if shield.on { shielded.insert(request.instance) } else { shielded.remove(request.instance) }
             answer(request, done)

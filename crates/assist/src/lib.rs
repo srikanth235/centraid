@@ -25,3 +25,7 @@ pub mod result;
 pub mod state;
 pub mod suggest;
 pub mod turn;
+
+mod hashes {
+    include!(concat!(env!("OUT_DIR"), "/assist_hashes.rs"));
+}

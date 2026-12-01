@@ -107,6 +107,14 @@ pub struct StoredMessage {
     pub attachments: Vec<StoredAttachment>,
 }
 
+/// The bounded data needed to resume an assistant session without materializing its transcript
+/// or reading attachment thumbnails.
+pub struct ResumeThread {
+    pub thread: ThreadRow,
+    pub turn_context: Option<Vec<u8>>,
+    pub last_reply: Option<String>,
+}
+
 /// A thread and everything said in it, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredThread {
@@ -337,6 +345,19 @@ impl Vault {
                 .optional()?;
             Ok(last.as_deref() == Some("proposed"))
         })
+    }
+
+    /// Loads a live thread's checkpoint and last complete reply for cold session resume.
+    ///
+    /// # Errors
+    /// Returns the vault read failure.
+    pub fn resume_thread(&self, thread_id: &str) -> Result<Option<ResumeThread>> {
+        let Some(id) = crate::id::try_parse_id_bytes(thread_id) else {
+            return Ok(None);
+        };
+        self.read(|conn|Ok(conn.prepare_cached(&format!(
+            "SELECT {THREAD_COLUMNS},t.turn_context,(SELECT text FROM message m WHERE m.thread_id=e.id AND m.role='assistant' AND m.outcome='answered' ORDER BY ordinal DESC LIMIT 1) {THREAD_FROM} AND e.id=?1"
+        ))?.query_row([id],|r|Ok(ResumeThread{thread:thread_row(r)?,turn_context:r.get(5)?,last_reply:r.get(6)?})).optional()?))
     }
 
     /// One chat and its messages, or `None` when there is no such chat or it is in the trash.
@@ -716,44 +737,6 @@ impl Vault {
             Some(text) => DocumentSource::Text { title, text },
         })
     }
-}
-
-/// Lists up to `limit` live (non-deleted) entities of `entity_kind`, newest edit first.
-pub fn list_active_entities_by_kind(
-    conn: &Connection,
-    entity_kind: &str,
-    limit: usize,
-) -> Result<Vec<(Vec<u8>, String, String)>> {
-    let mut stmt = conn
-        .prepare_cached(
-            "SELECT id, title, updated_at FROM entity \
-             WHERE kind = ?1 AND deleted_at IS NULL \
-             ORDER BY updated_at DESC, id DESC LIMIT ?2",
-        )
-        .map_err(|e| crate::error::VaultError::from_sqlite("querying entity", e))?;
-    let cap = i64::try_from(limit).unwrap_or(1000);
-    let mut rows = stmt
-        .query(rusqlite::params![entity_kind, cap])
-        .map_err(|e| crate::error::VaultError::from_sqlite("running query", e))?;
-    let mut out = Vec::new();
-    while let Some(row) = rows
-        .next()
-        .map_err(|e| crate::error::VaultError::from_sqlite("stepping query", e))?
-    {
-        let raw_id: Vec<u8> = row
-            .get(0)
-            .map_err(|e| crate::error::VaultError::from_sqlite("reading id", e))?;
-        let title: String = row
-            .get::<_, Option<String>>(1)
-            .unwrap_or(None)
-            .unwrap_or_default();
-        let updated_at: String = row
-            .get::<_, Option<String>>(2)
-            .unwrap_or(None)
-            .unwrap_or_default();
-        out.push((raw_id, title, updated_at));
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

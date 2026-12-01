@@ -189,6 +189,10 @@ final class RoomStore: ObservableObject {
     }
 
     var onAppearanceChanged: ((ColorScheme?) -> Void)?
+    /// A chat room arrived that this store had not shown: the facts it decides its phase from are
+    /// pushed again, since one sent before a vault was open may not have been kept.
+    var onChatRoomShown: (() -> Void)?
+    private var chatRoomsShown: Set<UInt64> = []
     var onOpenScreenRoute: ((Centraid_Core_V1_Route) -> Void)?
 
     private let core: any ScreenCore
@@ -406,12 +410,16 @@ final class RoomStore: ObservableObject {
         send.event = roomEvent
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .send(send)
-        // In order, one at a time: a form's last field change must reach the core before the Save
-        // tap that follows it, or the save reads the field as it was.
+        enqueue(roomReq, instance: send.instance)
+    }
+
+    /// In order, one at a time: a form's last field change must reach the core before the Save
+    /// tap that follows it, or the save reads the field as it was.
+    private func enqueue(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil, quiet: Bool = false) {
         let previous = sendChain
         sendChain = Task { [weak self] in
             await previous?.value
-            await self?.sendRoomRequest(roomReq, instance: send.instance)
+            await self?.sendRoomRequest(roomReq, instance: instance, quiet: quiet)
         }
     }
 
@@ -670,20 +678,23 @@ final class RoomStore: ObservableObject {
         }
     }
 
-    private func sendRoomRequest(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil) async {
-        errorSentence = nil
+    /// `quiet` is for what the phone reports on its own (device facts, download progress): the
+    /// member did nothing, so a refusal is no sentence of theirs to read.
+    @discardableResult
+    private func sendRoomRequest(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil, quiet: Bool = false) async -> Bool {
+        if !quiet { errorSentence = nil }
         var request = Centraid_Core_V1_Request()
         request.kind = .room(roomReq)
         let response: Centraid_Core_V1_Response
         do {
             response = try await core.call(request)
         } catch {
-            errorSentence = Self.coreFailureSentence(error)
-            return
+            if !quiet { errorSentence = Self.coreFailureSentence(error) }
+            return false
         }
         guard case .room(let answer)? = response.kind else {
-            errorSentence = KitWords.CORE_REQUEST_FAILED
-            return
+            if !quiet { errorSentence = KitWords.CORE_REQUEST_FAILED }
+            return false
         }
         let responseEpoch = answer.secureEpoch
         secureEpochFloor = max(secureEpochFloor, responseEpoch)
@@ -710,6 +721,7 @@ final class RoomStore: ObservableObject {
             instance: instance ?? answer.shown.last?.instance,
             responseEpoch: responseEpoch
         )
+        return true
     }
 
     private static func isLifecycleControl(_ effect: Centraid_Core_V1_ShellEffect) -> Bool {
@@ -2089,7 +2101,23 @@ final class RoomStore: ObservableObject {
                 Task { @MainActor in
                     switch result {
                     case .success(let items):
-                        guard let staged = await self?.stagePickedItems(items) else {
+                        let prepared: [Centraid_Core_V1_ShellPickedItem]?
+                        if pick.forChat {
+                            defer {
+                                for item in items {
+                                    let url = URL(fileURLWithPath: item.path)
+                                    if Self.isTemporaryPickedFile(url) { try? FileManager.default.removeItem(at: url) }
+                                }
+                            }
+                            if let item = items.first, let image = await ChatImageOcr.prepare(item) {
+                                prepared = [image]
+                            } else {
+                                prepared = nil
+                            }
+                        } else {
+                            prepared = await self?.stagePickedItems(items)
+                        }
+                        guard let staged = prepared else {
                             self?.answer(effect, instance: instance, failed: EffectReason.unreadable)
                             return
                         }
@@ -2154,9 +2182,52 @@ final class RoomStore: ObservableObject {
                     self?.answer(effect, instance: instance, failed: EffectReason.cancelled)
                 }
             }
+        case .modelDownloadPause(let pause)?:
+            ChatModelDownloader.shared.pause(fileName: pause.name)
+            answer(effect, instance: instance, done: true)
+        case .deleteModelFile(let gone)?:
+            if ChatModelStore.deleteFile(named: gone.fileName, in: gone.modelsDir) {
+                answer(effect, instance: instance, done: true)
+            } else {
+                answer(effect, instance: instance, failed: EffectReason.unwritable)
+            }
         default:
             answer(effect, instance: instance, failed: EffectReason.unavailable)
         }
+    }
+
+    /// What the phone says of itself, for Chat's model plan; sent at launch and on every change.
+    func reportDeviceFacts(_ facts: Centraid_Core_V1_AssistFacts) async -> Bool {
+        var report = Centraid_Core_V1_RoomDeviceFacts()
+        report.facts = facts
+        report.modelsDir = ChatModelStore.directory.path
+        report.cacheDir = ChatModelStore.cacheDirectory.path
+        var roomReq = Centraid_Core_V1_RoomRequest()
+        roomReq.kind = .facts(report)
+        let previous = sendChain
+        let sent = Task { [weak self] () -> Bool in
+            await previous?.value
+            return await self?.sendRoomRequest(roomReq, quiet: true) ?? false
+        }
+        sendChain = Task { _ = await sent.value }
+        return await sent.value
+    }
+
+    private var lastProgress: [String: (permille: UInt64, waiting: Bool)] = [:]
+
+    /// How far a model transfer has come, at most once per tenth of a percent.
+    func reportDownloadProgress(fileName: String, done: UInt64, total: UInt64, waiting: Bool) {
+        let permille = total == 0 ? 0 : min(1000, done * 1000 / total)
+        if let last = lastProgress[fileName], last.permille == permille, last.waiting == waiting { return }
+        lastProgress[fileName] = (permille, waiting)
+        var progress = Centraid_Core_V1_RoomDownloadProgress()
+        progress.fileName = fileName
+        progress.doneBytes = done
+        progress.totalBytes = total
+        progress.waitingForWifi = waiting
+        var roomReq = Centraid_Core_V1_RoomRequest()
+        roomReq.kind = .progress(progress)
+        enqueue(roomReq, quiet: true)
     }
 
     func stagePickedItems(_ items: [Centraid_Core_V1_ShellPickedItem]) async -> [Centraid_Core_V1_ShellPickedItem]? {
@@ -2790,6 +2861,7 @@ final class RoomStore: ObservableObject {
         }
         secureEpochFloor = max(secureEpochFloor, shown.secureEpoch)
         let tab = shown.tab.isEmpty ? activeTab : shown.tab
+        if tab == RustScreens.chatTab, chatRoomsShown.insert(shown.instance).inserted { onChatRoomShown?() }
         let maskInactiveReload = shown.room.secure
             && shown.transition == .reload
             && !isVisiblePresentation(instance: shown.instance, tab: tab)

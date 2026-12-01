@@ -37,13 +37,13 @@ pub fn render_synthetic_card_png(
         fs::create_dir_all(parent).map_err(|e| format!("create dir {}: {e}", parent.display()))?;
     }
 
-    let width = 320u32;
-    let height = 180u32;
+    let width = 640u32;
+    let height = 264u32;
     let (bg, header, ink) = kind.palette();
     let mut img: RgbImage = ImageBuffer::from_pixel(width, height, bg);
 
     // Header band
-    for y in 0..28 {
+    for y in 0..40 {
         for x in 0..width {
             img.put_pixel(x, y, header);
         }
@@ -60,41 +60,83 @@ pub fn render_synthetic_card_png(
         }
     }
 
-    // Draw deterministic glyph stripes for title in header and each OCR line in body.
-    draw_text_stripes(&mut img, title, 12, 10, Rgb([250, 250, 250]));
+    draw_text(&mut img, title, 12, 10, Rgb([250, 250, 250]));
     for (idx, line) in ocr_lines.iter().take(6).enumerate() {
-        let y = 40 + (idx as u32) * 20;
-        draw_text_stripes(&mut img, line, 14, y, ink);
+        let y = 52 + (idx as u32) * 32;
+        draw_text(&mut img, line, 14, y, ink);
     }
 
     img.save(path)
         .map_err(|e| format!("save PNG {}: {e}", path.display()))
 }
 
-fn draw_text_stripes(img: &mut RgbImage, text: &str, x0: u32, y0: u32, color: Rgb<u8>) {
-    let mut x = x0;
-    for b in text.bytes() {
-        if x + 6 >= img.width() - 8 {
+fn draw_text(img: &mut RgbImage, text: &str, x0: u32, y0: u32, color: Rgb<u8>) {
+    for (column, ch) in text.chars().enumerate() {
+        let x = x0 + column as u32 * 12;
+        if x + 10 >= img.width() {
             break;
         }
-        if b == b' ' {
-            x += 5;
-            continue;
-        }
-        // Deterministic 4x7 micro-glyph derived from byte value so identical text renders identically.
-        let pattern = u32::from(b).wrapping_mul(2654435761);
-        for dy in 0..7u32 {
-            for dx in 0..4u32 {
-                let bit = (pattern >> ((dy * 4 + dx) % 32)) & 1;
-                if bit == 1 || dy == 6 {
-                    let px = x + dx;
-                    let py = y0 + dy;
-                    if px < img.width() && py < img.height() {
-                        img.put_pixel(px, py, color);
+        for (row, bits) in glyph(ch).iter().enumerate() {
+            for bit in 0..5 {
+                if bits & (16 >> bit) != 0 {
+                    for dy in 0..2 {
+                        for dx in 0..2 {
+                            img.put_pixel(x + bit * 2 + dx, y0 + row as u32 * 2 + dy, color);
+                        }
                     }
                 }
             }
         }
-        x += 6;
+    }
+}
+
+fn glyph(ch: char) -> [u8; 7] {
+    match ch.to_ascii_uppercase() {
+        'A' => [14, 17, 17, 31, 17, 17, 17],
+        'B' => [30, 17, 17, 30, 17, 17, 30],
+        'C' => [14, 17, 16, 16, 16, 17, 14],
+        'D' => [30, 17, 17, 17, 17, 17, 30],
+        'E' => [31, 16, 16, 30, 16, 16, 31],
+        'F' => [31, 16, 16, 30, 16, 16, 16],
+        'G' => [14, 17, 16, 23, 17, 17, 14],
+        'H' => [17, 17, 17, 31, 17, 17, 17],
+        'I' => [14, 4, 4, 4, 4, 4, 14],
+        'J' => [7, 2, 2, 2, 2, 18, 12],
+        'K' => [17, 18, 20, 24, 20, 18, 17],
+        'L' => [16, 16, 16, 16, 16, 16, 31],
+        'M' => [17, 27, 21, 21, 17, 17, 17],
+        'N' => [17, 25, 25, 21, 19, 19, 17],
+        'O' => [14, 17, 17, 17, 17, 17, 14],
+        'P' => [30, 17, 17, 30, 16, 16, 16],
+        'Q' => [14, 17, 17, 17, 21, 18, 13],
+        'R' => [30, 17, 17, 30, 20, 18, 17],
+        'S' => [15, 16, 16, 14, 1, 1, 30],
+        'T' => [31, 4, 4, 4, 4, 4, 4],
+        'U' => [17, 17, 17, 17, 17, 17, 14],
+        'V' => [17, 17, 17, 17, 17, 10, 4],
+        'W' => [17, 17, 17, 21, 21, 21, 10],
+        'X' => [17, 17, 10, 4, 10, 17, 17],
+        'Y' => [17, 17, 10, 4, 4, 4, 4],
+        'Z' => [31, 1, 2, 4, 8, 16, 31],
+        '0' => [14, 17, 19, 21, 25, 17, 14],
+        '1' => [4, 12, 4, 4, 4, 4, 14],
+        '2' => [14, 17, 1, 2, 4, 8, 31],
+        '3' => [30, 1, 1, 14, 1, 1, 30],
+        '4' => [2, 6, 10, 18, 31, 2, 2],
+        '5' => [31, 16, 16, 30, 1, 1, 30],
+        '6' => [14, 16, 16, 30, 17, 17, 14],
+        '7' => [31, 1, 2, 4, 8, 8, 8],
+        '8' => [14, 17, 17, 14, 17, 17, 14],
+        '9' => [14, 17, 17, 15, 1, 1, 14],
+        '$' => [4, 15, 20, 14, 5, 30, 4],
+        '@' => [14, 17, 23, 21, 23, 16, 14],
+        '.' => [0, 0, 0, 0, 0, 0, 4],
+        ',' => [0, 0, 0, 0, 0, 4, 8],
+        ':' => [0, 4, 4, 0, 4, 4, 0],
+        '-' => [0, 0, 0, 31, 0, 0, 0],
+        '/' => [1, 2, 2, 4, 8, 8, 16],
+        '+' => [0, 4, 4, 31, 4, 4, 0],
+        ' ' => [0; 7],
+        _ => [14, 17, 1, 2, 4, 0, 4],
     }
 }

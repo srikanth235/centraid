@@ -317,6 +317,17 @@ internal object AppSession {
         val effects = ShellEffects(context, core, screens, scope)
         rooms.shellEffectPerformer = effects::performShell
         rooms.followReadPerformer = effects::performFollow
+        val modelsDir = dev.centraid.android.kit.ChatModelStore.directory(context).path
+        val cacheDir = dev.centraid.android.kit.ChatModelStore.cacheDirectory(context).path
+        dev.centraid.android.kit.ModelFileTransfer.onProgress = { transfer, done, waiting ->
+            scope.launch { rooms.reportDownloadProgress(transfer.file_name, done, transfer.bytes, waiting) }
+        }
+        val chatFacts = dev.centraid.android.kit.ChatDeviceFacts(context.applicationContext, scope) { facts ->
+            rooms.reportDeviceFacts(facts, modelsDir, cacheDir) is CoreOutcome.Answered
+        }
+        rooms.onChatRoomShown = { chatFacts.refresh(force = true) }
+        chatFacts.start()
+        scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { chatFacts.stop() }
         val open = Open(core, screens, rooms, scope, effects, context.applicationContext)
         effects.start()
         environment(context, screens)

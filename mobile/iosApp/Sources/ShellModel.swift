@@ -141,6 +141,7 @@ final class ShellModel: ObservableObject {
     private let links = LinkReporter()
     private var enteredBackground: NotificationObservation?
     private var memoryWarning: NotificationObservation?
+    private var chatFacts: ChatDeviceFacts?
     private var environmentChanges: [NotificationObservation] = []
 
     init() {
@@ -287,6 +288,12 @@ final class ShellModel: ObservableObject {
         }
         screens = store
         rooms = roomStore
+        ChatModelDownloader.shared.onProgress = { [weak roomStore] asset, done, total, waiting in
+            roomStore?.reportDownloadProgress(fileName: asset.fileName, done: done, total: total, waiting: waiting)
+        }
+        let facts = ChatDeviceFacts { [weak roomStore] facts in await roomStore?.reportDeviceFacts(facts) ?? false }
+        chatFacts = facts
+        roomStore.onChatRoomShown = { [weak facts] in facts?.refresh(force: true) }
         let openURLs = queuedOpenURLs
         queuedOpenURLs.removeAll()
         for item in openURLs { handleOpenURL(item.url, ownerVaultID: item.ownerVaultID) }

@@ -11,16 +11,16 @@ pub const WORKING_SET_RING_CAP: usize = 3;
 pub const OCR_RETENTION_TURNS: u32 = 2;
 pub const MAX_CHECKPOINT_BYTES: usize = 1_024;
 
+/// Qwen3.5's pinned generation prompt with `enable_thinking = false`.
+pub const ASSISTANT_START: &str = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+
 pub const STATIC_SYSTEM_PREFIX: &str = "\
 <|im_start|>system\n\
-You are Centraid Assist on-device compiler.\n\
-Emit exactly one v0 IR form using only live handles:\n\
-1) act [op(k=v, ...); ...] (1-3 steps, $1/$2 chain refs, omit missing slots)\n\
-2) query [kind(k=v, within=@s*, exclude=@e*|@s*) | page(set=@s*, dir=next|prev) | aggregate(set=@s*, op=sum|count|avg, field=...)]\n\
-3) guide <id> route=@screen.<name>\n\
-4) chat or chat(context=@s*|@e*)\n\
-Handles: @d* dates, @d_focus active date, @m*/@m_prev* money, @n* numbers, @p* phones, @em* emails, @e* entities, @?* ambiguous, @s* sets, @p0 pending, @u0 undo, @reply1 prior reply.\n\
-Never invent literals for typed slots or read Locker secrets.\n\
+Compile the request to one form using the offered operations and live handles.\n\
+act [op(k=v); op(k=$1)] writes up to three steps. Omit unknown fields.\n\
+query [kind(k=v)] reads. Use within, exclude, page(set,dir), aggregate(set,op,field).\n\
+guide id route=@screen.name opens a screen. chat or chat(context=@s1) answers.\n\
+@e rows, @? choices, @s sets, @d dates, @m money, @n numbers, @p phones, @em emails; @p0 pending, @u0 undo, @reply1 previous reply. Route Locker to a guide.\n\
 <|im_end|>\n";
 
 #[must_use]
@@ -80,12 +80,20 @@ pub struct RetainedOcr {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnContextCheckpoint {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub health_context: bool,
     pub scope_app: Option<String>,
     pub date_focus: Option<String>,
     pub salience_ring: Vec<EntityHandle>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visible_ids: Vec<String>,
     pub working_sets: Vec<WorkingSet>,
     pub last_reply: Option<String>,
     pub recent_turns: Vec<RecentTurn>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_undo_calls: Vec<ActCall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_undo_summary: Option<String>,
 }
 
 impl TurnContextCheckpoint {
@@ -98,7 +106,12 @@ impl TurnContextCheckpoint {
         compact.sanitize_for_storage();
         let mut bytes = serde_json::to_vec(&compact)?;
         if bytes.len() > MAX_CHECKPOINT_BYTES {
-            compact.last_reply = compact.last_reply.map(|s| truncate_chars(&s, 64));
+            compact.last_reply = None;
+            compact.visible_ids.clear();
+            if serde_json::to_vec(&compact.last_undo_calls)?.len() > MAX_CHECKPOINT_BYTES / 2 {
+                compact.last_undo_calls.clear();
+                compact.last_undo_summary = None;
+            }
             for turn in &mut compact.recent_turns {
                 turn.user = truncate_chars(&turn.user, 48);
                 turn.assistant = truncate_chars(&turn.assistant, 48);
@@ -116,6 +129,20 @@ impl TurnContextCheckpoint {
             compact.salience_ring.pop();
             bytes = serde_json::to_vec(&compact)?;
         }
+        while bytes.len() > MAX_CHECKPOINT_BYTES {
+            if !compact.working_sets.is_empty() {
+                compact.working_sets.remove(0);
+            } else if !compact.salience_ring.is_empty() {
+                compact.salience_ring.pop();
+            } else {
+                compact.last_undo_calls.clear();
+                compact.last_undo_summary = None;
+                compact.scope_app = None;
+                compact.date_focus = None;
+                compact.last_reply = None;
+            }
+            bytes = serde_json::to_vec(&compact)?;
+        }
         Ok(bytes)
     }
 
@@ -130,19 +157,37 @@ impl TurnContextCheckpoint {
     }
 
     fn sanitize_for_storage(&mut self) {
+        if self
+            .last_undo_calls
+            .iter()
+            .any(|call| call.op.starts_with("locker"))
+        {
+            self.last_undo_calls.clear();
+        }
+        if self.last_undo_calls.is_empty() {
+            self.last_undo_summary = None;
+        }
         if self.scope_app.as_deref() == Some("locker") {
             self.scope_app = None;
         }
         self.salience_ring
             .retain(|e| e.kind != "locker" && e.kind != "locker_item");
         self.salience_ring.truncate(SALIENCE_RING_CAP);
+        // Drop all ordinals together if a row is gone; compacting the list would renumber the rest.
+        if self.visible_ids.len() > crate::result::CARD_CAP
+            || self
+                .visible_ids
+                .iter()
+                .any(|id| !self.salience_ring.iter().any(|e| e.entity_id == *id))
+        {
+            self.visible_ids.clear();
+        }
         self.working_sets
             .retain(|s| s.kind != "locker" && s.kind != "locker_item");
         self.working_sets.truncate(WORKING_SET_RING_CAP);
         for set in &mut self.working_sets {
             // Persisted checkpoints keep predicate + cursor only; IDs re-materialize from SQLite.
             set.entity_ids.clear();
-            set.predicate = truncate_chars(&set.predicate, 64);
         }
         if self.recent_turns.len() > 2 {
             let drain = self.recent_turns.len() - 2;
@@ -153,13 +198,17 @@ impl TurnContextCheckpoint {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionState {
+    pub health_context: bool,
     pub scope_app: Option<String>,
     pub date_focus: Option<String>,
     pub salience_ring: Vec<EntityHandle>,
+    pub visible_ids: Vec<String>,
     pub working_sets: Vec<WorkingSet>,
     pub pending_draft: Option<PendingDraft>,
+    pub draft_choices: Vec<crate::result::Chip>,
     pub pending_proposal: Option<PendingProposal>,
     pub last_undo_summary: Option<String>,
+    pub last_undo_calls: Vec<ActCall>,
     pub last_reply: Option<String>,
     pub recent_turns: Vec<RecentTurn>,
     pub prev_money: Vec<String>,
@@ -172,6 +221,7 @@ impl SessionState {
     pub fn to_checkpoint(&self) -> TurnContextCheckpoint {
         let mut checkpoint = TurnContextCheckpoint {
             version: 1,
+            health_context: self.health_context,
             scope_app: self.scope_app.clone(),
             date_focus: self.date_focus.clone(),
             salience_ring: self
@@ -180,6 +230,7 @@ impl SessionState {
                 .take(SALIENCE_RING_CAP)
                 .cloned()
                 .collect(),
+            visible_ids: self.visible_ids.clone(),
             working_sets: self
                 .working_sets
                 .iter()
@@ -189,6 +240,8 @@ impl SessionState {
                 .cloned()
                 .collect(),
             last_reply: self.last_reply.clone(),
+            last_undo_calls: self.last_undo_calls.clone(),
+            last_undo_summary: self.last_undo_summary.clone(),
             recent_turns: self
                 .recent_turns
                 .iter()
@@ -205,17 +258,25 @@ impl SessionState {
     #[must_use]
     pub fn from_checkpoint(mut checkpoint: TurnContextCheckpoint) -> Self {
         checkpoint.sanitize_for_storage();
+        let prev_money = checkpoint
+            .last_reply
+            .as_deref()
+            .map_or_else(Vec::new, crate::ground::prior_money);
         Self {
+            health_context: checkpoint.health_context,
             scope_app: checkpoint.scope_app,
             date_focus: checkpoint.date_focus,
             salience_ring: checkpoint.salience_ring,
+            visible_ids: checkpoint.visible_ids,
             working_sets: checkpoint.working_sets,
             pending_draft: None,
+            draft_choices: Vec::new(),
             pending_proposal: None,
-            last_undo_summary: None,
+            last_undo_summary: checkpoint.last_undo_summary,
+            last_undo_calls: checkpoint.last_undo_calls,
             last_reply: checkpoint.last_reply,
             recent_turns: checkpoint.recent_turns,
-            prev_money: Vec::new(),
+            prev_money,
             ocr_retention: Vec::new(),
             turn_count: 0,
         }
@@ -266,16 +327,28 @@ impl SessionState {
         if set.entity_ids.len() > WORKING_SET_ID_CAP {
             set.entity_ids.truncate(WORKING_SET_ID_CAP);
         }
-        let handle = if set.handle.starts_with("@s") && set.handle.len() > 2 {
+        let indices = || {
+            self.working_sets
+                .iter()
+                .filter_map(|s| s.handle.strip_prefix("@s")?.parse::<u32>().ok())
+        };
+        let handle = if set
+            .handle
+            .strip_prefix("@s")
+            .and_then(|s| s.parse::<u32>().ok())
+            .is_some_and(|i| i > 0 && set.handle == format!("@s{i}"))
+        {
             set.handle.clone()
         } else {
-            let next_idx = self
-                .working_sets
-                .iter()
-                .filter_map(|s| s.handle.strip_prefix("@s")?.parse::<usize>().ok())
+            let next_idx = indices()
                 .max()
                 .unwrap_or(0)
-                + 1;
+                .checked_add(1)
+                .unwrap_or_else(|| {
+                    (1..)
+                        .find(|i| !indices().any(|used| used == *i))
+                        .unwrap_or(1)
+                });
             format!("@s{next_idx}")
         };
         set.handle.clone_from(&handle);
@@ -328,12 +401,20 @@ impl SessionState {
             self.recent_turns.drain(0..drain);
         }
         if !assistant.trim().is_empty() {
-            self.last_reply = Some(truncate_chars(assistant, 240));
-            self.prev_money = extract_prev_money(assistant);
+            self.last_reply = Some(assistant.to_owned());
+            self.prev_money = crate::ground::prior_money(assistant);
         }
         let min_turn = self.turn_count.saturating_sub(OCR_RETENTION_TURNS - 1);
         self.ocr_retention
             .retain(|entry| entry.turn_index >= min_turn);
+    }
+
+    pub fn replace_recent_reply(&mut self, reply: &str) {
+        if let Some(turn) = self.recent_turns.last_mut() {
+            turn.assistant = truncate_chars(reply, 200);
+            self.last_reply = Some(reply.to_owned());
+            self.prev_money = crate::ground::prior_money(reply);
+        }
     }
 
     pub fn promote_committed(&mut self, entities: Vec<EntityHandle>, undo_summary: String) {
@@ -347,6 +428,8 @@ impl SessionState {
         }
         self.pending_proposal = None;
         self.pending_draft = None;
+        self.draft_choices.clear();
+        self.last_undo_calls.clear();
         self.last_undo_summary = Some(truncate_chars(&undo_summary, 120));
     }
 
@@ -359,10 +442,19 @@ impl SessionState {
         }
     }
 
+    #[must_use]
+    pub fn pending_calls(&self) -> Option<&[ActCall]> {
+        self.pending_proposal
+            .as_ref()
+            .map(|p| p.calls.as_slice())
+            .or_else(|| self.pending_draft.as_ref().map(|d| d.calls.as_slice()))
+    }
+
     pub fn retract_pending(&mut self) -> bool {
         let had = self.pending_proposal.is_some() || self.pending_draft.is_some();
         self.pending_proposal = None;
         self.pending_draft = None;
+        self.draft_choices.clear();
         had
     }
 
@@ -378,21 +470,29 @@ impl SessionState {
             out.push_str(" @d_focus=");
             out.push_str(&vault_text(date));
         }
-        if let Some(proposal) = &self.pending_proposal {
-            let ops: Vec<&str> = proposal.calls.iter().map(|c| c.op.as_str()).collect();
+        if let Some(calls) = self.pending_calls() {
+            let ops: Vec<&str> = calls.iter().map(|c| c.op.as_str()).collect();
             out.push_str(" PENDING=@p0(");
             out.push_str(&vault_text(&ops.join(";")));
             out.push(')');
         }
-        if let Some(undo) = &self.last_undo_summary {
+        if let Some(undo) = &self.last_undo_summary
+            && !self.last_undo_calls.is_empty()
+        {
             out.push_str(" UNDO=@u0(");
             out.push_str(&vault_text(undo));
             out.push(')');
         }
-        if let Some(reply) = &self.last_reply {
-            out.push_str(" REPLY=@reply1(");
-            out.push_str(&vault_text(&truncate_chars(reply, 80)));
-            out.push(')');
+        if let Some(draft) = &self.pending_draft {
+            out.push_str(" MISSING=");
+            out.push_str(&vault_text(&draft.missing_slots.join(",")));
+        }
+        if self
+            .last_reply
+            .as_ref()
+            .is_some_and(|reply| !reply.is_empty())
+        {
+            out.push_str(" REPLY=@reply1");
         }
         out.push('\n');
 
@@ -436,34 +536,6 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
-fn extract_prev_money(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let ch = bytes[i] as char;
-        if ch == '$' {
-            let start = i + 1;
-            let mut end = start;
-            while end < bytes.len()
-                && (bytes[end].is_ascii_digit() || bytes[end] == b'.' || bytes[end] == b',')
-            {
-                end += 1;
-            }
-            if end > start {
-                let num = text[start..end].replace(',', "");
-                if let Ok(val) = num.parse::<f64>() {
-                    found.push(format!("{val:.2} USD"));
-                }
-            }
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,6 +543,7 @@ mod tests {
     #[test]
     fn checkpoint_strips_locker_and_stays_under_one_kilobyte() {
         let mut state = SessionState {
+            health_context: true,
             scope_app: Some("locker".to_owned()),
             date_focus: Some("2026-12-01".to_owned()),
             ..SessionState::default()
@@ -511,6 +584,7 @@ mod tests {
         assert!(bytes.len() <= MAX_CHECKPOINT_BYTES, "len={}", bytes.len());
         let restored = TurnContextCheckpoint::from_json_bytes(&bytes).expect("deserialize");
         assert_eq!(restored.scope_app, None);
+        assert!(restored.health_context);
         assert!(
             restored
                 .salience_ring

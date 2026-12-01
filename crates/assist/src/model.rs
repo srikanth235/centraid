@@ -112,6 +112,47 @@ pub trait Model: Send + Sync {
         on_token: &mut dyn FnMut(&str),
     ) -> Result<GenerateOutput, ModelError>;
 
+    /// Decodes a distinct second choice at the decision token, if the grammar allows one.
+    ///
+    /// # Errors
+    /// Returns a generation error under the same conditions as [Self::generate].
+    fn alternate(&self, _request: &GenerateRequest) -> Result<Option<GenerateOutput>, ModelError> {
+        Ok(None)
+    }
+
+    /// Names the cached prefix for the actual loaded weights and adapter scale.
+    fn cartridge_key(&self, _prefix: &str, _mode: LoraMode) -> Option<KvCartridgeKey> {
+        None
+    }
+
+    /// Averages the input embedding rows for the model's tokens in a word.
+    fn token_embedding(&self, _word: &str) -> Option<Vec<f32>> {
+        None
+    }
+
+    /// Context length negotiated with the loaded backend.
+    fn context_capacity(&self) -> Option<usize> {
+        None
+    }
+
+    /// Counts the same tokens that prefill consumes, including control tokens.
+    fn token_count(&self, _text: &str) -> Option<usize> {
+        None
+    }
+
+    /// Captures native token IDs for export parity, including a sampled end token.
+    ///
+    /// # Errors
+    /// Returns an error when this backend cannot expose its token stream.
+    fn generate_with_ids(
+        &self,
+        _request: &GenerateRequest,
+    ) -> Result<(GenerateOutput, Vec<i32>), ModelError> {
+        Err(ModelError::Engine(
+            "this engine does not expose generated token IDs".into(),
+        ))
+    }
+
     /// Whether the multimodal vision projector (`mmproj`) is currently attached.
     fn has_vision(&self) -> bool;
 
