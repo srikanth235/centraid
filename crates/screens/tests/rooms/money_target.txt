@@ -2,7 +2,7 @@ room sheet key="money/target/01900000-0000-7000-8000-000000000201/2026-11"
   header title="Groceries target" subtitle="November 2026"
   ready
     figure
-      column "Six months averaged" "$11.66"
+      column "Six months averaged" "$12.00"
       column "Spent so far" "$124.50"
       column "Carried in" "$30.00"
     section #section/target

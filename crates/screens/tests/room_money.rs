@@ -1056,7 +1056,7 @@ fn a_spending_category_opens_its_target_with_average_spent_and_carry() {
         "{text}"
     );
     assert!(
-        text.contains("column \"Six months averaged\" \"$11.66\""),
+        text.contains("column \"Six months averaged\" \"$12.00\""),
         "{text}"
     );
     assert!(
@@ -1083,7 +1083,7 @@ fn a_spending_category_opens_its_target_with_average_spent_and_carry() {
     let averaged = send(&handle, target.instance, tap("target/average")).remove(0);
     let averaged_text = snapshot::render(averaged.room.as_ref().unwrap());
     assert!(
-        averaged_text.contains("money #field/amount \"Each month\" \"$11.66\""),
+        averaged_text.contains("money #field/amount \"Each month\" \"$12.00\""),
         "{averaged_text}"
     );
     let saved = send(&handle, target.instance, tap("form/save")).remove(0);
@@ -1091,7 +1091,7 @@ fn a_spending_category_opens_its_target_with_average_spent_and_carry() {
     assert_eq!(saved_line.sentence, "Target saved");
     let november = budget_rows(&handle);
     assert_eq!(november.len(), 1);
-    assert_eq!(november[0].amount_minor, 1166);
+    assert_eq!(november[0].amount_minor, 1200);
     assert!(november[0].carry);
 
     let again = open(

@@ -1678,10 +1678,11 @@ impl RoomScreen for TargetSheet {
             Ok(month) => month,
             Err(refused) => return self.failed(b, &refused.0),
         };
-        self.average = history
+        let unit = 10_i64.pow(u32::from(fmt_money::minor_units(&currency)));
+        let total = history
             .iter()
-            .fold(0_i64, |sum, month| sum.saturating_add(month.spent))
-            / i64::from(TARGET_HISTORY);
+            .fold(0_i64, |sum, month| sum.saturating_add(month.spent));
+        self.average = (total / i64::from(TARGET_HISTORY)).saturating_add(unit / 2) / unit * unit;
         self.had_target = this.budget.is_some();
         let amount = *self
             .amount
