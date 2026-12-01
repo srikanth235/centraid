@@ -138,4 +138,5 @@ locker.totp_code,locker,totp_code,,locker.totp_code,one,,none,owner,handoff:reve
 locker.export,locker,export,,locker.export,one,,none,owner,handoff:owner_check
 follow.stop,follow,stop,,follow.stop,one,,none,outlined,handoff:open
 follow.take_stated,follow,take_stated,,follow.take_stated,one,,restore,none,handoff:open
+thread.rename,thread,rename,,thread.rename,one,,restore,none,handoff:open
 thread.clear,thread,clear,,thread.clear,one,,none,outlined,handoff:destructive
