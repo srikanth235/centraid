@@ -1069,3 +1069,51 @@ fn the_home_reminders_widget_counts_what_today_counts() {
         "Home's Reminders widget counts Today's {today}: {home}"
     );
 }
+
+#[test]
+fn calendar_list_reads_like_its_board() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let root = open(&handle, "calendar", "calendar", true);
+    let list = send(&handle, root.instance, tap("key/view/menu/list")).remove(0);
+    let room = room_of(&list);
+    let header = room.header.as_ref().expect("a header");
+    assert!(
+        header.lead.is_some(),
+        "List has the month chip, as Day does"
+    );
+    assert_eq!(header.subtitle, "From today");
+    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
+        panic!("the list is ready")
+    };
+    assert!(
+        !ready
+            .blocks
+            .iter()
+            .any(|block| matches!(block.kind, Some(wire::room_block::Kind::CalendarGrid(_)))),
+        "no empty canvas sits above the first day (L-10)"
+    );
+    let today = ready
+        .blocks
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) => Some(section),
+            _ => None,
+        })
+        .expect("the first day");
+    assert_eq!(today.style, wire::RoomSectionStyle::Day as i32);
+    let titles: Vec<&str> = today
+        .blocks
+        .iter()
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Row(row)) => Some(row.title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        titles.first().copied(),
+        Some("Send invoice"),
+        "all-day items lead the day: {titles:?}"
+    );
+}

@@ -75,7 +75,7 @@ pub fn week_days(anchor: &str) -> Vec<String> {
 /// Day and Week wear the month chip and the layout key instead of the title and the view pill.
 #[must_use]
 pub fn has_calendar_header(lens: &str) -> bool {
-    matches!(lens, "day" | "week")
+    matches!(lens, "day" | "week" | "list")
 }
 
 /// "‹ November": where the Day or Week is, and the way up to its month.

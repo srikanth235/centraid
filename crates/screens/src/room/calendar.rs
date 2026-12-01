@@ -1458,7 +1458,7 @@ impl RoomScreen for CalendarRoot {
         let create_selector_id = blocks::canvas(&mut b.sel, "cal/grid", "cal:canvas");
 
         let list_view = lens == "list";
-        let mut grid = wire::RoomCalendarGrid {
+        let grid = wire::RoomCalendarGrid {
             view: view_enum(&lens) as i32,
             anchor_day: anchor.clone(),
             days: if list_view { Vec::new() } else { grid_days },
@@ -1500,14 +1500,13 @@ impl RoomScreen for CalendarRoot {
                 if date.as_str() < first_day.as_str() || date.as_str() > last_day.as_str() {
                     continue;
                 }
-                let time = if event.timing == "all-day" {
-                    words::all_day_label(EN)
+                let (order, time) = if event.timing == "all-day" {
+                    (0, words::all_day_label(EN))
                 } else {
                     local_wall(b.door, &event.starts, &event.timing)
                         .as_deref()
                         .and_then(time_minutes)
-                        .map(|(_, label)| label)
-                        .unwrap_or_default()
+                        .map_or((1, String::new()), |(minute, label)| (minute + 1, label))
                 };
                 let selector_id = occurrence_key
                     .as_ref()
@@ -1517,7 +1516,7 @@ impl RoomScreen for CalendarRoot {
                     None => time,
                 };
                 list_rows.push((
-                    date.clone(),
+                    (date.clone(), order),
                     selector_id.clone(),
                     "event",
                     event.title.clone(),
@@ -1540,14 +1539,17 @@ impl RoomScreen for CalendarRoot {
                     continue;
                 }
                 let id = task.id.clone();
-                let label = task
+                let (order, label) = task
                     .due_timing
                     .as_deref()
                     .filter(|_| task.due_timing.as_deref() != Some("all-day"))
                     .and_then(|_| time_minutes(&local_due))
-                    .map_or_else(|| words::all_day_label(EN), |(_, time)| time);
+                    .map_or_else(
+                        || (0, words::all_day_label(EN)),
+                        |(minute, time)| (minute + 1, time),
+                    );
                 list_rows.push((
-                    date.to_owned(),
+                    (date.to_owned(), order),
                     id.clone(),
                     "task",
                     task.title.clone(),
@@ -1581,9 +1583,9 @@ impl RoomScreen for CalendarRoot {
             Vec::new()
         };
         let selected_count = shared::selected_count(EN, picked.len() as u64);
-        list_rows.sort_by(|a, b| (&a.0, &a.4).cmp(&(&b.0, &b.4)));
+        list_rows.sort_by(|a, b| (&a.0, &a.3).cmp(&(&b.0, &b.3)));
         let mut day_sections: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
-        for (date, id, _kind, title, meta, open) in list_rows {
+        for ((date, _), id, _kind, title, meta, open) in list_rows {
             if day_sections.last().is_none_or(|(day, _)| *day != date) {
                 day_sections.push((date.clone(), Vec::new()));
             }
@@ -1606,10 +1608,11 @@ impl RoomScreen for CalendarRoot {
         let mut content = Vec::new();
         let holds = first::holds(b, "event");
         if holds {
-            if list_view && day_sections.is_empty() {
-                grid.empty_line = words::list_empty(EN);
+            if !list_view {
+                content.push(blocks::calendar_grid(grid));
+            } else if day_sections.is_empty() {
+                content.push(blocks::prose(&words::list_empty(EN)));
             }
-            content.push(blocks::calendar_grid(grid));
             for (date, rows) in day_sections {
                 content.push(
                     blocks::section(
@@ -1617,6 +1620,7 @@ impl RoomScreen for CalendarRoot {
                         &format!("section/day/{date}"),
                         &crate::kit::civil::short_day(EN, &date),
                     )
+                    .style(wire::RoomSectionStyle::Day)
                     .blocks(rows)
                     .into_block(),
                 );
@@ -1656,6 +1660,9 @@ impl RoomScreen for CalendarRoot {
                 &words::view_label(EN),
                 layout,
             );
+            if list_view {
+                frame = frame.subtitle(&period.range_label);
+            }
         } else if holds {
             frame = frame.subtitle(&period.scope);
         }
