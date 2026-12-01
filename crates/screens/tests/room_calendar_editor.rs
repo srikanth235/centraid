@@ -1,0 +1,410 @@
+//! The event editor, custom repeat and calendar style as their boards draw them (#1214 CA-6,
+//! CA-7, O-11, CustomRepeat): two reminders longest first, Show as, Travel time, Joining link,
+//! a custom rule built from its sheet, and a calendar's eight colours and icon.
+
+use std::sync::Arc;
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_core::{Core, CoreConfig, Handle};
+use centraid_domain::apps::{calendar as reads, entity as entity_reads};
+use centraid_domain::read::{Args, Reader};
+use centraid_screens::room::snapshot;
+use centraid_vault::clock::{FixedClock, SeededIds};
+use serde_json::json;
+
+const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon abandon abandon abandon abandon abandon abandon \
+                     abandon abandon abandon abandon abandon abandon abandon art";
+const NOW: i64 = 1_781_517_600_000;
+const EVENT: &str = "01900000-0000-7000-8000-000000000741";
+const CALENDAR: &str = "01900000-0000-7000-8000-000000000742";
+
+fn phone(dir: &std::path::Path) -> Handle {
+    let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
+        .expect("the vector parses")
+        .seed();
+    let handle = Core::open(
+        CoreConfig::new(dir.join("vault.db"))
+            .with_seed(seed, 0)
+            .with_clock(
+                Arc::new(FixedClock::at(NOW)),
+                Arc::new(SeededIds::new("calendar-editor")),
+            ),
+    )
+    .expect("the core opens");
+    handle
+        .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
+        .expect("it founds");
+    centraid_screens::attach(&handle);
+    for (name, input) in [
+        (
+            "container.create",
+            json!({ "id": CALENDAR, "kind": "calendar", "title": "Work", "color": "petrol" }),
+        ),
+        (
+            "event.propose",
+            json!({
+                "id": EVENT, "title": "Design review", "calendar_id": CALENDAR,
+                "starts": "2026-11-04T09:30:00.000Z", "ends": "2026-11-04T10:30:00.000Z",
+                "timing": "zoned", "zone": "Asia/Kolkata", "reminders": [30, 10],
+                "travel_min": 15
+            }),
+        ),
+    ] {
+        let outcome = handle.command(name, &input, name).expect("command runs");
+        assert_eq!(
+            outcome.status,
+            centraid_vault::CommandStatus::Executed,
+            "{name}: {:?}",
+            outcome.reason
+        );
+    }
+    handle
+}
+
+fn reader(handle: &Handle) -> Reader {
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("vault path");
+    Reader::open(path).expect("reader")
+}
+
+fn event(handle: &Handle, id: &str) -> reads::EventDetail {
+    reader(handle)
+        .run(&reads::BY_ID, &Args::new().text("id", id))
+        .expect("event read")
+        .rows
+        .into_iter()
+        .next()
+        .expect("the event is there")
+}
+
+fn reminders(handle: &Handle, id: &str) -> Vec<i64> {
+    let mut leads: Vec<i64> = reader(handle)
+        .run(&reads::REMINDERS, &Args::new().text("event_id", id))
+        .expect("reminders read")
+        .rows
+        .into_iter()
+        .map(|row| row.offset_min)
+        .collect();
+    leads.sort_unstable_by(|a, b| b.cmp(a));
+    leads
+}
+
+fn titled(handle: &Handle, title: &str) -> reads::EventDetail {
+    let reader = reader(handle);
+    let mut args = Args::new().text("kind", "event");
+    loop {
+        let answer = reader
+            .run(&entity_reads::TITLES_BY_KIND_PAGE, &args)
+            .expect("titles read");
+        if let Some(row) = answer.rows.iter().find(|row| row.title == title) {
+            return event(handle, &row.id);
+        }
+        let next = answer.next.expect("the event is made");
+        args = Args::new().text("kind", "event").after(next);
+    }
+}
+
+fn call(handle: &Handle, kind: wire::room_request::Kind) -> Vec<wire::RoomShown> {
+    let answer = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(kind),
+            })),
+        })
+        .expect("room call answers")
+        .kind
+        .expect("an answer");
+    match answer {
+        wire::response::Kind::Room(response) => response.shown,
+        other => panic!("not a room response: {other:?}"),
+    }
+}
+
+fn open(handle: &Handle, key: &str) -> wire::RoomShown {
+    call(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: key.to_owned(),
+            tab: "calendar".to_owned(),
+            root: true,
+            time_zone: "Asia/Kolkata".to_owned(),
+            ..Default::default()
+        }),
+    )
+    .remove(0)
+}
+
+fn send(handle: &Handle, instance: u64, kind: wire::room_event::Kind) -> Vec<wire::RoomShown> {
+    call(
+        handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent { kind: Some(kind) }),
+        }),
+    )
+}
+
+fn change(selector: &str, seq: u64, value: wire::room_change::Value) -> wire::room_event::Kind {
+    wire::room_event::Kind::Change(wire::RoomChange {
+        selector_id: selector.to_owned(),
+        seq,
+        value: Some(value),
+    })
+}
+
+fn text(name: &str, seq: u64, value: &str) -> wire::room_event::Kind {
+    change(
+        &format!("field/{name}"),
+        seq,
+        wire::room_change::Value::Text(value.to_owned()),
+    )
+}
+
+fn moment(name: &str, value: &str) -> wire::room_event::Kind {
+    change(
+        &format!("field/{name}"),
+        1,
+        wire::room_change::Value::Moment(value.to_owned()),
+    )
+}
+
+fn option(name: &str, value: &str) -> wire::room_event::Kind {
+    change(
+        &format!("field/{name}"),
+        1,
+        wire::room_change::Value::Option(value.to_owned()),
+    )
+}
+
+fn tap(selector: &str) -> wire::room_event::Kind {
+    wire::room_event::Kind::Tap(wire::RoomTap {
+        selector_id: selector.to_owned(),
+    })
+}
+
+fn render(shown: &wire::RoomShown) -> String {
+    snapshot::render(shown.room.as_ref().expect("room"))
+}
+
+#[test]
+fn the_editor_draws_the_board_rows() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    for key in [
+        "calendar/new".to_owned(),
+        format!("calendar/event/{EVENT}/edit"),
+    ] {
+        let page = render(&open(&handle, &key));
+        for field in [
+            "#field/repeat",
+            "#field/calendar_id",
+            "#field/location",
+            "#field/alert",
+            "#field/alert2",
+            "#field/busy",
+            "#field/zone",
+            "#field/travel",
+            "#field/url",
+        ] {
+            assert!(page.contains(field), "{key}: no {field}\n{page}");
+        }
+        for words in [
+            "Reminder",
+            "Second reminder",
+            "Show as",
+            "Travel time",
+            "Joining link",
+        ] {
+            assert!(page.contains(words), "{key}: no {words:?}\n{page}");
+        }
+    }
+    let edit = render(&open(&handle, &format!("calendar/event/{EVENT}/edit")));
+    for value in [
+        "30 min before",
+        "10 min before",
+        "15 min before",
+        "Kolkata, Asia",
+    ] {
+        assert!(edit.contains(value), "the edit loads {value:?}\n{edit}");
+    }
+}
+
+#[test]
+fn a_new_event_saves_two_reminders_longest_first_show_as_travel_and_link() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let form = open(&handle, "calendar/new");
+    let _ = send(&handle, form.instance, text("title", 1, "Dentist"));
+    let _ = send(&handle, form.instance, option("alert", "10"));
+    let _ = send(&handle, form.instance, option("alert2", "60"));
+    let _ = send(&handle, form.instance, option("busy", "free"));
+    let _ = send(&handle, form.instance, option("travel", "30"));
+    let _ = send(
+        &handle,
+        form.instance,
+        text("url", 1, "https://meet.example/abc"),
+    );
+    let _ = send(&handle, form.instance, tap("form/save"));
+
+    let saved = titled(&handle, "Dentist");
+    assert!(!saved.busy, "Show as Free");
+    assert_eq!(saved.travel_min, Some(30));
+    assert_eq!(saved.url.as_deref(), Some("https://meet.example/abc"));
+    assert_eq!(reminders(&handle, &saved.id), vec![60, 10]);
+}
+
+#[test]
+fn an_edit_keeps_the_second_reminder_and_travel_time_it_did_not_touch() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let form = open(&handle, &format!("calendar/event/{EVENT}/edit"));
+    let _ = send(&handle, form.instance, option("alert", "60"));
+    let _ = send(&handle, form.instance, tap("form/save"));
+    assert_eq!(reminders(&handle, EVENT), vec![60, 10]);
+    let saved = event(&handle, EVENT);
+    assert_eq!(saved.travel_min, Some(15));
+    assert!(saved.busy);
+
+    let form = open(&handle, &format!("calendar/event/{EVENT}/edit"));
+    let _ = send(&handle, form.instance, option("travel", "none"));
+    let _ = send(&handle, form.instance, option("alert2", "none"));
+    let _ = send(&handle, form.instance, tap("form/save"));
+    assert_eq!(event(&handle, EVENT).travel_min, None);
+    assert_eq!(reminders(&handle, EVENT), vec![60]);
+}
+
+#[test]
+fn an_edit_moves_the_event_to_another_time_zone_keeping_its_wall_time() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let form = open(&handle, &format!("calendar/event/{EVENT}/edit"));
+    let _ = send(&handle, form.instance, option("zone", "Europe/London"));
+    let _ = send(&handle, form.instance, tap("form/save"));
+    let saved = event(&handle, EVENT);
+    assert_eq!(saved.zone.as_deref(), Some("Europe/London"));
+    assert_eq!(saved.starts, "2026-11-04T15:00:00.000Z");
+}
+
+#[test]
+fn custom_repeat_builds_its_rule_and_summary() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let form = open(&handle, "calendar/new");
+    let _ = send(&handle, form.instance, text("title", 1, "Standup"));
+    let _ = send(&handle, form.instance, moment("starts", "2026-06-15T09:00"));
+    let sheet = send(&handle, form.instance, option("repeat", "custom"));
+    let page = render(sheet.last().expect("the sheet"));
+    for part in [
+        "Custom repeat",
+        "#field/freq",
+        "#field/interval",
+        "#field/repeat_ends",
+    ] {
+        assert!(page.contains(part), "no {part}\n{page}");
+    }
+    let _ = send(&handle, form.instance, option("freq", "weekly"));
+    let _ = send(&handle, form.instance, text("interval", 1, "2"));
+    // The sheet opens on the start's weekday, Monday; Friday joins it.
+    let _ = send(&handle, form.instance, option("weekday", "FR"));
+    let _ = send(&handle, form.instance, option("repeat_ends", "on"));
+    let shown = send(&handle, form.instance, moment("until", "2026-12-31"));
+    let page = render(shown.last().expect("the sheet"));
+    assert!(
+        page.contains("Every 2 weeks on Monday and Friday, until Thursday 31 December 2026"),
+        "{page}"
+    );
+    let back = send(&handle, form.instance, tap("key/done"));
+    let page = render(back.last().expect("the editor"));
+    assert!(
+        page.contains("#field/title"),
+        "Done returns to the editor\n{page}"
+    );
+    let _ = send(&handle, form.instance, tap("form/save"));
+
+    let saved = titled(&handle, "Standup");
+    assert_eq!(
+        saved.rule.as_deref(),
+        Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261231")
+    );
+}
+
+#[test]
+fn custom_repeat_ends_after_a_count() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let form = open(&handle, "calendar/new");
+    let _ = send(&handle, form.instance, text("title", 1, "Course"));
+    let _ = send(&handle, form.instance, option("repeat", "custom"));
+    let _ = send(&handle, form.instance, option("freq", "daily"));
+    let _ = send(&handle, form.instance, option("repeat_ends", "after"));
+    let _ = send(&handle, form.instance, text("count", 1, "5"));
+    let _ = send(&handle, form.instance, tap("key/done"));
+    let _ = send(&handle, form.instance, tap("form/save"));
+    assert_eq!(
+        titled(&handle, "Course").rule.as_deref(),
+        Some("FREQ=DAILY;COUNT=5")
+    );
+}
+
+#[test]
+fn a_new_calendar_and_an_edit_keep_their_colour_and_icon() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let form = open(&handle, "calendar/calendars/new");
+    let page = render(&form);
+    for part in [
+        "#field/color",
+        "#field/glyph",
+        "Indigo",
+        "Orchid",
+        "No icon",
+        "Create",
+    ] {
+        assert!(page.contains(part), "no {part}\n{page}");
+    }
+    let _ = send(&handle, form.instance, text("title", 1, "Garden"));
+    let _ = send(&handle, form.instance, option("color", "indigo"));
+    let _ = send(&handle, form.instance, option("glyph", "Plant"));
+    let _ = send(&handle, form.instance, tap("form/save"));
+    let garden = reader(&handle)
+        .run(&reads::CALENDARS, &Args::new())
+        .expect("calendars read")
+        .rows
+        .into_iter()
+        .find(|row| row.title == "Garden")
+        .expect("the calendar is made");
+    assert_eq!(garden.color.as_deref(), Some("indigo"));
+    assert_eq!(garden.icon.as_deref(), Some("Plant"));
+
+    let form = open(&handle, &format!("calendar/calendar/{CALENDAR}/edit"));
+    let page = render(&form);
+    assert!(page.contains("Move to trash"), "{page}");
+    let _ = send(&handle, form.instance, option("glyph", "Star"));
+    let _ = send(&handle, form.instance, tap("form/save"));
+    let work = reader(&handle)
+        .run(&reads::CALENDAR_BY_ID, &Args::new().text("id", CALENDAR))
+        .expect("calendar read")
+        .rows
+        .into_iter()
+        .next()
+        .expect("still there");
+    assert_eq!(work.icon.as_deref(), Some("Star"));
+    assert_eq!(work.color.as_deref(), Some("petrol"));
+}
+
+#[test]
+fn the_event_detail_is_one_card_with_its_repeat_chip_and_new_facts() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let page = render(&open(&handle, &format!("calendar/event/{EVENT}")));
+    for part in [
+        "Wednesday 4 November · 15:00–16:00",
+        "Show as",
+        "Travel time",
+        "15 min before",
+    ] {
+        assert!(page.contains(part), "no {part}\n{page}");
+    }
+}

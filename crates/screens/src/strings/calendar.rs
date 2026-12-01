@@ -93,7 +93,6 @@ catalog! {
     plain field_url = ("Link", "Link");
     plain field_notes = ("Notes", "Notes");
     plain field_repeat = ("Repeat", "Repeat");
-    plain field_alert = ("Alert", "Alert");
     plain field_guest = ("Guest", "Guest");
     plain field_guest_hint = ("Invite by email address", "Invite by email address");
     plain field_guest_person_search = ("Find a person", "Find a person");
@@ -111,12 +110,14 @@ catalog! {
     plain repeat_yearly = ("Yearly", "Yearly");
     plain repeat_every = ("Every {interval} {unit}", "Every {interval} {unit}");
     plain repeat_on_weekdays = ("on {weekdays}", "on {weekdays}");
-    plain repeat_on_month_days = ("on day {days}", "on day {days}");
+    plain repeat_on_month_days = ("on the {days}", "on the {days}");
+    plain repeat_every_single = ("Every {unit}", "Every {unit}");
+    plain list_and = ("{rest} and {last}", "{rest} and {last}");
     plain repeat_on_year_days = ("on day {days} of the year", "on day {days} of the year");
     plain repeat_in_months = ("in {months}", "in {months}");
     plain repeat_in_weeks = ("in week {weeks}", "in week {weeks}");
     plain repeat_positions = ("at position {positions}", "at position {positions}");
-    plain repeat_through = ("through {date}", "through {date}");
+    plain repeat_through = ("until {date}", "until {date}");
     plain repeat_week_begins = ("week begins {day}", "week begins {day}");
     plain repeat_month_last_day = ("on the last day of the month", "on the last day of the month");
     plain repeat_last_weekday = ("the last {weekday}", "the last {weekday}");
@@ -126,10 +127,8 @@ catalog! {
     counted repeat_occurrences = ("for 1 occurrence", "for {n} occurrences");
     plain alert_none = ("None", "None");
     plain alert_at_time = ("At time", "At time");
-    plain alert_15_min = ("15 min before", "15 min before");
     plain alert_1_hour = ("1 hour before", "1 hour before");
     plain alert_1_day = ("1 day before", "1 day before");
-    plain alert_custom = ("Custom alerts", "Custom alerts");
     plain alert_before_minutes = ("{minutes} min before", "{minutes} min before");
     plain section_details = ("Details", "Details");
     plain section_guests = ("Guests", "Guests");
@@ -143,11 +142,8 @@ catalog! {
     plain section_notes = ("Notes", "Notes");
     plain section_mentioned = ("Mentioned in", "Mentioned in");
     plain earlier_versions_label = ("Earlier versions", "Earlier versions");
-    plain fact_when = ("When", "When");
     plain fact_calendar = ("Calendar", "Calendar");
     plain fact_location = ("Location", "Location");
-    plain fact_url = ("Link", "Link");
-    plain fact_repeat = ("Repeats", "Repeats");
     plain fact_status = ("Status", "Status");
     plain fact_snoozed = ("Snoozed until", "Snoozed until");
     plain action_edit = ("Edit", "Edit");
@@ -190,10 +186,39 @@ catalog! {
     plain field_calendar_name = ("Name", "Name");
     plain field_calendar_name_hint = ("Calendar name", "Calendar name");
     plain field_color = ("Color", "Color");
-    plain color_blue = ("Blue", "Blue");
-    plain color_petrol = ("Petrol", "Petrol");
-    plain color_mustard = ("Mustard", "Mustard");
-    plain color_raspberry = ("Raspberry", "Raspberry");
+    plain field_icon = ("Icon", "Icon");
+    plain icon_none = ("No icon", "No icon");
+    plain calendar_create = ("Create", "Create");
+    plain calendar_phone_note = ("Read from your phone. To delete it, stop reading Phone calendars first.", "Read from your phone. To delete it, stop reading Phone calendars first.");
+    plain field_repeats = ("Repeats", "Repeats");
+    plain repeats_chip = ("Repeats {rule}", "Repeats {rule}");
+    plain field_reminder = ("Reminder", "Reminder");
+    plain field_reminder_second = ("Second reminder", "Second reminder");
+    plain reminder_no_time_hint = ("No alert will sound because no time is set", "No alert will sound because no time is set");
+    plain alert_2_hours = ("2 hours before", "2 hours before");
+    plain alert_2_days = ("2 days before", "2 days before");
+    plain field_show_as = ("Show as", "Show as");
+    plain show_busy = ("Busy", "Busy");
+    plain show_free = ("Free", "Free");
+    plain field_travel = ("Travel time", "Travel time");
+    plain field_joining_link = ("Joining link", "Joining link");
+    plain joining_link_hint = ("Paste a joining link", "Paste a joining link");
+    plain field_guests = ("Guests", "Guests");
+    plain custom_repeat_title = ("Custom repeat", "Custom repeat");
+    plain custom_repeat_done = ("Done", "Done");
+    plain field_frequency = ("Repeats", "Repeats");
+    plain field_every = ("Every", "Every");
+    counted unit_days = ("day", "days");
+    counted unit_weeks = ("week", "weeks");
+    counted unit_months = ("month", "months");
+    counted unit_years = ("year", "years");
+    plain field_on_days = ("On", "On");
+    plain field_repeat_ends = ("Ends", "Ends");
+    plain ends_never = ("Never", "Never");
+    plain ends_on_date = ("On a date", "On a date");
+    plain ends_after = ("After", "After");
+    plain field_until = ("End date", "End date");
+    counted field_count = ("time", "times");
 }
 
 /// A complete VoiceOver/TalkBack summary for a calendar day cell.
@@ -228,13 +253,18 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
     let Some(shape) = centraid_vault::time::rrule::shape(raw) else {
         return repeat_custom(locale);
     };
-    let (unit, every) = match shape.freq {
-        centraid_vault::time::rrule::Freq::Daily => ("days", repeat_daily(locale)),
-        centraid_vault::time::rrule::Freq::Weekly => ("weeks", repeat_weekly(locale)),
-        centraid_vault::time::rrule::Freq::Monthly => ("months", repeat_monthly(locale)),
-        centraid_vault::time::rrule::Freq::Yearly => ("years", repeat_yearly(locale)),
+    let (unit, single, every) = match shape.freq {
+        centraid_vault::time::rrule::Freq::Daily => ("days", "day", repeat_daily(locale)),
+        centraid_vault::time::rrule::Freq::Weekly => ("weeks", "week", repeat_weekly(locale)),
+        centraid_vault::time::rrule::Freq::Monthly => ("months", "month", repeat_monthly(locale)),
+        centraid_vault::time::rrule::Freq::Yearly => ("years", "year", repeat_yearly(locale)),
     };
-    let mut parts = vec![if shape.interval == 1 {
+    let week_start = centraid_vault::time::rrule::parse(raw).and_then(|rule| rule.wkst);
+    // "Every week on Wednesday" reads as one phrase; a week start in between breaks it apart.
+    let on_follows = week_start.is_none() && !shape.weekdays.is_empty();
+    let mut parts = vec![if shape.interval == 1 && on_follows {
+        super::fill(&repeat_every_single(locale), &[("unit", single)])
+    } else if shape.interval == 1 {
         every
     } else {
         super::fill(
@@ -242,7 +272,7 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
             &[("interval", &shape.interval.to_string()), ("unit", unit)],
         )
     }];
-    if let Some(week_start) = centraid_vault::time::rrule::parse(raw).and_then(|rule| rule.wkst) {
+    if let Some(week_start) = week_start {
         let day = match week_start {
             1 => super::shared::weekday_full_mon(locale),
             2 => super::shared::weekday_full_tue(locale),
@@ -284,11 +314,10 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
                     ),
                 }
             })
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<Vec<_>>();
         parts.push(super::fill(
             &repeat_on_weekdays(locale),
-            &[("weekdays", &labels)],
+            &[("weekdays", &and_list(locale, &labels))],
         ));
     }
     if !shape.month_days.is_empty() {
@@ -302,14 +331,13 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
                     if *day == -1 {
                         repeat_last_day_short(locale)
                     } else {
-                        day.to_string()
+                        ordinal_label(*day)
                     }
                 })
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<Vec<_>>();
             parts.push(super::fill(
                 &repeat_on_month_days(locale),
-                &[("days", &days)],
+                &[("days", &and_list(locale, &days))],
             ));
         }
     }
@@ -385,7 +413,23 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
             parts.push(super::fill(&repeat_through(locale), &[("date", &date)]));
         }
     }
+    if on_follows && parts.len() > 1 {
+        let on = parts.remove(1);
+        parts[0] = format!("{} {on}", parts[0]);
+    }
     parts.join(", ")
+}
+
+/// "Monday", "Monday and Friday", "Monday, Wednesday and Friday".
+fn and_list(locale: super::Locale, items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => super::fill(
+            &list_and(locale),
+            &[("rest", &rest.join(", ")), ("last", last)],
+        ),
+    }
 }
 
 fn ordinal_label(value: i64) -> String {
@@ -478,13 +522,34 @@ mod a11y_tests {
             calendar_repeat_rule(EN, "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH;WKST=SU;COUNT=6");
         assert_eq!(
             summary,
-            "Every 2 weeks, week begins Sunday, on Monday, Thursday, for 6 occurrences"
+            "Every 2 weeks, week begins Sunday, on Monday and Thursday, for 6 occurrences"
         );
         let month_end = calendar_repeat_rule(EN, "FREQ=MONTHLY;BYMONTHDAY=-1;UNTIL=20261231");
         assert_eq!(
             month_end,
-            "Monthly, on the last day of the month, through Thursday 31 December 2026"
+            "Monthly, on the last day of the month, until Thursday 31 December 2026"
         );
         assert!(!summary.contains("FREQ="));
+    }
+
+    #[test]
+    fn repeat_summary_reads_as_the_boards_draw_it() {
+        assert_eq!(
+            calendar_repeat_rule(EN, "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261231"),
+            "Every 2 weeks on Monday and Friday, until Thursday 31 December 2026"
+        );
+        assert_eq!(
+            calendar_repeat_rule(EN, "FREQ=WEEKLY;BYDAY=WE"),
+            "Every week on Wednesday"
+        );
+        assert_eq!(calendar_repeat_rule(EN, "FREQ=WEEKLY"), "Weekly");
+        assert_eq!(
+            calendar_repeat_rule(EN, "FREQ=MONTHLY;BYMONTHDAY=3"),
+            "Monthly, on the 3rd"
+        );
+        assert_eq!(
+            calendar_repeat_rule(EN, "FREQ=MONTHLY;BYMONTHDAY=1,15,-1"),
+            "Monthly, on the 1st, 15th and last day"
+        );
     }
 }

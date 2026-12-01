@@ -1745,9 +1745,9 @@ impl RoomScreen for NewSectionForm {
 
 /// The list colours the ListStyle board offers, in its order.
 /// A word the catalogue spells for a locale.
-type Word = fn(Locale) -> String;
+pub(super) type Word = fn(Locale) -> String;
 
-const LIST_COLORS: [(&str, Word); 8] = [
+pub(super) const LIST_COLORS: [(&str, Word); 8] = [
     ("blue", words::color_blue),
     ("mustard", words::color_mustard),
     ("violet", words::color_violet),
@@ -1759,7 +1759,7 @@ const LIST_COLORS: [(&str, Word); 8] = [
 ];
 
 /// The list icons the ListStyle board offers, in its order.
-const LIST_ICONS: [(&str, Word); 31] = [
+pub(super) const LIST_ICONS: [(&str, Word); 31] = [
     ("Beaker", words::icon_beaker),
     ("Bell", words::icon_bell),
     ("Bolt", words::icon_bolt),
