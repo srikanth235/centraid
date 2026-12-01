@@ -18,9 +18,10 @@ const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon aba
                      abandon abandon abandon abandon abandon abandon abandon art";
 const NOW: i64 = 1_795_687_200_000;
 const SOURCE: &str = "019a7711-2222-7222-8222-000000000101";
-const FIELD: &str = "019a7711-2222-7222-8222-000000000101:password";
+// The built-in field's id: `field_id_of(item, key)`, which a write checks it against.
+const FIELD: &str = "644f9a3e-4f61-897b-a704-3b5fd4fe4688";
 const DUPLICATE: &str = "019a7711-2222-7222-8222-000000000103";
-const DUPLICATE_FIELD: &str = "019a7711-2222-7222-8222-000000000103:password";
+const DUPLICATE_FIELD: &str = "ac692703-be44-8517-a537-6d761d06cb52";
 const SECRET: &str = "Locker-undo-secret-5v8q";
 
 fn phone(path: &std::path::Path) -> Handle {
@@ -233,12 +234,9 @@ fn seed_sealed_item(handle: &Handle, id: &str, field_id: &str) {
 
 fn secret_field_state(
     handle: &Handle,
+    item_id: &str,
     field_id: &str,
 ) -> Option<(centraid_domain::apps::locker::LockerFieldMeta, String)> {
-    let item_id = field_id
-        .split_once(':')
-        .map(|(item_id, _)| item_id)
-        .expect("field id has item prefix");
     let path = handle
         .with_vault(|vault| Ok(vault.path().to_owned()))
         .expect("vault path");
@@ -354,7 +352,7 @@ fn room_field_edit_and_remove_undo_restore_metadata_and_secret() {
     let handle = phone(dir.path());
     handle.locker_unlock().expect("unlock Locker");
     seed_sealed_item(&handle, SOURCE, FIELD);
-    let original = secret_field_state(&handle, FIELD).expect("sealed field row");
+    let original = secret_field_state(&handle, SOURCE, FIELD).expect("sealed field row");
 
     open(&handle, "locker", true);
     let manager = open(&handle, &format!("locker/item/{SOURCE}/fields"), false);
@@ -367,13 +365,13 @@ fn room_field_edit_and_remove_undo_restore_metadata_and_secret() {
     let edited_response = tap(&handle, &editor, "form/save");
     let manager = shown_at(&edited_response, &format!("locker/item/{SOURCE}/fields"));
     let edit_undo = assert_undo_status(&manager);
-    let edited = secret_field_state(&handle, FIELD).expect("edited field remains");
+    let edited = secret_field_state(&handle, SOURCE, FIELD).expect("edited field remains");
     assert_eq!(edited.0.label, "Primary password");
     assert_eq!(edited.0.value_set_at, original.0.value_set_at);
     assert_eq!(edited.1, SECRET, "the exact stored secret still decrypts");
     let after_edit_undo = tap(&handle, &manager, &edit_undo);
     let manager = shown_at(&after_edit_undo, &format!("locker/item/{SOURCE}/fields"));
-    let restored = secret_field_state(&handle, FIELD).expect("field restored");
+    let restored = secret_field_state(&handle, SOURCE, FIELD).expect("field restored");
     assert_eq!(
         restored.0, original.0,
         "all registered field metadata restored"
@@ -387,12 +385,12 @@ fn room_field_edit_and_remove_undo_restore_metadata_and_secret() {
     let manager = shown_at(&removed_response, &format!("locker/item/{SOURCE}/fields"));
     let remove_undo = assert_undo_status(&manager);
     assert!(
-        secret_field_state(&handle, FIELD).is_none(),
+        secret_field_state(&handle, SOURCE, FIELD).is_none(),
         "field was removed"
     );
     let after_remove_undo = tap(&handle, &manager, &remove_undo);
     let manager = shown_at(&after_remove_undo, &format!("locker/item/{SOURCE}/fields"));
-    let restored = secret_field_state(&handle, FIELD).expect("field restored");
+    let restored = secret_field_state(&handle, SOURCE, FIELD).expect("field restored");
     assert_eq!(
         restored.0, original.0,
         "all registered field metadata restored"
