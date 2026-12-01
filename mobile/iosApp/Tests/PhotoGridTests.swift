@@ -12,7 +12,7 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertEqual(PhotoGridMath.aspectRatio(for: 6000), 2.5, accuracy: 0.001)
     }
 
-    func testJustifiedRowsFillContainerWidthAndKeepTrailingRowNatural() {
+    func testEveryJustifiedRowFillsTheContainerWidth() {
         var tiles: [Centraid_Core_V1_RoomPhotoTile] = []
         for idx in 0..<5 {
             var tile = Centraid_Core_V1_RoomPhotoTile()
@@ -37,6 +37,9 @@ final class PhotoGridTests: XCTestCase {
 
         let lastRow = rows[rows.count - 1]
         XCTAssertLessThanOrEqual(lastRow.height, PhotoGridMath.targetRowHeight(for: .all))
+        let lastRowGaps = PhotoGridMath.tileGap * CGFloat(max(lastRow.items.count - 1, 0))
+        let lastRowSum = lastRow.items.reduce(CGFloat(0)) { $0 + $1.width } + lastRowGaps
+        XCTAssertEqual(lastRowSum, width, accuracy: 0.5, "a short last row fills the width too")
     }
 
     func testZoomLevelsAdjustTargetRowDensity() {

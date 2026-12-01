@@ -75,18 +75,12 @@ enum PhotoGridMath {
             let totalGap = tileGap * CGFloat(max(count - 1, 0))
             let available = max(containerWidth - totalGap, 1)
 
-            let rowHeight: CGFloat
-            if justified {
-                let ideal = available / max(aspectSum, 0.01)
-                rowHeight = min(max(ideal, minRowHeight), maxRowHeight)
-            } else {
-                let natural = aspectSum * targetHeight
-                if natural > available {
-                    rowHeight = min(max(available / max(aspectSum, 0.01), minRowHeight), maxRowHeight)
-                } else {
-                    rowHeight = min(targetHeight, maxRowHeight)
-                }
-            }
+            // EVERY ROW FILLS THE WIDTH, the last one too (the Library board): a short last row is
+            // drawn no taller than a full one, and its tiles crop to the width they are given.
+            let ideal = available / max(aspectSum, 0.01)
+            let rowHeight = justified
+                ? min(max(ideal, minRowHeight), maxRowHeight)
+                : min(max(ideal, minRowHeight), targetHeight, maxRowHeight)
 
             var items: [PhotoJustifiedItem] = []
             items.reserveCapacity(count)
@@ -94,10 +88,10 @@ enum PhotoGridMath {
             for (offset, entry) in pending.enumerated() {
                 let isLast = offset == count - 1
                 let itemWidth: CGFloat
-                if justified && isLast {
+                if isLast {
                     itemWidth = max(available - usedWidth, 1)
                 } else {
-                    itemWidth = min(max(entry.aspect * rowHeight, 1), available)
+                    itemWidth = max((available * entry.aspect / max(aspectSum, 0.01)).rounded(.down), 1)
                 }
                 usedWidth += itemWidth
                 let absoluteIndex = startIndex + entry.index

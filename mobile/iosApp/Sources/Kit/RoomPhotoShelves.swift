@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A strip of shelf cards that scrolls sideways (`PartPhotoShelves`): each card its cover, or its
 /// glyph on a quiet tile, then its name and how many it holds. At the largest text sizes the strip
-/// stacks.
+/// stacks. The GRID layout (Places) draws the cards two to a row, the shelf's action a link under
+/// its count.
 struct RoomPhotoShelvesBlock: View {
     let shelves: Centraid_Core_V1_RoomPhotoShelves
     let callbacks: RoomCallbacks
@@ -18,15 +19,29 @@ struct RoomPhotoShelvesBlock: View {
 
     var body: some View {
         Group {
-            if dynamicTypeSize >= Theme.reflowSize {
+            if shelves.layout == .grid {
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+                        count: dynamicTypeSize >= Theme.reflowSize ? 1 : 2
+                    ),
+                    alignment: .leading,
+                    spacing: 16
+                ) {
+                    ForEach(Array(shelves.shelves.enumerated()), id: \.offset) { _, shelf in
+                        card(shelf, side: nil)
+                    }
+                }
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+            } else if dynamicTypeSize >= Theme.reflowSize {
                 VStack(alignment: .leading, spacing: 20) {
-                    ForEach(Array(shelves.shelves.enumerated()), id: \.offset) { _, shelf in card(shelf) }
+                    ForEach(Array(shelves.shelves.enumerated()), id: \.offset) { _, shelf in card(shelf, side: Self.side) }
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
-                        ForEach(Array(shelves.shelves.enumerated()), id: \.offset) { _, shelf in card(shelf) }
+                        ForEach(Array(shelves.shelves.enumerated()), id: \.offset) { _, shelf in card(shelf, side: Self.side) }
                     }
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                 }
@@ -40,10 +55,18 @@ struct RoomPhotoShelvesBlock: View {
         }
     }
 
-    private func card(_ shelf: Centraid_Core_V1_RoomPhotoShelf) -> some View {
+    private func card(_ shelf: Centraid_Core_V1_RoomPhotoShelf, side: CGFloat?) -> some View {
         let path: String? = shelf.hasCover ? paths[shelf.cover.ref] : nil
-        return RoomPhotoShelfCard(shelf: shelf, path: path, side: Self.side) {
-            callbacks.tap(shelf.selectorID)
+        return VStack(alignment: .leading, spacing: 0) {
+            RoomPhotoShelfCard(shelf: shelf, path: path, side: side) {
+                callbacks.tap(shelf.selectorID)
+            }
+            if shelf.hasAction, !shelf.action.label.isEmpty {
+                KitLink(label: shelf.action.label, dense: true, identifier: shelf.action.selectorID) {
+                    callbacks.tap(shelf.action.selectorID)
+                }
+                .disabled(!shelf.action.enabled)
+            }
         }
     }
 }
@@ -51,7 +74,8 @@ struct RoomPhotoShelvesBlock: View {
 private struct RoomPhotoShelfCard: View {
     let shelf: Centraid_Core_V1_RoomPhotoShelf
     let path: String?
-    let side: CGFloat
+    /// The card's width; nil fills its column (the grid), the cover kept square.
+    let side: CGFloat?
     let action: () -> Void
 
     private var shape: RoundedRectangle {
@@ -78,6 +102,7 @@ private struct RoomPhotoShelfCard: View {
                 .foregroundStyle(Surface.meta)
         }
         .frame(width: side, alignment: .leading)
+        .frame(maxWidth: side == nil ? .infinity : nil, alignment: .leading)
     }
 
     var body: some View {
@@ -86,6 +111,7 @@ private struct RoomPhotoShelfCard: View {
                 shape
                     .fill(Surface.fill)
                     .frame(width: side, height: side)
+                    .aspectRatio(1, contentMode: .fit)
                     .overlay { face }
                     .clipShape(shape)
                 words
