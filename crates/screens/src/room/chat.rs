@@ -246,7 +246,13 @@ impl RoomScreen for ChatRootRoom {
                 &[("question", &question)],
             )));
         }
-        blocks_out.push(thread_block(&mut self.assist, b, None, Vec::new()));
+        let scope = b.ui.chat_origin.app.clone();
+        blocks_out.push(thread_block(
+            &mut self.assist,
+            b,
+            scope.as_deref(),
+            Vec::new(),
+        ));
 
         room(wire::RoomKind::AppPlace, CHAT)
             .title(&words::title(EN))
@@ -703,7 +709,11 @@ impl RoomScreen for ThreadDetailRoom {
             thread_messages.push(wire::RoomChatMessage {
                 key: format!("msg/{}", msg.ordinal),
                 mine: msg.role == "user",
-                text: msg.text.clone(),
+                text: if msg.outcome == "proposed" {
+                    String::new()
+                } else {
+                    msg.text.clone()
+                },
                 chips,
                 items,
                 actions,
@@ -859,7 +869,8 @@ impl RoomScreen for ThreadDetailRoom {
             .assist
             .handle_event(e, Some(&id), last.as_deref(), tag, input)
             .unwrap_or_default();
-        if !self.assist.has_live() && self.assist.hidden_vault == 0 && !self.assist.editing_vault() {
+        if !self.assist.has_live() && self.assist.hidden_vault == 0 && !self.assist.editing_vault()
+        {
             self.vault_shown = None;
         }
         outcome
@@ -929,7 +940,11 @@ impl RoomScreen for ThreadRenameForm {
         );
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::rename_title(EN))
-            .ready(vec![form::form(vec![field], Vec::new(), Save::Explicit(save))])
+            .ready(vec![form::form(
+                vec![field],
+                Vec::new(),
+                Save::Explicit(save),
+            )])
             .build()
     }
 
@@ -937,7 +952,12 @@ impl RoomScreen for ThreadRenameForm {
         if tag != "chat:rename" {
             return Outcome::default();
         }
-        let title = e.ui.fields.value("title").unwrap_or_default().trim().to_owned();
+        let title =
+            e.ui.fields
+                .value("title")
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
         if title.is_empty() {
             return Outcome::refuse(&shared::write_refused(EN));
         }

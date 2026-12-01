@@ -129,17 +129,18 @@ struct RoomChatThreadBlock: View {
     }
 
     @ViewBuilder
-    private func composerArea(_ composer: Centraid_Core_V1_RoomChatComposer) -> some View {
-        if !composer.suggestions.isEmpty {
+    private func replyChips(_ choices: [Centraid_Core_V1_RoomAction]) -> some View {
+        if !choices.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(composer.suggestions, id: \.selectorID) { suggestion in
+                    ForEach(choices, id: \.selectorID) { suggestion in
                         Button { onTap(suggestion.selectorID) } label: {
                             Text(suggestion.label)
                                 .font(.system(size: 13))
                                 .foregroundStyle(Surface.ink)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
+                                .frame(minHeight: 44)
                                 .background(Surface.card, in: Capsule())
                                 .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
                         }
@@ -150,6 +151,11 @@ struct RoomChatThreadBlock: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func composerArea(_ composer: Centraid_Core_V1_RoomChatComposer) -> some View {
+        replyChips(composer.suggestions)
         if composer.hasEditing {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -173,6 +179,15 @@ struct RoomChatThreadBlock: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if composer.hasHealthAccess {
+            Toggle(composer.healthAccess.label, isOn: Binding(
+                get: { composer.healthAllowed },
+                set: { allow in if allow != composer.healthAllowed { onTap(composer.healthAccess.selectorID) } }
+            ))
+            .kitType(.meta)
+            .padding(.horizontal, 8)
+            .accessibilityIdentifier(composer.healthAccess.selectorID)
         }
         let edit: @MainActor (String) -> Void = { next in
             guard next != draft else { return }
@@ -249,6 +264,7 @@ struct RoomChatThreadBlock: View {
         if message.hasChange {
             ChatChangeCard(change: message.change, onTap: onTap)
         }
+        replyChips(message.replyChips)
         if !message.notice.isEmpty {
             Text(message.notice)
                 .kitType(.meta)
@@ -364,6 +380,9 @@ struct ChatChangeCard: View {
             ForEach(Array(change.steps.enumerated()), id: \.offset) { _, step in
                 stepRow(step).padding(.top, 8)
             }
+            if !change.remaining.isEmpty {
+                Text(change.remaining).kitType(.meta).foregroundStyle(Surface.meta)
+            }
             if change.state == .proposed, !change.actions.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(Array(change.actions.enumerated()), id: \.offset) { index, action in
@@ -420,6 +439,9 @@ struct ChatChangeCard: View {
                     Text(step.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Surface.ink)
                     if !step.meta.isEmpty {
                         Text(step.meta).font(.system(size: 13)).foregroundStyle(Surface.meta)
+                    }
+                    if !step.changes.isEmpty {
+                        Text(step.changes).font(.system(size: 14)).foregroundStyle(Surface.ink)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

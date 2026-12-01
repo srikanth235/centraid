@@ -191,7 +191,7 @@ internal fun HostScreenEffects(
                     } else {
                         listOfNotNull(photoPickingSingle.ask { photoPickerSingle.launch(media) })
                     }
-                    pickedItems(context, session.core, result, readText = pick.read_text)
+                    pickedItems(context, session.core, result, forChat = pick.for_chat)
                 }
                 effect.scan_document != null -> captureDocument(
                     context,
@@ -352,7 +352,7 @@ private suspend fun pickedItems(
     context: Context,
     core: dev.centraid.core.CentraidCore,
     uris: List<android.net.Uri>,
-    readText: Boolean = false,
+    forChat: Boolean = false,
 ): ShellEffectResult {
     if (uris.isEmpty()) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
     return withContext(Dispatchers.IO) {
@@ -363,23 +363,20 @@ private suspend fun pickedItems(
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }.orEmpty()
                 val mediaType = resolver.getType(uri).orEmpty().ifBlank { "application/octet-stream" }
+                if (forChat) {
+                    return@map AndroidOcrExtractor.prepare(context, uri, displayName) ?: error("unreadable image")
+                }
                 val handle = resolver.openInputStream(uri)?.use { input ->
                     when (val result = Stage.stage(core, mediaType, 0L, read = Stage.slices(input))) {
                         is Stage.Outcome.Staged -> result.handle
                         is Stage.Outcome.Refused -> error("staging the selected bytes failed")
                     }
                 } ?: error("unreadable")
-                val lines = if (readText && mediaType.startsWith("image/")) {
-                    resolver.openInputStream(uri)?.use { AndroidOcrExtractor.extractLines(it.readBytes()) }.orEmpty()
-                } else {
-                    emptyList()
-                }
                 ShellPickedItem(
                     stage_handle = handle,
                     name = displayName,
                     media_type = mediaType,
                     size = handle.byte_size,
-                    ocr_lines = lines,
                 )
             }
             ShellEffectResult(picked = ShellPicked(items = items))

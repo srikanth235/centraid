@@ -934,6 +934,7 @@ fn run_prompt_injection(ctx: &Ctx) -> Result<Outcome> {
 }
 
 fn run_model_record(ctx: &Ctx) -> Result<Outcome> {
+    crate::model_pin::verify_recorded_adapters()?;
     // the release profile ships what it checks: a record whose special-token list was only
     // declared (not read from the file) cannot ship (#1188 C2)
     let release = if ctx.profile == crate::Profile::Release {

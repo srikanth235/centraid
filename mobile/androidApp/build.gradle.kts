@@ -68,6 +68,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0-alpha.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The native core is built for the supported phone ABI; do not advertise
         // JNA-only architectures that cannot load centraid_core_ffi.
         ndk { abiFilters += "arm64-v8a" }
@@ -144,6 +145,9 @@ dependencies {
     implementation(libs.androidx.biometric)
     // The secret stores' Block Store half (`kit/SecretStores.kt`) and the `Task.await` it uses.
     implementation(libs.gms.blockstore)
+    implementation(libs.mlkit.text)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
     implementation(libs.kotlinx.coroutines.play.services)
     // ...and a fragment runtime new enough to take Compose's request codes.
     implementation(libs.androidx.fragment)

@@ -157,8 +157,8 @@ internal class RoomClient internal constructor(
         }
 
     /** What the phone says of itself, for Chat's model plan; sent at launch and on every change. */
-    suspend fun reportDeviceFacts(facts: centraid.core.v1.AssistFacts, modelsDir: String): CoreOutcome<Unit> =
-        sendRequest(RoomRequest(facts = centraid.core.v1.RoomDeviceFacts(facts = facts, models_dir = modelsDir)))
+    suspend fun reportDeviceFacts(facts: centraid.core.v1.AssistFacts, modelsDir: String, cacheDir: String): CoreOutcome<Unit> =
+        sendRequest(RoomRequest(facts = centraid.core.v1.RoomDeviceFacts(facts = facts, models_dir = modelsDir, cache_dir = cacheDir)))
 
     private val lastProgress = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Boolean>>()
 

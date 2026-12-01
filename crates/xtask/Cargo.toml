@@ -44,7 +44,4 @@ png = "0.18"
 # validator (`model_pin`, `assist_drift`). Pure Rust, no llama.cpp dependency.
 centraid-assist = { path = "../assist" }
 
-[dev-dependencies]
-# The artifact-key rules are asserted over throwaway trees, so the tests are
-# about the rule and not about whatever this repository happens to contain.
 tempfile = { workspace = true }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -175,6 +177,30 @@ private fun ChatBanner(banner: RoomChatBanner, onTap: (String) -> Unit) {
 }
 
 @Composable
+private fun ChatReplyChips(choices: List<RoomAction>, onTap: (String) -> Unit) {
+    if (choices.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            choices.forEach { suggestion ->
+                Text(
+                    suggestion.label,
+                    color = Surface.ink,
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Surface.card)
+                        .border(1.dp, Surface.border, CircleShape)
+                        .clickable(enabled = suggestion.enabled) { onTap(suggestion.selector_id) }
+                        .testTag(suggestion.selector_id)
+                        .heightIn(min = 48.dp)
+                        .wrapContentHeight(Alignment.CenterVertically)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ChatComposerArea(
     composer: RoomChatComposer,
     dictation: ChatDictation,
@@ -187,24 +213,7 @@ private fun ChatComposerArea(
     LaunchedEffect(draft?.value, draft?.accepted_seq) {
         if (draft != null && textState.onRustUpdate(draft.value, draft.accepted_seq)) text = textState.value
     }
-    if (composer.suggestions.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            composer.suggestions.forEach { suggestion ->
-                Text(
-                    suggestion.label,
-                    color = Surface.ink,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Surface.card)
-                        .border(1.dp, Surface.border, CircleShape)
-                        .clickable(enabled = suggestion.enabled) { onTap(suggestion.selector_id) }
-                        .testTag(suggestion.selector_id)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                )
-            }
-        }
-    }
+    ChatReplyChips(composer.suggestions, onTap)
     composer.editing?.let { editing ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -341,6 +350,17 @@ private fun ChatComposer(
         if (composer.note.isNotEmpty()) {
             Text(composer.note, color = Surface.meta, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp))
         }
+        composer.health_access?.let { permission ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(permission.label, color = Surface.ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = composer.health_allowed,
+                    onCheckedChange = { allow -> if (allow != composer.health_allowed) onTap(permission.selector_id) },
+                    colors = dev.centraid.android.kit.kitSwitchColors(),
+                    modifier = Modifier.testTag(permission.selector_id).semantics { contentDescription = permission.label },
+                )
+            }
+        }
     }
 }
 
@@ -392,6 +412,7 @@ private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
     }
     message.items.forEach { ChatItemCard(it, onTap) }
     message.change?.let { ChatChangeCard(it, onTap) }
+    ChatReplyChips(message.reply_chips, onTap)
     if (message.notice.isNotEmpty()) {
         Text(
             message.notice,
@@ -455,6 +476,7 @@ private fun ChatChangeCard(change: RoomChatChange, onTap: (String) -> Unit) {
     ) {
         Text(change.heading.uppercase(), color = Surface.meta, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp)
         change.steps.forEach { step -> ChatChangeStep(step, done, onTap) }
+        if (change.remaining.isNotEmpty()) Text(change.remaining, color = Surface.meta, fontSize = 13.sp)
         if (change.state == RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED && change.actions.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 change.actions.forEachIndexed { index, action ->
@@ -507,6 +529,7 @@ private fun ChatChangeStep(step: RoomChatChangeStep, done: Boolean, onTap: (Stri
             Column(Modifier.weight(1f)) {
                 Text(step.title, color = Surface.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 if (step.meta.isNotEmpty()) Text(step.meta, color = Surface.meta, fontSize = 13.sp)
+                if (step.changes.isNotEmpty()) Text(step.changes, color = Surface.ink, fontSize = 14.sp)
             }
             step.undo?.let { ChatPillButton(it, onTap) }
         }

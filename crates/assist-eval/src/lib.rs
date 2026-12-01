@@ -13,3 +13,25 @@ pub use score::{
 
 /// Version tag of the v0 evaluation harness.
 pub const EVAL_PROTOCOL_VERSION: u32 = 0;
+
+/// Only the information a model may see during blind inference.
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PredictionInput {
+    pub id: String,
+    pub prompt: String,
+    pub grammar: String,
+    pub image_png: Option<String>,
+}
+
+#[cfg(test)]
+mod blind_inputs {
+    use super::*;
+    #[test]
+    fn labelled_rows_cannot_be_predictions_or_blind_inputs() {
+        let gold = r#"{"id":"case","target_ir":"chat"}"#;
+        assert!(serde_json::from_str::<PredictionRecord>(gold).is_err());
+        let leaked = r#"{"id":"case","prompt":"prompt","grammar":"root","image_png":null,"target_ir":"chat"}"#;
+        assert!(serde_json::from_str::<PredictionInput>(leaked).is_err());
+    }
+}

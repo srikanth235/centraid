@@ -318,11 +318,12 @@ internal object AppSession {
         rooms.shellEffectPerformer = effects::performShell
         rooms.followReadPerformer = effects::performFollow
         val modelsDir = dev.centraid.android.kit.ChatModelStore.directory(context).path
+        val cacheDir = dev.centraid.android.kit.ChatModelStore.cacheDirectory(context).path
         dev.centraid.android.kit.ModelFileTransfer.onProgress = { transfer, done, waiting ->
             scope.launch { rooms.reportDownloadProgress(transfer.file_name, done, transfer.bytes, waiting) }
         }
         val chatFacts = dev.centraid.android.kit.ChatDeviceFacts(context.applicationContext, scope) { facts ->
-            rooms.reportDeviceFacts(facts, modelsDir) is CoreOutcome.Answered
+            rooms.reportDeviceFacts(facts, modelsDir, cacheDir) is CoreOutcome.Answered
         }
         rooms.onChatRoomShown = { chatFacts.refresh(force = true) }
         chatFacts.start()

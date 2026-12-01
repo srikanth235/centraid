@@ -5,7 +5,8 @@ use centraid_assist::ground::{PreGrounder, ScreenFocus};
 use centraid_assist::ir::{ActCall, Handle, IntentIr, QueryCall, SlotValue, parse_ir};
 use centraid_assist::manifest::CatalogManifest;
 use centraid_assist::model::{
-    CancelFlag, GenerateOutput, GenerateRequest, LoraMode, Model, ModelError,
+    CancelFlag, GenerateOutput, GenerateRequest, KvCartridgeKey, LoraMode, Model, ModelError,
+    VisionInput,
 };
 use centraid_assist::result::{Card, ChipKind};
 use centraid_assist::state::{
@@ -20,6 +21,8 @@ struct ScriptedModel {
     replies: Mutex<Vec<GenerateOutput>>,
     seen_lora_modes: Mutex<Vec<LoraMode>>,
     calls: Mutex<usize>,
+    requests: Mutex<Vec<GenerateRequest>>,
+    alternate: Mutex<Option<GenerateOutput>>,
 }
 
 impl ScriptedModel {
@@ -37,6 +40,8 @@ impl ScriptedModel {
             ),
             seen_lora_modes: Mutex::new(Vec::new()),
             calls: Mutex::new(0),
+            requests: Mutex::new(Vec::new()),
+            alternate: Mutex::new(None),
         }
     }
 
@@ -52,6 +57,7 @@ impl Model for ScriptedModel {
         on_token: &mut dyn FnMut(&str),
     ) -> Result<GenerateOutput, ModelError> {
         *self.calls.lock().unwrap() += 1;
+        self.requests.lock().unwrap().push(request.clone());
         self.seen_lora_modes.lock().unwrap().push(request.lora_mode);
         let mut q = self.replies.lock().unwrap();
         let out = if q.is_empty() {
@@ -67,6 +73,19 @@ impl Model for ScriptedModel {
             on_token(&out.text);
         }
         Ok(out)
+    }
+
+    fn alternate(&self, _request: &GenerateRequest) -> Result<Option<GenerateOutput>, ModelError> {
+        Ok(self.alternate.lock().unwrap().take())
+    }
+
+    fn cartridge_key(&self, prefix: &str, mode: LoraMode) -> Option<KvCartridgeKey> {
+        Some(KvCartridgeKey {
+            base_sha256: "fixture-base".into(),
+            adapter_sha256: (mode == LoraMode::On).then(|| "fixture-adapter".into()),
+            protocol_hash: "fixture-protocol".into(),
+            prefix_hash: blake3::hash(prefix.as_bytes()).to_hex().to_string(),
+        })
     }
 
     fn has_vision(&self) -> bool {
@@ -140,6 +159,8 @@ impl VaultDoor for StubDoor {
             .collect();
         let ids: Vec<[u8; 16]> = (0..120u8).map(|b| [b; 16]).collect();
         Ok(QueryResult {
+            summary: None,
+            next_page_count: None,
             working_set: WorkingSet {
                 handle: "@s1".to_owned(),
                 kind: "task".to_owned(),
@@ -152,6 +173,21 @@ impl VaultDoor for StubDoor {
             cards,
             has_more: (start + 6) < (total as usize),
         })
+    }
+
+    fn grounded_cards(
+        &self,
+        handle: &Handle,
+        state: &SessionState,
+        _tz: &str,
+    ) -> Result<Vec<Card>, String> {
+        let Handle::Set(h) = handle else {
+            return Err("unknown fixture context".to_owned());
+        };
+        let set = state.working_set(h).ok_or("missing fixture set")?;
+        let mut card = Card::new("money", set.kind.clone(), "expense-1", "Pharmacy");
+        card.subtitle = "$42.50".to_owned();
+        Ok(vec![card])
     }
 
     fn revalidate_entities(&self, entities: &mut [EntityHandle]) {
@@ -202,6 +238,8 @@ fn working_set_pagination_zero_ms_chip_within_exclude_and_aggregate() {
         .find(|c| c.kind == ChipKind::ShowMore)
         .expect("Show more chip")
         .clone();
+
+    assert_eq!(show_more.label, "Show 6 more results");
 
     // Prompt state for 120-row set stays O(1) (never dumps 120 IDs).
     let rendered_state = state.render_session_state();
@@ -411,8 +449,11 @@ fn chat_context_reply1_prev_money_handle_lists_dfocus_and_turn_100_o1_invariance
             &door,
             &mut state,
             "Summarize these expenses",
-            &[],
-            None,
+            &["Fixture total $42.50".into()],
+            Some(VisionInput {
+                bytes: vec![1, 2, 3],
+                mime: "image/png".into(),
+            }),
             "UTC",
             CancelFlag::new(),
             &mut |ev| {
@@ -424,6 +465,25 @@ fn chat_context_reply1_prev_money_handle_lists_dfocus_and_turn_100_o1_invariance
         .expect("chat turn");
     assert!(matches!(out, TurnOutcome::Answered { .. }));
     assert_eq!(streamed.len(), 1);
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let router = &requests[0];
+    let stock = &requests[1];
+    for req in [router, stock] {
+        assert!(
+            req.dynamic_prompt
+                .starts_with("<|im_start|>user\n<__media__>\n")
+        );
+        assert_eq!(req.dynamic_prompt.matches("<__media__>").count(), 1);
+        assert_eq!(req.vision.as_ref().unwrap().bytes, [1, 2, 3]);
+        assert!(req.kv_cartridge.is_some());
+    }
+    assert_ne!(router.kv_cartridge, stock.kv_cartridge);
+    assert!(stock.dynamic_prompt.contains("Pharmacy"));
+    assert!(stock.dynamic_prompt.contains("$42.50"));
+    assert!(stock.dynamic_prompt.contains("Fixture total"));
+    assert_eq!(state.recent_turns.len(), 1);
+    drop(requests);
     assert_eq!(
         *model.seen_lora_modes.lock().unwrap(),
         vec![LoraMode::On, LoraMode::Off]
@@ -499,4 +559,192 @@ fn chat_context_reply1_prev_money_handle_lists_dfocus_and_turn_100_o1_invariance
         turn_100_len <= turn_3_len + 32,
         "Turn-100 prompt state must stay O(1): turn_3={turn_3_len}, turn_100={turn_100_len}"
     );
+}
+
+#[test]
+fn pending_revisions_select_the_specified_step_and_undo_uses_trusted_typed_values() {
+    let engine = TurnEngine::compiled();
+    let door = StubDoor::new();
+    let model = ScriptedModel::new(vec![
+        r#"act [task.add(title="first"); task.add(title="second")]"#,
+        r#"act [proposal.revise(id=@p0, step=2, title="corrected")]"#,
+        "act [undo(id=@u0)]",
+    ]);
+    let mut state = SessionState::default();
+    let ask = |state: &mut SessionState, text| {
+        engine
+            .run_turn(
+                &model,
+                &door,
+                state,
+                text,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap()
+    };
+    ask(&mut state, "Create two tasks");
+    ask(&mut state, "Rename the second one");
+    let calls = &state.pending_proposal.as_ref().unwrap().calls;
+    assert_eq!(calls[0].slots["title"], SlotValue::Text("first".into()));
+    assert_eq!(calls[1].slots["title"], SlotValue::Text("corrected".into()));
+    let grammar = model.requests.lock().unwrap()[1]
+        .gbnf_grammar
+        .clone()
+        .unwrap();
+    assert!(grammar.contains("proposal.revise(id=@p0, step=2, "));
+    assert!(!grammar.contains("task.edit(id=@p0, "));
+    let inverse = vec![ActCall {
+        op: "history.restore_many".into(),
+        slots: BTreeMap::from([(
+            "records".into(),
+            SlotValue::Json(serde_json::json!([{"title":null,"revision":2,"ratio":1.5}])),
+        )]),
+    }];
+    state.last_undo_calls = inverse.clone();
+    ask(&mut state, "Undo my last confirmed change");
+    assert_eq!(*door.last_preview_calls.lock().unwrap(), inverse);
+    assert!(
+        model.requests.lock().unwrap()[2]
+            .gbnf_grammar
+            .as_ref()
+            .unwrap()
+            .contains("undo(id=@u0)")
+    );
+}
+
+#[test]
+fn emitted_choices_address_the_original_entity_in_each_list_and_step() {
+    let engine = TurnEngine::compiled();
+    let door = StubDoor::new();
+    let model = ScriptedModel::new(vec![
+        "act [task.complete(id=@?1); task.complete(id=[@?1,@e1])]",
+    ]);
+    let mut state = SessionState::default();
+    for (id, title) in [("b", "Alex K"), ("a", "Alex J")] {
+        state.push_salient(EntityHandle {
+            handle: String::new(),
+            kind: "task".into(),
+            entity_id: id.into(),
+            title: title.into(),
+            exact: false,
+            last_committed: false,
+            deleted: false,
+        });
+    }
+    let outcome = engine
+        .run_turn(
+            &model,
+            &door,
+            &mut state,
+            "Complete Alex",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let TurnOutcome::Answered { chips, .. } = outcome else {
+        panic!("draft expected")
+    };
+    let first = chips
+        .iter()
+        .find(|c| c.label == "Alex J" && c.payload.starts_with("0:id="))
+        .unwrap();
+    let second = chips
+        .iter()
+        .find(|c| c.label == "Alex K" && c.payload.starts_with("1:id[0]="))
+        .unwrap();
+    state.salience_ring.reverse();
+    let mut forged = first.clone();
+    forged.payload = "0:id=entity:unoffered".into();
+    assert!(matches!(
+        engine.handle_chip_tap(&forged, &door, &mut state, "UTC", &mut |_| {}),
+        TurnOutcome::Refused { .. }
+    ));
+    let next = engine.handle_chip_tap(first, &door, &mut state, "UTC", &mut |_| {});
+    let TurnOutcome::Answered {
+        chips: remaining, ..
+    } = next
+    else {
+        panic!("remaining draft expected")
+    };
+    assert!(remaining.contains(second));
+    assert!(matches!(
+        engine.handle_chip_tap(second, &door, &mut state, "UTC", &mut |_| {}),
+        TurnOutcome::Answered {
+            pending: Some(_),
+            ..
+        }
+    ));
+    let calls = door.last_preview_calls.lock().unwrap();
+    assert_eq!(
+        calls[0].slots["id"],
+        SlotValue::Handle(Handle::Entity("a".into()))
+    );
+    assert_eq!(
+        calls[1].slots["id"],
+        SlotValue::HandleList(vec![Handle::Entity("b".into()), Handle::Entity("a".into())])
+    );
+    assert_eq!(model.call_count(), 1);
+    assert_eq!(state.turn_count, 1);
+    assert_eq!(state.recent_turns.len(), 1);
+    assert_eq!(state.last_reply.as_deref(), Some("Preview task.complete"));
+}
+
+#[test]
+fn low_confidence_routing_uses_the_distinct_grounded_alternative() {
+    let engine = TurnEngine::compiled();
+    let model = ScriptedModel::new(vec!["chat"]);
+    model.replies.lock().unwrap()[0].decision_prob = Some(0.5);
+    *model.alternate.lock().unwrap() = Some(GenerateOutput {
+        text: "query [task(due=@d1)]".into(),
+        decision_prob: Some(0.4),
+        tokens_generated: 8,
+    });
+    let mut state = SessionState::default();
+    let door = StubDoor::new();
+    assert!(matches!(
+        engine
+            .run_turn(
+                &model,
+                &door,
+                &mut state,
+                "What tasks are due tomorrow?",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {}
+            )
+            .unwrap(),
+        TurnOutcome::Answered { .. }
+    ));
+    assert_eq!(
+        door.last_query.lock().unwrap().as_ref().unwrap().kind,
+        "task"
+    );
+    assert_eq!(model.call_count(), 1);
+    let pre = state.clone();
+    let cancel = CancelFlag::new();
+    cancel.cancel();
+    assert!(matches!(
+        engine.run_turn(
+            &model,
+            &door,
+            &mut state,
+            "new",
+            &[],
+            None,
+            "UTC",
+            cancel,
+            &mut |_| {}
+        ),
+        Err(ModelError::Cancelled)
+    ));
+    assert_eq!(state, pre);
 }

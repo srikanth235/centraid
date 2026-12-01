@@ -71,7 +71,9 @@ impl Phone {
         let answer = self
             .handle
             .call(&wire::Request {
-                kind: Some(wire::request::Kind::Room(wire::RoomRequest { kind: Some(kind) })),
+                kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                    kind: Some(kind),
+                })),
             })
             .expect("the room call succeeds");
         match answer.kind {
@@ -102,6 +104,7 @@ impl Phone {
                 memory_bytes: 8 << 30,
             }),
             models_dir: models.to_string_lossy().into_owned(),
+            cache_dir: models.join("kv-cache").to_string_lossy().into_owned(),
         }))
         .shown
         .into_iter()
@@ -193,7 +196,10 @@ fn the_chat_checks_the_phone_first_and_draws_no_composer_until_it_can_send() {
     let phone = phone(true);
     let shown = phone.open();
     let first = thread(shown.room.as_ref().expect("room"));
-    assert!(first.composer.is_none(), "no composer before the phone is known");
+    assert!(
+        first.composer.is_none(),
+        "no composer before the phone is known"
+    );
     let setup = first.setup.expect("the lifecycle shows");
     assert_eq!(setup.phase(), wire::RoomChatPhase::Checking);
     assert_eq!(setup.title, "Checking this phone");
@@ -221,7 +227,9 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
     let setup = drawn.setup.expect("the offer shows");
     assert_eq!(setup.phase(), wire::RoomChatPhase::Offer);
     assert_eq!(setup.title, "Chat runs on this phone");
-    let mobile = action(&setup.actions, "Use mobile data instead").selector_id.clone();
+    let mobile = action(&setup.actions, "Use mobile data instead")
+        .selector_id
+        .clone();
     action(&setup.actions, "Download on Wi‑Fi");
 
     let asked = phone.tap(shown.instance, &mobile);
@@ -244,9 +252,15 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
         "the transfer starts on mobile data: {:?}",
         started.effects
     );
-    let setup = thread(started.shown.last().and_then(|s| s.room.as_ref()).expect("room"))
-        .setup
-        .expect("downloading");
+    let setup = thread(
+        started
+            .shown
+            .last()
+            .and_then(|s| s.room.as_ref())
+            .expect("room"),
+    )
+    .setup
+    .expect("downloading");
     assert_eq!(setup.phase(), wire::RoomChatPhase::Downloading);
     action(&setup.actions, "Pause");
 }
@@ -267,11 +281,118 @@ fn a_question_streams_in_and_offers_copy_edit_and_try_again() {
 }
 
 #[test]
+fn a_picked_image_crosses_the_room_boundary_and_the_core_decodes_it() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let mut shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    // A corrupt transfer must take the Core's unreadable-image path. If the room drops
+    // attachments, both requests incorrectly receive the ordinary successful answer.
+    for (bytes, readable) in [
+        (b"not a photograph".as_slice(), false),
+        (
+            include_bytes!("../../../assets/assist/bundle-health/red.png").as_slice(),
+            true,
+        ),
+    ] {
+        let composer = thread(shown.room.as_ref().expect("room"))
+            .composer
+            .expect("composer");
+        let pressed = phone.tap(shown.instance, &composer.attach_selector_id);
+        let effect = pressed.effects.first().expect("photo picker");
+        assert!(
+            matches!(&effect.kind, Some(wire::shell_effect::Kind::PickPhoto(pick)) if pick.for_chat)
+        );
+        let picked = phone.event(
+            shown.instance,
+            wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+                effect_id: effect.effect_id,
+                outcome: Some(wire::shell_effect_result::Outcome::Picked(
+                    wire::ShellPicked {
+                        items: vec![wire::ShellPickedItem {
+                            name: "receipt.png".into(),
+                            media_type: "image/png".into(),
+                            chat_image: bytes.to_vec(),
+                            ocr_lines: vec!["TOTAL 25.00".into()],
+                            ..Default::default()
+                        }],
+                    },
+                )),
+            }),
+        );
+        shown = picked.shown.into_iter().last().expect("attachment redraw");
+        let draft = thread(shown.room.as_ref().expect("room"))
+            .composer
+            .expect("composer");
+        assert_eq!(draft.attachments.len(), 1);
+        shown = phone.ask(&shown, "What does my receipt show?");
+        let messages = thread(shown.room.as_ref().expect("room")).messages;
+        assert_eq!(
+            messages
+                .iter()
+                .rev()
+                .find(|message| message.mine)
+                .expect("question")
+                .items[0]
+                .title,
+            "receipt.png"
+        );
+        assert_eq!(
+            answer(&shown).text == centraid_core::assist::mock::REPLY,
+            readable
+        );
+    }
+}
+
+#[test]
+fn health_requires_a_tap_and_starts_off_again_for_a_new_chat() {
+    let phone = phone(true);
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let composer = thread(shown.room.as_ref().expect("room"))
+        .composer
+        .expect("composer");
+    assert!(!composer.health_allowed);
+    let switch = composer.health_access.expect("visible Health permission");
+    let result = phone.tap(shown.instance, &switch.selector_id);
+    let allowed = result.shown.last().expect("redrawn");
+    assert!(
+        thread(allowed.room.as_ref().expect("room"))
+            .composer
+            .expect("composer")
+            .health_allowed
+    );
+    let revoked = phone.tap(shown.instance, &switch.selector_id);
+    assert!(
+        !thread(
+            revoked
+                .shown
+                .last()
+                .expect("redrawn")
+                .room
+                .as_ref()
+                .expect("room")
+        )
+        .composer
+        .expect("composer")
+        .health_allowed
+    );
+    let _ = phone.tap(shown.instance, &switch.selector_id);
+    let fresh = phone.open();
+    assert!(
+        !thread(fresh.room.as_ref().expect("room"))
+            .composer
+            .expect("composer")
+            .health_allowed
+    );
+}
+
+#[test]
 fn a_proposed_reminder_is_added_by_a_tap_and_taken_back_by_undo() {
     let mut phone = phone(true);
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let done = phone.ask(&shown, "Remind me to bring Ana a card");
+    assert_eq!(answer(&done).text, "", "the card stands alone, with no raw summary");
     let change = answer(&done).change.expect("a change card");
     assert_eq!(change.state(), wire::RoomChatChangeState::Proposed);
     assert_eq!(change.heading, "Proposed change");
@@ -304,4 +425,81 @@ fn a_read_that_finds_nothing_and_a_refusal_each_say_so() {
     let refused = answer(&refused);
     assert_eq!(refused.notice, "Chat could not answer. Try again.");
     action(&refused.actions, "Try again");
+}
+
+#[test]
+fn show_more_extends_the_same_answer_without_repeating_rows_or_sending_another_question() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let mut shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    for i in 1..=8 {
+        shown = phone.ask(&shown, &format!("Remind me to inspect document {i}"));
+        let change = answer(&shown).change.expect("preview");
+        let add = action(&change.actions, "Add reminder");
+        shown = phone
+            .tap(shown.instance, &add.selector_id)
+            .shown
+            .pop()
+            .expect("applied");
+    }
+    shown = phone.ask(&shown, "What is due?");
+    let reply = answer(&shown);
+    let count = thread(shown.room.as_ref().expect("room")).messages.len();
+    assert_eq!(reply.items.len(), 6);
+    let more = action(&reply.reply_chips, "Show 2 more results");
+    let expanded = phone
+        .tap(shown.instance, &more.selector_id)
+        .shown
+        .pop()
+        .expect("next page");
+    let result = answer(&expanded);
+    assert_eq!(
+        thread(expanded.room.as_ref().expect("room")).messages.len(),
+        count
+    );
+    assert!(result.reply_chips.is_empty());
+    assert_eq!(result.items.len(), 8);
+    assert_eq!(
+        result
+            .items
+            .iter()
+            .map(|item| &item.title)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        8
+    );
+}
+
+#[test]
+fn waiting_for_wifi_never_lets_the_transfer_use_mobile_data() {
+    let phone = phone(false);
+    let _ = phone.open();
+    let shown = phone
+        .facts(wire::AssistNetwork::Cellular)
+        .expect("the facts redraw the chat");
+    let setup = thread(shown.room.as_ref().expect("room"))
+        .setup
+        .expect("the offer shows");
+    let mobile = action(&setup.actions, "Use mobile data instead").selector_id.clone();
+    let asked = phone.tap(shown.instance, &mobile);
+    let asked = asked.shown.last().expect("redrawn");
+    let ask = thread(asked.room.as_ref().expect("room"))
+        .setup
+        .and_then(|s| s.ask)
+        .expect("the mobile-data question");
+    let wait = action(&ask.actions, "Wait for Wi‑Fi").selector_id.clone();
+    let started = phone.tap(asked.instance, &wait);
+    let downloads: Vec<_> = started
+        .effects
+        .iter()
+        .filter_map(|e| match &e.kind {
+            Some(wire::shell_effect::Kind::ModelDownload(d)) => d.transfer.clone(),
+            _ => None,
+        })
+        .collect();
+    assert!(!downloads.is_empty(), "the transfer is handed to the shell");
+    assert!(
+        downloads.iter().all(|t| !t.allow_cellular),
+        "waiting for Wi-Fi forbids mobile data: {downloads:?}"
+    );
 }

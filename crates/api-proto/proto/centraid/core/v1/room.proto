@@ -245,6 +245,8 @@ message RoomChatMessage {
   RoomChatChange change = 9;
   // A line under the message ("Chat could not answer. Try again.").
   string notice = 10;
+  // Deterministic follow-up choices, rendered after the result cards in this message.
+  repeated RoomAction reply_chips = 11;
 }
 
 enum RoomChatChangeState {
@@ -270,6 +272,7 @@ message RoomChatChange {
   string note = 5;
   // The write deletes, cancels or cannot be taken back: the confirm is the destructive control.
   bool destructive = 6;
+  string remaining = 7;
 }
 
 message RoomChatChangeStep {
@@ -281,6 +284,7 @@ message RoomChatChangeStep {
   // Takes this step back; absent when it cannot be ("This can no longer be undone…" is then `note`).
   RoomAction undo = 5;
   string note = 6;
+  string changes = 7;
 }
 
 enum RoomChatPhase {
@@ -301,8 +305,8 @@ enum RoomChatPhase {
   ROOM_CHAT_PHASE_UNSUPPORTED = 9;
   // The files are here and the model is loading.
   ROOM_CHAT_PHASE_LOADING = 10;
-  // The photo reader's own download, asked from the attach button.
-  ROOM_CHAT_PHASE_PHOTO_OFFER = 11;
+  reserved 11;
+  ROOM_CHAT_PHASE_LOAD_FAILED = 12;
 }
 
 // THE MODEL'S LIFECYCLE as one block: what the phase says and what the member can do.
@@ -376,7 +380,7 @@ message RoomChatComposer {
   RoomText draft = 8;
   // A tap sends the draft Rust holds.
   string send_selector_id = 9;
-  // A tap picks a photo (or offers the photo reader's download first).
+  // A tap picks a photo when the active bundle supports images.
   string attach_selector_id = 10;
   // While an answer streams, Stop replaces Send.
   bool streaming = 11;
@@ -388,10 +392,13 @@ message RoomChatComposer {
   repeated RoomAction suggestions = 15;
   // Editing an earlier question: "Editing your question", what sending does, and Cancel.
   RoomChatEditing editing = 16;
+  // A per-session switch. Chat only reads manually added Health records after an explicit tap.
+  RoomAction health_access = 17;
+  bool health_allowed = 18;
   // The dictation key, and what the composer says while it listens ("Listening on this phone").
   // Dictation is the shell's own speech-to-text into the draft; nothing reaches Rust until it is.
-  string dictate_label = 17;
-  string listening_label = 18;
+  string dictate_label = 19;
+  string listening_label = 20;
 }
 
 message RoomChatEditing {
@@ -1537,6 +1544,8 @@ message RoomDeviceFacts {
   AssistFacts facts = 1;
   // The directory the shell downloads model files into.
   string models_dir = 2;
+  // The private, purgeable directory for the model's static prefix.
+  string cache_dir = 3;
 }
 
 // A running `ShellModelDownload`, by file name. Not an effect result: the transfer's own effect
@@ -1733,8 +1742,8 @@ message ShellPickFile {
 message ShellPickPhoto {
   bool multiple = 1;
   bool video = 2;
-  // Read the photo's text on the phone and return it as `ShellPickedItem.ocr_lines` (Chat's attach).
-  bool read_text = 3;
+  // Produce an ephemeral, orientation-correct JPEG and local OCR for the Chat composer.
+  bool for_chat = 3;
 }
 
 // The document scanner. Answered with `ShellPicked` (one page per item).
@@ -1816,6 +1825,8 @@ message ShellPickedItem {
   StageHandle stage_handle = 5;
   // A picked photo's text, read on the phone (Vision, ML Kit) for Chat; empty otherwise.
   repeated string ocr_lines = 6;
+  // Chat picks only. JPEG with a maximum long edge of 448 pixels.
+  bytes chat_image = 7;
 }
 
 message ShellPicked {

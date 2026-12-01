@@ -131,6 +131,7 @@ pub struct Sel {
     used: BTreeSet<String>,
     handlers: BTreeMap<String, Handler>,
     errors: Vec<RoomError>,
+    rows: Vec<String>,
 }
 
 impl Sel {
@@ -147,12 +148,18 @@ impl Sel {
         {
             self.errors.push(error);
         }
+        if let Handler::Open(route) = &handler
+            && let Some(entity_id) = super::ui::detail_entity_id(route)
+        {
+            self.rows.push(entity_id.to_owned());
+        }
         self.handlers.insert(id.clone(), handler);
         id
     }
 
     /// Keep only handlers that cannot write data while a build is showing its read-failure state.
     pub fn fail_closed(&mut self) {
+        self.rows.clear();
         self.handlers.retain(|_, handler| {
             matches!(
                 handler,
@@ -210,6 +217,7 @@ impl Sel {
             None => Ok(HandlerMap {
                 handlers: self.handlers,
                 anchors: self.used,
+                rows: self.rows,
             }),
         }
     }
@@ -220,6 +228,7 @@ impl Sel {
 pub struct HandlerMap {
     handlers: BTreeMap<String, Handler>,
     anchors: BTreeSet<String>,
+    pub(super) rows: Vec<String>,
 }
 
 impl HandlerMap {

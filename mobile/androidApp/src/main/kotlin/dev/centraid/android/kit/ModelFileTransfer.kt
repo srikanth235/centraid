@@ -14,10 +14,14 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -76,6 +80,7 @@ internal object ModelFileTransfer {
         downloadOutcome(context, transfer) == Outcome.KEPT
 
     suspend fun downloadOutcome(context: Context, transfer: ModelDownload): Outcome {
+        if (File(transfer.models_dir).canonicalFile != ChatModelStore.directory(context).canonicalFile) return Outcome.FAILED
         val flag = AtomicBoolean(false)
         pauseFlags[key(transfer)] = flag
         try {
@@ -115,8 +120,8 @@ internal object ModelFileTransfer {
     internal suspend fun downloadTo(
         transfer: ModelDownload,
         unmetered: Boolean,
-        open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
         paused: AtomicBoolean = AtomicBoolean(false),
+        open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
     ): Boolean = withContext(Dispatchers.IO) {
         val mutex = transferLocks.computeIfAbsent(key(transfer)) { Mutex() }
         mutex.withLock { downloadLocked(transfer, unmetered, open, paused) }
@@ -147,10 +152,11 @@ internal object ModelFileTransfer {
         // One partial per file and digest, kept across a pause so the next transfer resumes it;
         // any other partial of this file is stale (transfers for one target are serialized above).
         val partial = File(directory, ".$modelKind-$name.$expectedHash.part")
+        val prefixes = listOf(".bundle-$name.", ".text-$name.", ".vision-$name.")
         directory.listFiles()
-            ?.filter { it.name.startsWith(".$modelKind-$name.") && it.name.endsWith(".part") && it != partial }
+            ?.filter { file -> file != partial && file.name.endsWith(".part") && prefixes.any { file.name.startsWith(it) } }
             ?.forEach(File::delete)
-        val resumeFrom = partial.length().takeIf { partial.exists() && it in 1 until expectedBytes } ?: 0L
+        var resumeFrom = partial.length().takeIf { partial.isFile && it in 1 until expectedBytes } ?: 0L
         if (resumeFrom == 0L) partial.delete()
         if (directory.usableSpace < expectedBytes - resumeFrom) return false
         var connection: HttpURLConnection? = null
@@ -158,8 +164,11 @@ internal object ModelFileTransfer {
         return try {
             var currentUrl = url
             var redirects = 0
-            var responseConnection: HttpURLConnection? = null
+            var retries = 0
+            var finalConnection: HttpURLConnection
             while (true) {
+                coroutineContext.ensureActive()
+                if (paused.get()) { keepPartial = true; return false }
                 val nextConnection = open(currentUrl).apply {
                     instanceFollowRedirects = false
                     connectTimeout = 30_000
@@ -170,6 +179,29 @@ internal object ModelFileTransfer {
                 }
                 connection = nextConnection
                 val response = nextConnection.responseCode
+                if (response == 429) {
+                    keepPartial = true
+                    if (retries >= 3) return false
+                    val wait = retryDelayMillis(nextConnection.getHeaderField("Retry-After"), retries++) ?: return false
+                    nextConnection.disconnect()
+                    var remaining = wait
+                    while (remaining > 0 && !paused.get()) {
+                        val step = minOf(remaining, 1_000L)
+                        delay(step)
+                        remaining -= step
+                    }
+                    currentUrl = url
+                    redirects = 0
+                    continue
+                }
+                if (response == 416 && resumeFrom > 0) {
+                    nextConnection.disconnect()
+                    partial.delete()
+                    resumeFrom = 0
+                    currentUrl = url
+                    redirects = 0
+                    continue
+                }
                 if (response in REDIRECT_CODES) {
                     val location = nextConnection.getHeaderField("Location") ?: return false
                     nextConnection.disconnect()
@@ -179,13 +211,13 @@ internal object ModelFileTransfer {
                     if (currentUrl.protocol != "https" || currentUrl.userInfo != null) return false
                     continue
                 }
-                if (response !in 200..299) return false
-                responseConnection = nextConnection
+                if (response != 200 && response != 206) return false
+                finalConnection = nextConnection
                 break
             }
-            val finalConnection = responseConnection
-            if (finalConnection.responseCode !in 200..299) return false
-            val resumed = resumeFrom > 0 && finalConnection.responseCode == 206
+            keepPartial = false
+            val resumed = finalConnection.responseCode == 206
+            if (resumed && finalConnection.getHeaderField("Content-Range") != "bytes $resumeFrom-${expectedBytes - 1}/$expectedBytes") return false
             val start = if (resumed) resumeFrom else 0L
             if (finalConnection.contentLengthLong >= 0 && finalConnection.contentLengthLong != expectedBytes - start) return false
             val digest = MessageDigest.getInstance("SHA-256")
@@ -223,10 +255,8 @@ internal object ModelFileTransfer {
                     }
                 }
             }
-            if (
-                copied != expectedBytes ||
-                digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) } != expectedHash
-            ) return false
+            if (copied < expectedBytes) { keepPartial = true; return false }
+            if (digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) } != expectedHash) return false
             replaceVerified(target, partial)
         } catch (cancelled: CancellationException) {
             keepPartial = true
@@ -240,6 +270,22 @@ internal object ModelFileTransfer {
             connection?.disconnect()
             if (!keepPartial) partial.delete()
         }
+    }
+
+    internal fun retryDelayMillis(header: String?, attempt: Int, now: Long = System.currentTimeMillis()): Long? {
+        val value = header?.trim()
+        val seconds = value?.toLongOrNull()
+        if (seconds != null && seconds >= 0) return if (seconds <= 900) seconds * 1_000L else null
+        val date = value?.let {
+            runCatching {
+                SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("GMT")
+                    isLenient = false
+                }.parse(it)?.time
+            }.getOrNull()
+        }
+        val wait = date?.let { (it - now).coerceAtLeast(0) } ?: (1_000L shl attempt.coerceIn(0, 2))
+        return wait.takeIf { it <= 900_000L }
     }
 
     private fun onUnmeteredNetwork(context: Context): android.net.Network? {

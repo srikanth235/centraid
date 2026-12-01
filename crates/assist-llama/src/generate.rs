@@ -173,6 +173,15 @@ pub fn run<B: Backend>(
     request: &GenerateRequest,
     on_token: &mut dyn FnMut(&str),
 ) -> Result<GenerateOutput, ModelError> {
+    run_observed(backend, request, on_token, &mut |_| {})
+}
+
+pub(crate) fn run_observed<B: Backend>(
+    backend: &mut B,
+    request: &GenerateRequest,
+    on_token: &mut dyn FnMut(&str),
+    observe: &mut dyn FnMut(B::Token),
+) -> Result<GenerateOutput, ModelError> {
     if request.cancel.is_cancelled() {
         return Err(ModelError::Cancelled);
     }
@@ -295,6 +304,7 @@ pub fn run<B: Backend>(
             break;
         }
         let (token, prob) = backend.sample()?;
+        observe(token);
         if generated == 0 {
             decision_prob = prob;
         }

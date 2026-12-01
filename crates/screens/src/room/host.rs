@@ -520,6 +520,10 @@ impl Door for CtxDoor<'_> {
             .map_err(|error| Refused(error.to_string()))
     }
 
+    fn undo_assist_receipt(&self, input: &serde_json::Value) -> std::result::Result<(), Refused> {
+        self.run_command("history.restore_many", input).map(|_| ())
+    }
+
     fn act(&self, act: &Act) -> std::result::Result<Done, Refused> {
         let decl = decl_of(&act.name).ok_or_else(|| Refused(words::act_refused(Locale::En)))?;
         let only_id = act

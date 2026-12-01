@@ -131,6 +131,8 @@ message AssistRequest {
     AssistOpenedRequest opened = 14;
     // 0-ms chip execution: resolve a PendingDraft slot, advance a [Show more] cursor, or open a route.
     AssistChipTapRequest chip_tap = 15;
+    // Explicit per-chat permission for manually entered Health records. Answers with ack.
+    AssistHealthAccessRequest health_access = 16;
   }
 }
 
@@ -248,6 +250,11 @@ message AssistStartRequest {
   string thread_id = 2;
 }
 
+message AssistHealthAccessRequest {
+  uint64 session_id = 1;
+  bool allow = 2;
+}
+
 message AssistStarted {
   uint64 session_id = 1;
   // The thread a reopened chat saves into; empty for a new chat, which gets
@@ -285,6 +292,9 @@ message AssistSendRequest {
   // session included), and the response is an `AssistSent` with no outcome. A room sends this way:
   // a blocking send would hold every room until the turn ends and no token could be drawn.
   bool detach = 7;
+  // Room context captured when opening Chat. Core resolves permitted, live rows itself.
+  string focused_entity_id = 8;
+  repeated string visible_entity_ids = 9;
 }
 
 message AssistAttachment {
@@ -470,8 +480,7 @@ enum AssistRefusalReason {
   ASSIST_REFUSAL_REASON_MODEL_FAILED = 6;
   // A turn is already running on this session.
   ASSIST_REFUSAL_REASON_BUSY = 7;
-  // A photo was attached and no vision projector is loaded: the shell draws
-  // its download (or load) step.
+  // The active bundle cannot process the attached image.
   ASSIST_REFUSAL_REASON_VISION_ABSENT = 8;
   // The attachment is a kind the chat does not read (a PDF, a Word file, a
   // video).
@@ -756,6 +765,9 @@ message AssistPlan {
   // A deterministic stand-in model answers instead of a file: a debug build run with
   // `CENTRAID_MOCK_MODEL=1`, or a test. Nothing is fetched or loaded; the chat is ready.
   bool mock = 12;
+  // Files belonging to the selected bundle. An empty adapter path selects stock inference.
+  string projector_path = 13;
+  string adapter_path = 14;
 }
 
 enum AssistFinishedWhich {

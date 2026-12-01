@@ -4,6 +4,7 @@ catalog! {
     plain new_chat = ("New chat", "New chat");
     plain empty_title = ("The assistant isn’t available yet", "The assistant isn’t available yet");
     plain empty_body = ("Saved chats stay on this phone. Sending a question will be available when the assistant is ready.", "Saved chats stay on this phone. Sending a question will be available when the assistant is ready.");
+    plain assistant_unavailable = ("The assistant isn’t available yet.", "The assistant isn’t available yet.");
     plain threads_empty_title = ("No chats yet", "No chats yet");
     plain threads_empty_body = ("Your conversations with the assistant appear here.", "Your conversations with the assistant appear here.");
     plain search_placeholder = ("Search chats", "Search chats");
@@ -50,7 +51,20 @@ catalog! {
     plain concept_merge_confirm = ("Merge", "Merge");
     plain concept_merged = ("Merged", "Merged");
 
+    plain setup_title = ("Set up the assistant", "Set up the assistant");
+    plain setup_body = ("Download the assistant bundle ({size}) to ask questions about your vault and photos on this phone.", "Download the assistant bundle ({size}) to ask questions about your vault and photos on this phone.");
+    plain setup_action = ("Download ({size})", "Download ({size})");
+    plain setup_cellular_action = ("Download on mobile data", "Download on mobile data");
+    plain setup_wait_wifi = ("Wait for Wi-Fi", "Wait for Wi-Fi");
     plain setup_check_again = ("Check again", "Check again");
+    plain setup_downloading = ("Downloading assistant ({done} of {total})…", "Downloading assistant ({done} of {total})…");
+    plain setup_no_space = ("Not enough free space. Needs {need}, {free} available.", "Not enough free space. Needs {need}, {free} available.");
+    plain setup_no_memory = ("This phone does not have enough memory to run the assistant.", "This phone does not have enough memory to run the assistant.");
+    plain setup_ask_mobile_data = ("You are on mobile data. Download {size} now or wait for Wi-Fi?", "You are on mobile data. Download {size} now or wait for Wi-Fi?");
+    plain update_bundle_title = ("Assistant update available", "Assistant update available");
+    plain update_bundle_body = ("Download the updated assistant bundle ({size}).", "Download the updated assistant bundle ({size}).");
+    plain update_adapter_body = ("Download a small assistant update ({size}).", "Download a small assistant update ({size}).");
+    plain update_action = ("Update ({size})", "Update ({size})");
     plain guide_open_meta = ("Open", "Open");
 
     plain intro = ("Ask about anything in your vault.", "Ask about anything in your vault.");
@@ -121,6 +135,12 @@ catalog! {
     plain update = ("Update", "Update");
     plain update_needed_title = ("Chat needs a newer model", "Chat needs a newer model");
     plain update_needed_body = ("This version can’t use the model on this phone any more. The new one is {size}; the old one goes once it arrives.", "This version can’t use the model on this phone any more. The new one is {size}; the old one goes once it arrives.");
-    plain photo_title = ("Download the photo reader?", "Download the photo reader?");
-    plain photo_body = ("Reading a photo needs a second download of {size}. It stays on this phone, and the photo never leaves it.", "Reading a photo needs a second download of {size}. It stays on this phone, and the photo never leaves it.");
+    plain capability_photos = ("Chat can read photos and propose vault changes.", "Chat can read photos and propose vault changes.");
+    plain capability_text = ("Chat can answer text questions and propose vault changes.", "Chat can answer text questions and propose vault changes.");
+    plain photo_unavailable = ("This model cannot read photos.", "This model cannot read photos.");
+    plain load_failed = ("Chat could not open the model on this phone.", "Chat could not open the model on this phone.");
+    plain health_in_chat = ("Allow Health in this chat", "Allow Health in this chat");
+    plain image_attachment = ("Photo", "Photo");
+    plain one_more_change = ("And 1 more affected item", "And 1 more affected item");
+    plain more_changes = ("And {count} more affected items", "And {count} more affected items");
 }

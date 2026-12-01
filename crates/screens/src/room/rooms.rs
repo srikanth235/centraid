@@ -289,6 +289,7 @@ impl Rooms {
         tab: &str,
         root: bool,
     ) -> Result<Shown, Refusal> {
+        let source_tab = self.active_tab.clone();
         if self
             .active_tab
             .as_deref()
@@ -305,13 +306,13 @@ impl Rooms {
             }
         }
         self.active_tab = Some(tab.to_owned());
-        let shown = self.open_with_question(door, key, tab, root, None)?;
+        let shown = self.open_with_question(door, key, tab, root, None, source_tab.as_deref())?;
         // Home may initially render the welcome stage. Do not consume the cold-start check until
         // the actual Home room is shown (the welcome action replaces the same stack entry).
         if key == "home" && shown.room.key == super::shell::HOME && !self.cold_home_draft_checked {
             self.cold_home_draft_checked = true;
             if let Some(route) = newest_draft_route(door) {
-                let resumed = self.open_with_question(door, &route, tab, false, None)?;
+                let resumed = self.open_with_question(door, &route, tab, false, None, None)?;
                 self.transitions.push(resumed);
             }
         }
@@ -325,6 +326,7 @@ impl Rooms {
         tab: &str,
         root: bool,
         question: Option<&str>,
+        source_tab: Option<&str>,
     ) -> Result<Shown, Refusal> {
         let key = if key.starts_with("locker/") && !door.locker_unlocked() {
             super::locker::LOCKER
@@ -345,6 +347,19 @@ impl Rooms {
         let hue_key = hue_key_for_room(key, inherited_hue);
         let id = self.next;
         let mut ui = Ui::default();
+        if key == super::chat::CHAT
+            && let Some(source) = source_tab
+                .and_then(|tab| self.stacks.get(tab))
+                .and_then(|stack| stack.last())
+            && source
+                .last
+                .as_ref()
+                .is_some_and(|room| matches!(room.state, Some(wire::room::State::Ready(_))))
+        {
+            ui.chat_origin = source
+                .ui
+                .origin_for_chat(&source.screen.key(), &source.handlers);
+        }
         if let Some(question) = question {
             ui.set_term(question);
         }
@@ -716,9 +731,14 @@ impl Rooms {
             .unwrap_or_default();
         let shown = match nav {
             Nav::Push(key) => self.open(door, &key, tab, false)?,
-            Nav::Ask(question) => {
-                self.open_with_question(door, super::chat::CHAT, tab, false, Some(&question))?
-            }
+            Nav::Ask(question) => self.open_with_question(
+                door,
+                super::chat::CHAT,
+                tab,
+                false,
+                Some(&question),
+                Some(tab),
+            )?,
             Nav::Replace(key) => self.open(door, &key, tab, true)?,
             Nav::Pop => self.pop(door, tab)?,
             Nav::Stay => self
@@ -909,10 +929,7 @@ impl Rooms {
     fn tell_each(
         &mut self,
         door: &dyn Door,
-        mut tell: impl FnMut(
-            &mut dyn RoomScreen,
-            &mut Event<'_>,
-        ) -> Option<Outcome>,
+        mut tell: impl FnMut(&mut dyn RoomScreen, &mut Event<'_>) -> Option<Outcome>,
     ) -> Vec<Shown> {
         let mut shown = Vec::new();
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();

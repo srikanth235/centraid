@@ -2082,10 +2082,24 @@ final class RoomStore: ObservableObject {
             FilePerformer.pickPhotos(pick) { [weak self] result in
                 Task { @MainActor in
                     switch result {
-                    case .success(var items):
-                        // Read before staging: staging deletes the picked file.
-                        if pick.readText { items = await ChatImageOcr.withLines(items) }
-                        guard let staged = await self?.stagePickedItems(items) else {
+                    case .success(let items):
+                        let prepared: [Centraid_Core_V1_ShellPickedItem]?
+                        if pick.forChat {
+                            defer {
+                                for item in items {
+                                    let url = URL(fileURLWithPath: item.path)
+                                    if Self.isTemporaryPickedFile(url) { try? FileManager.default.removeItem(at: url) }
+                                }
+                            }
+                            if let item = items.first, let image = await ChatImageOcr.prepare(item) {
+                                prepared = [image]
+                            } else {
+                                prepared = nil
+                            }
+                        } else {
+                            prepared = await self?.stagePickedItems(items)
+                        }
+                        guard let staged = prepared else {
                             self?.answer(effect, instance: instance, failed: EffectReason.unreadable)
                             return
                         }
@@ -2169,6 +2183,7 @@ final class RoomStore: ObservableObject {
         var report = Centraid_Core_V1_RoomDeviceFacts()
         report.facts = facts
         report.modelsDir = ChatModelStore.directory.path
+        report.cacheDir = ChatModelStore.cacheDirectory.path
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .facts(report)
         let previous = sendChain

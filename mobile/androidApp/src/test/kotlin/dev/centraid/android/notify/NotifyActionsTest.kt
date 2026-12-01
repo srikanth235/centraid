@@ -97,14 +97,14 @@ class NotifyActionsTest {
             .getSharedPreferences("notify-actions-order", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         val outbox = NotifyOutbox(prefs)
+        val pressedAt = 1_732_680_000_000L
         val order = mutableListOf<String>()
         var replayedPress: NotifyOutbox.Press? = null
 
         val handled = Notify.answerWith(
             outbox = outbox,
             cancelBanner = { id ->
-                assertEquals(1, outbox.pending().size)
-                assertEquals(id, outbox.pending().single().notificationId)
+                assertEquals(id, outbox.pending(nowMs = pressedAt).single().notificationId)
                 order += "cancel:$id"
             },
             replay = { press ->
@@ -116,7 +116,7 @@ class NotifyActionsTest {
             entityId = "0193-task",
             dateId = "",
             fieldId = "",
-            atMs = 1_732_680_000_000L,
+            atMs = pressedAt,
             ownerVaultId = "vault-a",
         )
 
@@ -127,7 +127,7 @@ class NotifyActionsTest {
         )
         assertEquals("0193-task", replayedPress?.entityId)
         assertEquals(NotificationVerb.NOTIFICATION_VERB_DONE.value, replayedPress?.verb)
-        assertEquals(1_732_680_000_000L, replayedPress?.atMs)
+        assertEquals(pressedAt, replayedPress?.atMs)
         assertEquals("vault-a", replayedPress?.ownerVaultId)
     }
 

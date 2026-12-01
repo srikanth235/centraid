@@ -66,7 +66,11 @@ fn a_drifted_bundle_or_adapter_is_refused() {
         base_sha256: base.base.sha256.clone(),
         git_commit: "b".repeat(40),
         seed: 42,
-        eval: None,
+        eval: Some(bundle::AdapterEval {
+            id_em: 1.0,
+            unseen_em: 0.9,
+            schema_mutation_em: 0.85,
+        }),
     };
     assert!(bundle::adapter_problems(base, &good_adapter).is_empty());
 

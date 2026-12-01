@@ -233,10 +233,36 @@ pub fn adapter_problems(bundle: &BundleSpec, adapter: &AdapterLineage) -> Vec<St
             adapter.protocol_hash
         ));
     }
+    if adapter.dataset_tag.trim().is_empty()
+        || adapter.heldout_tag.trim().is_empty()
+        || adapter.dataset_tag == adapter.heldout_tag
+    {
+        found.push("adapter requires distinct training and held-out dataset revisions".into());
+    }
+    if !is_sha256_hex(&adapter.dataset_sha256) || !is_sha256_hex(&adapter.trained_catalog_hash) {
+        found.push(
+            "adapter dataset and trained catalog digests must be 64 lowercase hex chars".into(),
+        );
+    }
+    if adapter.git_commit.len() != 40
+        || !adapter
+            .git_commit
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        found.push("adapter git_commit must be a full source commit".into());
+    }
+    if !adapter.eval.as_ref().is_some_and(|e| {
+        [e.id_em, e.unseen_em, e.schema_mutation_em]
+            .into_iter()
+            .all(|v| (0.0..=1.0).contains(&v))
+    }) {
+        found.push("adapter requires measured ID, unseen and schema-mutation exact-match rates between zero and one".into());
+    }
     found
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GgufLineageHeader {
     pub dataset_tag: String,
     pub dataset_sha256: String,
@@ -246,6 +272,7 @@ pub struct GgufLineageHeader {
     pub base_sha256: String,
     pub git_commit: String,
     pub seed: u64,
+    pub eval: AdapterEval,
 }
 
 #[must_use]
@@ -277,6 +304,9 @@ pub fn validate_gguf_lineage(header: &GgufLineageHeader, expected: &AdapterLinea
     }
     if header.git_commit != expected.git_commit {
         problems.push("gguf git_commit does not match model.json".to_owned());
+    }
+    if Some(&header.eval) != expected.eval.as_ref() {
+        problems.push("gguf eval does not match model.json".into());
     }
     if header.seed != expected.seed {
         problems.push(format!(
@@ -513,7 +543,11 @@ mod tests {
             base_sha256: v1.base.sha256.clone(),
             git_commit: "2".repeat(40),
             seed: 42,
-            eval: None,
+            eval: Some(AdapterEval {
+                id_em: 0.9,
+                unseen_em: 0.8,
+                schema_mutation_em: 0.7,
+            }),
         };
         v2.adapter = Some(adapter.clone());
 
@@ -544,6 +578,7 @@ mod tests {
             base_sha256: adapter.base_sha256.clone(),
             git_commit: adapter.git_commit.clone(),
             seed: adapter.seed,
+            eval: adapter.eval.clone().unwrap(),
         };
         activator
             .verify_candidate(
