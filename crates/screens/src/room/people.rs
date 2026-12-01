@@ -1717,7 +1717,7 @@ impl RoomScreen for PersonDetail {
                 })
                 .collect();
             blocks_out.push(
-                blocks::section(&mut b.sel, "section/contact", &words::section_contact(EN))
+                blocks::section(&mut b.sel, "section/contact", "")
                     .block(blocks::facts(facts))
                     .into_block(),
             );
@@ -1878,9 +1878,28 @@ impl RoomScreen for PersonDetail {
                 blocks::still_row(&mut b.sel, "with/notes/none", &words::no_notes(EN)).into_block(),
             );
         }
-        blocks_out.push(notes_section.blocks(note_rows).into_block());
+        let notes_block = notes_section.blocks(note_rows).into_block();
 
-        // Footers: linked, mentioned_in, attachments, earlier_versions, origin.
+        let attach_items: Vec<wire::RoomRow> = b
+            .run(
+                &entity_reads::ATTACHMENTS,
+                &Args::new().text("id", &self.id),
+            )
+            .map(|a| a.rows)
+            .unwrap_or_default()
+            .iter()
+            .map(|att| {
+                super::attachments::item(
+                    &mut b.sel,
+                    att,
+                    Handler::Tag(format!("open:{}:{}", att.kind, att.id)),
+                    "people",
+                )
+            })
+            .collect();
+        let attach_menu = super::attachments::add_menu(&mut b.sel);
+        blocks_out.push(blocks::attachments(attach_items, Some(attach_menu)));
+
         let linked_rows = b
             .run(&reads::LINKED, &person_arg)
             .map(|a| a.rows)
@@ -1921,38 +1940,7 @@ impl RoomScreen for PersonDetail {
         );
         blocks_out.push(blocks::linked(linked_items, Some(add_link)));
 
-        if let Ok(mentioned) = b.run(&reads::MENTIONED_IN, &person_arg)
-            && !mentioned.rows.is_empty()
-        {
-            let rows: Vec<wire::RoomRow> = mentioned
-                .rows
-                .iter()
-                .map(|r| {
-                    blocks::still_row(&mut b.sel, &format!("mentioned/{}", r.id), &r.title).build()
-                })
-                .collect();
-            blocks_out.push(blocks::mentioned_in(&words::footer_mentioned(EN), rows));
-        }
-
-        let attach_items: Vec<wire::RoomRow> = b
-            .run(
-                &entity_reads::ATTACHMENTS,
-                &Args::new().text("id", &self.id),
-            )
-            .map(|a| a.rows)
-            .unwrap_or_default()
-            .iter()
-            .map(|att| {
-                super::attachments::item(
-                    &mut b.sel,
-                    att,
-                    Handler::Tag(format!("open:{}:{}", att.kind, att.id)),
-                    "people",
-                )
-            })
-            .collect();
-        let attach_menu = super::attachments::add_menu(&mut b.sel);
-        blocks_out.push(blocks::attachments(attach_items, Some(attach_menu)));
+        blocks_out.push(notes_block);
 
         if let Ok(rev) = b.run(&reads::REVISIONS_COUNT, &person_arg)
             && let Some(count) = rev.rows.first().map(|c| c.0).filter(|&n| n > 0)
@@ -3431,18 +3419,11 @@ impl RoomScreen for ListsPage {
         };
 
         let blocks_out = if answer.rows.is_empty() {
-            let add = blocks::action(
-                &mut b.sel,
-                "empty/add",
-                &words::new_list(EN),
-                "Plus",
-                Handler::Open(NEW_LIST.to_owned()),
-            );
             vec![blocks::empty(
-                glyph("List", ""),
+                glyph("User", ""),
                 &words::empty_lists_title(EN),
                 &words::empty_lists_body(EN),
-                Some(add),
+                None,
             )]
         } else {
             let mut rows = Vec::with_capacity(answer.rows.len());
@@ -3687,7 +3668,7 @@ impl RoomScreen for NewListForm {
                     Ok(done) => Outcome {
                         nav: super::screen::Nav::Pop,
                         status: Some(super::screen::Status {
-                            sentence: done.sentence,
+                            sentence: words::list_renamed(EN),
                             undo: done.undo,
                             refused: false,
                         }),

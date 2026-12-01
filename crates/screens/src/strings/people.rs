@@ -107,7 +107,6 @@ catalog! {
     plain shared = ("Ready to share", "Ready to share");
 
     plain footer_add_link = ("Add link", "Add link");
-    plain footer_mentioned = ("Mentioned in", "Mentioned in");
     plain footer_versions = ("Earlier versions", "Earlier versions");
     counted versions_summary = ("1 earlier version", "{n} earlier versions");
 
@@ -152,6 +151,7 @@ catalog! {
 
     plain person_saved = ("Person saved", "Person saved");
     plain list_saved = ("List created", "List created");
+    plain list_renamed = ("List renamed", "List renamed");
     plain member_added = ("Added to list", "Added to list");
     plain member_removed = ("Removed from list", "Removed from list");
 
@@ -187,7 +187,7 @@ catalog! {
     plain import_already_here = ("Already here", "Already here");
     plain import_skipped = ("Skipped", "Skipped");
     plain import_merges = ("Merges {name}", "Merges {name}");
-    counted import_truncated = ("1 contact was left out by the import limit.", "{n} contacts were left out by the import limit.");
+    counted import_truncated = ("1 contact was omitted by the import limit.", "{n} contacts were omitted by the import limit.");
     counted import_review_confirm = ("Import 1 person", "Import {n} people");
     plain import_choose_again = ("Choose again", "Choose again");
 }

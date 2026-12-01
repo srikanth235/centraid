@@ -19,7 +19,7 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
         section "Add here"
           item "Log a touch" #here/catch_up
           item "New note" #here/note
-    section #section/contact "Contact"
+    section #section/contact
       facts
         fact "Mobile · preferred" "+1 555 010 2020" kind=phone copy=#cp/8f928980-91ce-7f37-8c0d-975d651f8f9a/copy
         fact "Work" "priya@studionorth.example" kind=email copy=#cp/f49b838c-3ed7-74bb-8e7f-c0b9db7a6f9c/copy
@@ -29,16 +29,6 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
     section #section/vault "In your vault"
       row #with/events/01900000-0000-7000-8000-000000000070 "Site visit" meta="Event · Sat 28 November"
       row #with/catch_ups/01900000-0000-7000-8000-000000000080 "Call" meta="Touch"
-    section #with/notes "Notes"
-      row #with/notes/01900000-0000-7000-8000-000000000060 "Kitchen plans"
-    linked "Linked to"
-      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note"
-        menu #linked/01900000-0000-7000-8000-000000000090/menu
-          section
-            item "Remove link" #linked/01900000-0000-7000-8000-000000000090/unlink
-      add "Add link" sym="Link" #footer/linked/add
-    mentioned_in "Mentioned in"
-      row #mentioned/01900000-0000-7000-8000-000000000060 "Kitchen plans"
     attachments
       menu #attach/add
         section
@@ -46,4 +36,12 @@ room pushed_page key="person/01900000-0000-7000-8000-000000000010"
           item "Add file" sym="Paperclip" #attach/add/file
         section
           item "Scan" sym="Camera" #attach/add/scan
+    linked "Linked to"
+      row #linked/01900000-0000-7000-8000-000000000090 "Reference board" meta="Note"
+        menu #linked/01900000-0000-7000-8000-000000000090/menu
+          section
+            item "Remove link" #linked/01900000-0000-7000-8000-000000000090/unlink
+      add "Add link" sym="Link" #footer/linked/add
+    section #with/notes "Notes"
+      row #with/notes/01900000-0000-7000-8000-000000000060 "Kitchen plans"
     earlier_versions "4 earlier versions" count=4 #earlier
