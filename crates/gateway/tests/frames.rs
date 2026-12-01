@@ -2,14 +2,12 @@
 //! CUT MID-FRAME STILL COMMITS COMPLETED FRAMES BEFORE THE CUT
 //! (#1209, #1212, spec §4, G1 and G2), over a real gateway on a real socket.
 
-use bytes::Bytes;
 use centraid_gateway::rules::bundle::{Frame, HEADER_LEN, header as frame_header};
-use centraid_gateway::rules::code::{Code, RefusalBody};
+use centraid_gateway::rules::code::Code;
 use centraid_gateway::rules::ids::{Digest, Name, VaultId};
 use centraid_gateway::rules::limits::MAX_OBJECT_BYTES;
 use centraid_gateway::rules::wire::{BundleAnswer, FrameResult};
 use centraid_gateway::server::harness::{Spawned, pair_secret, put, spawn};
-use futures::StreamExt as _;
 
 async fn paired(gateway: &Spawned) -> (VaultId, centraid_gateway::client::Client) {
     let key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
@@ -32,53 +30,37 @@ fn frame(label: &str) -> Frame {
     Frame::of(name, blake3::hash(label.as_bytes()).as_bytes().repeat(8))
 }
 
-/// A bare HTTPS request over HTTP/1.1, not ours: the status and the code the
-/// gateway answered.
-async fn raw(
-    gateway: &Spawned,
-    token: &str,
-    method: &str,
-    path: &str,
-    body: Vec<u8>,
-) -> (u16, Option<Code>) {
-    use http_body_util::{BodyExt as _, Full};
-    use hyper_util::rt::TokioIo;
-    use tokio_rustls::TlsConnector;
-    use tokio_rustls::rustls::pki_types::ServerName;
-
-    let socket = tokio::net::TcpStream::connect(gateway.addr)
+/// A raw iroh QUIC RPC request carrying an arbitrary JSON header: returns the
+/// refusal code the gateway answered, if any.
+async fn raw_rpc(gateway: &Spawned, header_json: &[u8]) -> Option<Code> {
+    let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .bind()
+        .await
+        .expect("client endpoint");
+    let conn = ep
+        .connect(gateway.endpoint_addr(), centraid_gateway::rules::wire::ALPN)
         .await
         .expect("connects");
-    let tls = TlsConnector::from(centraid_gateway::client::tls::client_config(
-        centraid_gateway::client::tls::Trust::Certificate(gateway.cert_der.clone()),
-    ))
-    .connect(ServerName::try_from("localhost").expect("a name"), socket)
-    .await
-    .expect("handshakes");
-    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
-        .await
-        .expect("speaks HTTP/1.1");
-    tokio::spawn(connection);
-    let request = hyper::Request::builder()
-        .method(method)
-        .uri(path)
-        .header("host", gateway.addr.to_string())
-        .header("authorization", format!("Bearer {token}"))
-        .header("content-length", body.len())
-        .body(Full::new(Bytes::from(body)))
-        .expect("a request");
-    let response = sender.send_request(request).await.expect("answered");
-    let status = response.status().as_u16();
-    let bytes = response.into_body().collect().await.expect("a body");
-    let code = serde_json::from_slice::<RefusalBody>(&bytes.to_bytes())
-        .ok()
-        .map(|body| body.code);
-    (status, code)
+    let (mut send, mut recv) = conn.open_bi().await.expect("open_bi");
+    let len = u32::try_from(header_json.len()).expect("len");
+    send.write_all(&len.to_be_bytes()).await.expect("len");
+    send.write_all(header_json).await.expect("header");
+    let _ = send.finish();
+
+    let mut resp_len = [0_u8; 4];
+    recv.read_exact(&mut resp_len).await.expect("resp len");
+    let mut resp_buf = vec![0_u8; u32::from_be_bytes(resp_len) as usize];
+    recv.read_exact(&mut resp_buf).await.expect("resp body");
+    ep.close().await;
+    match serde_json::from_slice::<centraid_gateway::rules::wire::RpcResponse>(&resp_buf).ok()? {
+        centraid_gateway::rules::wire::RpcResponse::Refused { refusal } => Some(refusal.code),
+        _ => None,
+    }
 }
 
-/// G2: THE PUT ROUTE IS GONE. A token that is good for everything else is
-/// answered `404 NOT_FOUND` for a `PUT` of an object, and nothing is stored;
-/// the same name sent as a frame is stored.
+/// G2: AN UNKNOWN OPERATION IS REFUSED AND STORES NOTHING; the same object sent
+/// as a bundle frame is stored.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_put_of_an_object_is_answered_not_found_and_stores_nothing() {
     let dir = tempfile::tempdir().expect("a temp dir");
@@ -95,21 +77,18 @@ async fn a_put_of_an_object_is_answered_not_found_and_stores_nothing() {
     let vault = VaultId::from_bytes(key.verifying_key().to_bytes());
     let phone = gateway.client(paired.token);
     let one = frame("a put that is no route");
-    let path = format!("/v1/v/{vault}/o/{}", one.name);
+    let bogus = serde_json::to_vec(&serde_json::json!({
+        "op": { "op": "put_object", "vault": vault, "name": one.name },
+        "token": paired.token,
+    }))
+    .expect("json");
 
-    let (status, code) = raw(
-        &gateway,
-        &paired.token.to_string(),
-        "PUT",
-        &path,
-        one.bytes.clone(),
-    )
-    .await;
-    assert_eq!((status, code), (404, Some(Code::NotFound)));
+    let code = raw_rpc(&gateway, &bogus).await;
+    assert_eq!(code, Some(Code::BadRequest));
     assert_eq!(
         phone.exists(&vault, &[one.name]).await.expect("exists"),
         vec![one.name],
-        "the PUT stored nothing"
+        "the unknown op stored nothing"
     );
     assert!(
         gateway
@@ -273,11 +252,6 @@ async fn a_frame_that_is_not_its_digest_stores_nothing_and_the_next_goes_on() {
 /// COMMITS ALL COMPLETED VALID FRAMES BEFORE THE CUT IN ONE PACKFILE.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_bundle_cut_mid_stream_commits_completed_frames_before_the_cut() {
-    use http_body_util::{BodyExt as _, StreamBody};
-    use hyper_util::rt::TokioIo;
-    use tokio_rustls::TlsConnector;
-    use tokio_rustls::rustls::pki_types::ServerName;
-
     let dir = tempfile::tempdir().expect("a temp dir");
     let gateway = spawn(dir.path()).await.expect("spawned");
     let key = ed25519_dalek::SigningKey::from_bytes(&[43; 32]);
@@ -317,54 +291,52 @@ async fn a_bundle_cut_mid_stream_commits_completed_frames_before_the_cut() {
             let _ = committed_tx.send(nth);
         })));
 
-    let socket = tokio::net::TcpStream::connect(gateway.addr)
+    let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .bind()
+        .await
+        .expect("client ep");
+    let conn = ep
+        .connect(gateway.endpoint_addr(), centraid_gateway::rules::wire::ALPN)
         .await
         .expect("connects");
-    let tls = TlsConnector::from(centraid_gateway::client::tls::client_config(
-        centraid_gateway::client::tls::Trust::Certificate(gateway.cert_der.clone()),
-    ))
-    .connect(ServerName::try_from("localhost").expect("a name"), socket)
-    .await
-    .expect("handshakes");
-    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+    let (mut send, mut recv) = conn.open_bi().await.expect("open_bi");
+    let req = centraid_gateway::rules::wire::RpcRequest {
+        op: centraid_gateway::rules::wire::RpcOp::Bundle {
+            vault,
+            content_length: total_len as u64,
+        },
+        token: Some(paired.token),
+    };
+    let req_bytes = serde_json::to_vec(&req).expect("json");
+    send.write_all(&u32::try_from(req_bytes.len()).expect("len").to_be_bytes())
         .await
-        .expect("speaks HTTP/1.1");
-    let conn_task = tokio::spawn(connection);
-    let (feed, fed) = futures::channel::mpsc::unbounded::<Bytes>();
-    let body =
-        StreamBody::new(fed.map(|bytes| Ok::<_, std::io::Error>(hyper::body::Frame::data(bytes))));
-    let request = hyper::Request::builder()
-        .method("POST")
-        .uri(format!("/v1/v/{vault}/bundle"))
-        .header("host", gateway.addr.to_string())
-        .header("authorization", format!("Bearer {}", paired.token))
-        .header("content-length", total_len)
-        .header("content-type", "application/octet-stream")
-        .body(body)
-        .expect("a request");
+        .expect("writes len");
+    send.write_all(&req_bytes).await.expect("writes req");
+
     let answered = tokio::spawn(async move {
-        let response = sender.send_request(request).await.ok()?;
-        let bytes = response.into_body().collect().await.ok()?;
-        serde_json::from_slice::<BundleAnswer>(&bytes.to_bytes()).ok()
+        let mut len_buf = [0_u8; 4];
+        recv.read_exact(&mut len_buf).await.ok()?;
+        let mut body = vec![0_u8; u32::from_be_bytes(len_buf) as usize];
+        recv.read_exact(&mut body).await.ok()?;
+        serde_json::from_slice::<BundleAnswer>(&body).ok()
     });
 
     for complete in [&f0, &f1] {
-        feed.unbounded_send(Bytes::copy_from_slice(&frame_header(
+        send.write_all(&frame_header(
             &complete.name,
             &complete.digest,
             complete.bytes.len() as u64,
-        )))
+        ))
+        .await
         .expect("sends header");
-        feed.unbounded_send(Bytes::copy_from_slice(&complete.bytes))
-            .expect("sends body");
+        send.write_all(&complete.bytes).await.expect("sends body");
     }
-    feed.unbounded_send(Bytes::copy_from_slice(&frame_header(
-        &f2.name,
-        &f2.digest,
-        f2.bytes.len() as u64,
-    )))
-    .expect("sends f2 header");
-    feed.unbounded_send(Bytes::copy_from_slice(&f2.bytes[..f2.bytes.len() / 2]))
+    send.write_all(&frame_header(&f2.name, &f2.digest, f2.bytes.len() as u64))
+        .await
+        .expect("sends f2 header");
+    send.write_all(&f2.bytes[..f2.bytes.len() / 2])
+        .await
         .expect("sends half of f2");
 
     // Wait until both complete frames have been staged.
@@ -378,8 +350,8 @@ async fn a_bundle_cut_mid_stream_commits_completed_frames_before_the_cut() {
 
     // Cut the connection mid-frame and wait for the completed frames to commit.
     gateway.cable().cut();
-    drop(feed);
-    conn_task.abort();
+    drop(send);
+    ep.close().await;
     assert!(answered.await.expect("task").is_none());
     tokio::task::spawn_blocking(move || while committed_rx.recv().expect("committed") < 2 {})
         .await

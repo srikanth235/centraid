@@ -24,6 +24,7 @@ catalog! {
     counted backup_photos_icloud = ("{count} photo waiting in iCloud", "{count} photos waiting in iCloud");
     counted backup_photos_bytes = ("{count} photo being prepared", "{count} photos being prepared");
     counted backup_photos_window = ("{count} photo waiting for background time", "{count} photos waiting for background time");
+    counted backup_photos_relayed = ("{count} photo waiting for a direct connection", "{count} photos waiting for a direct connection");
     plain backup_class_records = ("Records", "Records");
     plain backup_class_previews = ("Photo previews", "Photo previews");
     plain backup_class_originals = ("Photos and files", "Photos and files");
@@ -117,4 +118,5 @@ catalog! {
     plain backup_wait_untrusted = ("{count} waiting. Wrong device answered.", "{count} waiting. Wrong device answered.");
     plain backup_wait_wifi = ("{count} waiting for Wi-Fi", "{count} waiting for Wi-Fi");
     plain backup_wait_window = ("{count} waiting for background time", "{count} waiting for background time");
+    plain backup_wait_relayed = ("{count} waiting for a direct connection", "{count} waiting for a direct connection");
 }

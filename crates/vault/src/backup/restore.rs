@@ -923,7 +923,8 @@ mod tests {
             .add_gateway(&Gateway::paired(
                 "gw".to_owned(),
                 Vec::new(),
-                Vec::new(),
+                None,
+                false,
                 "gw".to_owned(),
                 1,
                 1,

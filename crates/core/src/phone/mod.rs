@@ -164,6 +164,8 @@ pub(crate) struct GatewayNotes {
     /// Whether the last read-back found missing or damaged chunks at this gateway, until a clean
     /// repair or clean read-back clears it.
     pub damaged: bool,
+    /// Whether the last pass reached this gateway over a relayed connection (in-memory only).
+    pub relayed: bool,
 }
 
 /// THE PLANE'S FILES FOR ONE VAULT, beside the vault file, stated once.
@@ -201,11 +203,13 @@ pub struct Plane {
     snapshot_owed: std::sync::atomic::AtomicBool,
     /// What the last pass learned of each gateway that the status shows and does not dial for.
     notes: std::sync::Mutex<BTreeMap<String, GatewayNotes>>,
-    /// The last snapshot or OS bundle could not be staged for want of room.
+    /// The last snapshot could not be staged for want of room.
     no_room: std::sync::atomic::AtomicBool,
     /// Whether an unlocked snapshot is actively running in this process, so in-process writes
     /// skip `fold_wal_if_oversized` while the snapshot pins the WAL.
     snapshot_in_flight: std::sync::atomic::AtomicBool,
+    /// Optional Pkarr relay override (`CoreConfig::pkarr_relays`).
+    pkarr_relays: Option<Vec<String>>,
 }
 
 impl Plane {
@@ -224,7 +228,21 @@ impl Plane {
             notes: std::sync::Mutex::new(BTreeMap::new()),
             no_room: std::sync::atomic::AtomicBool::new(false),
             snapshot_in_flight: std::sync::atomic::AtomicBool::new(false),
+            pkarr_relays: None,
         }
+    }
+
+    /// Override the Pkarr relay URLs for short-code pairing and encrypted discovery.
+    #[must_use]
+    pub fn with_pkarr_relays(mut self, relays: Option<Vec<String>>) -> Self {
+        self.pkarr_relays = relays;
+        self
+    }
+
+    /// Configured Pkarr relay override, if any.
+    #[must_use]
+    pub fn pkarr_relays(&self) -> Option<&[String]> {
+        self.pkarr_relays.as_deref()
     }
 
     /// Remember what a drain request said (the rule and the link).
@@ -579,7 +597,6 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         gateway_id: gateway.gateway_id.clone(),
         label: gateway.label.clone(),
         addrs: gateway.addrs.clone(),
-        cert_der: gateway.cert_der.clone(),
         last_seen_ms: gateway
             .reach_ms
             .and_then(|ms| i64::try_from(ms).ok())
@@ -608,6 +625,81 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         sample_of: 0,
         manifest_unreadable: false,
         classes: Vec::new(),
+        relay_url: gateway.relay_url.clone().unwrap_or_default(),
+    }
+}
+
+/// How long a best-effort Pkarr discovery publish may wait so air-gapped
+/// `--relay off` pairing or forgetting never stalls or fails.
+const DISCOVERY_PUBLISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Build a [`centraid_gateway::rules::discovery::DiscoveryRecord`] from the
+/// current paired gateways in `state`.
+pub(crate) fn discovery_record_of(
+    state: &DeviceState,
+) -> Result<centraid_gateway::rules::discovery::DiscoveryRecord> {
+    use centraid_gateway::rules::discovery::{
+        DISCOVERY_VERSION, DiscoveryGateway, DiscoveryRecord,
+    };
+    let mut gateways = Vec::new();
+    for row in state.gateways().map_err(plane_error)? {
+        if let Ok(gw) = link::gateway_of(&row.gateway_id) {
+            gateways.push(DiscoveryGateway {
+                gw,
+                relay: row.relay_url,
+                addrs: row.addrs,
+                label: (!row.label.is_empty()).then_some(row.label),
+            });
+        }
+    }
+    Ok(DiscoveryRecord {
+        v: DISCOVERY_VERSION,
+        updated_ms: i64::try_from(now_ms()).unwrap_or(i64::MAX),
+        gateways,
+    })
+}
+
+/// Best-effort publish of the vault's encrypted Pkarr discovery record after
+/// pairing or forgetting a gateway. Never fails the caller.
+pub(crate) fn publish_discovery_best_effort(
+    plane: &Plane,
+    keyring: &Keyring,
+    state: &DeviceState,
+    runtime: &tokio::runtime::Handle,
+) {
+    let Ok(record) = discovery_record_of(state) else {
+        return;
+    };
+    let k_backup = *keyring.backup.k_backup();
+    let relays = plane.pkarr_relays().map(ToOwned::to_owned);
+    if matches!(relays.as_deref(), Some([])) {
+        return;
+    }
+    let pkarr = match relays.as_deref() {
+        Some(list) => {
+            let refs: Vec<&str> = list.iter().map(String::as_str).collect();
+            centraid_gateway::client::pkarr::pkarr_client_with_relays(&refs)
+        }
+        None => centraid_gateway::client::pkarr::default_pkarr_client(),
+    };
+    let Ok(pkarr) = pkarr else {
+        return;
+    };
+    let outcome = runtime.block_on(async {
+        tokio::time::timeout(
+            DISCOVERY_PUBLISH_TIMEOUT,
+            centraid_gateway::client::pkarr::publish_discovery(&k_backup, &record, &pkarr),
+        )
+        .await
+    });
+    match outcome {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "best-effort Pkarr discovery publish failed");
+        }
+        Err(_) => {
+            tracing::debug!("best-effort Pkarr discovery publish timed out");
+        }
     }
 }
 
@@ -843,6 +935,9 @@ pub fn forget_destination(
             .map_err(plane_error)?;
     }
     plane.set_snapshot_owed(true);
+    if let Some(keyring) = keyring {
+        publish_discovery_best_effort(plane, keyring, &state, runtime);
+    }
     let revoked = keyring.is_some_and(|keyring| revoke(&destination, token, keyring, runtime));
     Ok(wire::ForgetDestinationResponse {
         forgotten: true,
@@ -866,18 +961,10 @@ const ADDRESS_CAP: usize = 8;
 const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// **A paired gateway found again at new addresses** (`refresh_destination`,
-/// Q-1080-D3). The shell's foreground browse of `_centraid-gateway._tcp` hands
-/// over the addresses of whatever advertised this gateway's id; **the shell's
-/// match is a hint and this is the check**. Each candidate is dialled with the
-/// certificate this phone pinned at pairing, so a machine that only claims the
-/// id is refused by TLS, and must answer `GET /v1/info` with this gateway's own
+/// Q-1080-D3). Each candidate is dialled over iroh authenticating the gateway's
+/// 32-byte Ed25519 EndpointId and must answer `info` with this gateway's own
 /// id. The ones that did are recorded first, ahead of what the ledger had; the
 /// ones that did not are not recorded at all.
-///
-/// It sends no token and writes nothing to the gateway, and it changes only the
-/// addresses of one ledger row: the certificate, the token and every
-/// acknowledgement stay. A superseded phone refuses it like every other door
-/// that reaches a gateway ([`CoreError::VaultMoved`]).
 ///
 /// # Errors
 /// [`CoreError::VaultMoved`] for a phone a gateway superseded; the ledger's
@@ -887,7 +974,7 @@ pub fn refresh_destination(
     runtime: &tokio::runtime::Handle,
     request: &wire::RefreshDestinationRequest,
 ) -> Result<wire::RefreshDestinationResponse> {
-    use centraid_gateway::client::Client;
+    use centraid_gateway::client::{Client, Destination};
 
     let state = plane.state()?;
     let Some(destination) = state.gateway(&request.gateway_id).map_err(plane_error)? else {
@@ -901,18 +988,22 @@ pub fn refresh_destination(
             moved_at_ms: 0,
         });
     }
+    let gateway_id = link::gateway_of(&destination.gateway_id)?;
     let candidates = refresh_candidates(&request.candidates);
     let mut answered: Vec<String> = Vec::new();
     for candidate in candidates {
-        let client = Client::trusting(vec![candidate.clone()], destination.cert_der.clone());
+        let client = Client::first_contact(&Destination {
+            gateway_id,
+            relay_url: None,
+            addrs: vec![candidate.clone()],
+            custom_relay: false,
+        });
         let info = runtime.block_on(async {
             tokio::time::timeout(REFRESH_TIMEOUT, client.info())
                 .await
                 .ok()
                 .and_then(std::result::Result::ok)
         });
-        // THE GATEWAY'S OWN ID, NOT THE ADVERTISEMENT'S: TLS has already shown
-        // the certificate is the pinned one, and this is the second check.
         if info.is_some_and(|info| info.gateway_id.hex() == destination.gateway_id) {
             answered.push(candidate);
         }

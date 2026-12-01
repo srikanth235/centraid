@@ -195,6 +195,7 @@ pub fn config_from_json(bytes: &[u8]) -> Result<CoreConfig, CoreError> {
             .get("restoreDamaged")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
+        pkarr_relays: None,
     };
     // DEFAULTS TO CREATING, because a shell that named a path and said nothing
     // else is founding a vault there — which is what the phone does now

@@ -233,9 +233,6 @@ struct BackupHomeView: View {
         .hardTopScrollEdge()
         .background(Surface.page.ignoresSafeArea())
         .accessibilityIdentifier("backup-screen")
-        // A DEVICE FORGOTTEN OR ADDED CHANGES THE PINS: the mover must never trust a certificate this
-        // phone no longer pairs with.
-        .onChange(of: model.destinations.map(\.gatewayID)) { _, _ in shell.refreshUploadPins() }
     }
 
     private static let top = "backup-top"

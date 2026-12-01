@@ -12,7 +12,7 @@
 //! | every BGTask handler completes the task on the expiration path too | the task is killed and the app is penalised in scheduling: a backup that gets rarer every time it fails |
 //! | the Android worker is a CONCRETE class | WorkManager accepts the work, reports it enqueued, and every run fails inside the framework |
 //! | the unique work is migrated in place, not kept | a shipped build's unrunnable request is preserved for ever |
-//! | ONE background `URLSession`, the iOS shell's, pinning by DER | two sessions under one identifier are undefined; a session trusting a CA trusts whoever holds a certificate for the address |
+//! | `BackgroundUploads.swift` is deleted and `BackgroundPasses.swift` wires `beginBackgroundTask`, `BGProcessingTask`, and `BGContinuedProcessingTask` | iroh QUIC passes run in-process without a second OS upload queue |
 //! | the windows' names are the ones Rust schedules | a window the shell maps to nothing never runs |
 
 use std::collections::BTreeSet;
@@ -132,8 +132,8 @@ fn the_scan_finds_the_identifiers_at_all() {
     // A SCAN THAT MATCHES NOTHING PASSES EVERY ASSERTION BELOW.
     assert_eq!(
         submitted().len(),
-        3,
-        "BackgroundPasses.swift was respelled (one identifier per window: upload, nudge, sync); this scan is stale"
+        4,
+        "BackgroundPasses.swift was respelled (one identifier per window: upload, nudge, sync, continued); this scan is stale"
     );
     assert!(!plist_array(KEY).is_empty() && !yaml_list(KEY).is_empty());
 }
@@ -256,30 +256,40 @@ fn android_maps_the_windows_rust_sends_onto_workmanager() {
 }
 
 #[test]
-fn one_background_urlsession_carries_the_uploads_and_it_pins_the_gateway_by_der() {
-    // #1080 RULING 2: the OS moves the bytes while the app is suspended, through ONE
-    // background session — two live sessions under one identifier are undefined, and a second
-    // identifier is a second queue nobody settles.
+fn ios_runs_passes_in_process_across_all_three_background_windows_with_no_background_urlsession() {
+    // OS-owned background URLSession uploads are gone under iroh QUIC transport:
+    // the Rust core streams directly inside iOS's three in-process background windows.
+    assert!(
+        !mobile()
+            .join("iosApp/Sources/BackgroundUploads.swift")
+            .exists(),
+        "BackgroundUploads.swift must remain deleted"
+    );
+    assert!(
+        !mobile()
+            .join("iosApp/Tests/BackgroundUploadTests.swift")
+            .exists(),
+        "BackgroundUploadTests.swift must remain deleted"
+    );
     let make = "URLSessionConfiguration.background(withIdentifier:";
-    let sessions: Vec<(String, String)> = files_under(&mobile().join("iosApp/Sources"), &["swift"])
-        .into_iter()
-        .map(|p| {
-            (
-                p.file_name().unwrap().to_string_lossy().into_owned(),
-                code(&fs::read_to_string(&p).expect("swift")),
-            )
-        })
-        .filter(|(_, text)| text.contains(make))
-        .collect();
-    let names: Vec<_> = sessions.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["BackgroundUploads.swift"]);
-    let mover = &sessions[0].1;
-    assert_eq!(mover.split(make).count(), 2, "one session, made once");
-    // A RELAUNCH FOR FINISHED TASKS is what settles them with the app closed.
-    assert!(mover.contains("sessionSendsLaunchEvents = true"));
-    // TRUST IS THE PAIRING'S: the certificate's own bytes, compared in the challenge.
-    assert!(mover.contains("didReceive challenge: URLAuthenticationChallenge"));
-    assert!(mover.contains("SecCertificateCopyData("));
+    for file in files_under(&mobile().join("iosApp/Sources"), &["swift"]) {
+        let text = code(&fs::read_to_string(&file).expect("swift"));
+        assert!(
+            !text.contains(make),
+            "{} creates a background URLSession; backup uploads run in-process over iroh QUIC",
+            file.display()
+        );
+    }
+    let passes = code(&read("iosApp/Sources/BackgroundPasses.swift"));
+    // 1. UIKit swipe-home grace (~25-30s) to finish in-flight QUIC passes.
+    assert!(passes.contains("beginBackgroundTask(withName:"));
+    assert!(passes.contains("endBackgroundTask("));
+    // 2. Overnight charger + Wi-Fi processing window.
+    assert!(passes.contains("BGProcessingTaskRequest"));
+    // 3. iOS 26+ continued processing task for foreground "Back up now" / long runs.
+    assert!(passes.contains("#available(iOS 26.0, *)"));
+    assert!(passes.contains("BGContinuedProcessingTask"));
+    assert!(passes.contains("BGContinuedProcessingTaskRequest"));
     // AND NO KOTLIN MAKES ONE, nor names v0's retired seam.
     for file in files_under(&mobile().join("shared/src"), &["kt"]) {
         if file.components().any(|c| c.as_os_str() == "jvmTest") {

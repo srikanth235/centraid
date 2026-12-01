@@ -122,6 +122,12 @@ pub trait Store {
     /// The gateway this store reaches. Confirmations are filed under it.
     fn gateway_id(&self) -> &str;
 
+    /// Whether this store is currently reaching the gateway through a relay rather than a direct
+    /// LAN or hole-punched P2P path.
+    fn is_relayed(&self) -> bool {
+        false
+    }
+
     /// Which of `names` (at most [`NAMES_PER_CALL`]) the destination does not
     /// hold. A tombstoned object is not held.
     ///
@@ -726,6 +732,7 @@ struct Shared {
     draws: u64,
     clock_ms: Option<u64>,
     counts: Counts,
+    relayed: bool,
 }
 
 impl Shared {
@@ -833,9 +840,7 @@ impl MemoryStore {
     /// A gateway named `gateway_id`, with one vault paired at writer epoch 1.
     #[must_use]
     pub fn new(gateway_id: &str) -> Self {
-        let mut gid_bytes = [0_u8; 16];
-        gid_bytes.copy_from_slice(&blake3::hash(gateway_id.as_bytes()).as_bytes()[..16]);
-        let gid = GatewayId::from_bytes(gid_bytes);
+        let gid = GatewayId::from_bytes(*blake3::hash(gateway_id.as_bytes()).as_bytes());
         let nonce_key = blake3::derive_key("centraid memory store nonce", gateway_id.as_bytes());
         let id_bytes = blake3::derive_key("centraid memory store identity", gateway_id.as_bytes());
         let identity = SigningKey::from_bytes(&id_bytes);
@@ -848,6 +853,7 @@ impl MemoryStore {
             draws: 1,
             clock_ms: None,
             counts: Counts::default(),
+            relayed: false,
         };
         let (vault, token) = shared.pair_vault(&identity, "memory");
         Self {
@@ -857,6 +863,11 @@ impl MemoryStore {
             token,
             epoch: 1,
         }
+    }
+
+    /// Mark whether this store reaches its gateway over a relay (`true`) or directly (`false`).
+    pub fn set_relayed(&self, relayed: bool) {
+        self.lock().relayed = relayed;
     }
 
     /// Another vault on the same gateway, paired under a key seeded from `seed`: nothing of the
@@ -1086,6 +1097,10 @@ impl MemoryStore {
 impl Store for MemoryStore {
     fn gateway_id(&self) -> &str {
         &self.gateway_id
+    }
+
+    fn is_relayed(&self) -> bool {
+        self.lock().relayed
     }
 
     fn exists(&self, names: &[Name]) -> Result<Vec<Name>, StoreError> {

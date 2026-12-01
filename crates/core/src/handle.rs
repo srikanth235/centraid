@@ -427,6 +427,7 @@ impl Core {
             staging_ceiling,
             shelf: shelf_config,
             without_vault,
+            pkarr_relays,
         } = config;
         // BEFORE THE FILE IS TOUCHED. A stale core that opened the vault and
         // then refused would have already run whatever migration its own
@@ -492,7 +493,9 @@ impl Core {
         };
         let registry = Arc::new(Registry::with_system_commands()?);
         let launched = std::time::SystemTime::now();
-        let plane = crate::phone::Plane::of(&path).with_ceiling(staging_ceiling);
+        let plane = crate::phone::Plane::of(&path)
+            .with_ceiling(staging_ceiling)
+            .with_pkarr_relays(pkarr_relays);
         // A CHECK'S SCRATCH A CRASH LEFT (and any copy of the vault an earlier build left in the clear) goes first.
         plane.sweep_scratch();
         let handle = Handle::new(|me| HandleState {
@@ -1789,6 +1792,7 @@ impl HandleState {
                         request,
                         &runtime,
                         Some(cancellation),
+                        self.plane.pkarr_relays(),
                         &mut |_| {},
                     )?
                 } else {
@@ -1797,6 +1801,7 @@ impl HandleState {
                         request,
                         &runtime,
                         cancellation,
+                        self.plane.pkarr_relays(),
                     )?
                 })))
             }
@@ -4643,6 +4648,7 @@ mod tests {
             (
                 wire::request::Kind::PairPhone(wire::PairRequest {
                     payload: "not-a-pairing-code".to_owned(),
+                    short_code: String::new(),
                 }),
                 wire::ErrorCode::InvalidRequest,
             ),

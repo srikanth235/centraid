@@ -138,7 +138,6 @@ fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainResponse {
         wants_snapshot: true,
         exclude_videos: false,
         asked: false,
-        os_uploads: false,
     });
     until(phone, |_| {
         match core.call(&wire::Request {
@@ -220,7 +219,7 @@ fn a_paired_phone_is_still_paired_and_still_backs_up_after_the_process_dies() {
         .collect();
     assert_eq!(kept.len(), 1, "{kept:?}");
     let parts: Vec<&str> = kept[0]["gateway-token.".len()..].split('.').collect();
-    assert_eq!((parts[0].len(), parts[1].len()), (64, 32), "{kept:?}");
+    assert_eq!((parts[0].len(), parts[1].len()), (64, 64), "{kept:?}");
     assert_eq!(
         Some(parts[0].to_owned()),
         core.vault_hex(),

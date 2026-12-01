@@ -6,7 +6,8 @@
 CREATE TABLE gateway (
   gateway_id      TEXT PRIMARY KEY CHECK (length(gateway_id) BETWEEN 1 AND 64),
   addrs           TEXT NOT NULL,
-  cert_der        BLOB NOT NULL,
+  relay_url       TEXT CHECK (relay_url IS NULL OR length(relay_url) > 0),
+  relay_custom    INTEGER NOT NULL DEFAULT 0 CHECK (relay_custom IN (0, 1) AND (relay_custom = 0 OR relay_url IS NOT NULL)),
   label           TEXT NOT NULL,
   epoch           INTEGER NOT NULL CHECK (epoch >= 1),
   generation      INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0),
@@ -113,12 +114,4 @@ CREATE TABLE undone (
   name       BLOB NOT NULL CHECK (length(name) = 32),
   until_ms   INTEGER NOT NULL,
   PRIMARY KEY (gateway_id, name)
-) STRICT, WITHOUT ROWID;
-
--- Bundle files handed to the OS background session (§6.5): kept out of `staged` so
--- housekeeping does not release them under an in-flight upload, and persisted so a crash
--- or restart does not leak them against the staging budget.
-CREATE TABLE os_bundle (
-  name BLOB PRIMARY KEY CHECK (length(name) = 32),
-  path TEXT NOT NULL CHECK (length(path) > 0)
 ) STRICT, WITHOUT ROWID;

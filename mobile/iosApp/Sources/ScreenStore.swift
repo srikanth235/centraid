@@ -47,9 +47,6 @@ final class ScreenStore: ObservableObject {
     /// Instances currently covered by the screenshot privacy shield.
     @Published private(set) var shielded: Set<UInt64> = []
 
-    /// Receives core announcements the shell can act on.
-    var onAnnounce: ((String) -> Void)?
-
     private let core: any ScreenCore
     var notifyCore: any ScreenCore { core }
     typealias NotificationScheduler = @MainActor (Centraid_Core_V1_ScheduleNotifications) async -> Centraid_Core_V1_NotificationsScheduled
@@ -260,14 +257,6 @@ final class ScreenStore: ObservableObject {
         Task { await request(.memoryWarning(Centraid_Core_V1_MemoryWarning())) }
     }
 
-    /// Returns certificate pins for the active vault, if available.
-    func pins() async -> [Centraid_Core_V1_Destination]? {
-        var request = Centraid_Core_V1_Request()
-        request.kind = .pins(Centraid_Core_V1_PinsRequest())
-        guard let response = try? await core.call(request), case let .pins(answer)? = response.kind else { return nil }
-        return answer.destinations
-    }
-
     /// Pushes a route and returns the new instance when the core reports it.
     func open(tab: String, route: Centraid_Core_V1_Route) async -> UInt64? {
         let before = Set(entries(of: tab).map(\.instance))
@@ -349,6 +338,18 @@ final class ScreenStore: ObservableObject {
         for view in update.views
         where !closed.contains(view.instance) && view.revision > (views[view.instance]?.revision ?? 0) {
             views[view.instance] = view
+            #if os(iOS)
+            if case let .backupHome(home)? = view.screen,
+               case let .data(data)? = home.body,
+               data.condition == .running,
+               data.progressKnown
+            {
+                BackgroundPasses.updateLongRunProgress(
+                    fraction: Double(data.progressFraction),
+                    subtitle: data.progress
+                )
+            }
+            #endif
         }
         if let home = homeInstance, homeTold != home {
             homeTold = home
@@ -578,21 +579,17 @@ final class ScreenStore: ObservableObject {
             #endif
             answer(request, .passNoted(Centraid_Core_V1_PassNoted()))
         case .longRun(let run)?:
-            // Keep the screen awake while the requested backup runs.
             #if os(iOS)
-            UIApplication.shared.isIdleTimerDisabled = run.start
+            if run.start {
+                BackgroundPasses.beginLongRun(title: run.title)
+            } else {
+                BackgroundPasses.endLongRun()
+            }
             #endif
             answer(request, .passNoted(Centraid_Core_V1_PassNoted()))
-        case .uploads(let uploads)?:
-            #if os(iOS)
-            answer(request, Self.uploadsOp(uploads))
-            #else
-            answer(request, .failed(Self.failure(EffectReason.unavailable)))
-            #endif
         case .ownerCheck(let check)?:
             answer(request, await OwnerCheckPerformer.run(check))
-        case .announce(let note)?:
-            onAnnounce?(note.topic)
+        case .announce?:
             answer(request, done)
         #if os(iOS)
         case .pickBytes(let pick)?:
@@ -728,26 +725,6 @@ final class ScreenStore: ObservableObject {
     static func originalsWithheld(_ vault: Centraid_Core_V1_ShellVault) -> UInt32 {
         vault.originalsWithheld
     }
-
-    #if os(iOS)
-    /// Reports pending background upload counts and handles core upload requests.
-    private static func uploadsOp(_ op: Centraid_Core_V1_UploadsOp) -> Centraid_Core_V1_EffectResult.OneOf_Outcome {
-        switch op.op {
-        case .pending?:
-            var state = Centraid_Core_V1_UploadsState()
-            state.pending = UInt32(clamping: BackgroundUploader.shared.pendingCount)
-            return .uploadsState(state)
-        case .enqueue(let batch)?:
-            BackgroundUploader.shared.enqueue(parts: batch.parts)
-            return .passNoted(Centraid_Core_V1_PassNoted())
-        case .cancelAll?:
-            BackgroundUploader.shared.cancelEverything()
-            return .passNoted(Centraid_Core_V1_PassNoted())
-        case nil:
-            return .failed(failure(EffectReason.unsupported))
-        }
-    }
-    #endif
 
     /// Stores per-device habits in non-synchronizing Keychain entries.
     private static func keychain(_ operation: Centraid_Core_V1_KeychainOp) -> Centraid_Core_V1_EffectResult.OneOf_Outcome {

@@ -1,32 +1,33 @@
 //! A REAL GATEWAY ON AN EPHEMERAL PORT, FOR TESTS IN ANY CRATE (#1080).
 //!
 //! [`spawn`] opens a data directory exactly as `serve` does — minting the
-//! identity, opening `state.db` and the object directory — binds
-//! `127.0.0.1:0` through [`crate::server::serve::bind`], and serves on the
-//! caller's tokio runtime. What it adds is what only a test may do: mint a
-//! pairing secret without a terminal, move the gateway's clock, run a sweep
-//! now, flip a stored bit, and cut the [`Cable`] its listener's connections
-//! run through, part-way through whatever a phone is doing. Nothing is faked
-//! below the socket: a phone's client talks TLS to it and the rules answer
-//! from SQLite and real files.
+//! Ed25519 identity (`endpoint.key`), opening `state.db` and the object
+//! directory — binds an iroh QUIC endpoint on `127.0.0.1:0` with
+//! `RelayConfig::Off` through [`crate::server::serve::GatewayEndpoint::bind`],
+//! and serves on the caller's tokio runtime.
 //!
-//! It advertises nothing on the LAN. Dropping the handle stops the server;
-//! [`spawn_on`] starts it again where it was.
+//! [`spawn_relayed`] binds a gateway with `clear_ip = true` pointed at a local
+//! `iroh-relay` server so tests can prove real relayed QUIC connections and
+//! `ConnectionPath::Relayed`.
 
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
+use iroh::EndpointAddr;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::client::{Client, Destination};
 use crate::rules::engine::ScrubCounts;
-use crate::rules::ids::{GatewayId, Name, Pin, Secret, Token, VaultId};
+use crate::rules::ids::{GatewayId, Name, Secret, Token, VaultId};
 use crate::rules::payload::PairPayload;
+use crate::rules::short_code::ShortCode;
 use crate::rules::state::{Fault, StoreFault};
-use crate::server::serve::{Cable, TlsListener, bind, run};
+use crate::rules::wire::ALPN;
+pub use crate::server::serve::LocalPkarrRelay;
+use crate::server::serve::{Cable, GatewayEndpoint, RelayConfig, run};
 use crate::server::sweeps::scrub_once;
 use crate::server::{Announcer, Handle, OpenError, Shared, system_now_ms};
 
@@ -58,17 +59,21 @@ pub async fn put(
     }
 }
 
-/// A gateway serving on `127.0.0.1`, and the handles a test needs.
+/// A gateway serving over iroh QUIC, and the handles a test needs.
 #[derive(Debug)]
 pub struct Spawned {
-    /// Where it listens.
+    /// Its primary bound address (if IP transports are enabled).
     pub addr: SocketAddr,
-    /// `blake3(cert_der)`: what a pairing QR carries.
-    pub pin: Pin,
-    /// Its certificate, DER: what a paired phone keeps.
-    pub cert_der: Vec<u8>,
-    /// Its id: what a claim is signed to.
+    /// All bound local UDP addresses.
+    pub addrs: Vec<SocketAddr>,
+    /// Active home relay URL, if any.
+    pub relay_url: Option<String>,
+    /// Its 32-byte Ed25519 EndpointId.
+    pub endpoint_id: GatewayId,
+    /// Alias for `endpoint_id`: what claims are signed to.
     pub gateway_id: GatewayId,
+    custom_relay: bool,
+    endpoint_addr: EndpointAddr,
     shared: Handle,
     clock: Arc<AtomicI64>,
     cable: Arc<Cable>,
@@ -76,17 +81,16 @@ pub struct Spawned {
     task: Option<JoinHandle<std::io::Result<()>>>,
 }
 
-/// Start a gateway over `data_dir`, which may be empty or a previous run's.
+/// Start an offline direct-only gateway on `127.0.0.1:0` over `data_dir`.
 ///
 /// # Errors
 ///
-/// [`OpenError`] if the directory will not open or the port will not bind.
+/// [`OpenError`] if the directory will not open or the endpoint will not bind.
 pub async fn spawn(data_dir: &Path) -> Result<Spawned, OpenError> {
     spawn_with(data_dir, None).await
 }
 
-/// [`spawn`], telling `announcer` about each [`crate::server::Event`] as
-/// `serve` tells its terminal.
+/// [`spawn`], telling `announcer` about each [`crate::server::Event`].
 ///
 /// # Errors
 ///
@@ -95,43 +99,53 @@ pub async fn spawn_with(
     data_dir: &Path,
     announcer: Option<Announcer>,
 ) -> Result<Spawned, OpenError> {
-    serve_on(data_dir, announcer, "127.0.0.1:0", false, None).await
+    let bind: SocketAddr = "127.0.0.1:0".parse().expect("valid loopback addr");
+    serve_with(
+        data_dir,
+        announcer,
+        Some(bind),
+        RelayConfig::Off,
+        false,
+        false,
+    )
+    .await
 }
 
-/// [`spawn`], offering `http/1.1` alone in ALPN: a gateway whose stack does
-/// not speak HTTP/2, which a client must fall back to.
-///
-/// # Errors
-///
-/// As [`spawn`].
-pub async fn spawn_http1_only(data_dir: &Path) -> Result<Spawned, OpenError> {
-    serve_on(data_dir, None, "127.0.0.1:0", false, Some(&[b"http/1.1"])).await
-}
-
-/// [`spawn`] on `address`, where a gateway that stopped was listening: the
-/// same gateway started again where its phones reach it, as `serve` is on its
-/// configured port.
+/// [`spawn`] on `address`, where a gateway that stopped was listening.
 ///
 /// # Errors
 ///
 /// As [`spawn`].
 pub async fn spawn_on(data_dir: &Path, address: SocketAddr) -> Result<Spawned, OpenError> {
-    serve_on(data_dir, None, &address.to_string(), true, None).await
+    serve_with(data_dir, None, Some(address), RelayConfig::Off, true, false).await
 }
 
-/// Open `data_dir` as `serve` does and serve it on `address`. `again` is a
-/// port a stopped gateway's runtime just freed, so a bind that finds it not
-/// yet free is tried again for a second.
-async fn serve_on(
+/// Spawn a gateway that connects ONLY via `relay_url` (IP transports cleared),
+/// waiting until the gateway is online on the relay.
+///
+/// # Errors
+///
+/// As [`spawn`].
+pub async fn spawn_relayed(data_dir: &Path, relay_url: String) -> Result<Spawned, OpenError> {
+    serve_with(
+        data_dir,
+        None,
+        None,
+        RelayConfig::Custom(relay_url),
+        false,
+        true,
+    )
+    .await
+}
+
+async fn serve_with(
     data_dir: &Path,
     announcer: Option<Announcer>,
-    address: &str,
+    bind_addr: Option<SocketAddr>,
+    relay: RelayConfig,
     again: bool,
-    alpn: Option<&[&[u8]]>,
+    clear_ip: bool,
 ) -> Result<Spawned, OpenError> {
-    // THE GATEWAY'S CLOCK IS THE TEST'S: it starts at the wall clock's reading
-    // and then moves only when the test moves it, so no assertion depends on
-    // time running between two calls.
     let time = Arc::new(AtomicI64::new(system_now_ms()));
     let reading = Arc::clone(&time);
     let clock = Arc::new(move || reading.load(Ordering::SeqCst));
@@ -144,40 +158,60 @@ async fn serve_on(
         .store()
         .clear_staged()
         .map_err(|error| OpenError::Io(data_dir.display().to_string(), error))?;
+
+    let cable = Arc::new(Cable::default());
+    let custom_relay = matches!(relay, RelayConfig::Custom(_));
     let mut tries = 0;
-    let listener = loop {
-        match bind(address).await {
-            Ok(listener) => break listener,
-            Err(error) if again && tries < 50 && error.kind() == std::io::ErrorKind::AddrInUse => {
+    let endpoint = loop {
+        match GatewayEndpoint::bind_with_options(
+            shared.identity().secret_key().clone(),
+            bind_addr,
+            relay.clone(),
+            Arc::clone(&cable),
+            vec![ALPN.to_vec()],
+            clear_ip,
+        )
+        .await
+        {
+            Ok(ep) => break ep,
+            Err(_) if again && tries < 50 => {
                 tries += 1;
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
-            Err(error) => return Err(OpenError::Io(address.to_owned(), error)),
+            Err(error) => return Err(error),
         }
     };
-    let identity = shared.identity();
-    let config = alpn
-        .map_or_else(
-            || identity.server_config(),
-            |alpn| identity.server_config_offering(alpn),
-        )
-        .map_err(|error| OpenError::Tls(error.to_string()))?;
-    let cable = Arc::new(Cable::default());
-    let listener = TlsListener::cabled(listener, config, Arc::clone(&cable))
-        .map_err(|error| OpenError::Io("the bound socket".to_owned(), error))?;
-    let addr = listener.local();
-    // The purge sweep's clock starts when the gateway does, as `serve`'s does.
+    if !matches!(relay, RelayConfig::Off) {
+        endpoint.online().await;
+    }
+
+    let addrs = endpoint.local_addrs();
+    let addr = addrs
+        .first()
+        .copied()
+        .unwrap_or_else(|| "127.0.0.1:0".parse().expect("valid fallback addr"));
+    let relay_url = endpoint.relay_url().or_else(|| match &relay {
+        RelayConfig::Custom(url) => Some(url.clone()),
+        _ => None,
+    });
+    let endpoint_addr = endpoint.endpoint_addr();
+    let endpoint_id = endpoint.endpoint_id();
+
     crate::server::sweeps::Finished::load_or_start(data_dir, shared.now())
         .map_err(|error| OpenError::Io(data_dir.display().to_string(), error))?;
+
     let (stop, stopped) = oneshot::channel::<()>();
-    let task = tokio::spawn(run(listener, Arc::clone(&shared), async {
+    let task = tokio::spawn(run(endpoint, Arc::clone(&shared), async {
         let _ = stopped.await;
     }));
     Ok(Spawned {
         addr,
-        pin: shared.identity().pin(),
-        cert_der: shared.identity().cert_der().to_vec(),
-        gateway_id: shared.identity().gateway_id(),
+        addrs,
+        relay_url,
+        endpoint_id,
+        gateway_id: endpoint_id,
+        custom_relay,
+        endpoint_addr,
         shared,
         clock: time,
         cable,
@@ -187,12 +221,28 @@ async fn serve_on(
 }
 
 impl Spawned {
+    /// Full iroh [`EndpointAddr`] of this gateway.
+    #[must_use]
+    pub fn endpoint_addr(&self) -> EndpointAddr {
+        self.endpoint_addr.clone()
+    }
+
+    /// A [`Destination`] pointing at this gateway.
+    #[must_use]
+    pub fn destination(&self) -> Destination {
+        Destination {
+            gateway_id: self.endpoint_id,
+            relay_url: self.relay_url.clone(),
+            addrs: self.addrs.iter().map(ToString::to_string).collect(),
+            custom_relay: self.custom_relay,
+        }
+    }
+
     /// The operator's `pair` verb: one fresh pairing secret.
     ///
     /// # Panics
     ///
-    /// If the gateway's state cannot be written, which a test should not
-    /// survive.
+    /// If the gateway's state cannot be written.
     #[must_use]
     pub fn mint_pairing_secret(&self) -> Secret {
         self.shared
@@ -200,33 +250,54 @@ impl Spawned {
             .unwrap_or_else(|fault| panic!("the harness could not mint a secret: {fault}"))
     }
 
-    /// A fresh secret as the QR payload `pair` would print for this gateway.
+    /// A fresh secret as the v3 QR payload `pair` would print for this gateway.
     ///
     /// # Panics
     ///
     /// As [`Self::mint_pairing_secret`].
     #[must_use]
-    pub fn payload(&self) -> PairPayload {
+    pub fn pair_payload(&self) -> PairPayload {
         self.shared
-            .payload(vec![self.addr.to_string()])
+            .payload(
+                self.addrs.iter().map(ToString::to_string).collect(),
+                self.relay_url.clone(),
+            )
             .unwrap_or_else(|fault| panic!("the harness could not mint a payload: {fault}"))
     }
 
-    /// A client on first contact: it trusts the pin, as a phone that just
-    /// scanned the QR does.
+    /// Alias for [`Self::pair_payload`].
+    #[must_use]
+    pub fn payload(&self) -> PairPayload {
+        self.pair_payload()
+    }
+
+    /// Mint a fresh pairing payload and seal it under a freshly drawn
+    /// [`ShortCode`].
+    ///
+    /// # Panics
+    ///
+    /// If the gateway's state or OS RNG fails.
+    #[must_use]
+    pub fn short_code_payload(&self) -> (ShortCode, Vec<u8>) {
+        let payload = self.pair_payload();
+        let code = self
+            .shared
+            .mint_short_code()
+            .unwrap_or_else(|fault| panic!("the harness could not mint a short code: {fault}"));
+        let sealed = code.seal_pair_payload(&payload);
+        (code, sealed)
+    }
+
+    /// A client on first contact (no token yet).
     #[must_use]
     pub fn first_contact(&self) -> Client {
-        Client::first_contact(vec![self.addr.to_string()], self.pin)
+        Client::first_contact(&self.destination())
     }
 
     /// A client for a paired phone holding `token`.
     #[must_use]
     pub fn client(&self, token: Token) -> Client {
-        Client::new(&Destination {
-            addrs: vec![self.addr.to_string()],
-            cert_der: self.cert_der.clone(),
-            token,
-        })
+        Client::new(&self.destination(), token)
     }
 
     /// Move the gateway's clock `ms` forward.
@@ -239,12 +310,15 @@ impl Spawned {
         self.clock.store(ms, Ordering::SeqCst);
     }
 
-    /// The cable every connection to this gateway runs through: cut it, or
-    /// let a budget of bytes through and then cut it, to take the gateway
-    /// away part-way through what a phone is doing.
+    /// The cable every connection to this gateway runs through.
     #[must_use]
     pub fn cable(&self) -> &Cable {
         &self.cable
+    }
+
+    /// Cut the gateway's cable immediately.
+    pub fn cut_cable(&self) {
+        self.cable.cut();
     }
 
     /// The data directory.
@@ -259,8 +333,7 @@ impl Spawned {
         &self.shared
     }
 
-    /// Run the purge sweep now, as `serve` does: re-basing across a long
-    /// gap, purging, pruning, and recording when it finished.
+    /// Run the purge sweep now.
     ///
     /// # Errors
     ///
@@ -330,8 +403,7 @@ impl Spawned {
         ))
     }
 
-    /// Make the gateway's disk read as full — every upload is refused
-    /// `DISK_FULL` — or as having room again.
+    /// Make the gateway's disk read as full or having room again.
     pub fn fill_disk(&self, full: bool) {
         self.shared.store().knobs().pretend_full(full);
     }
@@ -342,8 +414,7 @@ impl Spawned {
         self.shared.store().knobs().exists_asked()
     }
 
-    /// When each object this gateway committed was committed, from a counter every gateway in
-    /// the process shares: two gateways' lists show whether they were fed in turn.
+    /// Commit order counter for multi-gateway tests.
     #[must_use]
     pub fn commit_order(&self) -> Vec<u64> {
         self.shared.store().knobs().commit_order()
@@ -354,7 +425,7 @@ impl Spawned {
         self.shared.store().knobs().pretend_too_large(refusing);
     }
 
-    /// Make `exists` answer that everything is held, whatever the disk holds, or answer honestly.
+    /// Make `exists` answer that everything is held, or answer honestly.
     pub fn lie_about_exists(&self, lying: bool) {
         self.shared
             .store()
@@ -363,12 +434,11 @@ impl Spawned {
     }
 
     /// Lose one stored object's backing bytes on disk while leaving its
-    /// `ObjectRecord` in the index untouched (and preserving any sibling
-    /// objects that shared its packfile): simulates a gateway that lost bytes.
+    /// `ObjectRecord` in the index untouched.
     ///
     /// # Errors
     ///
-    /// If the object is not in the index or its packfile cannot be removed/unlinked.
+    /// If the object is not in the index or its packfile cannot be removed.
     pub fn lose(&self, vault: &VaultId, name: &Name) -> std::io::Result<()> {
         use crate::rules::state::State as _;
         use crate::server::store::{PackId, PackLocation};
@@ -427,8 +497,7 @@ impl Drop for Spawned {
     }
 }
 
-/// Pair by secret the way a phone does: draw a nonce, sign the secret and the
-/// nonce with the vault identity key, send it. For tests in any crate.
+/// Pair by secret the way a phone does.
 ///
 /// # Errors
 ///

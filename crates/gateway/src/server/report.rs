@@ -2,23 +2,20 @@
 //!
 //! Strings only; the binary prints them. A headless gateway has a terminal
 //! and nothing else, so these lines are its whole interface to the member:
-//! the pairing payload and its QR, the safety number when a phone pairs, and
-//! what `pairings` lists. They never print a token or a secret the gateway
-//! keeps — it keeps none — and the one secret they show, a fresh pairing
-//! secret inside the payload, exists nowhere else.
+//! the pairing payload, its QR and short code, the safety number when a phone
+//! pairs, and what `pairings` lists.
 //!
 //! # THE SAFETY NUMBER
 //!
 //! The digits a member may compare between the phone and the gateway are
 //! `centraid_identity::safety_number_of_bytes` over the vault's identity key
-//! (its id) and the certificate's pin, the one function both screens render
-//! with (#1080, the root's ruling A17). **The pin is what the phone checks;
-//! the number is a display.** The function reads both as 32 bytes and decodes
-//! neither, so every gateway has a number, whatever its pin hashes to.
+//! (its id) and the gateway's 32-byte Ed25519 `EndpointId` ([`GatewayId`]),
+//! the one function both screens render with.
 
 use crate::rules::engine::Pairing;
-use crate::rules::ids::{Pin, TokenHash, VaultId};
+use crate::rules::ids::{GatewayId, TokenHash, VaultId};
 use crate::rules::payload::PairPayload;
+use crate::rules::short_code::ShortCode;
 use crate::rules::wire::PairKind;
 use crate::server::Event;
 use crate::server::qr;
@@ -39,21 +36,21 @@ pub fn short(vault: &VaultId) -> String {
 }
 
 /// The safety number's digits for this vault on this gateway, twelve groups
-/// of five. See the module header.
+/// of five.
 #[must_use]
-pub fn safety_digits(vault: &VaultId, pin: &Pin) -> String {
-    centraid_identity::safety_number_of_bytes(vault.as_bytes(), pin.as_bytes()).grouped()
+pub fn safety_digits(vault: &VaultId, gateway: &GatewayId) -> String {
+    centraid_identity::safety_number_of_bytes(vault.as_bytes(), gateway.as_bytes()).grouped()
 }
 
 /// The `safety` line.
 #[must_use]
-pub fn safety_line(vault: &VaultId, pin: &Pin) -> String {
-    format!("safety    {}", safety_digits(vault, pin))
+pub fn safety_line(vault: &VaultId, gateway: &GatewayId) -> String {
+    format!("safety    {}", safety_digits(vault, gateway))
 }
 
 /// What `serve` prints when a pairing lands.
 #[must_use]
-pub fn event_lines(event: &Event, pin: &Pin) -> Vec<String> {
+pub fn event_lines(event: &Event, gateway: &GatewayId) -> Vec<String> {
     match event {
         Event::Paired {
             vault,
@@ -72,7 +69,7 @@ pub fn event_lines(event: &Event, pin: &Pin) -> Vec<String> {
                     short(vault),
                     label
                 ),
-                safety_line(vault, pin),
+                safety_line(vault, gateway),
             ]
         }
     }
@@ -80,7 +77,7 @@ pub fn event_lines(event: &Event, pin: &Pin) -> Vec<String> {
 
 /// What `pairings` prints for one vault.
 #[must_use]
-pub fn pairing_lines(pairing: &Pairing, pin: &Pin) -> Vec<String> {
+pub fn pairing_lines(pairing: &Pairing, gateway: &GatewayId) -> Vec<String> {
     let vault = &pairing.vault;
     let mut lines = vec![format!(
         "vault     {}  writer epoch {}  paired {}{}",
@@ -92,7 +89,7 @@ pub fn pairing_lines(pairing: &Pairing, pin: &Pin) -> Vec<String> {
             .map(|at| format!("  moved {}", utc(at)))
             .unwrap_or_default()
     )];
-    lines.push(format!("  {}", safety_line(&vault.vault, pin)));
+    lines.push(format!("  {}", safety_line(&vault.vault, gateway)));
     if let Some(since) = vault.frozen_at_ms {
         lines.push(format!(
             "  frozen  since {}: writes are refused and nothing is purged",
@@ -127,8 +124,7 @@ pub fn pairing_lines(pairing: &Pairing, pin: &Pin) -> Vec<String> {
 }
 
 /// The id `pairings` prints for a token and `pairings revoke` takes: the first
-/// 12 hex characters of its hash. The gateway never held the token itself,
-/// and a hash prefix tells nobody the token (#1080, the audit's finding 2).
+/// 12 hex characters of its hash.
 #[must_use]
 pub fn token_id(hash: &TokenHash) -> String {
     hash.hex()[..TOKEN_ID_HEX].to_owned()
@@ -140,18 +136,30 @@ pub const TOKEN_ID_HEX: usize = 12;
 /// What `pair` prints: the payload, its QR and when it stops working.
 #[must_use]
 pub fn payload_lines(payload: &PairPayload) -> Vec<String> {
+    payload_lines_with_code(payload, None)
+}
+
+/// What `pair` prints when a short code was also minted: the payload, the
+/// short code `XXXX-XXXX`, its QR and when it stops working.
+#[must_use]
+pub fn payload_lines_with_code(
+    payload: &PairPayload,
+    short_code: Option<&ShortCode>,
+) -> Vec<String> {
     let text = payload.to_json();
     let mut lines = vec![format!("pair      {text}")];
+    if let Some(code) = short_code {
+        lines.push(format!("code      {}", code.format()));
+    }
     if let Some(label) = &payload.label {
         lines.push(format!("name      {label}"));
     }
     match qr::render(&text) {
         Ok(rendered) => lines.push(rendered),
-        // The text above is the same payload and can be pasted.
         Err(error) => lines.push(format!("(no QR: {error}; paste the `pair` line instead)")),
     }
     lines.push(format!(
-        "Good for one phone, once, until {}. The phone checks the gateway's pin itself.",
+        "Good for one phone, once, until {}. The phone authenticates the gateway's EndpointId directly.",
         utc(payload.exp_ms)
     ));
     lines
@@ -167,50 +175,19 @@ mod tests {
             .to_bytes()
     }
 
-    /// THE PRINTED DIGITS ARE THE FUNCTION'S (the root's rulings A7 and
-    /// A17): for a known vault and a known certificate the `safety` line
-    /// carries exactly `safety_number_of_bytes`' grouped digits over the
-    /// vault id and the pin — the bytes the phone's `pair` hands the same
-    /// function — and both orders of the pair give the same number.
     #[test]
     fn the_printed_safety_number_is_the_one_both_ends_compute() {
         let vault = VaultId::from_bytes(key(3));
-        let pin = Pin::of(b"the DER of a known certificate");
+        let gw = GatewayId::from_bytes(key(7));
         let expected =
-            centraid_identity::safety_number_of_bytes(vault.as_bytes(), pin.as_bytes()).grouped();
-        assert_eq!(safety_line(&vault, &pin), format!("safety    {expected}"));
+            centraid_identity::safety_number_of_bytes(vault.as_bytes(), gw.as_bytes()).grouped();
+        assert_eq!(safety_line(&vault, &gw), format!("safety    {expected}"));
         assert_eq!(
-            centraid_identity::safety_number_of_bytes(pin.as_bytes(), vault.as_bytes()).grouped(),
+            centraid_identity::safety_number_of_bytes(gw.as_bytes(), vault.as_bytes()).grouped(),
             expected,
             "the number does not depend on which side is first"
         );
         assert_eq!(expected.len(), 12 * 5 + 11, "twelve groups of five");
-    }
-
-    /// **A17.** A pin that is no curve point — about half of them — still
-    /// prints digits, never the pin in their place.
-    #[test]
-    fn every_pin_prints_a_number() {
-        let vault = VaultId::from_bytes(key(3));
-        let off_the_curve = (0_u8..=255)
-            .map(|first| {
-                let mut bytes = [0_u8; 32];
-                bytes[0] = first;
-                bytes
-            })
-            .find(|bytes| ed25519_dalek::VerifyingKey::from_bytes(bytes).is_err())
-            .expect("some 32 bytes are not a key");
-        let pin = Pin::from_bytes(off_the_curve);
-        let line = safety_line(&vault, &pin);
-        assert!(!line.contains(&pin.hex()), "{line}");
-        assert_eq!(
-            line,
-            format!(
-                "safety    {}",
-                centraid_identity::safety_number_of_bytes(vault.as_bytes(), &off_the_curve)
-                    .grouped()
-            )
-        );
     }
 
     #[test]

@@ -60,11 +60,21 @@ impl Rig {
     }
 
     pub fn pair(&self, store: &MemoryStore) {
+        self.pair_with_relay(store, None, false);
+    }
+
+    pub fn pair_with_relay(
+        &self,
+        store: &MemoryStore,
+        relay_url: Option<String>,
+        relay_custom: bool,
+    ) {
         self.state
             .add_gateway(&Gateway::paired(
                 store.gateway_id().to_owned(),
                 vec!["192.168.1.20:7443".to_owned()],
-                vec![0x30],
+                relay_url,
+                relay_custom,
                 format!("gateway {}", store.gateway_id()),
                 store.epoch(),
                 T0,

@@ -32,9 +32,7 @@ use centraid_media::sealed::{Class, Name, PlaintextHash};
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::directory::{Directory, Entry as DirectoryEntry};
-use centraid_vault::backup::engine::{
-    self, Env, GatewayPass, Link, OS_BUNDLES, PassStats, Policy, Step, Stop,
-};
+use centraid_vault::backup::engine::{self, Env, GatewayPass, Link, PassStats, Policy, Step, Stop};
 use centraid_vault::backup::files::{ContentFile, content_files};
 use centraid_vault::backup::retention::{self, Collected};
 use centraid_vault::backup::snapshot::{self, Options};
@@ -172,8 +170,8 @@ fn directory_of(state: &DeviceState) -> Result<Directory> {
         .map_err(plane_error)?
         .into_iter()
         .map(|gateway| DirectoryEntry {
-            pin: centraid_gateway::rules::ids::Pin::of(&gateway.cert_der).to_string(),
             gateway_id: gateway.gateway_id,
+            relay_url: gateway.relay_url,
             addrs: gateway.addrs,
             label: gateway.label,
         })
@@ -422,18 +420,7 @@ pub(crate) fn run_cancellable(
                 }
                 Ok(out)
             };
-            let mut outcome = take_snapshot()?;
-            if matches!(outcome, Err(PlaneError::StagingFull)) {
-                // Records take precedence over background media bundles: if old OS bundle files
-                // (e.g. left over from before a restart) occupy staging, reclaim them and retry.
-                let gone = state.rotate_os_bundles(&[]).map_err(plane_error)?;
-                if !gone.is_empty() {
-                    for path in gone {
-                        let _ = std::fs::remove_file(path);
-                    }
-                    outcome = take_snapshot()?;
-                }
-            }
+            let outcome = take_snapshot()?;
             match outcome {
                 Ok(taken) => {
                     handle.note_walk(taken.ranges_read);
@@ -524,6 +511,7 @@ pub(crate) fn run_cancellable(
                 stats.held += pass.stats.held;
                 stats.bundles += pass.stats.bundles;
                 stats.waiting += pass.stats.waiting;
+                stats.waiting_relayed += pass.stats.waiting_relayed;
                 if let Some(stop) = pass.stop_reason() {
                     stops.push(stop.clone());
                     stopped_gateways.insert(pass.gateway_id().to_owned());
@@ -556,6 +544,12 @@ pub(crate) fn run_cancellable(
                 }
             }
             drop(passes);
+            for reached in &fleet.reached {
+                let relayed = reached.store.is_relayed();
+                plane.note(&reached.gateway.gateway_id, |notes| {
+                    notes.relayed = relayed;
+                });
+            }
         }
         // A GATEWAY OWED A RANGE STAGING NO LONGER HOLDS (it was paired after the others
         // confirmed, and the ranges were released) is fed by a snapshot that stages them all
@@ -684,7 +678,7 @@ pub(crate) fn run_cancellable(
         engine::housekeeping(&env, &[]).map_err(plane_error)?;
     }
 
-    // What the shell is asked to stream, and the files the OS is handed.
+    // What the shell is asked to stream.
     let files = handle.with_vault(|vault| content_files(vault).map_err(plane_error))?;
     let (need, plan) = need_bytes(
         &state,
@@ -695,23 +689,6 @@ pub(crate) fn run_cancellable(
         &fleet,
     )?;
     handle.plan_library(plan);
-    let os_bundles = if request.os_uploads {
-        hand_to_the_os(
-            plane,
-            &env,
-            &fleet,
-            keyring,
-            &conditions,
-            &state,
-            room_stop,
-            &stopped_gateways,
-        )?
-    } else {
-        for gone in state.rotate_os_bundles(&[]).map_err(plane_error)? {
-            let _ = std::fs::remove_file(gone);
-        }
-        Vec::new()
-    };
 
     let status =
         handle.with_vault(|vault| status::backup_status(plane, Some(vault), Some(keyring)))?;
@@ -755,7 +732,6 @@ pub(crate) fn run_cancellable(
         confirmed_parts: u32::try_from(stats.stored + stats.there + stats.held).unwrap_or(u32::MAX),
         waiting_bytes_parts: u32::try_from(need.len()).unwrap_or(u32::MAX),
         need_bytes: need,
-        os_bundles,
         classes: status.classes,
     })
 }
@@ -902,111 +878,4 @@ fn need_bytes(
         });
     }
     Ok((need, plan))
-}
-
-/// Write the OS's bundle files for the classes still owed and describe each as one whole
-/// `POST bundle`, at most [`OS_BUNDLES`] in all (§6.5). Previous pass files not referenced by
-/// this pass go at the end: a task still reading one only fails and wakes a pass, while a file
-/// still needed in this pass is kept intact.
-#[allow(clippy::too_many_arguments)]
-fn hand_to_the_os(
-    plane: &Plane,
-    env: &Env<'_>,
-    fleet: &Fleet,
-    keyring: &Keyring,
-    conditions: &Conditions,
-    state: &DeviceState,
-    room_stop: bool,
-    stopped_gateways: &BTreeSet<String>,
-) -> Result<Vec<wire::HandoffPart>> {
-    let mut parts = Vec::new();
-    let mut written: Vec<(Name, std::path::PathBuf)> = Vec::new();
-    let mut written_paths: BTreeSet<std::path::PathBuf> = BTreeSet::new();
-    let mut staging_full = false;
-    'gateways: for reached in &fleet.reached {
-        if parts.len() >= OS_BUNDLES {
-            break 'gateways;
-        }
-        let gateway_id = &reached.gateway.gateway_id;
-        let Some(row) = state.gateway(gateway_id).map_err(plane_error)? else {
-            continue;
-        };
-        if row.reach != centraid_vault::backup::state::Reach::Ok
-            || stopped_gateways.contains(gateway_id)
-        {
-            continue;
-        }
-        let debt = engine::debt(env, gateway_id).map_err(plane_error)?;
-        for (class, owed) in [
-            (Class::Thumbnails, debt.thumbnails),
-            (Class::Originals, debt.originals),
-        ] {
-            if parts.len() >= OS_BUNDLES {
-                break 'gateways;
-            }
-            if owed == 0 || !conditions.admits(class, false) {
-                continue;
-            }
-            let remaining = OS_BUNDLES - parts.len();
-            let (bundles, full) =
-                engine::write_os_bundles_capped(env, &reached.store, class, remaining)
-                    .map_err(plane_error)?;
-            for bundle in bundles {
-                if parts.len() >= OS_BUNDLES {
-                    break 'gateways;
-                }
-                let name = bundle
-                    .path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let Ok(handoff) = reached
-                    .store
-                    .client()
-                    .presign_bundle(&keyring.vault_id(), bundle.bytes)
-                else {
-                    // Do not unlink here: an earlier part may share this deterministic path,
-                    // and `rotate_os_bundles` below unlinks every bundle not in `written`.
-                    continue;
-                };
-                if let Ok(bundle_name) = Name::from_hex(&name)
-                    && written_paths.insert(bundle.path.clone())
-                {
-                    written.push((bundle_name, bundle.path.clone()));
-                }
-                parts.push(wire::HandoffPart {
-                    name,
-                    path: bundle.path.to_string_lossy().into_owned(),
-                    url: handoff.url,
-                    method: handoff.method,
-                    headers: handoff
-                        .headers
-                        .into_iter()
-                        .map(|(name, value)| wire::Header { name, value })
-                        .collect(),
-                    size: bundle.bytes,
-                    gateway_id: gateway_id.clone(),
-                    vault_id: keyring.vault_hex(),
-                    allows_cellular: conditions.rule == wire::TransferRule::WifiAndCellularPhotos
-                        && !bundle.has_video,
-                });
-                if parts.len() >= OS_BUNDLES {
-                    break 'gateways;
-                }
-            }
-            if full {
-                staging_full = true;
-                break 'gateways;
-            }
-        }
-    }
-    if staging_full {
-        plane.set_no_room(true);
-    } else if !room_stop {
-        plane.set_no_room(false);
-    }
-    for gone in state.rotate_os_bundles(&written).map_err(plane_error)? {
-        let _ = std::fs::remove_file(gone);
-    }
-    Ok(parts)
 }

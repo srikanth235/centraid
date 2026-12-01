@@ -152,9 +152,9 @@ pub struct Floors {
     pub swift: usize,
 }
 
-// Ratcheted to 799 after deleting shell_search_screens.proto, RoomGlance, and multi-vault/custom-seed fields.
+// Ratcheted to 785 after removing OS-owned background uploads (UploadsOp, UploadsState, UploadSettled, UploadsDrained).
 const FLOORS: Floors = Floors {
-    items: 799,
+    items: 785,
     kotlin: 50,
     swift: 50,
 };

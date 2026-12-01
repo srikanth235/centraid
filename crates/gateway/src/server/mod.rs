@@ -41,19 +41,19 @@ pub mod addrs;
 pub mod bonjour;
 #[cfg(feature = "test-harness")]
 pub mod harness;
-pub mod http;
+pub mod identity;
 #[cfg(feature = "test-harness")]
 pub mod knobs;
 pub mod operator;
 pub mod qr;
 pub mod report;
+pub mod rpc;
 pub mod serve;
 pub mod service;
 pub mod sql;
 pub mod state;
 pub mod store;
 pub mod sweeps;
-pub mod tls;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -62,25 +62,25 @@ use std::sync::{Arc, Mutex};
 use rand::TryRngCore as _;
 
 use crate::rules::engine::Gateway;
-use crate::rules::ids::{GatewayId, Secret, Token, VaultId};
+use crate::rules::ids::{Secret, Token, VaultId};
 use crate::rules::limits::SECRET_TTL_MS;
 use crate::rules::payload::{PAYLOAD_VERSION, PairPayload};
+use crate::rules::short_code::ShortCode;
 use crate::rules::state::{Fault, StoreFault};
 use crate::rules::wire::PairKind;
+use crate::server::identity::{Identity, IdentityError};
 use crate::server::state::{OpenStateError, STATE_FILE, SqliteState};
 use crate::server::store::ObjectStore;
-use crate::server::tls::{Identity, IdentityError};
 
 /// The port `serve` binds when told nothing.
 pub const DEFAULT_PORT: u16 = 8443;
 
-/// Where `serve` records the address, name and announced addresses it ran with,
-/// for `pair` and `health`: they run as second processes beside it and cannot
-/// ask the socket.
+/// Where `serve` records the address, name, relay and announced addresses it ran
+/// with, for `pair` and `health`.
 pub const SERVE_FILE: &str = "serve.json";
 
 /// Configuration persisted by `serve` in [`SERVE_FILE`] so `pair` and `health`
-/// inherit the bound address, `--name`, and `--announce` entries by default.
+/// inherit the bound address, `--name`, `--relay`, and `--announce` entries.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ServeRecord {
     pub bind: String,
@@ -88,6 +88,8 @@ pub struct ServeRecord {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub announce: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
 }
 
 /// Write `bytes` to `path` atomically: write a sibling `.tmp`, `sync_all()`,
@@ -152,10 +154,27 @@ pub fn record_served(
     name: Option<&str>,
     announce: &[String],
 ) -> std::io::Result<()> {
+    record_served_with_relay(data_dir, bound, name, announce, None)
+}
+
+/// Record the bound address, optional gateway name, announced addresses, and
+/// relay configuration `serve` started with.
+///
+/// # Errors
+///
+/// If the data directory cannot be written.
+pub fn record_served_with_relay(
+    data_dir: &Path,
+    bound: SocketAddr,
+    name: Option<&str>,
+    announce: &[String],
+    relay: Option<&str>,
+) -> std::io::Result<()> {
     let text = serde_json::to_string(&ServeRecord {
         bind: bound.to_string(),
         name: name.map(str::to_owned),
         announce: announce.to_vec(),
+        relay: relay.map(str::to_owned),
     })
     .map_err(std::io::Error::other)?;
     atomic_write_synced(&data_dir.join(SERVE_FILE), text.as_bytes(), None)
@@ -238,8 +257,8 @@ pub enum OpenError {
     Refused(String),
     #[error("{0}: {1}")]
     Io(String, std::io::Error),
-    #[error("the TLS configuration: {0}")]
-    Tls(String),
+    #[error("the transport configuration: {0}")]
+    Transport(String),
 }
 
 /// One running gateway: its identity, its rules over its state, its objects
@@ -350,10 +369,7 @@ impl Shared {
             OpenStateError::Refused(sentence) => OpenError::Refused(sentence),
             OpenStateError::Fault(fault) => OpenError::State(fault),
         })?;
-        // Drawn on every open and used only on the first: the id is minted
-        // with the certificate, from the OS.
-        let fresh_id = GatewayId::from_bytes(os_random::<16>()?);
-        let identity = Identity::load_or_mint(data_dir, || fresh_id)?;
+        let identity = Identity::load_or_mint(data_dir)?;
         let nonce_key = load_or_mint_nonce_key(data_dir)?;
         let store = ObjectStore::open(data_dir)
             .map_err(|error| OpenError::Io(data_dir.display().to_string(), error))?;
@@ -458,18 +474,27 @@ impl Shared {
     /// # Errors
     ///
     /// A store fault.
-    pub fn payload(&self, addrs: Vec<String>) -> Result<PairPayload, Fault> {
+    pub fn payload(&self, addrs: Vec<String>, relay: Option<String>) -> Result<PairPayload, Fault> {
         let now = self.now();
         let secret = self.mint_secret()?;
         Ok(PairPayload {
             v: PAYLOAD_VERSION,
             gw: self.identity.gateway_id(),
+            relay,
             addrs,
-            pin: self.identity.pin(),
             secret,
             exp_ms: now.saturating_add(SECRET_TTL_MS),
             label: Some(self.label()),
         })
+    }
+
+    /// Mint a fresh 8-character Crockford Base32 short pairing code from OS entropy.
+    ///
+    /// # Errors
+    ///
+    /// A store fault if the OS RNG fails.
+    pub fn mint_short_code(&self) -> Result<ShortCode, Fault> {
+        Ok(ShortCode::generate(os_random::<5>()?))
     }
 
     /// A fresh bearer token, from the OS.

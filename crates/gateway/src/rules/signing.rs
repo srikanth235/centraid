@@ -436,7 +436,7 @@ mod tests {
     }
 
     fn gateway() -> GatewayId {
-        GatewayId::from_bytes([0x11; 16])
+        GatewayId::from_bytes([0x11; 32])
     }
 
     fn nonce() -> Nonce {
@@ -463,8 +463,8 @@ mod tests {
         let mut expected = Vec::new();
         expected.extend_from_slice(&25_u32.to_be_bytes());
         expected.extend_from_slice(b"centraid-gateway-claim-v1");
-        expected.extend_from_slice(&16_u32.to_be_bytes());
-        expected.extend_from_slice(&[0x11; 16]);
+        expected.extend_from_slice(&32_u32.to_be_bytes());
+        expected.extend_from_slice(&[0x11; 32]);
         expected.extend_from_slice(&32_u32.to_be_bytes());
         expected.extend_from_slice(&[0x22; 32]);
         expected.extend_from_slice(&8_u32.to_be_bytes());
@@ -485,8 +485,8 @@ mod tests {
         let mut expected = Vec::new();
         expected.extend_from_slice(&24_u32.to_be_bytes());
         expected.extend_from_slice(b"centraid-gateway-head-v1");
-        expected.extend_from_slice(&16_u32.to_be_bytes());
-        expected.extend_from_slice(&[0x11; 16]);
+        expected.extend_from_slice(&32_u32.to_be_bytes());
+        expected.extend_from_slice(&[0x11; 32]);
         expected.extend_from_slice(&32_u32.to_be_bytes());
         expected.extend_from_slice(&[0x22; 32]);
         for value in [2_u64, 5, 9, 1_700_000_000_000] {
@@ -603,7 +603,7 @@ mod tests {
             assert!(!verify_head(&gateway(), &vault(), &variant, &signed));
         }
         assert!(!verify_head(
-            &GatewayId::from_bytes([0x12; 16]),
+            &GatewayId::from_bytes([0x12; 32]),
             &vault(),
             &head(),
             &signed
@@ -689,7 +689,7 @@ mod tests {
             &signature
         ));
         assert!(!verify_pair(
-            &GatewayId::from_bytes([0x12; 16]),
+            &GatewayId::from_bytes([0x12; 32]),
             &vault(),
             &secret,
             &nonce(),

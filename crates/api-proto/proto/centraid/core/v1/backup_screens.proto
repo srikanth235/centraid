@@ -65,6 +65,8 @@ message BackupWaitingRow {
     REASON_TOO_LARGE = 12;
     // The gateway refused a write for a reason that is neither full nor too large.
     REASON_REFUSED_OTHER = 13;
+    // Connected via relay; originals wait for a direct connection.
+    REASON_RELAYED = 14;
   }
 }
 

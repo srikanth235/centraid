@@ -466,7 +466,8 @@ fn a_clean_close_after_a_write_forces_a_full_read_and_restores_all_rows() {
         .add_gateway(&Gateway::paired(
             store.gateway_id().to_owned(),
             vec!["192.168.1.20:7443".to_owned()],
-            vec![0x30],
+            None,
+            false,
             "desk".to_owned(),
             store.epoch(),
             T0,
@@ -582,7 +583,8 @@ fn a_clean_close_then_new_write_forces_a_full_read_and_restores_both_writes() {
         .add_gateway(&Gateway::paired(
             store.gateway_id().to_owned(),
             vec!["192.168.1.20:7443".to_owned()],
-            vec![0x30],
+            None,
+            false,
             "desk".to_owned(),
             store.epoch(),
             T0,
@@ -683,7 +685,8 @@ impl Closing {
             .add_gateway(&Gateway::paired(
                 store.gateway_id().to_owned(),
                 vec!["192.168.1.20:7443".to_owned()],
-                vec![0x30],
+                None,
+                false,
                 "desk".to_owned(),
                 store.epoch(),
                 T0,

@@ -58,10 +58,14 @@
 //! when the pairing lands, so the two screens agree.
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_gateway::client::pkarr::{
+    default_pkarr_client, pkarr_client_with_relays, resolve_short_code, resolve_short_code_mdns,
+};
 use centraid_gateway::client::{Client, ClientError};
 use centraid_gateway::rules::code::Refusal;
-use centraid_gateway::rules::ids::{GatewayId, Nonce, Pin, Token};
-use centraid_gateway::rules::payload::{PairPayload, PayloadError};
+use centraid_gateway::rules::ids::{GatewayId, Nonce, Token};
+use centraid_gateway::rules::payload::{PAYLOAD_VERSION, PairPayload, PayloadError};
+use centraid_gateway::rules::short_code::ShortCode;
 use centraid_gateway::rules::signing::{sign_claim, sign_pair, sign_read};
 use centraid_gateway::rules::wire::{
     ClaimBody, PairKind, PairRequest, Paired, ReadBody, SecretBody,
@@ -73,6 +77,12 @@ use centraid_vault::backup::tree::Node;
 
 use super::{Keyring, Plane, now_ms, plane_error, wire_destination};
 use crate::error::{CoreError, Result};
+
+/// How long Pkarr short-code resolution may wait before falling back to mDNS.
+const SHORT_CODE_PKARR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long local mDNS short-code browsing waits when Pkarr did not find a record.
+const SHORT_CODE_MDNS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How far a vault copy has run: `vault.writes` and `vault.written_at`, so a phone can tell
 /// whether a head holds writes its own copy never made (#1080, the sweep's F4) without opening it.
@@ -114,18 +124,90 @@ const CLAIM_ATTEMPTS: u32 = 3;
 /// Its day is not judged here: a restore spends no secret.
 ///
 /// # Errors
-/// [`CoreError::InvalidRequest`] for text that is not a version-2 pairing
-/// payload with an address to reach.
+/// [`CoreError::InvalidRequest`] for text that is not a version-3 pairing
+/// payload with a relay or address to reach.
 pub fn parse(text: &str) -> Result<PairPayload> {
     PairPayload::parse(text).map_err(|error| CoreError::InvalidRequest {
         detail: match error {
             PayloadError::Version(version) => format!(
-                "this pairing code is version {version}; this build reads the gateway's version 2"
+                "this pairing code is version {version}; this build reads the gateway's version {PAYLOAD_VERSION}"
             ),
-            PayloadError::Addresses => "the pairing code names no address to reach".to_owned(),
+            PayloadError::Addresses => {
+                "the pairing code names neither a relay nor an address to reach".to_owned()
+            }
             PayloadError::Malformed(_) => "that is not a Centraid pairing code".to_owned(),
         },
     })
+}
+
+/// Resolve an 8-character short pairing code via Pkarr, falling back to local
+/// mDNS (`_centraid-pair._udp.local.`) for `--relay off` LANs.
+fn resolve_code(
+    code: &ShortCode,
+    pkarr_relays: Option<&[String]>,
+    runtime: &tokio::runtime::Handle,
+) -> Result<PairPayload> {
+    if !matches!(pkarr_relays, Some([])) {
+        let pkarr = match pkarr_relays {
+            Some(list) => {
+                let refs: Vec<&str> = list.iter().map(String::as_str).collect();
+                pkarr_client_with_relays(&refs)
+            }
+            None => default_pkarr_client(),
+        };
+        if let Ok(pkarr) = pkarr {
+            let resolved = runtime.block_on(async {
+                tokio::time::timeout(SHORT_CODE_PKARR_TIMEOUT, resolve_short_code(code, &pkarr))
+                    .await
+            });
+            if let Ok(Ok(payload)) = resolved {
+                return Ok(payload);
+            }
+        }
+    }
+    if let Ok(Some(payload)) = resolve_short_code_mdns(code, SHORT_CODE_MDNS_TIMEOUT) {
+        return Ok(payload);
+    }
+    Err(CoreError::Unavailable {
+        reason: "that pairing code was not found; check that `centraid-gateway pair` is running"
+            .to_owned(),
+    })
+}
+
+/// Resolve either a JSON v3 QR payload or an 8-character short pairing code
+/// (`XXXX-XXXX`).
+///
+/// # Errors
+/// [`CoreError::InvalidRequest`] for malformed or (when `check_expiry` is true)
+/// expired input; [`CoreError::Unavailable`] when a short code cannot be found.
+pub(crate) fn resolve_payload(
+    raw_payload: &str,
+    raw_short_code: &str,
+    pkarr_relays: Option<&[String]>,
+    runtime: &tokio::runtime::Handle,
+    check_expiry: bool,
+) -> Result<PairPayload> {
+    let trimmed_code = raw_short_code.trim();
+    let trimmed_payload = raw_payload.trim();
+    let payload = if !trimmed_code.is_empty() {
+        let code = ShortCode::parse(trimmed_code).map_err(|_| CoreError::InvalidRequest {
+            detail: "that is not a valid 8-character pairing code".to_owned(),
+        })?;
+        resolve_code(&code, pkarr_relays, runtime)?
+    } else if !trimmed_payload.starts_with('{')
+        && let Ok(code) = ShortCode::parse(trimmed_payload)
+    {
+        resolve_code(&code, pkarr_relays, runtime)?
+    } else {
+        parse(trimmed_payload)?
+    };
+    if check_expiry && payload.is_expired(i64::try_from(now_ms()).unwrap_or(i64::MAX)) {
+        return Err(CoreError::InvalidRequest {
+            detail: "that pairing code has expired; show a new one with `centraid-gateway pair`"
+                .to_owned(),
+        });
+    }
+    Ok(payload)
 }
 
 /// [`parse`], and refuse a payload whose day has passed: its secret is spent
@@ -146,8 +228,8 @@ pub fn payload_of(text: &str) -> Result<PairPayload> {
 
 /// What a client failure is to a pairing or a restore: a gateway that did not
 /// answer wants waking; one that answered and refused wants a new code; and
-/// a machine that answered with another certificate is not the gateway the
-/// code names.
+/// a machine that answered as another EndpointId is not the gateway the code
+/// names.
 pub(crate) fn pairing_error(error: ClientError) -> CoreError {
     match error {
         ClientError::Unreachable(reason) => CoreError::Unavailable {
@@ -169,13 +251,13 @@ pub(crate) fn pairing_error(error: ClientError) -> CoreError {
     }
 }
 
-/// Dial the payload's addresses trusting its pin, and check the gateway that
-/// answered is the one it names.
+/// Dial the payload's gateway over iroh authenticating its 32-byte EndpointId,
+/// and check the gateway that answered is the one it names.
 pub(crate) fn first_contact(
     payload: &PairPayload,
     runtime: &tokio::runtime::Handle,
 ) -> Result<Client> {
-    let client = Client::first_contact(payload.addrs.clone(), payload.pin);
+    let client = Client::from_payload(payload);
     let info = runtime.block_on(client.info()).map_err(pairing_error)?;
     if info.gateway_id != payload.gw {
         return Err(CoreError::GatewayRefused {
@@ -412,7 +494,13 @@ pub fn pair(
     request: &wire::PairRequest,
     runtime: &tokio::runtime::Handle,
 ) -> Result<wire::PairResponse> {
-    let payload = payload_of(&request.payload)?;
+    let payload = resolve_payload(
+        &request.payload,
+        &request.short_code,
+        plane.pkarr_relays(),
+        runtime,
+        true,
+    )?;
     let Some(keyring) = keyring else {
         return Err(CoreError::Unavailable {
             reason: "this core holds no vault keys, so it cannot pair a vault; open it with a seed"
@@ -472,16 +560,14 @@ pub fn pair(
         }
         Err(error) => return Err(pairing_error(error)),
     };
-    let cert_der = client.cert_der().ok_or_else(|| CoreError::Invariant {
-        context: "a gateway answered and its certificate was not kept".to_owned(),
-    })?;
     let token: Token = paired.token;
     let gateway_id = paired.gateway_id.hex();
     let now = now_ms();
     let mut destination = Gateway::paired(
         gateway_id.clone(),
         payload.addrs.clone(),
-        cert_der,
+        payload.relay.clone(),
+        false,
         label_of(&payload),
         paired.epoch,
         now,
@@ -491,21 +577,7 @@ pub fn pair(
     // gateway's head itself, so nothing of it is kept here.
     let _ = head;
     // A PAIRING STARTS THIS GATEWAY'S RECORD OVER (#1080, the sweep's B3 and
-    // R-1080-C17). Whatever the ledger kept under this gateway's id from an
-    // earlier pairing — every acknowledgement, the head this phone last set
-    // there, when one was acknowledged — describes a gateway state this
-    // pairing replaced: a secret admits only a vault the gateway holds
-    // nothing of (its disk was replaced, or it was reinstalled with its
-    // identity kept), and a claim makes this phone the writer over a head
-    // another phone may have set. A phone the gateway superseded never gets
-    // here (refused above), so this never clears the mark that freezes one.
-    // Kept, the old acknowledgements would stop
-    // every file being sent again, and the old head would be the `prev` of a
-    // compare-and-set the gateway refuses on every pass, so the records would
-    // never be backed up again. So the row goes, and its acknowledgements and
-    // its meta with it; the head is the one the claim named. Nothing is sent
-    // again blindly: a pass asks `exists` about every name before it seals
-    // one, which moves no bytes.
+    // R-1080-C17).
     ledger.remove_gateway(&gateway_id).map_err(plane_error)?;
     ledger.add_gateway(&destination).map_err(plane_error)?;
     // When taking over an existing vault on VAULT_KNOWN, hydrate `blob_chunk` from the standing
@@ -574,8 +646,9 @@ pub fn pair(
         held.insert(gateway_id.clone(), token);
         held
     });
+    super::publish_discovery_best_effort(plane, keyring, &ledger, runtime);
     Ok(wire::PairResponse {
-        safety_number: safety_number(keyring, &payload.pin),
+        safety_number: safety_number(keyring, &payload.gw),
         destination: Some(wire_destination(&destination)),
         tokens: vec![wire::GatewayToken {
             vault_id: keyring.vault_hex(),
@@ -586,17 +659,18 @@ pub fn pair(
 }
 
 /// The digits a member compares with the gateway's terminal.
-pub(crate) fn safety_number(keyring: &Keyring, pin: &Pin) -> String {
+pub(crate) fn safety_number(keyring: &Keyring, gateway_id: &GatewayId) -> String {
     centraid_identity::safety_number_of_bytes(
         keyring.vault.identity.public().as_bytes(),
-        pin.as_bytes(),
+        gateway_id.as_bytes(),
     )
     .grouped()
 }
 
 /// What a destination is called on this phone: the gateway's configured label
 /// (`--name` or clean hostname) when the payload carries one, else the host of
-/// the first address the code names — `laptop.local`, `192.168.1.20`.
+/// the first address the code names — `laptop.local`, `192.168.1.20` — else
+/// the short prefix of its gateway id.
 pub(crate) fn label_of(payload: &PairPayload) -> String {
     if let Some(label) = payload
         .label
@@ -616,5 +690,5 @@ pub(crate) fn label_of(payload: &PairPayload) -> String {
                 .trim_end_matches(']')
                 .to_owned()
         })
-        .unwrap_or_default()
+        .unwrap_or_else(|| payload.gw.hex()[..8].to_owned())
 }

@@ -26,12 +26,6 @@ const DOZE: &str =
 const EDITED_IN_PLACE: &str = "MediaStore reports an item edited in place under its old id; PhotoKit reports an edit as a change to the asset (`hasAdjustments`), so iOS asks the core nothing about a prior";
 
 /// One reason, several rows.
-const CERT_PIN: &str = "iOS pins the gateway certificate for its OS-owned uploads when `backup.destinations` is announced; Android's `custody.filing` files the key in Rust";
-
-/// One reason, several rows.
-const OS_UPLOADS: &str = "the OS-owned background uploads are iOS's `URLSession`; Android's mover runs inside its WorkManager pass";
-
-/// One reason, several rows.
 const VAULT_TELLS_HOME: &str = "the vault service tells Home by name (`Ctx::post`, vault/service.rs to shell/home.rs); no shell sends it";
 
 /// One reason, several rows.
@@ -62,7 +56,7 @@ pub const REGISTER: &[Entry] = &[
         "LongRun.channel_name",
         platform(
             Shell::Android,
-            "a notification channel is Android; iOS keeps the screen awake for a long run",
+            "a notification channel is Android; iOS keeps the screen awake and uses BGContinuedProcessingTask for a long run",
         ),
     ),
     (
@@ -99,18 +93,12 @@ pub const REGISTER: &[Entry] = &[
     // Platform, iOS only: Android has no such thing.
     // Agenda's "Import reminders" More row and its option sheet: only where the platform has a
     // Reminders store (`Ctx::reminders_source`), so Android's More draws no such row.
-    ("Announce.topic", platform(Shell::Ios, CERT_PIN)),
     (
         "EffectFailed.limited",
         platform(
             Shell::Ios,
             "iOS 17's write-only access to Calendar and Reminders is a grant that cannot read; Android's runtime permissions are all or nothing for those stores, so Android never reports a limited grant there (kit::permission words it)",
         ),
-    ),
-    ("Announced.topic", platform(Shell::Ios, CERT_PIN)),
-    (
-        "EffectResult.uploads_state",
-        platform(Shell::Ios, OS_UPLOADS),
     ),
     (
         "LibraryStage.allow_network",
@@ -119,14 +107,6 @@ pub const REGISTER: &[Entry] = &[
             "an original that lives only in iCloud; Android's media store holds what is on the device",
         ),
     ),
-    ("ShellFact.settled", platform(Shell::Ios, OS_UPLOADS)),
-    (
-        "UploadSettled.http_status",
-        platform(Shell::Ios, OS_UPLOADS),
-    ),
-    ("UploadsEnqueue.parts", platform(Shell::Ios, OS_UPLOADS)),
-    ("UploadsOp.cancel_all", platform(Shell::Ios, OS_UPLOADS)),
-    ("UploadsOp.enqueue", platform(Shell::Ios, OS_UPLOADS)),
     ("HeldFrozen.since", gap("F", Missing::Android)),
     ("HeldFrozen.unacked", gap("F", Missing::Both)),
     ("HeldVault.keyed", gap("F", Missing::Both)),
@@ -178,6 +158,18 @@ pub const REGISTER: &[Entry] = &[
         ),
     ),
     // Runtime: the runtime itself originates or consumes it.
+    (
+        "Announce.topic",
+        runtime(
+            "screens emit it and runtime.rs relays it into `ScreenEvent.announced` for Rust services (custody/filing.rs); neither shell reads the topic",
+        ),
+    ),
+    (
+        "Announced.topic",
+        runtime(
+            "runtime.rs synthesises it from `Announce.topic` for Rust services (custody/filing.rs); neither shell reads it",
+        ),
+    ),
     (
         "ScreenEvent.announced",
         runtime(

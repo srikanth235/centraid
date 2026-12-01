@@ -158,6 +158,7 @@ pub fn run_observed(
         &mut |_| {},
         None,
         None,
+        None,
     )
 }
 
@@ -181,6 +182,7 @@ pub fn run_hooked(
         after_claim,
         None,
         None,
+        None,
     )
 }
 
@@ -189,6 +191,7 @@ pub(crate) fn run_cancellable(
     request: &wire::RestoreRequest,
     runtime: &tokio::runtime::Handle,
     cancellation: crate::handle::Cancellation,
+    pkarr_relays: Option<&[String]>,
 ) -> Result<wire::RestoreResponse> {
     run_controlled(
         vault_file,
@@ -198,6 +201,7 @@ pub(crate) fn run_cancellable(
         &mut |_| {},
         Some(cancellation),
         None,
+        pkarr_relays,
     )
 }
 
@@ -213,6 +217,7 @@ pub(crate) fn run_over_damaged(
     request: &wire::RestoreRequest,
     runtime: &tokio::runtime::Handle,
     cancellation: Option<crate::handle::Cancellation>,
+    pkarr_relays: Option<&[String]>,
     before_claim: &mut dyn FnMut(u32),
 ) -> Result<wire::RestoreResponse> {
     let dir = damaged.parent().unwrap_or_else(|| Path::new("."));
@@ -225,6 +230,7 @@ pub(crate) fn run_over_damaged(
         &mut |_| {},
         cancellation,
         Some(dir),
+        pkarr_relays,
     )
 }
 
@@ -239,9 +245,94 @@ pub fn run_over_damaged_observed(
     runtime: &tokio::runtime::Handle,
     before_claim: &mut dyn FnMut(u32),
 ) -> Result<wire::RestoreResponse> {
-    run_over_damaged(damaged, request, runtime, None, before_claim)
+    run_over_damaged(damaged, request, runtime, None, None, before_claim)
 }
 
+/// Resolve the vault's encrypted Pkarr discovery record using only `seed` (24
+/// words) and dial the first reachable gateway it lists.
+fn discover_gateway(
+    seed: &centraid_identity::Seed,
+    indices: &[u32],
+    pkarr_relays: Option<&[String]>,
+    runtime: &tokio::runtime::Handle,
+) -> Result<(PairPayload, Client)> {
+    use centraid_gateway::client::pkarr::{
+        default_pkarr_client, pkarr_client_with_relays, resolve_discovery,
+    };
+    use centraid_gateway::rules::ids::Secret;
+    use centraid_gateway::rules::payload::PAYLOAD_VERSION;
+
+    if matches!(pkarr_relays, Some([])) {
+        return Err(CoreError::Unavailable {
+            reason: "no backup gateway was found for these 24 words; scan a gateway's pairing code"
+                .to_owned(),
+        });
+    }
+    let pkarr = match pkarr_relays {
+        Some(list) => {
+            let refs: Vec<&str> = list.iter().map(String::as_str).collect();
+            pkarr_client_with_relays(&refs)
+        }
+        None => default_pkarr_client(),
+    }
+    .map_err(|error| CoreError::Unavailable {
+        reason: format!("could not reach discovery network: {error}"),
+    })?;
+
+    let target_indices: Vec<u32> = if indices.is_empty() {
+        vec![0]
+    } else {
+        indices.to_vec()
+    };
+
+    let mut discovered_gateways = Vec::new();
+    for index in target_indices {
+        let keyring = centraid_identity::derive::restore_vault_keys(seed, index)
+            .map(Keyring::of)
+            .map_err(|error| CoreError::InvalidRequest {
+                detail: format!("index {index} will not derive: {error}"),
+            })?;
+        let k_backup = *keyring.backup.k_backup();
+        let resolved = runtime.block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                resolve_discovery(&k_backup, &pkarr),
+            )
+            .await
+        });
+        if let Ok(Ok(Some(record))) = resolved {
+            discovered_gateways.extend(record.gateways);
+        }
+    }
+
+    if discovered_gateways.is_empty() {
+        return Err(CoreError::Unavailable {
+            reason: "no backup gateway was found for these 24 words; scan a gateway's pairing code or check your connection".to_owned(),
+        });
+    }
+
+    let mut last_error = None;
+    for gw in discovered_gateways {
+        let payload = PairPayload {
+            v: PAYLOAD_VERSION,
+            gw: gw.gw,
+            relay: gw.relay,
+            addrs: gw.addrs,
+            secret: Secret::from_bytes([0; 16]),
+            exp_ms: 0,
+            label: gw.label,
+        };
+        match pair::first_contact(&payload, runtime) {
+            Ok(client) => return Ok((payload, client)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| CoreError::Unavailable {
+        reason: "none of the discovered backup gateways answered".to_owned(),
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_controlled(
     vault_file: &Path,
     request: &wire::RestoreRequest,
@@ -250,23 +341,20 @@ fn run_controlled(
     after_claim: &mut dyn FnMut(u32),
     cancellation: Option<crate::handle::Cancellation>,
     only: Option<&Path>,
+    pkarr_relays: Option<&[String]>,
 ) -> Result<wire::RestoreResponse> {
     if let Some(stop) = &cancellation {
         stop.check()?;
     }
     let seed = seed_of(request)?;
-    if request.payload.trim().is_empty() {
-        return Err(CoreError::InvalidRequest {
-            detail: "a restore names the gateway to restore from: scan its pairing code".to_owned(),
-        });
-    }
-    // THE PAYLOAD'S DAY DOES NOT MATTER HERE: a restore spends no secret, and
-    // the pin and the addresses it carries do not expire.
-    let payload = pair::parse(&request.payload)?;
-    let client = pair::first_contact(&payload, runtime)?;
-    let cert_der = client.cert_der().ok_or_else(|| CoreError::Invariant {
-        context: "the gateway answered and its certificate was not kept".to_owned(),
-    })?;
+    let (payload, client) = if request.payload.trim().is_empty() {
+        discover_gateway(&seed, &request.indices, pkarr_relays, runtime)?
+    } else {
+        // THE PAYLOAD'S DAY DOES NOT MATTER HERE: a restore spends no secret.
+        let payload = pair::resolve_payload(&request.payload, "", pkarr_relays, runtime, false)?;
+        let client = pair::first_contact(&payload, runtime)?;
+        (payload, client)
+    };
     let root = vault_file
         .parent()
         .unwrap_or_else(|| Path::new("."))
@@ -279,7 +367,6 @@ fn run_controlled(
     let scan = Scan {
         open: vault_file,
         payload: &payload,
-        cert_der: &cert_der,
         client: &client,
         runtime,
         cancellation,
@@ -493,7 +580,6 @@ struct Scan<'a> {
     /// The file the core running this restore has open, if it has one: never replaced.
     open: &'a Path,
     payload: &'a PairPayload,
-    cert_der: &'a [u8],
     /// The scan's connection: every question about an index is a [`Client::sibling`] of it.
     client: &'a Client,
     runtime: &'a tokio::runtime::Handle,
@@ -621,8 +707,7 @@ struct Staged {
     /// row and the safety number are its (E8: not always the gateway the member scanned).
     gateway: centraid_gateway::rules::ids::GatewayId,
     addrs: Vec<String>,
-    cert_der: Vec<u8>,
-    pin: centraid_gateway::rules::ids::Pin,
+    relay_url: Option<String>,
     label: String,
     /// The head's signed order: `(epoch, generation, writes)`.
     order: (u64, u64, u64),
@@ -639,7 +724,6 @@ struct Staged {
 struct Heard {
     payload: centraid_gateway::rules::payload::PairPayload,
     client: Client,
-    cert_der: Vec<u8>,
     /// The writer epoch it reported; a claim is one above.
     epoch: u64,
     head: WireName,
@@ -751,7 +835,6 @@ impl Scan<'_> {
         let mut heard: Vec<Heard> = vec![Heard {
             payload: self.payload.clone(),
             client: staged.store.client().sibling(),
-            cert_der: staged.cert_der.clone(),
             epoch: staged.epoch,
             head: staged.head,
             taken_at_ms: staged
@@ -797,7 +880,6 @@ impl Scan<'_> {
             let there = Scan {
                 open: self.open,
                 payload: &chosen.payload,
-                cert_der: &chosen.cert_der,
                 client: &chosen.client,
                 runtime: self.runtime,
                 cancellation: self.cancellation.clone(),
@@ -833,9 +915,10 @@ impl Scan<'_> {
         centraid_vault::backup::directory::Directory::from_json(&plain).ok()
     }
 
-    /// One listed gateway: dialled by the address and pin the directory gives, asked for a read
-    /// grant and its head. `None` when it did not answer; `Some(None)` when it answered and holds
-    /// no head for this vault; otherwise the verified head it showed.
+    /// One listed gateway: dialled by the EndpointId, relay, and addresses the
+    /// directory gives, asked for a read grant and its head. `None` when it did
+    /// not answer; `Some(None)` when it answered and holds no head for this
+    /// vault; otherwise the verified head it showed.
     fn look_at(
         &self,
         entry: &centraid_vault::backup::directory::Entry,
@@ -844,11 +927,11 @@ impl Scan<'_> {
         let payload = centraid_gateway::rules::payload::PairPayload {
             v: centraid_gateway::rules::payload::PAYLOAD_VERSION,
             gw: entry.gateway_id.parse().ok()?,
+            relay: entry.relay_url.clone(),
             addrs: entry.addrs.clone(),
-            pin: entry.pin.parse().ok()?,
             secret: centraid_gateway::rules::ids::Secret::from_bytes([0; 16]),
             exp_ms: 0,
-            label: None,
+            label: (!entry.label.is_empty()).then(|| entry.label.clone()),
         };
         let client = pair::first_contact(&payload, self.runtime).ok()?;
         let sibling = client.sibling();
@@ -865,7 +948,6 @@ impl Scan<'_> {
             return Some(None);
         };
         Some(Some(Heard {
-            cert_der: client.cert_der().unwrap_or_default(),
             client,
             epoch: state.epoch,
             head: head.name,
@@ -962,8 +1044,7 @@ impl Scan<'_> {
                     restored,
                     gateway: self.payload.gw,
                     addrs: self.payload.addrs.clone(),
-                    cert_der: self.cert_der.to_vec(),
-                    pin: self.payload.pin,
+                    relay_url: self.payload.relay.clone(),
                     label: pair::label_of(self.payload),
                     order: (head.epoch, head.generation, head.writes),
                     unproven: None,
@@ -1171,7 +1252,8 @@ impl Scan<'_> {
                     let mut row = Gateway::paired(
                         other.payload.gw.hex(),
                         other.payload.addrs.clone(),
-                        other.cert_der.clone(),
+                        other.payload.relay.clone(),
+                        false,
                         pair::label_of(&other.payload),
                         paired.epoch,
                         now,
@@ -1272,7 +1354,8 @@ impl Scan<'_> {
         let mut row = Gateway::paired(
             gateway_id.clone(),
             staged.addrs.clone(),
-            staged.cert_der.clone(),
+            staged.relay_url.clone(),
+            false,
             staged.label.clone(),
             paired.epoch,
             now,
@@ -1314,7 +1397,7 @@ impl Scan<'_> {
             index: staged.index,
             path: kept.to_string_lossy().into_owned(),
             rows: i64::try_from(manifest.census.values().sum::<u64>()).unwrap_or(i64::MAX),
-            safety_number: pair::safety_number(&staged.keyring, &staged.pin),
+            safety_number: pair::safety_number(&staged.keyring, &staged.gateway),
             derivatives_landed: 0,
             derivatives_total,
         })
@@ -1426,6 +1509,7 @@ mod cancellation_tests {
                 &old,
                 wire::request::Kind::PairPhone(wire::PairRequest {
                     payload: gateway.payload().to_json(),
+                    short_code: String::new(),
                 }),
             );
             ask(
@@ -1468,6 +1552,7 @@ mod cancellation_tests {
                 &mut before,
                 &mut after,
                 Some(cancellation),
+                None,
                 None,
             );
             let pairings = gateway

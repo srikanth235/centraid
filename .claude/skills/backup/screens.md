@@ -37,13 +37,13 @@ What the Rust screens draw, and the code that keeps them honest. The wording rul
 
 ## Reasons
 
-- `REASONS` lists the 13 `WaitReason`s in the order the line shows them. One row per reason with a count above zero, each worded by `strings::backup`.
+- `REASONS` lists the 14 `WaitReason`s (including `WaitReason::Relayed` when connected over a public iroh relay) in the order the line shows them. One row per reason with a count above zero, each worded by `strings::backup`.
 - The reasons come from the core ([`crates/core/src/phone/status.rs`](../../../crates/core/src/phone/status.rs)). A screen never decides one. Add a reason in `phone.proto`, the core, `REASONS`, `waiting_words`, `row_reason` and the strings together.
 - While items wait on `Gateway`, Home browses the local network for the gateway's new address. It runs only with the page and the app in front.
 
 ## The pass conductor (`crates/screens/src/passes/`)
 
-`conductor.rs` is the state machine for when a pass runs and what the shell is asked to do around it; `service.rs` performs its actions; `conditions.rs` and `rule.rs` carry the member's rule and the link; `windows.rs` the OS windows. Keep true: one vault (the first held vault that can be drained; a resting or moved holding is skipped); a second pass on a running vault is refused, not queued, except one that is owed a snapshot; the next OS window is asked for on every path, refusals included; a pass that names originals only the OS library holds (`need_bytes`) is followed by a round that streams them — `"Back up now"` loops across advancing `need_bytes` batches past `MAX_ROUNDS`, capping only identical stalled asks at `MAX_ROUNDS`, while scheduled/background windows remain bounded at `MAX_ROUNDS`. When a pass answers `os_bundles`, the conductor asks the OS how many upload tasks it holds (`Action::UploadsPending`) and enqueues the files only when it holds none. What the OS reports (`UploadSettled`, `UploadsDrained`, a burst of them being `Reason::UploadsReported`, one pass, only where the OS carries files) is a wake and nothing else: only the engine confirms.
+`conductor.rs` is the state machine for when a pass runs and what the shell is asked to do around it; `service.rs` performs its actions; `conditions.rs` and `rule.rs` carry the member's rule and the link; `windows.rs` the OS windows. Keep true: one vault (the first held vault that can be drained; a resting or moved holding is skipped); a second pass on a running vault is refused, not queued, except one that is owed a snapshot; the next OS window is asked for on every path, refusals included; a pass that names originals only the OS library holds (`need_bytes`) is followed by a round that streams them — `"Back up now"` loops across advancing `need_bytes` batches past `MAX_ROUNDS`, capping only identical stalled asks at `MAX_ROUNDS`, while scheduled/background windows remain bounded at `MAX_ROUNDS`. Both shells run passes in-process over the iroh QUIC client (no `os_bundles` or `URLSession` upload handoff): iOS uses `beginBackgroundTask`, `BGContinuedProcessingTask`, and `BGProcessingTask` / `BGAppRefreshTask`; Android uses WorkManager.
 
 ## Home (`room/shell.rs`, `backup/home.rs`)
 
@@ -72,8 +72,8 @@ What the Rust screens draw, and the code that keeps them honest. The wording rul
 ## Restore entry
 
 - Backup's restore row is hidden on a moved vault. Pressing it posts Home's restore press, and Home closes its sheet and sends the vault command `Restore`. The vault service (`vault/service.rs`) opens `custody::routes::restore()`, which is `words.enter` with purpose Restore.
-- `words.enter` (`custody/enter.rs`) has three purposes. Restore takes 24 words plus a gateway's pairing code. A held seed takes only the pairing code. Re-key takes the words alone.
-- The core judges each word as it is typed, and the primary control opens only on a valid phrase and, for a restore, a non-empty pairing code (a held seed needs no phrase).
+- `words.enter` (`custody/enter.rs`) has three purposes. Restore takes the 24 words (and optionally a gateway's QR payload or 8-character short code `XXXX-XXXX`; with no code, the core resolves the encrypted Pkarr `CD1` discovery record derived from the 24 words). A held seed takes an optional pairing code or discovers via `CD1`. Re-key takes the words alone.
+- The core judges each word as it is typed, and the primary control opens on a valid phrase (or a held seed), with the pairing code optional when `CD1` discovery is used.
 - A restore asks the owner check first, and warns and goes ahead on a phone with no passcode. A re-key asks nothing. The words are dropped on success and on leaving.
 - Outcomes: done (the screen closes), an older backup offered, gateway unreachable, nothing held, not taken, did not check, cannot open, newer build, or a refusal. The offer shows the newest as "will not open" and the older as "opens", and the button names the older date.
 

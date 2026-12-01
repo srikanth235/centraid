@@ -2355,7 +2355,7 @@ async fn claim_refusals<T: Target>(target: &mut T) -> Outcome {
         "a claim signed by another key",
     )?;
     let elsewhere = ok(
-        claim_request(target, &key, &GatewayId::from_bytes([0xee; 16]), 2, None).await,
+        claim_request(target, &key, &GatewayId::from_bytes([0xee; 32]), 2, None).await,
         "a claim",
     )?;
     refused(
@@ -3028,7 +3028,7 @@ async fn moved_claim_is_bound<T: Target>(target: &mut T) -> Outcome {
     )?;
     ensure(
         !verify_claim(
-            &GatewayId::from_bytes([0xee; 16]),
+            &GatewayId::from_bytes([0xee; 32]),
             &vault,
             claim.epoch,
             claim.head_seen.as_ref(),
@@ -3431,7 +3431,7 @@ async fn pair_signature_binds<T: Target>(target: &mut T) -> Outcome {
         nonce: nonce2,
         secret: Some(SecretBody {
             secret: two,
-            signature: sign_pair(&key, &GatewayId::from_bytes([0xee; 16]), &two, &nonce2),
+            signature: sign_pair(&key, &GatewayId::from_bytes([0xee; 32]), &two, &nonce2),
         }),
         ..request(two, two, &gateway)
     };
@@ -4347,7 +4347,7 @@ async fn foreign_claim_or_read_moves_nothing<T: Target>(target: &mut T) -> Outco
     let phone = paired(target, &key).await?;
     let vault = vault_of(&key);
     let gateway = target.gateway_id();
-    let elsewhere = GatewayId::from_bytes([0xee; 16]);
+    let elsewhere = GatewayId::from_bytes([0xee; 32]);
     let (manifest, head) = headed(target, &phone, &vault, "foreign one", None, 1).await?;
     let epochs = target.token_epochs(&vault).await?;
     let revoked = target.revoked_count(&vault).await?;

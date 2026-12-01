@@ -1477,7 +1477,7 @@ mod tests {
     /// end to end.
     #[test]
     fn the_rules_run_over_sqlite() {
-        let gateway_id = GatewayId::from_bytes([3; 16]);
+        let gateway_id = GatewayId::from_bytes([3; 32]);
         let mut gateway = Gateway::new(
             SqliteState::in_memory().expect("opens"),
             gateway_id,

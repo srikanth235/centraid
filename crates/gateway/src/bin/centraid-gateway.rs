@@ -2,37 +2,32 @@
 //! `centraid-gateway` — the gateway a member runs (#1080, #1212).
 //!
 //! ```text
-//! centraid-gateway serve    --data-dir ~/centraid-gateway [--bind 0.0.0.0:8443] [--name NAME] [--announce HOST:PORT]... [--no-mdns]
-//! centraid-gateway pair     --data-dir ~/centraid-gateway [--port 8443] [--name NAME] [--announce HOST:PORT]...
+//! centraid-gateway serve    --data-dir ~/centraid-gateway [--bind 0.0.0.0:8443] [--relay <url|off>] [--name NAME] [--announce HOST:PORT]... [--no-mdns]
+//! centraid-gateway pair     --data-dir ~/centraid-gateway [--port 8443] [--relay <url|off>] [--name NAME] [--announce HOST:PORT]...
 //! centraid-gateway pairings --data-dir ~/centraid-gateway [revoke <token id>]
 //! centraid-gateway vault    <id8> freeze|unfreeze|undo|purge-now --yes|delete-vault --yes --data-dir ~/centraid-gateway
 //! centraid-gateway scrub    --data-dir ~/centraid-gateway
-//! centraid-gateway health   --data-dir ~/centraid-gateway [--addr 127.0.0.1:8443] [--pin <hex>]
-//! centraid-gateway install  --data-dir ~/centraid-gateway [--bind 0.0.0.0:8443] [--name NAME] [--announce HOST:PORT]... [--dry-run]
+//! centraid-gateway health   --data-dir ~/centraid-gateway [--addr 127.0.0.1:8443] [--gateway-id <hex>] [--relay <url|off>]
+//! centraid-gateway install  --data-dir ~/centraid-gateway [--bind 0.0.0.0:8443] [--relay <url|off>] [--name NAME] [--announce HOST:PORT]... [--dry-run]
 //! ```
-//!
-//! **It runs with no vault.** `serve` on an empty directory mints the
-//! gateway's identity, listens, and prints the first pairing QR; nothing is
-//! stored until a phone pairs. `pair`, `pairings` and `scrub` open the same
-//! directory beside a running `serve`. Gateway-to-gateway mirroring is a
-//! later wave.
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use centraid_gateway::client::Client;
-use centraid_gateway::rules::ids::Pin;
+use centraid_gateway::client::pkarr::{default_pkarr_client, publish_short_code};
+use centraid_gateway::client::{Client, Destination};
+use centraid_gateway::rules::ids::GatewayId;
 use centraid_gateway::server::bonjour::{self, Announcement};
+use centraid_gateway::server::identity::Identity;
 use centraid_gateway::server::operator::{self, Verb};
-use centraid_gateway::server::serve::TlsListener;
+use centraid_gateway::server::serve::{Advertisement, Cable, GatewayEndpoint, RelayConfig};
 use centraid_gateway::server::service::{DEFAULT_LABEL, Platform, UnitSpec};
 use centraid_gateway::server::sweeps::{Schedule, scrub_once};
-use centraid_gateway::server::tls::Identity;
 use centraid_gateway::server::{
-    DEFAULT_PORT, OpenError, Shared, addrs, last_bound, last_served, record_served, report, serve,
-    service, sweeps, system_clock,
+    DEFAULT_PORT, OpenError, Shared, addrs, last_bound, last_served, record_served_with_relay,
+    report, serve, service, sweeps, system_clock,
 };
 use clap::{Parser, Subcommand};
 
@@ -40,7 +35,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "centraid-gateway",
     version,
-    about = "A Centraid gateway: a blind store a phone backs its vaults up to, directly"
+    about = "A Centraid gateway: a blind store a phone backs its vaults up to over iroh QUIC"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -49,13 +44,16 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    /// Listen, serve the protocol, and run the sweeps.
+    /// Listen, serve the protocol over iroh QUIC, and run the sweeps.
     Serve {
         #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
         data_dir: PathBuf,
-        /// Where to listen.
+        /// Where to listen for direct UDP/QUIC traffic.
         #[arg(long, env = "CENTRAID_GATEWAY_BIND", default_value = "0.0.0.0:8443")]
         bind: String,
+        /// Relay configuration: `default` (public iroh relay + Pkarr), an `https://` / `http://` URL, or `off` (LAN direct only).
+        #[arg(long, env = "CENTRAID_GATEWAY_RELAY", default_value = "default")]
+        relay: String,
         /// Human-readable name for this gateway; defaults to this host's clean name.
         #[arg(long, env = "CENTRAID_GATEWAY_NAME")]
         name: Option<String>,
@@ -66,14 +64,17 @@ enum Command {
         #[arg(long)]
         no_mdns: bool,
     },
-    /// Print a pairing QR: good for one phone, once, for a day.
+    /// Print a pairing QR and 8-character short code (`XXXX-XXXX`): good for one phone, once, for a day.
     Pair {
         #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
         data_dir: PathBuf,
         /// The port phones dial, when `serve` has not run here to say.
         #[arg(long)]
         port: Option<u16>,
-        /// Override the gateway name carried in the pairing QR.
+        /// Relay configuration override (`default`, `off`, or a custom relay URL).
+        #[arg(long, env = "CENTRAID_GATEWAY_RELAY")]
+        relay: Option<String>,
+        /// Override the gateway name carried in the pairing payload.
         #[arg(long, env = "CENTRAID_GATEWAY_NAME")]
         name: Option<String>,
         /// Additional `host:port` or `ip:port` addresses to advertise (overrides persisted ones when set).
@@ -89,14 +90,12 @@ enum Command {
         action: Option<PairingsAction>,
     },
     /// The member's last word over one vault: freeze, unfreeze, undo, purge
-    /// held deletes now, or delete a frozen vault. Local and unsigned, through
-    /// the same rules a phone's request goes through.
+    /// held deletes now, or delete a frozen vault.
     Vault {
         /// The first 8 hex characters of the vault's id, as `pairings` lists it.
         id: String,
         #[command(subcommand)]
         verb: VaultVerb,
-        /// Global so it may follow the verb, as the other commands' do.
         #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR", global = true)]
         data_dir: Option<PathBuf>,
     },
@@ -105,18 +104,20 @@ enum Command {
         #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
         data_dir: PathBuf,
     },
-    /// Ask a running gateway whether it is up, trusting its own certificate.
+    /// Ask a running gateway whether it is up, authenticating its EndpointId.
     Health {
-        /// Trust the certificate in this data directory, and dial where its
-        /// `serve` last listened.
+        /// Read this gateway's EndpointId and last bound address from this data directory.
         #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
         data_dir: Option<PathBuf>,
-        /// Dial here instead.
+        /// Dial this direct `host:port` address instead.
         #[arg(long)]
         addr: Option<String>,
-        /// Trust the certificate with this pin instead.
+        /// Authenticate this 64-hex GatewayId (`EndpointId`) instead of reading `endpoint.key`.
         #[arg(long)]
-        pin: Option<Pin>,
+        gateway_id: Option<GatewayId>,
+        /// Optional relay URL to reach the gateway through.
+        #[arg(long)]
+        relay: Option<String>,
     },
     /// Write a systemd user unit or a launchd agent, and never enable it.
     Install {
@@ -124,6 +125,9 @@ enum Command {
         data_dir: PathBuf,
         #[arg(long, default_value = "0.0.0.0:8443")]
         bind: String,
+        /// Configure `--relay` in the installed service unit.
+        #[arg(long, env = "CENTRAID_GATEWAY_RELAY")]
+        relay: Option<String>,
         /// Configure `--name` in the installed service unit.
         #[arg(long, env = "CENTRAID_GATEWAY_NAME")]
         name: Option<String>,
@@ -140,22 +144,14 @@ enum Command {
 
 #[derive(Subcommand, Debug)]
 enum VaultVerb {
-    /// Refuse every write to the vault and stop purging it, until `unfreeze`.
-    /// Reads, nonces and read grants still answer.
     Freeze,
-    /// Lift the freeze; every held delete gains the time it was frozen.
     Unfreeze,
-    /// Lift every held delete of the vault, no signature. Works while frozen.
     Undo,
-    /// Make every held delete of the vault final now. Needs an unfrozen vault.
     PurgeNow {
-        /// Yes, make them final.
         #[arg(long)]
         yes: bool,
     },
-    /// Remove a frozen vault and every object of it for good.
     DeleteVault {
-        /// Yes, remove it.
         #[arg(long)]
         yes: bool,
     },
@@ -163,12 +159,7 @@ enum VaultVerb {
 
 #[derive(Subcommand, Debug)]
 enum PairingsAction {
-    /// Revoke one token, for a phone that is lost and cannot revoke itself:
-    /// every route answers it `UNAUTHORIZED` from now on.
-    Revoke {
-        /// The token's id, as `pairings` lists it (at least 8 hex characters).
-        id: String,
-    },
+    Revoke { id: String },
 }
 
 #[tokio::main]
@@ -177,16 +168,35 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve {
             data_dir,
             bind,
+            relay,
             name,
             announce,
             no_mdns,
-        } => run(&data_dir, &bind, name.as_deref(), &announce, no_mdns).await,
+        } => {
+            let relay_cfg = RelayConfig::parse(&relay).map_err(anyhow::Error::msg)?;
+            run(
+                &data_dir,
+                &bind,
+                relay_cfg,
+                name.as_deref(),
+                &announce,
+                no_mdns,
+            )
+            .await
+        }
         Command::Pair {
             data_dir,
             port,
+            relay,
             name,
             announce,
-        } => pair(&data_dir, port, name.as_deref(), &announce),
+        } => {
+            let relay_cfg = relay
+                .as_deref()
+                .map(|raw| RelayConfig::parse(raw).map_err(anyhow::Error::msg))
+                .transpose()?;
+            pair(&data_dir, port, relay_cfg, name.as_deref(), &announce).await
+        }
         Command::Pairings {
             data_dir,
             action: None,
@@ -204,20 +214,29 @@ async fn main() -> anyhow::Result<()> {
         Command::Health {
             data_dir,
             addr,
-            pin,
-        } => health(data_dir.as_deref(), addr, pin).await,
+            gateway_id,
+            relay,
+        } => health(data_dir.as_deref(), addr, gateway_id, relay).await,
         Command::Install {
             data_dir,
             bind,
+            relay,
             name,
             announce,
             dry_run,
             label,
-        } => install(&data_dir, &bind, name.as_deref(), &announce, dry_run, label),
+        } => install(
+            &data_dir,
+            &bind,
+            relay.as_deref(),
+            name.as_deref(),
+            &announce,
+            dry_run,
+            label,
+        ),
     }
 }
 
-/// Validate and normalize `--announce` entries against `default_port`.
 fn parse_announced(raw: &[String], default_port: u16) -> anyhow::Result<Vec<String>> {
     let mut normalized = Vec::new();
     for entry in raw {
@@ -235,9 +254,6 @@ fn parse_announced(raw: &[String], default_port: u16) -> anyhow::Result<Vec<Stri
     Ok(normalized)
 }
 
-/// Open the gateway in `data_dir`. A data folder an earlier gateway made, or
-/// a newer one, is not an error to debug: its sentence is printed and the
-/// process exits with code 2, the file as it was (#1191, E13).
 fn open(data_dir: &Path) -> anyhow::Result<Shared> {
     match Shared::open(data_dir, system_clock()) {
         Err(OpenError::Refused(sentence)) => {
@@ -248,7 +264,6 @@ fn open(data_dir: &Path) -> anyhow::Result<Shared> {
     }
 }
 
-/// The exit code of a data folder this gateway will not open.
 const EXIT_REFUSED: i32 = 2;
 
 fn resolve_serve_config(
@@ -269,10 +284,10 @@ fn resolve_serve_config(
     Ok((resolved_name, normalized_announce))
 }
 
-/// `serve`.
 async fn run(
     data_dir: &Path,
     bind: &str,
+    relay_cfg: RelayConfig,
     name: Option<&str>,
     announce: &[String],
     no_mdns: bool,
@@ -284,17 +299,26 @@ async fn run(
         )
         .init();
     let opened = open(data_dir)?;
-    let pin = opened.identity().pin();
     let gateway_id = opened.identity().gateway_id();
-    let listener = serve::bind(bind).await?;
-    let bound = listener.local_addr()?;
+    let bind_addr: SocketAddr = bind
+        .parse()
+        .with_context(|| format!("parsing --bind {bind:?}"))?;
+    let endpoint = GatewayEndpoint::bind(
+        opened.identity().secret_key().clone(),
+        Some(bind_addr),
+        relay_cfg.clone(),
+        Arc::new(Cable::default()),
+    )
+    .await
+    .context("binding iroh gateway endpoint")?;
+
+    let bound = endpoint.local_addrs().first().copied().unwrap_or(bind_addr);
     let (resolved_name, normalized_announce) =
         resolve_serve_config(data_dir, bound.port(), name, announce)?;
     opened.set_label(resolved_name.clone());
-    // THE TERMINAL HEARS EACH PAIRING AS IT LANDS, with the safety number a
-    // member may compare against the phone's.
+
     let shared = Arc::new(opened.with_announcer(Arc::new(move |event| {
-        for line in report::event_lines(event, &pin) {
+        for line in report::event_lines(event, &gateway_id) {
             println!("{line}");
         }
     })));
@@ -302,14 +326,31 @@ async fn run(
     if cleared > 0 {
         tracing::info!(cleared, "removed uploads a stop left staged");
     }
-    let config = shared.identity().server_config()?;
-    let listener = TlsListener::new(listener, config)?;
-    record_served(data_dir, bound, Some(&resolved_name), &normalized_announce)?;
+
+    if !matches!(relay_cfg, RelayConfig::Off) {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), endpoint.online()).await;
+    }
+    let active_relay = endpoint.relay_url().or_else(|| match &relay_cfg {
+        RelayConfig::Custom(url) => Some(url.clone()),
+        _ => None,
+    });
+    record_served_with_relay(
+        data_dir,
+        bound,
+        Some(&resolved_name),
+        &normalized_announce,
+        active_relay.as_deref(),
+    )?;
 
     println!("gateway   {gateway_id}");
     println!("name      {resolved_name}");
-    println!("pin       {pin}");
     println!("listening {bound}");
+    if let Some(relay_url) = &active_relay {
+        println!("relay     {relay_url}");
+    } else {
+        println!("relay     off");
+    }
+
     let pairings = shared.rules(|gateway| gateway.pairings())?;
     for pairing in &pairings {
         println!(
@@ -317,19 +358,34 @@ async fn run(
             report::short(&pairing.vault.vault),
             pairing.vault.writer_epoch
         );
-        println!("{}", report::safety_line(&pairing.vault.vault, &pin));
+        println!("{}", report::safety_line(&pairing.vault.vault, &gateway_id));
     }
     let now = shared.now();
     let waiting =
         shared.rules(|gateway| Ok(gateway.secrets()?.iter().any(|secret| secret.is_live(now))))?;
+    let mut short_code_mdns = None;
     if pairings.is_empty() && !waiting {
-        // An empty gateway's first need is the thing to scan.
-        let payload = shared.payload(addrs::advertised_with(bound, &normalized_announce))?;
-        for line in report::payload_lines(&payload) {
+        let payload = shared.payload(
+            addrs::advertised_with(bound, &normalized_announce),
+            active_relay.clone(),
+        )?;
+        let code = shared.mint_short_code()?;
+        if !matches!(relay_cfg, RelayConfig::Off)
+            && let Ok(pkarr) = default_pkarr_client()
+            && let Err(error) = publish_short_code(&code, &payload, &pkarr).await
+        {
+            tracing::warn!(%error, "could not publish short pairing code to Pkarr");
+        }
+        if !no_mdns && let Some(host) = addrs::host_name() {
+            let sealed = code.seal_pair_payload(&payload);
+            short_code_mdns =
+                Advertisement::start_short_code(&code, &sealed, &host, bound.port()).ok();
+        }
+        for line in report::payload_lines_with_code(&payload, Some(&code)) {
             println!("{line}");
         }
     } else if pairings.is_empty() {
-        println!("A pairing QR is waiting to be scanned. `centraid-gateway pair` prints another.");
+        println!("A pairing code is waiting to be used. `centraid-gateway pair` prints another.");
     }
 
     let advertisement = if no_mdns {
@@ -338,16 +394,14 @@ async fn run(
         advertise(gateway_id, bound, &resolved_name).await
     };
     tokio::spawn(sweeps::run(Arc::clone(&shared), Schedule::default()));
-    serve::run(listener, shared, shutdown()).await?;
+    serve::run(endpoint, shared, shutdown()).await?;
+    drop(short_code_mdns);
     drop(advertisement);
     Ok(())
 }
 
-/// Advertise on the LAN, or say why not: through the system's `dns-sd` on a
-/// Mac, so the Bonjour Sleep Proxy can wake it for the phone's browse
-/// (Q-1080-1), from this process everywhere else.
 async fn advertise(
-    gateway_id: centraid_gateway::rules::ids::GatewayId,
+    gateway_id: GatewayId,
     bound: SocketAddr,
     resolved_name: &str,
 ) -> Option<Announcement> {
@@ -358,7 +412,6 @@ async fn advertise(
     bonjour::announce_with_label(gateway_id, &host, bound.port(), Some(resolved_name)).await
 }
 
-/// Ctrl-C, or the SIGTERM a service manager or `docker stop` sends.
 async fn shutdown() {
     #[cfg(unix)]
     {
@@ -382,10 +435,10 @@ async fn shutdown() {
     }
 }
 
-/// `pair`.
-fn pair(
+async fn pair(
     data_dir: &Path,
     port: Option<u16>,
+    relay_override: Option<RelayConfig>,
     name: Option<&str>,
     announce: &[String],
 ) -> anyhow::Result<()> {
@@ -408,28 +461,49 @@ fn pair(
     let effective_announce = if !announce.is_empty() {
         parse_announced(announce, bound.port())?
     } else {
-        persisted.map(|record| record.announce).unwrap_or_default()
+        persisted
+            .as_ref()
+            .map(|record| record.announce.clone())
+            .unwrap_or_default()
     };
-    let payload = shared.payload(addrs::advertised_with(bound, &effective_announce))?;
-    for line in report::payload_lines(&payload) {
+    let (relay_url, publish_pkarr) = match relay_override {
+        Some(RelayConfig::Off) => (None, false),
+        Some(RelayConfig::Custom(url)) => (Some(url), true),
+        Some(RelayConfig::Default) => (persisted.and_then(|record| record.relay), true),
+        None => {
+            let saved = persisted.and_then(|record| record.relay);
+            let should_publish = saved.is_some();
+            (saved, should_publish)
+        }
+    };
+    let payload = shared.payload(
+        addrs::advertised_with(bound, &effective_announce),
+        relay_url,
+    )?;
+    let code = shared.mint_short_code()?;
+    if publish_pkarr
+        && let Ok(pkarr) = default_pkarr_client()
+        && let Err(error) = publish_short_code(&code, &payload, &pkarr).await
+    {
+        eprintln!("warning: could not publish short code to Pkarr: {error}");
+    }
+    for line in report::payload_lines_with_code(&payload, Some(&code)) {
         println!("{line}");
     }
     Ok(())
 }
 
-/// `pairings`.
 fn pairings(data_dir: &Path) -> anyhow::Result<()> {
     let shared = open(data_dir)?;
-    let pin = shared.identity().pin();
-    println!("gateway   {}", shared.identity().gateway_id());
+    let gateway_id = shared.identity().gateway_id();
+    println!("gateway   {gateway_id}");
     println!("name      {}", shared.label());
-    println!("pin       {pin}");
     let pairings = shared.rules(|gateway| gateway.pairings())?;
     if pairings.is_empty() {
-        println!("No phone has paired here yet. `centraid-gateway pair` prints a QR.");
+        println!("No phone has paired here yet. `centraid-gateway pair` prints a QR and code.");
     }
     for pairing in &pairings {
-        for line in report::pairing_lines(pairing, &pin) {
+        for line in report::pairing_lines(pairing, &gateway_id) {
             println!("{line}");
         }
     }
@@ -445,7 +519,6 @@ fn pairings(data_dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `pairings revoke <id>`.
 fn revoke(data_dir: &Path, id: &str) -> anyhow::Result<()> {
     let id = id.trim().to_ascii_lowercase();
     anyhow::ensure!(
@@ -484,7 +557,6 @@ fn revoke(data_dir: &Path, id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `vault <id8> <verb>`.
 fn vault(data_dir: &Path, id: &str, verb: &VaultVerb) -> anyhow::Result<()> {
     let shared = open(data_dir)?;
     let (verb, yes) = match verb {
@@ -510,11 +582,8 @@ fn vault(data_dir: &Path, id: &str, verb: &VaultVerb) -> anyhow::Result<()> {
     }
 }
 
-/// The exit code of an operator verb the vault's state or a missing `--yes`
-/// forbids.
 const EXIT_REFUSED_VERB: i32 = 3;
 
-/// `scrub`.
 fn scrub(data_dir: &Path) -> anyhow::Result<()> {
     let shared = open(data_dir)?;
     let counts = scrub_once(&shared)?;
@@ -528,12 +597,22 @@ fn scrub(data_dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `health`.
 async fn health(
     data_dir: Option<&Path>,
     addr: Option<String>,
-    pin: Option<Pin>,
+    gateway_id: Option<GatewayId>,
+    relay: Option<String>,
 ) -> anyhow::Result<()> {
+    let gateway_id = match (gateway_id, data_dir) {
+        (Some(id), _) => id,
+        (None, Some(dir)) => {
+            Identity::read_gateway_id(dir).context("reading this gateway's endpoint.key")?
+        }
+        (None, None) => {
+            anyhow::bail!("give --data-dir to read this gateway's EndpointId, or --gateway-id")
+        }
+    };
+    let persisted = data_dir.and_then(last_served);
     let addr = addr
         .or_else(|| {
             data_dir
@@ -541,23 +620,23 @@ async fn health(
                 .map(|bound| dialable(bound).to_string())
         })
         .unwrap_or_else(|| SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT)).to_string());
-    let client = match (pin, data_dir) {
-        (Some(pin), _) => Client::first_contact(vec![addr], pin),
-        (None, Some(data_dir)) => Client::trusting(
-            vec![addr],
-            Identity::read_certificate(data_dir).context("reading this gateway's certificate")?,
-        ),
-        (None, None) => anyhow::bail!(
-            "give --data-dir to trust this gateway's own certificate, or --pin to trust another's"
-        ),
+    let relay_url = match relay.as_deref() {
+        Some(raw) if raw.eq_ignore_ascii_case("off") || raw.eq_ignore_ascii_case("none") => None,
+        Some(url) => Some(url.to_owned()),
+        None => persisted.and_then(|record| record.relay),
     };
+    let destination = Destination {
+        gateway_id,
+        relay_url,
+        addrs: vec![addr],
+        custom_relay: false,
+    };
+    let client = Client::first_contact(&destination);
     let info = client.info().await.context("asking the gateway")?;
     println!("{}", serde_json::to_string(&info)?);
     Ok(())
 }
 
-/// Where to dial a gateway that bound `bound`: its own loopback when it
-/// bound every interface.
 fn dialable(bound: SocketAddr) -> SocketAddr {
     match bound {
         SocketAddr::V4(v4) if v4.ip().is_unspecified() => {
@@ -570,8 +649,6 @@ fn dialable(bound: SocketAddr) -> SocketAddr {
     }
 }
 
-/// Create `dir`, readable only by its owner, if it is missing. One that
-/// exists is the member's, and is left as it is.
 fn private_dir(dir: &Path) -> anyhow::Result<()> {
     if dir.is_dir() {
         return Ok(());
@@ -586,10 +663,10 @@ fn private_dir(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `install`.
 fn install(
     data_dir: &Path,
     bind: &str,
+    relay: Option<&str>,
     name: Option<&str>,
     announce: &[String],
     dry_run: bool,
@@ -610,6 +687,11 @@ fn install(
         "--bind".to_owned(),
         bind.to_owned(),
     ];
+    if let Some(relay) = relay {
+        let parsed = RelayConfig::parse(relay).map_err(anyhow::Error::msg)?;
+        arguments.push("--relay".to_owned());
+        arguments.push(parsed.as_arg().to_owned());
+    }
     if let Some(name) = name {
         let cleaned = addrs::clean_gateway_name(Some(name));
         arguments.push("--name".to_owned());
@@ -687,12 +769,14 @@ mod cli_tests {
     }
 
     #[test]
-    fn serve_and_pair_accept_name_and_repeatable_or_comma_separated_announce() {
+    fn serve_and_pair_accept_relay_name_and_announce() {
         let cli = Cli::try_parse_from([
             "centraid-gateway",
             "serve",
             "--data-dir",
             "gw",
+            "--relay",
+            "off",
             "--name",
             "Home NAS",
             "--announce",
@@ -701,9 +785,16 @@ mod cli_tests {
             "nas.tailnet.ts.net:8443,203.0.113.1:8443",
         ])
         .expect("serve parses");
-        let Command::Serve { name, announce, .. } = cli.command else {
+        let Command::Serve {
+            relay,
+            name,
+            announce,
+            ..
+        } = cli.command
+        else {
             panic!("serve selected");
         };
+        assert_eq!(relay, "off");
         assert_eq!(name.as_deref(), Some("Home NAS"));
         assert_eq!(
             announce,
@@ -719,15 +810,24 @@ mod cli_tests {
             "pair",
             "--data-dir",
             "gw",
+            "--relay",
+            "https://relay.example.com/",
             "--name",
             "Studio Mac",
             "--announce",
             "studio.ts.net:9443",
         ])
         .expect("pair parses");
-        let Command::Pair { name, announce, .. } = pair_cli.command else {
+        let Command::Pair {
+            relay,
+            name,
+            announce,
+            ..
+        } = pair_cli.command
+        else {
             panic!("pair selected");
         };
+        assert_eq!(relay.as_deref(), Some("https://relay.example.com/"));
         assert_eq!(name.as_deref(), Some("Studio Mac"));
         assert_eq!(announce, vec!["studio.ts.net:9443"]);
     }

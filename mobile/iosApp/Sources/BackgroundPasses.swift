@@ -3,64 +3,34 @@ import BackgroundTasks
 import Foundation
 import UIKit
 
-/// THE TWO `BGTaskScheduler` WINDOWS, AND WHAT EACH ONE RUNS (#1029 W18-1;
-/// #1080, the shells).
+/// IN-PROCESS iOS BACKGROUND EXECUTION WINDOWS FOR THE RUST QUIC PASS LOOP.
 ///
-/// Bytes move while the app is suspended through the background `URLSession`
-/// in `BackgroundUploads.swift` (#1080 ruling 2). These windows are the other
-/// half: the work that needs this process — taking a snapshot, hashing and
-/// sealing into staging, re-reading the gateway's head after a wake from the OS, and
-/// writing the next bundle files the OS uploads.
+/// Three OS windows keep Rust's in-process iroh QUIC backup passes moving:
 ///
-/// | Identifier | Request | What it runs |
-/// |---|---|---|
-/// | `dev.centraid.upload-pass` | `BGProcessingTaskRequest`, network and external power | the night shift (`centraid-night-shift`): the full pass, snapshot when due, prepare, then hand the bundle files to the OS |
-/// | `dev.centraid.nudge-pass` | `BGProcessingTaskRequest`, network, no earliest date, no power | the one-off nudge after a capture or an import (`centraid-nudge`): the same full pass, as soon as iOS allows |
-/// | `dev.centraid.sync-pass` | `BGAppRefreshTaskRequest`, seconds | the periodic window (`centraid-sync-pass`): a short pass whose deadline leaves it time to hand off, not to prepare much |
+/// 1. `ForegroundGrace` (`UIApplication.shared.beginBackgroundTask`): ~25-30s on
+///    swipe-home so an in-flight QUIC pass finishes cleanly.
+/// 2. `BGProcessingTask` / `BGAppRefreshTask`: overnight charger + Wi-Fi multi-GB
+///    passes (`dev.centraid.upload-pass`), one-off nudges (`dev.centraid.nudge-pass`),
+///    and short periodic refreshes (`dev.centraid.sync-pass`).
+/// 3. `BGContinuedProcessingTask` (`#available(iOS 26.0, *)`, `dev.centraid.continued-pass`):
+///    registered at launch and submitted on foreground "Back up now" / long backup
+///    passes with live progress updates so QUIC streams continuously even when the
+///    member locks the phone.
 ///
-/// **One identifier per window** (#1188, B7). iOS keeps one pending request per identifier, so
-/// two windows sharing one replaced each other: the nudge, asked for with no charger, replaced
-/// the night shift that needs one. The handler also named every processing task the night
-/// shift. [identifier(for:)] and [windowName(for:)] are the one mapping, pure, and tested.
-///
-/// **On power, now** (#1080). The processing window used to ask for a network
-/// and no charger, because the drain carried the bytes itself and a member who
-/// never charged overnight would never have been backed up. The bytes are the
-/// OS's to carry now, whenever the app is suspended; what is left for this
-/// window is hashing and sealing, which is the battery cost, and iOS grants a
-/// processing task on power far longer windows than one off it. The charger is the
-/// window's own `requiresCharging`, as on Android: the one-off nudge after a
-/// capture or an import does not wait for one.
+/// **One identifier per window** (#1188, B7). iOS keeps one pending request per identifier,
+/// so each window carries its own identifier and every identifier is listed in
+/// `BGTaskSchedulerPermittedIdentifiers` in `project.yml` and `Resources/Info.plist`.
 ///
 /// ## The rules a handler here keeps
 ///
-/// * **Register at launch, before any submit.** iOS requires every handler to be
-///   installed before the app finishes launching; a registration made later is
-///   itself an exception. `CentraidApp.init()` calls [register].
+/// * **Register at launch, before any submit.** `CentraidApp.init()` calls [register].
 /// * **`setTaskCompleted` on EVERY path, including expiration, exactly once.**
-///   A task that ends without it is killed and its app is penalised in
-///   scheduling, which is a backup that gets rarer every time it fails.
-/// * **The next window is Rust's to ask for, on every path.** A
-///   `BGTaskRequest` is one-shot: a handler that does not ask for the next
-///   window runs once in the life of an install, and one that asks only on
-///   success stops for good the first time a laptop is off. The pass scheduler
-///   sends `ScheduleWindows` at launch, at every background entry, on a rule
-///   change and at the end of every pass; [schedule] performs it.
-/// * **A cold background launch opens the vaults first.** iOS may launch the
-///   app straight into a window with no scene; the handler touches
-///   `ShellModel.shared`, which opens the core, and waits up to
-///   [installWaitSeconds] for the shell to set [store].
-///
-/// Nothing here decides what a pass IS or which windows exist: the pass
-/// scheduler in Rust (`crates/screens/src/passes`) says which windows to keep
-/// scheduled (`ScheduleWindows`, performed by [schedule]) and runs the pass a
-/// granted window starts (`ShellFact.window`, sent by [run]); this file maps
-/// them onto BGTaskScheduler and completes the task when Rust says the pass
-/// ended (`PassWindowDone`).
+/// * **The next window is Rust's to ask for, on every path.**
+/// * **A cold background launch opens the vaults first.**
 enum BackgroundPasses {
     /// The short window: iOS grants a `BGAppRefreshTask` seconds, not minutes.
     ///
-    /// These two identifiers are the `BGTaskSchedulerPermittedIdentifiers` array
+    /// All four identifiers are the `BGTaskSchedulerPermittedIdentifiers` array
     /// in `project.yml` too: one fact in two files, and a submit of an identifier
     /// the plist does not list terminates the app.
     static let refreshIdentifier = "dev.centraid.sync-pass"
@@ -72,10 +42,14 @@ enum BackgroundPasses {
     /// charger to wait for. Its own identifier, or it would replace the night shift.
     static let nudgeIdentifier = "dev.centraid.nudge-pass"
 
+    /// User-initiated long backup run (`BGContinuedProcessingTask`, iOS 26+).
+    static let continuedIdentifier = "dev.centraid.continued-pass"
+
     /// Rust's window names (`crates/screens/src/passes/windows.rs`).
     static let periodicWindow = "centraid-sync-pass"
     static let nightWindow = "centraid-night-shift"
     static let nudgeWindow = "centraid-nudge"
+    static let continuedWindow = "centraid-continued"
 
     /// Which identifier carries a window: the one-off is the nudge, a window that needs the
     /// charger is the night shift, and the rest are the app-refresh window.
@@ -89,6 +63,7 @@ enum BackgroundPasses {
         switch identifier {
         case processingIdentifier: return nightWindow
         case nudgeIdentifier: return nudgeWindow
+        case continuedIdentifier: return continuedWindow
         default: return periodicWindow
         }
     }
@@ -132,11 +107,52 @@ enum BackgroundPasses {
     /// before the first `ScheduleWindows`, false when Background App Refresh refused one.
     @MainActor private(set) static var registered: Bool?
 
-    /// Install both handlers. **Called once, at launch, before any submit.**
+    /// Install all handlers. **Called once, at launch, before any submit.**
     static func register() {
         register(identifier: refreshIdentifier, budget: refreshBudgetSeconds)
         register(identifier: processingIdentifier, budget: processingBudgetSeconds)
         register(identifier: nudgeIdentifier, budget: processingBudgetSeconds)
+        if #available(iOS 26.0, *) {
+            registerContinued()
+        }
+    }
+
+    /// Begin a foreground-initiated long backup run: keep the screen awake and,
+    /// on iOS 26+, submit a `BGContinuedProcessingTask` so QUIC continues streaming
+    /// even if the member locks the phone.
+    @MainActor static func beginLongRun(title: String) {
+        UIApplication.shared.isIdleTimerDisabled = true
+        if #available(iOS 26.0, *) {
+            ContinuedRun.shared.begin(title: title)
+        }
+    }
+
+    /// Forward live backup progress to the active `BGContinuedProcessingTask` (iOS 26+).
+    @MainActor static func updateLongRunProgress(fraction: Double, subtitle: String) {
+        if #available(iOS 26.0, *) {
+            ContinuedRun.shared.update(fraction: fraction, subtitle: subtitle)
+        }
+    }
+
+    /// End a foreground-initiated long backup run and complete any continued task.
+    @MainActor static func endLongRun(success: Bool = true) {
+        UIApplication.shared.isIdleTimerDisabled = false
+        if #available(iOS 26.0, *) {
+            ContinuedRun.shared.end(success: success)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private static func registerContinued() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: continuedIdentifier, using: nil) { task in
+            guard let continued = task as? BGContinuedProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            Task { @MainActor in
+                ContinuedRun.shared.attach(continued)
+            }
+        }
     }
 
     /// Keep exactly the windows Rust asked for scheduled (`ScheduleWindows`), and answer which
@@ -269,6 +285,102 @@ private final class TaskCompletion: @unchecked Sendable {
         guard !done else { return }
         done = true
         task.setTaskCompleted(success: success)
+    }
+}
+
+/// iOS 26+ `BGContinuedProcessingTask` controller for foreground-initiated long
+/// backup passes ("Back up now"), keeping in-process QUIC streaming alive if the
+/// member locks the phone and surfacing live progress to the system UI.
+@available(iOS 26.0, *)
+@MainActor
+private final class ContinuedRun {
+    static let shared = ContinuedRun()
+
+    private var active = false
+    private var title = ""
+    private var subtitle = ""
+    private var fraction: Double = 0
+    private var task: BGContinuedProcessingTask?
+    private var completion: TaskCompletion?
+
+    func begin(title: String) {
+        active = true
+        self.title = title
+        subtitle = ""
+        fraction = 0
+        let request = BGContinuedProcessingTaskRequest(
+            identifier: BackgroundPasses.continuedIdentifier,
+            title: title,
+            subtitle: subtitle
+        )
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    func attach(_ task: BGContinuedProcessingTask) {
+        let completion = TaskCompletion(task)
+        guard active else {
+            completion.finish(true)
+            return
+        }
+        self.task = task
+        self.completion = completion
+        task.progress.totalUnitCount = 1000
+        task.progress.completedUnitCount = Int64((min(max(fraction, 0), 1) * 1000).rounded())
+        if !subtitle.isEmpty {
+            task.updateTitle(title, subtitle: subtitle)
+        }
+        task.expirationHandler = {
+            Task { @MainActor in
+                ContinuedRun.shared.expire()
+                BackgroundPasses.store?.windowExpired(BackgroundPasses.continuedWindow)
+            }
+            completion.finish(false)
+        }
+    }
+
+    func update(fraction: Double, subtitle: String) {
+        guard active else { return }
+        self.fraction = min(max(fraction, 0), 1)
+        if !subtitle.isEmpty {
+            self.subtitle = subtitle
+        }
+        task?.progress.completedUnitCount = Int64((self.fraction * 1000).rounded())
+        if !self.subtitle.isEmpty {
+            task?.updateTitle(title, subtitle: self.subtitle)
+        }
+    }
+
+    func end(success: Bool) {
+        active = false
+        completion?.finish(success)
+        task = nil
+        completion = nil
+    }
+
+    private func expire() {
+        active = false
+        task = nil
+        completion = nil
+    }
+}
+
+/// A UIKit background task (~25-30s on swipe-home) held while an in-flight QUIC
+/// pass finishes cleanly. `endBackgroundTask` is called idempotently on both
+/// pass completion and expiration so iOS never terminates the app.
+@MainActor
+final class ForegroundGrace {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
     }
 }
 

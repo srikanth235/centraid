@@ -10,8 +10,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::rules::code::{Code, Refusal};
+use crate::rules::code::{Code, Refusal, RefusalBody};
 use crate::rules::ids::{Digest, GatewayId, Name, Nonce, Secret, Signature, Token, VaultId};
+
+/// The iroh ALPN protocol identifier for Centraid backup gateways.
+pub const ALPN: &[u8] = b"centraid-backup/1";
 
 /// The header an object's digest travels in, both ways: `blake3=<64 hex>`.
 pub const DIGEST_HEADER: &str = "content-digest";
@@ -19,6 +22,119 @@ pub const DIGEST_HEADER: &str = "content-digest";
 /// The header every refusal also carries its code in, so the answer to a
 /// `HEAD` — which has no body — still says which refusal it is.
 pub const CODE_HEADER: &str = "centraid-code";
+
+/// One RPC request header sent as `u32be(json_len) || json` at the start of a
+/// bidirectional QUIC stream. For `RpcOp::Bundle`, raw `rules::bundle` binary
+/// frames follow immediately on the same stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RpcRequest {
+    pub op: RpcOp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<Token>,
+}
+
+/// Every gateway operation multiplexed onto one bidirectional QUIC stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum RpcOp {
+    Info,
+    Nonce,
+    Pair {
+        request: PairRequest,
+    },
+    Head {
+        vault: VaultId,
+    },
+    SetHead {
+        vault: VaultId,
+        request: SetHead,
+    },
+    Snapshots {
+        vault: VaultId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Name>,
+        limit: usize,
+    },
+    Held {
+        vault: VaultId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Name>,
+        limit: usize,
+    },
+    Objects {
+        vault: VaultId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Name>,
+        limit: usize,
+    },
+    Exists {
+        vault: VaultId,
+        names: Vec<Name>,
+    },
+    /// Followed on the request stream by `content_length` bytes of `rules::bundle` frames.
+    Bundle {
+        vault: VaultId,
+        content_length: u64,
+    },
+    /// Response is `RpcResponse::Object` followed by `size` raw bytes.
+    Get {
+        vault: VaultId,
+        name: Name,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<String>,
+    },
+    HeadObject {
+        vault: VaultId,
+        name: Name,
+    },
+    /// Response is `RpcResponse::FetchStream` followed by `rules::bundle` frames.
+    Fetch {
+        vault: VaultId,
+        names: Vec<Name>,
+    },
+    Check {
+        vault: VaultId,
+        request: CheckRequest,
+    },
+    Delete {
+        vault: VaultId,
+        request: DeleteRequest,
+    },
+    Undo {
+        vault: VaultId,
+        request: UndoRequest,
+    },
+    Revoke {
+        vault: VaultId,
+    },
+}
+
+/// One RPC response header sent as `u32be(json_len) || json` at the start of
+/// the server's half of the QUIC stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum RpcResponse {
+    /// JSON answer body (Info, NonceAnswer, Paired, HeadView, BundleAnswer, etc.).
+    Ok {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<serde_json::Value>,
+    },
+    /// Followed on the response stream by `size` raw bytes.
+    Object {
+        size: u64,
+        total_size: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<Digest>,
+        #[serde(default)]
+        partial: bool,
+    },
+    /// Answer to `HeadObject`.
+    ObjectStat { size: u64, digest: Digest },
+    /// Followed on the response stream by `total_bytes` of `rules::bundle` frames.
+    FetchStream { total_bytes: u64 },
+    /// A protocol refusal or internal fault.
+    Refused { refusal: Box<RefusalBody> },
+}
 
 /// `GET /v1/info`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -562,7 +678,7 @@ mod tests {
     #[test]
     fn info_label_is_omitted_when_none_and_carried_when_some() {
         let bare = Info {
-            gateway_id: GatewayId::from_bytes([7; 16]),
+            gateway_id: GatewayId::from_bytes([7; 32]),
             protocol: 1,
             time_ms: 42,
             label: None,

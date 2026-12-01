@@ -41,6 +41,7 @@
 pub mod bundle;
 pub mod code;
 pub mod conformance;
+pub mod discovery;
 pub mod engine;
 pub mod ids;
 pub mod limits;
@@ -48,10 +49,11 @@ pub mod memory;
 pub mod nonce;
 pub mod payload;
 pub mod range;
+pub mod short_code;
 pub mod signing;
 pub mod state;
 pub mod wire;
 
 pub use code::{Code, Refusal, RefusalBody};
 pub use engine::Gateway;
-pub use ids::{Digest, GatewayId, Name, Nonce, Pin, Secret, Signature, Token, VaultId};
+pub use ids::{Digest, GatewayId, Name, Nonce, Secret, Signature, Token, VaultId};

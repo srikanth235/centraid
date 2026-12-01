@@ -640,6 +640,12 @@ fn waiting_reason(
         });
     }
     if file.is_original()
+        && plane.notes(&replica.gateway.gateway_id).relayed
+        && !replica.gateway.relay_custom
+    {
+        return Ok(wire::WaitReason::Relayed);
+    }
+    if file.is_original()
         && state
             .local(&file.h)
             .map_err(plane_error)?

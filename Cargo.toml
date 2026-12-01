@@ -253,6 +253,13 @@ gethostname = "1"
 # P-256 reads it with a real X.509 parser, not a byte search. Already in the
 # graph through `rcgen`.
 x509-parser = "0.18"
+iroh = { version = "1.5", default-features = false, features = [
+  "fast-apple-datapath",
+  "portmapper",
+  "tls-ring",
+] }
+pkarr = "9"
+iroh-relay = "1.5"
 # THE EDIT-RUN LOOP IS THE NEW HERMES (#1020) — and DWARF is what it costs on
 # disk (D-1020-G7).
 #

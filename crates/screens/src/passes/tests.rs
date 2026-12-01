@@ -150,7 +150,6 @@ impl Sim {
                     Vec::new()
                 }
                 Action::CancelTimer { .. } => Vec::new(),
-                other => panic!("unscripted {other:?}"),
             };
             work.extend(more);
         }
@@ -837,149 +836,12 @@ fn registration_is_worded_for_what_the_os_took() {
     );
 }
 
-// ---- the OS's uploads ------------------------------------------------------------
-
-fn bundle(name: &str, vault: &str) -> wire::HandoffPart {
-    wire::HandoffPart {
-        name: name.to_owned(),
-        path: format!("/staging/{name}"),
-        url: format!("https://192.168.1.20:7443/v1/v/{vault}/bundle"),
-        method: "POST".to_owned(),
-        size: 1_024,
-        gateway_id: "gw-1".to_owned(),
-        vault_id: vault.to_owned(),
-        headers: vec![
-            wire::Header {
-                name: "authorization".to_owned(),
-                value: "Bearer t".to_owned(),
-            },
-            wire::Header {
-                name: "content-length".to_owned(),
-                value: "1024".to_owned(),
-            },
-        ],
-        allows_cellular: true,
-    }
-}
-
-fn ios(vaults: Vec<Held>) -> Conductor {
+#[test]
+fn changing_the_rule_asks_for_the_windows_again() {
     let conductor = Conductor::default();
-    conductor.set_held(vaults);
-    conductor.set_uploads(true);
-    conductor
-}
-
-/// A pass that answers `bundles` for the OS.
-fn naming(bundles: Vec<wire::HandoffPart>) -> Drained {
-    Drained::Response(wire::DrainResponse {
-        stopped: wire::DrainStop::Empty as i32,
-        os_bundles: bundles,
-        ..Default::default()
-    })
-}
-
-#[test]
-fn a_pass_that_names_bundle_files_asks_the_os_how_many_it_holds_and_enqueues_them_only_if_none() {
-    let files = vec![bundle("a", "v1"), bundle("b", "v1")];
-    let mut sim = Sim::new(vec![held("v1", true)]);
-    sim.conductor.set_uploads(true);
-    let named = files.clone();
-    sim.answer = Box::new(move |request| {
-        assert!(request.os_uploads, "the pass says the OS carries files");
-        naming(named.clone())
-    });
-    // The pass answers its files; the conductor asks the OS before it hands them over.
-    let actions = sim.conductor.trigger(Reason::Scheduled, 20_000);
-    let mut asked = Vec::new();
-    for action in actions {
-        match action {
-            Action::Drain { vault, request } => {
-                sim.seen.push((vault.clone(), request));
-                asked.extend(sim.conductor.drained(&vault, &(sim.answer)(&request)));
-            }
-            other => asked.push(other),
-        }
-    }
-    assert!(asked.contains(&Action::UploadsPending), "{asked:?}");
-    assert!(
-        !asked
-            .iter()
-            .any(|action| matches!(action, Action::UploadsEnqueue(_))),
-        "nothing is enqueued before the OS says how many tasks it holds"
-    );
-    // THE OS HOLDS NONE: the files go over whole.
-    assert_eq!(
-        sim.conductor.pending(0),
-        [Action::UploadsEnqueue(files.clone())]
-    );
-    // A SLOW UPLOAD IS NOT ASKED FOR TWICE: the OS still holds tasks, so nothing is enqueued.
-    let again = sim.conductor.trigger(Reason::Scheduled, 20_000);
-    let mut more = Vec::new();
-    for action in again {
-        if let Action::Drain { vault, request } = action {
-            more.extend(sim.conductor.drained(&vault, &(sim.answer)(&request)));
-        }
-    }
-    assert!(more.contains(&Action::UploadsPending));
-    assert!(sim.conductor.pending(3).is_empty());
-    // And a count with nothing parked is nothing to do.
-    assert!(sim.conductor.pending(0).is_empty());
-}
-
-#[test]
-fn bundle_files_are_asked_for_only_where_the_os_carries_them() {
-    let mut android = Sim::new(vec![held("a", true)]);
-    let actions = android.conductor.trigger(Reason::Scheduled, 20_000);
-    android.run(actions);
-    assert!(
-        !android.requests()[0].os_uploads,
-        "nobody carries files here"
-    );
-}
-
-#[test]
-fn what_the_os_reports_only_wakes_one_pass_and_records_nothing() {
-    // A finished task, a failed one and the session's end are one wake: a pass re-reads each
-    // head and diffs (R7). There is no door to record a settle in, so none is asked.
-    let conductor = ios(vec![held("v1", true)]);
-    let first = conductor.upload_settled(&wire::UploadSettled {
-        name: "a".to_owned(),
-        http_status: 201,
-        gateway_id: "gw-1".to_owned(),
-        vault_id: "v1".to_owned(),
-        ..Default::default()
-    });
-    assert!(
-        first
-            .iter()
-            .any(|action| matches!(action, Action::Drain { request, .. } if !request.wants_snapshot && !request.asked)),
-        "a pass runs: {first:?}"
-    );
-    assert!(
-        conductor.uploads_drained().is_empty(),
-        "the burst is one pass"
-    );
-    assert!(
-        conductor
-            .upload_settled(&wire::UploadSettled::default())
-            .is_empty()
-    );
-    // Where no OS carries files, a report is nobody's.
-    let android = Conductor::default();
-    android.set_held(vec![held("v1", true)]);
-    assert!(android.uploads_drained().is_empty());
-}
-
-#[test]
-fn changing_the_rule_asks_for_the_windows_again_and_lets_go_of_the_uploads_the_os_holds() {
-    // A TASK KEEPS THE CELLULAR FLAG of the rule it was written under, so the tasks enqueued
-    // under the old rule are cancelled; the next pass writes its files under the new one.
-    let conductor = ios(Vec::new());
     let actions = conductor.rule_changed();
     assert!(actions.contains(&Action::Schedule));
-    assert!(actions.contains(&Action::UploadsCancelAll));
-    let android = Conductor::default();
-    assert!(!android.rule_changed().contains(&Action::UploadsCancelAll));
+    assert!(actions.contains(&Action::Changed));
 }
 
 #[test]
@@ -1003,13 +865,11 @@ fn the_pass_carries_the_rule_the_link_the_snapshot_the_videos_negation_and_the_a
             metered: Some(true),
             charging: Some(false),
         },
-        uploads: true,
     };
     let sent = conditions.request(25_000, Reason::BackUpNow);
     assert_eq!(sent.deadline_ms, 25_000);
     assert_eq!(sent.rule, wire::TransferRule::WifiAndCellularPhotos as i32);
     assert!(sent.metered && !sent.charging && sent.wants_snapshot);
-    assert!(sent.os_uploads, "the OS carries bundle files");
     // THE MEMBER'S TAP CROSSES AS ITS OWN BIT (#1080 A24).
     assert!(sent.asked);
     // THE WIRE CARRIES THE NEGATION: included is the zero value.
@@ -1017,7 +877,6 @@ fn the_pass_carries_the_rule_the_link_the_snapshot_the_videos_negation_and_the_a
     let whole = Conditions {
         rules: Rules::default(),
         link: Link::UNKNOWN,
-        uploads: false,
     }
     .request(0, Reason::EnteredBackground);
     assert!(whole.wants_snapshot, "leaving the screen times a snapshot");
@@ -1104,13 +963,6 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
             Box::new(|c| c.trigger(Reason::Restored, 0)),
         ),
         (Reason::Paired, Box::new(|c| c.trigger(Reason::Paired, 0))),
-        (
-            Reason::UploadsReported,
-            Box::new(|c| {
-                c.set_uploads(true);
-                c.uploads_reported()
-            }),
-        ),
     ];
     assert_eq!(entries.len(), Reason::ALL.len());
     for (reason, start) in entries {

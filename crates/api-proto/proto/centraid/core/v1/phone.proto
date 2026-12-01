@@ -149,12 +149,9 @@ message DrainRequest {
   // shell that sent `wants_snapshot` for both meant two things by one bit,
   // and MANUAL means the member's own tap.
   bool asked = 7;
-  // THE SHELL RUNS UPLOADS THE OS CONTINUES WHILE THE APP IS SUSPENDED (#1209, §6.5): iOS's
-  // background `URLSession` (Android writes no bundle files — WorkManager runs the pass itself
-  // inside its window). The core then writes up to four bundle files of at most 32 MiB each for
-  // the thumbnails and originals a gateway lacks and answers them in `DrainResponse.os_bundles`.
-  // What the OS reports of them only wakes a pass.
-  bool os_uploads = 8;
+  // 8 was `os_uploads`: OS-owned background uploads removed with iroh transport.
+  reserved 8;
+  reserved "os_uploads";
 }
 
 // Why the pass stopped. Every arm is a fact about the spool or the gateway, and
@@ -172,10 +169,9 @@ enum DrainStop {
   // No paired gateway answered, or none is paired. Nothing was lost — the
   // spool is intact and the next pass starts where this one did.
   DRAIN_STOP_UNREACHABLE = 3;
-  // The machine that answered is not the pinned gateway: its certificate is
-  // not the one this phone paired with, or it answered as another gateway
-  // (#1080, the audit's finding 5). Nothing was sent to it, and the spool is
-  // intact.
+  // The machine that answered is not the expected gateway: its EndpointId did
+  // not match or it answered as another gateway. Nothing was sent to it, and
+  // the spool is intact.
   DRAIN_STOP_UNTRUSTED = 4;
   // The gateway ANSWERED AND REFUSED a write for a reason that is its own, not
   // an absence: its disk is full, it has a quota, or it will not take a part
@@ -212,11 +208,9 @@ message DrainResponse {
   // The shell streams each through the stage door with
   // `STAGE_SOURCE_OS_LIBRARY`.
   repeated NeedBytes need_bytes = 7;
-  // THE BUNDLE FILES FOR THE OS TO UPLOAD (#1209, §6.5), at most four, each at most 32 MiB,
-  // for the gateways the pass reached. Empty unless `DrainRequest.os_uploads`. Each is a whole
-  // `POST bundle` request (`HandoffPart`, `method` POST); a finished, failed or lost task only
-  // wakes a pass, and nothing the OS reports is recorded as stored.
-  repeated HandoffPart os_bundles = 8;
+  // 8 was `os_bundles`: OS-owned background uploads removed with iroh transport.
+  reserved 8;
+  reserved "os_bundles";
   // WHAT IS BACKED UP, PER CLASS (#1209, §6.6), least advanced gateway first: records,
   // thumbnails, originals.
   repeated ClassStatus classes = 9;
@@ -311,41 +305,34 @@ message NeedBytes {
 // the bearer token. A gateway that already holds this vault is taken over by
 // a claim signed with the vault's identity key, the claim a restore makes.
 message PairRequest {
-  // The scanned string, exactly as it was read. **Not a decoded struct**: the
-  // payload is the one message with no handshake in front of it, and a shell
-  // that parsed it would be a second parser to disagree with the gateway's
-  // own (`centraid_gateway::rules::payload`).
+  // The scanned QR payload JSON (`{v: 3, ...}`) or an 8-character short code
+  // (`XXXX-XXXX`), as read or typed. **Not a decoded struct**: the core parses
+  // both via `centraid_gateway::rules::{payload, short_code}`.
   string payload = 1;
+  // Optional 8-character Crockford Base32 short pairing code (`XXXX-XXXX`).
+  // Either `payload` or `short_code` may be provided.
+  string short_code = 2;
 }
 
 message PairResponse {
   // 1 WAS `gateway_endpoint`, the laptop's iroh `EndpointId`; 2 WAS
   // `record_published`, whether the identity record reached the pkarr
   // resolver; 3 WAS `device_secret`, the device key a pairing minted (#1029
-  // W15, W17). A gateway is reached over HTTPS and named by `destination`,
-  // there is no resolver, and a gateway admits a phone by the bearer token
-  // the ledger keeps (#1080). The numbers are reserved, not reused.
+  // W15, W17). The numbers are reserved, not reused.
   reserved 1, 2, 3;
   reserved "gateway_endpoint", "record_published", "device_secret";
   // WHAT THE MEMBER COMPARES, AND IT IS NOT A HEX ID (#1029 W15-D5).
   //
   // `centraid_identity::safety_number_of_bytes` over this phone's vault
-  // identity key and the gateway certificate's BLAKE3 fingerprint — both 32
-  // bytes, sorted — grouped for reading aloud. The gateway's `serve` prints
-  // the same digits when the pairing lands, and `pairings` beside each vault,
-  // so the two screens agree. A 64-character hex id is a string people check
-  // four characters of and stop — which catches a typo and misses an
-  // attacker, who gets to choose the other sixty. The safety number is short
-  // enough to be read out in full, and being read out in full is the whole of
-  // what it is for.
+  // identity key and the gateway's 32-byte Ed25519 EndpointId — both 32
+  // bytes, sorted — grouped for reading aloud.
   //
   // Empty means this build could not compute one; `pair.laptop` refuses such
   // a pairing rather than show it — never "it matched".
   string safety_number = 4;
-  // THE GATEWAY THIS PAIRING ADDED (#1080): its id, its label, the addresses
-  // it was reached at and the certificate this phone now pins. A phone may be
-  // paired with more than one; `BackupStatusResponse.destinations` lists them
-  // all.
+  // THE GATEWAY THIS PAIRING ADDED (#1080): its id, its label, its relay and
+  // the addresses it was reached at. A phone may be paired with more than one;
+  // `BackupStatusResponse.destinations` lists them all.
   Destination destination = 5;
   // THE TOKEN THIS PAIRING MINTED, for the shell to keep (#1191, E12): one
   // entry. The shell SETs it under `GatewayToken.key()`'s spelling in its
@@ -360,7 +347,7 @@ message PairResponse {
 message GatewayToken {
   // 64 lowercase hex: the vault's id.
   string vault_id = 1;
-  // 32 lowercase hex: the gateway's id.
+  // 64 lowercase hex: the gateway's 32-byte Ed25519 EndpointId.
   string gateway_id = 2;
   // 64 lowercase hex. Empty in `ForgetDestinationResponse.forget_token`,
   // which names the key to delete.
@@ -386,15 +373,12 @@ message GatewayTokensResponse {
 //
 // The whole input, and F2 held structurally: there is no vault id here, no
 // key and no path on the lost phone, and no index the shell chose — `indices`
-// only ever repeats what an earlier restore answered as `unclaimed`. What this
-// core does with it is derive, dial the gateway the pairing payload names,
-// ask it which vaults it holds for this identity, and fetch. **A vault this
-// phone already holds is never touched**: its file is left as it is, open
-// session and all, and it is neither answered nor counted a miss.
+// only ever repeats what an earlier restore answered as `unclaimed`. When
+// `payload` is empty, the core derives `k_backup` and resolves the encrypted
+// Pkarr discovery record to find every paired gateway automatically.
 message RestoreRequest {
   // 2 WAS `endpoint`, a laptop's iroh endpoint id typed when DNS could not
-  // answer; 3 WAS `direct_addrs`, its dialling hints (#1029 §5). The pairing
-  // payload names the gateway and carries its addresses (#1080). The numbers
+  // answer; 3 WAS `direct_addrs`, its dialling hints (#1029 §5). The numbers
   // are reserved, not reused.
   reserved 2, 3;
   reserved "endpoint", "direct_addrs";
@@ -420,15 +404,10 @@ message RestoreRequest {
   // upward to the gap limit. Set, the core probes exactly these and no others,
   // skips any this phone already holds, and answers `gap_scanned` 0.
   repeated uint32 indices = 5;
-  // THE GATEWAY TO RESTORE FROM (#1080): the pairing payload its `pair` verb
-  // printed, exactly as scanned — the same text `PairRequest.payload`
-  // carries. Required. The restore reaches the gateway under that payload's
-  // certificate pin, reads each vault's head with a read-only grant, fetches
-  // and checks the snapshot it names, and claims the vault at the next writer
-  // epoch only once the checks passed; then it fetches every derivative, so
-  // the grid is whole, and leaves the originals to the rule or a tap
-  // (`fetch_original`). The payload's one-use secret is never spent by a
-  // restore: a claim needs only the vault's identity key.
+  // OPTIONAL GATEWAY OVERRIDE: a v3 QR pairing payload or 8-char short code,
+  // used for air-gapped `--relay off` gateways or when targeting a specific
+  // gateway. When empty, the core resolves the vault's encrypted Pkarr
+  // discovery record derived solely from the 24 words / seed.
   string payload = 6;
   // TAKE THE OLDER BACKUP THE LAST RESTORE OFFERED (#1188, B5). Unset, a vault whose newest
   // backup fails a check is not restored: the answer carries `older_offers` and nothing is
@@ -695,6 +674,8 @@ enum WaitReason {
   // The gateway refused a write for a reason that is neither: a code this build does not know.
   // Only that gateway's pass stops; the others are fed.
   WAIT_REASON_REFUSED_OTHER = 13;
+  // Connected via relay; originals wait for a direct connection.
+  WAIT_REASON_RELAYED = 14;
 }
 
 // ----------------------------------------------------------- destinations --
@@ -706,20 +687,17 @@ enum WaitReason {
 // phone may hold more than one. Read from the device's ledger; nothing here is
 // a key or a token.
 message Destination {
-  // The gateway's own id, as its `GET /v1/info` answers it.
+  // The gateway's 32-byte Ed25519 EndpointId (64 lowercase hex).
   string gateway_id = 1;
   // What the member called it when pairing.
   string label = 2;
   // The addresses it was last reached at, `host:port`. Kept so a background
-  // upload needs no browse of the LAN; a browse in the foreground refreshes
-  // them.
+  // pass can dial directly without a LAN browse.
   repeated string addrs = 3;
-  // THE CERTIFICATE THIS PHONE PINS, in DER. The gateway minted it at its
-  // first `serve`; the pairing payload carried its BLAKE3 fingerprint, and the
-  // core kept the DER once the two matched. A shell whose own TLS makes the
-  // connection — iOS's background `URLSession` — pins by byte equality with
-  // this in its authentication challenge.
-  bytes cert_der = 4;
+  // 4 was `cert_der`: removed with iroh QUIC transport (the 32-byte Ed25519
+  // EndpointId IS the identity).
+  reserved 4;
+  reserved "cert_der";
   // When this phone last reached the gateway, and when the gateway last
   // acknowledged a part; 0 is never.
   int64 last_seen_ms = 5;
@@ -785,6 +763,8 @@ message Destination {
   // THIS GATEWAY'S STANDING PER CLASS (#1209, §6.6): records at `conf`, thumbnails and
   // originals whole when their confirmed roots equal it, and how many objects each is owed.
   repeated ClassStatus classes = 25;
+  // Optional iroh home relay URL for this gateway (empty for `--relay off`).
+  string relay_url = 26;
 }
 
 // How a gateway last answered this phone (`Destination.reach_state`).
@@ -826,14 +806,11 @@ message UndoHeldResponse {
 
 // A PAIRED GATEWAY, FOUND AGAIN AT NEW ADDRESSES (#1080, Q-1080-D3).
 //
-// The shell's foreground browse of `_centraid-gateway._tcp` saw something that
-// advertised this gateway's id and hands its addresses here. **The shell's
-// match is a hint and the core's is the check**: each candidate is dialled
-// with the certificate this phone pinned at pairing and must answer
-// `GET /v1/info` with this gateway's own id, so a machine that merely claims
-// the id in its advertisement is refused by the certificate, and one that
-// answers as another gateway is not recorded. Only addresses that answered
-// are kept, first in the list, ahead of the ones already recorded.
+// The shell's foreground browse saw something that advertised this gateway's
+// id and hands its addresses here. Each candidate is dialled over iroh
+// authenticating the gateway's 32-byte EndpointId and must answer `info` with
+// this gateway's own id. Only addresses that answered are kept, first in the
+// list, ahead of the ones already recorded.
 message RefreshDestinationRequest {
   // `Destination.gateway_id`.
   string gateway_id = 1;
@@ -856,9 +833,8 @@ message RefreshDestinationResponse {
 // leave the device's ledger. What that gateway stores is left as it is: this
 // phone stops writing to it, and the member's disk is the member's to clear.
 // First, best-effort, the core asks the gateway to revoke this phone's token
-// (`POST /v2/v/{vault}/revoke`, the audit's finding 2), so a forgotten
-// gateway stops answering this phone; a gateway that cannot be reached does
-// not keep its row, and says so in `revoked`.
+// so a forgotten gateway stops answering this phone; a gateway that cannot be
+// reached does not keep its row, and says so in `revoked`.
 message ForgetDestinationRequest {
   // `Destination.gateway_id`.
   string gateway_id = 1;
@@ -879,54 +855,9 @@ message ForgetDestinationResponse {
   GatewayToken forget_token = 3;
 }
 
-// // ----------------------------------------------------------------- handoff --
-
-// ONE SEALED BUNDLE PART, AS A REQUEST THE OPERATING SYSTEM CAN SEND BY ITSELF.
-message HandoffPart {
-  // The object's name: 64 lowercase hex characters keyed by the vault's backup
-  // key, so a gateway can neither read the part nor recognise it.
-  string name = 1;
-  // The sealed file in the spool, inside the app's own container. The shell
-  // hands it to the upload as it is and never opens it.
-  string path = 2;
-  // The object's URL on the gateway this part is for:
-  // `https://<addr>/v2/v/<vault>/o/<name>`.
-  string url = 3;
-  // The HTTP method: `POST`.
-  string method = 4;
-  // Every header the request carries — the bearer token, `Content-Length` and
-  // `Content-Digest` among them. The shell adds none of its own.
-  repeated Header headers = 5;
-  // The sealed file's length in bytes.
-  uint64 size = 6;
-  // `Destination.gateway_id` of the gateway `url` names.
-  string gateway_id = 7;
-  // The vault this part belongs to, hex.
-  string vault_id = 8;
-  // WHETHER THE OPERATING SYSTEM MAY MOVE THIS PART OVER A METERED LINK
-  // (#1080, the root's ruling A10), so the member's rule holds for uploads
-  // that run while the app is suspended: true under
-  // `TRANSFER_RULE_WIFI_AND_CELLULAR_PHOTOS`, and false for any bundle
-  // containing video frames (a video's original never crosses cellular). The
-  // rule is the one the last `drain` carried.
-  bool allows_cellular = 9;
-}
-
-// One HTTP header.
-message Header {
-  string name = 1;
-  string value = 2;
-}
-
 // ------------------------------------------------------------------- pins --
 
-// THE CERTIFICATES A SHELL'S OWN TLS PINS (#1080 ruling 1).
-//
-// A gateway's certificate is self-signed, with no certificate authority behind
-// it, so every connection pins it. The core pins its own; a shell that opens
-// its own — iOS's background `URLSession` — pins each paired gateway's DER by
-// byte equality in its authentication challenge. Read from the ledger; nothing
-// is dialled.
+// THE PAIRED GATEWAYS READ FROM THE DEVICE LEDGER (no network dial).
 message PinsRequest {}
 
 message PinsResponse {

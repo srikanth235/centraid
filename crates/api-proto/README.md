@@ -21,7 +21,7 @@ The screen runtime's wire (route stacks, events, view states, effects) is part o
 | `error.proto` | `ErrorCode` (closed), `Error`, and `VaultMoved`, the one companion a refusal carries |
 | `envelope.proto` | `Envelope`, `Request`, `Response`, `Event`, `Cancel` |
 | `vault.proto` | `FoundRequest` — founding a vault over the ABI |
-| `phone.proto` | the phone's backup plane: pair, drain (with `os_uploads` and the `os_bundles` it answers), pins, fetch an original, restore, status per class (`ClassStatus`), `held_whole`, releasable/released, library_assets, `HandoffPart` (the shape of one bundle upload), and `TransferRule`, the member's one setting for originals ([#1080](https://github.com/srikanth235/centraid/issues/1080)) |
+| `phone.proto` | the phone's backup plane: pair (QR payload v3 or 8-char short code), drain, fetch an original, restore (24-words-only `CD1` discovery or explicit payload), status per class (`ClassStatus`, `WaitReason` including `Relayed`), `held_whole`, releasable/released, `library_assets`, and `TransferRule`, the member's one setting for originals ([#1080](https://github.com/srikanth235/centraid/issues/1080), [#1212](https://github.com/srikanth235/centraid/issues/1212)) |
 | `originals.proto` | the originals on this phone and the albums whose originals stay |
 
 Each file carries its own reasoning in comments.

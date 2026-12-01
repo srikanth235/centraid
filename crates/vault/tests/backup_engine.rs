@@ -10,7 +10,7 @@ use std::rc::Rc;
 use backup_support::{Rig, T0};
 use centraid_media::sealed::{Class, Name};
 use centraid_vault::backup::engine::{
-    self, Env, GatewayPass, Link, Policy, Scheduler, Step, head_recheck_every,
+    self, Env, GatewayPass, Link, Policy, Scheduler, Step, WaitReason, head_recheck_every,
 };
 use centraid_vault::backup::retention::{self, Collected};
 use centraid_vault::backup::store::{
@@ -449,7 +449,6 @@ fn nothing_an_os_reports_marks_anything_stored() {
             .expect("standing")
             .originals
     );
-    assert!(engine::os_event_wakes_a_pass());
 }
 
 #[test]
@@ -799,24 +798,159 @@ fn a_member_who_undid_a_delete_keeps_those_names_for_a_week() {
 }
 
 #[test]
-fn os_bundles_are_at_most_four_files_of_at_most_32_mib() {
-    let rig = Rig::new("osbundles");
-    photos(&rig, 6);
-    let (store, _) = front(&rig);
-    let env = rig.env(T0);
-    let bundles = engine::write_os_bundles(&env, &store, Class::Originals).expect("writes");
-    assert!(!bundles.is_empty() && bundles.len() <= engine::OS_BUNDLES);
-    assert!(
-        bundles
-            .iter()
-            .all(|bundle| bundle.bytes <= engine::OS_BUNDLE_BYTES)
+fn public_relayed_path_confirms_records_and_thumbnails_while_holding_originals() {
+    let rig = Rig::new("relayed");
+    photos(&rig, 3);
+    let store = MemoryStore::new("relayed-gw");
+    store.set_clock_ms(T0 * 2);
+    store.set_relayed(true);
+    rig.pair_with_relay(&store, Some("https://relay.iroh.network".to_owned()), false);
+    let root = rig.snapshot(T0).root;
+
+    let env = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &rig.staging,
+        Policy::WIFI,
+        T0,
     );
-    let listed: usize = bundles.iter().map(|bundle| bundle.names.len()).sum();
-    assert_eq!(listed, 6, "every owed original is in a file");
-    // A file is the gateway's own bundle framing, so the shell can upload it as it is.
-    let body = std::fs::read(&bundles[0].path).expect("reads");
-    let frames = centraid_gateway::rules::bundle::decode(&body).expect("decodes");
-    assert_eq!(frames.len(), bundles[0].names.len());
+    let mut scheduler = Scheduler::new(vec![GatewayPass::new(&env, &store).expect("a pass")], 8);
+    scheduler.run(10_000).expect("runs");
+
+    let gw = gateway(&rig, &store);
+    assert!(gw.conf.is_some(), "records confirm over public relay");
+    assert!(gw.troot.is_some(), "thumbnails confirm over public relay");
+    assert!(gw.oroot.is_none(), "originals wait on a public relay");
+    assert_eq!(scheduler.passes[0].wait_reason(), Some(WaitReason::Relayed));
+    let originals: Vec<Name> = tree::media_of(&rig.state, &root, Class::Originals)
+        .expect("media")
+        .into_keys()
+        .collect();
+    assert!(!originals.is_empty());
+    assert!(
+        originals.iter().all(|name| !store.has_bytes(name)),
+        "no original chunk crosses a public relay"
+    );
+
+    // Stepping GatewayPass directly also holds originals with WaitReason::Relayed.
+    let mut direct_pass = GatewayPass::new(&env, &store).expect("a pass");
+    while matches!(
+        direct_pass.step().expect("steps"),
+        Step::Worked | Step::Restarted
+    ) {}
+    assert_eq!(direct_pass.wait_reason(), Some(WaitReason::Relayed));
+    assert_eq!(direct_pass.stats.waiting_relayed, originals.len() as u64);
+    assert!(gateway(&rig, &store).oroot.is_none());
+
+    // Once the path upgrades to direct P2P/LAN, originals upload and confirm oroot.
+    store.set_relayed(false);
+    let env2 = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &rig.staging,
+        Policy::WIFI,
+        T0 + 1_000,
+    );
+    let mut scheduler2 = Scheduler::new(vec![GatewayPass::new(&env2, &store).expect("a pass")], 8);
+    scheduler2.run(10_000).expect("runs");
+    assert!(gateway(&rig, &store).oroot.is_some());
+    assert_eq!(scheduler2.passes[0].wait_reason(), None);
+    assert!(originals.iter().all(|name| store.has_bytes(name)));
+}
+
+#[test]
+fn direct_and_custom_relay_paths_upload_originals_and_confirm_oroot() {
+    assert_eq!(
+        Policy::WIFI.wait_reason(Class::Records, false, true, false),
+        None
+    );
+    assert_eq!(
+        Policy::WIFI.wait_reason(Class::Thumbnails, false, true, false),
+        None
+    );
+    assert_eq!(
+        Policy::WIFI.wait_reason(Class::Originals, false, true, false),
+        Some(WaitReason::Relayed)
+    );
+    assert_eq!(
+        Policy::WIFI.wait_reason(Class::Originals, true, true, true),
+        None
+    );
+    assert_eq!(
+        Policy::WIFI.wait_reason(Class::Originals, true, false, false),
+        None
+    );
+    let metered = Policy {
+        link: Link::Metered,
+        photos_on_cellular: false,
+        asked: false,
+    };
+    assert_eq!(
+        metered.wait_reason(Class::Originals, false, true, true),
+        Some(WaitReason::Metered)
+    );
+
+    let rig = Rig::new("mixed-paths");
+    photos(&rig, 2);
+
+    let custom_relay_store = MemoryStore::new("custom-relay");
+    custom_relay_store.set_clock_ms(T0 * 2);
+    custom_relay_store.set_relayed(true);
+    rig.pair_with_relay(
+        &custom_relay_store,
+        Some("https://relay.selfhosted.example".to_owned()),
+        true,
+    );
+
+    let direct_store = MemoryStore::new("direct-p2p");
+    direct_store.set_clock_ms(T0 * 2);
+    direct_store.set_relayed(false);
+    rig.pair_with_relay(
+        &direct_store,
+        Some("https://relay.iroh.network".to_owned()),
+        false,
+    );
+
+    let public_relay_store = MemoryStore::new("public-relay");
+    public_relay_store.set_clock_ms(T0 * 2);
+    public_relay_store.set_relayed(true);
+    rig.pair_with_relay(
+        &public_relay_store,
+        Some("https://relay.iroh.network".to_owned()),
+        false,
+    );
+
+    let _root = rig.snapshot(T0).root;
+    let env = Env::new(
+        rig.vault(),
+        &rig.keys,
+        &rig.state,
+        &rig.staging,
+        Policy::WIFI,
+        T0,
+    );
+    let passes = vec![
+        GatewayPass::new(&env, &custom_relay_store).expect("pass"),
+        GatewayPass::new(&env, &direct_store).expect("pass"),
+        GatewayPass::new(&env, &public_relay_store).expect("pass"),
+    ];
+    let mut scheduler = Scheduler::new(passes, 8);
+    scheduler.run(10_000).expect("runs");
+
+    let gw_custom = gateway(&rig, &custom_relay_store);
+    assert!(gw_custom.conf.is_some() && gw_custom.troot.is_some() && gw_custom.oroot.is_some());
+    assert_eq!(scheduler.passes[0].wait_reason(), None);
+
+    let gw_direct = gateway(&rig, &direct_store);
+    assert!(gw_direct.conf.is_some() && gw_direct.troot.is_some() && gw_direct.oroot.is_some());
+    assert_eq!(scheduler.passes[1].wait_reason(), None);
+
+    let gw_public = gateway(&rig, &public_relay_store);
+    assert!(gw_public.conf.is_some() && gw_public.troot.is_some());
+    assert!(gw_public.oroot.is_none());
+    assert_eq!(scheduler.passes[2].wait_reason(), Some(WaitReason::Relayed));
 }
 
 #[test]

@@ -2263,13 +2263,15 @@ impl RoomScreen for TxnDetailRoom {
             ),
         ];
         if let Some(bank) = sources.iter().find_map(|src| {
-            serde_json::from_str::<Value>(&src.stated).ok().and_then(|stated| {
-                stated
-                    .pointer("/line/description")
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.trim().is_empty())
-                    .map(str::to_owned)
-            })
+            serde_json::from_str::<Value>(&src.stated)
+                .ok()
+                .and_then(|stated| {
+                    stated
+                        .pointer("/line/description")
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.trim().is_empty())
+                        .map(str::to_owned)
+                })
         }) {
             facts.push(blocks::fact(
                 &words::field_bank_wrote(EN),
@@ -2709,7 +2711,11 @@ impl RoomScreen for TxnRenameForm {
                 return room(wire::RoomKind::Sheet, &self.key())
                     .title(&words::menu_rename(EN))
                     .back(&mut b.sel, &words::txn_detail_title(EN))
-                    .failed(&mut b.sel, &words::txn_not_found(EN), &shared::kit_retry(EN))
+                    .failed(
+                        &mut b.sel,
+                        &words::txn_not_found(EN),
+                        &shared::kit_retry(EN),
+                    )
                     .build();
             };
             self.fields.set_str("title", &txn.title);
@@ -4333,7 +4339,13 @@ impl AccountsRoom {
             &reads::ACCOUNT_BALANCE,
             &Args::new().text("account", account).text("after_day", day),
         )
-        .map(|answer| answer.rows.into_iter().next().map_or(0, |row| row.total_minor))
+        .map(|answer| {
+            answer
+                .rows
+                .into_iter()
+                .next()
+                .map_or(0, |row| row.total_minor)
+        })
         .map_err(|refused| refused.0)
     }
 
@@ -4404,7 +4416,10 @@ impl AccountsRoom {
         )
         .snippet(&about.join(" · "))
         .meta(&statement)
-        .trailing(&fmt_minor(line.balance, &acc.currency), wire::RoomTone::Neutral);
+        .trailing(
+            &fmt_minor(line.balance, &acc.currency),
+            wire::RoomTone::Neutral,
+        );
         if let Statement::Off(_, gap) = &line.statement {
             row = row.chip(blocks::chip(
                 &fmt_minor(*gap, &acc.currency),
@@ -6147,7 +6162,11 @@ impl CategoriesRoom {
 /// Categories as the boards group them: one group per parent, in title order, then the
 /// categories with neither parent nor children under "No group".
 fn category_groups(categories: &[reads::CategoryRow]) -> Vec<(String, Vec<&reads::CategoryRow>)> {
-    let is_parent = |id: &str| categories.iter().any(|c| c.parent_id.as_deref() == Some(id));
+    let is_parent = |id: &str| {
+        categories
+            .iter()
+            .any(|c| c.parent_id.as_deref() == Some(id))
+    };
     let mut groups: Vec<(String, Vec<&reads::CategoryRow>)> = categories
         .iter()
         .filter(|c| c.parent_id.is_none() && is_parent(&c.id))
@@ -6176,7 +6195,12 @@ fn category_groups(categories: &[reads::CategoryRow]) -> Vec<(String, Vec<&reads
 
 impl RoomScreen for CategoriesRoom {
     fn key(&self) -> String {
-        if self.adding { NEW_CATEGORY } else { CATEGORIES }.to_owned()
+        if self.adding {
+            NEW_CATEGORY
+        } else {
+            CATEGORIES
+        }
+        .to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {

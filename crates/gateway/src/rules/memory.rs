@@ -575,7 +575,7 @@ impl MemoryTarget {
         Self {
             gateway: Gateway::new(
                 MemoryState::default(),
-                GatewayId::from_bytes([0x6a; 16]),
+                GatewayId::from_bytes([0x6a; 32]),
                 [0x4e; 32],
             ),
             bytes: BTreeMap::new(),

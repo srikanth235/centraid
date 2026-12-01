@@ -308,7 +308,10 @@ fn transaction_detail_reads_like_its_board() {
     let detail = text(&open(&handle, &format!("money/txn/{id}")));
     assert!(detail.contains("title=\"Third Wave Coffee\""), "{detail}");
     assert!(detail.contains("-₹610 · Money out"), "{detail}");
-    assert!(detail.contains("fact \"Account\" \"Amex Gold\""), "{detail}");
+    assert!(
+        detail.contains("fact \"Account\" \"Amex Gold\""),
+        "{detail}"
+    );
     assert!(detail.contains("fact \"Posted\" \"4 Nov\""), "{detail}");
     assert!(
         detail.contains("fact \"Bank wrote\" \"THIRD WAVE COFFEE BLR 4412\""),
@@ -316,7 +319,10 @@ fn transaction_detail_reads_like_its_board() {
     );
     assert!(!detail.contains("fact \"Status\""), "{detail}");
     for item in ["Set a category", "Rename", "Set who it was with", "Share"] {
-        assert!(detail.contains(&format!("item \"{item}\"")), "{item}: {detail}");
+        assert!(
+            detail.contains(&format!("item \"{item}\"")),
+            "{item}: {detail}"
+        );
     }
 }
 
@@ -364,17 +370,17 @@ fn set_a_category_rename_and_set_who_write_through_their_sheets() {
     let no_cat = words.find("\"No category\"").expect("No category first");
     let food = words.find("\"Food\"").expect("a Food group");
     assert!(no_cat < food, "{words}");
-    send(
-        &handle,
-        sheet.instance,
-        tap("pick/category:food.groceries"),
-    );
+    send(&handle, sheet.instance, tap("pick/category:food.groceries"));
     let activity = text(&open(&handle, "money"));
     let row = line_with(&activity, &format!("#row/{UNSORTED} "));
     assert!(row.contains("Groceries"), "{row}");
 
     let rename = open(&handle, &format!("money/txn/{UNSORTED}/rename"));
-    send(&handle, rename.instance, text_change("field/title", 1, "Amazon"));
+    send(
+        &handle,
+        rename.instance,
+        text_change("field/title", 1, "Amazon"),
+    );
     send(&handle, rename.instance, tap("form/save"));
     let detail = text(&open(&handle, &format!("money/txn/{UNSORTED}")));
     assert!(detail.contains("title=\"Amazon\""), "{detail}");
