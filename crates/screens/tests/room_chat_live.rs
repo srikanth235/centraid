@@ -290,7 +290,7 @@ fn a_picked_image_crosses_the_room_boundary_and_the_core_decodes_it() {
     for (bytes, readable) in [
         (b"not a photograph".as_slice(), false),
         (
-            include_bytes!("../../assist/src/fixtures/red.png").as_slice(),
+            include_bytes!("../../../assets/assist/bundle-health/red.png").as_slice(),
             true,
         ),
     ] {

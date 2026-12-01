@@ -1426,7 +1426,14 @@ impl AssistChatState {
                 .parse::<usize>()
                 .ok()
                 .and_then(|i| self.suggestions.as_ref()?.get(i).cloned())?;
-            return Some(self.send(door, thread, prompt, Vec::new(), false));
+            return Some(self.send(
+                door,
+                thread,
+                prompt,
+                Vec::new(),
+                false,
+                &e.ui.chat_origin,
+            ));
         }
         if let Some(rest) = tag.strip_prefix("chat:copy:") {
             let (which, id) = rest.split_once(':')?;
