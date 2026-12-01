@@ -996,6 +996,82 @@ fn spending_is_a_currency_card_with_spent_of_budget_and_a_flat_list() {
 }
 
 #[test]
+fn a_spending_category_opens_its_target_with_average_spent_and_carry() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+    cmd(
+        &handle,
+        "budget.set",
+        json!({
+            "category_id": CAT_GROCERIES_ID,
+            "month": "2026-10",
+            "amount_minor": 10_000,
+            "carry": true
+        }),
+        "seed-budget-oct",
+    );
+    cmd(
+        &handle,
+        "txn.add",
+        json!({
+            "id": "01900000-0000-7000-8000-000000000951",
+            "account_id": CHECKING_ID,
+            "posted_on": "2026-10-12",
+            "amount_minor": -7000,
+            "title": "October shop",
+            "category_id": CAT_GROCERIES_ID
+        }),
+        "seed-oct-groceries",
+    );
+
+    let spending = open(&handle, "money/spending", "home", true);
+    let target = send(
+        &handle,
+        spending.instance,
+        tap(&format!("spending/USD/{CAT_GROCERIES_ID}")),
+    )
+    .remove(0);
+    let room = target.room.as_ref().unwrap();
+    assert_eq!(room.key, format!("money/target/{CAT_GROCERIES_ID}/2026-11"));
+    let text = snapshot::render(room);
+    assert!(text.contains("title=\"Groceries target\" subtitle=\"November 2026\""), "{text}");
+    assert!(text.contains("column \"Six months averaged\" \"$11.66\""), "{text}");
+    assert!(text.contains("column \"Spent so far\" \"$124.50\""), "{text}");
+    assert!(text.contains("column \"Carried in\" \"$30.00\""), "{text}");
+    assert!(text.contains("money #field/amount \"Each month\" \"$400.00\""), "{text}");
+    assert!(text.contains("toggle #field/carry \"Carry unused money\" on"), "{text}");
+    assert!(
+        text.contains("figure \"December 2026 target\" \"$705.50\" caption=\"Unused money carries over.\""),
+        "this month's target plus what is left of it: {text}"
+    );
+    snapshot::assert_room("money_target", room);
+
+    let averaged = send(&handle, target.instance, tap("target/average")).remove(0);
+    let averaged_text = snapshot::render(averaged.room.as_ref().unwrap());
+    assert!(
+        averaged_text.contains("money #field/amount \"Each month\" \"$11.66\""),
+        "{averaged_text}"
+    );
+    let saved = send(&handle, target.instance, tap("form/save")).remove(0);
+    let saved_line = saved.room.as_ref().unwrap().status_line.as_ref().unwrap();
+    assert_eq!(saved_line.sentence, "Target saved");
+    let november = budget_rows(&handle);
+    assert_eq!(november.len(), 1);
+    assert_eq!(november[0].amount_minor, 1166);
+    assert!(november[0].carry);
+
+    let again = open(
+        &handle,
+        &format!("money/target/{CAT_GROCERIES_ID}/2026-11"),
+        "home",
+        true,
+    );
+    send(&handle, again.instance, tap("target/remove"));
+    assert!(budget_rows(&handle).is_empty(), "the target is removed");
+}
+
+#[test]
 fn spending_folds_the_smaller_categories_into_other_categories() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());

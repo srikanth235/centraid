@@ -122,6 +122,7 @@ const NEW_CATEGORY: &str = "money/categories/new";
 pub const TRANSFERS: &str = "money/transfers";
 pub const DISMISSALS: &str = "money/dismissals";
 pub const TRASH: &str = "money/trash";
+const TARGET: &str = "money/target";
 
 const EN: Locale = Locale::En;
 const LOCALE_TAG: &str = "en-US";
@@ -180,6 +181,15 @@ pub fn registry() -> Registry {
         .exact(TRASH, || Box::new(MoneyTrash::default()))
         .exact("money/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
+            if let Some((category, month)) = key
+                .strip_prefix("money/target/")
+                .and_then(|rest| rest.split_once('/'))
+                && let Some((y, m)) = month.split_once('-')
+                && let (Ok(year), Ok(month)) = (y.parse::<i32>(), m.parse::<u32>())
+                && (1..=12).contains(&month)
+            {
+                return Some(Box::new(TargetSheet::new(category, (year, month))));
+            }
             if let Some(id) = key.strip_prefix("money/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
@@ -1474,9 +1484,19 @@ impl RoomScreen for SpendingRoom {
                 group.categories.len()
             };
             for (id, title, spent) in &group.categories[..named] {
+                let row_id = format!("spending/{code}/{id}");
+                let row = if code == currency {
+                    blocks::row(
+                        &mut b.sel,
+                        &row_id,
+                        title,
+                        Handler::Open(format!("{TARGET}/{id}/{}", ym_string(year, month))),
+                    )
+                } else {
+                    blocks::still_row(&mut b.sel, &row_id, title)
+                };
                 rows.push(
-                    blocks::still_row(&mut b.sel, &format!("spending/{code}/{id}"), title)
-                        .trailing(&fmt_minor(*spent, &code), wire::RoomTone::Neutral)
+                    row.trailing(&fmt_minor(*spent, &code), wire::RoomTone::Neutral)
                         .into_block(),
                 );
             }
@@ -1537,6 +1557,304 @@ impl RoomScreen for SpendingRoom {
             self.year_month = Some((y, m));
         }
         Outcome::default()
+    }
+}
+
+/// What one category's month looks like to its target sheet, all in the vault's currency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TargetMonth {
+    /// The month's target and whether its unused money carries, if it has one.
+    budget: Option<(i64, bool)>,
+    spent: i64,
+}
+
+/// What carries into the month after `months` (oldest first): each month that carries passes on
+/// what is left of its target and of what it was handed; a month that does not carries nothing.
+fn carried_into(months: &[TargetMonth]) -> i64 {
+    months.iter().fold(0_i64, |carried, month| match month.budget {
+        Some((amount, true)) => amount
+            .saturating_add(carried)
+            .saturating_sub(month.spent)
+            .max(0),
+        _ => 0,
+    })
+}
+
+/// How many earlier months the target sheet averages and walks for carried money.
+const TARGET_HISTORY: i32 = 6;
+
+struct TargetSheet {
+    category_id: String,
+    ym: (i32, u32),
+    amount: Option<i64>,
+    carry: Option<bool>,
+    average: i64,
+    had_target: bool,
+}
+
+impl TargetSheet {
+    fn new(category_id: &str, ym: (i32, u32)) -> Self {
+        Self {
+            category_id: category_id.to_owned(),
+            ym,
+            amount: None,
+            carry: None,
+            average: 0,
+            had_target: false,
+        }
+    }
+
+    fn failed(&self, b: &mut Build<'_>, reason: &str) -> wire::Room {
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&words::target_sheet_title(EN))
+            .failed(&mut b.sel, reason, &shared::kit_retry(EN))
+            .build()
+    }
+
+    fn month_of(
+        b: &mut Build<'_>,
+        category_id: &str,
+        currency: &str,
+        (year, month): (i32, u32),
+    ) -> Result<TargetMonth, super::door::Refused> {
+        let (from_day, to_day) = month_bounds(year, month);
+        let spent = read_all_currency_pages(
+            b,
+            &reads::SPENDING_BY_CATEGORY,
+            Args::new()
+                .text("category", category_id)
+                .text("from_day", &from_day)
+                .text("to_day", &to_day),
+        )?
+        .into_iter()
+        .filter(|row| row.currency == currency)
+        .fold(0_i64, |sum, row| {
+            sum.saturating_add(row.total_minor.saturating_neg().max(0))
+        });
+        let budget = b
+            .run(
+                &reads::BUDGETS_FOR_MONTH,
+                &Args::new().text("month", ym_string(year, month)),
+            )?
+            .rows
+            .into_iter()
+            .find(|row| row.category_id == category_id)
+            .map(|row| (row.amount_minor, row.carry));
+        Ok(TargetMonth { budget, spent })
+    }
+}
+
+impl RoomScreen for TargetSheet {
+    fn key(&self) -> String {
+        format!("{TARGET}/{}/{}", self.category_id, ym_string(self.ym.0, self.ym.1))
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let currency = match try_vault_currency(b) {
+            Ok(currency) => currency,
+            Err(refused) => return self.failed(b, &refused.0),
+        };
+        let category = match read_all_app_pages(b, &reads::CATEGORIES) {
+            Ok(rows) => rows.into_iter().find(|row| row.id == self.category_id),
+            Err(refused) => return self.failed(b, &refused.0),
+        };
+        let Some(category) = category else {
+            return self.failed(b, &shared::read_failed(EN));
+        };
+        let mut history = Vec::new();
+        for back in (1..=TARGET_HISTORY).rev() {
+            let (y, m) = shift_ym(self.ym.0, self.ym.1, -back);
+            match Self::month_of(b, &self.category_id, &currency, (y, m)) {
+                Ok(month) => history.push(month),
+                Err(refused) => return self.failed(b, &refused.0),
+            }
+        }
+        let this = match Self::month_of(b, &self.category_id, &currency, self.ym) {
+            Ok(month) => month,
+            Err(refused) => return self.failed(b, &refused.0),
+        };
+        self.average = history
+            .iter()
+            .fold(0_i64, |sum, month| sum.saturating_add(month.spent))
+            / i64::from(TARGET_HISTORY);
+        self.had_target = this.budget.is_some();
+        let amount = *self
+            .amount
+            .get_or_insert(this.budget.map_or(self.average, |(amount, _)| amount));
+        let carry = *self
+            .carry
+            .get_or_insert(this.budget.is_some_and(|(_, carry)| carry));
+        let carried_in = carried_into(&history);
+        let left = amount
+            .saturating_add(carried_in)
+            .saturating_sub(this.spent)
+            .max(0);
+        let next = if carry {
+            amount.saturating_add(left)
+        } else {
+            amount
+        };
+        let (next_y, next_m) = shift_ym(self.ym.0, self.ym.1, 1);
+
+        let facts = blocks::figure_block(wire::RoomFigure {
+            columns: vec![
+                wire::RoomFigureColumn {
+                    label: words::target_average(EN),
+                    value: fmt_minor(self.average, &currency),
+                    tone: wire::RoomTone::Neutral as i32,
+                },
+                wire::RoomFigureColumn {
+                    label: words::target_spent(EN),
+                    value: fmt_minor(this.spent, &currency),
+                    tone: wire::RoomTone::Neutral as i32,
+                },
+                wire::RoomFigureColumn {
+                    label: words::target_carried(EN),
+                    value: fmt_minor(carried_in, &currency),
+                    tone: wire::RoomTone::Neutral as i32,
+                },
+            ],
+            ..Default::default()
+        });
+        let exponent = u32::from(fmt_money::minor_units(&currency));
+        let amount_field = form::money(
+            &mut b.sel,
+            "amount",
+            &words::target_each_month(EN),
+            amount,
+            &currency,
+            exponent,
+            &fmt_minor(amount, &currency),
+        );
+        let carry_field = form::toggle(&mut b.sel, "carry", &words::target_carry(EN), carry)
+            .hint(&words::target_carry_hint(EN));
+        let save = Save::Explicit(form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &words::target_save(EN),
+                save: Handler::Tag("target:save".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Tag("cancel".to_owned()),
+                save_enabled: true,
+                dirty: this.budget != Some((amount, carry)),
+                drafted: false,
+            },
+        ));
+        let mut entry = blocks::section(&mut b.sel, "section/target", "").trailing(blocks::action(
+            &mut b.sel,
+            "target/average",
+            &words::target_use_average(EN),
+            "",
+            Handler::Tag("target:average".to_owned()),
+        ));
+        entry = entry.block(form::form(
+            vec![amount_field.build(), carry_field.build()],
+            Vec::new(),
+            save,
+        ));
+        let preview = blocks::figure(
+            &fill(
+                &words::target_next(EN),
+                &[("month", &month_title(next_y, next_m))],
+            ),
+            &fmt_minor(next, &currency),
+            &if carry {
+                words::target_next_carries(EN)
+            } else {
+                words::target_next_plain(EN)
+            },
+            wire::RoomTone::Neutral,
+        );
+        let mut content = vec![facts, entry.into_block(), preview];
+        if self.had_target {
+            content.push(
+                blocks::section(&mut b.sel, "section/remove", "")
+                    .trailing(blocks::destructive(
+                        &mut b.sel,
+                        "target/remove",
+                        &words::target_remove(EN),
+                        "",
+                        Handler::Tag("target:remove".to_owned()),
+                    ))
+                    .into_block(),
+            );
+        }
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&fill(
+                &words::target_title(EN),
+                &[("category", &category.title)],
+            ))
+            .subtitle(&month_title(self.ym.0, self.ym.1))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        let month = ym_string(self.ym.0, self.ym.1);
+        let (amount, sentence) = match tag {
+            "amount" => {
+                if let Input::Integer(minor) = input {
+                    self.amount = Some((*minor).max(0));
+                }
+                return Outcome::default();
+            }
+            "carry" => {
+                if let Input::Flag(on) = input {
+                    self.carry = Some(*on);
+                }
+                return Outcome::default();
+            }
+            "target:average" => {
+                self.amount = Some(self.average);
+                return Outcome::default();
+            }
+            "cancel" => return Outcome::pop(),
+            "target:save" => (json!(self.amount.unwrap_or(0)), words::target_saved(EN)),
+            "target:remove" => (Value::Null, words::target_removed(EN)),
+            _ => return Outcome::default(),
+        };
+        let mut input = json!({
+            "month": month,
+            "category_id": self.category_id,
+            "amount_minor": amount,
+        });
+        if !amount.is_null()
+            && let Some(map) = input.as_object_mut()
+        {
+            map.insert("carry".to_owned(), json!(self.carry.unwrap_or(false)));
+        }
+        match e.door.act(&Act::new("budget.set", input)) {
+            Ok(done) => {
+                let mut outcome = Outcome::done(&sentence, done.undo);
+                outcome.nav = super::screen::Nav::Pop;
+                outcome
+            }
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::{TargetMonth, carried_into};
+
+    #[test]
+    fn carried_money_is_what_each_carrying_month_left() {
+        let month = |budget, spent| TargetMonth { budget, spent };
+        assert_eq!(carried_into(&[]), 0);
+        assert_eq!(carried_into(&[month(Some((10_000, true)), 7_000)]), 3_000);
+        assert_eq!(
+            carried_into(&[month(Some((10_000, true)), 7_000), month(Some((5_000, true)), 6_000)]),
+            2_000,
+            "a carrying month passes on what it was handed too"
+        );
+        assert_eq!(
+            carried_into(&[month(Some((10_000, true)), 7_000), month(Some((5_000, false)), 0)]),
+            0,
+            "a month that does not carry stops the chain"
+        );
+        assert_eq!(carried_into(&[month(Some((1_000, true)), 9_000)]), 0, "never negative");
+        assert_eq!(carried_into(&[month(None, 0)]), 0);
     }
 }
 

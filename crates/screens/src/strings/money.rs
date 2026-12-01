@@ -171,6 +171,22 @@ catalog! {
     plain spending_spent_budget = ("Spent · budget", "Spent · budget");
     plain spending_of_budget = ("of {amount}", "of {amount}");
     plain spending_other_categories = ("Other categories", "Other categories");
+    plain target_sheet_title = ("Target", "Target");
+    plain target_title = ("{category} target", "{category} target");
+    plain target_average = ("Six months averaged", "Six months averaged");
+    plain target_spent = ("Spent so far", "Spent so far");
+    plain target_carried = ("Carried in", "Carried in");
+    plain target_each_month = ("Each month", "Each month");
+    plain target_use_average = ("Use average", "Use average");
+    plain target_carry = ("Carry unused money", "Carry unused money");
+    plain target_carry_hint = ("What’s left adds to next month’s target.", "What’s left adds to next month’s target.");
+    plain target_next = ("{month} target", "{month} target");
+    plain target_next_carries = ("Unused money carries over.", "Unused money carries over.");
+    plain target_next_plain = ("Nothing carries over.", "Nothing carries over.");
+    plain target_save = ("Save target", "Save target");
+    plain target_remove = ("Remove target", "Remove target");
+    plain target_saved = ("Target saved", "Target saved");
+    plain target_removed = ("Target removed", "Target removed");
 
     plain cashflow_title = ("Cash flow", "Cash flow");
     plain cashflow_net_caption = ("Net · {amount}", "Net · {amount}");
