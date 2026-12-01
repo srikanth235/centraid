@@ -21,7 +21,7 @@ struct RemindersView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(entry.snapshot?.title ?? KitWords.WIDGET_REMINDERS)
+            Text(KitWords.WIDGET_REMINDERS)
                 .font(WidgetType.heading)
                 .foregroundStyle(WidgetPalette.calendar)
                 .lineLimit(1)

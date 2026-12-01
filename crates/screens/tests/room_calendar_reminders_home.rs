@@ -172,6 +172,7 @@ fn seed_world(handle: &Handle) {
             "ends": "2026-06-15T15:00",
             "timing": "floating",
             "calendar_id": CAL_ID,
+            "status": "tentative",
             "guests": [{ "address": "alex@example.com", "name": "Alex", "status": "needs-action" }],
             "arrived_via": "ics",
             "arrived_label": "invite.ics"
@@ -273,21 +274,50 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
         .iter()
         .find(|day| day.day == "2026-06-15")
         .expect("today is in the visible grid");
+    assert_eq!(
+        grid.overdue_label, "Overdue",
+        "the heading is a word; the canvas draws the count beside it"
+    );
+    assert_eq!(grid.overdue.len(), 1);
     assert!(day.a11y_label.contains("Morning standup"), "{day:?}");
     assert!(day.a11y_label.contains("Design review"), "{day:?}");
     assert!(day.a11y_label.contains("Send invoice"), "{day:?}");
     assert!(day.a11y_label.contains("Priya Nair"), "{day:?}");
+    let review = day
+        .items
+        .iter()
+        .find(|item| item.title == "Design review")
+        .expect("the tentative invite is on the day");
+    assert!(
+        review.needs_reply,
+        "a tentative event is drawn dashed amber"
+    );
+    assert!(review.a11y_label.ends_with("Tentative"), "{review:?}");
+    let standup = day
+        .items
+        .iter()
+        .find(|item| item.title == "Morning standup")
+        .expect("the confirmed standup is on the day");
+    assert!(!standup.needs_reply, "{standup:?}");
 
     // Switch lens to week and verify D3 persistence.
     let week = send(&handle, root.instance, tap("key/view/menu/week")).remove(0);
     let rendered = snapshot::render(room_of(&week));
     assert!(rendered.contains("calendar_grid week"), "{rendered}");
 
-    // Filter to Needs reply: only Design review remains.
-    let filtered = send(&handle, week.instance, tap("key/view/menu/needs-reply")).remove(0);
-    let ftext = snapshot::render(room_of(&filtered));
-    assert!(ftext.contains("Design review"), "{ftext}");
-    assert!(!ftext.contains("Morning standup"), "{ftext}");
+    // RSVP and "Needs reply" are dropped (ruling O-10): a reply can't reach the organiser.
+    assert!(!rendered.contains("needs-reply"), "{rendered}");
+    assert!(!rendered.contains("Needs reply"), "{rendered}");
+    let invite = open(
+        &handle,
+        &format!("calendar/event/{EV_INVITE}"),
+        "calendar",
+        false,
+    );
+    let invite_text = snapshot::render(room_of(&invite));
+    assert!(invite_text.contains("Design review"), "{invite_text}");
+    assert!(!invite_text.contains("Needs reply"), "{invite_text}");
+    assert!(!invite_text.contains("guest/accept"), "{invite_text}");
 
     // Open event detail.
     let detail = open(
@@ -419,8 +449,9 @@ fn calendar_year_uses_one_day_count_projection_with_full_day_labels() {
             .find(|day| day.day == "2026-06-01")
             .unwrap()
             .month_label,
-        "June 2026"
+        "June"
     );
+    assert_eq!(grid.range_label, "Tap a month to open it");
 
     let opened_month = send(
         &handle,
@@ -452,6 +483,22 @@ fn calendar_year_uses_one_day_count_projection_with_full_day_labels() {
     assert_eq!(month_grid.view, wire::RoomCalendarView::Month as i32);
     assert_eq!(month_grid.anchor_day, "2026-06-01");
     assert_eq!(month_grid.days.len(), 42);
+    let june_15 = month_grid
+        .days
+        .iter()
+        .find(|day| day.day == "2026-06-15")
+        .expect("15 June is in the month");
+    assert_eq!(
+        june_15.dot_hue_keys,
+        ["graphite"],
+        "a month day with items carries one neutral dot (O-12)"
+    );
+    let empty_day = month_grid
+        .days
+        .iter()
+        .find(|day| day.items.is_empty())
+        .expect("a day with nothing on it");
+    assert!(empty_day.dot_hue_keys.is_empty());
     assert_eq!(
         month_grid.days.iter().filter(|day| day.in_scope).count(),
         30
@@ -1041,5 +1088,126 @@ fn the_home_reminders_widget_counts_what_today_counts() {
     assert!(
         home.contains(&format!("hue=\"reminders\" count=\"{today}\"")),
         "Home's Reminders widget counts Today's {today}: {home}"
+    );
+}
+
+#[test]
+fn calendar_list_reads_like_its_board() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let root = open(&handle, "calendar", "calendar", true);
+    let list = send(&handle, root.instance, tap("key/view/menu/list")).remove(0);
+    let room = room_of(&list);
+    let header = room.header.as_ref().expect("a header");
+    assert!(
+        header.lead.is_some(),
+        "List has the month chip, as Day does"
+    );
+    assert_eq!(header.subtitle, "From today");
+    let Some(wire::room::State::Ready(ready)) = room.state.as_ref() else {
+        panic!("the list is ready")
+    };
+    assert!(
+        !ready
+            .blocks
+            .iter()
+            .any(|block| matches!(block.kind, Some(wire::room_block::Kind::CalendarGrid(_)))),
+        "no empty canvas sits above the first day (L-10)"
+    );
+    let today = ready
+        .blocks
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) => Some(section),
+            _ => None,
+        })
+        .expect("the first day");
+    assert_eq!(today.style, wire::RoomSectionStyle::Day as i32);
+    let titles: Vec<&str> = today
+        .blocks
+        .iter()
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Row(row)) => Some(row.title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        titles.first().copied(),
+        Some("Send invoice"),
+        "all-day items lead the day: {titles:?}"
+    );
+}
+
+#[test]
+fn a_calendars_row_opens_its_calendar() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let page = open(&handle, "calendar/calendars", "calendar", true);
+    let shown = send(&handle, page.instance, tap(&format!("cal/{CAL_ID}")));
+    let keys: Vec<&str> = shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref())
+        .map(|room| room.key.as_str())
+        .collect();
+    assert!(
+        keys.contains(&format!("calendar/calendar/{CAL_ID}/edit").as_str()),
+        "{keys:?}"
+    );
+    let edit = shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref())
+        .find(|room| room.key.ends_with("/edit"))
+        .expect("the calendar's page");
+    assert!(
+        matches!(edit.state, Some(wire::room::State::Ready(_))),
+        "{edit:?}"
+    );
+}
+
+#[test]
+fn calendar_list_reaches_past_its_first_two_weeks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let root = open(&handle, "calendar", "calendar", true);
+    let list = send(&handle, root.instance, tap("key/view/menu/list")).remove(0);
+    let sections = |shown: &wire::RoomShown| -> Vec<wire::RoomSection> {
+        let Some(wire::room::State::Ready(ready)) = room_of(shown).state.as_ref() else {
+            panic!("the list is ready")
+        };
+        ready
+            .blocks
+            .iter()
+            .filter_map(|block| match block.kind.as_ref() {
+                Some(wire::room_block::Kind::Section(section)) => Some(section.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let first = sections(&list);
+    assert!(
+        !first
+            .iter()
+            .any(|s| s.selector_id == "section/day/2026-06-29"),
+        "the first window is two weeks"
+    );
+    let more = first
+        .last()
+        .map(|s| s.next_page_selector_id.clone())
+        .filter(|id| !id.is_empty())
+        .expect("the last day offers the next two weeks");
+    let longer = send(&handle, list.instance, tap(&more)).remove(0);
+    let header = room_of(&longer).header.as_ref().expect("a header");
+    assert_eq!(
+        header.subtitle, "From today",
+        "the window grows, its start stays"
+    );
+    assert!(
+        sections(&longer)
+            .iter()
+            .any(|s| s.selector_id == "section/day/2026-06-29"),
+        "the standup's third week is now listed"
     );
 }

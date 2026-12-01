@@ -104,14 +104,14 @@ final class BoldTextLayoutTests: XCTestCase {
             day.label = "Mon \(dayNumber)"
             day.inScope = true
             if dayNumber == 1 {
-                day.monthLabel = monthFormatter.monthSymbols[month - 1] + " 2026"
+                day.monthLabel = monthFormatter.monthSymbols[month - 1]
             }
             grid.days.append(day)
         }
         let groups = CalendarGridMath.groupDaysByMonth(grid.days)
         XCTAssertEqual(groups.count, 12)
-        XCTAssertEqual(groups.first?.title, "January 2026")
-        XCTAssertEqual(groups.last?.title, "December 2026")
+        XCTAssertEqual(groups.first?.title, "January")
+        XCTAssertEqual(groups.last?.title, "December")
         XCTAssertEqual(groups.reduce(0) { $0 + $1.days.count }, 365)
 
         let view = CalendarGridCanvasView(grid: grid, onTap: { _ in }, onCanvas: { _ in })

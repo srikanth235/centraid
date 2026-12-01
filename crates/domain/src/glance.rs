@@ -124,6 +124,15 @@ fn merge_sorted(a: Vec<apps::Item>, b: Vec<apps::Item>) -> Vec<Item> {
         .collect()
 }
 
+/// The instant `at` falls on in `zone`: a bare date is its local midnight, a wall time is resolved
+/// forward through the zone.
+///
+/// # Errors
+/// When `at` is not a date, a wall time or an instant.
+pub fn instant_ms(at: &str, zone: &centraid_vault::time::FireZone) -> rusqlite::Result<i64> {
+    chronology_key(at, zone)
+}
+
 fn chronology_key(at: &str, zone: &centraid_vault::time::FireZone) -> rusqlite::Result<i64> {
     use centraid_vault::time::zone::parse_wall_iso;
 

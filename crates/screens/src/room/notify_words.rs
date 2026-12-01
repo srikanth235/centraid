@@ -62,7 +62,7 @@ impl Catalogue {
 
 impl centraid_core::device::widget::Words for Catalogue {
     fn title(&self) -> String {
-        words::widget_today(self.locale)
+        words::widget_up_next(self.locale)
     }
 
     fn empty(&self) -> String {
@@ -86,6 +86,21 @@ impl centraid_core::device::widget::Words for Catalogue {
 
     fn health_nothing_yet(&self) -> String {
         crate::strings::health::summary_today_nothing(self.locale)
+    }
+
+    fn nothing_else(&self) -> String {
+        words::widget_nothing_else(self.locale)
+    }
+
+    fn tomorrow(&self) -> String {
+        words::widget_tomorrow(self.locale)
+    }
+
+    fn time(&self, hhmm: Option<&str>) -> String {
+        hhmm.map_or_else(
+            || crate::strings::shared::all_day(self.locale),
+            |hhmm| civil::time_for(self.locale, hhmm, self.cycle),
+        )
     }
 }
 
