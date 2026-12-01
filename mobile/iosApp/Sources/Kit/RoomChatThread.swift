@@ -46,7 +46,7 @@ struct RoomChatThreadBlock: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .scrollDismissesKeyboard(.interactively)
-            .defaultScrollAnchor(.bottom)
+            .onAppear { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             .onChange(of: thread.messages.last?.text) { _, _ in
                 if atBottom { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             }
