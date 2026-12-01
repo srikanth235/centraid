@@ -3,7 +3,7 @@ catalog! {
     plain create_event_at_time = ("Create event on {day} at {time}", "Create event on {day} at {time}");
     plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");
     counted calendar_more_items = (" and 1 more", " and {n} more");
-    plain year_month_heading = ("{month} {year}", "{month} {year}");
+    plain year_hint = ("Tap a month to open it", "Tap a month to open it");
     plain calendar_item_a11y_template = ("{title}{timing}{state}", "{title}{timing}{state}");
     plain calendar_state_needs_reply = ("Needs reply", "Needs reply");
     plain calendar_state_tentative = ("Tentative", "Tentative");
@@ -218,15 +218,6 @@ pub fn calendar_day_a11y(
     super::fill(
         &calendar_day_summary(locale),
         &[("day", day), ("items", &items), ("more", &more)],
-    )
-}
-
-/// Display a month card heading with a Rust-owned month/year order.
-#[must_use]
-pub fn calendar_year_month(locale: super::Locale, month: &str, year: &str) -> String {
-    super::fill(
-        &year_month_heading(locale),
-        &[("month", month), ("year", year)],
     )
 }
 
@@ -470,8 +461,7 @@ mod a11y_tests {
     }
 
     #[test]
-    fn month_and_item_accessibility_copy_is_rust_owned_and_complete() {
-        assert_eq!(calendar_year_month(EN, "November", "2026"), "November 2026");
+    fn item_accessibility_copy_is_rust_owned_and_complete() {
         assert_eq!(
             calendar_item_a11y(EN, "Dentist", "9:00 AM", false, true, false, false),
             "Dentist, 9:00 AM. Tentative"

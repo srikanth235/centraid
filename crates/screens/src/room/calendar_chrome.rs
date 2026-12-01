@@ -141,7 +141,7 @@ pub fn period(locale: Locale, lens: &str, anchor: &str, today: &str, events: u64
         "year" => (
             words::previous_year(locale),
             words::next_year(locale),
-            String::new(),
+            words::year_hint(locale),
             year,
         ),
         "list" => {

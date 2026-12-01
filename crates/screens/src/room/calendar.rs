@@ -1195,12 +1195,13 @@ impl RoomScreen for CalendarRoot {
                         end_minute % 60
                     )
                 };
+                let tentative = ev.status == "tentative";
                 let a11y_label = words::calendar_item_a11y(
                     EN,
                     &ev.title,
                     &time_label,
                     all_day,
-                    false,
+                    tentative,
                     false,
                     false,
                 );
@@ -1234,7 +1235,8 @@ impl RoomScreen for CalendarRoot {
                     ),
                     done: false,
                     overdue: false,
-                    needs_reply: false,
+                    // Ruling O-10 dropped RSVP; the canvas draws this flag dashed amber, the tentative look.
+                    needs_reply: tentative,
                     a11y_label,
                     detail: ev.location.clone().unwrap_or_default(),
                 });
@@ -1368,23 +1370,20 @@ impl RoomScreen for CalendarRoot {
             let month_label = if lens == "year" {
                 parse_ymd(day)
                     .filter(|(_, _, day_of_month)| *day_of_month == 1)
-                    .map_or_else(String::new, |(year, month, _)| {
-                        let month_name = match month {
-                            1 => shared::month_01(EN),
-                            2 => shared::month_02(EN),
-                            3 => shared::month_03(EN),
-                            4 => shared::month_04(EN),
-                            5 => shared::month_05(EN),
-                            6 => shared::month_06(EN),
-                            7 => shared::month_07(EN),
-                            8 => shared::month_08(EN),
-                            9 => shared::month_09(EN),
-                            10 => shared::month_10(EN),
-                            11 => shared::month_11(EN),
-                            12 => shared::month_12(EN),
-                            _ => String::new(),
-                        };
-                        words::calendar_year_month(EN, &month_name, &year.to_string())
+                    .map_or_else(String::new, |(_, month, _)| match month {
+                        1 => shared::month_01(EN),
+                        2 => shared::month_02(EN),
+                        3 => shared::month_03(EN),
+                        4 => shared::month_04(EN),
+                        5 => shared::month_05(EN),
+                        6 => shared::month_06(EN),
+                        7 => shared::month_07(EN),
+                        8 => shared::month_08(EN),
+                        9 => shared::month_09(EN),
+                        10 => shared::month_10(EN),
+                        11 => shared::month_11(EN),
+                        12 => shared::month_12(EN),
+                        _ => String::new(),
                     })
             } else {
                 String::new()

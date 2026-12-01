@@ -172,6 +172,7 @@ fn seed_world(handle: &Handle) {
             "ends": "2026-06-15T15:00",
             "timing": "floating",
             "calendar_id": CAL_ID,
+            "status": "tentative",
             "guests": [{ "address": "alex@example.com", "name": "Alex", "status": "needs-action" }],
             "arrived_via": "ics",
             "arrived_label": "invite.ics"
@@ -277,6 +278,22 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
     assert!(day.a11y_label.contains("Design review"), "{day:?}");
     assert!(day.a11y_label.contains("Send invoice"), "{day:?}");
     assert!(day.a11y_label.contains("Priya Nair"), "{day:?}");
+    let review = day
+        .items
+        .iter()
+        .find(|item| item.title == "Design review")
+        .expect("the tentative invite is on the day");
+    assert!(
+        review.needs_reply,
+        "a tentative event is drawn dashed amber"
+    );
+    assert!(review.a11y_label.ends_with("Tentative"), "{review:?}");
+    let standup = day
+        .items
+        .iter()
+        .find(|item| item.title == "Morning standup")
+        .expect("the confirmed standup is on the day");
+    assert!(!standup.needs_reply, "{standup:?}");
 
     // Switch lens to week and verify D3 persistence.
     let week = send(&handle, root.instance, tap("key/view/menu/week")).remove(0);
@@ -427,8 +444,9 @@ fn calendar_year_uses_one_day_count_projection_with_full_day_labels() {
             .find(|day| day.day == "2026-06-01")
             .unwrap()
             .month_label,
-        "June 2026"
+        "June"
     );
+    assert_eq!(grid.range_label, "Tap a month to open it");
 
     let opened_month = send(
         &handle,
