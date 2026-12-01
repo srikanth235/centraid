@@ -399,15 +399,17 @@ fn the_picker_chooses_many_and_adds_them_in_one_go() {
     let grid_ids = tile_ids(grid(&picker).expect("the picker is a grid"));
     assert!(grid_ids.contains(&PHOTO_B.to_owned()));
     let picked = tap(&handle, picker.instance, &format!("tile/{PHOTO_B}"));
-    let selection = room(&picked).selection.as_ref().expect("the chosen bar");
-    assert_eq!(selection.label, "1 chosen");
-    let add = selection
-        .actions
-        .iter()
-        .find(|action| action.label == "Add 1")
-        .expect("Add 1")
-        .selector_id
-        .clone();
+    let chosen = blocks(&picked)
+        .into_iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) if section.heading == "1 chosen" => {
+                section.trailing.clone()
+            }
+            _ => None,
+        })
+        .expect("the chosen count heads the sheet with Add");
+    assert_eq!(chosen.label, "Add 1");
+    let add = chosen.selector_id;
     tap(&handle, picked.instance, &add);
     let album = open(&handle, &format!("photos/album/{ALBUM}"));
     let mut ids = tile_ids(grid(&album).expect("the album grid"));

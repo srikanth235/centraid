@@ -2304,19 +2304,28 @@ impl RoomScreen for AddPhotosToAlbum {
             content.push(blocks::prose(&words::picker_note(EN)));
         }
         let chosen = b.ui.picked_count() as u64;
-        let actions = if chosen == 0 {
-            Vec::new()
-        } else {
-            vec![blocks::menu_item(
+        if chosen > 0 {
+            // A sheet draws no selection bar, so the chosen count and Add head the sheet.
+            let add = blocks::action(
                 &mut b.sel,
                 "picker/add",
                 &words::picker_add(EN, chosen),
+                "Plus",
                 Handler::Tag("add".to_owned()),
-            )]
-        };
+            );
+            content.insert(
+                0,
+                blocks::section(
+                    &mut b.sel,
+                    "picker/chosen",
+                    &words::picker_chosen(EN, chosen),
+                )
+                .trailing(add)
+                .into_block(),
+            );
+        }
         room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
-            .selection(&mut b.sel, b.ui, &words::picker_chosen(EN, chosen), actions)
             .ready(content)
             .build()
     }
