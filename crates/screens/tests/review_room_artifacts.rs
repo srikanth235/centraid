@@ -871,12 +871,18 @@ NEWFILEUID:NONE
     );
 
     let csv = open(&money, "money/import-csv", "home", true);
-    let csv = text_change(
+    let staged = stage_bytes(
+        &money,
+        b"Date,Description,Amount\n2026-11-03,Transit,-3.25\n2026-11-01,Bakery,-12.50\n2026-11-02,Refund,5.00",
+        "text/csv",
+    );
+    let csv = pick_file(
         &money,
         &csv,
-        "field/csv",
-        1,
-        "Date,Description,Amount\n2026-11-03,Transit,-3.25\n2026-11-01,Bakery,-12.50\n2026-11-02,Refund,5.00",
+        "csv/pick",
+        "statement.csv",
+        "text/csv",
+        staged,
     );
     // The current importer detects these standard headers and presents its preview directly;
     // this screen no longer has the older date/description/amount mapping selectors.
@@ -891,12 +897,18 @@ NEWFILEUID:NONE
     );
 
     let ambiguous_csv = open(&money, "money/import-csv", "home", true);
-    let ambiguous_csv = text_change(
+    let staged = stage_bytes(
+        &money,
+        b"Date,Description,Amount\n03/04/2026,Market,-18.25\n04/03/2026,Transit,-3.25",
+        "text/csv",
+    );
+    let ambiguous_csv = pick_file(
         &money,
         &ambiguous_csv,
-        "field/csv",
-        1,
-        "Date,Description,Amount\n03/04/2026,Market,-18.25\n04/03/2026,Transit,-3.25",
+        "csv/pick",
+        "statement.csv",
+        "text/csv",
+        staged,
     );
     let question = ambiguous_csv
         .room
@@ -922,7 +934,7 @@ NEWFILEUID:NONE
                 .as_ref()
                 .expect("chosen preview is shown")
         )
-        .contains("2026-03-04")
+        .contains("meta=\"4 Mar\"")
     );
     stage_fixture(
         &root,

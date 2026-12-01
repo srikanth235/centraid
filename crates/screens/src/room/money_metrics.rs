@@ -425,7 +425,10 @@ impl RoomScreen for MatchHandsRoom {
                 .map(|proposal| {
                     let meta = fill(
                         &words::match_hand_meta(EN),
-                        &[("day", &crate::kit::civil::short_date(EN, &proposal.hand_day))],
+                        &[(
+                            "day",
+                            &crate::kit::civil::short_date(EN, &proposal.hand_day),
+                        )],
                     );
                     blocks::row(
                         &mut b.sel,

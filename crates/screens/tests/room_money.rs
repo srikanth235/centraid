@@ -969,9 +969,18 @@ fn spending_is_a_currency_card_with_spent_of_budget_and_a_flat_list() {
     let spending = open(&handle, "money/spending", "home", true);
     let room = spending.room.as_ref().unwrap();
     let text = snapshot::render(room);
-    assert!(!text.contains("chart "), "Spending is a list, not a chart: {text}");
-    assert!(!text.contains("key/prev") && !text.contains("key/next"), "{text}");
-    assert!(text.contains("choice menu \"Month\" #month"), "the month is chosen inline: {text}");
+    assert!(
+        !text.contains("chart "),
+        "Spending is a list, not a chart: {text}"
+    );
+    assert!(
+        !text.contains("key/prev") && !text.contains("key/next"),
+        "{text}"
+    );
+    assert!(
+        text.contains("choice menu \"Month\" #month"),
+        "the month is chosen inline: {text}"
+    );
     assert!(
         text.contains("section #section/currency/USD \"USD\" count=\"Spent · budget\""),
         "{text}"
@@ -980,13 +989,20 @@ fn spending_is_a_currency_card_with_spent_of_budget_and_a_flat_list() {
         text.contains("figure \"$144.50\" caption=\"of $400.00\" plan=3612"),
         "spent of the month's budget with its bar: {text}"
     );
-    let groceries = text.find("\"Groceries\" trailing=\"$124.50\"").expect(&text);
+    let groceries = text
+        .find("\"Groceries\" trailing=\"$124.50\"")
+        .expect(&text);
     let dining = text.find("\"Dining\" trailing=\"$20.00\"").expect(&text);
     assert!(groceries < dining, "largest first: {text}");
     assert!(!text.contains("meta=\"Budget"), "{text}");
     snapshot::assert_room("money_spending", room);
 
-    let earlier = send(&handle, spending.instance, option_change("month", 1, "2026-10")).remove(0);
+    let earlier = send(
+        &handle,
+        spending.instance,
+        option_change("month", 1, "2026-10"),
+    )
+    .remove(0);
     let earlier_text = snapshot::render(earlier.room.as_ref().unwrap());
     assert!(
         earlier_text.contains("option \"October 2026\" id=\"2026-10\" selected"),
@@ -1035,14 +1051,31 @@ fn a_spending_category_opens_its_target_with_average_spent_and_carry() {
     let room = target.room.as_ref().unwrap();
     assert_eq!(room.key, format!("money/target/{CAT_GROCERIES_ID}/2026-11"));
     let text = snapshot::render(room);
-    assert!(text.contains("title=\"Groceries target\" subtitle=\"November 2026\""), "{text}");
-    assert!(text.contains("column \"Six months averaged\" \"$11.66\""), "{text}");
-    assert!(text.contains("column \"Spent so far\" \"$124.50\""), "{text}");
-    assert!(text.contains("column \"Carried in\" \"$30.00\""), "{text}");
-    assert!(text.contains("money #field/amount \"Each month\" \"$400.00\""), "{text}");
-    assert!(text.contains("toggle #field/carry \"Carry unused money\" on"), "{text}");
     assert!(
-        text.contains("figure \"December 2026 target\" \"$705.50\" caption=\"Unused money carries over.\""),
+        text.contains("title=\"Groceries target\" subtitle=\"November 2026\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("column \"Six months averaged\" \"$11.66\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("column \"Spent so far\" \"$124.50\""),
+        "{text}"
+    );
+    assert!(text.contains("column \"Carried in\" \"$30.00\""), "{text}");
+    assert!(
+        text.contains("money #field/amount \"Each month\" \"$400.00\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("toggle #field/carry \"Carry unused money\" on"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "figure \"December 2026 target\" \"$705.50\" caption=\"Unused money carries over.\""
+        ),
         "this month's target plus what is left of it: {text}"
     );
     snapshot::assert_room("money_target", room);
@@ -1076,7 +1109,11 @@ fn spending_folds_the_smaller_categories_into_other_categories() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     seed_money(&handle);
-    for (n, title, minor) in [(1, "Taxis", -3000), (2, "Stamps", -1000), (3, "Arcade", -500)] {
+    for (n, title, minor) in [
+        (1, "Taxis", -3000),
+        (2, "Stamps", -1000),
+        (3, "Arcade", -500),
+    ] {
         let category = format!("01900000-0000-7000-8000-00000000093{n}");
         cmd(
             &handle,
@@ -1101,7 +1138,10 @@ fn spending_folds_the_smaller_categories_into_other_categories() {
 
     let spending = open(&handle, "money/spending", "home", true);
     let text = snapshot::render(spending.room.as_ref().unwrap());
-    assert!(text.contains("\"Groceries\" trailing=\"$124.50\""), "{text}");
+    assert!(
+        text.contains("\"Groceries\" trailing=\"$124.50\""),
+        "{text}"
+    );
     assert!(text.contains("\"Taxis\" trailing=\"$30.00\""), "{text}");
     assert!(text.contains("\"Dining\" trailing=\"$20.00\""), "{text}");
     assert!(
@@ -1142,12 +1182,24 @@ fn cashflow_draws_paired_in_and_out_bars_with_the_month_in_columns() {
         text.contains("section #section/currency/USD \"USD\" count=\"Net · $4,055.50\""),
         "the currency card says the month's net at its trailing edge: {text}"
     );
-    assert!(!text.contains("series line"), "no Net line on the board: {text}");
-    assert!(!text.contains("rule "), "no zero rule, so no stray $0.00: {text}");
+    assert!(
+        !text.contains("series line"),
+        "no Net line on the board: {text}"
+    );
+    assert!(
+        !text.contains("rule "),
+        "no zero rule, so no stray $0.00: {text}"
+    );
     assert!(!text.contains("y_tick"), "no y labels to truncate: {text}");
-    assert!(text.contains("x_tick at=5 \"Nov\""), "short month ticks: {text}");
+    assert!(
+        text.contains("x_tick at=5 \"Nov\""),
+        "short month ticks: {text}"
+    );
     assert!(!text.contains("x_tick at=5 \"Nov 2026\""), "{text}");
-    assert!(!text.contains("key/prev") && !text.contains("key/next"), "no stepper: {text}");
+    assert!(
+        !text.contains("key/prev") && !text.contains("key/next"),
+        "no stepper: {text}"
+    );
     assert!(!text.contains("By month"), "{text}");
     assert!(text.contains("figure \"Nov\""), "{text}");
     assert!(text.contains("column \"In\" \"$4,200.00\""), "{text}");
@@ -1792,20 +1844,29 @@ fn rules_list_reads_the_bank_text_and_adds_from_the_header() {
 
     let rules = open(&handle, "money/rules", "home", true);
     let text = snapshot::render(rules.room.as_ref().unwrap());
-    assert!(text.contains("subtitle=\"1 rule\""), "the count is the scope line: {text}");
+    assert!(
+        text.contains("subtitle=\"1 rule\""),
+        "the count is the scope line: {text}"
+    );
     assert!(
         text.contains(&format!(
             "row #rule/{RULE_ID} \"MKT FRESH\" meta=\"contains · files under Groceries · shown as Market Fresh\""
         )),
         "the bank's words lead and the rule is said in words: {text}"
     );
-    assert!(!text.contains("section #section/add"), "no inline form: {text}");
+    assert!(
+        !text.contains("section #section/add"),
+        "no inline form: {text}"
+    );
     assert!(text.contains("\"Apply to earlier rows\""), "{text}");
     let sheet = send(&handle, rules.instance, tap("key/add")).remove(0);
     let sheet_room = sheet.room.as_ref().unwrap();
     assert_eq!(sheet_room.key, "money/rules/new");
     let sheet_text = snapshot::render(sheet_room);
-    assert!(sheet_text.contains("text #field/text \"Bank text\""), "{sheet_text}");
+    assert!(
+        sheet_text.contains("text #field/text \"Bank text\""),
+        "{sheet_text}"
+    );
 }
 
 #[test]
@@ -2164,21 +2225,75 @@ fn new_txn_form_uses_d3_last_account_and_d1_draft() {
 }
 
 #[test]
+fn import_starts_on_a_file_card_and_previews_the_statement_in_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    seed_money(&handle);
+
+    let csv = open(&handle, "money/import-csv", "home", true);
+    let start = snapshot::render(csv.room.as_ref().unwrap());
+    assert!(
+        start.contains("title=\"Choose a statement file\""),
+        "{start}"
+    );
+    assert!(start.contains("\"Import from a file\""), "{start}");
+    assert!(start.contains("\"Choose statement file\""), "{start}");
+    assert!(
+        start.contains("Nothing is saved to your transactions until you import."),
+        "{start}"
+    );
+    assert!(start.contains("\"What happens next\""), "{start}");
+    assert!(!start.contains("field/csv"), "no paste box: {start}");
+    assert!(
+        !start.contains("form/save"),
+        "nothing to import yet: {start}"
+    );
+
+    let preview = pick_staged_csv(
+        &handle,
+        csv.instance,
+        "HDFC_Nov2026.csv",
+        b"Date,Description,Amount\n2026-11-01,Bakery,-12.50\n2026-11-01,Bakery,-12.50\n2026-11-02,Refund,5.00\n,Broken,-1.00",
+    );
+    let text = snapshot::render(preview.room.as_ref().unwrap());
+    assert!(text.contains("title=\"Import statement\""), "{text}");
+    assert!(
+        text.contains("\"HDFC_Nov2026.csv\" meta=\"CSV, OFX or QFX from your bank.\""),
+        "{text}"
+    );
+    assert!(text.contains("trailing \"Choose another file\""), "{text}");
+    assert!(text.contains("choice menu \"Into\""), "{text}");
+    assert!(text.contains("figure \"Checking\""), "{text}");
+    assert!(text.contains("trailing=\"1 Nov – 2 Nov\""), "{text}");
+    assert!(text.contains("column \"In\" \"$5.00\""), "{text}");
+    assert!(text.contains("column \"Out\" \"$25.00\""), "{text}");
+    assert!(text.contains("column \"Rows\" \"3\""), "{text}");
+    assert!(text.contains("column \"Twice in file\" \"1\""), "{text}");
+    assert!(text.contains("column \"Can’t read\" \"1\""), "{text}");
+    assert!(text.contains("\"Row 5\" meta=\"No date.\""), "{text}");
+    assert!(text.contains("explicit save=\"Import 3 rows\""), "{text}");
+    assert!(text.contains("cancel=\"Start over\""), "{text}");
+    assert!(
+        text.contains("Nothing is saved until you import."),
+        "{text}"
+    );
+
+    let over = send(&handle, csv.instance, tap("form/cancel")).remove(0);
+    let over_text = snapshot::render(over.room.as_ref().unwrap());
+    assert!(
+        over_text.contains("title=\"Choose a statement file\""),
+        "{over_text}"
+    );
+}
+
+#[test]
 fn csv_import_maps_columns_previews_three_rows_and_imports() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     seed_money(&handle);
 
     let csv = open(&handle, "money/import-csv", "home", true);
-    let mapped = send(
-        &handle,
-        csv.instance,
-        text_change(
-            "field/csv",
-            1,
-            "Date,Description,Amount\n2026-11-01,Bakery,-12.50\n2026-11-02,Refund,5.00\n2026-11-03,Transit,-3.25",
-        ),
-    ).remove(0);
+    let mapped = pick_staged_csv(&handle, csv.instance, "statement.csv", "Date,Description,Amount\n2026-11-01,Bakery,-12.50\n2026-11-02,Refund,5.00\n2026-11-03,Transit,-3.25".as_bytes());
     let mapped_text = snapshot::render(mapped.room.as_ref().unwrap());
     assert!(mapped_text.contains("Bakery"));
     assert!(mapped_text.contains("-$12.50"));
@@ -2601,18 +2716,15 @@ fn csv_import_preserves_quoted_commas_quotes_and_embedded_newlines() {
     seed_money(&handle);
 
     let csv = open(&handle, "money/import-csv", "home", true);
-    let preview = send(
+    let preview = pick_staged_csv(
         &handle,
         csv.instance,
-        text_change(
-            "field/csv",
-            1,
-            r#"Date,Description,Amount,Memo
+        "statement.csv",
+        r#"Date,Description,Amount,Memo
 2026-11-01,"Coffee, ""dark"" roast",-12.50,"bag,
-medium roast""#,
-        ),
-    )
-    .remove(0);
+medium roast""#
+            .as_bytes(),
+    );
     let preview_text = snapshot::render(preview.room.as_ref().unwrap());
     assert!(
         preview_text.contains("Coffee, \\\"dark\\\" roast"),
@@ -2635,16 +2747,12 @@ fn ambiguous_slash_dates_are_not_importable_until_member_chooses_order() {
     seed_money(&handle);
 
     let csv = open(&handle, "money/import-csv", "home", true);
-    let before_choice = send(
+    let before_choice = pick_staged_csv(
         &handle,
         csv.instance,
-        text_change(
-            "field/csv",
-            1,
-            "Date,Description,Amount\n03/04/2026,Bakery,-12.50\n04/03/2026,Transit,-3.25",
-        ),
-    )
-    .remove(0);
+        "statement.csv",
+        "Date,Description,Amount\n03/04/2026,Bakery,-12.50\n04/03/2026,Transit,-3.25".as_bytes(),
+    );
     let before_text = snapshot::render(before_choice.room.as_ref().unwrap());
     assert!(before_text.contains("03/04/2026 could mean March 4 or April 3"));
     assert!(
@@ -2670,8 +2778,8 @@ fn ambiguous_slash_dates_are_not_importable_until_member_chooses_order() {
     )
     .remove(0);
     let chosen_text = snapshot::render(csv.room.as_ref().unwrap());
-    assert!(chosen_text.contains("Wed 4 March"), "{chosen_text}");
-    assert!(chosen_text.contains("Fri 3 April"), "{chosen_text}");
+    assert!(chosen_text.contains("meta=\"4 Mar\""), "{chosen_text}");
+    assert!(chosen_text.contains("meta=\"3 Apr\""), "{chosen_text}");
     send(&handle, csv.instance, tap("form/save"));
     let activity = open(&handle, "money", "home", true);
     let march = send(

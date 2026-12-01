@@ -214,16 +214,27 @@ fn matching_pages_candidates_and_waits_for_explicit_member_confirmation() {
     let accounts = open(&handle, "money/matches");
     let accounts_text = snapshot::render(accounts.room.as_ref().unwrap());
     assert!(
-        accounts_text.contains(&format!("row #account/{ACCOUNT} \"Checking\" trailing=\"USD\"")),
+        accounts_text.contains(&format!(
+            "row #account/{ACCOUNT} \"Checking\" trailing=\"USD\""
+        )),
         "the currency sits at the trailing edge: {accounts_text}"
     );
-    assert!(!accounts_text.contains("section #section/accounts \"Choose an account\""), "{accounts_text}");
+    assert!(
+        !accounts_text.contains("section #section/accounts \"Choose an account\""),
+        "{accounts_text}"
+    );
     let hand_list = tap(&handle, &accounts, &format!("account/{ACCOUNT}"));
     let proposal_text = snapshot::render(hand_list.room.as_ref().unwrap());
     assert!(proposal_text.contains("Coffee shop"), "{proposal_text}");
     assert!(proposal_text.contains("$12.50"), "{proposal_text}");
-    assert!(proposal_text.contains("meta=\"Hand entered · 25 Nov\""), "{proposal_text}");
-    assert!(!proposal_text.contains("section #section/proposals \"Match lines\""), "{proposal_text}");
+    assert!(
+        proposal_text.contains("meta=\"Hand entered · 25 Nov\""),
+        "{proposal_text}"
+    );
+    assert!(
+        !proposal_text.contains("section #section/proposals \"Match lines\""),
+        "{proposal_text}"
+    );
 
     // Merely opening suggestions leaves the hand-entered item available for explicit review.
     let candidates = tap(&handle, &hand_list, &format!("hand/{HAND}"));
@@ -236,7 +247,10 @@ fn matching_pages_candidates_and_waits_for_explicit_member_confirmation() {
         candidate_text.contains("figure \"Hand entered · 25 Nov\" \"Coffee shop · -$12.50\""),
         "the hand entry heads the page in its own card: {candidate_text}"
     );
-    assert!(!candidate_text.contains("hand/selected"), "{candidate_text}");
+    assert!(
+        !candidate_text.contains("hand/selected"),
+        "{candidate_text}"
+    );
     assert!(
         !candidate_text.contains("section #section/candidates \"Possible matches\""),
         "{candidate_text}"
