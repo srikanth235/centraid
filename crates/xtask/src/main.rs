@@ -17,9 +17,9 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 
 mod artifact;
+mod assist_drift;
 mod ci;
 mod copy_rules;
-mod data_pin;
 mod ddl_rules;
 mod design_approve;
 mod design_boards;
@@ -140,40 +140,17 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
-    /// Write the model record (`crates/assist/model.json`, #1188): the file this release
-    /// ships by Hugging Face URL at a commit, its size and SHA-256 (read from the file you
-    /// name), the runtime's tool-catalogue and prompt hashes, and its score. The record that
-    /// stood becomes `previous` unless `--replace`. Nothing is fetched.
-    ModelPin {
-        /// `https://huggingface.co/<repo>/resolve/<commit>/<file>`: a commit, never a branch.
-        #[arg(long, requires_all = ["file", "tools_mode"])]
-        url: Option<String>,
-        /// The local copy of that exact file.
-        #[arg(long, requires = "url")]
-        file: Option<PathBuf>,
-        /// The catalogue the model learned: sig, s2, compact or full.
-        #[arg(long, requires = "url")]
-        tools_mode: Option<String>,
-        /// The score it earned, 0 to 1.
-        #[arg(long, requires = "url")]
-        score: Option<f64>,
-        /// Do not keep the standing record as `previous`.
-        #[arg(long, requires = "url")]
-        replace: bool,
-        /// The adapter made for the base the record then pins (a commit URL, as for the base).
-        /// Written beside `current`, against its SHA-256 and the runtime's hashes. Given alone it
-        /// leaves the base untouched; given with a new base it is the adapter for that base.
-        #[arg(long, requires = "adapter_file")]
-        adapter_url: Option<String>,
-        /// The local copy of the adapter file.
-        #[arg(long, requires = "adapter_url")]
-        adapter_file: Option<PathBuf>,
-        /// The adapter's score, 0 to 1.
-        #[arg(long, requires = "adapter_url")]
-        adapter_score: Option<f64>,
-        /// Remove the adapter: the release ships the stock model alone.
-        #[arg(long, conflicts_with = "adapter_url")]
-        no_adapter: bool,
+    /// Write the v0 unified bundle manifest (`crates/assist/model.json`): base, mmproj,
+    /// and optional LoRA adapter with embedded GGUF lineage, validated against `PROTOCOL_HASH`.
+    /// Nothing is fetched or uploaded.
+    ModelPin(Box<ModelPinArgs>),
+    /// Compare live `centraid_assist::manifest::{PROTOCOL_HASH, CATALOG_HASH}` against
+    /// `crates/assist/model.json` and print zero-shot vs trained/drifted status.
+    AssistDrift {
+        /// Fail with non-zero exit when a pinned adapter's `trained_catalog_hash` differs from
+        /// the live `CATALOG_HASH`.
+        #[arg(long)]
+        strict: bool,
     },
     /// Print the repository root every path-based rule will scan.
     ///
@@ -202,6 +179,61 @@ enum Command {
         #[arg(long)]
         explain: bool,
     },
+}
+
+#[derive(clap::Args)]
+struct ModelPinArgs {
+    /// Base GGUF commit-pinned Hugging Face URL.
+    #[arg(long, requires = "file")]
+    url: Option<String>,
+    /// Local copy of the base GGUF file.
+    #[arg(long, requires = "url")]
+    file: Option<PathBuf>,
+    /// Vision projector (mmproj) commit-pinned Hugging Face URL.
+    #[arg(long, requires = "mmproj_file")]
+    mmproj_url: Option<String>,
+    /// Local copy of the mmproj GGUF file.
+    #[arg(long, requires = "mmproj_url")]
+    mmproj_file: Option<PathBuf>,
+    /// LoRA adapter commit-pinned Hugging Face URL.
+    #[arg(long, requires = "adapter_file")]
+    adapter_url: Option<String>,
+    /// Local copy of the adapter GGUF file.
+    #[arg(long, requires = "adapter_url")]
+    adapter_file: Option<PathBuf>,
+    /// Override `dataset_tag` (otherwise read from GGUF `centraid.dataset_tag`).
+    #[arg(long, requires = "adapter_url")]
+    dataset_tag: Option<String>,
+    /// Override `dataset_sha256` (otherwise read from GGUF `centraid.dataset_sha256`).
+    #[arg(long, requires = "adapter_url")]
+    dataset_sha256: Option<String>,
+    /// Override `heldout_tag` (otherwise read from GGUF `centraid.heldout_tag`).
+    #[arg(long, requires = "adapter_url")]
+    heldout_tag: Option<String>,
+    /// Override `trained_catalog_hash` (otherwise read from GGUF or live `CATALOG_HASH`).
+    #[arg(long, requires = "adapter_url")]
+    trained_catalog_hash: Option<String>,
+    /// Override `git_commit` (otherwise read from GGUF `centraid.git_commit`).
+    #[arg(long, requires = "adapter_url")]
+    git_commit: Option<String>,
+    /// Override training seed (otherwise read from GGUF `centraid.seed`).
+    #[arg(long, requires = "adapter_url")]
+    seed: Option<u64>,
+    /// Optional eval ID exact-match score (0..=1).
+    #[arg(long, requires_all = ["adapter_url", "eval_unseen_em", "eval_schema_mutation_em"])]
+    eval_id_em: Option<f64>,
+    /// Optional eval unseen exact-match score (0..=1).
+    #[arg(long, requires_all = ["adapter_url", "eval_id_em", "eval_schema_mutation_em"])]
+    eval_unseen_em: Option<f64>,
+    /// Optional eval zero-retrain schema-mutation exact-match score (0..=1).
+    #[arg(long, requires_all = ["adapter_url", "eval_id_em", "eval_unseen_em"])]
+    eval_schema_mutation_em: Option<f64>,
+    /// Remove the adapter: ship base + mmproj zero-shot.
+    #[arg(long, conflicts_with = "adapter_url")]
+    no_adapter: bool,
+    /// Retain the standing `current` bundle in `compatible` when rotating base weights.
+    #[arg(long, requires = "url")]
+    keep_compatible: bool,
 }
 
 #[derive(Subcommand)]
@@ -451,40 +483,73 @@ fn main() -> ExitCode {
                 false
             }
         },
-        Command::ModelPin {
-            url,
-            file,
-            tools_mode,
-            score,
-            replace,
-            adapter_url,
-            adapter_file,
-            adapter_score,
-            no_adapter,
-        } => match model_pin::run(
-            &root,
-            &model_pin::Pin {
-                base: match (&url, &file, &tools_mode) {
-                    (Some(url), Some(file), Some(tools_mode)) => Some(model_pin::Base {
-                        url,
-                        file,
-                        tools_mode,
-                        score,
-                        replace,
-                    }),
-                    _ => None,
-                },
-                adapter: match (&adapter_url, &adapter_file) {
-                    (Some(url), Some(file)) => Some(model_pin::AdapterPin {
-                        url,
-                        file,
-                        score: adapter_score,
-                    }),
-                    _ => None,
-                },
+        Command::ModelPin(args) => {
+            let ModelPinArgs {
+                url,
+                file,
+                mmproj_url,
+                mmproj_file,
+                adapter_url,
+                adapter_file,
+                dataset_tag,
+                dataset_sha256,
+                heldout_tag,
+                trained_catalog_hash,
+                git_commit,
+                seed,
+                eval_id_em,
+                eval_unseen_em,
+                eval_schema_mutation_em,
                 no_adapter,
-            },
-        ) {
+                keep_compatible,
+            } = *args;
+            let eval = match (eval_id_em, eval_unseen_em, eval_schema_mutation_em) {
+                (Some(id_em), Some(unseen_em), Some(schema_mutation_em)) => {
+                    Some(centraid_assist::bundle::AdapterEval {
+                        id_em,
+                        unseen_em,
+                        schema_mutation_em,
+                    })
+                }
+                _ => None,
+            };
+            match model_pin::run(
+                &root,
+                &model_pin::Pin {
+                    base: match (&url, &file) {
+                        (Some(url), Some(file)) => Some(model_pin::AssetInput { url, file }),
+                        _ => None,
+                    },
+                    mmproj: match (&mmproj_url, &mmproj_file) {
+                        (Some(url), Some(file)) => Some(model_pin::AssetInput { url, file }),
+                        _ => None,
+                    },
+                    adapter: match (&adapter_url, &adapter_file) {
+                        (Some(url), Some(file)) => Some(model_pin::AdapterInput {
+                            url,
+                            file,
+                            dataset_tag: dataset_tag.as_deref(),
+                            dataset_sha256: dataset_sha256.as_deref(),
+                            heldout_tag: heldout_tag.as_deref(),
+                            trained_catalog_hash: trained_catalog_hash.as_deref(),
+                            git_commit: git_commit.as_deref(),
+                            seed,
+                            eval,
+                        }),
+                        _ => None,
+                    },
+                    no_adapter,
+                    keep_compatible,
+                },
+            ) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("xtask: {error:#}");
+                    false
+                }
+            }
+        }
+        Command::AssistDrift { strict } => match assist_drift::run(&root, strict) {
             Ok(()) => true,
             Err(error) => {
                 eprintln!("xtask: {error:#}");

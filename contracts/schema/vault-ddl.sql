@@ -38,13 +38,13 @@ CREATE INDEX contact_point_by_value ON contact_point(kind, normalized, person_id
 CREATE UNIQUE INDEX contact_point_preferred ON contact_point(person_id, kind) WHERE preferred = 1;
 
 -- index container_by_color on container
-CREATE INDEX container_by_color ON container(color) WHERE color IS NOT NULL;
+CREATE INDEX container_by_color       ON container(color) WHERE color IS NOT NULL;
 
--- index container_by_cover on container
-CREATE INDEX container_by_cover ON container(cover) WHERE cover IS NOT NULL;
+-- index container_by_cover_photo on container
+CREATE INDEX container_by_cover_photo ON container(cover_photo_id) WHERE cover_photo_id IS NOT NULL;
 
 -- index container_by_kind on container
-CREATE INDEX container_by_kind  ON container(kind, id);
+CREATE INDEX container_by_kind        ON container(kind, id);
 
 -- index derivative_by_out on derivative
 CREATE INDEX derivative_by_out ON derivative(out) WHERE out IS NOT NULL;
@@ -62,10 +62,13 @@ CREATE INDEX edge_label   ON edge(label_id) WHERE label_id <> x'';
 CREATE INDEX edge_order   ON edge(from_id, rel, position) WHERE position IS NOT NULL;
 
 -- index edge_reverse on edge
-CREATE INDEX edge_reverse ON edge(rel, to_id, from_id, label_id);
+CREATE INDEX edge_reverse ON edge(to_id, rel, from_id, label_id);
 
 -- index entity_archived on entity
 CREATE INDEX entity_archived   ON entity(kind, archived_at, id) WHERE archived_at IS NOT NULL;
+
+-- index entity_by_arrival on entity
+CREATE INDEX entity_by_arrival ON entity(arrived_via, kind) WHERE arrived_via IS NOT NULL;
 
 -- index entity_by_created on entity
 CREATE INDEX entity_by_created ON entity(kind, created_at, id);
@@ -144,6 +147,9 @@ CREATE INDEX locker_item_field_by_item ON locker_item_field(item_id, position, i
 
 -- index locker_item_field_by_key on locker_item_field
 CREATE INDEX locker_item_field_by_key  ON locker_item_field(key_id) WHERE key_id IS NOT NULL;
+
+-- index locker_item_field_by_type_key on locker_item_field
+CREATE INDEX locker_item_field_by_type_key ON locker_item_field(item_type, field_key);
 
 -- index locker_item_field_by_url on locker_item_field
 CREATE INDEX locker_item_field_by_url ON locker_item_field(value_text COLLATE NOCASE) WHERE kind = 'url';
@@ -280,6 +286,9 @@ CREATE INDEX revision_blob_by_blob ON revision_blob(blob);
 -- index revision_by_origin on revision
 CREATE INDEX revision_by_origin ON revision(origin_id) WHERE origin_id IS NOT NULL;
 
+-- index rule_by_account on rule
+CREATE INDEX rule_by_account ON rule(account_id) WHERE account_id IS NOT NULL;
+
 -- index rule_by_category on rule
 CREATE INDEX rule_by_category ON rule(category_id);
 
@@ -288,6 +297,9 @@ CREATE INDEX source_by_entity ON source(entity_id) WHERE entity_id IS NOT NULL;
 
 -- index source_by_seen on source
 CREATE INDEX source_by_seen ON source(system, seen_at, id);
+
+-- index source_fingerprint_by_fp on source_fingerprint
+CREATE INDEX source_fingerprint_by_fp ON source_fingerprint(fingerprint, source_id);
 
 -- index source_key on source
 CREATE UNIQUE INDEX source_key    ON source(origin_id, external_id, ifnull(device_id, ''));
@@ -322,14 +334,14 @@ CREATE INDEX touch_by_start ON touch(starts, id);
 -- index touch_by_type on touch
 CREATE INDEX touch_by_type  ON touch(type_id);
 
+-- index transfer_by_inflow on transfer
+CREATE INDEX transfer_by_inflow ON transfer(inflow_id);
+
 -- index txn_by_account_day on txn
 CREATE INDEX txn_by_account_day ON txn(account_id, posted_on, id);
 
 -- index txn_by_day on txn
 CREATE INDEX txn_by_day         ON txn(posted_on, id);
-
--- index txn_by_transfer_peer on txn
-CREATE UNIQUE INDEX txn_by_transfer_peer ON txn(transfer_peer_id) WHERE transfer_peer_id IS NOT NULL;
 
 -- index txn_hand_by_account on txn
 CREATE INDEX txn_hand_by_account ON txn(account_id, posted_on, id) WHERE entered = 'hand';
@@ -446,14 +458,14 @@ CREATE TABLE contact_point (
 
 -- table container on container
 CREATE TABLE container (
-  id       BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind     TEXT NOT NULL,
-  kind_domain TEXT GENERATED ALWAYS AS ('container_kind') VIRTUAL,
-  color    TEXT,
-  color_domain TEXT GENERATED ALWAYS AS ('palette') VIRTUAL,
-  icon     TEXT CHECK (icon IS NULL OR length(trim(icon)) > 0),
-  cover    BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (cover IS NULL OR length(cover) = 32),
-  position REAL NOT NULL DEFAULT 0,
+  id             BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind           TEXT NOT NULL,
+  kind_domain    TEXT GENERATED ALWAYS AS ('container_kind') VIRTUAL,
+  color          TEXT,
+  color_domain   TEXT GENERATED ALWAYS AS ('palette') VIRTUAL,
+  icon           TEXT CHECK (icon IS NULL OR length(trim(icon)) > 0),
+  cover_photo_id BLOB REFERENCES photo(id) ON DELETE SET NULL CHECK (cover_photo_id IS NULL OR length(cover_photo_id) = 16),
+  position       REAL NOT NULL DEFAULT 0,
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (kind, kind_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   FOREIGN KEY (color, color_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
@@ -497,7 +509,7 @@ CREATE TABLE edge (
   to_id      BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(to_id) = 16),
   label_id   BLOB NOT NULL DEFAULT x'' CHECK (length(label_id) IN (0, 16)),
   position   REAL,
-  anchor     TEXT CHECK (anchor IS NULL OR (json_valid(anchor) AND json_type(anchor) = 'object' AND json_type(anchor, '$.v') = 'integer' AND json_extract(anchor, '$.v') >= 1)),
+  anchor     TEXT CHECK (anchor IS NULL OR (json_valid(anchor) AND json_type(anchor) IS 'object' AND json_type(anchor, '$.v') IS 'integer' AND coalesce(json_extract(anchor, '$.v'), 0) >= 1)),
   created_at INTEGER NOT NULL CHECK (created_at >= 0),
   PRIMARY KEY (from_id, rel, to_id, label_id),
   CHECK (from_id <> to_id)
@@ -529,6 +541,9 @@ CREATE TABLE entity (
   parent_kind TEXT,
   created_at INTEGER NOT NULL CHECK (created_at >= 0),
   updated_at INTEGER NOT NULL CHECK (updated_at >= 0),
+  -- Monotonic concurrency version bumped on every committed mutation (including folded autosaves,
+  -- child edits, and undo) so stale editors never overwrite newer work.
+  edit_version INTEGER NOT NULL DEFAULT 0 CHECK (edit_version >= 0),
   deleted_at INTEGER CHECK (deleted_at IS NULL OR deleted_at >= 0),
   purge_at   INTEGER CHECK (purge_at IS NULL OR purge_at >= 0),
   -- A13: the holder whose trash took this row with it; NULL when it was trashed on its own. A restore
@@ -621,6 +636,18 @@ CREATE TABLE home_shape (
   PRIMARY KEY (kind, home_kind)
 ) STRICT, WITHOUT ROWID;
 
+-- table locker_builtin_field on locker_builtin_field
+CREATE TABLE locker_builtin_field (
+  item_type        TEXT NOT NULL,
+  item_type_domain TEXT GENERATED ALWAYS AS ('locker_type') VIRTUAL,
+  field_key        TEXT NOT NULL CHECK (length(field_key) > 0),
+  kind             TEXT NOT NULL CHECK (kind IN ('text','sealed','url','date','otp','file')),
+  single           INTEGER NOT NULL CHECK (single IN (0, 1)),
+  PRIMARY KEY (item_type, field_key),
+  UNIQUE (item_type, field_key, kind, single),
+  FOREIGN KEY (item_type, item_type_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
+) STRICT, WITHOUT ROWID;
+
 -- table locker_item on locker_item
 CREATE TABLE locker_item (
   id          BLOB PRIMARY KEY CHECK (length(id) = 16),
@@ -632,6 +659,7 @@ CREATE TABLE locker_item (
   -- it does not move the entity's `updated_at` and makes no revision. (I3: `password_set_at` and
   -- `memo` are gone: a secret's age is `locker_item_field.value_set_at`, the memo is the `notes` field.)
   last_used_at INTEGER CHECK (last_used_at IS NULL OR last_used_at >= 0),
+  UNIQUE (id, type),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (type, type_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
@@ -639,14 +667,14 @@ CREATE TABLE locker_item (
 -- table locker_item_field on locker_item_field
 CREATE TABLE locker_item_field (
   id           BLOB PRIMARY KEY CHECK (length(id) = 16),
-  item_id      BLOB NOT NULL REFERENCES locker_item(id) ON DELETE CASCADE CHECK (length(item_id) = 16),
+  item_id      BLOB NOT NULL CHECK (length(item_id) = 16),
+  item_type    TEXT NOT NULL,
   field_key    TEXT CHECK (field_key IS NULL OR length(field_key) > 0),
   single       INTEGER NOT NULL DEFAULT 0 CHECK (single IN (0,1)),
   claimed      INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0,1)),
   section      TEXT NOT NULL DEFAULT '',
   label        TEXT NOT NULL,
-  kind         TEXT NOT NULL,
-  kind_domain  TEXT GENERATED ALWAYS AS ('locker_field_kind') VIRTUAL,
+  kind         TEXT NOT NULL CHECK (kind IN ('text','sealed','url','date','otp','file')),
   value_text   TEXT,
   value_sealed TEXT,
   value_blob   BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (value_blob IS NULL OR length(value_blob) = 32),
@@ -658,12 +686,13 @@ CREATE TABLE locker_item_field (
   dated        INTEGER GENERATED ALWAYS AS (CASE WHEN kind = 'date' THEN 1 END) VIRTUAL,
   UNIQUE (id, item_id),
   UNIQUE (id, dated),
-  FOREIGN KEY (kind, kind_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (item_id, item_type) REFERENCES locker_item(id, type) ON DELETE CASCADE ON UPDATE CASCADE,
+  FOREIGN KEY (item_type, field_key) REFERENCES locker_builtin_field(item_type, field_key) ON DELETE NO ACTION,
   CHECK ((kind IN ('sealed','otp','file')) = (value_sealed IS NOT NULL)),
   CHECK ((kind IN ('sealed','otp','file')) = (key_id IS NOT NULL)),
   CHECK ((kind IN ('sealed','otp','file')) = (value_set_at IS NOT NULL)),
   CHECK ((kind = 'file') = (value_blob IS NOT NULL)),
-  CHECK (kind IN ('text','url','date') OR value_text IS NULL),
+  CHECK (kind NOT IN ('sealed','otp','file') OR value_text IS NULL),
   CHECK (kind <> 'date' OR date(value_text) IS value_text),
   CHECK (single = 0 OR field_key IS NOT NULL),
   CHECK (claimed = 0 OR (kind = 'text' AND value_text IS NOT NULL))
@@ -693,15 +722,17 @@ CREATE TABLE locker_key (
 
 -- table measurement on measurement
 CREATE TABLE measurement (
-  person_id BLOB NOT NULL REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
-  day       TEXT NOT NULL CHECK (date(day) IS day),
-  metric    TEXT NOT NULL,
-  cadence   TEXT GENERATED ALWAYS AS ('total') VIRTUAL,
-  value     REAL NOT NULL CHECK (value >= 0),
-  origin_id BLOB REFERENCES origin(id) ON DELETE NO ACTION CHECK (origin_id IS NULL OR length(origin_id) = 16),
-  stated    REAL CHECK (stated IS NULL OR stated >= 0),
+  person_id    BLOB NOT NULL REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
+  day          TEXT NOT NULL CHECK (date(day) IS day),
+  metric       TEXT NOT NULL,
+  cadence      TEXT GENERATED ALWAYS AS ('total') VIRTUAL,
+  manual_value REAL CHECK (manual_value IS NULL OR manual_value >= 0),
+  stated_value REAL CHECK (stated_value IS NULL OR stated_value >= 0),
+  value        REAL GENERATED ALWAYS AS (COALESCE(manual_value, stated_value)) VIRTUAL,
+  origin_id    BLOB REFERENCES origin(id) ON DELETE NO ACTION CHECK (origin_id IS NULL OR length(origin_id) = 16),
   PRIMARY KEY (person_id, day, metric),
-  CHECK ((origin_id IS NULL) = (stated IS NULL)),
+  CHECK (manual_value IS NOT NULL OR stated_value IS NOT NULL),
+  CHECK ((origin_id IS NULL) = (stated_value IS NULL)),
   FOREIGN KEY (metric, cadence) REFERENCES health_metric(code, cadence) ON DELETE NO ACTION
 ) STRICT, WITHOUT ROWID;
 
@@ -721,8 +752,7 @@ CREATE TABLE message (
   ordinal        INTEGER NOT NULL CHECK (ordinal >= 0),
   role           TEXT NOT NULL CHECK (role IN ('user','assistant')),
   text           TEXT NOT NULL,
-  outcome        TEXT NOT NULL,
-  outcome_domain TEXT GENERATED ALWAYS AS ('message_outcome') VIRTUAL,
+  outcome        TEXT NOT NULL CHECK (outcome IN ('sent','answered','stopped','refused','proposed','applied','dismissed','stale','failed')),
   refusal        TEXT,
   refusal_domain TEXT GENERATED ALWAYS AS ('message_refusal') VIRTUAL,
   notice         TEXT,
@@ -733,7 +763,6 @@ CREATE TABLE message (
   CHECK ((role = 'user') = (outcome = 'sent')),
   CHECK ((outcome = 'refused') = (refusal IS NOT NULL)),
   CHECK (role = 'assistant' OR notice IS NULL),
-  FOREIGN KEY (outcome, outcome_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   FOREIGN KEY (refusal, refusal_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   FOREIGN KEY (notice, notice_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
@@ -743,14 +772,12 @@ CREATE TABLE message_attachment (
   thread_id   BLOB NOT NULL CHECK (length(thread_id) = 16),
   ordinal     INTEGER NOT NULL,
   position    REAL NOT NULL CHECK (position >= 0),
-  form        TEXT NOT NULL,
-  form_domain TEXT GENERATED ALWAYS AS ('message_attachment_form') VIRTUAL,
+  form        TEXT NOT NULL CHECK (form IN ('photo','document','image')),
   label       TEXT,
   entity_id   BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (entity_id IS NULL OR length(entity_id) = 16),
   thumb       BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (thumb IS NULL OR length(thumb) = 32),
   PRIMARY KEY (thread_id, ordinal, position),
   FOREIGN KEY (thread_id, ordinal) REFERENCES message(thread_id, ordinal) ON DELETE CASCADE,
-  FOREIGN KEY (form, form_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   CHECK ((form = 'image') = (thumb IS NOT NULL)),
   CHECK ((form = 'image') = (label IS NOT NULL)),
   CHECK (form <> 'image' OR entity_id IS NULL)
@@ -831,7 +858,7 @@ CREATE TABLE origin (
   fills      BLOB CHECK (fills IS NULL OR length(fills) = 16),
   fills_kind TEXT,
   cursor     TEXT,
-  config     TEXT CHECK (config IS NULL OR (json_valid(config) AND json_type(config) = 'object' AND json_type(config, '$.v') = 'integer' AND json_extract(config, '$.v') >= 1)),
+  config     TEXT CHECK (config IS NULL OR (json_valid(config) AND json_type(config) IS 'object' AND json_type(config, '$.v') IS 'integer' AND coalesce(json_extract(config, '$.v'), 0) >= 1)),
   created_at INTEGER NOT NULL CHECK (created_at >= 0),
   -- Stop following RETIRES an origin instead of deleting it: it keeps its `fills` and its sources,
   -- so following the same `ref` again finds them. A retired origin is followed by nobody.
@@ -1020,6 +1047,7 @@ CREATE TABLE revision_blob (
 CREATE TABLE rule (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
   match_mode    TEXT NOT NULL CHECK (match_mode IN ('is','contains','matches')),
+  account_id    BLOB REFERENCES account(id) ON DELETE CASCADE CHECK (account_id IS NULL OR length(account_id) = 16),
   match_text    TEXT NOT NULL CHECK (length(trim(match_text)) > 0),
   min_minor     INTEGER CHECK (min_minor IS NULL OR min_minor >= 0),
   max_minor     INTEGER CHECK (max_minor IS NULL OR max_minor >= 0),
@@ -1049,7 +1077,7 @@ CREATE TABLE source (
   device_id   TEXT CHECK (device_id IS NULL OR length(trim(device_id)) > 0),
   entity_id   BLOB CHECK (entity_id IS NULL OR length(entity_id) = 16),
   entity_kind TEXT,
-  stated      TEXT NOT NULL CHECK (json_valid(stated)),
+  stated      TEXT CHECK (stated IS NULL OR json_valid(stated)),
   stated_title TEXT,
   seen_at     INTEGER NOT NULL CHECK (seen_at >= 0),
   -- When the follower trashed the row because its record left a complete read: the trash it may
@@ -1059,9 +1087,18 @@ CREATE TABLE source (
   FOREIGN KEY (origin_id, system) REFERENCES origin(id, system) ON DELETE NO ACTION,
   FOREIGN KEY (system, bound)     REFERENCES origin_system(code, on_device) ON DELETE NO ACTION,
   FOREIGN KEY (system, entity_kind) REFERENCES source_shape(system, entity_kind) ON DELETE NO ACTION,
-  FOREIGN KEY (entity_id, entity_kind) REFERENCES entity(id, kind) ON DELETE SET NULL,
-  CHECK ((entity_id IS NULL) = (entity_kind IS NULL))
+  FOREIGN KEY (entity_id, entity_kind) REFERENCES entity(id, kind) ON DELETE NO ACTION,
+  CHECK ((entity_id IS NULL) = (entity_kind IS NULL)),
+  CHECK ((entity_id IS NULL) = (stated IS NULL)),
+  CHECK (entity_id IS NOT NULL OR (stated_title IS NULL AND gone_at IS NULL))
 ) STRICT;
+
+-- table source_fingerprint on source_fingerprint
+CREATE TABLE source_fingerprint (
+  source_id   BLOB NOT NULL REFERENCES source(id) ON DELETE CASCADE CHECK (length(source_id) = 16),
+  fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 32),
+  PRIMARY KEY (source_id, fingerprint)
+) STRICT, WITHOUT ROWID;
 
 -- table source_shape on source_shape
 CREATE TABLE source_shape (
@@ -1112,9 +1149,10 @@ CREATE TABLE task_section (
 
 -- table thread on thread
 CREATE TABLE thread (
-  id    BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind  TEXT GENERATED ALWAYS AS ('thread') VIRTUAL,
-  scope TEXT,
+  id           BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind         TEXT GENERATED ALWAYS AS ('thread') VIRTUAL,
+  scope        TEXT,
+  turn_context BLOB,
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 
@@ -1132,6 +1170,14 @@ CREATE TABLE touch (
   FOREIGN KEY (type_id, type_kind) REFERENCES entity(id, kind) ON DELETE NO ACTION
 ) STRICT;
 
+-- table transfer on transfer
+CREATE TABLE transfer (
+  outflow_id BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(outflow_id) = 16),
+  inflow_id  BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(inflow_id) = 16),
+  PRIMARY KEY (outflow_id, inflow_id),
+  CHECK (outflow_id <> inflow_id)
+) STRICT, WITHOUT ROWID;
+
 -- table txn on txn
 CREATE TABLE txn (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
@@ -1144,10 +1190,8 @@ CREATE TABLE txn (
   memo          TEXT,
   original_amount_minor INTEGER,
   original_currency     TEXT CHECK (original_currency IS NULL OR (length(original_currency) = 3 AND original_currency GLOB '[A-Z][A-Z][A-Z]')),
-  transfer_peer_id      BLOB REFERENCES txn(id) ON DELETE SET NULL CHECK (transfer_peer_id IS NULL OR length(transfer_peer_id) = 16),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
-  CHECK ((original_amount_minor IS NULL) = (original_currency IS NULL)),
-  CHECK (transfer_peer_id IS NULL OR transfer_peer_id <> id)
+  CHECK ((original_amount_minor IS NULL) = (original_currency IS NULL))
 ) STRICT;
 
 -- table txn_match_dismissal on txn_match_dismissal
@@ -1186,6 +1230,8 @@ CREATE TABLE vault (
   written_at INTEGER CHECK (written_at IS NULL OR written_at >= 0),
   -- Stamped once on the first non-starter member write so first-item checks are O(1).
   first_member_item_at INTEGER CHECK (first_member_item_at IS NULL OR first_member_item_at >= 0),
+  -- Vault-local random key for keyed tombstone suppression fingerprints (`source_fingerprint`).
+  match_secret BLOB NOT NULL CHECK (length(match_secret) = 32),
   FOREIGN KEY (self_id, self_kind) REFERENCES entity(id, kind) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
@@ -1215,6 +1261,18 @@ CREATE TABLE workout (
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (type_id, type_kind) REFERENCES entity(id, kind) ON DELETE NO ACTION
 ) STRICT;
+
+-- trigger container_cover_is_album_member_on_insert on container
+CREATE TRIGGER container_cover_is_album_member_on_insert BEFORE INSERT ON container
+  WHEN new.cover_photo_id IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM edge WHERE from_id = new.id AND rel = 'contains' AND to_id = new.cover_photo_id)
+  BEGIN SELECT RAISE(ABORT, 'an album cover must be a photograph in that album'); END;
+
+-- trigger container_cover_is_album_member_on_update on container
+CREATE TRIGGER container_cover_is_album_member_on_update BEFORE UPDATE OF cover_photo_id ON container
+  WHEN new.cover_photo_id IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM edge WHERE from_id = new.id AND rel = 'contains' AND to_id = new.cover_photo_id)
+  BEGIN SELECT RAISE(ABORT, 'an album cover must be a photograph in that album'); END;
 
 -- trigger edge_anchor_needs_an_anchored_shape on edge
 CREATE TRIGGER edge_anchor_needs_an_anchored_shape BEFORE UPDATE OF anchor ON edge
@@ -1261,6 +1319,11 @@ CREATE TRIGGER edge_position_needs_an_ordered_shape BEFORE UPDATE OF position ON
        AND (s.to_kind   = t.kind OR (s.to_kind   = '*' AND tk.linkable = 1)))
   BEGIN SELECT RAISE(ABORT, 'this edge cannot keep a place in a list'); END;
 
+-- trigger edge_remove_clears_album_cover on edge
+CREATE TRIGGER edge_remove_clears_album_cover AFTER DELETE ON edge
+  WHEN old.rel = 'contains'
+  BEGIN UPDATE container SET cover_photo_id = NULL WHERE id = old.from_id AND cover_photo_id = old.to_id; END;
+
 -- trigger entity_home_is_acyclic on entity
 CREATE TRIGGER entity_home_is_acyclic BEFORE UPDATE OF parent_id ON entity
   WHEN new.parent_id IS NOT NULL
@@ -1277,6 +1340,34 @@ CREATE TRIGGER entity_home_is_acyclic BEFORE UPDATE OF parent_id ON entity
 -- trigger entity_kind_is_fixed on entity
 CREATE TRIGGER entity_kind_is_fixed BEFORE UPDATE OF id, kind ON entity
   BEGIN SELECT RAISE(ABORT, 'an entity''s id and kind never change'); END;
+
+-- trigger entity_kind_rules_on_insert on entity
+CREATE TRIGGER entity_kind_rules_on_insert BEFORE INSERT ON entity
+  BEGIN
+    SELECT RAISE(ABORT, 'this kind needs a home')
+     WHERE new.parent_id IS NULL
+       AND EXISTS (SELECT 1 FROM entity_kind WHERE code = new.kind AND may_be_top = 0);
+    SELECT RAISE(ABORT, 'this kind carries no name')
+     WHERE length(trim(new.title)) > 0
+       AND EXISTS (SELECT 1 FROM entity_kind WHERE code = new.kind AND may_be_named = 0);
+    SELECT RAISE(ABORT, 'this kind needs a name')
+     WHERE length(trim(new.title)) = 0
+       AND EXISTS (SELECT 1 FROM entity_kind WHERE code = new.kind AND may_be_unnamed = 0);
+  END;
+
+-- trigger entity_kind_rules_on_update on entity
+CREATE TRIGGER entity_kind_rules_on_update BEFORE UPDATE OF title, parent_id ON entity
+  BEGIN
+    SELECT RAISE(ABORT, 'this kind needs a home')
+     WHERE new.parent_id IS NULL
+       AND EXISTS (SELECT 1 FROM entity_kind WHERE code = new.kind AND may_be_top = 0);
+    SELECT RAISE(ABORT, 'this kind carries no name')
+     WHERE length(trim(new.title)) > 0
+       AND EXISTS (SELECT 1 FROM entity_kind WHERE code = new.kind AND may_be_named = 0);
+    SELECT RAISE(ABORT, 'this kind needs a name')
+     WHERE length(trim(new.title)) = 0
+       AND EXISTS (SELECT 1 FROM entity_kind WHERE code = new.kind AND may_be_unnamed = 0);
+  END;
 
 -- trigger entity_not_born_in_a_trash on entity
 CREATE TRIGGER entity_not_born_in_a_trash BEFORE INSERT ON entity
@@ -1302,10 +1393,36 @@ CREATE TRIGGER event_edit_clears_its_snooze AFTER UPDATE OF starts, ends, timing
     OR new.zone IS NOT old.zone OR new.rule IS NOT old.rule
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND snoozed_until IS NOT NULL; END;
 
+-- trigger event_with_occurrences_keeps_rule_and_timing on event
+CREATE TRIGGER event_with_occurrences_keeps_rule_and_timing BEFORE UPDATE OF rule, timing ON event
+  WHEN (new.rule IS NULL OR new.timing IS NOT old.timing)
+   AND EXISTS (SELECT 1 FROM occurrence WHERE series_id = old.id)
+  BEGIN SELECT RAISE(ABORT, 'an event with occurrence exceptions cannot drop its repeat rule or change timing'); END;
+
 -- trigger locker_date_edit_clears_its_snooze on locker_item_field
 CREATE TRIGGER locker_date_edit_clears_its_snooze AFTER UPDATE OF value_text ON locker_item_field
   WHEN new.kind = 'date' AND new.value_text IS NOT old.value_text
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE field_id = new.id AND snoozed_until IS NOT NULL; END;
+
+-- trigger locker_item_field_matches_builtin_on_insert on locker_item_field
+CREATE TRIGGER locker_item_field_matches_builtin_on_insert BEFORE INSERT ON locker_item_field
+  WHEN new.field_key IS NOT NULL
+   AND NOT EXISTS (
+     SELECT 1 FROM locker_builtin_field b
+      WHERE b.item_type = new.item_type AND b.field_key = new.field_key
+        AND b.kind = new.kind AND b.single = new.single
+   )
+  BEGIN SELECT RAISE(ABORT, 'a built-in Locker field must match its type''s storage kind and cardinality'); END;
+
+-- trigger locker_item_field_matches_builtin_on_update on locker_item_field
+CREATE TRIGGER locker_item_field_matches_builtin_on_update BEFORE UPDATE OF item_type, field_key, kind, single ON locker_item_field
+  WHEN new.field_key IS NOT NULL
+   AND NOT EXISTS (
+     SELECT 1 FROM locker_builtin_field b
+      WHERE b.item_type = new.item_type AND b.field_key = new.field_key
+        AND b.kind = new.kind AND b.single = new.single
+   )
+  BEGIN SELECT RAISE(ABORT, 'a built-in Locker field must match its type''s storage kind and cardinality'); END;
 
 -- trigger mention_target_is_linkable on mention
 CREATE TRIGGER mention_target_is_linkable BEFORE INSERT ON mention
@@ -1332,6 +1449,72 @@ CREATE TRIGGER message_outcome_settles_once BEFORE UPDATE OF outcome ON message
      WHERE old.outcome <> 'proposed';
     SELECT RAISE(ABORT, 'a proposal settles as applied, dismissed, stale or failed')
      WHERE new.outcome NOT IN ('applied','dismissed','stale','failed');
+  END;
+
+-- trigger occurrence_series_and_interval_on_insert on occurrence
+CREATE TRIGGER occurrence_series_and_interval_on_insert BEFORE INSERT ON occurrence
+  BEGIN
+    SELECT RAISE(ABORT, 'an occurrence exception belongs to a repeating event')
+     WHERE NOT EXISTS (SELECT 1 FROM event e WHERE e.id = new.series_id AND e.rule IS NOT NULL);
+    SELECT RAISE(ABORT, 'original_start must match the series timing')
+     WHERE EXISTS (
+       SELECT 1 FROM event e WHERE e.id = new.series_id AND NOT (
+         (e.timing = 'zoned' AND strftime('%Y-%m-%dT%H:%M:%fZ', new.original_start) IS new.original_start)
+         OR (e.timing = 'floating' AND strftime('%Y-%m-%dT%H:%M', new.original_start) IS new.original_start)
+         OR (e.timing = 'all-day' AND date(new.original_start) IS new.original_start)
+       ));
+    SELECT RAISE(ABORT, 'occurrence starts must match its effective timing')
+     WHERE new.starts IS NOT NULL AND EXISTS (
+       SELECT 1 FROM event e WHERE e.id = new.series_id AND NOT (
+         (COALESCE(new.timing, e.timing) = 'zoned' AND strftime('%Y-%m-%dT%H:%M:%fZ', new.starts) IS new.starts)
+         OR (COALESCE(new.timing, e.timing) = 'floating' AND strftime('%Y-%m-%dT%H:%M', new.starts) IS new.starts)
+         OR (COALESCE(new.timing, e.timing) = 'all-day' AND date(new.starts) IS new.starts)
+       ));
+    SELECT RAISE(ABORT, 'occurrence ends must match its effective timing')
+     WHERE new.ends IS NOT NULL AND EXISTS (
+       SELECT 1 FROM event e WHERE e.id = new.series_id AND NOT (
+         (COALESCE(new.timing, e.timing) = 'zoned' AND strftime('%Y-%m-%dT%H:%M:%fZ', new.ends) IS new.ends)
+         OR (COALESCE(new.timing, e.timing) = 'floating' AND strftime('%Y-%m-%dT%H:%M', new.ends) IS new.ends)
+         OR (COALESCE(new.timing, e.timing) = 'all-day' AND date(new.ends) IS new.ends)
+       ));
+    SELECT RAISE(ABORT, 'occurrence ends cannot precede its effective start')
+     WHERE new.ends IS NOT NULL AND EXISTS (
+       SELECT 1 FROM event e WHERE e.id = new.series_id
+         AND (new.starts IS NOT NULL OR new.timing IS NULL OR new.timing = e.timing)
+         AND new.ends < COALESCE(new.starts, new.original_start));
+  END;
+
+-- trigger occurrence_series_and_interval_on_update on occurrence
+CREATE TRIGGER occurrence_series_and_interval_on_update BEFORE UPDATE ON occurrence
+  BEGIN
+    SELECT RAISE(ABORT, 'an occurrence exception belongs to a repeating event')
+     WHERE NOT EXISTS (SELECT 1 FROM event e WHERE e.id = new.series_id AND e.rule IS NOT NULL);
+    SELECT RAISE(ABORT, 'original_start must match the series timing')
+     WHERE EXISTS (
+       SELECT 1 FROM event e WHERE e.id = new.series_id AND NOT (
+         (e.timing = 'zoned' AND strftime('%Y-%m-%dT%H:%M:%fZ', new.original_start) IS new.original_start)
+         OR (e.timing = 'floating' AND strftime('%Y-%m-%dT%H:%M', new.original_start) IS new.original_start)
+         OR (e.timing = 'all-day' AND date(new.original_start) IS new.original_start)
+       ));
+    SELECT RAISE(ABORT, 'occurrence starts must match its effective timing')
+     WHERE new.starts IS NOT NULL AND EXISTS (
+       SELECT 1 FROM event e WHERE e.id = new.series_id AND NOT (
+         (COALESCE(new.timing, e.timing) = 'zoned' AND strftime('%Y-%m-%dT%H:%M:%fZ', new.starts) IS new.starts)
+         OR (COALESCE(new.timing, e.timing) = 'floating' AND strftime('%Y-%m-%dT%H:%M', new.starts) IS new.starts)
+         OR (COALESCE(new.timing, e.timing) = 'all-day' AND date(new.starts) IS new.starts)
+       ));
+    SELECT RAISE(ABORT, 'occurrence ends must match its effective timing')
+     WHERE new.ends IS NOT NULL AND EXISTS (
+       SELECT 1 FROM event e WHERE e.id = new.series_id AND NOT (
+         (COALESCE(new.timing, e.timing) = 'zoned' AND strftime('%Y-%m-%dT%H:%M:%fZ', new.ends) IS new.ends)
+         OR (COALESCE(new.timing, e.timing) = 'floating' AND strftime('%Y-%m-%dT%H:%M', new.ends) IS new.ends)
+         OR (COALESCE(new.timing, e.timing) = 'all-day' AND date(new.ends) IS new.ends)
+       ));
+    SELECT RAISE(ABORT, 'occurrence ends cannot precede its effective start')
+     WHERE new.ends IS NOT NULL AND EXISTS (
+       SELECT 1 FROM event e WHERE e.id = new.series_id
+         AND (new.starts IS NOT NULL OR new.timing IS NULL OR new.timing = e.timing)
+         AND new.ends < COALESCE(new.starts, new.original_start));
   END;
 
 -- trigger person_date_edit_clears_its_snooze on person_date
@@ -1454,6 +1637,37 @@ CREATE TRIGGER task_without_a_due_has_no_reminders AFTER UPDATE OF due ON task
   WHEN new.due IS NULL
   BEGIN DELETE FROM reminder WHERE entity_id = new.id; END;
 
+-- trigger transfer_legs_are_valid_on_insert on transfer
+CREATE TRIGGER transfer_legs_are_valid_on_insert BEFORE INSERT ON transfer
+  BEGIN
+    SELECT RAISE(ABORT, 'a transaction can belong to at most one transfer')
+     WHERE EXISTS (SELECT 1 FROM transfer WHERE outflow_id = new.inflow_id OR inflow_id = new.outflow_id);
+    SELECT RAISE(ABORT, 'a transfer joins a negative outflow and a positive inflow on distinct accounts')
+     WHERE NOT EXISTS (
+       SELECT 1 FROM txn o JOIN txn i ON i.id = new.inflow_id
+        WHERE o.id = new.outflow_id
+          AND o.amount_minor < 0
+          AND i.amount_minor > 0
+          AND o.account_id <> i.account_id);
+  END;
+
+-- trigger transfer_legs_are_valid_on_update on transfer
+CREATE TRIGGER transfer_legs_are_valid_on_update BEFORE UPDATE ON transfer
+  BEGIN
+    SELECT RAISE(ABORT, 'a transaction can belong to at most one transfer')
+     WHERE EXISTS (
+       SELECT 1 FROM transfer
+        WHERE (outflow_id = new.inflow_id OR inflow_id = new.outflow_id)
+          AND NOT (outflow_id = old.outflow_id AND inflow_id = old.inflow_id));
+    SELECT RAISE(ABORT, 'a transfer joins a negative outflow and a positive inflow on distinct accounts')
+     WHERE NOT EXISTS (
+       SELECT 1 FROM txn o JOIN txn i ON i.id = new.inflow_id
+        WHERE o.id = new.outflow_id
+          AND o.amount_minor < 0
+          AND i.amount_minor > 0
+          AND o.account_id <> i.account_id);
+  END;
+
 -- trigger txn_entered_only_becomes_a_statement on txn
 CREATE TRIGGER txn_entered_only_becomes_a_statement BEFORE UPDATE OF entered ON txn
   WHEN new.entered <> old.entered AND NOT (old.entered = 'hand' AND new.entered = 'statement')
@@ -1461,8 +1675,10 @@ CREATE TRIGGER txn_entered_only_becomes_a_statement BEFORE UPDATE OF entered ON 
 
 -- trigger txn_in_a_transfer_keeps_its_account_and_direction on txn
 CREATE TRIGGER txn_in_a_transfer_keeps_its_account_and_direction BEFORE UPDATE OF account_id, amount_minor ON txn
-  WHEN old.transfer_peer_id IS NOT NULL
-   AND (new.account_id IS NOT old.account_id OR (new.amount_minor < 0) IS NOT (old.amount_minor < 0))
+  WHEN EXISTS (SELECT 1 FROM transfer WHERE outflow_id = old.id OR inflow_id = old.id)
+   AND (new.account_id IS NOT old.account_id
+        OR (new.amount_minor < 0) IS NOT (old.amount_minor < 0)
+        OR new.amount_minor = 0)
   BEGIN SELECT RAISE(ABORT, 'a line in a transfer keeps its account and its direction: unlink the transfer first'); END;
 
 -- trigger txn_match_dismissal_is_a_hand_line_against_a_statement_line on txn_match_dismissal

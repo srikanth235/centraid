@@ -56,7 +56,14 @@ public class MainActivity : FragmentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val open = AppSession.current.value ?: return
-        open.scope.launch { open.screens.memoryWarning() }
+        open.scope.launch {
+            open.screens.memoryWarning()
+            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+            ) {
+                open.unloadAssistModel()
+            }
+        }
     }
 
     /** A clipboard read denied while the window was unfocused is retried when it becomes visible. */

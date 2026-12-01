@@ -746,6 +746,14 @@ private fun CalendarMonthView(
                                     maxLines = 1,
                                 )
                             }
+                            Spacer(Modifier.height(4.dp))
+                            // One neutral dot, never a calendar's colour (owner, 2026-12-01, D12).
+                            Box(
+                                Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (day.dot_hue_keys.isEmpty()) Color.Transparent else Surface.meta),
+                            )
                         }
                     }
                     repeat(7 - week.size) {
@@ -962,7 +970,7 @@ private fun CalendarTimedBlock(
                 )
             }
             if (!compact && !isShort && item.needs_reply) {
-                KitBadge(label = KitWords.CALENDAR_STATE_NEEDS_REPLY, state = StateColor.Amber)
+                KitBadge(label = KitWords.CALENDAR_STATE_TENTATIVE, state = StateColor.Amber)
             }
         }
     }
@@ -1094,7 +1102,7 @@ private fun CalendarItemRow(
         if (item.overdue && !item.done) {
             KitBadge(label = KitWords.CALENDAR_STATE_OVERDUE, state = StateColor.Red)
         } else if (item.needs_reply) {
-            KitBadge(label = KitWords.CALENDAR_STATE_NEEDS_REPLY, state = StateColor.Amber)
+            KitBadge(label = KitWords.CALENDAR_STATE_TENTATIVE, state = StateColor.Amber)
         }
     }
 }

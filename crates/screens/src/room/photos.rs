@@ -387,16 +387,18 @@ fn releasable_batch(door: &dyn Door) -> Result<Vec<wire::Releasable>, String> {
 }
 
 fn acknowledge_released(door: &dyn Door, items: &[wire::Releasable]) -> Result<u32, String> {
-    let mut hashes = items
+    let locators = items
         .iter()
-        .map(|item| item.content_hash.clone())
-        .collect::<Vec<_>>();
-    hashes.sort();
-    hashes.dedup();
+        .map(|item| wire::ReleasedLocator {
+            content_hash: item.content_hash.clone(),
+            os_ref: item.os_ref.clone(),
+        })
+        .collect();
     let response = door
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Released(wire::ReleasedRequest {
-                content_hash: hashes,
+                locators,
+                ..Default::default()
             })),
         })
         .map_err(|_| words::free_up_space_failed(EN))?;
@@ -1362,14 +1364,14 @@ impl RoomScreen for PhotoViewer {
             let add = blocks::action(
                 &mut b.sel,
                 "fact/labels/add",
-                &words::label_add(EN),
+                &words::tag_add(EN),
                 "Plus",
                 organize,
             );
             let spoken = if titles.is_empty() {
-                words::fact_labels(EN)
+                words::fact_tags(EN)
             } else {
-                format!("{}: {}", words::fact_labels(EN), titles.join(" · "))
+                format!("{}: {}", words::fact_tags(EN), titles.join(" · "))
             };
             details_blocks.push(blocks::tags(
                 &mut b.sel,
@@ -2913,104 +2915,12 @@ impl RoomScreen for ShelfPage {
 
 struct PlacesList {
     loaded: usize,
-    map: bool,
 }
 
 impl Default for PlacesList {
     fn default() -> Self {
-        Self {
-            loaded: 50,
-            map: false,
-        }
+        Self { loaded: 50 }
     }
-}
-
-/// One area of the map: where it stands, its places and its photos.
-#[derive(Debug, Clone, PartialEq)]
-struct MapArea {
-    x_milli: u32,
-    y_milli: u32,
-    weight_milli: u32,
-    photos: i64,
-    /// Its most photographed place, which names the area and opens from it.
-    lead: usize,
-}
-
-/// The member's own coordinates projected onto a plate of three columns and two rows, with no
-/// basemap and no request to anyone: each place falls in one of six areas by where it stands
-/// among the others, west to east and north to south. `places` is `(lat, lon, photos)`.
-fn map_areas(places: &[(f64, f64, i64)]) -> Vec<MapArea> {
-    let finite: Vec<usize> = (0..places.len())
-        .filter(|&i| places[i].0.is_finite() && places[i].1.is_finite())
-        .collect();
-    let Some(&first) = finite.first() else {
-        return Vec::new();
-    };
-    let (mut min_lat, mut max_lat) = (places[first].0, places[first].0);
-    let (mut min_lon, mut max_lon) = (places[first].1, places[first].1);
-    for &i in &finite {
-        min_lat = min_lat.min(places[i].0);
-        max_lat = max_lat.max(places[i].0);
-        min_lon = min_lon.min(places[i].1);
-        max_lon = max_lon.max(places[i].1);
-    }
-    let spread = |value: f64, low: f64, high: f64| {
-        if (high - low).abs() < f64::EPSILON {
-            0.5
-        } else {
-            (value - low) / (high - low)
-        }
-    };
-    let mut areas = std::collections::BTreeMap::<(u32, u32), Vec<usize>>::new();
-    for &i in &finite {
-        let x = spread(places[i].1, min_lon, max_lon);
-        let y = 1.0 - spread(places[i].0, min_lat, max_lat);
-        let column = if x < 1.0 / 3.0 {
-            0
-        } else if x < 2.0 / 3.0 {
-            1
-        } else {
-            2
-        };
-        areas
-            .entry((u32::from(y >= 0.5), column))
-            .or_default()
-            .push(i);
-    }
-    let flat_west_east = (max_lon - min_lon).abs() < f64::EPSILON;
-    let flat_north_south = (max_lat - min_lat).abs() < f64::EPSILON;
-    let mut out: Vec<MapArea> = areas
-        .into_iter()
-        .filter_map(|((row, column), members)| {
-            let lead = *members
-                .iter()
-                .max_by_key(|&&i| (places[i].2, usize::MAX - i))?;
-            Some(MapArea {
-                x_milli: if flat_west_east {
-                    500
-                } else {
-                    (column * 2 + 1) * 1000 / 6
-                },
-                y_milli: if flat_north_south {
-                    500
-                } else {
-                    (row * 2 + 1) * 1000 / 4
-                },
-                weight_milli: 0,
-                photos: members.iter().map(|&i| places[i].2).sum(),
-                lead,
-            })
-        })
-        .collect();
-    let heaviest = out.iter().map(|area| area.photos).max().unwrap_or(0);
-    for area in &mut out {
-        area.weight_milli = if heaviest <= 0 {
-            1000
-        } else {
-            ((area.photos as f64).sqrt() / (heaviest as f64).sqrt() * 1000.0).round() as u32
-        };
-    }
-    out
 }
 
 impl RoomScreen for PlacesList {
@@ -3060,82 +2970,7 @@ impl RoomScreen for PlacesList {
                 .ready(content)
                 .build();
         }
-        content.push(blocks::choice_block(blocks::choice(
-            &mut b.sel,
-            "places/view",
-            &words::places_view(EN),
-            wire::RoomChoiceStyle::Segmented,
-            false,
-            vec![
-                blocks::option("cards", &words::places_cards(EN), !self.map),
-                blocks::option("map", &words::places_map(EN), self.map),
-            ],
-            "view",
-        )));
-        if self.map {
-            let pinned: Vec<(usize, (f64, f64, i64))> = answer
-                .rows
-                .iter()
-                .enumerate()
-                .filter_map(|(i, place)| {
-                    let count = tally(&place.id).map_or(0, |tally| tally.count);
-                    Some((i, (place.lat?, place.lon?, count)))
-                })
-                .collect();
-            let coordinates: Vec<(f64, f64, i64)> = pinned.iter().map(|(_, at)| *at).collect();
-            let areas = map_areas(&coordinates);
-            if areas.is_empty() {
-                content.push(blocks::empty(
-                    glyph("MapPin", "photos"),
-                    &words::places_map_empty_title(EN),
-                    &words::places_map_empty_body(EN),
-                    None,
-                ));
-            } else {
-                let mut spots = Vec::new();
-                let mut lines = Vec::new();
-                for area in &areas {
-                    let place = &answer.rows[pinned[area.lead].0];
-                    let open = Handler::Open(format!("photos/place/{}", place.id));
-                    let photos = words::photos_count(EN, area.photos as u64);
-                    let line = fill(
-                        &words::places_area_line(EN),
-                        &[("place", &place.title), ("photos", &photos)],
-                    );
-                    spots.push(wire::RoomPhotoShelf {
-                        selector_id: b.sel.on(format!("map/{}", place.id), open.clone()),
-                        title: place.title.clone(),
-                        count_label: area.photos.to_string(),
-                        glyph: Some(glyph("MapPin", "photos")),
-                        a11y_label: line.clone(),
-                        spot_x_milli: area.x_milli,
-                        spot_y_milli: area.y_milli,
-                        weight_milli: area.weight_milli,
-                        ..Default::default()
-                    });
-                    lines.push(
-                        blocks::row(&mut b.sel, &format!("area/{}", place.id), &line, open)
-                            .into_block(),
-                    );
-                }
-                let mut plate = blocks::photo_shelves(spots);
-                if let Some(wire::room_block::Kind::PhotoShelves(shelves)) = plate.kind.as_mut() {
-                    shelves.layout = wire::RoomPhotoShelvesLayout::Map as i32;
-                    shelves.north_label = words::places_north(EN);
-                }
-                content.push(plate);
-                content.push(blocks::prose(&words::places_map_note(EN)));
-                content.push(
-                    blocks::section(&mut b.sel, "section/areas", "")
-                        .blocks(lines)
-                        .into_block(),
-                );
-            }
-            let unpinned = answer.rows.len() - pinned.len();
-            if unpinned > 0 {
-                content.push(blocks::prose(&words::places_unpinned(EN, unpinned as u64)));
-            }
-        } else if !answer.rows.is_empty() {
+        if !answer.rows.is_empty() {
             let cards: Vec<_> = answer
                 .rows
                 .iter()
@@ -3199,12 +3034,6 @@ impl RoomScreen for PlacesList {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if tag == "view" {
-            if let Input::Option(view) = input {
-                self.map = view == "map";
-            }
-            return Outcome::default();
-        }
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
@@ -4259,41 +4088,6 @@ impl RoomScreen for EmptyTrashConfirm {
             };
         }
         Outcome::default()
-    }
-}
-
-#[cfg(test)]
-mod map_tests {
-    use super::map_areas;
-
-    #[test]
-    fn places_fall_into_six_areas_west_to_east_and_north_to_south() {
-        let areas = map_areas(&[
-            (13.0, 77.0, 9),
-            (12.0, 80.0, 1),
-            (12.1, 79.9, 3),
-            (f64::NAN, 1.0, 50),
-        ]);
-        let spots: Vec<(u32, u32, i64)> = areas
-            .iter()
-            .map(|area| (area.x_milli, area.y_milli, area.photos))
-            .collect();
-        assert_eq!(spots, [(166, 250, 9), (833, 750, 4)]);
-        assert_eq!(areas[0].lead, 0);
-        assert_eq!(
-            areas[1].lead, 2,
-            "the area is named by its most photographed place"
-        );
-        assert_eq!(areas[0].weight_milli, 1000);
-        assert_eq!(areas[1].weight_milli, 667);
-    }
-
-    #[test]
-    fn no_coordinates_draw_no_area_and_one_spot_stands_in_the_middle() {
-        assert!(map_areas(&[]).is_empty());
-        let lone = map_areas(&[(51.5, -0.1, 0)]);
-        assert_eq!((lone[0].x_milli, lone[0].y_milli), (500, 500));
-        assert_eq!(lone[0].weight_milli, 1000);
     }
 }
 

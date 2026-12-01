@@ -549,11 +549,11 @@ impl DocsList {
             .labels
             .iter()
             .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")));
-        let label_name = label_on.map_or_else(|| words::label_any(EN), |(_, title)| title.clone());
+        let label_name = label_on.map_or_else(|| words::tag_any(EN), |(_, title)| title.clone());
         let mut labels = vec![choice(
             &mut b.sel,
             "label/any",
-            &words::label_any(EN),
+            &words::tag_any(EN),
             label_on.is_none(),
         )];
         for (id, title) in &self.labels {
@@ -601,7 +601,7 @@ impl DocsList {
                         group(
                             &mut b.sel,
                             "filter/label",
-                            &fill(&words::filter_label(EN), &[("value", &label_name)]),
+                            &fill(&words::filter_tag(EN), &[("value", &label_name)]),
                             labels,
                         ),
                     ],
@@ -2033,7 +2033,7 @@ impl RoomScreen for DocDetail {
         {
             let titles: Vec<&str> = labels.rows.iter().map(|tag| tag.title.as_str()).collect();
             facts.push(blocks::fact(
-                &words::fact_labels(EN),
+                &words::fact_tags(EN),
                 &titles.join(" · "),
                 wire::RoomFactKind::Text,
             ));

@@ -38,10 +38,18 @@ CREATE TABLE gateway (
   sample_checked      INTEGER NOT NULL DEFAULT 0 CHECK (sample_checked >= 0),
   sample_of           INTEGER NOT NULL DEFAULT 0 CHECK (sample_of >= 0),
   manifest_unreadable INTEGER NOT NULL DEFAULT 0 CHECK (manifest_unreadable IN (0, 1)),
+  discovery_slot      INTEGER CHECK (discovery_slot IS NULL OR discovery_slot BETWEEN 0 AND 7),
+  discovery_dirty     INTEGER NOT NULL DEFAULT 1 CHECK (discovery_dirty IN (0, 1)),
+  discovery_published_ms INTEGER CHECK (discovery_published_ms IS NULL OR discovery_published_ms >= 0),
+  claim_owed          INTEGER NOT NULL DEFAULT 0 CHECK (claim_owed IN (0, 1)),
+  checked_ms          INTEGER CHECK (checked_ms IS NULL OR checked_ms >= 0),
+  checked_head        BLOB CHECK (checked_head IS NULL OR length(checked_head) = 32),
+  checked_bytes       INTEGER NOT NULL DEFAULT 0 CHECK (checked_bytes >= 0),
   CHECK ((conf IS NULL) = (conf_ms IS NULL)),
   CHECK ((troot IS NULL) = (troot_ms IS NULL)),
   CHECK ((oroot IS NULL) = (oroot_ms IS NULL))
 ) STRICT;
+CREATE UNIQUE INDEX gateway_discovery_slot ON gateway(discovery_slot) WHERE discovery_slot IS NOT NULL;
 
 -- The tree nodes of every root a gateway's `conf`, `troot` or `oroot` names, the newest snapshot
 -- and the snapshots retention keeps. A node is a pure function of its content, so its plaintext
@@ -59,25 +67,30 @@ CREATE TABLE staged (
   size INTEGER NOT NULL CHECK (size >= 0)
 ) STRICT, WITHOUT ROWID;
 
--- Where a hash's bytes are on this device: the app's own content store, or the OS photo library,
--- under an identifier only the shell resolves. The blobs door reads it to locate an original.
+-- Where a hash's bytes are on this device: the app's own content store, or one or more OS photo
+-- library assets under identifiers only the shell resolves. Multiple locators per hash are kept
+-- so removing one duplicate asset leaves the remaining locator(s) available.
 CREATE TABLE local_bytes (
-  hash   BLOB PRIMARY KEY CHECK (length(hash) = 32),
+  seq    INTEGER PRIMARY KEY AUTOINCREMENT,
+  hash   BLOB NOT NULL CHECK (length(hash) = 32),
   source TEXT NOT NULL CHECK (source IN ('os', 'store')),
-  ref    TEXT CHECK ((source = 'os') = (ref IS NOT NULL AND ref <> '')),
-  edited INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1) AND (edited = 0 OR source = 'os'))
+  ref    TEXT NOT NULL DEFAULT '' CHECK ((source = 'os') = (ref <> '')),
+  edited INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1) AND (edited = 0 OR source = 'os')),
+  UNIQUE (hash, source, ref)
 ) STRICT;
+CREATE INDEX local_bytes_by_hash ON local_bytes(hash, seq DESC);
 
 -- The sealed chunk refs of a content blob (class 2 = thumbnails, class 3 = originals), kept so
 -- OS-only originals, freed-up cloud-only blobs, and toggled video exclusions keep their refs
 -- without re-reading local bytes (spec §5).
 CREATE TABLE blob_chunk (
-  hash   BLOB    NOT NULL CHECK (length(hash) = 32),
-  class  INTEGER NOT NULL CHECK (class IN (2, 3)),
-  idx    INTEGER NOT NULL CHECK (idx >= 0),
-  name   BLOB    NOT NULL CHECK (length(name) = 32),
-  digest BLOB    NOT NULL CHECK (length(digest) = 32),
-  len    INTEGER NOT NULL CHECK (len > 0),
+  hash    BLOB    NOT NULL CHECK (length(hash) = 32),
+  class   INTEGER NOT NULL CHECK (class IN (2, 3)),
+  idx     INTEGER NOT NULL CHECK (idx >= 0),
+  name    BLOB    NOT NULL CHECK (length(name) = 32),
+  digest  BLOB    NOT NULL CHECK (length(digest) = 32),
+  len     INTEGER NOT NULL CHECK (len > 0),
+  profile INTEGER NOT NULL DEFAULT 0 CHECK (profile IN (0, 1)),
   PRIMARY KEY (hash, class, idx)
 ) STRICT, WITHOUT ROWID;
 
@@ -114,4 +127,13 @@ CREATE TABLE undone (
   name       BLOB NOT NULL CHECK (length(name) = 32),
   until_ms   INTEGER NOT NULL,
   PRIMARY KEY (gateway_id, name)
+) STRICT, WITHOUT ROWID;
+
+-- Divergent offline checkpoints preserved when a previously unreachable gateway reconnects:
+-- retention keeps every object reachable from these roots until explicitly cleared.
+CREATE TABLE pinned_checkpoint (
+  gateway_id TEXT NOT NULL REFERENCES gateway (gateway_id) ON DELETE CASCADE,
+  root_name  BLOB NOT NULL CHECK (length(root_name) = 32),
+  noted_ms   INTEGER NOT NULL CHECK (noted_ms >= 0),
+  PRIMARY KEY (gateway_id, root_name)
 ) STRICT, WITHOUT ROWID;

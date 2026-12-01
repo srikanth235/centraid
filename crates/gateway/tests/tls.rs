@@ -1,11 +1,10 @@
 //! iroh mutual-TLS `EndpointId` authentication, `endpoint.key` persistence,
 //! short pairing codes, and 24-words-only encrypted discovery (#1080).
 
-use centraid_gateway::client::pkarr::build_txt_packet;
-use centraid_gateway::client::{Client, ClientError, ConnectionPath, Destination};
+use centraid_gateway::client::pkarr::{build_discovery_slot_packet_with_nonce, build_txt_packet};
+use centraid_gateway::client::{Client, ClientError, ConnectionPath, Destination, SelectedPath};
 use centraid_gateway::rules::discovery::{
-    DISCOVERY_VERSION, DiscoveryGateway, DiscoveryRecord, discovery_sign_seed, open_discovery,
-    seal_discovery,
+    DISCOVERY_VERSION, DiscoverySlot, open_discovery_slot, seal_discovery_slot, slot_public_key,
 };
 use centraid_gateway::rules::ids::GatewayId;
 use centraid_gateway::rules::short_code::ShortCode;
@@ -37,9 +36,11 @@ async fn iroh_authenticates_endpoint_id_and_refuses_wrong_peer_id() {
 
     // Correct EndpointId succeeds and uses a direct path.
     let phone = gateway.first_contact();
+    assert_eq!(phone.selected_path(), SelectedPath::Unknown);
     let info = phone.info().await.expect("authenticates real EndpointId");
     assert_eq!(info.gateway_id, gateway.endpoint_id);
     assert_eq!(phone.connection_path(), Some(ConnectionPath::Direct));
+    assert_eq!(phone.selected_path(), SelectedPath::Direct);
 
     // Wrong EndpointId at the exact same address is refused as Untrusted.
     let wrong_key = iroh::SecretKey::from_bytes(&[0x42; 32]);
@@ -66,8 +67,8 @@ async fn iroh_authenticates_endpoint_id_and_refuses_wrong_peer_id() {
     restarted.shutdown().await;
 }
 
-/// SHORT PAIRING CODES AND 24-WORDS-ONLY DISCOVERY ENVELOPES seal/open cleanly
-/// and pack into signed Pkarr DNS packets.
+/// SHORT PAIRING CODES AND 24-WORDS-ONLY DISCOVERY SLOTS seal/open cleanly
+/// and pack into signed Pkarr DNS packets under the 1,000-byte budget.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn short_code_and_discovery_envelopes_round_trip_with_real_gateway_payload() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -87,30 +88,28 @@ async fn short_code_and_discovery_envelopes_round_trip_with_real_gateway_payload
         .expect("signs Pkarr packet");
     assert_eq!(packet.public_key().to_bytes(), code.rendezvous_public_key());
 
-    // 24-words-only discovery record round-trip.
+    // 24-words-only CD2 discovery slot round-trip.
     let k_backup = [0x9a; 32];
-    let record = DiscoveryRecord {
+    let slot = DiscoverySlot {
         v: DISCOVERY_VERSION,
+        slot: 0,
         updated_ms: 1_800_000_000_000,
-        gateways: vec![DiscoveryGateway {
-            gw: gateway.endpoint_id,
-            relay: gateway.relay_url.clone(),
-            addrs: vec![gateway.addr.to_string()],
-            label: Some("Home Box".to_owned()),
-        }],
+        active: true,
+        gw: gateway.endpoint_id,
+        relay_custom: false,
+        relay: gateway.relay_url.clone(),
+        addrs: vec![gateway.addr.to_string()],
     };
-    let sealed_disc = seal_discovery(&k_backup, [0x33; 24], &record);
-    assert_eq!(open_discovery(&k_backup, &sealed_disc), Ok(record));
-    let disc_packet = build_txt_packet(
-        &discovery_sign_seed(&k_backup),
-        "_centraid-discovery",
-        &sealed_disc,
-        3600,
-    )
-    .expect("signs discovery Pkarr packet");
+    let sealed_disc = seal_discovery_slot(&k_backup, [0x33; 24], &slot).expect("seals slot");
+    assert_eq!(
+        open_discovery_slot(&k_backup, 0, &sealed_disc),
+        Ok(slot.clone())
+    );
+    let disc_packet = build_discovery_slot_packet_with_nonce(&k_backup, [0x33; 24], &slot, None)
+        .expect("signs discovery Pkarr packet");
     assert_eq!(
         disc_packet.public_key().to_bytes(),
-        centraid_gateway::rules::discovery::discovery_public_key(&k_backup)
+        slot_public_key(&k_backup, 0)
     );
 
     gateway.shutdown().await;

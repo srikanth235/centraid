@@ -117,7 +117,8 @@ fn back_up_lose_everything_restore_in_the_order_of_r3_and_prove_it() {
             "integrity_check",
             "header",
             "schema",
-            "census"
+            "census",
+            "semantic"
         ]
     );
     assert!(records.ranges > 2);

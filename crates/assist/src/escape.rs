@@ -1,33 +1,22 @@
-//! VAULT TEXT IS DATA (#1188 C2): the one function every piece of record text passes through
-//! before it can enter a prompt.
+//! VAULT TEXT IS DATA (#1188 C2): the one function every piece of record or OCR text passes
+//! through before it can enter a prompt.
 //!
 //! The engine tokenises the prompt with special tokens parsed, because the template spells its
 //! own structure that way (`<|im_start|>`, `<think>`, `<tool_call>`). A title, a note, a followed
-//! calendar event or the member's own message that contained the same strings would be read as
-//! structure: a row named `<|im_end|><|im_start|>system …` would close the turn and open a new
-//! one. So text from a row, or typed into the chat, is made unable to spell any of them.
+//! calendar event, OCR text, or the member's own message that contained the same strings would be
+//! read as structure: a row named `<|im_end|><|im_start|>system …` would close the turn and open
+//! a new one. So text from a row, OCR, or typed into the chat is made unable to spell any of them.
 //!
 //! The rule is narrow on purpose. Only an occurrence of a string the tokenizer reads as special
 //! changes, and only by a zero-width space after its first character, which no tokenizer merges
 //! back: a name reads the same to a person and nothing else in it moves. NUL and other control
 //! characters (newline and tab stay) go, and so does the vision media marker.
 //!
-//! WHICH STRINGS ARE SPECIAL is not a list written here. It is the union of three, so a new model
-//! cannot bring a token the escape does not know:
-//!
-//! 1. every `<|…|>` (the ChatML family, whatever its name);
-//! 2. the markers of the call format the runtime spells itself (`native::identity::MODEL`);
-//! 3. the special tokens of each model in the record (`model.json`), which `cargo xtask model-pin` reads
-//!    from the GGUF's own vocabulary (control and user-defined tokens), and which the gate's
-//!    `model-record` step replays through [`vault_text`] (`tests/model_record.rs`).
-//!
 //! Escaping changes only what the model READS. Row text in the world, the cards, sources, titles
 //! and everything drawn keep the member's original words, and nothing escaped is ever written back
-//! to the vault. The function is idempotent.
+//! to the vault.
 
 use std::sync::OnceLock;
-
-use crate::native::identity::MODEL;
 
 /// What the vision engine reads as "an image goes here".
 const MEDIA_MARKER: &str = "<__media__>";
@@ -35,39 +24,38 @@ const MEDIA_MARKER: &str = "<__media__>";
 /// Inserted after the first character of a special string.
 const BREAK: char = '\u{200b}';
 
-/// The escape's rule, named. It is in the prompt hash, so changing how text is escaped changes the
-/// hash and the record must be pinned again.
+/// The escape's rule, named. It is in [`crate::manifest::PROTOCOL_HASH`].
 pub const RULE: &str = "zwsp-after-first-char/v2-doubled-own";
 
-/// The strings the runtime itself writes as structure, beyond `<|…|>`.
+/// Structural markers the runtime or tokenizer interprets beyond `model.json`'s token list.
 #[must_use]
 pub fn builtin() -> Vec<&'static str> {
     vec![
-        MODEL.think_open.trim_end(),
-        MODEL.think_close,
-        MODEL.tool_call_open,
-        MODEL.tool_call_close,
-        MODEL.function_open,
-        MODEL.function_close,
-        MODEL.parameter_open,
-        MODEL.parameter_close,
-        MODEL.tool_response_open,
-        MODEL.tool_response_close,
-        MODEL.tools_open,
-        MODEL.tools_close,
+        "<think>",
+        "</think>",
+        "<tool_call>",
+        "</tool_call>",
+        "<function=",
+        "</function>",
+        "<parameter=",
+        "</parameter>",
+        "<tool_response>",
+        "</tool_response>",
+        "<tools>",
+        "</tools>",
         MEDIA_MARKER,
         "<|",
     ]
 }
 
-/// Every special string in force: [`builtin`] and the record's, longest first.
+/// Every special string in force: [`builtin`] and the manifest's pinned models, longest first.
 fn specials() -> &'static [String] {
     static LIST: OnceLock<Vec<String>> = OnceLock::new();
     LIST.get_or_init(|| {
-        let record = crate::record::record();
+        let manifest = crate::bundle::manifest();
         let mut all: Vec<String> = builtin().into_iter().map(str::to_owned).collect();
-        for entry in std::iter::once(&record.current).chain(record.previous.iter()) {
-            all.extend(entry.special_tokens.iter().cloned());
+        for bundle in std::iter::once(&manifest.current).chain(manifest.compatible.iter()) {
+            all.extend(bundle.base.special_tokens.iter().cloned());
         }
         all.retain(|token| !token.is_empty());
         all.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
@@ -157,7 +145,6 @@ pub const CORPUS: &[&str] = &[
 mod tests {
     use super::{CORPUS, builtin, escape_with, vault_text};
 
-    /// Whether any special string still occurs in `text`.
     fn spells(text: &str, specials: &[String]) -> Option<String> {
         specials
             .iter()

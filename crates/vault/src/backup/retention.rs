@@ -164,14 +164,17 @@ pub fn collect(env: &Env<'_>, store: &dyn Store) -> Result<Collected> {
     if let Some((newest, _)) = env.state.device()?.newest {
         roots.insert(newest);
     }
+    for pinned in env.state.pinned_checkpoints(&id)? {
+        roots.insert(pinned);
+    }
     let mut keep_names: BTreeSet<Name> = env.state.undone_names(&id, env.now_ms)?;
     let mut visited_nodes: BTreeSet<Name> = BTreeSet::new();
     for name in &roots {
         // The root's own ref: from the cache, or resealed from what the gateway holds.
         let reference = match env.state.get_node(name)? {
-            Some(plaintext) => sealed::seal(env.keys, Class::Records, &plaintext)?.reference(),
+            Some(plaintext) => sealed::records_ref(env.keys, name, &plaintext)?,
             None => match source.plaintext(name)? {
-                Some(plaintext) => sealed::seal(env.keys, Class::Records, &plaintext)?.reference(),
+                Some(plaintext) => sealed::records_ref(env.keys, name, &plaintext)?,
                 None => {
                     return Ok(Collected::Doubt(format!(
                         "the kept root {name} will not open"

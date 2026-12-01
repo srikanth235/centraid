@@ -1063,6 +1063,7 @@ message RoomCalendarItem {
   string hue_key = 8;
   bool done = 9;
   bool overdue = 10;
+  // A tentative event: the canvas draws it dashed amber.
   bool needs_reply = 11;
   string a11y_label = 12;
   // The finished second line: the place or the calendar ("Café Lume", "Errands"). `time_label` is the span.
@@ -1169,12 +1170,12 @@ message RoomPhotoViewer {
   string close_selector_id = 14;
 }
 
-// Shelf cards (PartPhotoShelves): albums and pinned shelves in a sideways strip, places as cards or a map.
+// Shelf cards (PartPhotoShelves): albums and pinned shelves in a sideways strip, places as cards.
 message RoomPhotoShelves {
   repeated RoomPhotoShelf shelves = 1;
   RoomPhotoShelvesLayout layout = 2;
-  // MAP: the mark for north at the plate's top corner ("N").
-  string north_label = 3;
+  reserved 3;
+  reserved "north_label";
 }
 
 enum RoomPhotoShelvesLayout {
@@ -1182,8 +1183,8 @@ enum RoomPhotoShelvesLayout {
   ROOM_PHOTO_SHELVES_LAYOUT_UNSPECIFIED = 0;
   // Cover cards two to a row (Places' Cards).
   ROOM_PHOTO_SHELVES_LAYOUT_GRID = 1;
-  // A private plate with no basemap: each shelf a square at its `spot`, wearing its count (Places' Map).
-  ROOM_PHOTO_SHELVES_LAYOUT_MAP = 2;
+  reserved 2;
+  reserved "ROOM_PHOTO_SHELVES_LAYOUT_MAP";
 }
 
 message RoomPhotoShelf {
@@ -1197,11 +1198,8 @@ message RoomPhotoShelf {
   string a11y_label = 6;
   // A link under the count ("Name this place").
   RoomAction action = 7;
-  // MAP: where the shelf stands on the plate, 0 to 1000 from the left and from the top (north up).
-  uint32 spot_x_milli = 8;
-  uint32 spot_y_milli = 9;
-  // MAP: its photos as a share of the most photographed shelf's, 0 to 1000; a heavier square is larger.
-  uint32 weight_milli = 10;
+  reserved 8 to 10;
+  reserved "spot_x_milli", "spot_y_milli", "weight_milli";
 }
 
 // Health's metric cards (PartHealthMetrics): wide cards one under another, then small tiles two

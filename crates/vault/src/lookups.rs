@@ -14,7 +14,7 @@ use crate::error::Result;
 /// Every lookup table of the baseline, and the shape tables that are vocabularies like them
 /// (`edge_shape` says which kinds a relation joins, `home_shape` which kind sits in which).
 /// `tests/lookups.rs` holds this list to the founded file.
-pub const LOOKUP_TABLES: [&str; 12] = [
+pub const LOOKUP_TABLES: [&str; 13] = [
     "entity_kind",
     "vocab",
     "home_shape",
@@ -27,6 +27,7 @@ pub const LOOKUP_TABLES: [&str; 12] = [
     "reminder_target",
     "health_metric",
     "edge_shape",
+    "locker_builtin_field",
 ];
 
 /// The sentence a refused write carries.

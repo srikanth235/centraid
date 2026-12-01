@@ -112,6 +112,8 @@ pub struct StoredMessage {
 pub struct StoredThread {
     pub thread: ThreadRow,
     pub messages: Vec<StoredMessage>,
+    /// Opaque serialized assistant session checkpoint persisted on the thread.
+    pub turn_context: Option<Vec<u8>>,
 }
 
 /// What a stored turn's attachment draws in the history's marker.
@@ -348,18 +350,18 @@ impl Vault {
         let found = self.read(|connection| {
             let thread = connection
                 .query_row(
-                    &format!("SELECT {THREAD_COLUMNS} {THREAD_FROM} AND e.id = ?1"),
+                    &format!("SELECT {THREAD_COLUMNS}, t.turn_context {THREAD_FROM} AND e.id = ?1"),
                     [thread_id_bytes],
-                    thread_row,
+                    |row| Ok((thread_row(row)?, row.get::<_, Option<Vec<u8>>>(5)?)),
                 )
                 .optional()?;
-            let Some(thread) = thread else {
+            let Some((thread, turn_context)) = thread else {
                 return Ok(None);
             };
             let messages = messages_of(connection, thread_id)?;
-            Ok(Some((thread, messages)))
+            Ok(Some((thread, messages, turn_context)))
         })?;
-        let Some((thread, mut messages)) = found else {
+        let Some((thread, mut messages, turn_context)) = found else {
             return Ok(None);
         };
         // A trashed photograph or document is as gone to the member as a purged one, so its
@@ -399,7 +401,11 @@ impl Vault {
                 message.attachments.push(attachment);
             }
         }
-        Ok(Some(StoredThread { thread, messages }))
+        Ok(Some(StoredThread {
+            thread,
+            messages,
+            turn_context,
+        }))
     }
 
     /// The file an attachment's chip draws, when this device holds one: the stored thumbnail of a
@@ -710,6 +716,44 @@ impl Vault {
             Some(text) => DocumentSource::Text { title, text },
         })
     }
+}
+
+/// Lists up to `limit` live (non-deleted) entities of `entity_kind`, newest edit first.
+pub fn list_active_entities_by_kind(
+    conn: &Connection,
+    entity_kind: &str,
+    limit: usize,
+) -> Result<Vec<(Vec<u8>, String, String)>> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT id, title, updated_at FROM entity \
+             WHERE kind = ?1 AND deleted_at IS NULL \
+             ORDER BY updated_at DESC, id DESC LIMIT ?2",
+        )
+        .map_err(|e| crate::error::VaultError::from_sqlite("querying entity", e))?;
+    let cap = i64::try_from(limit).unwrap_or(1000);
+    let mut rows = stmt
+        .query(rusqlite::params![entity_kind, cap])
+        .map_err(|e| crate::error::VaultError::from_sqlite("running query", e))?;
+    let mut out = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .map_err(|e| crate::error::VaultError::from_sqlite("stepping query", e))?
+    {
+        let raw_id: Vec<u8> = row
+            .get(0)
+            .map_err(|e| crate::error::VaultError::from_sqlite("reading id", e))?;
+        let title: String = row
+            .get::<_, Option<String>>(1)
+            .unwrap_or(None)
+            .unwrap_or_default();
+        let updated_at: String = row
+            .get::<_, Option<String>>(2)
+            .unwrap_or(None)
+            .unwrap_or_default();
+        out.push((raw_id, title, updated_at));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

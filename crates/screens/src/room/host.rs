@@ -28,7 +28,7 @@ enum UndoRecord {
         input: serde_json::Value,
         heads: Vec<(String, Option<i64>)>,
     },
-    Restore(Vec<(String, i64)>),
+    Restore(Vec<(String, i64, i64)>),
 }
 
 pub struct RoomRuntime {
@@ -635,9 +635,9 @@ impl Door for CtxDoor<'_> {
                             (!entity.created && Some(entity.id.as_str()) == target)
                                 || (entity.created
                                     && Some(entity.id.as_str()) == successor
-                                    && entity.revision_head == 0)
+                                    && entity.edit_version == 0)
                         })
-                        .map(|entity| (entity.id.clone(), Some(entity.revision_head)))
+                        .map(|entity| (entity.id.clone(), Some(entity.edit_version)))
                         .collect();
                     Some(UndoRecord::Pair {
                         command: inverse.command.to_owned(),
@@ -663,7 +663,7 @@ impl Door for CtxDoor<'_> {
                                     serde_json::json!({
                                         "id": id,
                                         "seq": settled.revision_head,
-                                        "expected_rev": settled.revision_head,
+                                        "expected_rev": settled.edit_version,
                                     })
                                 })
                             })
@@ -678,7 +678,7 @@ impl Door for CtxDoor<'_> {
                                 serde_json::json!({
                                     "id": entity.id,
                                     "seq": entity.revision_head,
-                                    "expected_rev": entity.revision_head,
+                                    "expected_rev": entity.edit_version,
                                 })
                             })
                             .collect::<Vec<_>>()
@@ -695,7 +695,7 @@ impl Door for CtxDoor<'_> {
                                     serde_json::json!({
                                         "id": entity.id,
                                         "seq": entity.revision_head,
-                                        "expected_rev": entity.revision_head,
+                                        "expected_rev": entity.edit_version,
                                     })
                                 }),
                         );
@@ -807,7 +807,7 @@ impl Door for CtxDoor<'_> {
                         let heads = settled_entities
                             .iter()
                             .filter(|entity| !entity.created)
-                            .map(|entity| (entity.id.clone(), Some(entity.revision_head)))
+                            .map(|entity| (entity.id.clone(), Some(entity.edit_version)))
                             .collect();
                         (!no_changes
                             && (has_targets
@@ -829,7 +829,7 @@ impl Door for CtxDoor<'_> {
                             serde_json::json!({
                                 "id": entity.id,
                                 "seq": entity.revision_head,
-                                "expected_rev": entity.revision_head,
+                                "expected_rev": entity.edit_version,
                             })
                         })
                         .collect::<Vec<_>>();
@@ -855,7 +855,9 @@ impl Door for CtxDoor<'_> {
                     let pairs = settled_entities
                         .iter()
                         .filter(|entity| !entity.created)
-                        .map(|entity| (entity.id.clone(), entity.revision_head))
+                        .map(|entity| {
+                            (entity.id.clone(), entity.revision_head, entity.edit_version)
+                        })
                         .collect::<Vec<_>>();
                     (!pairs.is_empty()).then_some(UndoRecord::Restore(pairs))
                 }
@@ -935,28 +937,16 @@ impl Door for CtxDoor<'_> {
                     self.run_command(command, input).map(|_| ())
                 }
             }
-            UndoRecord::Restore(pairs) => {
-                let mut changed = false;
-                for (id, seq) in pairs {
-                    if latest_revision(self.ctx, id)? != Some(*seq) {
-                        changed = true;
-                        break;
-                    }
-                }
-                if changed {
-                    Err(Refused(words::act_changed_since(Locale::En)))
-                } else {
-                    self.run_command(
-                        "history.restore_many",
-                        &serde_json::json!({
-                            "items": pairs.iter().rev().map(|(id, seq)| {
-                                serde_json::json!({ "id": id, "seq": seq, "expected_rev": seq })
-                            }).collect::<Vec<_>>()
-                        }),
-                    )
-                    .map(|_| ())
-                }
-            }
+            UndoRecord::Restore(pairs) => self
+                .run_command(
+                    "history.restore_many",
+                    &serde_json::json!({
+                        "items": pairs.iter().rev().map(|(id, seq, version)| {
+                            serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
+                        }).collect::<Vec<_>>()
+                    }),
+                )
+                .map(|_| ()),
         };
         if let Err(refused) = result {
             let mut last = self

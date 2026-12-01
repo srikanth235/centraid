@@ -362,6 +362,48 @@ fn fill_body(connection: &Connection, id: &str, seq: i64, state: &mut Json) -> R
     Ok(())
 }
 
+/// The entity's monotonic concurrency version (`entity.edit_version`), bumped on every
+/// committed mutation including folded quiet autosaves, child edits, and undo.
+///
+/// # Errors
+/// A database error.
+pub fn edit_version(connection: &Connection, id: &str) -> Result<i64> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    Ok(connection
+        .query_row(
+            "SELECT edit_version FROM entity WHERE id = ?1",
+            [id_bytes],
+            |row| row.get(0),
+        )
+        .unwrap_or(0))
+}
+
+/// What [`edit_version`] will be once the commit in progress settles: `edit_version + 1`
+/// whenever the entity already existed before this commit and its state changed (even if
+/// visible history folds the save into an open quiet session), else `edit_version`.
+///
+/// # Errors
+/// A database error.
+pub fn edit_version_after(connection: &Connection, id: &str) -> Result<i64> {
+    let now = edit_version(connection, id)?;
+    if connection.is_autocommit() {
+        return Ok(now);
+    }
+    let Some(snapshot) = open_snapshot(connection)? else {
+        return Ok(now);
+    };
+    let (Some(before), Some(after)) = (
+        current_state(&snapshot, id)?,
+        current_state(connection, id)?,
+    ) else {
+        return Ok(now);
+    };
+    if canonical_json(&before)? == canonical_json(&after)? {
+        return Ok(now);
+    }
+    Ok(now + 1)
+}
+
 /// The entity's revision: the newest version the history holds, 0 when it keeps none (a record
 /// no edit has changed). The number a save names to say which state it was made from. It reads
 /// the primary key's last entry for the entity, never the table.
@@ -411,7 +453,7 @@ pub fn head_after(
     if settling.quiet && super::folds(connection, id, &before, &after, now, settling)? {
         return Ok(head_now);
     }
-    Ok(head_now + 1)
+    Ok(edit_version(connection, id)? + 1)
 }
 
 /// How many earlier versions an entity holds: what a detail screen's "Earlier versions" entry

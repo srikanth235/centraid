@@ -43,6 +43,7 @@ mod tests {
     #[test]
     fn a_full_payload_fits_a_scannable_qr() {
         let payload = PairPayload {
+            relay_custom: None,
             v: PAYLOAD_VERSION,
             gw: GatewayId::from_bytes([0xa1; 32]),
             relay: Some("https://use1-1.relay.n0.iroh-canary.iroh.link/".to_owned()),

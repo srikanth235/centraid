@@ -19,6 +19,47 @@ use std::sync::Arc;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use centraid_vault::{Result, Vault};
 
+pub fn hex_id(id: &str) -> String {
+    hex::encode_upper(centraid_vault::id::parse_id_bytes(id).expect("an id"))
+}
+
+pub fn sql_id(id: &str) -> String {
+    format!("x'{}'", hex_id(id))
+}
+
+pub fn bind_param(text: &str) -> rusqlite::types::Value {
+    use rusqlite::types::Value;
+    let canonical = text.len() == 36 && text.as_bytes().get(8) == Some(&b'-');
+    if (canonical || text.starts_with("category:") || text.starts_with("label:"))
+        && let Some(id) = centraid_vault::id::try_parse_id_bytes(text)
+    {
+        return Value::Blob(id.to_vec());
+    }
+    if text.len() == 64
+        && let Ok(bytes) = hex::decode(text)
+    {
+        return Value::Blob(bytes);
+    }
+    Value::Text(text.to_owned())
+}
+
+pub fn first_column<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rusqlite::Result<T> {
+    use rusqlite::types::ValueRef;
+    match row.get(0) {
+        Err(error @ rusqlite::Error::InvalidColumnType(..)) => {
+            if let ValueRef::Blob(bytes) = row.get_ref(0)?
+                && bytes.len() == 16
+            {
+                let id = centraid_vault::id::format_id_bytes(bytes)
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?;
+                return T::column_result(ValueRef::Text(id.as_bytes())).map_err(|_| error);
+            }
+            Err(error)
+        }
+        result => result,
+    }
+}
+
 /// A founded vault on a deterministic clock and id sequence, removed on drop.
 pub struct Scratch {
     dir: PathBuf,

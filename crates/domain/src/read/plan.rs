@@ -75,10 +75,125 @@ fn is_search(detail: &str) -> bool {
     detail.starts_with("SEARCH ")
 }
 
+const BOUNDED_YEAR_DAYS_CTE: &str = "centraid_year_days";
+
 fn is_scan(detail: &str) -> bool {
     detail.starts_with("SCAN ")
         && !matches!(target(detail), "CONSTANT" | "")
         && !target(detail).starts_with('(')
+}
+
+fn sql_tokens(sql: &str) -> Vec<String> {
+    let bytes = sql.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if b == b'\'' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    if bytes.get(i + 1) == Some(&b'\'') {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            tokens.push(String::from("'"));
+            continue;
+        }
+        if matches!(b, b'"' | b'`' | b'[') {
+            let close = if b == b'[' { b']' } else { b };
+            i += 1;
+            let mut ident = String::new();
+            let mut seg_start = i;
+            while i < bytes.len() {
+                if bytes[i] == close {
+                    ident.push_str(&sql[seg_start..i]);
+                    if close != b']' && bytes.get(i + 1) == Some(&close) {
+                        ident.push(close as char);
+                        i += 2;
+                        seg_start = i;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            tokens.push(ident.to_ascii_lowercase());
+            continue;
+        }
+        if b.is_ascii_alphanumeric() || b == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            tokens.push(sql[start..i].to_ascii_lowercase());
+            continue;
+        }
+        tokens.push((b as char).to_string());
+        i += 1;
+    }
+    tokens
+}
+
+/// Exempts `SCAN centraid_year_days` only when the query defines `centraid_year_days` as a
+/// recursive CTE and never aliases a real table to that name (SQLite prints `SCAN <alias>` for
+/// aliased table scans).
+fn allows_year_days_cte_scan(read: &ReadDecl) -> bool {
+    if read
+        .tables()
+        .any(|table| table.eq_ignore_ascii_case(BOUNDED_YEAR_DAYS_CTE))
+    {
+        return false;
+    }
+    let tokens = sql_tokens(read.sql);
+    let mut defined_as_recursive_cte = false;
+    for (idx, token) in tokens.iter().enumerate() {
+        if token != BOUNDED_YEAR_DAYS_CTE {
+            continue;
+        }
+        if tokens.get(idx + 1).map(String::as_str) == Some(".") {
+            continue;
+        }
+        let prev = idx
+            .checked_sub(1)
+            .and_then(|p| tokens.get(p))
+            .map(String::as_str);
+        match prev {
+            Some("recursive")
+                if idx >= 2 && tokens.get(idx - 2).map(String::as_str) == Some("with") =>
+            {
+                defined_as_recursive_cte = true;
+            }
+            Some("from" | "join") => {}
+            _ => return false,
+        }
+    }
+    defined_as_recursive_cte
 }
 
 /// The terms a `SEARCH` constrains: `a=? AND b>?` in `… USING INDEX i (a=? AND b>?)`.
@@ -181,9 +296,12 @@ pub fn findings(
     read: &ReadDecl,
     plan: &[Line],
 ) -> rusqlite::Result<Vec<Finding>> {
+    let allow_year_days_scan = allows_year_days_cte_scan(read);
     let mut found = Vec::new();
     for line in plan {
-        if is_scan(&line.detail) {
+        if is_scan(&line.detail)
+            && !(allow_year_days_scan && line.detail == "SCAN centraid_year_days")
+        {
             found.push(Finding::Scan(line.detail.clone()));
         }
         if line.detail.contains("TEMP B-TREE") {

@@ -72,6 +72,28 @@ class ParityTest(unittest.TestCase):
         self.assertFalse(r["passed"])
 
 
+    def test_multimodal_prompts_are_gated_separately_from_text(self):
+        trainer = [
+            {"id": "t0", "generated_ids": list(range(20)), "modality": "text"},
+            {"id": "m0", "generated_ids": list(range(20)), "modality": "multimodal"},
+        ]
+        engine_ok = [
+            {"id": "t0", "generated_ids": list(range(20)), "modality": "text"},
+            {"id": "m0", "generated_ids": list(range(20)), "modality": "multimodal"},
+        ]
+        engine_mm_bad = [
+            {"id": "t0", "generated_ids": list(range(20)), "modality": "text"},
+            {"id": "m0", "generated_ids": [99] + list(range(1, 20)), "modality": "multimodal"},
+        ]
+        r_ok = parity.compare(trainer, engine_ok, prefix=16, min_match=0.9)
+        self.assertTrue(r_ok["passed"])
+        self.assertEqual(r_ok["text_prompts"], 1)
+        self.assertEqual(r_ok["multimodal_prompts"], 1)
+        r_bad = parity.compare(trainer, engine_mm_bad, prefix=16, min_match=0.5)
+        self.assertEqual(r_bad["multimodal_match_share"], 0.0)
+        self.assertFalse(r_bad["passed"])
+
+
 class PromptsTest(unittest.TestCase):
     def test_a_prompt_is_what_comes_before_the_first_counted_token(self):
         recs = [{"id": "a", "input_ids": [5, 6, 7, 8, 9], "weights": [0, 0, 0, 1, 1]},
@@ -80,6 +102,13 @@ class PromptsTest(unittest.TestCase):
                 {"id": "d", "input_ids": [4, 4, 4], "weights": [0, 3, 1]}]
         self.assertEqual(parity.make_prompts(recs, 5), [{"id": "a", "prompt_ids": [5, 6, 7]}, {"id": "d", "prompt_ids": [4]}])
         self.assertEqual(len(parity.make_prompts(recs, 1)), 1)
+
+    def test_preserves_image_path_for_multimodal_records(self):
+        recs = [{"id": "img1", "input_ids": [1, 2, 3], "weights": [0, 0, 3], "image_path": "images/img1.png"}]
+        self.assertEqual(
+            parity.make_prompts(recs, 5),
+            [{"id": "img1", "prompt_ids": [1, 2], "image_path": "images/img1.png", "modality": "multimodal"}],
+        )
 
 
 if __name__ == "__main__":

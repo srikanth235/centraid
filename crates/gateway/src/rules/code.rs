@@ -522,6 +522,7 @@ mod tests {
             epoch: 4,
             head_seen: Some(Name::from_bytes([8; 32])),
             nonce: crate::rules::ids::Nonce::from_bytes([6; 40]),
+            token_hash: crate::rules::ids::TokenHash::from_bytes([9; 32]),
             signature: crate::rules::ids::Signature::from_bytes([5; 64]),
         }
     }

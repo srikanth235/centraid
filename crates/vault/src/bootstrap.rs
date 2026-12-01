@@ -38,12 +38,19 @@ impl Vault {
         let now = crate::clock::format_iso_ms(now_ms);
         let self_id = self.ids().next();
         let self_id_bytes = crate::id::parse_id_bytes(&self_id)?;
+        let match_secret = blake3::derive_key("centraid vault match secret v1", &self_id_bytes);
         self.commit(|tx| {
             tx.set_producer("vault.found");
             tx.connection().execute(
-                "INSERT INTO vault (id, name, self_id, currency, zone, created_at)
-                 VALUES (1, ?1, ?2, ?3, NULL, ?4)",
-                rusqlite::params![display_name, self_id_bytes, base_currency, now_ms],
+                "INSERT INTO vault (id, name, self_id, currency, zone, created_at, match_secret)
+                 VALUES (1, ?1, ?2, ?3, NULL, ?4, ?5)",
+                rusqlite::params![
+                    display_name,
+                    self_id_bytes,
+                    base_currency,
+                    now_ms,
+                    match_secret.as_slice()
+                ],
             )?;
             tx.insert_entity(&self_id, Kind::Person, owner_name, &now)?;
             tx.connection()

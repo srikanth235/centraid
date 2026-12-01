@@ -146,6 +146,10 @@ pub const TABLES: &[(&str, Role)] = &[
         Role::Outside("rebuilt from the note's words on every save"),
     ),
     (
+        "transfer",
+        Role::Outside("B1: a transfer pairs two lines and belongs to neither"),
+    ),
+    (
         "txn_match_dismissal",
         Role::Outside("B1: a dismissed match names two lines and belongs to neither"),
     ),
@@ -178,6 +182,10 @@ pub const TABLES: &[(&str, Role)] = &[
     (
         "source",
         Role::Outside("what the phone last said; `follow::differences` reads it"),
+    ),
+    (
+        "source_fingerprint",
+        Role::Outside("vault-keyed tombstone suppression fingerprints for purged sources"),
     ),
     ("revision", Role::Outside("the history itself")),
     (
@@ -219,6 +227,7 @@ pub const TABLES: &[(&str, Role)] = &[
     ("reminder_target", LOOKUP),
     ("health_metric", LOOKUP),
     ("edge_shape", LOOKUP),
+    ("locker_builtin_field", LOOKUP),
 ];
 
 /// The columns of the tables above that are not kept, with the reason. Everything else is.
@@ -232,6 +241,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     ("entity", "parent_kind", "identity: the home's kind"),
     ("entity", "created_at", "stamp, never edited"),
     ("entity", "updated_at", "stamp; every commit moves it"),
+    (
+        "entity",
+        "edit_version",
+        "monotonic concurrency version; every mutation moves it",
+    ),
     (
         "entity",
         "deleted_at",
@@ -260,12 +274,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     ("container", "kind", "identity: the entity's kind"),
     // The file a photograph is does not change; an edit makes another photograph. Its motion clip
     // is named like any blob ([`BLOB_SLOTS`]).
-    // An album's cover shows bytes the album points at; it is not the album's own content, so a
-    // version keeps none of it and a purged photograph's bytes go with it.
+    // An album's cover references an album member; it is not the album's own content.
     (
         "container",
-        "cover",
-        "a view of another item's bytes, not the album's content",
+        "cover_photo_id",
+        "a view of an album member, not the album's content",
     ),
     (
         "person",
@@ -300,14 +313,14 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     // A line's origin is not an edit: the one change it ever makes (a hand line confirmed as a
     // statement line) is the command's, and a restore must not undo it (the table refuses it).
     ("txn", "entered", "a line's origin is not an edit"),
-    (
-        "txn",
-        "transfer_peer_id",
-        "B1: a transfer pairs two lines and belongs to neither",
-    ),
     // Locker: the sealed cells are kept as the ciphertext they are, never a plaintext. What is only
     // a use of the item is not an edit.
     ("locker_item", "last_used_at", "a use is not an edit"),
+    (
+        "locker_item_field",
+        "item_type",
+        "identity: mirrors locker_item.type for built-in field FK enforcement",
+    ),
     (
         "locker_item_field",
         "updated_at",

@@ -25,6 +25,8 @@ pub struct Entry {
     pub gateway_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_custom: Option<bool>,
     pub addrs: Vec<String>,
     pub label: String,
 }
@@ -141,6 +143,7 @@ mod tests {
 
     fn entry(byte: u8) -> Entry {
         Entry {
+            relay_custom: None,
             gateway_id: hex_id(byte),
             relay_url: Some("https://relay.example.com".to_owned()),
             addrs: vec![format!("192.168.1.{byte}:7000")],
@@ -161,6 +164,7 @@ mod tests {
         assert_eq!(Directory::from_json(&one.to_json().unwrap()).unwrap(), one);
 
         let no_relay = Directory::new(vec![Entry {
+            relay_custom: None,
             gateway_id: hex_id(0xcc),
             relay_url: None,
             addrs: vec!["10.0.0.2:7000".to_owned()],
@@ -178,6 +182,7 @@ mod tests {
         assert!(Directory::new(too_many).is_err());
 
         let bad_id = Entry {
+            relay_custom: None,
             gateway_id: "not-64-hex".to_owned(),
             relay_url: None,
             addrs: Vec::new(),
@@ -186,6 +191,7 @@ mod tests {
         assert!(Directory::new(vec![bad_id]).is_err());
 
         let empty_relay = Entry {
+            relay_custom: None,
             gateway_id: hex_id(0x01),
             relay_url: Some(String::new()),
             addrs: Vec::new(),

@@ -90,8 +90,10 @@ fn only_a_followed_health_store_writes_totals_and_the_table_refuses_the_rest() {
     // why the writer above is the one rule that a health store wrote it.
     let person: String = f.one("SELECT self_id FROM vault", &[]);
     f.raw(&format!(
-        "INSERT INTO measurement (person_id, day, metric, value, origin_id, stated)
-         VALUES ('{person}', '{DAY}', 'steps', 1, '{roll}', 1)"
+        "INSERT INTO measurement (person_id, day, metric, manual_value, origin_id, stated_value)
+         VALUES ({}, '{DAY}', 'steps', 1, {}, 1)",
+        common::sql_id(&person),
+        common::sql_id(&roll)
     ));
 }
 
@@ -99,7 +101,7 @@ fn figure(f: &Follow) -> (f64, Option<f64>, Option<String>) {
     let row = |column: &str| format!("SELECT {column} FROM measurement WHERE metric = 'steps'");
     (
         f.one(&row("value"), &[]),
-        f.one(&row("stated"), &[]),
+        f.one(&row("stated_value"), &[]),
         f.one(&row("origin_id"), &[]),
     )
 }

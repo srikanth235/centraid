@@ -236,7 +236,7 @@ pub const DAY_TOTALS: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.day_totals",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated, hm.unit \
+        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value AS stated, hm.unit \
               FROM measurement m JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.person_id = :person AND m.day = :day \
               ORDER BY m.metric ASC LIMIT 21",
@@ -253,7 +253,7 @@ pub const METRIC_TREND: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.metric_trend",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated, hm.unit \
+        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value AS stated, hm.unit \
               FROM measurement m INDEXED BY measurement_by_metric \
               JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.metric = :metric AND m.person_id = :person \
@@ -271,6 +271,40 @@ pub const METRIC_TREND: Read<DayTotalRow> = read(
         cursor: &[],
     },
     DayTotalRow::of,
+);
+
+/// One metric's days between two civil days, inclusive: their sum and how many there were.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MetricSpan {
+    pub total: f64,
+    pub days: i64,
+}
+
+pub const METRIC_SPAN: Read<MetricSpan> = read(
+    ReadDecl {
+        name: "health.metric_span",
+        shape: Shape::Aggregate,
+        sql: "SELECT coalesce(sum(m.value), 0.0) AS total, count(*) AS days \
+              FROM measurement m INDEXED BY measurement_by_metric \
+              WHERE m.metric = :metric AND m.person_id = :person \
+                AND m.day >= :from_day AND m.day <= :to_day",
+        params: &[
+            param("metric", ParamTy::Text),
+            param("person", ParamTy::Id),
+            param("from_day", ParamTy::Day),
+            param("to_day", ParamTy::Day),
+        ],
+        reads: &["measurement"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(MetricSpan {
+            total: row.get("total")?,
+            days: row.get("days")?,
+        })
+    },
 );
 
 pub const WORKOUTS: Read<WorkoutSummary> = read(
@@ -413,6 +447,7 @@ pub const TRASH: Read<Trashed> = trash!("health.trash", "'workout', 'reading'");
 pub const READS: &[ReadDecl] = &[
     DAY_TOTALS.decl,
     METRIC_TREND.decl,
+    METRIC_SPAN.decl,
     WORKOUTS.decl,
     WORKOUTS_IN_RANGE.decl,
     WORKOUT_BY_ID.decl,

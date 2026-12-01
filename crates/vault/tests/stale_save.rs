@@ -58,9 +58,10 @@ impl World {
     }
 
     fn count(&self, sql: &str, id: &str) -> i64 {
+        let id_bytes = centraid_vault::id::parse_id_bytes(id).expect("valid id");
         self.scratch
             .vault
-            .read(|c| Ok(c.query_row(sql, [id], |r| r.get(0))?))
+            .read(|c| Ok(c.query_row(sql, [id_bytes.as_slice()], |r| r.get(0))?))
             .expect("a count")
     }
 

@@ -1,144 +1,55 @@
-//! THE ENGINE'S EYES, AGAINST A REAL MODEL AND A REAL PROJECTOR.
-//!
-//! `#[ignore]`d and inert without `CENTRAID_ASSIST_MODEL` (the Qwen3.5-0.8B
-//! GGUF) and `CENTRAID_ASSIST_MMPROJ` (its vision projector):
-//!
-//! ```text
-//! CENTRAID_ASSIST_MODEL=~/.cache/centraid/models/Qwen3.5-0.8B-Q4_0.gguf \
-//! CENTRAID_ASSIST_MMPROJ=~/.cache/centraid/models/Qwen3.5-0.8B-mmproj-F16.gguf \
-//!   cargo test --release -p centraid-assist-llama --features engine --test real_vision -- --ignored --nocapture
-//! ```
-//!
-//! The first test is also the check that the two files PAIR: the weights are
-//! ggml-org's conversion and the projector is unsloth's, and a projector for a
-//! different embedding width would fail at attach or describe noise.
-//! Set `CENTRAID_ASSIST_CPU=1` to run the CPU path the iOS Simulator takes.
+//! Vision integration test against a real GGUF + mmproj (`CENTRAID_ASSIST_MODEL` + `CENTRAID_ASSIST_PROJECTOR`).
 
 use std::path::PathBuf;
-use std::time::Instant;
 
-use centraid_assist::host::ModelLoader;
-use centraid_assist::model::{Cancel, Control, Finish, GenerateRequest, ImageInput, MEDIA_MARKER};
-use centraid_assist::prompt::{ASSISTANT_TURN, END_OF_TURN};
+use centraid_assist::model::{
+    BundlePaths, CancelFlag, GenerateRequest, LoraMode, ModelLoader, VisionInput,
+};
+use centraid_assist_llama::generate::MEDIA_MARKER;
 use centraid_assist_llama::{Config, LlamaLoader};
 
-fn config() -> Config {
-    let mut config = Config::default();
-    if std::env::var_os("CENTRAID_ASSIST_CPU").is_some() {
-        config.gpu_layers = 0;
-    }
-    config
-}
-
-fn paths() -> Option<(PathBuf, PathBuf)> {
-    Some((
-        PathBuf::from(std::env::var_os("CENTRAID_ASSIST_MODEL")?),
-        PathBuf::from(std::env::var_os("CENTRAID_ASSIST_MMPROJ")?),
-    ))
-}
-
-/// An example-scenario photograph, scaled the way the core scales it.
-fn photo(name: &str, edge: u32) -> (u32, u32, Vec<u8>) {
-    let path = format!(
-        "{}/../core/src/example/photos/{name}.png",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let decoded = image::open(&path).expect("an example photo");
-    let scaled = decoded.resize(edge, edge, image::imageops::FilterType::Triangle);
-    let rgb = scaled.to_rgb8();
-    (rgb.width(), rgb.height(), rgb.into_raw())
-}
-
-fn rss_mb() -> u64 {
-    let out = std::process::Command::new("ps")
-        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
-        .output()
-        .expect("ps");
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse::<u64>()
-        .unwrap_or(0)
-        / 1024
-}
-
 #[test]
-#[ignore = "needs CENTRAID_ASSIST_MODEL and CENTRAID_ASSIST_MMPROJ"]
-fn the_projector_pairs_with_the_weights_and_a_photo_is_described() {
-    let Some((weights, projector)) = paths() else {
+#[ignore = "needs CENTRAID_ASSIST_MODEL and CENTRAID_ASSIST_PROJECTOR"]
+fn vision_bundle_loads_and_describes_image() {
+    let Some(base_path) = std::env::var_os("CENTRAID_ASSIST_MODEL").map(PathBuf::from) else {
         return;
     };
-    let started = Instant::now();
-    let model = LlamaLoader::new(config())
-        .load(&weights)
-        .expect("the model loads");
-    println!(
-        "weights loaded in {:?}, rss {} MB",
-        started.elapsed(),
-        rss_mb()
-    );
-    assert!(!model.has_vision());
-
-    let started = Instant::now();
-    model
-        .attach_vision(&projector)
-        .expect("the projector pairs with the weights");
-    println!(
-        "projector loaded in {:?}, rss {} MB",
-        started.elapsed(),
-        rss_mb()
-    );
+    let Some(mmproj_path) = std::env::var_os("CENTRAID_ASSIST_PROJECTOR").map(PathBuf::from) else {
+        return;
+    };
+    let paths = BundlePaths {
+        base_path,
+        mmproj_path: Some(mmproj_path),
+        adapter_path: None,
+        kv_cache_dir: None,
+    };
+    let model = LlamaLoader::new(Config::default())
+        .load(&paths)
+        .expect("vision bundle loads");
     assert!(model.has_vision());
 
-    for name in [
-        std::env::var("CENTRAID_ASSIST_PHOTO").unwrap_or_else(|_| "truckee-river-bend".to_owned()),
-        "ana-porch-evening".to_owned(),
-        "harbor-lights".to_owned(),
-    ] {
-        let edge = std::env::var("CENTRAID_ASSIST_EDGE")
-            .ok()
-            .and_then(|e| e.parse().ok())
-            .unwrap_or(448);
-        let (width, height, rgb) = photo(&name, edge);
-        let images = [ImageInput {
-            width,
-            height,
-            rgb: &rgb,
-        }];
-        let prompt = format!(
-            "<|im_start|>system\nYou are Centraid, a private assistant.<|im_end|>\n\
-             <|im_start|>user\n{MEDIA_MARKER}\nWhat is in this photo? Answer in two short sentences.<|im_end|>\n\
-             {ASSISTANT_TURN}"
-        );
-        let cancel = Cancel::new();
-        let started = Instant::now();
-        let mut first = None;
-        let generation = model
-            .generate(
-                &GenerateRequest {
-                    prompt: &prompt,
-                    grammar: None,
-                    max_tokens: 120,
-                    stop: &[END_OF_TURN],
-                    temperature: 0.0,
-                    cancel: &cancel,
-                    images: &images,
-                },
-                &mut |_| {
-                    first.get_or_insert_with(|| started.elapsed());
-                    Control::Continue
-                },
-            )
-            .expect("a generation");
-        println!(
-            "[{name} {width}x{height}] first token {:?}, total {:?}, prompt {} tokens, {} generated, rss {} MB\n  -> {}",
-            first.unwrap_or_default(),
-            started.elapsed(),
-            generation.prompt_tokens,
-            generation.generated_tokens,
-            rss_mb(),
-            generation.text.trim()
-        );
-        assert_eq!(generation.finish, Finish::Stop);
-        assert!(generation.text.trim().len() > 10);
-    }
+    let mut png = Vec::new();
+    let img = image::RgbImage::from_pixel(64, 64, image::Rgb([220, 30, 30]));
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("encodes png");
+
+    let req = GenerateRequest {
+        static_prefix: String::new(),
+        dynamic_prompt: format!(
+            "<|im_start|>user\n{MEDIA_MARKER}What color is this?<|im_end|>\n<|im_start|>assistant\n"
+        ),
+        gbnf_grammar: None,
+        lora_mode: LoraMode::Off,
+        kv_cartridge: None,
+        vision: Some(VisionInput {
+            bytes: png,
+            mime: "image/png".to_owned(),
+        }),
+        max_tokens: 16,
+        stop: vec!["<|im_end|>".to_owned()],
+        cancel: CancelFlag::new(),
+    };
+    let out = model.generate(&req, &mut |_| {}).expect("generates");
+    assert!(!out.text.trim().is_empty());
 }

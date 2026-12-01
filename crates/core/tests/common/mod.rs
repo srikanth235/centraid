@@ -13,6 +13,7 @@
 #![allow(dead_code)]
 
 pub mod chat;
+mod writer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -242,9 +243,13 @@ pub fn try_ask(
     handle: &Handle,
     kind: wire::request::Kind,
 ) -> centraid_core::Result<wire::response::Kind> {
-    handle
-        .call(&wire::Request { kind: Some(kind) })
-        .map(|response| response.kind.expect("an answer has a kind"))
+    writer::with_writer_credentials(kind, |request| {
+        handle
+            .call(&wire::Request {
+                kind: Some(request),
+            })
+            .map(|response| response.kind.expect("an answer has a kind"))
+    })
 }
 
 pub fn ask(handle: &Handle, kind: wire::request::Kind) -> wire::response::Kind {
@@ -260,6 +265,7 @@ pub fn pair_with(handle: &Handle, payload: &str) -> wire::PairResponse {
     let wire::response::Kind::PairPhone(paired) = ask(
         handle,
         wire::request::Kind::PairPhone(wire::PairRequest {
+            credentials: None,
             payload: payload.to_owned(),
             short_code: String::new(),
         }),

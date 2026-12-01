@@ -129,6 +129,8 @@ message AssistRequest {
     AssistPlanRequest plan = 12;
     AssistFinishedRequest finished = 13;
     AssistOpenedRequest opened = 14;
+    // 0-ms chip execution: resolve a PendingDraft slot, advance a [Show more] cursor, or open a route.
+    AssistChipTapRequest chip_tap = 15;
   }
 }
 
@@ -171,6 +173,10 @@ message AssistLoadRequest {
   // error: the answer's `vision` is then not `READY`, and the shell draws the
   // download step again.
   string projector_path = 2;
+  // Optional LoRA adapter path for the unified (base, mmproj, adapter) bundle.
+  string adapter_path = 3;
+  // Optional directory for disk-backed KV-Cartridge static-prefix snapshots.
+  string cache_dir = 4;
 }
 
 // Free the model's memory. A shell does this under memory pressure; the next
@@ -282,6 +288,16 @@ message AssistAttachment {
   // What the member's chip said (a title or a file name), kept with the
   // question when the turn is saved. May be empty.
   string label = 4;
+  // On-device Vision / ML Kit OCR lines extracted from an image attachment.
+  repeated string ocr_lines = 5;
+}
+
+// 0-ms Rust execution of a quick-tap chip (PendingDraft slot merge or [Show more] pagination).
+message AssistChipTapRequest {
+  uint64 session_id = 1;
+  uint64 turn_id = 2;
+  string chip_id = 3;
+  string tz = 4;
 }
 
 // A photograph in the vault's Photos, by asset id. The core reads its preview
@@ -377,6 +393,30 @@ message AssistAnswer {
   // The write this turn parked, waiting for the member's tap. Absent on a turn
   // that wrote nothing.
   AssistPending pending = 4;
+  // Quick-tap chips for 0-ms PendingDraft slot completion, [Show more] pagination, or route jumps.
+  repeated AssistChip chips = 5;
+  // Deep-link guide card when the assistant routes to a screen (including Locker).
+  AssistGuide guide = 6;
+}
+
+enum AssistChipKind {
+  ASSIST_CHIP_KIND_UNSPECIFIED = 0;
+  ASSIST_CHIP_KIND_RESOLVE_SLOT = 1;
+  ASSIST_CHIP_KIND_SHOW_MORE = 2;
+  ASSIST_CHIP_KIND_OPEN_ROUTE = 3;
+}
+
+message AssistChip {
+  string id = 1;
+  string label = 2;
+  AssistChipKind kind = 3;
+  string payload = 4;
+}
+
+message AssistGuide {
+  string id = 1;
+  string title = 2;
+  string route = 3;
 }
 
 enum AssistNotice {
@@ -648,6 +688,8 @@ enum AssistOffer {
   ASSIST_OFFER_MODEL = 1;
   // The adapter alone: the model in use is the current one.
   ASSIST_OFFER_ADAPTER_ONLY = 2;
+  // Unified (base, mmproj, adapter) bundle diff: quotes only digests missing on disk.
+  ASSIST_OFFER_BUNDLE = 3;
 }
 
 enum AssistPlanRefusal {
@@ -667,6 +709,8 @@ message AssistFile {
   bool allow_mobile_data = 5;
   // On mobile data or offline without permission: the transfer is held until Wi-Fi comes.
   bool waits_for_wifi = 6;
+  // Content-addressed SHA-256 digest used for bundle deduplication and atomic activation.
+  string digest = 7;
 }
 
 message AssistPlan {

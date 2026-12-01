@@ -432,7 +432,7 @@ impl World {
         }
         for offset in 0..shape.measurements {
             tx.execute(
-                "INSERT INTO measurement(person_id, day, metric, value) VALUES (?1, date('2025-01-01', '+' || ?2 || ' days'), ?3, ?4)",
+                "INSERT INTO measurement(person_id, day, metric, manual_value) VALUES (?1, date('2025-01-01', '+' || ?2 || ' days'), ?3, ?4)",
                 params![first_person_b.as_slice(), offset as i64, measurement_metric, offset as f64],
             )
             .expect("daily measurement row");

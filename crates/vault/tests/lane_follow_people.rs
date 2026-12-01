@@ -202,7 +202,7 @@ fn a_contact_named_like_the_owner_is_added_beside_the_owner_and_an_owner_with_a_
         .commit(|tx| {
             tx.connection().execute(
                 "UPDATE source SET entity_id = ?1 WHERE external_id = 'c1'",
-                [&owner],
+                [centraid_vault::id::parse_id_bytes(&owner)?],
             )?;
             Ok(())
         })
@@ -253,7 +253,10 @@ fn a_record_that_returns_restores_the_person_its_absence_trashed_and_the_members
 #[test]
 fn another_phone_re_finds_a_purged_persons_tombstone_and_a_gone_tombstone_is_forgotten() {
     let w = World::new("lfp_tombstone");
-    people(
+    let people_with_points = |w: &World, device: &str, complete: bool, names: &[(&str, &str)]| {
+        pass(w, device, complete, names.iter().map(|(id, name)| json!({"external_id":id,"fields":{"title":name,"points":[{"kind":"email","value": format!("{}@example.test",name.to_lowercase())}]}})).collect())
+    };
+    people_with_points(
         &w,
         "device-a",
         false,
@@ -266,7 +269,7 @@ fn another_phone_re_finds_a_purged_persons_tombstone_and_a_gone_tombstone_is_for
         w.one::<i64>("SELECT COUNT(*) FROM source WHERE entity_id IS NULL", &[]),
         1
     );
-    let tally = people(
+    let tally = people_with_points(
         &w,
         "device-b",
         true,

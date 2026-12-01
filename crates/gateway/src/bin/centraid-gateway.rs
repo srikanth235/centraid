@@ -26,7 +26,7 @@ use centraid_gateway::server::serve::{Advertisement, Cable, GatewayEndpoint, Rel
 use centraid_gateway::server::service::{DEFAULT_LABEL, Platform, UnitSpec};
 use centraid_gateway::server::sweeps::{Schedule, scrub_once};
 use centraid_gateway::server::{
-    DEFAULT_PORT, OpenError, Shared, addrs, last_bound, last_served, record_served_with_relay,
+    DEFAULT_PORT, OpenError, Shared, addrs, last_bound, last_served, record_served_relay_policy,
     report, serve, service, sweeps, system_clock,
 };
 use clap::{Parser, Subcommand};
@@ -101,6 +101,11 @@ enum Command {
     },
     /// Re-hash every stored object now. No key is involved.
     Scrub {
+        #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
+        data_dir: PathBuf,
+    },
+    /// Rebuild state.db from intact packfiles and verified signed journal records.
+    RebuildCatalog {
         #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
         data_dir: PathBuf,
     },
@@ -211,6 +216,7 @@ async fn main() -> anyhow::Result<()> {
             &verb,
         ),
         Command::Scrub { data_dir } => scrub(&data_dir),
+        Command::RebuildCatalog { data_dir } => rebuild_catalog(&data_dir),
         Command::Health {
             data_dir,
             addr,
@@ -237,6 +243,23 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
+fn rebuild_catalog(data_dir: &Path) -> anyhow::Result<()> {
+    let shared = open(data_dir)?;
+    let report = centraid_gateway::server::recovery::rebuild_catalog(&shared)
+        .context("rebuilding gateway catalog")?;
+    println!(
+        "catalog rebuilt: vaults={} packs={} objects={} damaged={} heads={} claims={} holds={}",
+        report.vaults,
+        report.packs_scanned,
+        report.objects_indexed,
+        report.objects_damaged,
+        report.heads_restored,
+        report.claims_restored,
+        report.holds_restored
+    );
+    Ok(())
+}
+
 fn parse_announced(raw: &[String], default_port: u16) -> anyhow::Result<Vec<String>> {
     let mut normalized = Vec::new();
     for entry in raw {
@@ -260,7 +283,15 @@ fn open(data_dir: &Path) -> anyhow::Result<Shared> {
             eprintln!("{sentence}");
             std::process::exit(EXIT_REFUSED);
         }
-        other => other.with_context(|| format!("opening the gateway in {}", data_dir.display())),
+        Ok(shared) => {
+            if let Some(reason) = shared.recovery_reason() {
+                eprintln!("WARNING: {reason}");
+            }
+            Ok(shared)
+        }
+        Err(other) => {
+            Err(other).with_context(|| format!("opening the gateway in {}", data_dir.display()))
+        }
     }
 }
 
@@ -334,12 +365,13 @@ async fn run(
         RelayConfig::Custom(url) => Some(url.clone()),
         _ => None,
     });
-    record_served_with_relay(
+    record_served_relay_policy(
         data_dir,
         bound,
         Some(&resolved_name),
         &normalized_announce,
         active_relay.as_deref(),
+        matches!(relay_cfg, RelayConfig::Custom(_)),
     )?;
 
     println!("gateway   {gateway_id}");
@@ -365,10 +397,11 @@ async fn run(
         shared.rules(|gateway| Ok(gateway.secrets()?.iter().any(|secret| secret.is_live(now))))?;
     let mut short_code_mdns = None;
     if pairings.is_empty() && !waiting {
-        let payload = shared.payload(
+        let mut payload = shared.payload(
             addrs::advertised_with(bound, &normalized_announce),
             active_relay.clone(),
         )?;
+        payload.relay_custom = Some(matches!(relay_cfg, RelayConfig::Custom(_)));
         let code = shared.mint_short_code()?;
         if !matches!(relay_cfg, RelayConfig::Off)
             && let Ok(pkarr) = default_pkarr_client()
@@ -393,7 +426,11 @@ async fn run(
     } else {
         advertise(gateway_id, bound, &resolved_name).await
     };
-    tokio::spawn(sweeps::run(Arc::clone(&shared), Schedule::default()));
+    tokio::spawn(sweeps::run_with_relay(
+        Arc::clone(&shared),
+        Schedule::default(),
+        relay_cfg.clone(),
+    ));
     serve::run(endpoint, shared, shutdown()).await?;
     drop(short_code_mdns);
     drop(advertisement);
@@ -466,6 +503,11 @@ async fn pair(
             .map(|record| record.announce.clone())
             .unwrap_or_default()
     };
+    let relay_custom = match &relay_override {
+        Some(RelayConfig::Custom(_)) => true,
+        Some(_) => false,
+        None => persisted.as_ref().is_some_and(|record| record.relay_custom),
+    };
     let (relay_url, publish_pkarr) = match relay_override {
         Some(RelayConfig::Off) => (None, false),
         Some(RelayConfig::Custom(url)) => (Some(url), true),
@@ -476,10 +518,11 @@ async fn pair(
             (saved, should_publish)
         }
     };
-    let payload = shared.payload(
+    let mut payload = shared.payload(
         addrs::advertised_with(bound, &effective_announce),
         relay_url,
     )?;
+    payload.relay_custom = Some(relay_custom);
     let code = shared.mint_short_code()?;
     if publish_pkarr
         && let Ok(pkarr) = default_pkarr_client()

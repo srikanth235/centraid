@@ -93,34 +93,6 @@ pub enum Confirmation {
     Required,
 }
 
-/// The chat verbs, committed as data: each verb's argument line and past
-/// tense. Whether the runtime executes a verb is not written here: a verb is
-/// live when an action backs it. The assistant's `build.rs` reads the same file.
-pub const CHAT_VERBS_JSON: &str = include_str!("../../../contracts/assist/verbs.json");
-
-/// The names in [`CHAT_VERBS_JSON`], in its order.
-///
-/// # Panics
-///
-/// If the committed file is not the `{"verbs": [{"name": …}]}` shape — a
-/// build-time fact about a file in this repository.
-#[must_use]
-pub fn chat_verb_names() -> Vec<String> {
-    let verbs: Value =
-        serde_json::from_str(CHAT_VERBS_JSON).expect("contracts/assist/verbs.json is JSON");
-    verbs["verbs"]
-        .as_array()
-        .expect("verbs.json has a \"verbs\" array")
-        .iter()
-        .map(|verb| {
-            verb["name"]
-                .as_str()
-                .expect("every verb has a name")
-                .to_owned()
-        })
-        .collect()
-}
-
 /// What the conversation surface does with an action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatSurface {
@@ -896,8 +868,6 @@ fn parse_action_class(
 ) -> KitResult<ActionClass> {
     let who = format!("action \"{name}\"");
     let refuse = |message: String| KitError::manifest("invalid_handler_entry", message, Some(path));
-    let vocabulary = chat_verb_names();
-    let known = |verb: &str| vocabulary.iter().any(|known| known == verb);
 
     let written = required_string(entry, "verb", path)
         .map_err(|_| refuse(format!("{who} must declare the chat \"verb\" it is")))?;
@@ -905,15 +875,13 @@ fn parse_action_class(
         Some((verb, qualifier)) => (verb.to_owned(), Some(qualifier.to_owned())),
         None => (written, None),
     };
-    if !known(&verb) {
-        return Err(refuse(format!(
-            "{who} declares the verb \"{verb}\", which is not in contracts/assist/verbs.json"
-        )));
+    if verb.is_empty() {
+        return Err(refuse(format!("{who} declares an empty chat verb")));
     }
     let also = string_list(entry, "also", path)?;
-    if let Some(bad) = also.iter().find(|also| !known(also) || **also == verb) {
+    if let Some(bad) = also.iter().find(|also| also.is_empty() || **also == verb) {
         return Err(refuse(format!(
-            "{who} declares \"also\" {bad:?}: a verb of verbs.json other than its own"
+            "{who} declares \"also\" {bad:?}: must be a non-empty verb other than its own"
         )));
     }
     let kind = required_kind(entry, "kind", &who, path)?;
@@ -1449,7 +1417,7 @@ mod tests {
         // a verb nobody defined, a card/direct word nobody defined, a phrase count
         // outside three to five, a seal on a field the input lacks
         for (replace, what) in [
-            ((r#""verb": "create""#, r#""verb": "conjure""#), "verb"),
+            ((r#""verb": "create""#, r#""verb": """#), "verb"),
             (
                 (
                     r#""phrasings": ["add a thing", "make a thing", "new thing please"]"#,

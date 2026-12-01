@@ -1,6 +1,6 @@
 [package]
 name = "centraid-datagen"
-description = "The chat model's training-data pipeline (#1166): the catalog, the world generator and the ambiguity measure, over the centraid-assist runtime."
+description = "Centraid Assist v0 deterministic offline dataset compiler (S1-S12, meta-schema randomization, synthetic PNG+OCR, decision weights)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,23 +17,17 @@ name = "datagen"
 path = "src/main.rs"
 
 [dependencies]
-centraid-domain = { path = "../domain" }
-centraid-assist = { path = "../assist" }
-centraid-assist-eval = { path = "../assist-eval" }
-centraid-nativetools = { path = "../nativetools" }
 anyhow.workspace = true
 blake3.workspace = true
+centraid-assist = { path = "../assist" }
+centraid-assist-eval = { path = "../assist-eval" }
+centraid-domain = { path = "../domain" }
 clap.workspace = true
 hex.workspace = true
-jiff.workspace = true
+image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 thiserror.workspace = true
-fancy-regex.workspace = true
-unicode-normalization.workspace = true
-zstd.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-

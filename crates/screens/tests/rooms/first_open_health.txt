@@ -1,8 +1,6 @@
 room app_place key="health"
   header title="Summary" subtitle="Monday 15 June · read from Apple Health"
-    key tool sym="ChevronLeft" "Previous day" #key/prev
-    key add sym="Pencil" "Edit figures" #key/edit
-  band home=#band/home more=#band/more
+  band home=#band/home search=#band/search more=#band/more
     tab "Summary" sym="Heart" selected #tab/summary
     tab "Trends" sym="BarChart2" #tab/trends
     tab "Workouts" sym="Gym" #tab/workouts
@@ -16,3 +14,4 @@ room app_place key="health"
   ready
     empty glyph="Heart" body="Steps, sleep and workouts, read from Apple Health."
       action "Connect Apple Health" #first/health/action
+  search placeholder="Search Health" #search

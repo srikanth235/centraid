@@ -78,14 +78,6 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(None)
 }
 
-fn revision_head(connection: &rusqlite::Connection, id: &str) -> Result<i64> {
-    Ok(connection.query_row(
-        "SELECT coalesce(max(seq), 0) FROM revision WHERE entity_id = ?1",
-        [crate::id::parse_id_bytes(id)?],
-        |row| row.get(0),
-    )?)
-}
-
 fn fields_of(event: &Json) -> Option<Map<String, Json>> {
     let mut fields = event.as_object()?.clone();
     for meta in ["uid", "sequence", "recurrence_id", "parse_error"] {
@@ -265,8 +257,9 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 context: "the command clock did not produce an ISO instant".to_owned(),
             })?,
         )?;
-        created_items
-            .push(json!({"id": id, "expected_rev": revision_head(ctx.connection(), &id)?}));
+        created_items.push(
+            json!({"id": id, "expected_rev": crate::history::edit_version(ctx.connection(), &id)?}),
+        );
         imported += 1;
     }
     skipped.sort_by_key(|(index, _)| *index);

@@ -109,6 +109,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed(".centraid.core.v1.Event.kind.room")
         .boxed(".centraid.core.v1.Event.kind.notify")
         .boxed(".centraid.core.v1.Response.kind.notify")
+        .boxed(".centraid.core.v1.AssistSent.outcome.answered")
+        .boxed(".centraid.core.v1.AssistEvent.kind.answer")
         .compile_fds(descriptors)?;
     Ok(())
 }

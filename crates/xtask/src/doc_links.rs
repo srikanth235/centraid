@@ -1292,8 +1292,8 @@ mod tests {
     #[test]
     fn existing_crate_relative_backticked_paths_resolve_from_the_document() {
         let report = run(&[
-            ("crates/assist/README.md", "See `src/native.rs`.\n"),
-            ("crates/assist/src/native.rs", ""),
+            ("crates/assist/README.md", "See `src/turn.rs`.\n"),
+            ("crates/assist/src/turn.rs", ""),
         ]);
         assert!(report.findings.is_empty(), "{:?}", report.findings);
     }

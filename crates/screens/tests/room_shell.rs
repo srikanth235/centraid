@@ -163,14 +163,6 @@ fn settings_shows_the_choices_the_device_keeps_and_saves_a_pick() {
     snapshot::assert_room("shell_settings_dark", &dark.room);
 
     rooms
-        .event(&phone, settings.instance, &tap("row/details"))
-        .unwrap();
-    assert_eq!(
-        phone.device.lock().unwrap()[DETAILS_KEY],
-        r#"{"v":1,"value":"off"}"#
-    );
-
-    rooms
         .event(&phone, settings.instance, &pick("choice/units", "metric"))
         .expect("the units choice is handled");
     assert_eq!(
@@ -258,14 +250,6 @@ fn settings_reads_as_the_board_and_its_backup_rows_go_somewhere() {
         assert!(rendered.contains(row), "{row} is missing: {rendered}");
     }
 
-    rooms
-        .event(&phone, settings.instance, &tap("row/details"))
-        .unwrap();
-    assert_eq!(
-        phone.device.lock().unwrap()[DETAILS_KEY],
-        r#"{"v":1,"value":"off"}"#
-    );
-
     rooms.take_effects();
     rooms
         .event(&phone, settings.instance, &tap("row/export"))
@@ -281,4 +265,44 @@ fn settings_reads_as_the_board_and_its_backup_rows_go_somewhere() {
         })
         .collect();
     assert_eq!(opened, ["home.export"]);
+
+    let details = rooms
+        .event(&phone, settings.instance, &tap("row/details"))
+        .unwrap()
+        .expect("the row opens Show details");
+    assert_eq!(details.room.key, "settings/details");
+    assert!(
+        !phone.device.lock().unwrap().contains_key(DETAILS_KEY),
+        "opening the sheet changes nothing"
+    );
+}
+
+fn flip(id: &str, on: bool) -> wire::RoomEvent {
+    wire::RoomEvent {
+        kind: Some(wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: id.to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Flag(on)),
+        })),
+    }
+}
+
+#[test]
+fn show_details_is_a_sheet_with_the_switch_and_a_sample_each_way() {
+    let phone = Phone::default();
+    let mut rooms = Rooms::new(shell::registry());
+    let _settings = rooms.open(&phone, "settings", "home", true).unwrap();
+    let details = rooms
+        .open(&phone, "settings/details", "home", false)
+        .unwrap();
+    assert_eq!(details.room.kind, wire::RoomKind::Sheet as i32);
+    snapshot::assert_room("shell_settings_details", &details.room);
+
+    rooms
+        .event(&phone, details.instance, &flip("field/details", false))
+        .unwrap();
+    assert_eq!(
+        phone.device.lock().unwrap()[DETAILS_KEY],
+        r#"{"v":1,"value":"off"}"#
+    );
 }

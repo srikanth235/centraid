@@ -638,7 +638,8 @@ pub const SPENDING_OF_MONTH: &str =
    LEFT JOIN txn_split s ON s.txn_id = t.id
   WHERE t.posted_on >= ?1 AND t.posted_on < ?2 AND t.status = 'posted'
     AND e.deleted_at IS NULL AND a.on_budget = 1
-    AND t.transfer_peer_id IS NULL";
+    AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id)
+    AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id)";
 
 /// The sum of an account's posted lines after `after` (exclusive; `None` is the start of time) and
 /// up to `until` (inclusive), the lines in the trash left out: a range of the account's lines by

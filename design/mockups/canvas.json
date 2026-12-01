@@ -4641,22 +4641,6 @@
       "x": 470,
       "y": 16240
     },
-    "PhotosPlacesMap.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Places · Map groups",
-      "w": 390,
-      "x": 4700,
-      "y": 12760
-    },
-    "PhotosPlacesMapDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Places · Map groups · dark",
-      "w": 390,
-      "x": 4700,
-      "y": 12760
-    },
     "PhotosRefused.dc.html": {
       "h": 844,
       "page": "light",
@@ -6443,8 +6427,6 @@
     "NotesJournalDark.dc.html",
     "MoneyCashflow.dc.html",
     "MoneyCashflowDark.dc.html",
-    "PhotosPlacesMap.dc.html",
-    "PhotosPlacesMapDark.dc.html",
     "MoneyImportDone.dc.html",
     "MoneyImportDoneDark.dc.html",
     "ChatDownload.dc.html",

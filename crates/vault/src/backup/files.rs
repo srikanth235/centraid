@@ -185,7 +185,6 @@ fn read_as(
 ///
 /// `derivative.out` is not here: a derivative's file is its original's.
 pub const RENTERS: &[(&str, &str, &str)] = &[
-    ("container", "cover", "id"),
     ("document", "blob", "id"),
     // A sealed file is a field of its item (I7); an earlier version names every blob it held
     // through `revision_blob` (B3).

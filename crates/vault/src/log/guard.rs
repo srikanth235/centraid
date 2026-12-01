@@ -329,6 +329,8 @@ pub struct SettledEntity {
     pub created: bool,
     /// Revision head after history settled in this transaction.
     pub revision_head: i64,
+    /// Monotonic concurrency version (`entity.edit_version`) after this commit.
+    pub edit_version: i64,
 }
 
 /// What the hook fills and the guard reads: the tables and the row count.
@@ -453,6 +455,37 @@ impl Vault {
             // A line's parts add up to its amount (E3): the one place that rule is held, for every
             // line this commit touched, whatever wrote it.
             crate::commands::txn::check_split_sums(&connection, &owed)?;
+            let mut check_ids = owed.clone();
+            check_ids.extend(auto.history.iter().cloned());
+            check_entity_hosts(&connection, &check_ids)?;
+            // Monotonic `edit_version`: bump once per commit for every pre-existing entity whose
+            // row, host row, or owned child row changed (including folded quiet autosaves and undo).
+            let version_candidates: BTreeSet<String> = {
+                let pending = self.pending.borrow();
+                auto.history
+                    .iter()
+                    .chain(pending.unwound.iter())
+                    .cloned()
+                    .collect()
+            };
+            if !version_candidates.is_empty() {
+                let snapshot = self.snapshot_connection()?;
+                let mut existed_stmt =
+                    snapshot.prepare_cached("SELECT edit_version FROM entity WHERE id = ?1")?;
+                let mut bump_stmt = connection.prepare_cached(
+                    "UPDATE entity SET edit_version = edit_version + 1 WHERE id = ?1 AND edit_version = ?2",
+                )?;
+                for id in &version_candidates {
+                    let id_bytes = crate::id::parse_id_bytes(id)?;
+                    use rusqlite::OptionalExtension as _;
+                    if let Some(version) = existed_stmt
+                        .query_row([id_bytes], |r| r.get::<_, i64>(0))
+                        .optional()?
+                    {
+                        bump_stmt.execute(rusqlite::params![id_bytes, version])?;
+                    }
+                }
+            }
             // The alerts are written with the search rows, after the commit: the entity a reminder,
             // a date, a field or an override changed is in `owed` already.
             // The history is part of the commit too: the states it replaced are kept with the
@@ -771,6 +804,79 @@ fn take_census(connection: &Connection, census: &Census) -> Tally {
     }
     let _ = connection.execute_batch(&format!("DELETE FROM temp.{WITHOUT_ROWID_TOUCHED}"));
     tally
+}
+
+/// Verify that every surviving entity in `ids` has a matching typed row in its [`Kind::host`] table.
+pub(crate) fn check_entity_hosts(connection: &Connection, ids: &BTreeSet<String>) -> Result<()> {
+    let mut kind_stmt = connection.prepare_cached("SELECT kind FROM entity WHERE id = ?1")?;
+    for id in ids {
+        let id_bytes = crate::id::parse_id_bytes(id)?;
+        let kind_str: Option<String> = kind_stmt.query_row([id_bytes], |row| row.get(0)).ok();
+        let Some(kind_str) = kind_str else {
+            continue;
+        };
+        let Some(kind) = Kind::parse(&kind_str) else {
+            return Err(VaultError::Invariant {
+                context: format!("entity {id} has unknown kind `{kind_str}`"),
+            });
+        };
+        let host = kind.host();
+        let exists: bool = connection.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM \"{host}\" WHERE id = ?1)"),
+            [id_bytes],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(VaultError::Invariant {
+                context: format!(
+                    "entity {id} of kind `{kind_str}` has no matching row in host table `{host}`"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Full-vault bidirectional semantic check (run after restore): every row in `entity` has a
+/// matching typed host row in its `Kind::host()` table and satisfies `entity_kind` rules.
+///
+/// # Errors
+/// [`VaultError::Invariant`] if any entity lacks its typed host row or violates `entity_kind`.
+pub fn verify_all_entity_hosts(connection: &Connection) -> Result<()> {
+    let bad_rules: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM entity e JOIN entity_kind k ON k.code = e.kind
+          WHERE (e.parent_id IS NULL AND k.may_be_top = 0)
+             OR (length(trim(e.title)) > 0 AND k.may_be_named = 0)
+             OR (length(trim(e.title)) = 0 AND k.may_be_unnamed = 0)",
+        [],
+        |row| row.get(0),
+    )?;
+    if bad_rules > 0 {
+        return Err(VaultError::Invariant {
+            context: format!("{bad_rules} entity row(s) violate entity_kind naming/home rules"),
+        });
+    }
+    for kind in Kind::ALL {
+        let host = kind.host();
+        let missing: i64 = connection.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM entity e
+                  WHERE e.kind = ?1
+                    AND NOT EXISTS (SELECT 1 FROM \"{host}\" h WHERE h.id = e.id)"
+            ),
+            [kind.as_str()],
+            |row| row.get(0),
+        )?;
+        if missing > 0 {
+            return Err(VaultError::Invariant {
+                context: format!(
+                    "{missing} `{}` entity row(s) are missing their `{host}` detail row",
+                    kind.as_str()
+                ),
+            });
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

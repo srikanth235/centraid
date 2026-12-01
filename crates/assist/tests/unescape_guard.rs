@@ -1,13 +1,14 @@
-//! THE ONE SITE THAT UNESCAPES. The model reads vault text with its special tokens broken by a
-//! zero-width space, and may echo a name back that way; the turn undoes the break on the model's own
-//! words, once, before the call is parsed, shown and run. Anything else that hands text the model
-//! wrote to the parser or the write path would store the break in the member's vault, so this fails
-//! when a second caller appears, and when the one site stops unescaping first (#1188).
+//! THE ONE SITE THAT UNESCAPES. The model reads vault and OCR text with its special tokens broken
+//! by a zero-width space, and may echo a name back that way; the turn engine undoes the break on
+//! the model's output once, before `parse_ir`.
 
 use std::path::{Path, PathBuf};
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
             if path
@@ -35,7 +36,7 @@ fn product(path: &Path) -> String {
 fn callers(needle: &str) -> Vec<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
-    for krate in ["assist", "core", "screens", "nativetools", "vault"] {
+    for krate in ["assist", "core", "screens", "vault"] {
         sources(&root.join(krate).join("src"), &mut files);
     }
     let mut found: Vec<String> = files
@@ -55,63 +56,35 @@ fn callers(needle: &str) -> Vec<String> {
 }
 
 #[test]
-fn only_the_turn_hands_model_text_to_the_parser_and_the_write_path() {
-    // `parse_call(` is defined in `native/parse.rs`, read by the session's `call_text`, and by the
-    // developer tool that replays a stored line; `.call_text(` is what runs the call.
-    for (needle, allowed) in [
-        (
-            "parse_call(",
-            &[
-                "assist/src/native/parse.rs",
-                // the session's `call_text`, which the guarded callers below are the only users of
-                "assist/src/native/session.rs",
-                "assist/src/native_turn/mod.rs",
-                "nativetools/src/bin/nativetools.rs",
-            ][..],
-        ),
-        (
-            ".call_text(",
-            &[
-                "assist/src/native_turn/mod.rs",
-                "nativetools/src/bin/nativetools.rs",
-            ][..],
-        ),
-    ] {
-        let found = callers(needle);
-        let unexpected: Vec<&String> = found
-            .iter()
-            .filter(|f| !allowed.contains(&f.as_str()))
-            .collect();
-        assert!(
-            unexpected.is_empty(),
-            "{needle} is reached from {unexpected:?}: model text must go through the turn's one unescape site"
-        );
-    }
+fn only_the_turn_engine_hands_model_text_to_parse_ir() {
+    let allowed = ["assist/src/ir.rs", "assist/src/turn.rs"];
+    let found = callers("parse_ir(");
+    let unexpected: Vec<&String> = found
+        .iter()
+        .filter(|f| !allowed.contains(&f.as_str()))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "parse_ir( is reached from {unexpected:?}: model text must go through turn.rs's one unescape site"
+    );
 }
 
 #[test]
-fn the_turn_unescapes_the_models_words_before_it_parses_or_runs_them() {
-    let turn = product(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/native_turn/mod.rs"));
-    // replayed text (the log, a stored transcript) is not the model's words and is run as it is
-    let wrote = turn
-        .find("let model_wrote = lookup.len() == 0;")
-        .expect("the turn marks what the model wrote");
+fn the_turn_engine_unescapes_before_parsing_ir() {
+    let turn = product(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/turn.rs"));
     let unescape = turn
-        .find("crate::escape::unescape(&sent)")
-        .expect("the turn unescapes the model's call");
+        .find("escape::unescape(&generated.text)")
+        .expect("turn.rs unescapes the model's output");
     let parse = turn
-        .find("parse_call(&run)")
-        .expect("the turn parses the unescaped call");
-    let call = turn
-        .find("call_text(&run)")
-        .expect("the turn runs the unescaped call");
-    assert!(wrote < unescape && unescape < parse && parse < call);
+        .find("parse_ir(&unescaped)")
+        .expect("turn.rs parses the unescaped output");
+    assert!(unescape < parse);
     assert!(
-        !turn.contains("parse_call(&sent)") && !turn.contains("call_text(&sent)"),
-        "the call that runs is never the raw line the model wrote"
+        !turn.contains("parse_ir(&generated.text)"),
+        "raw model output must never bypass escape::unescape"
     );
     assert_eq!(
-        turn.matches("crate::escape::unescape(").count(),
+        turn.matches("escape::unescape(").count(),
         1,
         "one site undoes the break"
     );

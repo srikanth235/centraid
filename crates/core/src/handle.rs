@@ -4615,6 +4615,7 @@ mod tests {
             &scratch,
             wire::request::Kind::Released(wire::ReleasedRequest {
                 content_hash: vec![vec![7; 32]],
+                ..Default::default()
             }),
         ) else {
             panic!("released answers");
@@ -4659,6 +4660,7 @@ mod tests {
             ),
             (
                 wire::request::Kind::PairPhone(wire::PairRequest {
+                    credentials: None,
                     payload: "not-a-pairing-code".to_owned(),
                     short_code: String::new(),
                 }),

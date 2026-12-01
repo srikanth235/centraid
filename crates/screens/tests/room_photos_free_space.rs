@@ -6,7 +6,7 @@ use centraid_screens::room::{Done, Door, Refused, Rooms, photos, snapshot};
 
 struct PhotoDoor {
     items: Vec<wire::Releasable>,
-    released: Mutex<Vec<Vec<u8>>>,
+    released: Mutex<Vec<wire::ReleasedLocator>>,
 }
 
 impl Door for PhotoDoor {
@@ -39,9 +39,9 @@ impl Door for PhotoDoor {
                 })
             }
             Some(wire::request::Kind::Released(released)) => {
-                *self.released.lock().unwrap() = released.content_hash.clone();
+                *self.released.lock().unwrap() = released.locators.clone();
                 wire::response::Kind::Released(wire::ReleasedResponse {
-                    recorded: u32::try_from(released.content_hash.len()).unwrap_or(u32::MAX),
+                    recorded: u32::try_from(released.locators.len()).unwrap_or(u32::MAX),
                 })
             }
             _ => return Err(Refused("unexpected request".to_owned())),
@@ -79,7 +79,7 @@ fn free_space_releases_only_the_exact_os_confirmed_live_photo_part() {
         .expect("review room");
     let summary = snapshot::render(&shown.room);
     assert!(
-        summary.contains("1 photo, 1 KB in this review batch"),
+        summary.contains("1 photo, 50 bytes in this review batch"),
         "{summary}"
     );
     assert!(!summary.contains("exabyte"), "{summary}");
@@ -123,7 +123,13 @@ fn free_space_releases_only_the_exact_os_confirmed_live_photo_part() {
         .expect("confirmed deletion reports its result");
     assert!(!status.refused, "{}", status.sentence);
     assert!(status.sentence.starts_with("Freed "), "{}", status.sentence);
-    assert_eq!(*door.released.lock().unwrap(), vec![vec![1; 32]]);
+    assert_eq!(
+        *door.released.lock().unwrap(),
+        vec![wire::ReleasedLocator {
+            content_hash: vec![1; 32],
+            os_ref: "asset-1#still".to_owned()
+        }]
+    );
 }
 
 #[test]

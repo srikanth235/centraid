@@ -470,3 +470,40 @@ fn tokens_outside_the_kept_vaults_are_deleted_by_prefix() {
     assert_eq!(deletes[0].key, format!("gateway-token.{gone}.{gateway}"));
     assert_eq!(secrets.tokens_for(&mine).len(), 1);
 }
+
+#[test]
+fn granting_waits_for_device_store_readback_and_reuses_an_interrupted_attempt() {
+    let store = VaultSecrets::default();
+    let grant = wire::GatewayToken {
+        vault_id: "11".repeat(32),
+        gateway_id: "22".repeat(32),
+        token: "33".repeat(32),
+    };
+    let mut pending = GrantStorage::new(vec![grant.clone()]);
+    let GrantStep::Store(writes) = pending.answered(&store, &[ok(), ok()]) else {
+        panic!("must write a new token");
+    };
+    assert_eq!(writes[0].store, wire::SecretStore::Device as i32);
+    assert!(matches!(
+        pending.answered(&store, &[ok()]),
+        GrantStep::Store(_)
+    ));
+    let read = |token: &str| wire::SecretAnswer {
+        ok: true,
+        found: true,
+        value: token.as_bytes().to_vec(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        pending.answered(&store, &[read(&"44".repeat(32))]),
+        GrantStep::Failed
+    ));
+    let mut retry = GrantStorage::new(vec![wire::GatewayToken {
+        token: "55".repeat(32),
+        ..grant.clone()
+    }]);
+    let GrantStep::Ready(saved) = retry.answered(&store, &[read(&grant.token), ok()]) else {
+        panic!("the pending writer grant survived");
+    };
+    assert_eq!(saved, vec![grant]);
+}

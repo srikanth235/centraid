@@ -63,7 +63,8 @@ fn line(connection: &Connection, id: &str) -> Result<Option<Line>> {
         .query_row(
             "SELECT t.account_id, t.amount_minor, t.entered,
                     (SELECT COUNT(*) FROM txn_split s WHERE s.txn_id = t.id),
-                    t.transfer_peer_id IS NOT NULL,
+                    (EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id)
+                     OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id)),
                     t.original_amount_minor, t.original_currency
                FROM txn t JOIN entity e ON e.id = t.id
               WHERE t.id = ?1 AND e.deleted_at IS NULL",
@@ -696,26 +697,35 @@ fn split(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 // Transfers
 // ---------------------------------------------------------------------------
 
+fn transfer_peer(connection: &Connection, id: &str) -> Result<Option<String>> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    if let Some(peer) = connection
+        .query_row(
+            "SELECT inflow_id FROM transfer WHERE outflow_id = ?1",
+            [id_bytes],
+            |row| crate::id::get_id(row, 0),
+        )
+        .optional()?
+    {
+        return Ok(Some(peer));
+    }
+    Ok(connection
+        .query_row(
+            "SELECT outflow_id FROM transfer WHERE inflow_id = ?1",
+            [id_bytes],
+            |row| crate::id::get_id(row, 0),
+        )
+        .optional()?)
+}
+
 /// Let go of a line's transfer, and so of the other half's.
 fn end_transfer(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<usize> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
-    let peer: Option<String> = ctx
-        .connection()
-        .query_row(
-            "SELECT transfer_peer_id FROM txn WHERE id = ?1",
-            [id_bytes],
-            |row| crate::id::get_opt_id(row, 0),
-        )
-        .optional()?
-        .flatten();
-    let Some(peer) = peer else {
-        return Ok(0);
-    };
-    ctx.connection().execute(
-        "UPDATE txn SET transfer_peer_id = NULL WHERE id IN (?1, ?2)",
-        [id_bytes, crate::id::parse_id_bytes(&peer)?],
+    let removed = ctx.connection().execute(
+        "DELETE FROM transfer WHERE outflow_id = ?1 OR inflow_id = ?1",
+        [id_bytes],
     )?;
-    Ok(1)
+    Ok(usize::from(removed > 0))
 }
 
 fn pre_line(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -747,22 +757,8 @@ fn pre_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ));
     }
     // The pair that already holds these two is not "another transfer".
-    let peer_a: Option<String> = connection
-        .query_row(
-            "SELECT transfer_peer_id FROM txn WHERE id = ?1",
-            [crate::id::parse_id_bytes(a)?],
-            |r| crate::id::get_opt_id(r, 0),
-        )
-        .optional()?
-        .flatten();
-    let peer_b: Option<String> = connection
-        .query_row(
-            "SELECT transfer_peer_id FROM txn WHERE id = ?1",
-            [crate::id::parse_id_bytes(b)?],
-            |r| crate::id::get_opt_id(r, 0),
-        )
-        .optional()?
-        .flatten();
+    let peer_a = transfer_peer(connection, a)?;
+    let peer_b = transfer_peer(connection, b)?;
     let elsewhere =
         peer_a.as_deref().is_some_and(|p| p != b) || peer_b.as_deref().is_some_and(|p| p != a);
     Ok(unless(
@@ -777,31 +773,29 @@ struct LinkTransferInput {
     other_id: String,
 }
 
-/// Two lines are the two halves of one movement of the member's own money: each leg points to
-/// the other via `txn.transfer_peer_id`. The halves may be in two currencies.
+/// Two lines are the two halves of one movement of the member's own money: one outflow leg
+/// (`amount_minor < 0`) and one inflow leg (`amount_minor > 0`) paired in `transfer`. The halves
+/// may be in two currencies.
 fn link_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: LinkTransferInput = ctx.parse_input()?;
     let (a, b) = (input.id.as_str(), input.other_id.as_str());
-    let (a_bytes, b_bytes) = (crate::id::parse_id_bytes(a)?, crate::id::parse_id_bytes(b)?);
-    let already: Option<String> = ctx
-        .connection()
-        .query_row(
-            "SELECT transfer_peer_id FROM txn WHERE id = ?1",
-            [a_bytes],
-            |r| crate::id::get_opt_id(r, 0),
-        )
-        .optional()?
-        .flatten();
-    if already.as_deref() == Some(b) {
+    if transfer_peer(ctx.connection(), a)?.as_deref() == Some(b) {
         return Ok(json!({ "linked": false }));
     }
-    ctx.connection().execute(
-        "UPDATE txn SET transfer_peer_id = ?2 WHERE id = ?1",
-        [a_bytes, b_bytes],
+    let (a_bytes, b_bytes) = (crate::id::parse_id_bytes(a)?, crate::id::parse_id_bytes(b)?);
+    let a_amount: i64 = ctx.connection().query_row(
+        "SELECT amount_minor FROM txn WHERE id = ?1",
+        [a_bytes],
+        |r| r.get(0),
     )?;
+    let (outflow, inflow) = if a_amount < 0 {
+        (a_bytes, b_bytes)
+    } else {
+        (b_bytes, a_bytes)
+    };
     ctx.connection().execute(
-        "UPDATE txn SET transfer_peer_id = ?1 WHERE id = ?2",
-        [a_bytes, b_bytes],
+        "INSERT INTO transfer (outflow_id, inflow_id) VALUES (?1, ?2)",
+        [outflow, inflow],
     )?;
     Ok(json!({ "linked": true }))
 }
@@ -814,15 +808,7 @@ struct TxnIdInput {
 fn unlink_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: TxnIdInput = ctx.parse_input()?;
     // The other half, named before the link goes: linking the two again takes the act back.
-    let other: Option<String> = ctx
-        .connection()
-        .query_row(
-            "SELECT transfer_peer_id FROM txn WHERE id = ?1",
-            [crate::id::parse_id_bytes(&input.id)?],
-            |row| crate::id::get_opt_id(row, 0),
-        )
-        .optional()?
-        .flatten();
+    let other = transfer_peer(ctx.connection(), &input.id)?;
     let unlinked = end_transfer(ctx, &input.id)?;
     Ok(json!({
         "unlinked": unlinked,

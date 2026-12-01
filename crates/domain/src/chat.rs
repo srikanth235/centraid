@@ -5,9 +5,6 @@
 //! entity kind (a `note`, a `transaction`), and sometimes a table that is none (a `daily figure`,
 //! a `budget`, a `rule`). Each [`ActionDecl`](crate::ActionDecl)'s `Say` names its kinds here.
 
-/// `contracts/assist/verbs.json`: the verbs the model says, each with its argument line and its past tense.
-pub const VERBS_JSON: &str = include_str!("../../../contracts/assist/verbs.json");
-
 /// A table and a column: where a value is read from.
 pub type Source = (&'static str, &'static str);
 
@@ -543,7 +540,7 @@ pub const KINDS: &[ChatKind] = &[
             ChatField {
                 name: "transfer",
                 kind: "text",
-                source: ("txn", "transfer_peer_id"),
+                source: ("transfer", "inflow_id"),
                 unit: None,
                 values: &[],
             },
@@ -811,3 +808,139 @@ pub const KINDS: &[ChatKind] = &[
         search: None,
     },
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnumCue {
+    pub value: &'static str,
+    pub cues: &'static [&'static str],
+}
+
+pub const ENUM_CUES: &[(&str, &str, &[EnumCue])] = &[
+    (
+        "touch",
+        "kind",
+        &[
+            EnumCue {
+                value: "in_person",
+                cues: &["coffee", "lunch", "dinner", "met"],
+            },
+            EnumCue {
+                value: "call",
+                cues: &["called", "phone", "spoke"],
+            },
+            EnumCue {
+                value: "message",
+                cues: &["texted", "dm", "emailed"],
+            },
+            EnumCue {
+                value: "video",
+                cues: &["zoom", "facetime", "video"],
+            },
+        ],
+    ),
+    (
+        "task",
+        "status",
+        &[
+            EnumCue {
+                value: "open",
+                cues: &["todo", "pending", "remaining"],
+            },
+            EnumCue {
+                value: "completed",
+                cues: &["done", "finished", "checked"],
+            },
+            EnumCue {
+                value: "cancelled",
+                cues: &["dropped", "skipped"],
+            },
+        ],
+    ),
+    (
+        "event",
+        "status",
+        &[
+            EnumCue {
+                value: "confirmed",
+                cues: &["booked", "scheduled"],
+            },
+            EnumCue {
+                value: "tentative",
+                cues: &["maybe", "hold"],
+            },
+            EnumCue {
+                value: "cancelled",
+                cues: &["called off", "canceled"],
+            },
+        ],
+    ),
+    (
+        "transaction",
+        "kind",
+        &[
+            EnumCue {
+                value: "expense",
+                cues: &["spent", "paid", "bought"],
+            },
+            EnumCue {
+                value: "income",
+                cues: &["earned", "salary", "received"],
+            },
+            EnumCue {
+                value: "transfer",
+                cues: &["moved", "transferred"],
+            },
+        ],
+    ),
+    (
+        "flag",
+        "flag",
+        &[
+            EnumCue {
+                value: "starred",
+                cues: &["star", "favorite"],
+            },
+            EnumCue {
+                value: "pinned",
+                cues: &["pin", "top"],
+            },
+            EnumCue {
+                value: "archived",
+                cues: &["archive", "hide"],
+            },
+        ],
+    ),
+];
+
+pub const STRUCTURAL_SIBLINGS: &[(&str, &[&str])] = &[
+    (
+        "person",
+        &["person.add_note", "tag.add", "edge.add", "flag.set"],
+    ),
+    (
+        "event",
+        &["event.add_guest", "reminder.add", "tag.add", "edge.add"],
+    ),
+    ("task", &["reminder.add", "tag.add", "edge.add", "flag.set"]),
+    ("note", &["tag.add", "edge.add", "flag.set"]),
+    ("document", &["tag.add", "edge.add", "flag.set"]),
+    ("photo", &["tag.add", "edge.add", "flag.set"]),
+    ("transaction", &["tag.add", "edge.add", "flag.set"]),
+    ("touch", &["person.add_note", "edge.add", "tag.add"]),
+];
+
+#[must_use]
+pub fn enum_cues_for(kind: &str, field: &str) -> &'static [EnumCue] {
+    ENUM_CUES
+        .iter()
+        .find(|(k, f, _)| *k == kind && *f == field)
+        .map_or(&[], |(_, _, cues)| *cues)
+}
+
+#[must_use]
+pub fn siblings_for_kind(kind: &str) -> &'static [&'static str] {
+    STRUCTURAL_SIBLINGS
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map_or(&[], |(_, siblings)| *siblings)
+}

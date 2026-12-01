@@ -61,6 +61,9 @@ pub const CHUNKS_PER_NODE: usize = 16_384;
 /// The vault range: 64 KiB, a whole number of pages at any page size.
 pub const RANGE_BYTES: usize = 64 * 1024;
 
+/// Maximum ancestor checkpoint names carried in a [`Root`] (in addition to `parent_root`).
+pub const MAX_ANCESTORS: usize = 64;
+
 const KIND_ROOT: u8 = 1;
 const KIND_LEAF: u8 = 2;
 const KIND_BLOBS: u8 = 3;
@@ -363,6 +366,11 @@ pub struct Root {
     pub range_leaves: Vec<Ref>,
     pub blobs: Ref,
     pub directory: Ref,
+    /// Immediate predecessor checkpoint root name, or `None` for a founding snapshot.
+    pub parent_root: Option<Name>,
+    /// Bounded list (up to [`MAX_ANCESTORS`]) of earlier ancestor checkpoint root names so
+    /// lineage remains verifiable even after intermediate unkept snapshots are pruned.
+    pub ancestors: Vec<Name>,
 }
 
 impl Root {
@@ -373,6 +381,55 @@ impl Root {
             .saturating_mul(self.page_count)
             .div_ceil(RANGE_BYTES as u64)
     }
+
+    /// Whether `name` appears as this root's immediate parent or in its bounded ancestor list.
+    #[must_use]
+    pub fn has_ancestor(&self, name: &Name) -> bool {
+        self.parent_root.as_ref() == Some(name) || self.ancestors.contains(name)
+    }
+}
+
+/// How two checkpoints relate by immutable parent ancestry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineageOrder {
+    /// Both names refer to the exact same checkpoint.
+    Same,
+    /// The first checkpoint descends from the second.
+    FirstNewer,
+    /// The second checkpoint descends from the first.
+    SecondNewer,
+    /// Neither checkpoint appears in the other's ancestry (divergent branches or disjoint history).
+    Divergent,
+}
+
+/// Compare two checkpoints purely from their names and embedded ancestry.
+#[must_use]
+pub fn compare_lineage(a_name: &Name, a: &Root, b_name: &Name, b: &Root) -> LineageOrder {
+    if a_name == b_name {
+        return LineageOrder::Same;
+    }
+    match (a.has_ancestor(b_name), b.has_ancestor(a_name)) {
+        (true, false) => LineageOrder::FirstNewer,
+        (false, true) => LineageOrder::SecondNewer,
+        _ => LineageOrder::Divergent,
+    }
+}
+
+/// Derive a child checkpoint's bounded `ancestors` list from its immediate parent checkpoint.
+#[must_use]
+pub fn ancestors_from_parent(parent_name: &Name, parent: &Root) -> Vec<Name> {
+    let mut out = Vec::with_capacity(MAX_ANCESTORS);
+    let mut seen = BTreeSet::new();
+    seen.insert(*parent_name);
+    for name in parent.parent_root.iter().chain(parent.ancestors.iter()) {
+        if out.len() >= MAX_ANCESTORS {
+            break;
+        }
+        if seen.insert(*name) {
+            out.push(*name);
+        }
+    }
+    out
 }
 
 /// A leaf of range refs.
@@ -576,6 +633,15 @@ impl Node {
                 }
                 w.reference(&root.blobs);
                 w.reference(&root.directory);
+                w.field(
+                    root.parent_root
+                        .as_ref()
+                        .map_or(&[][..], |name| name.as_bytes().as_slice()),
+                );
+                w.count(root.ancestors.len());
+                for ancestor in &root.ancestors {
+                    w.field(ancestor.as_bytes());
+                }
                 w.0
             }
             Self::Leaf(leaf) => {
@@ -690,6 +756,34 @@ impl Node {
                 }
                 let blobs = r.reference(Class::Records)?;
                 let directory = r.reference(Class::Records)?;
+                let parent_root = match r.field()? {
+                    [] => None,
+                    other => Some(Name::from_bytes(
+                        <[u8; 32]>::try_from(other)
+                            .map_err(|_| invariant("a parent_root is not 32 bytes"))?,
+                    )),
+                };
+                let ancestor_count = r.count(MAX_ANCESTORS, 4 + 32)?;
+                if parent_root.is_none() && ancestor_count > 0 {
+                    return Err(invariant("a root lists ancestors without a parent_root"));
+                }
+                let mut ancestors = Vec::with_capacity(ancestor_count);
+                let mut seen_ancestors = BTreeSet::new();
+                if let Some(parent) = parent_root {
+                    seen_ancestors.insert(parent);
+                }
+                for _ in 0..ancestor_count {
+                    let ancestor = Name::from_bytes(
+                        <[u8; 32]>::try_from(r.field()?)
+                            .map_err(|_| invariant("an ancestor name is not 32 bytes"))?,
+                    );
+                    if !seen_ancestors.insert(ancestor) {
+                        return Err(invariant(
+                            "a root's ancestors repeats parent_root or another ancestor",
+                        ));
+                    }
+                    ancestors.push(ancestor);
+                }
                 Self::Root(Box::new(Root {
                     writes,
                     user_version,
@@ -701,6 +795,8 @@ impl Node {
                     range_leaves,
                     blobs,
                     directory,
+                    parent_root,
+                    ancestors,
                 }))
             }
             KIND_LEAF => {
@@ -1863,6 +1959,8 @@ pub struct Header {
     pub taken_at_ms: u64,
     pub census: BTreeMap<String, u64>,
     pub db_hash: Option<[u8; 32]>,
+    pub parent_root: Option<Name>,
+    pub ancestors: Vec<Name>,
 }
 
 /// Build a whole tree from the vault's range refs, its blobs entries (sorted
@@ -1900,6 +1998,23 @@ pub fn assemble_incremental(
     if entries.windows(2).any(|pair| pair[0].h >= pair[1].h) {
         return Err(invariant("blobs entries are not sorted and distinct"));
     }
+    if header.parent_root.is_none() && !header.ancestors.is_empty() {
+        return Err(invariant("a root lists ancestors without a parent_root"));
+    }
+    if header.ancestors.len() > MAX_ANCESTORS {
+        return Err(invariant("a root lists more ancestors than allowed"));
+    }
+    let mut seen_ancestors = BTreeSet::new();
+    if let Some(parent) = header.parent_root {
+        seen_ancestors.insert(parent);
+    }
+    for ancestor in &header.ancestors {
+        if !seen_ancestors.insert(*ancestor) {
+            return Err(invariant(
+                "a root's ancestors repeats parent_root or another ancestor",
+            ));
+        }
+    }
     let mut nodes = Vec::new();
     let range_leaves = build_leaves_incremental(keys, ranges, prior, &mut nodes)?;
     let blobs = match prior {
@@ -1931,6 +2046,8 @@ pub fn assemble_incremental(
         range_leaves,
         blobs,
         directory,
+        parent_root: header.parent_root,
+        ancestors: header.ancestors,
     }));
     let root_ref = make(keys, &root, &mut nodes)?;
     Ok(Assembled {
@@ -1941,3 +2058,134 @@ pub fn assemble_incremental(
 
 /// `REF_BYTES`, re-exported for callers that size lists.
 pub const REF: usize = REF_BYTES;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_ref(seed: u8) -> Ref {
+        let keys = BackupKeys::from_root(&[0x11; 32]);
+        sealed::seal(&keys, Class::Records, &[seed; 16])
+            .expect("seals")
+            .reference()
+    }
+
+    fn make_root(writes: u64, parent_root: Option<Name>, ancestors: Vec<Name>) -> (Name, Root) {
+        let keys = BackupKeys::from_root(&[0x22; 32]);
+        let root = Root {
+            writes,
+            user_version: 1,
+            page_size: 4096,
+            page_count: 16,
+            taken_at_ms: writes * 1000,
+            census: BTreeMap::new(),
+            db_hash: None,
+            range_leaves: Vec::new(),
+            blobs: sample_ref(1),
+            directory: sample_ref(2),
+            parent_root,
+            ancestors,
+        };
+        let sealed = Node::Root(Box::new(root.clone()))
+            .seal(&keys)
+            .expect("seals root");
+        (sealed.name, root)
+    }
+
+    #[test]
+    fn compare_lineage_handles_linear_pruned_and_divergent_equal_writes() {
+        let (s1_name, s1) = make_root(1, None, Vec::new());
+        let (s2_name, s2) = make_root(2, Some(s1_name), ancestors_from_parent(&s1_name, &s1));
+        let (s3_name, s3) = make_root(3, Some(s2_name), ancestors_from_parent(&s2_name, &s2));
+        let (s4_name, s4) = make_root(4, Some(s3_name), ancestors_from_parent(&s3_name, &s3));
+
+        // Same checkpoint.
+        assert_eq!(
+            compare_lineage(&s1_name, &s1, &s1_name, &s1),
+            LineageOrder::Same
+        );
+        // Direct parent-child linear ancestry.
+        assert_eq!(
+            compare_lineage(&s2_name, &s2, &s1_name, &s1),
+            LineageOrder::FirstNewer
+        );
+        assert_eq!(
+            compare_lineage(&s1_name, &s1, &s2_name, &s2),
+            LineageOrder::SecondNewer
+        );
+        // Pruned intermediate snapshots (s2 and s3 absent; comparing s4 directly against s1).
+        assert_eq!(
+            compare_lineage(&s4_name, &s4, &s1_name, &s1),
+            LineageOrder::FirstNewer
+        );
+        assert_eq!(
+            compare_lineage(&s1_name, &s1, &s4_name, &s4),
+            LineageOrder::SecondNewer
+        );
+
+        // Two divergent offline branches forked from s2 with identical `writes = 5`.
+        let mut branch_a = Root {
+            writes: 5,
+            user_version: 1,
+            page_size: 4096,
+            page_count: 16,
+            taken_at_ms: 5000,
+            census: BTreeMap::from([("note".to_owned(), 1)]),
+            db_hash: None,
+            range_leaves: Vec::new(),
+            blobs: sample_ref(10),
+            directory: sample_ref(2),
+            parent_root: Some(s2_name),
+            ancestors: ancestors_from_parent(&s2_name, &s2),
+        };
+        let mut branch_b = branch_a.clone();
+        branch_b.blobs = sample_ref(11);
+        let keys = BackupKeys::from_root(&[0x22; 32]);
+        let a_name = Node::Root(Box::new(branch_a.clone()))
+            .seal(&keys)
+            .expect("seals a")
+            .name;
+        let b_name = Node::Root(Box::new(branch_b.clone()))
+            .seal(&keys)
+            .expect("seals b")
+            .name;
+        assert_ne!(a_name, b_name);
+        assert_eq!(branch_a.writes, branch_b.writes);
+        assert_eq!(
+            compare_lineage(&a_name, &branch_a, &b_name, &branch_b),
+            LineageOrder::Divergent
+        );
+        // Both branches still recognize their shared ancestor s1.
+        assert_eq!(
+            compare_lineage(&a_name, &branch_a, &s1_name, &s1),
+            LineageOrder::FirstNewer
+        );
+        assert_eq!(
+            compare_lineage(&b_name, &branch_b, &s1_name, &s1),
+            LineageOrder::FirstNewer
+        );
+
+        // Strict decode refuses ancestors without parent_root and duplicate ancestors.
+        branch_a.parent_root = None;
+        assert!(Node::decode(&Node::Root(Box::new(branch_a)).encode()).is_err());
+        branch_b.ancestors.push(s1_name);
+        assert!(Node::decode(&Node::Root(Box::new(branch_b)).encode()).is_err());
+    }
+
+    #[test]
+    fn ancestors_from_parent_truncates_to_max_ancestors() {
+        let mut prev_name = Name::from_bytes([1; 32]);
+        let mut prev_root = make_root(1, None, Vec::new()).1;
+        for step in 2..=80_u64 {
+            let ancestors = ancestors_from_parent(&prev_name, &prev_root);
+            assert!(ancestors.len() <= MAX_ANCESTORS);
+            let (name, root) = make_root(step, Some(prev_name), ancestors);
+            prev_name = name;
+            prev_root = root;
+        }
+        assert_eq!(prev_root.ancestors.len(), MAX_ANCESTORS);
+        let decoded = Node::decode(&Node::Root(Box::new(prev_root.clone())).encode())
+            .expect("decodes bounded ancestors");
+        assert_eq!(decoded, Node::Root(Box::new(prev_root)));
+    }
+}

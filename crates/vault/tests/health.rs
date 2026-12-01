@@ -9,6 +9,7 @@ use centraid_vault::commands::measurement::{self, Units};
 use centraid_vault::commands::{reading, workout};
 use centraid_vault::value::Value;
 use common::world::World;
+use rusqlite::OptionalExtension as _;
 use serde_json::{Value as Json, json};
 
 fn id_of(output: &Json, key: &str) -> String {
@@ -28,7 +29,6 @@ trait Ask {
     fn count(&self, sql: &str) -> i64;
     fn count_where(&self, sql: &str, param: &str) -> i64;
     fn maybe<T: rusqlite::types::FromSql>(&self, sql: &str, params: &[&str]) -> Option<T>;
-    fn by_title(&self, kind: &str, title: &str) -> String;
     fn raw_result(&self, sql: &str) -> Result<(), String>;
     fn try_run(&self, name: &str, input: Json) -> Result<centraid_vault::CommandOutcome, String>;
 }
@@ -47,19 +47,15 @@ impl Ask for World {
     fn maybe<T: rusqlite::types::FromSql>(&self, sql: &str, params: &[&str]) -> Option<T> {
         self.vault()
             .read(|c| {
-                Ok(c.query_row(sql, rusqlite::params_from_iter(params), |r| {
-                    r.get::<_, Option<T>>(0)
-                })
-                .ok()
+                Ok(c.query_row(
+                    sql,
+                    rusqlite::params_from_iter(params.iter().map(|v| common::bind_param(v))),
+                    common::first_column::<Option<T>>,
+                )
+                .optional()?
                 .flatten())
             })
             .expect("a read")
-    }
-    fn by_title(&self, kind: &str, title: &str) -> String {
-        self.one(
-            "SELECT id FROM entity WHERE kind = ?1 AND title = ?2 COLLATE NOCASE",
-            &[kind, title],
-        )
     }
     fn raw_result(&self, sql: &str) -> Result<(), String> {
         self.vault()
@@ -127,8 +123,10 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
             "The park",
             "2026-03-01T09:00:00.000Z",
         )?;
-        tx.connection()
-            .execute("INSERT INTO place (id) VALUES (?1)", [&park])?;
+        tx.connection().execute(
+            "INSERT INTO place (id) VALUES (?1)",
+            [centraid_vault::id::parse_id_bytes(&park)?],
+        )?;
         Ok(())
     });
     let id = id_of(
@@ -144,12 +142,12 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
     // the raw rows: an entity of its own kind, a kind row, the kind of workout a concept, no source
     assert_eq!(
         w.one::<String>(
-            "SELECT e.kind || '|' || e.title || '|' || k.type_id || '|' || k.type_kind || '|' || k.starts
-                    || '|' || k.place_id || '|' || k.notes || '|' || k.moving_s || '|' || k.distance_m
+            "SELECT e.kind || '|' || e.title || '|' || (SELECT kind || ':' || key FROM concept WHERE id=k.type_id) || '|' || k.type_kind || '|' || strftime('%Y-%m-%dT%H:%M:%fZ',k.starts/1000.0,'unixepoch')
+                    || '|' || hex(k.place_id) || '|' || k.notes || '|' || k.moving_s || '|' || k.distance_m
                FROM entity e JOIN workout k ON k.id = e.id WHERE e.id = ?1",
             &[&id]
         ),
-        format!("workout|Run|workout_kind:run|workout_kind|2026-03-04T00:00:00.000Z|{park}|felt good|1800|5000.0")
+        format!("workout|Run|workout_kind:run|workout_kind|2026-03-04T00:00:00.000Z|{}|felt good|1800|5000.0", common::hex_id(&park))
     );
     assert_eq!(
         w.count("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('activity', 'type_kind')"),
@@ -175,11 +173,11 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
     assert_eq!(
         w.one::<String>(
             "SELECT e.title || '|' || k.distance_m || '|' || ifnull(k.moving_s, 'none') || '|' || ifnull(k.notes, 'none')
-                    || '|' || k.type_id
+                    || '|' || (SELECT kind || ':' || key FROM concept WHERE id=k.type_id)
                FROM entity e JOIN workout k ON k.id = e.id WHERE e.id = ?1",
             &[&id]
         ),
-        format!("Morning run|5500.0|none|none|{}", w.by_title("workout_kind", "pilates"))
+        "Morning run|5500.0|none|none|workout_kind:pilates"
     );
     assert_eq!(
         w.strings(
@@ -312,12 +310,12 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT e.kind || '|' || e.title || '|' || r.person_id || '|' || r.metric || '|' || r.value
+            "SELECT e.kind || '|' || e.title || '|' || hex(r.person_id) || '|' || r.metric || '|' || r.value
                     || '|' || ifnull(r.value2, 'none') || '|' || r.context
                FROM entity e JOIN reading r ON r.id = e.id WHERE e.id = ?1",
             &[&id]
         ),
-        format!("reading||{}|weight_kg|72.4|none|fasting", owner(&w))
+        format!("reading||{}|weight_kg|72.4|none|fasting", common::hex_id(&owner(&w)))
     );
     // the second figure only where the metric has one; a total's metric is no reading
     let bp = id_of(
@@ -434,7 +432,8 @@ fn a_reading_has_no_title_cannot_be_linked_or_tagged_or_found() {
     );
     assert!(
         w.raw_result(&format!(
-            "UPDATE entity SET title = '72.4 kg' WHERE id = '{id}'"
+            "UPDATE entity SET title = '72.4 kg' WHERE id = {}",
+            common::sql_id(&id)
         ))
         .is_err()
     );
@@ -657,7 +656,7 @@ fn a_health_store_writes_totals_once_and_a_hand_figure_over_it_is_an_override() 
     assert_eq!(held("2026-03-02"), 9000);
     assert_eq!(
         w.count_where(
-            "SELECT CAST(stated AS INTEGER) FROM measurement WHERE day = '2026-03-02' AND metric = 'steps'",
+            "SELECT CAST(stated_value AS INTEGER) FROM measurement WHERE day = '2026-03-02' AND metric = 'steps'",
             ""
         ),
         4321
@@ -732,7 +731,7 @@ fn a_health_pass_makes_workouts_and_readings_and_a_totals_batch_names_the_same_s
     let id = source_of(&w, "w:1");
     assert_eq!(
         w.one::<String>(
-            "SELECT k.type_id || ' ' || k.starts || ' ' || e.title || ' ' || k.recorded_by || ' ' || k.moving_s || ' ' || k.distance_m
+            "SELECT (SELECT kind || ':' || key FROM concept WHERE id=k.type_id) || ' ' || strftime('%Y-%m-%dT%H:%M:%fZ',k.starts/1000.0,'unixepoch') || ' ' || e.title || ' ' || k.recorded_by || ' ' || k.moving_s || ' ' || k.distance_m
                FROM workout k JOIN entity e ON e.id = k.id WHERE k.id = ?1",
             &[&id]
         ),
@@ -749,8 +748,8 @@ fn a_health_pass_makes_workouts_and_readings_and_a_totals_batch_names_the_same_s
     assert_eq!(read["added"], 2);
     let reading_id = source_of(&w, "r:2");
     assert_eq!(
-        w.one::<String>("SELECT e.kind || '|' || e.title || '|' || r.person_id || '|' || r.value2 || '|' || r.context FROM reading r JOIN entity e ON e.id = r.id WHERE r.id = ?1", &[&reading_id]),
-        format!("reading||{}|80.0|sitting", owner(&w))
+        w.one::<String>("SELECT e.kind || '|' || e.title || '|' || hex(r.person_id) || '|' || r.value2 || '|' || r.context FROM reading r JOIN entity e ON e.id = r.id WHERE r.id = ?1", &[&reading_id]),
+        format!("reading||{}|80.0|sitting", common::hex_id(&owner(&w)))
     );
     // a record the vault cannot keep is counted, not written
     let bad = pass(
@@ -792,8 +791,8 @@ fn a_health_pass_makes_workouts_and_readings_and_a_totals_batch_names_the_same_s
         false,
     );
     assert_eq!(
-        w.one::<String>("SELECT actor || ':' || ifnull(origin_id, '') FROM revision WHERE entity_id = ?1 ORDER BY seq DESC LIMIT 1", &[&id]),
-        format!("store:{store}")
+        w.one::<String>("SELECT actor || ':' || hex(origin_id) FROM revision WHERE entity_id = ?1 ORDER BY seq DESC LIMIT 1", &[&id]),
+        format!("store:{}", common::hex_id(&store))
     );
 }
 
@@ -1415,7 +1414,8 @@ fn taking_what_the_phone_says_of_a_workout_figure_follows_it_again() {
     );
     let id = source_of(&w, "w:1");
     w.raw_result(&format!(
-        "UPDATE workout SET distance_m = 6000.0, heart_bpm = 150 WHERE id = '{id}'"
+        "UPDATE workout SET distance_m = 6000.0, heart_bpm = 150 WHERE id = {}",
+        common::sql_id(&id)
     ))
     .expect("a hand edit");
     let says = || {

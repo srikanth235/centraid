@@ -1,6 +1,4 @@
-//! A founded vault with the registry, and entities of any kind made the way the commit guard
-//! takes them (the entity row in its home, no kind row): the graph tests join entities, and a join
-//! reads only the entity row and its kind's lookup attributes (#1214, K5).
+//! A founded, command-accessible vault with valid graph fixtures.
 
 use centraid_vault::commands::Registry;
 use centraid_vault::model::Kind;
@@ -66,37 +64,85 @@ impl World {
     }
 
     pub fn one<T: rusqlite::types::FromSql>(&self, sql: &str, params: &[&str]) -> T {
+        let bound: Vec<rusqlite::types::Value> =
+            params.iter().map(|p| super::bind_param(p)).collect();
         self.vault()
             .read(|connection| {
-                Ok(connection
-                    .query_row(sql, rusqlite::params_from_iter(params), |row| row.get(0))?)
+                Ok(connection.query_row(
+                    sql,
+                    rusqlite::params_from_iter(bound),
+                    super::first_column,
+                )?)
             })
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
     }
 
     pub fn strings(&self, sql: &str, params: &[&str]) -> Vec<String> {
+        let bound: Vec<rusqlite::types::Value> =
+            params.iter().map(|p| super::bind_param(p)).collect();
         self.vault()
             .read(|connection| {
                 let mut statement = connection.prepare(sql)?;
                 Ok(statement
-                    .query_map(rusqlite::params_from_iter(params), |row| row.get(0))?
+                    .query_map(rusqlite::params_from_iter(bound), |row| {
+                        match row.get_ref(0)? {
+                            rusqlite::types::ValueRef::Text(bytes) => {
+                                Ok(String::from_utf8_lossy(bytes).into_owned())
+                            }
+                            rusqlite::types::ValueRef::Blob(bytes) if bytes.len() == 16 => {
+                                Ok(centraid_vault::id::format_id_bytes(bytes)
+                                    .unwrap_or_else(|_| hex::encode(bytes)))
+                            }
+                            rusqlite::types::ValueRef::Blob(bytes) => Ok(hex::encode(bytes)),
+                            rusqlite::types::ValueRef::Integer(n) => Ok(n.to_string()),
+                            rusqlite::types::ValueRef::Real(f) => Ok(f.to_string()),
+                            rusqlite::types::ValueRef::Null => Ok(String::new()),
+                        }
+                    })?
                     .collect::<rusqlite::Result<Vec<String>>>()?)
             })
             .unwrap_or_else(|error| panic!("{sql}: {error}"))
     }
 
     pub fn stamp(&self, id: &str) -> String {
-        self.one::<String>("SELECT updated_at FROM entity WHERE id = ?1", &[id])
+        let ms: i64 = self.one("SELECT updated_at FROM entity WHERE id = ?1", &[id]);
+        centraid_vault::clock::format_iso_ms(ms)
     }
 
     pub fn mint(&self) -> String {
         self.vault().ids().next()
     }
 
-    /// An entity of `kind` in `parent`, with no kind row.
+    /// A minimal entity of this kind in its requested home.
     pub fn bare(&self, kind: Kind, title: &str, parent: Option<&str>) -> String {
         let id = self.mint();
-        self.commit(|tx| tx.insert_entity_in(&id, kind, title, parent, AT));
+        let account =
+            (kind == Kind::Txn).then(|| self.bare(Kind::Account, "Fixture account", None));
+        self.commit(|tx| {
+            tx.insert_entity_in(&id, kind, title, parent, AT)?;
+            let db = tx.connection();
+            let key = centraid_vault::id::parse_id_bytes(&id)?;
+            match kind {
+                Kind::Document | Kind::Photo => {
+                    db.execute("INSERT OR IGNORE INTO blob(hash,size) VALUES (zeroblob(32),0)",[])?;
+                    if kind == Kind::Photo {
+                        db.execute("INSERT INTO photo(id,blob,media_type,form,effective_at) VALUES (?,zeroblob(32),'image/jpeg','photo',0)",[key])?;
+                    } else {
+                        db.execute("INSERT INTO document(id,blob,media_type) VALUES (?,zeroblob(32),'text/plain')",[key])?;
+                    }
+                }
+                Kind::Txn => { db.execute("INSERT INTO txn(id,account_id,posted_on,amount_minor,entered) VALUES (?,?, '2026-03-01',-1,'hand')",rusqlite::params![key,centraid_vault::id::parse_id_bytes(account.as_deref().unwrap())?])?; }
+                Kind::Account => { db.execute("INSERT INTO account(id,type,currency) VALUES (?,'checking','USD')",[key])?; }
+                Kind::Reading => { db.execute("INSERT INTO reading(id,person_id,metric,at,value) SELECT ?, self_id,'weight_kg',1,1 FROM vault",[key])?; }
+                Kind::Workout | Kind::Touch => { db.execute(&format!("INSERT INTO {} (id,type_id,starts) SELECT ?1,id,1 FROM concept WHERE kind=?2 ORDER BY id LIMIT 1",kind.host()),rusqlite::params![key,format!("{}_kind",kind.as_str())])?; }
+                Kind::Event => { db.execute("INSERT INTO event(id,starts,timing) VALUES (?,'2026-03-01','all-day')",[key])?; }
+                Kind::LockerItem => { db.execute("INSERT INTO locker_item(id,type) VALUES (?,'passport')",[key])?; }
+                _ if kind.host() == "container" => { db.execute("INSERT INTO container(id,kind) VALUES (?,?)",rusqlite::params![key,kind.as_str()])?; }
+                _ if kind.host() == "concept" => { db.execute("INSERT INTO concept(id,kind,key) VALUES (?,?,?)",rusqlite::params![key,kind.as_str(),id])?; }
+                _ => { db.execute(&format!("INSERT INTO {}(id) VALUES (?)",kind.host()),[key])?; }
+            }
+            Ok(())
+        });
         id
     }
 
@@ -131,10 +177,13 @@ impl World {
 
     pub fn note(&self, title: &str) -> String {
         let id = self.mint();
+        let id_bytes = centraid_vault::id::parse_id_bytes(&id).expect("valid id");
         self.commit(|tx| {
             tx.insert_entity_in(&id, Kind::Note, title, None, AT)?;
-            tx.connection()
-                .execute("INSERT INTO note (id, body) VALUES (?1, '')", [&id])?;
+            tx.connection().execute(
+                "INSERT INTO note (id, body) VALUES (?1, '')",
+                [id_bytes.as_slice()],
+            )?;
             Ok(())
         });
         id

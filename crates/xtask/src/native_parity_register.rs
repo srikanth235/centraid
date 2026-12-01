@@ -31,6 +31,9 @@ const VAULT_TELLS_HOME: &str = "the vault service tells Home by name (`Ctx::post
 /// One reason, several rows.
 const RUNTIME_EVENT: &str = "the runtime builds this event itself (screens/src/runtime.rs) and hands it to every screen that matches it; no shell sends it";
 
+/// One reason, several rows.
+const ASSIST_RUST_ONLY: &str = "Rust screens (`crates/screens/src/room/chat.rs`) and core (`crates/core/src/assist`) exchange this assist.proto field directly; native shells only draw the resulting Room blocks";
+
 pub const REGISTER: &[Entry] = &[
     // Platform, Android only: iOS has no such thing.
     (
@@ -111,6 +114,136 @@ pub const REGISTER: &[Entry] = &[
     ("HeldFrozen.unacked", gap("F", Missing::Both)),
     ("HeldVault.keyed", gap("F", Missing::Both)),
     // Rust only: Rust writes it and reads it back, or hands it from one screen or service to another.
+    ("AssistRequest.documents", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistRequest.dismiss",
+        rust_only_named(
+            "Rust screens/core handle AssistRequest.dismiss; Swift's `dismiss` is SwiftUI's environment action",
+            Missing::Android,
+        ),
+    ),
+    ("AssistRequest.plan", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistRequest.opened", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistResponse.started",
+        rust_only_named(
+            "Rust screens/core handle AssistResponse.started; Kotlin's `started` is another symbol",
+            Missing::Ios,
+        ),
+    ),
+    (
+        "AssistResponse.sent",
+        rust_only_named(
+            "Rust screens/core handle AssistResponse.sent; Swift's `sent` is another symbol",
+            Missing::Android,
+        ),
+    ),
+    ("AssistResponse.ack", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistResponse.documents", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistResponse.settled", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistResponse.plan", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistStatus.model_bytes", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistStatus.projector_bytes", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistStatus.other_model_files",
+        rust_only(ASSIST_RUST_ONLY),
+    ),
+    ("AssistStatus.adapter_files", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistStarted.scope_app", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistSendRequest.regenerate", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistAttachment.vault_photo", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistAttachment.vault_doc", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistVaultPhoto.asset_id",
+        rust_only_named(
+            "Rust screens/core resolve AssistVaultPhoto.asset_id; Kotlin's `asset_id` is another symbol",
+            Missing::Ios,
+        ),
+    ),
+    ("AssistVaultDoc.doc_id", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistSuggestions.prompts", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistDocuments.documents", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistDocument.doc_id", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistDocument.updated_at", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistSent.answered",
+        rust_only_named(
+            "Rust screens/core handle AssistSent.answered; Swift's `answered` is another symbol",
+            Missing::Android,
+        ),
+    ),
+    ("AssistSent.thread_title", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistAnswer.cards", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistAnswer.notices",
+        rust_only_named(
+            "Rust screens/core handle AssistAnswer.notices; Kotlin's `notices` is another symbol",
+            Missing::Ios,
+        ),
+    ),
+    ("AssistCard.qualifier", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistEvent.activity",
+        rust_only_named(
+            "Rust runtime streams AssistEvent.activity; Kotlin's `activity` is Android's Activity",
+            Missing::Ios,
+        ),
+    ),
+    ("AssistEvent.cards", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistEvent.reading", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistActivity.tool", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistCards.cards", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistPending.pending_id", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistPending.verbs", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistConfirmRequest.pending_id",
+        rust_only(ASSIST_RUST_ONLY),
+    ),
+    (
+        "AssistDismissRequest.pending_id",
+        rust_only(ASSIST_RUST_ONLY),
+    ),
+    ("AssistSettled.pending_id", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistSettled.undo",
+        rust_only_named(
+            "Rust screens/core handle AssistSettled.undo; Swift's `undo` is another symbol",
+            Missing::Android,
+        ),
+    ),
+    (
+        "AssistFacts.network",
+        rust_only_named(
+            "Rust screens/core handle AssistFacts.network; Swift's `network` is ChatDeviceWatcher.network",
+            Missing::Android,
+        ),
+    ),
+    ("AssistFacts.free_bytes", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistFacts.memory_bytes", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistPlanRequest.intent", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistPlanRequest.mobile_data", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistPlan.stand", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistPlan.load_path", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistPlan.offer",
+        rust_only_named(
+            "Rust screens/core handle AssistPlan.offer; Swift's `offer` is another symbol",
+            Missing::Android,
+        ),
+    ),
+    ("AssistPlan.offer_bytes", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistPlan.delete",
+        rust_only_named(
+            "Rust screens/core handle AssistPlan.delete; Kotlin's `delete` is File.delete",
+            Missing::Ios,
+        ),
+    ),
+    ("AssistPlan.fetch", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistPlan.need_bytes", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistPlan.free_bytes", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistPlan.update_needed", rust_only(ASSIST_RUST_ONLY)),
+    ("AssistFinishedRequest.which", rust_only(ASSIST_RUST_ONLY)),
     (
         "ChatCard.qualifier",
         rust_only(
@@ -180,12 +313,6 @@ pub const REGISTER: &[Entry] = &[
         "ScreenEvent.appeared",
         runtime(
             "the runtime sends it to a screen when it opens (runtime.rs) and every screen matches it; no shell sends it",
-        ),
-    ),
-    (
-        "ScreenEvent.assist",
-        runtime(
-            "runtime.rs synthesises it from the assistant stream, and the chat reads it; no shell sends it",
         ),
     ),
     ("ScreenEvent.data_changed", runtime(RUNTIME_EVENT)),

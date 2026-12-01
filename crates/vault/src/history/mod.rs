@@ -99,7 +99,8 @@ mod write;
 pub(crate) use read::open_snapshot;
 pub use read::{
     Change, Earlier, MASK, Record, Version, Who, changed_since, changes_by, count, current_state,
-    earlier_versions, head, head_after, offered, record, titles, version_state,
+    earlier_versions, edit_version, edit_version_after, head, head_after, offered, record, titles,
+    version_state,
 };
 pub use restore::{Restored, Scope, restore_changes, restore_version};
 pub(crate) use shape::tracked_table;
@@ -562,6 +563,7 @@ pub(crate) fn settle(
             id: id.clone(),
             created,
             revision_head: head(writer, id)?,
+            edit_version: edit_version(writer, id)?,
         });
     }
     Ok(settled_entities)
@@ -763,9 +765,7 @@ pub(crate) fn keep(
         }
     }
     let blobs = lift_blobs(&mut parsed);
-    let seq: i64 = connection
-        .prepare_cached("SELECT COALESCE(MAX(seq), 0) + 1 FROM revision WHERE entity_id = ?1")?
-        .query_row([id_bytes], |row| row.get(0))?;
+    let seq = edit_version(connection, id)?;
     connection
         .prepare_cached(
             "INSERT INTO revision (entity_id, seq, at, actor, origin_id, cause, shape, state, body, autosave)

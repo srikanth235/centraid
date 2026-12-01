@@ -152,9 +152,9 @@ pub struct Floors {
     pub swift: usize,
 }
 
-// Ratcheted to 781 after removing OS-owned background uploads and merged custody_screens.proto form fields.
+// Ratcheted to 947 after including assist.proto in the native shell parity census.
 const FLOORS: Floors = Floors {
-    items: 781,
+    items: 947,
     kotlin: 50,
     swift: 50,
 };
@@ -177,7 +177,11 @@ fn protos(root: &Path) -> Vec<PathBuf> {
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name == "screens.proto" || name.ends_with("_screens.proto"))
+                .is_some_and(|name| {
+                    name == "screens.proto"
+                        || name == "assist.proto"
+                        || name.ends_with("_screens.proto")
+                })
         })
         .collect();
     out.sort();

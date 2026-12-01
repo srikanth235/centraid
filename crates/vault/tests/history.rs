@@ -870,22 +870,36 @@ fn a_persons_avatar_is_a_slot() {
 fn a_containers_cover_is_a_view_and_no_version_keeps_it() {
     let w = World::new("slot-cover");
     let (one, two) = (w.blob("cover one"), w.blob("cover two"));
+    let at = at_ms();
+    let p1 = w.make(
+        Kind::Photo,
+        "P1",
+        None,
+        &format!("INSERT INTO photo (id, blob, media_type, form, effective_at) VALUES ('{{id}}', X'{one}', 'image/jpeg', 'photo', {at})"),
+    );
+    let p2 = w.make(
+        Kind::Photo,
+        "P2",
+        None,
+        &format!("INSERT INTO photo (id, blob, media_type, form, effective_at) VALUES ('{{id}}', X'{two}', 'image/jpeg', 'photo', {at})"),
+    );
     let id = w.container("album", "Trip", None);
-    let hx = id_hex(&id);
+    let (hx, p1x, p2x) = (id_hex(&id), id_hex(&p1), id_hex(&p2));
     w.sql(&format!(
-        "UPDATE container SET cover = X'{one}' WHERE id = X'{hx}'"
+        "INSERT INTO edge (from_id, rel, to_id, created_at) VALUES (X'{hx}', 'contains', X'{p1x}', {at}), (X'{hx}', 'contains', X'{p2x}', {at});
+         UPDATE container SET cover_photo_id = X'{p1x}' WHERE id = X'{hx}';"
     ));
     w.sql(&format!(
-        "UPDATE container SET cover = X'{two}' WHERE id = X'{hx}'"
+        "UPDATE container SET cover_photo_id = X'{p2x}' WHERE id = X'{hx}'"
     ));
     w.sql(&format!(
         "UPDATE entity SET title = 'Trip 2' WHERE id = X'{hx}'"
     ));
-    assert!(centraid_vault::history::blob_slot("container", "cover").is_none());
+    assert!(centraid_vault::history::blob_slot("container", "cover_photo_id").is_none());
     assert!(
         centraid_vault::history::OMITTED
             .iter()
-            .any(|(table, column, _)| (*table, *column) == ("container", "cover"))
+            .any(|(table, column, _)| (*table, *column) == ("container", "cover_photo_id"))
     );
     assert_eq!(
         w.one::<i64>(&format!(
@@ -999,9 +1013,9 @@ fn locker_item(w: &World, file: &str) -> (String, String) {
     let field_id = w.mint();
     let (field_hx, id_hx) = (id_hex(&field_id), id_hex(&id));
     w.sql(&format!(
-        "INSERT INTO locker_item_field (id, item_id, label, kind, value_sealed, value_blob, key_id,
+        "INSERT INTO locker_item_field (id, item_id, item_type, label, kind, value_sealed, value_blob, key_id,
                                        value_set_at, created_at, updated_at)
-         VALUES (X'{field_hx}', X'{id_hx}', 'Scan', 'file', 'lk1:AAAA', X'{file}', 'k1', {at}, {at}, {at})"
+         VALUES (X'{field_hx}', X'{id_hx}', 'document', 'Scan', 'file', 'lk1:AAAA', X'{file}', 'k1', {at}, {at}, {at})"
     ));
     (id, field_id)
 }
@@ -1986,7 +2000,8 @@ fn a_restore_never_folds_even_marked_quiet() {
     save(quiet("entity.retitle", json!({"id": doc, "title": "C"})));
     assert_eq!(w.revisions(&doc).len(), 1, "the retitles folded");
     // Each restore, marked quiet by its caller, is a version of its own, and so is the one after.
-    for (n, seq) in [(2, 1), (3, 2), (4, 1), (5, 4)] {
+    for (n, index) in [(2, 0), (3, 1), (4, 0), (5, 3)] {
+        let seq = w.revisions(&doc)[index].seq;
         save(quiet(
             "history.restore_version",
             json!({"id": doc, "seq": seq}),

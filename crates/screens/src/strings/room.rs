@@ -16,10 +16,12 @@ catalog! {
     plain notify_event_body = ("Starts {when}", "Starts {when}");
     plain notify_task_body = ("Due {when}", "Due {when}");
     plain notify_untitled = ("Untitled", "Untitled");
-    plain notify_private_event = ("An event is coming up", "An event is coming up");
-    plain notify_private_task = ("A reminder is due", "A reminder is due");
+    plain notify_private_event = ("Event", "Event");
+    plain notify_private_task = ("Reminder", "Reminder");
     plain notify_private_date = ("A date is coming up", "A date is coming up");
     plain notify_private_body = ("Open Centraid to see it.", "Open Centraid to see it.");
+    plain notify_paused_title = ("Reminders paused", "Reminders paused");
+    plain notify_paused_body = ("Open Centraid to keep reminders coming.", "Open Centraid to keep reminders coming.");
     plain notify_birthday = ("Birthday", "Birthday");
     plain notify_anniversary = ("Anniversary", "Anniversary");
     plain notify_date = ("Date", "Date");

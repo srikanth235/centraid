@@ -140,6 +140,7 @@ fn save_turn_schema() -> &'static str {
             "thread_id": { "type": "string", "minLength": 1 },
             "replace_last": { "type": "boolean" },
             "scope_app": { "enum": scopes },
+            "turn_context": { "type": ["string", "null"], "maxLength": 262_144 },
             "turn": {
               "type": "object",
               "required": ["question", "answer"],
@@ -405,6 +406,7 @@ struct SaveTurnInput {
     thread_id: Option<String>,
     replace_last: Option<bool>,
     scope_app: Option<String>,
+    turn_context: Option<String>,
     turn: TurnInput,
 }
 
@@ -459,6 +461,18 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let question = &input.turn.question;
     let answer = &input.turn.answer;
     let connection = ctx.connection();
+    let turn_context: Option<Vec<u8>> = input
+        .turn_context
+        .as_deref()
+        .map(|encoded| {
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|_| VaultError::InvalidInput {
+                    name: "thread.save_turn".to_owned(),
+                    detail: "turn_context must be valid base64".to_owned(),
+                })
+        })
+        .transpose()?;
 
     // THE THREAD: the named one, or a new one titled by its first question.
     let (thread_id, created) = match input.thread_id {
@@ -467,13 +481,19 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
             let id = ctx.insert_entity(Kind::Thread, &title_of(&question.text))?;
             let id_bytes = crate::id::parse_id_bytes(&id)?;
             connection.execute(
-                "INSERT INTO thread (id, scope) VALUES (?1, ?2)",
-                rusqlite::params![id_bytes, input.scope_app],
+                "INSERT INTO thread (id, scope, turn_context) VALUES (?1, ?2, ?3)",
+                rusqlite::params![id_bytes, input.scope_app, turn_context],
             )?;
             (id, true)
         }
     };
     let thread_bytes = crate::id::parse_id_bytes(&thread_id)?;
+    if !created && turn_context.is_some() {
+        connection.execute(
+            "UPDATE thread SET turn_context = ?2 WHERE id = ?1",
+            rusqlite::params![thread_bytes, turn_context],
+        )?;
+    }
 
     // A REGENERATE REPLACES THE LAST TURN: its two messages (and their attachments, by cascade) go.
     if input.replace_last.unwrap_or(false) && !created {
@@ -674,7 +694,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
             handler: save_turn,
             // THE WHOLE TURN IS SEALED: what was said, the cards' titles and the thumbnail never
             // appear in a refusal's sentence (R-CHAT-6).
-            sealed_input: &["turn"],
+            sealed_input: &["turn", "turn_context"],
         },
         CommandDefinition {
             name: "thread.settle_proposal",
@@ -719,5 +739,42 @@ mod read_error_tests {
             result.is_err(),
             "a failed SELECT must not look like no answer"
         );
+    }
+
+    #[test]
+    fn turn_context_round_trips_through_save_turn_and_chat_thread() {
+        use base64::Engine as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("vault.db");
+        let vault = crate::file::Vault::create(&path).expect("create vault");
+        vault.found("Test", "Owner").expect("found vault");
+        let registry = crate::commands::Registry::with_system_commands().expect("registry");
+        let payload = b"v0-checkpoint-bytes";
+        let encoded = base64::engine::general_purpose::STANDARD.encode(payload);
+        let cmd = crate::commands::Command::new(
+            "thread.save_turn",
+            serde_json::json!({
+                "scope_app": "reminders",
+                "turn_context": encoded,
+                "turn": {
+                    "question": { "text": "What is due today?" },
+                    "answer": { "outcome": "answered", "text": "Nothing due." }
+                }
+            }),
+        );
+        let outcome = vault
+            .execute(
+                &registry,
+                &crate::commands::Principal::owner("test-device"),
+                &cmd,
+            )
+            .expect("save_turn");
+        assert_eq!(outcome.status, crate::commands::CommandStatus::Executed);
+        let thread_id = outcome.output["thread_id"].as_str().expect("thread_id");
+        let loaded = vault
+            .chat_thread(thread_id)
+            .expect("chat_thread")
+            .expect("thread exists");
+        assert_eq!(loaded.turn_context.as_deref(), Some(payload.as_slice()));
     }
 }

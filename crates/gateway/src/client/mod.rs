@@ -68,6 +68,30 @@ pub enum ConnectionPath {
     Relayed,
 }
 
+/// Explicit transport path currently selected by iroh on the live connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectedPath {
+    Unknown,
+    Direct,
+    PublicRelay,
+    CustomRelay,
+}
+
+/// Draw a fresh 32-byte random bearer [`Token`] from OS entropy on the client.
+///
+/// # Errors
+///
+/// [`ClientError::Io`] if OS randomness fails.
+pub fn generate_token() -> Result<Token, ClientError> {
+    let mut raw = [0_u8; 32];
+    rand::rngs::OsRng
+        .try_fill_bytes(&mut raw)
+        .map_err(|error| {
+            ClientError::Io(std::io::Error::other(format!("OS RNG failed: {error}")))
+        })?;
+    Ok(Token::from_bytes(raw))
+}
+
 /// Where a gateway is and how to authenticate it: its 32-byte Ed25519
 /// [`GatewayId`] (`iroh::EndpointId`), optional relay URL, and optional direct
 /// `host:port` hints. Carries no secret credentials.
@@ -90,7 +114,7 @@ impl Destination {
             gateway_id: payload.gw,
             relay_url: payload.relay.clone(),
             addrs: payload.addrs.clone(),
-            custom_relay: false,
+            custom_relay: payload.relay_custom.unwrap_or(false),
         }
     }
 }
@@ -148,6 +172,8 @@ pub struct ObjectStat {
 /// when there is one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadState {
+    /// Writer credential fingerprint in the verified standing claim.
+    pub writer: Option<crate::rules::ids::TokenHash>,
     pub epoch: u64,
     pub head: Option<HeadView>,
 }
@@ -319,29 +345,53 @@ impl Client {
         self.relay_only.store(relay_only, Ordering::SeqCst);
     }
 
-    /// Inspect whether the current active QUIC connection is using a direct IP
-    /// path or a relayed path. Returns `None` if not currently connected.
+    /// Inspect whether the current active QUIC connection has an explicitly
+    /// selected direct IP path or relayed path. Returns `None` if not currently
+    /// connected or if no path is currently marked `is_selected()`.
     #[must_use]
     pub fn connection_path(&self) -> Option<ConnectionPath> {
-        let guard = self.live.try_lock().ok()?;
-        let live = guard.as_ref()?;
-        if live.conn.close_reason().is_some() {
-            return None;
+        match self.selected_path() {
+            SelectedPath::Direct => Some(ConnectionPath::Direct),
+            SelectedPath::CustomRelay | SelectedPath::PublicRelay => Some(ConnectionPath::Relayed),
+            SelectedPath::Unknown => None,
         }
+    }
+
+    /// Explicit selected transport path on the active connection, derived
+    /// strictly from `is_selected()` and `self.destination.custom_relay`.
+    #[must_use]
+    pub fn selected_path(&self) -> SelectedPath {
+        let Ok(guard) = self.live.try_lock() else {
+            return SelectedPath::Unknown;
+        };
+        let Some(live) = guard
+            .as_ref()
+            .filter(|live| live.conn.close_reason().is_none())
+        else {
+            return SelectedPath::Unknown;
+        };
         let paths = live.conn.paths();
-        if let Some(selected) = paths.iter().find(|p| p.is_selected()) {
-            return Some(if selected.is_ip() {
-                ConnectionPath::Direct
-            } else {
-                ConnectionPath::Relayed
-            });
-        }
-        if paths.iter().any(|p| p.is_ip()) {
-            Some(ConnectionPath::Direct)
-        } else if paths.iter().any(|p| p.is_relay()) {
-            Some(ConnectionPath::Relayed)
-        } else {
-            None
+        let Some(selected) = paths.iter().find(|p| p.is_selected()) else {
+            return SelectedPath::Unknown;
+        };
+        match selected.remote_addr() {
+            iroh::TransportAddr::Ip(_) => SelectedPath::Direct,
+            iroh::TransportAddr::Relay(actual) => {
+                let approved = self.destination.custom_relay
+                    && self
+                        .destination
+                        .relay_url
+                        .as_deref()
+                        .and_then(|url| url.parse::<iroh::RelayUrl>().ok())
+                        .as_ref()
+                        == Some(actual);
+                if approved {
+                    SelectedPath::CustomRelay
+                } else {
+                    SelectedPath::PublicRelay
+                }
+            }
+            _ => SelectedPath::Unknown,
         }
     }
 
@@ -474,21 +524,35 @@ impl Client {
         self.call_json(RpcOp::Nonce, false).await
     }
 
-    /// `Pair`. On success the client keeps the token.
+    /// `Pair`. The client generates the bearer token and signs its `token_hash`
+    /// into `request`; an exact retry after a dropped reply is status-aware and
+    /// idempotent.
     ///
     /// # Errors
     ///
     /// [`ClientError`].
     pub async fn pair(&self, request: &PairRequest) -> Result<Paired, ClientError> {
-        let paired: Paired = self
-            .call_json(
-                RpcOp::Pair {
-                    request: request.clone(),
-                },
-                false,
-            )
-            .await?;
-        self.set_token(paired.token);
+        self.call_idem(
+            RpcOp::Pair {
+                request: request.clone(),
+            },
+            false,
+        )
+        .await
+    }
+
+    /// `Pair`, storing `token` on this client upon confirmation.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError`].
+    pub async fn pair_with_token(
+        &self,
+        request: &PairRequest,
+        token: Token,
+    ) -> Result<Paired, ClientError> {
+        let paired = self.pair(request).await?;
+        self.set_token(token);
         Ok(paired)
     }
 
@@ -538,13 +602,18 @@ impl Client {
                 claim.epoch,
                 claim.head_seen.as_ref(),
                 &claim.nonce,
+                &claim.token_hash,
                 &claim.signature,
             ) {
                 return Err(ClientError::Unverified("the standing claim"));
             }
             epoch = epoch.max(claim.epoch);
         }
-        Ok(HeadState { epoch, head })
+        Ok(HeadState {
+            epoch,
+            head,
+            writer: claim.map(|c| c.token_hash),
+        })
     }
 
     /// `SetHead`: compare-and-set on `prev`.
@@ -1072,6 +1141,29 @@ impl Client {
         self.call_json(RpcOp::Revoke { vault: *vault }, true).await
     }
 
+    /// `PutDiscoveryPacket`: upload an opaque signed Pkarr discovery packet
+    /// (`SignedPacket::as_bytes()`) for the gateway to re-announce hourly.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError`].
+    pub async fn put_discovery_packet(
+        &self,
+        vault: &VaultId,
+        slot: u8,
+        packet: Vec<u8>,
+    ) -> Result<(), ClientError> {
+        self.call_idem(
+            RpcOp::PutDiscoveryPacket {
+                vault: *vault,
+                slot,
+                packet,
+            },
+            true,
+        )
+        .await
+    }
+
     /// What the gateway is, to this phone, right now.
     pub async fn reach(&self, vault: Option<&VaultId>) -> Reach {
         if let Err(error) = self.info().await {
@@ -1124,8 +1216,11 @@ impl Client {
         response: RpcResponse,
     ) -> Result<T, ClientError> {
         match response {
-            RpcResponse::Ok { body: Some(value) } => serde_json::from_value(value)
-                .map_err(|error| ClientError::Protocol(error.to_string())),
+            RpcResponse::Ok { body } => {
+                let value = body.unwrap_or(serde_json::Value::Null);
+                serde_json::from_value(value)
+                    .map_err(|error| ClientError::Protocol(error.to_string()))
+            }
             RpcResponse::Refused { refusal } => Err(refusal_from_body(&refusal)),
             _ => Err(ClientError::Protocol(
                 "unexpected RPC response shape".to_owned(),

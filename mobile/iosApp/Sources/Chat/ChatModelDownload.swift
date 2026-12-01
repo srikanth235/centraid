@@ -1,12 +1,12 @@
 import CryptoKit
 import Foundation
 
-// THE ONLY THINGS CENTRAID EVER FETCHES: THE ON-DEVICE CHAT'S MODEL, AND — ONLY
-// WHEN A MEMBER FIRST ATTACHES A PHOTO — ITS VISION PROJECTOR.
+// THE ONLY THING CENTRAID EVER FETCHES: THE ON-DEVICE CHAT'S UNIFIED
+// `(base + mmproj + adapter)` BUNDLE, IN ONE SETUP/UPDATE FLOW.
 //
-// Rust names the file to fetch (`ModelDownload`: url, file name, SHA-256, size and the
-// directory). Everything else is iOS's and is here, one code path for both files: where the file
-// lands, the session, the hash, the iCloud exclusion.
+// Rust names each file to fetch (`ModelDownload` / `AssistFile`: url, file name, SHA-256 digest,
+// size and directory). Everything else is iOS's and is here: where the file lands, the session,
+// the hash, and the iCloud exclusion.
 
 /// WHICH FILE A TRANSFER IS, as the effect named it. It rides on the task
 /// (`taskDescription`, encoded), so the delegate knows what landed without a table of its own.
@@ -32,8 +32,19 @@ struct ChatAsset: Codable, Hashable, Sendable {
         transferID = nil
     }
 
+    init(_ file: Centraid_Core_V1_AssistFile, directory: String = ChatModelStore.directory.path) {
+        allowCellular = file.allowMobileData && !file.waitsForWifi
+        vision = false
+        url = file.url
+        fileName = file.fileName
+        sha256 = file.digest.isEmpty ? file.sha256 : file.digest
+        bytes = file.bytes
+        self.directory = directory
+        transferID = nil
+    }
+
     init(
-        vision: Bool,
+        vision: Bool = false,
         url: String,
         fileName: String,
         sha256: String,
@@ -52,7 +63,6 @@ struct ChatAsset: Codable, Hashable, Sendable {
         self.transferID = transferID
     }
 
-    var isVision: Bool { vision }
     var staging: String { ".download-\(sha256)-\(transferID ?? "unbound").part" }
 
     var directoryURL: URL { URL(fileURLWithPath: directory, isDirectory: true) }
@@ -91,7 +101,7 @@ struct ChatAsset: Codable, Hashable, Sendable {
     }
 }
 
-/// WHERE THE MODEL LIVES ON THIS PHONE.
+/// WHERE THE MODEL BUNDLE AND KV-CARTRIDGE CACHE LIVE ON THIS PHONE.
 enum ChatModelStore {
     /// `Application Support/models/`. Not Documents (a member never sees it in Files) and not
     /// Caches (iOS may evict a cache under pressure, and the file is half a gigabyte the member
@@ -101,12 +111,19 @@ enum ChatModelStore {
             .appendingPathComponent("models", isDirectory: true)
     }
 
+    /// Disk-backed KV-Cartridge static-prefix cache directory.
+    static var cacheDirectory: URL {
+        directory.appendingPathComponent("kv-cache", isDirectory: true)
+    }
+
     /// Create the directory and keep it out of iCloud backup: half a gigabyte that can be fetched
     /// again is not what a member's backup is for, and iOS does not inherit the flag, so the file
     /// is marked in its own right too.
     static func prepareDirectory() {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         excludeFromBackup(directory)
+        excludeFromBackup(cacheDirectory)
     }
 
     static func excludeFromBackup(_ url: URL) {
@@ -114,6 +131,28 @@ enum ChatModelStore {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? target.setResourceValues(values)
+    }
+
+    static func isUnifiedBundleOffer(_ offer: Centraid_Core_V1_AssistOffer) -> Bool {
+        offer == .bundle || offer == .model || offer == .adapterOnly
+    }
+
+    static func loadRequest(
+        modelPath: String,
+        projectorPath: String = "",
+        adapterPath: String = "",
+        cacheDir: String = cacheDirectory.path
+    ) -> Centraid_Core_V1_Request {
+        var load = Centraid_Core_V1_AssistLoadRequest()
+        load.modelPath = modelPath
+        load.projectorPath = projectorPath
+        load.adapterPath = adapterPath
+        load.cacheDir = cacheDir
+        var assist = Centraid_Core_V1_AssistRequest()
+        assist.kind = .load(load)
+        var request = Centraid_Core_V1_Request()
+        request.kind = .assist(assist)
+        return request
     }
 }
 
