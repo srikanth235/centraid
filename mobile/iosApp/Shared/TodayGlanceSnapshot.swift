@@ -14,13 +14,30 @@ struct TodayGlanceSnapshot: Codable, Equatable, Sendable {
     var lines: [Line]
     var refreshAfterMs: Int64?
     var staleSentence: String?
+    var nothingElse: String?
+    var tomorrowLabel: String?
+    var tomorrow: [Line]?
 
     struct Line: Codable, Equatable, Sendable, Identifiable {
         var text: String
         var url: String
         var kind: String
+        var time: String?
+        var allDay: Bool?
+        var atMs: Int64?
 
         var id: String { "\(kind):\(url):\(text)" }
+
+        var startDate: Date? {
+            atMs.map { Date(timeIntervalSince1970: Double($0) / 1_000) }
+        }
+    }
+
+    /// Today's lines still ahead at `now`: all-day lines, and timed lines not yet started.
+    func upcoming(now: Date) -> [Line] {
+        lines.filter { line in
+            line.allDay == true || (line.startDate.map { $0 > now } ?? true)
+        }
     }
 
     static func decode(_ data: Data) -> TodayGlanceSnapshot? {

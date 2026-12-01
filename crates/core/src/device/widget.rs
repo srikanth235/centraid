@@ -36,6 +36,12 @@ pub trait Words {
     fn counts(&self, events: u64, tasks: u64) -> String;
     /// Health is connected, but no steps have been recorded on the current day.
     fn health_nothing_yet(&self) -> String;
+    /// Up next, once today's last item has started: "Nothing else today".
+    fn nothing_else(&self) -> String;
+    /// The label over tomorrow's lines.
+    fn tomorrow(&self) -> String;
+    /// A line's time as the member reads it: the wall clock `HH:MM`, or "All day" for `None`.
+    fn time(&self, hhmm: Option<&str>) -> String;
 }
 
 fn day_parts(zone: &FireZone, now_ms: i64) -> (String, i64, i64) {
@@ -76,36 +82,34 @@ pub fn today(
             context: format!("no zone for the widget: {error:?}"),
         })?;
     let (day, from, to) = day_parts(&zone, now_ms);
-    let from_text = centraid_vault::clock::format_iso_ms(from);
-    let to_text = centraid_vault::clock::format_iso_ms(to);
-    let floating_from = format!("{day}T00:00");
-    let floating_to = format!("{day}T23:59");
-    let held = centraid_domain::glance::today(
-        connection,
-        &centraid_domain::glance::Day {
-            day: &day,
-            from: &from_text,
-            to: &to_text,
-            floating_from: &floating_from,
-            floating_to: &floating_to,
-            zone: &zone,
-        },
-    )
-    .map_err(|error| CoreError::Invariant {
-        context: format!("the widget's read failed: {error}"),
-    })?;
+    let held = day_items(connection, &zone, &day, from, to)?;
+    let (_, tomorrow_from, tomorrow_to) = day_parts(&zone, to);
+    let tomorrow_day = centraid_domain::civil::shift_day(&day, 1).unwrap_or_else(|| day.clone());
+    let tomorrow = day_items(connection, &zone, &tomorrow_day, tomorrow_from, tomorrow_to)?;
     let (event_count, task_count) = (held.events.len() as u64, held.tasks.len() as u64);
-    let mut lines: Vec<(&'static str, centraid_domain::glance::Item)> = held
-        .events
-        .into_iter()
-        .map(|item| ("event", item))
-        .chain(held.tasks.into_iter().map(|item| ("task", item)))
-        .collect();
+    let mut lines = merged(held, &zone);
     lines.truncate(MOST);
+    let mut tomorrow = merged(tomorrow, &zone);
+    tomorrow.truncate(MOST);
     let summary = if lines.is_empty() {
         words.empty()
     } else {
         words.counts(event_count, task_count)
+    };
+    let line = |(kind, item, at_ms): &(&str, centraid_domain::glance::Item, i64), on: &str| {
+        let parts = zone.zoned_parts(*at_ms);
+        let local_day = format!("{:04}-{:02}-{:02}", parts.year, parts.month, parts.day);
+        // A date, or an event that began on an earlier day, reads as all day.
+        let wall = (item.at.len() > 10 && local_day == on)
+            .then(|| format!("{:02}:{:02}", parts.hour, parts.minute));
+        json!({
+            "text": item.title,
+            "url": open_url::link_owned(kind, &item.id, owner_vault_id),
+            "kind": kind,
+            "time": words.time(wall.as_deref()),
+            "all_day": wall.is_none(),
+            "at_ms": at_ms,
+        })
     };
     Ok(json!({
         "v": 1,
@@ -115,15 +119,57 @@ pub fn today(
         "refresh_after_ms": to,
         "stale_sentence": words.stale_sentence(),
         "summary": summary,
-        "lines": lines
-            .iter()
-            .map(|(kind, item)| json!({
-                "text": item.title,
-                "url": open_url::link_owned(kind, &item.id, owner_vault_id),
-                "kind": kind,
-            }))
-            .collect::<Vec<_>>(),
+        "nothing_else": words.nothing_else(),
+        "tomorrow_label": words.tomorrow(),
+        "lines": lines.iter().map(|item| line(item, &day)).collect::<Vec<_>>(),
+        "tomorrow": tomorrow.iter().map(|item| line(item, &tomorrow_day)).collect::<Vec<_>>(),
     }))
+}
+
+/// A day's events and tasks in the order they start, each with that instant.
+fn merged(
+    held: centraid_domain::glance::Today,
+    zone: &FireZone,
+) -> Vec<(&'static str, centraid_domain::glance::Item, i64)> {
+    let mut lines = held
+        .events
+        .into_iter()
+        .map(|item| ("event", item))
+        .chain(held.tasks.into_iter().map(|item| ("task", item)))
+        .map(|(kind, item)| {
+            let at_ms = centraid_domain::glance::instant_ms(&item.at, zone).unwrap_or(0);
+            (kind, item, at_ms)
+        })
+        .collect::<Vec<_>>();
+    lines.sort_by_key(|(_, _, at_ms)| *at_ms);
+    lines
+}
+
+fn day_items(
+    connection: &Connection,
+    zone: &FireZone,
+    day: &str,
+    from: i64,
+    to: i64,
+) -> Result<centraid_domain::glance::Today> {
+    let from_text = centraid_vault::clock::format_iso_ms(from);
+    let to_text = centraid_vault::clock::format_iso_ms(to);
+    let floating_from = format!("{day}T00:00");
+    let floating_to = format!("{day}T23:59");
+    centraid_domain::glance::today(
+        connection,
+        &centraid_domain::glance::Day {
+            day,
+            from: &from_text,
+            to: &to_text,
+            floating_from: &floating_from,
+            floating_to: &floating_to,
+            zone,
+        },
+    )
+    .map_err(|error| CoreError::Invariant {
+        context: format!("the widget's read failed: {error}"),
+    })
 }
 
 fn format_number(value: f64) -> String {
@@ -405,6 +451,15 @@ mod tests {
 
         fn health_nothing_yet(&self) -> String {
             "Nothing yet today".to_owned()
+        }
+        fn nothing_else(&self) -> String {
+            "Nothing else today".to_owned()
+        }
+        fn tomorrow(&self) -> String {
+            "Tomorrow".to_owned()
+        }
+        fn time(&self, hhmm: Option<&str>) -> String {
+            hhmm.unwrap_or("All day").to_owned()
         }
     }
 

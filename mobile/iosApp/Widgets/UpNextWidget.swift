@@ -19,6 +19,8 @@ struct UpNextView: View {
     let entry: GlanceEntry
     @Environment(\.widgetFamily) private var family
 
+    private static let mostRows = 4
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(entry.snapshot?.title ?? KitWords.WIDGET_TODAY)
@@ -27,53 +29,94 @@ struct UpNextView: View {
                 .lineLimit(1)
             if let snapshot = entry.snapshot {
                 if snapshot.isStale(now: entry.date) {
+                    Spacer(minLength: 0)
                     if let sentence = snapshot.staleSentence, !sentence.isEmpty {
-                        Text(sentence)
-                            .font(WidgetType.body)
-                            .foregroundStyle(WidgetPalette.ink)
-                            .minimumScaleFactor(0.8)
+                        closing(sentence)
                     }
+                } else if family == .systemSmall {
+                    small(snapshot)
                 } else {
-                    if !snapshot.summary.isEmpty {
-                        Text(snapshot.summary)
-                            .font(WidgetType.meta)
-                            .foregroundStyle(WidgetPalette.meta)
-                            .lineLimit(1)
-                    }
-                    if snapshot.lines.isEmpty {
-                        Spacer(minLength: 0)
-                        Text(snapshot.summary)
-                            .font(WidgetType.body)
-                            .foregroundStyle(WidgetPalette.ink)
-                            .minimumScaleFactor(0.8)
-                    } else {
-                        let shown = family == .systemSmall ? Array(snapshot.lines.prefix(1)) : Array(snapshot.lines.prefix(3))
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(shown) { line in
-                                if let url = URL(string: line.url) {
-                                    Link(destination: url) { row(line) }
-                                } else {
-                                    row(line)
-                                }
-                            }
-                        }
-                        .padding(.top, 4)
-                    }
+                    medium(snapshot)
                 }
             } else {
                 Spacer(minLength: 0)
-                Text(KitWords.OPEN_DAY_PROMPT)
-                    .font(WidgetType.body)
-                    .foregroundStyle(WidgetPalette.ink)
-                    .minimumScaleFactor(0.8)
+                closing(KitWords.OPEN_DAY_PROMPT)
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    @ViewBuilder
+    private func small(_ snapshot: TodayGlanceSnapshot) -> some View {
+        let upcoming = snapshot.upcoming(now: entry.date)
+        if let next = upcoming.first(where: { $0.allDay != true }) ?? upcoming.first {
+            linked(next) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(next.time ?? "")
+                        .font(WidgetType.bigTime)
+                        .foregroundStyle(WidgetPalette.calendar)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text(next.text)
+                        .font(WidgetType.body)
+                        .foregroundStyle(WidgetPalette.ink)
+                        .lineLimit(2)
+                        .privacySensitive()
+                }
+            }
+            .padding(.top, 2)
+        } else {
+            Spacer(minLength: 0)
+            closing(snapshot.nothingElse ?? snapshot.summary)
+        }
+    }
+
+    @ViewBuilder
+    private func medium(_ snapshot: TodayGlanceSnapshot) -> some View {
+        let today = Array(snapshot.upcoming(now: entry.date).prefix(Self.mostRows))
+        let tomorrow = Array((snapshot.tomorrow ?? []).prefix(Self.mostRows - today.count))
+        VStack(alignment: .leading, spacing: 4) {
+            if today.isEmpty {
+                Text(snapshot.nothingElse ?? snapshot.summary)
+                    .font(WidgetType.rowTitle)
+                    .foregroundStyle(WidgetPalette.ink)
+            }
+            ForEach(today) { line in linked(line) { row(line) } }
+            if !tomorrow.isEmpty, let label = snapshot.tomorrowLabel {
+                Text(label)
+                    .font(WidgetType.meta)
+                    .foregroundStyle(WidgetPalette.meta)
+                    .padding(.top, 2)
+                ForEach(tomorrow) { line in linked(line) { row(line) } }
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func closing(_ sentence: String) -> some View {
+        Text(sentence)
+            .font(WidgetType.body)
+            .foregroundStyle(WidgetPalette.ink)
+            .minimumScaleFactor(0.8)
+    }
+
+    @ViewBuilder
+    private func linked(_ line: TodayGlanceSnapshot.Line, @ViewBuilder _ content: () -> some View) -> some View {
+        if let url = URL(string: line.url) {
+            Link(destination: url) { content() }
+        } else {
+            content()
+        }
+    }
+
     private func row(_ line: TodayGlanceSnapshot.Line) -> some View {
         HStack(spacing: 8) {
+            Text(line.time ?? "")
+                .font(WidgetType.meta)
+                .foregroundStyle(line.allDay == true ? WidgetPalette.meta : WidgetPalette.calendar)
+                .lineLimit(1)
+                .frame(width: 64, alignment: .leading)
             RoundedRectangle(cornerRadius: 2)
                 .fill(WidgetPalette.calendar)
                 .frame(width: 3, height: 16)

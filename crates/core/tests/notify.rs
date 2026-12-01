@@ -44,6 +44,18 @@ impl centraid_core::device::widget::Words for English {
     fn health_nothing_yet(&self) -> String {
         "Nothing yet today".to_owned()
     }
+
+    fn nothing_else(&self) -> String {
+        "Nothing else today".to_owned()
+    }
+
+    fn tomorrow(&self) -> String {
+        "Tomorrow".to_owned()
+    }
+
+    fn time(&self, hhmm: Option<&str>) -> String {
+        hhmm.unwrap_or("All day").to_owned()
+    }
 }
 
 impl Words for English {
@@ -1509,4 +1521,37 @@ fn desired_batches_multiple_alerts_in_order() {
             .iter()
             .all(|item| item.category_id == "alert.event")
     );
+}
+
+#[test]
+fn the_up_next_widget_carries_times_and_tomorrow() {
+    let world = World::new();
+    world.event(710, "2026-11-26T15:30:00.000Z");
+    world.event(711, "2026-11-27T09:30:00.000Z");
+    world.run(
+        "event.propose",
+        json!({ "id": id(712), "title": "Holiday", "starts": "2026-11-27", "timing": "all-day" }),
+    );
+
+    assert!(refresh_widget(&world));
+    let snapshot = widget(&world);
+    assert_eq!(snapshot["nothing_else"], "Nothing else today");
+    assert_eq!(snapshot["tomorrow_label"], "Tomorrow");
+    let today = snapshot["lines"].as_array().unwrap();
+    assert_eq!(today.len(), 1);
+    assert_eq!(today[0]["time"], "15:30");
+    assert_eq!(today[0]["all_day"], false);
+    assert_eq!(today[0]["at_ms"], NOW + 5 * HOUR + 30 * 60_000);
+    let tomorrow: Vec<(&str, &str)> = snapshot["tomorrow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| {
+            (
+                line["time"].as_str().unwrap(),
+                line["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(tomorrow, [("All day", "Holiday"), ("09:30", "Dentist")]);
 }

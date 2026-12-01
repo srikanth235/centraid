@@ -1117,3 +1117,30 @@ fn calendar_list_reads_like_its_board() {
         "all-day items lead the day: {titles:?}"
     );
 }
+
+#[test]
+fn a_calendars_row_opens_its_calendar() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    seed_world(&handle);
+    let page = open(&handle, "calendar/calendars", "calendar", true);
+    let shown = send(&handle, page.instance, tap(&format!("cal/{CAL_ID}")));
+    let keys: Vec<&str> = shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref())
+        .map(|room| room.key.as_str())
+        .collect();
+    assert!(
+        keys.contains(&format!("calendar/calendar/{CAL_ID}/edit").as_str()),
+        "{keys:?}"
+    );
+    let edit = shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref())
+        .find(|room| room.key.ends_with("/edit"))
+        .expect("the calendar's page");
+    assert!(
+        matches!(edit.state, Some(wire::room::State::Ready(_))),
+        "{edit:?}"
+    );
+}
