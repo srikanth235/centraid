@@ -195,7 +195,15 @@ enum CalendarGridMath {
         day.numberLabel
     }
 
-    static func monthAccessibilityLabel(_ group: CalendarMonthGroup) -> String { group.title }
+    static func monthAccessibilityLabel(_ group: CalendarMonthGroup) -> String {
+        let year = group.id.prefix(4)
+        return year.isEmpty ? group.title : "\(group.title) \(year)"
+    }
+
+    /// Blank cells after a month's last day, so every month fills six weeks.
+    static func trailingBlankCount(_ group: CalendarMonthGroup) -> Int {
+        max(42 - group.leadingBlankCount - group.days.count, 0)
+    }
 
     static func monthTargetDay(_ group: CalendarMonthGroup) -> String? {
         group.days.first?.day
@@ -400,7 +408,7 @@ struct CalendarGridCanvasView: View {
     private func allDayLane(day: String, items: [Centraid_Core_V1_RoomCalendarItem]) -> some View {
         HStack(alignment: .center, spacing: 8) {
             Text(grid.allDayLabel)
-                .kitType(.badge)
+                .centraidType(KitType.badge.role)
                 .foregroundStyle(Surface.meta)
                 .frame(width: CalendarGridMath.hourGutterWidth - 6, alignment: .leading)
             allDayStrip(day: day, items: items)
@@ -575,19 +583,67 @@ struct CalendarGridCanvasView: View {
         return first.map { max(Int($0) / 60 - 1, 0) } ?? 8
     }
 
+    /// The board's compact Overdue block: a sentence-case heading with its count, then one line per
+    /// reminder in Reminders' teal ring. Past three rows it scrolls in place, so the day stays in view.
     private var overdueLane: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(grid.overdueLabel)
-                .kitType(.group)
-                .foregroundStyle(StateColor.red.text)
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.top, 10)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(Array(grid.overdue.enumerated()), id: \.offset) { _, item in
-                calendarItemRow(item: item)
+        let rows = ForEach(Array(grid.overdue.enumerated()), id: \.offset) { _, item in
+            overdueRow(item: item)
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(grid.overdueLabel)
+                    .centraidType("bodyStrong")
+                    .foregroundStyle(Surface.meta)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Text("\(grid.overdue.count)")
+                    .centraidType(KitType.meta.role)
+                    .monospacedDigit()
+                    .foregroundStyle(Surface.meta)
+            }
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            if grid.overdue.count > Self.overdueRowsShown {
+                ScrollView { VStack(spacing: 0) { rows } }
+                    .frame(height: overdueRowHeight * CGFloat(Self.overdueRowsShown))
+                    .clipped()
+            } else {
+                rows
             }
         }
         .overlay(alignment: .bottom) { KitHairline() }
+    }
+
+    private static let overdueRowsShown = 3
+    @ScaledMetric(relativeTo: .body) private var overdueRowHeight: CGFloat = 40
+
+    private func overdueRow(item: Centraid_Core_V1_RoomCalendarItem) -> some View {
+        let ring = CanvasHue.color(for: "reminders", scheme: scheme, accent: accent)
+        return Button { onTap(item.selectorID) } label: {
+            HStack(spacing: 10) {
+                Circle()
+                    .strokeBorder(ring, lineWidth: 1.6)
+                    .frame(width: 18, height: 18)
+                Text(item.title)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(item.timeLabel)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .frame(maxWidth: .infinity, minHeight: overdueRowHeight, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(item.a11YLabel.isEmpty ? item.title : item.a11YLabel)
+        .accessibilityIdentifier(item.selectorID)
     }
 
     private var hourGutter: some View {
@@ -666,17 +722,22 @@ struct CalendarGridCanvasView: View {
         .frame(height: CalendarGridMath.totalGridHeight)
     }
 
+    /// An event is a tinted block with its calendar's bar. A reminder, and a tentative event (the
+    /// `needsReply` flag, which since ruling O-10 carries only that), is a dashed amber outline.
     private func timedItemBlock(item: Centraid_Core_V1_RoomCalendarItem, compact: Bool) -> some View {
-        let color = CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent)
-        let borderColor = item.overdue
-            ? StateColor.red.text
-            : (item.needsReply ? StateColor.amber.text : color)
+        let dashed = item.kind == .task || item.needsReply
+        let color = dashed && item.hueKey.isEmpty
+            ? StateColor.amber.text
+            : CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent)
+        let borderColor = item.overdue ? StateColor.red.text : color
 
         return Button { onTap(item.selectorID) } label: {
             HStack(alignment: .top, spacing: 4) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(borderColor)
-                    .frame(width: 3)
+                if !dashed {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(borderColor)
+                        .frame(width: 3)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
                         if item.kind != .event {
@@ -692,7 +753,7 @@ struct CalendarGridCanvasView: View {
                     }
                     if !compact && !item.timeLabel.isEmpty {
                         Text(item.detail.isEmpty ? item.timeLabel : "\(item.timeLabel) · \(item.detail)")
-                            .kitType(.badge)
+                            .centraidType(KitType.badge.role)
                             .kitHeld()
                             .foregroundStyle(Surface.meta)
                             .lineLimit(1)
@@ -703,11 +764,14 @@ struct CalendarGridCanvasView: View {
             .padding(.horizontal, 4)
             .padding(.vertical, 3)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(color.opacity(item.done ? 0.06 : 0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(
+                dashed ? Surface.page.opacity(0.9) : color.opacity(item.done ? 0.06 : 0.14),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(
-                        item.needsReply ? StateColor.amber.text : Color.clear,
+                        dashed ? borderColor : Color.clear,
                         style: StrokeStyle(lineWidth: 1, dash: [3, 2])
                     )
             )
@@ -740,21 +804,6 @@ struct CalendarGridCanvasView: View {
                     }
                 }
                 .padding(.horizontal, 12)
-
-                if let selected = focusedDayLayout, !selected.day.items.isEmpty {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(selected.day.label)
-                            .kitType(.group)
-                            .foregroundStyle(Surface.meta)
-                            .padding(.horizontal, CentraidGeometry.pageMargin)
-                            .padding(.top, 14)
-                            .padding(.bottom, 6)
-                        ForEach(Array(selected.day.items.enumerated()), id: \.offset) { _, item in
-                            calendarItemRow(item: item)
-                        }
-                    }
-                    .readableColumn()
-                }
             }
             .padding(.bottom, 24)
         }
@@ -770,9 +819,9 @@ struct CalendarGridCanvasView: View {
                 .foregroundStyle(
                     day.today
                         ? Color.white
-                        : (day.inScope && !day.weekend ? Surface.ink : Theme.color("textFaint", scheme))
+                        : (day.inScope ? Surface.ink : Theme.color("textFaint", scheme))
                 )
-                .frame(width: 34, height: 34)
+                .frame(width: 32, height: 32)
                 .background {
                     if day.today {
                         Circle().fill(accent.fill)
@@ -780,6 +829,11 @@ struct CalendarGridCanvasView: View {
                         Circle().fill(Surface.fill)
                     }
                 }
+            // Ruling O-12: one neutral dot on a day that holds anything; Rust sends its hue.
+            Circle()
+                .fill(day.dotHueKeys.first.map { CanvasHue.color(for: $0, scheme: scheme, accent: accent) } ?? .clear)
+                .frame(width: 5, height: 5)
+                .accessibilityHidden(true)
             Spacer(minLength: 0)
         }
         .padding(.top, 6)
@@ -875,12 +929,6 @@ struct CalendarGridCanvasView: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if item.needsReply {
-                    Circle()
-                        .fill(StateColor.amber.fill)
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
-                }
             }
             .padding(.horizontal, CentraidGeometry.pageMargin)
             .padding(.vertical, 8)
@@ -924,55 +972,53 @@ struct CalendarGridCanvasView: View {
 
     // MARK: - Year view
 
+    /// Twelve month cards on the board's rhythm: the month in sentence case, a weekday row, then
+    /// six weeks of numbers in fixed cells, so every card is the same height and no two numbers touch.
     private var yearView: some View {
         let monthColumnCount = dynamicTypeSize >= Theme.reflowSize ? 1 : 3
-        let monthColumns = Array(repeating: GridItem(.flexible(), spacing: 12), count: monthColumnCount)
-        let miniColumns = Array(repeating: GridItem(.flexible(minimum: 10), spacing: 1), count: 7)
+        let monthColumns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: monthColumnCount)
+        let miniColumns = Array(repeating: GridItem(.flexible(minimum: 8), spacing: 0), count: 7)
 
         return ScrollView {
-            LazyVGrid(columns: monthColumns, alignment: .leading, spacing: 16) {
+            LazyVGrid(columns: monthColumns, alignment: .leading, spacing: 10) {
                 ForEach(monthGroups) { group in
                     Button {
                         if let firstDay = CalendarGridMath.monthTargetDay(group) { emitPickDay(firstDay) }
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(group.title)
-                                .kitType(.group)
+                                .centraidType("smallStrong")
                                 .kitHeld()
                                 .foregroundStyle(Surface.ink)
-                            LazyVGrid(columns: miniColumns, spacing: 4) {
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            LazyVGrid(columns: miniColumns, spacing: 3) {
+                                ForEach(Array(grid.weekdayHeader.enumerated()), id: \.offset) { _, initial in
+                                    yearCell(initial, color: Surface.meta)
+                                }
                                 ForEach(0..<group.leadingBlankCount, id: \.self) { blank in
-                                    Color.clear.frame(height: 21).id("blank-\(blank)")
+                                    yearCell("", color: .clear).id("blank-\(blank)")
                                 }
                                 ForEach(group.days, id: \.day) { day in
-                                    VStack(spacing: 1) {
-                                        Text(CalendarGridMath.yearCellLabel(day))
-                                            .kitType(.badge)
-                                            .kitHeld()
-                                            .foregroundStyle(
-                                                day.today
-                                                    ? Color.white
-                                                    : (day.inScope ? Surface.ink : Surface.meta)
-                                            )
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.6)
-                                            .frame(minWidth: 14, maxWidth: 18, minHeight: 18, maxHeight: 18)
-                                            .background {
-                                                if day.today { Circle().fill(accent.fill) }
-                                            }
-                                        Circle()
-                                            .fill(day.items.isEmpty ? Color.clear : accent.fill)
-                                            .frame(width: 3, height: 3)
+                                    yearCell(
+                                        CalendarGridMath.yearCellLabel(day),
+                                        color: day.today ? Color.white : Surface.ink
+                                    )
+                                    .background {
+                                        if day.today { Circle().fill(accent.fill).padding(-1) }
                                     }
-                                    .frame(maxWidth: .infinity)
+                                }
+                                ForEach(0..<CalendarGridMath.trailingBlankCount(group), id: \.self) { blank in
+                                    yearCell("", color: .clear).id("tail-\(blank)")
                                 }
                             }
                         }
                         .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .kitCard()
+                    .kitBorderedCard()
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(CalendarGridMath.monthAccessibilityLabel(group))
                 }
@@ -980,6 +1026,16 @@ struct CalendarGridCanvasView: View {
             .padding(.horizontal, CentraidGeometry.pageMargin)
             .padding(.vertical, 8)
         }
+    }
+
+    @ScaledMetric(relativeTo: .caption2) private var yearDigitSize: CGFloat = 9
+
+    private func yearCell(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: yearDigitSize, design: .monospaced))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: yearDigitSize * 1.6)
     }
 
     // MARK: - Canvas events

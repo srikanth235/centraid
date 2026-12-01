@@ -274,6 +274,11 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
         .iter()
         .find(|day| day.day == "2026-06-15")
         .expect("today is in the visible grid");
+    assert_eq!(
+        grid.overdue_label, "Overdue",
+        "the heading is a word; the canvas draws the count beside it"
+    );
+    assert_eq!(grid.overdue.len(), 1);
     assert!(day.a11y_label.contains("Morning standup"), "{day:?}");
     assert!(day.a11y_label.contains("Design review"), "{day:?}");
     assert!(day.a11y_label.contains("Send invoice"), "{day:?}");

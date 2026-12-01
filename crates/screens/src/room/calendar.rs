@@ -1496,7 +1496,7 @@ impl RoomScreen for CalendarRoot {
             overdue_label: if overdue_items.is_empty() {
                 String::new()
             } else {
-                format!("{} {}", words::overdue_heading(EN), overdue_items.len())
+                words::overdue_heading(EN)
             },
             overdue: overdue_items,
             today_label: shared::today(EN),
