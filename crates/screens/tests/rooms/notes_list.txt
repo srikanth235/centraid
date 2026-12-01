@@ -1,11 +1,12 @@
 room app_place key="notes"
-  header title="Notes" subtitle="3 notes"
+  header title="Notes" subtitle="2 notes"
     key add sym="Plus" "New note" #header/add
     filter clear=#filter/clear
       menu #notes-filter-menu
         section "Show"
           item "Pinned" #filter/pinned
-          item "Journal" #filter/journal
+          item "About people" #filter/about-people
+          item "About events" #filter/about-events
         section "Sort"
           item "Recently updated" checked #sort/updated
           item "Title" #sort/title
@@ -30,14 +31,6 @@ room app_place key="notes"
             item "Select" #pinned/01900000-0000-7000-8000-000000001020/menu/select
             item "Move to trash" destructive #pinned/01900000-0000-7000-8000-000000001020/menu/trash
     section #section/notes "Notes"
-      row #note/01900000-0000-7000-8000-000000001040 "Morning Walk" snippet="Clear sky over the harbour." meta="Today" chips="Journal" swipe="Move to trash" #note/01900000-0000-7000-8000-000000001040/swipe
-        menu #note/01900000-0000-7000-8000-000000001040/menu
-          section
-            item "Open" #note/01900000-0000-7000-8000-000000001040/menu/open
-            item "Pin" #note/01900000-0000-7000-8000-000000001040/menu/pin
-            item "Share" #note/01900000-0000-7000-8000-000000001040/menu/share
-            item "Select" #note/01900000-0000-7000-8000-000000001040/menu/select
-            item "Move to trash" destructive #note/01900000-0000-7000-8000-000000001040/menu/trash
       row #note/01900000-0000-7000-8000-000000001030 "Reading List" snippet="See Trip Plan for travel books." meta="Edited today · Field Notes" swipe="Move to trash" #note/01900000-0000-7000-8000-000000001030/swipe
         menu #note/01900000-0000-7000-8000-000000001030/menu
           section
