@@ -227,16 +227,25 @@ struct RoomEarlierVersionsBlock: View {
         Button { onTap(earlier.selectorID) } label: {
             HStack(spacing: 8) {
                 Text(earlier.summary)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                Spacer(minLength: 0)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.ink)
+                Spacer(minLength: 8)
+                if earlier.count > 0 {
+                    Text("\(earlier.count)")
+                        .kitType(.meta)
+                        .monospacedDigit()
+                        .foregroundStyle(Surface.meta)
+                }
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
             }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .padding(.horizontal, 14)
             .frame(minHeight: CentraidGeometry.targetMinCoarse)
             .contentShape(Rectangle())
         }
         .buttonStyle(KitRowPress())
+        .kitCard()
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 6)
         .accessibilityIdentifier(earlier.selectorID)
     }
 }

@@ -1024,7 +1024,9 @@ impl RoomScreen for LockerDetailRoom {
         let mut carried: Vec<wire::RoomFact> = Vec::new();
         if let Some(address) = fields.iter().find(|f| {
             f.field_key.as_deref() == Some("url")
-                && f.value_text.as_deref().is_some_and(|url| website(url).is_some())
+                && f.value_text
+                    .as_deref()
+                    .is_some_and(|url| website(url).is_some())
         }) {
             carried.push(blocks::fact_actions(
                 &mut b.sel,

@@ -307,6 +307,13 @@ impl Row {
         self
     }
 
+    /// A switch at the trailing edge; flipping it is the row's tap.
+    #[must_use]
+    pub fn toggle(mut self, on: bool) -> Self {
+        self.0.toggle = Some(wire::RoomToggle { on });
+        self
+    }
+
     /// A trailing amount, drawn strong; a plain `trailing` value is drawn as meta.
     #[must_use]
     pub fn amount(mut self, text: &str, tone: wire::RoomTone) -> Self {
@@ -642,6 +649,23 @@ pub fn intro(
 #[must_use]
 pub fn health_metrics(metrics: Vec<wire::RoomHealthMetric>) -> wire::RoomBlock {
     block(B::HealthMetrics(wire::RoomHealthMetrics { metrics }))
+}
+
+/// An item's tags as chips, then the dashed add chip.
+#[must_use]
+pub fn tags(
+    sel: &mut Sel,
+    id: &str,
+    chips: Vec<wire::RoomChip>,
+    add: Option<wire::RoomAction>,
+    a11y_label: &str,
+) -> wire::RoomBlock {
+    block(B::Tags(wire::RoomTags {
+        selector_id: sel.anchor(id),
+        chips,
+        add,
+        a11y_label: a11y_label.to_owned(),
+    }))
 }
 
 /// A strip of photo shelf cards (Collections).

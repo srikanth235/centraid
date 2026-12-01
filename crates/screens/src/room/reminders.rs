@@ -1951,7 +1951,7 @@ impl RoomScreen for ListStyleForm {
             &mut b.sel,
             "color",
             &words::field_color(EN),
-            wire::RoomChoiceStyle::Chips,
+            wire::RoomChoiceStyle::Swatches,
             LIST_COLORS
                 .iter()
                 .map(|(key, label)| blocks::option(key, &label(EN), self.color == *key))
@@ -1971,7 +1971,7 @@ impl RoomScreen for ListStyleForm {
             &mut b.sel,
             "glyph",
             &words::field_icon(EN),
-            wire::RoomChoiceStyle::Chips,
+            wire::RoomChoiceStyle::Glyphs,
             icons,
         );
         let save_label = if self.editing.is_some() {
@@ -2486,14 +2486,7 @@ impl RoomScreen for TaskDetailRoom {
                 &words::row_star(EN),
                 Handler::Act(star_act.clone()),
             )
-            .trailing(
-                &if starred {
-                    words::star_on(EN)
-                } else {
-                    words::star_off(EN)
-                },
-                wire::RoomTone::Neutral,
-            )
+            .toggle(starred)
             .mark(blocks::glyph_mark("Star", "amber"))
             .into_block(),
         );

@@ -206,7 +206,17 @@ message RoomBlock {
     RoomIntro intro = 60;
     RoomPhotoShelves photo_shelves = 61;
     RoomHealthMetrics health_metrics = 62;
+    RoomTags tags = 80;
   }
+}
+
+// AN ITEM'S TAGS AS CHIPS (Photos' details, an editor): each tag a chip, with a remove where it can
+// be taken off here, then a dashed "Add a tag" chip.
+message RoomTags {
+  string selector_id = 1;
+  repeated RoomChip chips = 2;
+  RoomAction add = 3;
+  string a11y_label = 4;
 }
 
 // CHAT'S CONVERSATION (`PartChatThread.dc.html`), a dedicated view: the member's words in ink
@@ -387,6 +397,8 @@ message RoomRow {
   bool menu_key = 32;
   // `trailing` is an amount, drawn strong; otherwise it is a value drawn as meta.
   bool trailing_figure = 60;
+  // A switch at the trailing edge in place of `trailing`; flipping it taps the row.
+  RoomToggle toggle = 61;
 }
 
 message RoomSection {
@@ -463,6 +475,10 @@ enum RoomChoiceStyle {
   ROOM_CHOICE_STYLE_MENU = 2;
   ROOM_CHOICE_STYLE_LIST = 3;
   ROOM_CHOICE_STYLE_CHIPS = 4;
+  // Each option's id is a colour key: a row of colour dots (ListStyle).
+  ROOM_CHOICE_STYLE_SWATCHES = 60;
+  // Each option's id is an icon key (empty for none): a grid of glyph tiles (ListStyle).
+  ROOM_CHOICE_STYLE_GLYPHS = 61;
 }
 
 message RoomChoice {

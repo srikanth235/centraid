@@ -2048,7 +2048,7 @@ impl RoomScreen for NewCalendarForm {
             &mut b.sel,
             "color",
             &words::field_color(EN),
-            wire::RoomChoiceStyle::Chips,
+            wire::RoomChoiceStyle::Swatches,
             STYLE_COLORS
                 .iter()
                 .map(|(key, label)| blocks::option(key, &label(EN), self.color == *key))
@@ -2068,7 +2068,7 @@ impl RoomScreen for NewCalendarForm {
             &mut b.sel,
             "glyph",
             &words::field_icon(EN),
-            wire::RoomChoiceStyle::Chips,
+            wire::RoomChoiceStyle::Glyphs,
             icons,
         );
         let typed = b.ui.fields.value("title").unwrap_or("").trim().to_owned();

@@ -110,6 +110,8 @@ room app_place key="everything"
       shelf "Summer" count="48" sym="Layers" #shelf/summer
     health_metrics
       metric "Steps" when="So far today" value="9,108" unit="steps" typical="Above your typical 6,900–8,100" good wide spark=5000,-1,10000 sym="Footprints" #metric/steps
+    tags #tags "Lisbon" a11y="Tags: Lisbon"
+      add "Add a tag" sym="Plus" #tags/add
   status "Done" action="Undo" #status/undo
   search placeholder="Search" #search
   selection

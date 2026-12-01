@@ -31,6 +31,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::Intro(_) => "intro",
         B::PhotoShelves(_) => "photo_shelves",
         B::HealthMetrics(_) => "health_metrics",
+        B::Tags(_) => "tags",
         B::Trash(_) => "trash",
         B::Confirm(_) => "confirm",
         B::Menu(_) => "menu",
@@ -320,6 +321,20 @@ fn everything() -> (wire::Room, Sel) {
         wide: true,
         a11y_label: "Steps, 9,108".to_owned(),
     }]);
+    let add_tag = blocks::action(
+        s,
+        "tags/add",
+        "Add a tag",
+        "Plus",
+        Handler::Tag("tags:add".into()),
+    );
+    let tags = blocks::tags(
+        s,
+        "tags",
+        vec![blocks::chip("Lisbon", wire::RoomTone::Neutral)],
+        Some(add_tag),
+        "Tags: Lisbon",
+    );
     let intro = blocks::intro(
         "Welcome",
         "What this is.",
@@ -610,6 +625,7 @@ fn everything() -> (wire::Room, Sel) {
             intro,
             shelves,
             health,
+            tags,
         ])
         .build();
     (built, sel)
@@ -624,7 +640,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 33, "29 blocks and 4 canvases: {seen:?}");
+    assert_eq!(seen.len(), 34, "30 blocks and 4 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

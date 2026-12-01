@@ -45,6 +45,8 @@ struct RoomBlockView: View {
             RoomRowBlock(row: row, onTap: callbacks.tap)
         case .facts(let facts)?:
             RoomFactsBlock(facts: facts, onTap: callbacks.tap)
+        case .tags(let tags)?:
+            RoomTagsBlock(tags: tags, onTap: callbacks.tap)
         case .form(let form)?:
             RoomFormBlock(form: form, callbacks: callbacks)
         case .choice(let choice)?:
@@ -609,6 +611,15 @@ struct RoomRowBlock: View {
                     }
                 }
             }
+            if row.hasToggle {
+                Toggle(
+                    row.title,
+                    isOn: Binding(get: { row.toggle.on }, set: { _ in onTap(row.selectorID) })
+                )
+                .labelsHidden()
+                .tint(accent.fill)
+                .accessibilityIdentifier("\(row.selectorID)-toggle")
+            }
             if row.selected {
                 CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
             }
@@ -735,10 +746,11 @@ struct RoomFactsBlock: View {
 
     @ViewBuilder
     private func factKeys(_ fact: Centraid_Core_V1_RoomFact) -> some View {
-        if fact.sealed, !fact.revealSelectorID.isEmpty {
+        if !fact.revealSelectorID.isEmpty {
+            // A revealed value carries its Hide in `reveal_selector_id`.
             KitIconKey(
-                iconKey: "Eye",
-                label: KitWords.reveal(label: fact.label),
+                iconKey: fact.sealed ? "Eye" : "EyeOff",
+                label: fact.sealed ? KitWords.reveal(label: fact.label) : KitWords.hide(label: fact.label),
                 identifier: fact.revealSelectorID,
                 action: { onTap(fact.revealSelectorID) }
             )
@@ -894,6 +906,34 @@ struct RoomChoiceBlock: View {
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                 }
 
+            case .swatches:
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(choice.options, id: \.id) { option in
+                        RoomSwatch(
+                            option: option,
+                            identifier: "\(choice.selectorID)-\(option.id)",
+                            action: { pick(option.id) }
+                        )
+                    }
+                }
+                .padding(14)
+                .kitCard()
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+
+            case .glyphs:
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(choice.options, id: \.id) { option in
+                        RoomGlyphTile(
+                            option: option,
+                            identifier: "\(choice.selectorID)-\(option.id.isEmpty ? "none" : option.id)",
+                            action: { pick(option.id) }
+                        )
+                    }
+                }
+                .padding(14)
+                .kitCard()
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+
             case .list, .unspecified, .UNRECOGNIZED:
                 VStack(spacing: 0) {
                     ForEach(choice.options, id: \.id) { option in
@@ -915,6 +955,69 @@ struct RoomChoiceBlock: View {
     private func pick(_ optionID: String) {
         seq &+= 1
         callbacks.change(choice.selectorID, seq, .option(optionID))
+    }
+}
+
+/// A colour dot (ListStyle): the option's id is the colour key; the chosen one wears a ring.
+private struct RoomSwatch: View {
+    let option: Centraid_Core_V1_RoomOption
+    let identifier: String
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let fill = KitHue.color(option.id, scheme: scheme) ?? Surface.border
+        Button(action: action) {
+            Circle()
+                .fill(fill)
+                .frame(width: 30, height: 30)
+                .padding(4)
+                .overlay {
+                    if option.selected {
+                        Circle().strokeBorder(fill, lineWidth: 2)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.label)
+        .accessibilityAddTraits(option.selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// A glyph tile (ListStyle): the option's id is the icon key; the empty id is "None", in words.
+private struct RoomGlyphTile: View {
+    let option: Centraid_Core_V1_RoomOption
+    let identifier: String
+    let action: () -> Void
+
+    @Environment(\.appAccent) private var accent
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        Button(action: action) {
+            Group {
+                if option.id.isEmpty {
+                    Text(option.label)
+                        .kitType(.meta)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(option.selected ? accent.onFill : Surface.ink)
+                } else {
+                    CentraidIconView(iconKey: option.id, tint: option.selected ? accent.onFill : Surface.ink, size: 20)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .background(option.selected ? accent.fill : Surface.fill, in: shape)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.label)
+        .accessibilityAddTraits(option.selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
     }
 }
 

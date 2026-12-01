@@ -523,6 +523,13 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("snippet", q(&row.snippet)),
             ("meta", q(&row.meta)),
             ("trailing", trailing),
+            (
+                "toggle",
+                row.toggle
+                    .as_ref()
+                    .map(|toggle| if toggle.on { "on" } else { "off" }.to_owned())
+                    .unwrap_or_default(),
+            ),
             ("chips", chips_of(&row.chips)),
             ("mark", mark_of(row.mark.as_ref())),
             ("a11y", q(&row.a11y_label)),
@@ -766,6 +773,20 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("", sel(&card.selector_id)),
                     ],
                 );
+            }
+        }
+        B::Tags(tags) => {
+            out.line(
+                depth,
+                "tags",
+                &[
+                    ("", sel(&tags.selector_id)),
+                    ("", chips_of(&tags.chips)),
+                    ("a11y", q(&tags.a11y_label)),
+                ],
+            );
+            if let Some(add) = &tags.add {
+                action_of(out, depth + 1, "add", add);
             }
         }
         B::PhotoShelves(strip) => {
