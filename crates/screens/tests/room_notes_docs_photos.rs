@@ -1042,15 +1042,19 @@ fn a_missing_link_offers_to_create_the_note() {
     );
     let instance = shown.last().expect("shown").instance;
     let created = send(&handle, instance, tap("create"));
-    let opened = created
+    let back = created
         .last()
         .and_then(|s| s.room.as_ref())
-        .expect("the new note opens");
-    assert_eq!(opened.kind(), wire::RoomKind::Editor);
-    let opened_text = snapshot::render(opened);
+        .expect("the sheet closes onto the note");
+    assert_eq!(
+        back.key,
+        format!("notes/note/{NOTE_ID}"),
+        "Create note closes the sheet and keeps the note's back key"
+    );
+    let back_text = snapshot::render(back);
     assert!(
-        opened_text.contains(r#"title="Packing list""#),
-        "{opened_text}"
+        back_text.contains(r#"link "Packing list" hue=notes"#),
+        "the link now opens the new note:\n{back_text}"
     );
 }
 

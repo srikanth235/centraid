@@ -2298,7 +2298,12 @@ impl RoomScreen for MissingNoteSheet {
             json!({ "id": id, "title": self.title.trim(), "body": "" }),
         );
         match e.door.act(&act) {
-            Ok(_) => Outcome::replace(&format!("notes/note/{id}")),
+            // The waiting [[link]] resolves to the new note, so the note's link now opens it.
+            Ok(done) => {
+                let mut out = Outcome::done(&words::note_created(EN), done.undo);
+                out.nav = super::screen::Nav::Pop;
+                out
+            }
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }
