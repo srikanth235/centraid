@@ -49,15 +49,13 @@ catalog! {
     plain ask_title = ("Restore this backup?", "Restore this backup?");
     plain ask_body = ("The newest backup found is from {date}, on {label}. A newer one may be on a backup device that didn’t answer. Restore this one?", "The newest backup found is from {date}, on {label}. A newer one may be on a backup device that didn’t answer. Restore this one?");
     plain ask_restore_action = ("Restore this one", "Restore this one");
-    plain offer_body = ("The one from {date} does. It is {older}, so anything since is not in it. Another backup device may hold a newer one.", "The one from {date} does. It is {older}, so anything since is not in it. Another backup device may hold a newer one.");
+    plain offer_body = ("{device} has one from {date} that does. It is {older}, so anything since is not in it. Another backup device may hold a newer one.", "{device} has one from {date} that does. It is {older}, so anything since is not in it. Another backup device may hold a newer one.");
     plain offer_action = ("Restore {date}", "Restore {date}");
     plain offer_another = ("Scan another QR code", "Scan another QR code");
     plain offer_opens = ("{date} opens.", "{date} opens.");
     plain offer_wont_open = ("{date} won’t open.", "{date} won’t open.");
     plain offer_under_a_day = ("less than a day older", "less than a day older");
     counted offer_days_older = ("{n} day older", "{n} days older");
-    plain restore_cant_open = ("This version of Centraid can’t open this backup.", "This version of Centraid can’t open this backup.");
-    plain restore_newer_build = ("A newer Centraid made this backup. Update Centraid.", "A newer Centraid made this backup. Update Centraid.");
     plain restore_did_not_check = ("The restore failed a check, so nothing changed. Try again.", "The restore failed a check, so nothing changed. Try again.");
     plain restore_first_action = ("Restore my vault", "Restore my vault");
     plain restore_first_body = ("Restore your vault first, so a new vault doesn’t replace it.", "Restore your vault first, so a new vault doesn’t replace it.");
@@ -76,16 +74,17 @@ catalog! {
     plain restore_primary = ("Restore", "Restore");
     plain restore_title = ("Restore with your recovery key", "Restore with your recovery key");
     plain restore_unreachable = ("Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.", "Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.");
-    plain restoring_title = ("Restoring your vault", "Restoring your vault");
-    plain restoring_body = ("Your vault opens when your records are back. Photos follow.", "Your vault opens when your records are back. Photos follow.");
-    plain restore_step_records = ("Records", "Records");
-    plain restore_step_previews = ("Photo previews", "Photo previews");
-    plain restore_step_previews_detail = ("Small versions, for browsing.", "Small versions, for browsing.");
-    plain restore_step_originals = ("Photos and files", "Photos and files");
-    plain restore_step_originals_detail = ("Newest first, in the background.", "Newest first, in the background.");
-    plain restore_step_now = ("Restoring", "Restoring");
-    plain restore_step_next = ("Next", "Next");
-    plain restore_step_then = ("Then", "Then");
+    // THE RESTORE IS RUNNING (BA-9): the form is gone, and nothing changes before the key is checked.
+    plain restoring_body = ("Your recovery key is checked before anything on this phone changes.", "Your recovery key is checked before anything on this phone changes.");
+    // A RESTORE THAT STOPPED WITH NOTHING TO TAKE (RestoreNone, RestoreNewer, RestoreUnfinished).
+    plain stopped_none_title = ("No backup here will open", "No backup here will open");
+    plain stopped_none_body = ("This version of Centraid can’t open this backup. Another backup device may hold one that opens.", "This version of Centraid can’t open this backup. Another backup device may hold one that opens.");
+    plain stopped_none_detail = ("Its newest backup won’t open.", "Its newest backup won’t open.");
+    plain stopped_newer_title = ("Update Centraid", "Update Centraid");
+    plain stopped_newer_body = ("A newer Centraid made this backup. Update Centraid.", "A newer Centraid made this backup. Update Centraid.");
+    plain stopped_newer_detail = ("Its newest backup was made by a newer Centraid.", "Its newest backup was made by a newer Centraid.");
+    plain stopped_unfinished_detail = ("Nothing was changed on this phone.", "Nothing was changed on this phone.");
+    plain stopped_close = ("Close", "Close");
     plain restoring = ("Looking for your backup device and checking what it holds. This can take a minute.", "Looking for your backup device and checking what it holds. This can take a minute.");
     plain save_label = ("Save a copy", "Save a copy");
     plain save_subject = ("Centraid recovery key", "Centraid recovery key");
