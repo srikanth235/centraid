@@ -329,3 +329,40 @@ fn a_new_list_and_an_edited_list_keep_their_colour_and_icon() {
     assert_eq!(house.title, "House");
     assert_eq!(house.color.as_deref(), Some("petrol"));
 }
+
+#[test]
+fn the_detail_reads_as_the_details_board() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let outcome = handle
+        .command(
+            "task.edit",
+            &json!({ "id": TASK, "rule": "FREQ=MONTHLY;BYMONTHDAY=3", "priority": 5 }),
+            "task.edit",
+        )
+        .expect("edit runs");
+    assert_eq!(outcome.status, centraid_vault::CommandStatus::Executed);
+    let detail = open(&handle, &format!("reminders/task/{TASK}"));
+    let page = render(&detail);
+    for part in [
+        "\"Date & time\"",
+        "\"Organisation\"",
+        "#when/date \"Date\"",
+        "#when/time \"Time\"",
+        "#when/early \"Early reminder\"",
+        "\"At due time\"",
+        "\"Monthly, on day 3\"",
+        "#organise/star \"Star\"",
+        "\"Medium\"",
+    ] {
+        assert!(page.contains(part), "no {part}\n{page}");
+    }
+    assert!(!page.contains("FREQ="), "a rule is never shown raw\n{page}");
+
+    let starred = send(&handle, detail.instance, tap("organise/star")).remove(0);
+    assert!(
+        task(&handle, TASK).starred_at.is_some(),
+        "{}",
+        render(&starred)
+    );
+}

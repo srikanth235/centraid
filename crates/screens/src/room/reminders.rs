@@ -88,34 +88,6 @@ fn done_today(b: &mut Build<'_>, today: &str) -> Vec<reads::TaskSummary> {
         .collect()
 }
 
-fn task_due_display(
-    due: Option<&str>,
-    timing: Option<&str>,
-    zone_name: Option<&str>,
-) -> Option<String> {
-    let due = due?;
-    let day = task_due_day(Some(due), timing, zone_name)?;
-    let date = crate::kit::civil::short_day(EN, &day);
-    let time = if timing == Some("zoned") {
-        let millis = centraid_vault::time::recurrence::parse_instant_ms(due)?;
-        let zone_name = zone_name.unwrap_or("Etc/UTC");
-        let zone = centraid_vault::time::FireZone::named(zone_name).ok()?;
-        let local = centraid_vault::time::zone::wall_iso(zone.zoned_parts(millis), true);
-        crate::kit::civil::clock_for(EN, &local, crate::kit::civil::HourCycle::H24)
-    } else if timing == Some("floating") {
-        due.get(11..16)
-            .map(|time| crate::kit::civil::time_for(EN, time, crate::kit::civil::HourCycle::H24))
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
-    Some(if time.is_empty() {
-        date
-    } else {
-        format!("{date} · {time}")
-    })
-}
-
 /// The due's local clock time ("09:30"), empty for a date-only due.
 pub(super) fn task_due_time(
     due: Option<&str>,
@@ -2325,7 +2297,12 @@ impl RoomScreen for TaskDetailRoom {
                 &words::action_edit(EN),
                 Handler::Open(format!("reminders/task/{}/edit", self.id)),
             ),
-            blocks::menu_item(&mut b.sel, "menu/star", &star_label, Handler::Act(star_act)),
+            blocks::menu_item(
+                &mut b.sel,
+                "menu/star",
+                &star_label,
+                Handler::Act(star_act.clone()),
+            ),
         ];
         if !is_done && task.due.is_some() {
             menu_items.push(blocks::menu_item(
@@ -2349,123 +2326,213 @@ impl RoomScreen for TaskDetailRoom {
             &mut b.sel,
         );
 
-        let done_label = if is_done {
-            words::action_reopen(EN)
-        } else {
-            words::action_done(EN)
-        };
-        let primary = blocks::action(
-            &mut b.sel,
-            "hero/done",
-            &done_label,
-            "Check",
-            Handler::Act(done_act),
-        );
-        let mut hero = blocks::hero(&task.title)
-            .noun(&words::task_noun(EN))
-            .mark(blocks::glyph_mark("Check", ""))
-            .primary(primary);
-        if let Some(due) = &task.due {
-            hero = hero.line(
-                task_due_display(
-                    task.due.as_deref(),
-                    task.due_timing.as_deref(),
-                    task.zone.as_deref(),
-                )
-                .as_deref()
-                .unwrap_or(due),
-            );
-            if !is_done
-                && task_due_day(
-                    task.due.as_deref(),
-                    task.due_timing.as_deref(),
-                    task.zone.as_deref(),
-                )
-                .as_deref()
-                .is_some_and(|d| d < today.as_str())
-            {
-                hero = hero.chip(blocks::chip(
-                    &words::chip_overdue(EN),
-                    wire::RoomTone::Warning,
-                ));
-            }
+        let mut hero = blocks::hero(&task.title);
+        if let Some(desc) = task.description.as_deref().filter(|s| !s.is_empty()) {
+            hero = hero.line(desc);
         }
-        if starred {
+        if let Some(url) = task.url.as_deref().filter(|s| !s.is_empty()) {
+            hero = hero.line(url);
+        }
+        if is_done {
             hero = hero.chip(blocks::chip(
-                &words::chip_starred(EN),
-                wire::RoomTone::Accent,
+                &words::status_done(EN),
+                wire::RoomTone::Neutral,
             ));
         }
+        let mut content = vec![hero.block()];
 
-        let status_label = match task.status.as_str() {
-            "done" => words::status_done(EN),
-            "cancelled" => words::status_cancelled(EN),
-            _ => words::status_open(EN),
+        let edit = format!("reminders/task/{}/edit", self.id);
+        let time = task_due_time(
+            task.due.as_deref(),
+            task.due_timing.as_deref(),
+            task.zone.as_deref(),
+        );
+        let due_day = task_due_day(
+            task.due.as_deref(),
+            task.due_timing.as_deref(),
+            task.zone.as_deref(),
+        );
+        let mut when = Vec::new();
+        let date_meta = match due_day.as_deref() {
+            None => words::date_none(EN),
+            Some(day) if !is_done && day < today.as_str() => fill(
+                &words::date_overdue(EN),
+                &[("date", &civil::long_day(EN, day))],
+            ),
+            Some(day) => civil::long_day(EN, day),
         };
-        let mut facts = vec![blocks::fact(
-            &words::fact_status(EN),
-            &status_label,
-            wire::RoomFactKind::Text,
-        )];
-        if let Some(due) = &task.due {
-            facts.push(blocks::fact(
-                &words::fact_due(EN),
-                task_due_display(
-                    task.due.as_deref(),
-                    task.due_timing.as_deref(),
-                    task.zone.as_deref(),
+        when.push(
+            blocks::row(
+                &mut b.sel,
+                "when/date",
+                &words::row_date(EN),
+                Handler::Open(edit.clone()),
+            )
+            .meta(&date_meta)
+            .mark(blocks::glyph_mark("Calendar", "rose"))
+            .into_block(),
+        );
+        if !time.is_empty() {
+            when.push(
+                blocks::row(
+                    &mut b.sel,
+                    "when/time",
+                    &words::row_time(EN),
+                    Handler::Open(edit.clone()),
                 )
-                .as_deref()
-                .unwrap_or(due),
-                wire::RoomFactKind::Date,
-            ));
+                .meta(&time)
+                .mark(blocks::glyph_mark("Clock", "indigo"))
+                .into_block(),
+            );
         }
+        if task.due.is_some() {
+            let early = if alerts.is_empty() {
+                words::alert_none(EN)
+            } else {
+                alerts
+                    .iter()
+                    .map(|a| alert_label(a.offset_min))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            when.push(
+                blocks::row(
+                    &mut b.sel,
+                    "when/early",
+                    &words::row_early(EN),
+                    Handler::Open(edit.clone()),
+                )
+                .trailing(&early, wire::RoomTone::Neutral)
+                .mark(blocks::glyph_mark("Bell", "slate"))
+                .into_block(),
+            );
+        }
+        let repeat = task.rule.as_deref().map_or_else(
+            || words::repeat_none(EN),
+            |rule| super::schedule_words::repeat(EN, rule),
+        );
+        when.push(
+            blocks::row(
+                &mut b.sel,
+                "when/repeat",
+                &words::field_repeat(EN),
+                Handler::Open(edit.clone()),
+            )
+            .trailing(&repeat, wire::RoomTone::Neutral)
+            .mark(blocks::glyph_mark("Repeat", "slate"))
+            .into_block(),
+        );
         if let Some(sched) = &task.scheduled_on {
-            facts.push(blocks::fact(
-                &words::fact_scheduled(EN),
-                sched,
-                wire::RoomFactKind::Date,
-            ));
+            when.push(
+                blocks::still_row(&mut b.sel, "when/scheduled", &words::fact_scheduled(EN))
+                    .trailing(&civil::long_day(EN, sched), wire::RoomTone::Neutral)
+                    .mark(blocks::glyph_mark("CalendarBlank", "slate"))
+                    .into_block(),
+            );
         }
-        if task.priority > 0 {
-            facts.push(blocks::fact(
-                &words::fact_priority(EN),
-                &priority_label(task.priority),
-                wire::RoomFactKind::Text,
-            ));
+        if let Some(sn) = &snooze {
+            when.push(
+                blocks::still_row(&mut b.sel, "when/snoozed", &words::fact_snoozed(EN))
+                    .trailing(
+                        &super::said::moment(EN, b.door, &sn.until),
+                        wire::RoomTone::Neutral,
+                    )
+                    .mark(blocks::glyph_mark("Clock", "slate"))
+                    .into_block(),
+            );
         }
+        content.push(
+            blocks::section(
+                &mut b.sel,
+                "section/date-time",
+                &words::section_date_time(EN),
+            )
+            .blocks(when)
+            .into_block(),
+        );
+
+        let mut organise = Vec::new();
         if let Some(pm) = &parent_meta
             && pm.kind == "task_list"
         {
-            facts.push(blocks::fact(
-                &words::fact_list(EN),
-                &pm.title,
-                wire::RoomFactKind::Text,
-            ));
+            let list = b
+                .run(&reads::LIST_BY_ID, &Args::new().text("id", &pm.id))
+                .ok()
+                .and_then(|a| a.rows.into_iter().next());
+            let hue = centraid_design::list_color_key(
+                &pm.id,
+                list.as_ref().and_then(|l| l.color.as_deref()),
+            );
+            let glyph_icon = list
+                .as_ref()
+                .and_then(|l| l.icon.as_deref())
+                .unwrap_or("List");
+            organise.push(
+                blocks::row(
+                    &mut b.sel,
+                    "organise/list",
+                    &words::field_list(EN),
+                    Handler::Open(format!("reminders/list/{}", pm.id)),
+                )
+                .trailing(&pm.title, wire::RoomTone::Neutral)
+                .mark(blocks::glyph_mark(glyph_icon, hue))
+                .into_block(),
+            );
         }
-        if let Some(rule) = &task.rule {
-            facts.push(blocks::fact(
-                &words::fact_repeat(EN),
-                &super::schedule_words::repeat(EN, rule),
-                wire::RoomFactKind::Text,
-            ));
+        organise.push(
+            blocks::row(
+                &mut b.sel,
+                "organise/star",
+                &words::row_star(EN),
+                Handler::Act(star_act.clone()),
+            )
+            .trailing(
+                &if starred {
+                    words::star_on(EN)
+                } else {
+                    words::star_off(EN)
+                },
+                wire::RoomTone::Neutral,
+            )
+            .mark(blocks::glyph_mark("Star", "amber"))
+            .into_block(),
+        );
+        organise.push(
+            blocks::row(
+                &mut b.sel,
+                "organise/priority",
+                &words::field_priority(EN),
+                Handler::Open(edit.clone()),
+            )
+            .trailing(&priority_label(task.priority), wire::RoomTone::Neutral)
+            .mark(blocks::glyph_mark("Flag", "rose"))
+            .into_block(),
+        );
+        let tags: Vec<String> = b
+            .run(&reads::TASK_MARKS, &Args::new().text("id", &self.id))
+            .map(|a| a.rows)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|mark| mark.kind == "tag")
+            .map(|mark| format!("#{}", mark.title))
+            .collect();
+        if !tags.is_empty() {
+            organise.push(
+                blocks::still_row(&mut b.sel, "organise/tags", &words::row_tags(EN))
+                    .trailing(&tags.join(" "), wire::RoomTone::Neutral)
+                    .mark(blocks::glyph_mark("Hash", "slate"))
+                    .into_block(),
+            );
         }
-        if let Some(url) = task.url.as_deref().filter(|s| !s.is_empty()) {
-            facts.push(blocks::fact(
-                &words::fact_url(EN),
-                url,
-                wire::RoomFactKind::Link,
-            ));
-        }
-        if let Some(sn) = &snooze {
-            facts.push(blocks::fact(
-                &words::fact_snoozed(EN),
-                &super::said::moment(EN, b.door, &sn.until),
-                wire::RoomFactKind::Text,
-            ));
-        }
-
-        let mut content = vec![hero.block(), blocks::facts(facts)];
+        content.push(
+            blocks::section(
+                &mut b.sel,
+                "section/organisation",
+                &words::section_organisation(EN),
+            )
+            .blocks(organise)
+            .into_block(),
+        );
 
         if !is_subtask {
             let sub_blocks: Vec<wire::RoomBlock> = subtasks
@@ -2483,41 +2550,6 @@ impl RoomScreen for TaskDetailRoom {
                 blocks::section(&mut b.sel, "section/subtasks", &words::section_subtasks(EN))
                     .trailing(add_sub)
                     .blocks(sub_blocks)
-                    .into_block(),
-            );
-        }
-
-        if let Some(desc) = task.description.as_deref().filter(|s| !s.is_empty()) {
-            content.push(
-                blocks::section(&mut b.sel, "section/notes", &words::section_notes(EN))
-                    .block(blocks::prose(desc))
-                    .into_block(),
-            );
-        }
-
-        if !alerts.is_empty() {
-            let alert_rows: Vec<wire::RoomBlock> = alerts
-                .iter()
-                .map(|a| {
-                    let label = if a.offset_min == 0 {
-                        words::alert_at_due_time(EN)
-                    } else {
-                        words::alert_minutes_before(EN, a.offset_min as u64)
-                    };
-                    blocks::still_row(&mut b.sel, &format!("alert/{}", a.id), &label).into_block()
-                })
-                .collect();
-            let snooze_btn = blocks::action(
-                &mut b.sel,
-                "alert/snooze",
-                &words::action_snooze(EN),
-                "Bell",
-                Handler::Tag("task:snooze".to_owned()),
-            );
-            content.push(
-                blocks::section(&mut b.sel, "section/alerts", &words::section_alerts(EN))
-                    .trailing(snooze_btn)
-                    .blocks(alert_rows)
                     .into_block(),
             );
         }
@@ -2710,12 +2742,24 @@ impl RoomScreen for TaskDetailRoom {
             }
         }
 
-        let back_label = parent_meta
-            .as_ref()
-            .map_or_else(|| words::app_title(EN), |m| m.title.clone());
+        let (done_icon, done_label) = if is_done {
+            ("Refresh", words::action_reopen(EN))
+        } else {
+            ("Check", words::action_done(EN))
+        };
+        // The page opens from Today, a list, search or Home, and Rust is not told which, so the
+        // back key names no parent rather than a wrong one.
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&task.title)
-            .back(&mut b.sel, &back_label)
+            .title(&words::section_details(EN))
+            .back(&mut b.sel, "")
+            .key(
+                &mut b.sel,
+                "key/done",
+                wire::RoomKeyRole::Add,
+                done_icon,
+                &done_label,
+                Handler::Act(done_act),
+            )
             .menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), page_menu)
             .ready(content)
             .build()

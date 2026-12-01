@@ -462,7 +462,7 @@ fn reminder_snooze_uses_tap_time_not_room_build_time() {
     door.clock.advance_ms(2 * 60 * 60 * 1_000);
     let tapped_at = door.clock.now_ms();
     rooms
-        .event(&door, detail.instance, &tap("alert/snooze"))
+        .event(&door, detail.instance, &tap("menu/snooze"))
         .expect("snooze action dispatches");
     let answer = door
         .reader()

@@ -29,6 +29,7 @@ room app_place key="reminders"
       row #list/01900000-0000-7000-8000-000000000201 "Work" trailing="2" mark=glyph:List swipe="Move to trash" #list/01900000-0000-7000-8000-000000000201/swipe
         menu #list/01900000-0000-7000-8000-000000000201/menu
           section
+            item "Edit list" #list/01900000-0000-7000-8000-000000000201/edit
             item "Move to trash" destructive #list/01900000-0000-7000-8000-000000000201/trash
       row #lists/add "Add List" mark=glyph:Plus
   search placeholder="Search Reminders" #search
