@@ -97,9 +97,11 @@ pub fn attach_with(handle: &centraid_core::Handle, prepare: vault::Prepare) {
     let words = std::sync::Arc::new(room::notify_words::Catalogue::default());
     // A shelf forwards Notify requests and child commit events to the vault core
     // in front. Give each opened child its own scheduler and device-backed widget
-    // snapshots; the front core has no vault to read or write.
-    handle.attach_notify(words.clone());
-    let child_prepare = prepare_with_notify(prepare, words);
+    // snapshots; the front core has no vault to read or write. What the shell says
+    // of the phone (its zone) is shared, so a vault opened after it spoke hears it.
+    let said = centraid_core::notify::Said::default();
+    handle.attach_notify_sharing(words.clone(), said.clone());
+    let child_prepare = prepare_with_notify(prepare, words, said);
     shelf.bind(handle, child_prepare);
 }
 
@@ -110,9 +112,10 @@ pub fn attach_with(handle: &centraid_core::Handle, prepare: vault::Prepare) {
 pub fn prepare_with_notify(
     prepare: vault::Prepare,
     words: std::sync::Arc<room::notify_words::Catalogue>,
+    said: centraid_core::notify::Said,
 ) -> vault::Prepare {
     std::sync::Arc::new(move |child| {
         prepare(child);
-        child.attach_notify(words.clone());
+        child.attach_notify_sharing(words.clone(), said.clone());
     })
 }
