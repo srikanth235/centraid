@@ -192,16 +192,17 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 
 ### 5.3 Blocks
 
-Twenty-six blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **29 blocks**, plus the room's `status_line`, plus four canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
+Twenty-seven blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **30 blocks**, plus the room's `status_line`, plus four canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
 
 | Block | Fields (meaning) |
 | --- | --- |
 | `hero` | `title`, `noun`, `mark`, `lines[]` (finished facts), `chips[]`, `primary` (one action: Log a touch), `menu` ("…") |
 | `section` | `heading`, `count_label`, `trailing` ("Show all"), `blocks[]`, `next_page_selector_id`, `selector_id`, `style` (title, day, eyebrow: Settings' caps label), `hue_key` (an app's results on Search: the heading in the app's colour) |
-| `row` | `title`, `meta`, `trailing` + `trailing_tone` (a value in meta; `trailing_figure` draws an amount strong), `chips[]`, `mark` (glyph, thumb or check), `a11y_label`, `dimmed`, `pending`, `selected`, `menu` (long-press), `swipe` (trailing swipe, trash) |
+| `row` | `title`, `meta`, `trailing` + `trailing_tone` (a value in meta; `trailing_figure` draws an amount strong), `chips[]`, `mark` (glyph, thumb or check), `a11y_label`, `dimmed`, `pending`, `selected`, `menu` (long-press), `swipe` (trailing swipe, trash), `toggle` (a trailing switch; flipping it is the row's tap) |
 | `facts` | `facts[]`: `label`, `value`, `kind` (text, date, money, link, phone, email, address, secret), `open_selector_id`, `copy_selector_id`, `sealed` + `reveal_selector_id` (a masked value); `inline` draws a card of attributes, one line each (label leading, value trailing), where a fact with an open action and no value is a link line |
 | `form` | `fields[]` (each with `label`, `hint`, the placeholder of an empty field, and `note`, a line under it while it holds text; a text field's kind may be `source`, a document's own monospace text), `repeats[]` (a repeatable child row with `add`), and one of `autosave` (prose) or `explicit` (Cancel/Save, `dirty`, `drafted`) |
-| `choice` | `label`, `style` (segmented 2–4, menu, list, chips), `multiple`, `options[]` (`id`, `label`, `selected`) |
+| `choice` | `label`, `style` (segmented 2–4, menu, list, chips; swatches, where each `id` is a colour key; glyphs, where each `id` is an icon key), `multiple`, `options[]` (`id`, `label`, `selected`) |
+| `tags` | An item's tags: `chips[]` (each with an optional remove), `add` (the dashed add chip), `a11y_label` |
 | `figure` | `label`, `value` (finished, units and currency explicit), `caption`, `tone`; one number, never a chart |
 | `prose` | `text`, `spans[]` (link ranges, each a selector), `rich[]` (Markdown read by `kit::rich_text` into lines: `kind` heading, bullet, numbered, check, quote, blank or paragraph; a check's `done`, `toggle_selector_id` and `a11y_label`; `spans[]` of text, code, `link` and `mention` chips with the opened app's `hue_key` and a selector, or `missing` for a title nothing carries). When `rich` is set the shell draws it instead of `text`. Docs sends it for a Markdown document only |
 | `media` | One image, video, scan or file: `kind`, `thumb.ref`, `aspect_milli`, `caption`, `duration_label` |
