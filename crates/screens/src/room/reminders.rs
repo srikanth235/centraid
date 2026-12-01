@@ -2391,7 +2391,7 @@ impl RoomScreen for TaskDetailRoom {
             } else {
                 alerts
                     .iter()
-                    .map(|a| alert_label(a.offset_min))
+                    .map(|a| alert_label(a.offset_min, time.is_empty()))
                     .collect::<Vec<_>>()
                     .join(", ")
             };
@@ -3066,8 +3066,14 @@ fn repeat_label(code: &str) -> String {
     }
 }
 
-fn alert_label(minutes: i64) -> String {
+/// A lead as the member reads it. A reminder for a day with no time sounds at the vault's day alert
+/// time, so its "at due time" is "On the day, 09:00".
+fn alert_label(minutes: i64, day_only: bool) -> String {
     match minutes {
+        0 if day_only => fill(
+            &words::alert_on_the_day(EN),
+            &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
+        ),
         0 => words::alert_at_due_time(EN),
         60 => words::alert_1_hour(EN),
         1440 => words::alert_1_day(EN),
@@ -3076,7 +3082,7 @@ fn alert_label(minutes: i64) -> String {
 }
 
 /// An alert menu: None, the presets, and the loaded lead when it is none of them.
-fn alert_options(selected: &str) -> Vec<wire::RoomOption> {
+fn alert_options(selected: &str, day_only: bool) -> Vec<wire::RoomOption> {
     let mut options = vec![blocks::option(
         "none",
         &words::alert_none(EN),
@@ -3090,7 +3096,11 @@ fn alert_options(selected: &str) -> Vec<wire::RoomOption> {
     }
     for lead in leads {
         let code = lead.to_string();
-        options.push(blocks::option(&code, &alert_label(lead), selected == code));
+        options.push(blocks::option(
+            &code,
+            &alert_label(lead, day_only),
+            selected == code,
+        ));
     }
     options
 }
@@ -3649,16 +3659,20 @@ impl RoomScreen for TaskForm {
             self.repeat_field(b),
         ];
         if !b.ui.fields.value("due").unwrap_or("").is_empty() {
-            fields.push(
-                form::choice(
-                    &mut b.sel,
-                    "alert",
-                    &words::field_alert(EN),
-                    wire::RoomChoiceStyle::Menu,
-                    alert_options(&self.alert),
-                )
-                .build(),
+            let mut alert = form::choice(
+                &mut b.sel,
+                "alert",
+                &words::field_alert(EN),
+                wire::RoomChoiceStyle::Menu,
+                alert_options(&self.alert, self.all_day),
             );
+            if self.all_day && self.alert != "none" {
+                alert = alert.hint(&fill(
+                    &words::day_alert_hint(EN),
+                    &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
+                ));
+            }
+            fields.push(alert.build());
             if self.alert != "none" {
                 fields.push(
                     form::choice(
@@ -3666,7 +3680,7 @@ impl RoomScreen for TaskForm {
                         "alert2",
                         &words::field_alert_second(EN),
                         wire::RoomChoiceStyle::Menu,
-                        alert_options(&self.alert2),
+                        alert_options(&self.alert2, self.all_day),
                     )
                     .build(),
                 );
@@ -4177,5 +4191,23 @@ impl RoomScreen for PurgeConfirm {
             };
         }
         Outcome::default()
+    }
+}
+
+#[cfg(test)]
+mod day_alert_tests {
+    use super::{alert_label, alert_options};
+
+    #[test]
+    fn a_reminder_with_no_time_sounds_on_the_day_at_nine() {
+        assert_eq!(alert_label(0, true), "On the day, 09:00");
+        assert_eq!(alert_label(0, false), "At due time");
+        assert_eq!(alert_label(60, true), "1 hour before");
+        let labels: Vec<String> = alert_options("0", true)
+            .into_iter()
+            .filter(|option| option.selected)
+            .map(|option| option.label)
+            .collect();
+        assert_eq!(labels, ["On the day, 09:00"]);
     }
 }
