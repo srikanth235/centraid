@@ -289,7 +289,8 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
         .filter(|(fire, _)| (now..=horizon).contains(fire))
         .collect();
     timed.sort_by(|a, b| (a.0, &a.1.reminder_id).cmp(&(b.0, &b.1.reminder_id)));
-    let overflows = timed.len() > room;
+    // With one slot the alert is worth more than the notice that it is the last.
+    let overflows = timed.len() > room && room > 1;
     timed.truncate(if overflows {
         room.saturating_sub(1)
     } else {

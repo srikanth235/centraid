@@ -341,7 +341,7 @@ One scheduler in core ([`crates/core/src/notify`](../../../crates/core/src/notif
 | Imported dates | Silent until the member asks: a follower never writes a `reminder` row (N20) |
 | Trash and purge | **Cancel the pending notification and remove the already-delivered banner** (`removeDeliveredNotifications`; `NotificationManager.cancel`) |
 | Widgets | Rewritten on every commit that changes what they show (D6), so a trash or purge clears them at once |
-| Platform limit | The scheduler registers the soonest alerts that fit the platform's pending cap and refills on every commit and launch |
+| Platform limit | The scheduler registers the soonest alerts that fit the platform's pending cap and refills on every commit and launch. When more are due than fit, the last slot is "Reminders paused", sounding with the last alert held; opening Centraid refills the cap |
 | Payload | `centraid://open/<kind>/<id>`, plus action ids `done` and `snooze`; categories per `reminder_target` kind. No `Route` in any payload (D4) |
 
 ## 10. Device store (D1–D13)
