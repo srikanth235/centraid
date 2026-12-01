@@ -153,6 +153,33 @@ internal class RoomClient internal constructor(
             result
         }
 
+    /** What the phone says of itself, for Chat's model plan; sent at launch and on every change. */
+    suspend fun reportDeviceFacts(facts: centraid.core.v1.AssistFacts, modelsDir: String): CoreOutcome<Unit> =
+        sendRequest(RoomRequest(facts = centraid.core.v1.RoomDeviceFacts(facts = facts, models_dir = modelsDir)))
+
+    private val lastProgress = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Boolean>>()
+
+    /** How far a model transfer has come, at most once per tenth of a percent. */
+    suspend fun reportDownloadProgress(fileName: String, done: Long, total: Long, waiting: Boolean): CoreOutcome<Unit> {
+        val permille = if (total <= 0L) 0L else (done * 1000L / total).coerceAtMost(1000L)
+        if (lastProgress.put(fileName, permille to waiting) == (permille to waiting)) return CoreOutcome.Answered(Unit)
+        return sendRequest(
+            RoomRequest(
+                progress = centraid.core.v1.RoomDownloadProgress(
+                    file_name = fileName,
+                    done_bytes = done,
+                    total_bytes = total,
+                    waiting_for_wifi = waiting,
+                ),
+            ),
+        )
+    }
+
+    private suspend fun sendRequest(request: RoomRequest): CoreOutcome<Unit> =
+        sendLock.withLock {
+            applyResponse(callCore(Envelope(request_id = 0, request = Request(room = request))), asker = null)
+        }
+
     suspend fun tap(instance: Long, selectorId: String): CoreOutcome<Unit> =
         send(instance, RoomEvent(tap = RoomTap(selector_id = selectorId)))
 

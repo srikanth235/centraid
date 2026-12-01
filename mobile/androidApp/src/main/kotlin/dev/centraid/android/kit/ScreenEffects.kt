@@ -191,7 +191,7 @@ internal fun HostScreenEffects(
                     } else {
                         listOfNotNull(photoPickingSingle.ask { photoPickerSingle.launch(media) })
                     }
-                    pickedItems(context, session.core, result)
+                    pickedItems(context, session.core, result, readText = pick.read_text)
                 }
                 effect.scan_document != null -> captureDocument(
                     context,
@@ -348,7 +348,12 @@ private suspend fun saveRoomFile(context: Context, file: centraid.core.v1.ShellS
     }
 }
 
-private suspend fun pickedItems(context: Context, core: dev.centraid.core.CentraidCore, uris: List<android.net.Uri>): ShellEffectResult {
+private suspend fun pickedItems(
+    context: Context,
+    core: dev.centraid.core.CentraidCore,
+    uris: List<android.net.Uri>,
+    readText: Boolean = false,
+): ShellEffectResult {
     if (uris.isEmpty()) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
     return withContext(Dispatchers.IO) {
         try {
@@ -364,11 +369,17 @@ private suspend fun pickedItems(context: Context, core: dev.centraid.core.Centra
                         is Stage.Outcome.Refused -> error("staging the selected bytes failed")
                     }
                 } ?: error("unreadable")
+                val lines = if (readText && mediaType.startsWith("image/")) {
+                    resolver.openInputStream(uri)?.use { AndroidOcrExtractor.extractLines(it.readBytes()) }.orEmpty()
+                } else {
+                    emptyList()
+                }
                 ShellPickedItem(
                     stage_handle = handle,
                     name = displayName,
                     media_type = mediaType,
                     size = handle.byte_size,
+                    ocr_lines = lines,
                 )
             }
             ShellEffectResult(picked = ShellPicked(items = items))

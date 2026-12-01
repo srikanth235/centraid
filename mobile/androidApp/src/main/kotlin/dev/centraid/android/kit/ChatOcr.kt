@@ -1,16 +1,10 @@
 package dev.centraid.android.kit
 
 import android.graphics.BitmapFactory
-import centraid.core.v1.AssistAttachment
-import centraid.core.v1.AssistImageBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okio.ByteString.Companion.toByteString
 
-/**
- * On-device OCR extractor for photo attachments sent to Chat.
- * Runs off the main thread and populates `AssistAttachment.ocr_lines` before sending a turn.
- */
+/** A picked photo's text, read on the phone for Chat (`ShellPickedItem.ocr_lines`): nothing leaves the phone. */
 internal fun interface OcrExtractor {
     suspend fun extractLines(imageBytes: ByteArray): List<String>
 }
@@ -28,24 +22,5 @@ internal object AndroidOcrExtractor : OcrExtractor {
             ?.map(String::trim)
             ?.filter(String::isNotEmpty)
             .orEmpty()
-    }
-}
-
-internal object ChatImageAttachments {
-    suspend fun buildImageAttachment(
-        imageBytes: ByteArray,
-        mime: String,
-        label: String,
-        extractor: OcrExtractor = AndroidOcrExtractor,
-    ): AssistAttachment {
-        val lines = extractor.extractLines(imageBytes)
-        return AssistAttachment(
-            image_bytes = AssistImageBytes(
-                content = imageBytes.toByteString(),
-                mime = mime,
-            ),
-            label = label,
-            ocr_lines = lines,
-        )
     }
 }

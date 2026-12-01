@@ -1,31 +1,24 @@
 import Foundation
 import Vision
 
-/// On-device Vision OCR helper for photo attachments sent to Chat.
-/// Runs off the main thread and returns top-to-bottom recognised lines
-/// to populate `AssistAttachment.ocrLines` before sending a turn.
+/// A picked photo's text, read on the phone with Vision for Chat: nothing leaves the phone.
 enum ChatImageOcr {
+    static func withLines(_ items: [Centraid_Core_V1_ShellPickedItem]) async -> [Centraid_Core_V1_ShellPickedItem] {
+        var read: [Centraid_Core_V1_ShellPickedItem] = []
+        for var item in items {
+            if item.mediaType.hasPrefix("image/"), let data = try? Data(contentsOf: URL(fileURLWithPath: item.path)) {
+                item.ocrLines = await recognizeLines(from: data)
+            }
+            read.append(item)
+        }
+        return read
+    }
+
     static func recognizeLines(from imageData: Data) async -> [String] {
         guard !imageData.isEmpty else { return [] }
         return await Task.detached(priority: .userInitiated) {
             Self.recognizeLinesSync(from: imageData)
         }.value
-    }
-
-    static func makeImageAttachment(
-        imageData: Data,
-        mime: String,
-        label: String
-    ) async -> Centraid_Core_V1_AssistAttachment {
-        let lines = await recognizeLines(from: imageData)
-        var attachment = Centraid_Core_V1_AssistAttachment()
-        var bytes = Centraid_Core_V1_AssistImageBytes()
-        bytes.content = imageData
-        bytes.mime = mime
-        attachment.imageBytes = bytes
-        attachment.label = label
-        attachment.ocrLines = lines
-        return attachment
     }
 
     private static func recognizeLinesSync(from imageData: Data) -> [String] {

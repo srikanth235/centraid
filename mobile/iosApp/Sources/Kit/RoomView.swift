@@ -451,7 +451,7 @@ private struct RoomReadyContent: View {
             case .calendarGrid(let grid)?:
                 // List view draws its days as the room's own sections, which must scroll with it.
                 return grid.view != .list
-            case .photoGrid?, .noteEditor?, .chart?:
+            case .photoGrid?, .noteEditor?, .chart?, .chatThread?:
                 return true
             default:
                 return false
