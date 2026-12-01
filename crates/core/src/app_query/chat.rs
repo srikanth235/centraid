@@ -271,27 +271,29 @@ pub(crate) fn card(vault: &Vault, asked: &wire::ChatCardRequest) -> Result<Answe
 mod tests {
     use super::*;
 
-    /// Every code seeded into `vocab` for `domain` in the baseline DDL.
-    fn vocab_words(domain: &str) -> Vec<String> {
+    /// The words `column`'s `CHECK (column IN (...))` allows in the baseline DDL's `table`.
+    fn check_words(table: &str, column: &str) -> Vec<String> {
         let ddl = centraid_vault::migrations::BASELINE_SQL;
-        let needle = format!("('{domain}','");
-        let mut out = Vec::new();
-        let mut rest = ddl;
-        while let Some(at) = rest.find(&needle) {
-            let after = &rest[at + needle.len()..];
-            if let Some(end) = after.find('\'') {
-                out.push(after[..end].to_owned());
-                rest = &after[end + 1..];
-            } else {
-                break;
-            }
-        }
-        out
+        let start = ddl
+            .find(&format!("CREATE TABLE {table} ("))
+            .unwrap_or_else(|| panic!("no table {table}"));
+        let body = &ddl[start..];
+        let body = &body[..body.find(") STRICT;").unwrap_or(body.len())];
+        let needle = format!("CHECK ({column} IN (");
+        let at = body
+            .find(&needle)
+            .unwrap_or_else(|| panic!("no CHECK on {table}.{column}"));
+        let list = &body[at + needle.len()..];
+        let list = &list[..list.find(')').unwrap_or(list.len())];
+        list.split(',')
+            .map(|word| word.trim().trim_matches('\'').to_owned())
+            .filter(|word| !word.is_empty())
+            .collect()
     }
 
     #[test]
     fn every_outcome_word_the_schema_allows_has_a_value() {
-        let words = vocab_words("message_outcome");
+        let words = check_words("message", "outcome");
         // a mis-read of the schema must not pass for "no word is missing"
         assert!(words.contains(&"sent".to_owned()) && words.contains(&"failed".to_owned()));
         for word in &words {
