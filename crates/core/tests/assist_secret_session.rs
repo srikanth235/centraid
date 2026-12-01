@@ -36,7 +36,8 @@ impl tracing_subscriber::fmt::MakeWriter<'_> for Kept {
 const SECRET: &str = "PLANTED-SESSION-SECRET-q7v2x9";
 const ATTEMPT: &str = "ATTEMPTED-OWNER-SECRET-b4m8w1";
 const ITEM: &str = "019a1111-1111-7111-8111-dddddddddddd";
-const FIELD: &str = "019a1111-1111-7111-8111-dddddddddddd:password";
+// The built-in field's id: `field_id_of(item, key)`, which a write checks it against.
+const FIELD: &str = "f28712d3-b58b-8559-8bd6-0208562f996d";
 
 #[test]
 fn typed_locker_secret_is_redacted_from_later_prompt_transcript_and_logs() {

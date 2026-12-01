@@ -7,6 +7,7 @@ room app_place key="locker" secure
     menu title="Locker" sheet #band/more/menu
       section
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+        item "Export" secondary="Unencrypted file" sym="Upload" chevron #more/export
         item "Expiry alerts" secondary="Before a card or document expires" sym="Bell" chevron #more/alerts
         item "Lock" secondary="Cover every item now" sym="Lock" #more/lock
   ready

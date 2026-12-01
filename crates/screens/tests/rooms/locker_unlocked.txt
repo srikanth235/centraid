@@ -7,24 +7,15 @@ room app_place key="locker" secure
     menu title="Locker" sheet #band/more/menu
       section
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
+        item "Export" secondary="Unencrypted file" sym="Upload" chevron #more/export
         item "Expiry alerts" secondary="Before a card or document expires" sym="Bell" chevron #more/alerts
         item "Lock" secondary="Cover every item now" sym="Lock" #more/lock
   ready
     category_grid card
       tile "All" count="1" sym="Key" hue="blue" say="All, 1" #tile/all
-      tile "Codes" count="0" sym="Hash" hue="green" say="Codes, 0" #tile/codes
+      tile "Codes" count="0" sym="Digits" hue="green" say="Codes, 0" #tile/codes
       tile "Cards" count="0" sym="Receipt" hue="violet" say="Cards, 0" #tile/cards
       tile "Wi‑Fi" count="0" sym="Wifi" hue="petrol" say="Wi‑Fi, 0" #tile/wifi
       tile "Trash" count="0" sym="Trash" hue="graphite" say="Trash, 0" #tile/trash
-    section #section/items "Items"
-      row #row/019a1111-1111-7111-8111-111111111111 "GitHub" meta="Login · srikanth" mark=initials:G swipe="Move to trash" #row/019a1111-1111-7111-8111-111111111111/swipe
-        menu #row/019a1111-1111-7111-8111-111111111111/menu
-          section
-            item "Open" #row/019a1111-1111-7111-8111-111111111111/menu/open
-            item "Edit" #row/019a1111-1111-7111-8111-111111111111/menu/edit
-            item "Change type" #row/019a1111-1111-7111-8111-111111111111/menu/type
-            item "Star" #row/019a1111-1111-7111-8111-111111111111/menu/star
-            item "Select" #row/019a1111-1111-7111-8111-111111111111/menu/select
-            item "Move to trash" destructive #row/019a1111-1111-7111-8111-111111111111/menu/trash
   search placeholder="Search titles and usernames" #search
   selection

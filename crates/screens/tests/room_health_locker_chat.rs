@@ -1969,13 +1969,17 @@ fn locker_secure_wall_masked_facts_type_change_alerts_and_no_drafts() {
         .unwrap()
         .unwrap();
     assert!(unlocked.room.secure);
-    let unlocked_text = snapshot::render(&unlocked.room);
+    snapshot::assert_room("locker_unlocked", &unlocked.room);
+    let every_item = rooms
+        .event(&door, unlocked.instance, &tap("tile/all"))
+        .unwrap()
+        .unwrap();
+    let unlocked_text = snapshot::render(&every_item.room);
     assert!(unlocked_text.contains("GitHub"));
     assert!(
         !unlocked_text.contains("Share"),
         "P4/N13: no Share in Locker"
     );
-    snapshot::assert_room("locker_unlocked", &unlocked.room);
 
     // Detail room: masked secret + sealed file, no plaintext ciphertext, no Share.
     let detail = rooms
