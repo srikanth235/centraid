@@ -489,6 +489,19 @@ impl Filters {
     }
 }
 
+/// A funnel submenu with its own id, so a shell that keys menu rows by id keeps the three apart.
+fn group(
+    sel: &mut Sel,
+    id: &str,
+    label: &str,
+    items: Vec<wire::RoomMenuItem>,
+) -> wire::RoomMenuItem {
+    wire::RoomMenuItem {
+        selector_id: sel.anchor(id),
+        ..blocks::submenu(label, items)
+    }
+}
+
 fn choice(sel: &mut Sel, id: &str, label: &str, on: bool) -> wire::RoomMenuItem {
     let mut item = blocks::menu_item(sel, id, label, Handler::Tag(format!("pick:{id}")));
     item.checked = on;
@@ -576,21 +589,27 @@ impl DocsList {
                 blocks::menu_section(
                     "",
                     vec![
-                        blocks::submenu(
+                        group(
+                            &mut b.sel,
+                            "filter/type",
                             &fill(
                                 &words::filter_type(EN),
                                 &[("value", &type_label(type_on.unwrap_or("")))],
                             ),
                             types,
                         ),
-                        blocks::submenu(
+                        group(
+                            &mut b.sel,
+                            "filter/modified",
                             &fill(
                                 &words::filter_modified(EN),
                                 &[("value", &modified_label(modified_on.unwrap_or("")))],
                             ),
                             modified,
                         ),
-                        blocks::submenu(
+                        group(
+                            &mut b.sel,
+                            "filter/label",
                             &fill(&words::filter_label(EN), &[("value", &label_name)]),
                             labels,
                         ),
@@ -1983,13 +2002,13 @@ impl RoomScreen for DocDetail {
             );
         }
 
-        let changed = fill(
-            &words::fact_changed(EN),
-            &[(
-                "day",
-                &super::said::day_in_line(EN, b.door, &doc.updated_at),
-            )],
-        );
+        let day = when(b.door, &doc.updated_at);
+        let day = if day == shared::today(EN) || day == shared::yesterday(EN) {
+            day.to_lowercase()
+        } else {
+            day
+        };
+        let changed = fill(&words::fact_changed(EN), &[("day", &day)]);
         let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title).name(EN);
         let mut facts = vec![blocks::fact(
             &fill(
@@ -2045,8 +2064,7 @@ impl RoomScreen for DocDetail {
                     )
                 })
                 .collect();
-            let add_menu = super::attachments::add_menu(&mut b.sel);
-            content.push(blocks::attachments(items, Some(add_menu)));
+            content.push(blocks::attachments(items, None));
         }
 
         if let Ok(links) = b.run(&entity_reads::LINKED, &Args::new().text("id", &self.id)) {
@@ -2190,12 +2208,6 @@ impl RoomScreen for DocDetail {
         if tag == "link:add" {
             return Outcome::push(&format!("docs/doc/{}/link", self.id));
         }
-        if let Some(outcome) = super::attachments::handle(e, tag, input) {
-            return outcome;
-        }
-        if let Some(kind) = tag.strip_prefix("attach:") {
-            return super::attachments::ask(kind, &self.id);
-        }
         if let Some(out) = super::export::handle(e, tag, input) {
             return out;
         }
@@ -2245,8 +2257,9 @@ impl RoomScreen for FollowedFoldersPage {
         let origins = match b.run(&reads::FOLLOWED_FOLDERS, &Args::new()) {
             Ok(answer) => answer.rows,
             Err(err) => {
-                return room(wire::RoomKind::Sheet, FOLLOWED)
+                return room(wire::RoomKind::PushedPage, FOLLOWED)
                     .title(&words::followed_title(EN))
+                    .back(&mut b.sel, &words::title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -2285,8 +2298,9 @@ impl RoomScreen for FollowedFoldersPage {
             content.extend(rows);
             content.push(blocks::prose(&words::followed_body(EN)));
         }
-        room(wire::RoomKind::Sheet, FOLLOWED)
+        room(wire::RoomKind::PushedPage, FOLLOWED)
             .title(&words::followed_title(EN))
+            .back(&mut b.sel, &words::title(EN))
             .ready(content)
             .build()
     }

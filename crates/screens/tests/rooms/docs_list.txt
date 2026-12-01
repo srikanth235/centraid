@@ -4,19 +4,19 @@ room app_place key="docs"
     filter clear=#filter/clear
       menu #docs-filter-menu
         section
-          item "Type · Any type"
+          item "Type · Any type" #filter/type
             item "Any type" checked #type/any
             item "PDFs" #type/pdf
             item "Images" #type/image
             item "Text" #type/text
             item "Audio" #type/audio
             item "Videos" #type/video
-          item "Modified · Any time"
+          item "Modified · Any time" #filter/modified
             item "Any time" checked #modified/any
             item "Past week" #modified/week
             item "Past month" #modified/month
             item "Past year" #modified/year
-          item "Label · Any label"
+          item "Label · Any label" #filter/label
             item "Any label" checked #label/any
             item "Travel" #label/c4bbc887-e301-7d8e-8f1d-2e7f4afde178
             item "Trips" #label/f2aa1d38-e85b-77e3-83a9-ea6e9c67fb2c
