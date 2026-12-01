@@ -5,6 +5,7 @@ catalog! {
     plain more_alerts = ("Expiry alerts", "Expiry alerts");
     plain more_alerts_meta = ("Before a card or document expires", "Before a card or document expires");
     plain more_lock_meta = ("Cover every item now", "Cover every item now");
+    plain more_export_meta = ("Unencrypted file", "Unencrypted file");
     counted selected_count = ("1 selected", "{n} selected");
     plain menu_select = ("Select", "Select");
 
@@ -17,7 +18,6 @@ catalog! {
     plain lock_now = ("Lock now", "Lock now");
     plain starred_note = ("Secrets stay hidden until you reveal them", "Secrets stay hidden until you reveal them");
     plain chip_code = ("Code", "Code");
-    plain recently_used = ("Recently used", "Recently used");
     plain tile_all = ("All", "All");
     plain tile_codes = ("Codes", "Codes");
     plain tile_cards = ("Cards", "Cards");
@@ -73,8 +73,28 @@ catalog! {
     plain item_menu_edit = ("Edit", "Edit");
     plain item_menu_star = ("Star", "Star");
     plain item_menu_unstar = ("Unstar", "Unstar");
-    plain item_last_used = ("Last used", "Last used");
-    plain item_never_used = ("Never used", "Never used");
+    plain item_used_line = ("{type} · last used {day}", "{type} · last used {day}");
+    plain item_never_used_line = ("{type} · never used", "{type} · never used");
+    plain item_hidden = ("••••••••••••", "••••••••••••");
+    plain item_reveal_hint = ("Lock Locker to hide revealed values. Copies stay until they expire.", "Lock Locker to hide revealed values. Copies stay until they expire.");
+    plain item_address = ("Address", "Address");
+    plain item_passkey = ("Passkey", "Passkey");
+    plain item_passkey_stored = ("Stored", "Stored");
+    plain item_passkey_for = ("Passkey for {site}", "Passkey for {site}");
+    plain item_passkey_stored_on = ("Stored · {name}", "Stored · {name}");
+    plain item_tags = ("Tags", "Tags");
+    plain item_tags_joined = ("{first} · {second}", "{first} · {second}");
+    plain item_memo = ("Memo · searchable, not for secrets", "Memo · searchable, not for secrets");
+    plain item_created = ("Created {date}", "Created {date}");
+    plain item_password_changed = ("Password changed {date}", "Password changed {date}");
+    plain item_day_year = ("{day} {year}", "{day} {year}");
+    plain item_footer_joined = ("{created} · {changed}", "{created} · {changed}");
+    plain editor_note = ("Secrets are encrypted when you save. Type to replace a secret.", "Secrets are encrypted when you save. Type to replace a secret.");
+    plain editor_code_hint = ("Setup key or otpauth:// link", "Setup key or otpauth:// link");
+    plain editor_secret_stored = ("Stored. Type to replace it.", "Stored. Type to replace it.");
+    plain editor_notes = ("Notes", "Notes");
+    plain editor_tags_hint = ("Separate tags with commas.", "Separate tags with commas.");
+    plain editor_compromised = ("Mark as compromised", "Mark as compromised");
     plain code_label = ("Verification code", "Verification code");
     plain code_copy = ("Copy", "Copy");
     plain code_said = ("{label} {digits}, {seconds} seconds left", "{label} {digits}, {seconds} seconds left");

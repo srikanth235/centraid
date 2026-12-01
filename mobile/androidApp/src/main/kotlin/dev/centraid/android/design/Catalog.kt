@@ -272,6 +272,11 @@ public object CentraidCatalog {
             NativeIconPath(d = "M14 11h6a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z", filled = false, evenOdd = false),
             NativeIconPath(d = "M7 21h4", filled = false, evenOdd = false),
         ),
+        "Digits" to listOf(
+            NativeIconPath(d = "M3.5 9.5 5.5 8v8", filled = false, evenOdd = false),
+            NativeIconPath(d = "M8.5 9.8a2 1.8 0 1 1 3.6 1.1L8.5 16h4", filled = false, evenOdd = false),
+            NativeIconPath(d = "M15 8h4l-2.2 3a2.6 2.6 0 1 1-1.8 4.6", filled = false, evenOdd = false),
+        ),
         "Download" to listOf(
             NativeIconPath(d = "M12 3v12m0 0 4-4m-4 4-4-4M5 21h14", filled = false, evenOdd = false),
         ),

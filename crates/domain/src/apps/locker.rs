@@ -46,6 +46,7 @@ pub struct LockerItemDetail {
     pub starred_at: Option<String>,
     pub arrived_via: Option<String>,
     pub arrived_label: Option<String>,
+    pub created_at: String,
     pub updated_at: String,
 }
 
@@ -60,6 +61,7 @@ impl LockerItemDetail {
             starred_at: opt_instant(row, "starred_at")?,
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
+            created_at: instant(row, "created_at")?,
             updated_at: instant(row, "updated_at")?,
         })
     }
@@ -215,7 +217,7 @@ pub const ITEM_BY_ID: Read<LockerItemDetail> = read(
         shape: Shape::ByKey,
         sql: "SELECT locker_item.id, entity.title, locker_item.type AS item_type, \
                      locker_item.compromised, locker_item.last_used_at, entity.starred_at, \
-                     entity.arrived_via, entity.arrived_label, entity.updated_at \
+                     entity.arrived_via, entity.arrived_label, entity.created_at, entity.updated_at \
               FROM locker_item JOIN entity ON entity.id = locker_item.id \
               WHERE locker_item.id = :id AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],
@@ -357,6 +359,34 @@ pub const COUNTS: Read<LockerCounts> = read(
     },
 );
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockerTag {
+    pub id: String,
+    pub title: String,
+}
+
+pub const ITEM_TAGS: Read<LockerTag> = read(
+    ReadDecl {
+        name: "locker.item_tags",
+        shape: Shape::BoundedChild,
+        sql: "SELECT c.id, e.title \
+              FROM edge x JOIN concept c ON c.id = x.to_id JOIN entity e ON e.id = c.id \
+              WHERE x.from_id = :id AND x.rel = 'tagged' AND c.kind = 'tag' AND e.deleted_at IS NULL \
+              ORDER BY e.title COLLATE NOCASE ASC, c.id ASC LIMIT 51",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["edge", "concept", "entity"],
+        across: &[],
+        bound: 50,
+        cursor: &[],
+    },
+    |row| {
+        Ok(LockerTag {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+        })
+    },
+);
+
 pub const READS: &[ReadDecl] = &[
     ITEMS.decl,
     ITEMS_BY_TYPE.decl,
@@ -368,6 +398,7 @@ pub const READS: &[ReadDecl] = &[
     TRASH.decl,
     COUNTS.decl,
     RECENTLY_USED.decl,
+    ITEM_TAGS.decl,
 ];
 
 pub const KINDS: &[KindDecl] = &[KindDecl::new(
