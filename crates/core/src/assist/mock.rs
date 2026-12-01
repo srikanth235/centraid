@@ -33,7 +33,7 @@ impl Model for MockModel {
         if request.cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        let asked = question(&request.dynamic_prompt).to_lowercase();
+        let asked = resolved(&request.dynamic_prompt).to_lowercase();
         if request.gbnf_grammar.is_some() {
             return Ok(output(route(&asked)));
         }
@@ -69,6 +69,24 @@ fn question(prompt: &str) -> &str {
         .rsplit_once("<|im_end|>")
         .map_or(prompt, |(user, _)| user);
     user.rsplit_once('\n').map_or(user, |(_, last)| last).trim()
+}
+
+/// The question with each value handle the grounder swapped in (`@n1`) put back from the
+/// prompt's `VALUES:` line, so a number the member typed reaches the title as typed.
+fn resolved(prompt: &str) -> String {
+    let mut asked = question(prompt).to_owned();
+    let Some(values) = prompt
+        .lines()
+        .find_map(|line| line.strip_prefix("VALUES:"))
+    else {
+        return asked;
+    };
+    for pair in values.split(" @").map(|p| p.trim_start_matches('@')) {
+        if let Some((handle, value)) = pair.split_once('=') {
+            asked = asked.replace(&format!("@{handle}"), value.trim());
+        }
+    }
+    asked
 }
 
 fn route(asked: &str) -> String {

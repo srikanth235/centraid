@@ -709,7 +709,11 @@ impl RoomScreen for ThreadDetailRoom {
             thread_messages.push(wire::RoomChatMessage {
                 key: format!("msg/{}", msg.ordinal),
                 mine: msg.role == "user",
-                text: msg.text.clone(),
+                text: if msg.outcome == "proposed" {
+                    String::new()
+                } else {
+                    msg.text.clone()
+                },
                 chips,
                 items,
                 actions,

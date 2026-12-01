@@ -392,6 +392,7 @@ fn a_proposed_reminder_is_added_by_a_tap_and_taken_back_by_undo() {
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let done = phone.ask(&shown, "Remind me to bring Ana a card");
+    assert_eq!(answer(&done).text, "", "the card stands alone, with no raw summary");
     let change = answer(&done).change.expect("a change card");
     assert_eq!(change.state(), wire::RoomChatChangeState::Proposed);
     assert_eq!(change.heading, "Proposed change");
@@ -466,5 +467,39 @@ fn show_more_extends_the_same_answer_without_repeating_rows_or_sending_another_q
             .collect::<std::collections::BTreeSet<_>>()
             .len(),
         8
+    );
+}
+
+#[test]
+fn waiting_for_wifi_never_lets_the_transfer_use_mobile_data() {
+    let phone = phone(false);
+    let _ = phone.open();
+    let shown = phone
+        .facts(wire::AssistNetwork::Cellular)
+        .expect("the facts redraw the chat");
+    let setup = thread(shown.room.as_ref().expect("room"))
+        .setup
+        .expect("the offer shows");
+    let mobile = action(&setup.actions, "Use mobile data instead").selector_id.clone();
+    let asked = phone.tap(shown.instance, &mobile);
+    let asked = asked.shown.last().expect("redrawn");
+    let ask = thread(asked.room.as_ref().expect("room"))
+        .setup
+        .and_then(|s| s.ask)
+        .expect("the mobile-data question");
+    let wait = action(&ask.actions, "Wait for Wi‑Fi").selector_id.clone();
+    let started = phone.tap(asked.instance, &wait);
+    let downloads: Vec<_> = started
+        .effects
+        .iter()
+        .filter_map(|e| match &e.kind {
+            Some(wire::shell_effect::Kind::ModelDownload(d)) => d.transfer.clone(),
+            _ => None,
+        })
+        .collect();
+    assert!(!downloads.is_empty(), "the transfer is handed to the shell");
+    assert!(
+        downloads.iter().all(|t| !t.allow_cellular),
+        "waiting for Wi-Fi forbids mobile data: {downloads:?}"
     );
 }

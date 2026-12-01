@@ -858,6 +858,8 @@ impl AssistChatState {
                 turn.end = End::Answered;
                 turn.text = if answer.found_nothing {
                     words::found_nothing(EN)
+                } else if answer.pending.is_some() {
+                    String::new()
                 } else {
                     answer.text.clone()
                 };
@@ -1018,7 +1020,7 @@ impl AssistChatState {
                 sha256,
                 bytes: file.bytes,
                 models_dir: self.models_dir.clone(),
-                allow_cellular: file.allow_mobile_data,
+                allow_cellular: file.allow_mobile_data && !file.waits_for_wifi,
             }),
         });
         Outcome::effect(&format!("chat:download:{}", self.download_gen), effect)
