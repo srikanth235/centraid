@@ -8,7 +8,7 @@
 //! moved while the banner's moment was still inside the keep window. Time passing never does it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_vault::alerts::KEEP_PAST_MS;
@@ -36,11 +36,37 @@ pub fn watches(table: &str) -> bool {
     WATCHED.contains(&table)
 }
 
-#[derive(Default)]
-struct State {
+/// What a shell last said of the phone it runs on: its pending cap, its zone, its locale.
+///
+/// A fact of the phone, not of a vault, so a shelf's door and every vault core it opens share
+/// one: a vault opened or brought to the front after the shell spoke reads its day in that zone.
+#[derive(Clone)]
+pub struct Said(Arc<Mutex<Phone>>);
+
+struct Phone {
     cap: usize,
     zone: String,
     locale: String,
+}
+
+impl Default for Said {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Phone {
+            cap: DEFAULT_PENDING_CAP,
+            zone: "UTC".to_owned(),
+            locale: String::new(),
+        })))
+    }
+}
+
+impl Said {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Phone> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Default)]
+struct State {
     permission: Option<wire::NotificationPermission>,
     asking: bool,
     details: bool,
@@ -70,6 +96,7 @@ pub struct Offer {
 
 pub struct Scheduler {
     state: Mutex<State>,
+    said: Said,
 }
 
 impl Default for Scheduler {
@@ -81,13 +108,19 @@ impl Default for Scheduler {
 impl Scheduler {
     #[must_use]
     pub fn new() -> Self {
+        Self::sharing(Said::default())
+    }
+
+    /// A scheduler that reads the phone's cap, zone and locale from `said`, which other
+    /// schedulers on the same phone also hear.
+    #[must_use]
+    pub fn sharing(said: Said) -> Self {
         Self {
             state: Mutex::new(State {
-                cap: DEFAULT_PENDING_CAP,
-                zone: "UTC".to_owned(),
                 details: true,
                 ..State::default()
             }),
+            said,
         }
     }
 
@@ -97,21 +130,23 @@ impl Scheduler {
 
     /// A shell opened: its cap, its zone, its locale. The next set is whole again.
     pub fn launched(&self, launched: &wire::NotifyLaunched) {
-        let mut state = self.lock();
-        if launched.pending_cap > 0 {
-            state.cap = launched.pending_cap as usize;
+        {
+            let mut phone = self.said.lock();
+            if launched.pending_cap > 0 {
+                phone.cap = launched.pending_cap as usize;
+            }
+            if !launched.zone.is_empty() {
+                phone.zone.clone_from(&launched.zone);
+            }
+            phone.locale.clone_from(&launched.locale);
         }
-        if !launched.zone.is_empty() {
-            state.zone.clone_from(&launched.zone);
-        }
-        state.locale.clone_from(&launched.locale);
-        state.last = None;
+        self.lock().last = None;
     }
 
     /// The member's zone, as the phone last said it.
     #[must_use]
     pub fn zone(&self) -> String {
-        self.lock().zone.clone()
+        self.said.lock().zone.clone()
     }
 
     /// Show details on or off (the Settings row): a banner says only that one is due when off.
@@ -173,6 +208,10 @@ impl Scheduler {
         now_ms: i64,
         words: &dyn Words,
     ) -> Result<Option<wire::ScheduleNotifications>> {
+        let (zone, cap) = {
+            let phone = self.said.lock();
+            (phone.zone.clone(), phone.cap)
+        };
         let mut state = self.lock();
         let extras: Vec<Extra> = {
             let mut all: Vec<Extra> = state
@@ -195,8 +234,8 @@ impl Scheduler {
             &Inputs {
                 now_ms,
                 owner_vault_id,
-                zone: &state.zone,
-                cap: state.cap,
+                zone: &zone,
+                cap,
                 details: state.details,
                 words,
                 extras: &extras,

@@ -783,8 +783,8 @@ fn a_late_answer_to_a_screen_that_was_left_changes_nothing() {
     assert!(phone.enter().finished);
 }
 
-/// A pairing code the gateway's own parser reads, naming its device.
-const NAMED_CODE: &str = r#"{"v":2,"gw":"0123456789abcdef0123456789abcdef","addrs":["192.168.1.20:7443"],"pin":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","secret":"0123456789abcdef0123456789abcdef","exp_ms":1,"label":"Srikanth’s Mac mini"}"#;
+/// A pairing code the gateway's own parser reads (version 3), naming its device.
+const NAMED_CODE: &str = r#"{"v":3,"gw":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","addrs":["192.168.1.20:7443"],"secret":"0123456789abcdef0123456789abcdef","exp_ms":1,"label":"Srikanth’s Mac mini"}"#;
 
 /// **RestoreNone, RestoreNewer, RestoreUnfinished (BA-9, N-12).** A restore that stops with
 /// nothing to take is a screen of its own: what happened, the backup device by the name its code

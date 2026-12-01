@@ -20,6 +20,7 @@ path = "src/bin/nativetools.rs"
 centraid-domain = { path = "../domain" }
 centraid-identity = { path = "../identity" }
 centraid-assist = { path = "../assist" }
+centraid-blobs = { path = "../blobs" }
 centraid-ontology = { path = "../ontology" }
 centraid-search = { path = "../search" }
 centraid-vault = { path = "../vault" }
