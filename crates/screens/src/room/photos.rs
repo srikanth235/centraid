@@ -3089,7 +3089,7 @@ impl RoomScreen for PlacesList {
                         &[("place", &place.title), ("photos", &photos)],
                     );
                     spots.push(wire::RoomPhotoShelf {
-                        selector_id: b.sel.on(&format!("map/{}", place.id), open.clone()),
+                        selector_id: b.sel.on(format!("map/{}", place.id), open.clone()),
                         title: place.title.clone(),
                         count_label: area.photos.to_string(),
                         glyph: Some(glyph("MapPin", "photos")),

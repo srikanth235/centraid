@@ -93,7 +93,7 @@ impl Plan {
                 &[("ratio", &self.ratio.name())],
             ));
         }
-        if self.quarters % 4 != 0 {
+        if !self.quarters.is_multiple_of(4) {
             let degrees = format!("+{}°", (self.quarters % 4) * 90);
             parts.push(fill(
                 &words::edit_status_rotate(EN),
