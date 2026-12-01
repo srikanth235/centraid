@@ -372,7 +372,7 @@ pub const ITEM_TAGS: Read<LockerTag> = read(
         sql: "SELECT c.id, e.title \
               FROM edge x JOIN concept c ON c.id = x.to_id JOIN entity e ON e.id = c.id \
               WHERE x.from_id = :id AND x.rel = 'tagged' AND c.kind = 'tag' AND e.deleted_at IS NULL \
-              ORDER BY e.title COLLATE NOCASE ASC, c.id ASC LIMIT 51",
+              ORDER BY x.to_id ASC LIMIT 51",
         params: &[param("id", ParamTy::Id)],
         reads: &["edge", "concept", "entity"],
         across: &[],

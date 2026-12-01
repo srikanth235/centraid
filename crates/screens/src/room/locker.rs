@@ -1000,10 +1000,11 @@ impl RoomScreen for LockerDetailRoom {
                 blocks::fact(&words::item_passkey(EN), &value, wire::RoomFactKind::Text)
             })
             .collect();
-        let tags = b
+        let mut tags = b
             .run(&reads::ITEM_TAGS, &Args::new().text("id", &self.id))
             .map(|answer| answer.rows)
             .unwrap_or_default();
+        tags.sort_by_key(|tag| tag.title.to_lowercase());
         let mut carried: Vec<wire::RoomFact> = passkey_facts;
         carried.extend(other_facts);
         if let Some(joined) = tags
@@ -1524,6 +1525,7 @@ impl LockerItemForm {
             }
         }
         self.tags = tags.rows.into_iter().map(|tag| tag.title).collect();
+        self.tags.sort_by_key(|tag| tag.to_lowercase());
         b.ui.fields.reset("tags", self.tags.join(", "));
         self.loaded = true;
     }
