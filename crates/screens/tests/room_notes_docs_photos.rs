@@ -638,8 +638,8 @@ fn docs_s12_isolation_folders_add_sheet_and_versions() {
         "S12: homed capture never appears in top-level Docs:\n{text}"
     );
     assert!(
-        !text.contains("W-2 Form"),
-        "folder doc stays in its folder, not top level:\n{text}"
+        text.contains("W-2 Form"),
+        "Recents lists a document filed in a folder too:\n{text}"
     );
     snapshot::assert_room("docs_list", &room);
 
@@ -671,6 +671,89 @@ fn docs_s12_isolation_folders_add_sheet_and_versions() {
         "doc detail shows earlier_versions footer:\n{detail_text}"
     );
     snapshot::assert_room("docs_detail", &detail_room);
+}
+
+#[test]
+fn docs_boards_band_filters_folder_path_detail_and_editor() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let _video_hash = seed_all(&handle);
+
+    let recents = open(&handle, "docs", "home", true);
+    let text = snapshot::render(recents.room.as_ref().expect("recents"));
+    assert!(text.contains("tab \"Recents\""), "{text}");
+    assert!(text.contains("tab \"Browse\""), "{text}");
+    assert!(text.contains("tab \"Starred\""), "{text}");
+    assert!(
+        text.contains("Changed lately · 2 documents in Docs"),
+        "{text}"
+    );
+
+    let pdfs = send(&handle, recents.instance, tap("type/pdf"));
+    let pdf_text = snapshot::render(pdfs.last().and_then(|s| s.room.as_ref()).expect("pdfs"));
+    assert!(pdf_text.contains("W-2 Form"), "{pdf_text}");
+    assert!(!pdf_text.contains("Lease Summary"), "{pdf_text}");
+    assert!(pdf_text.contains("Type · PDFs"), "{pdf_text}");
+
+    let sub = open(
+        &handle,
+        &format!("docs/folder/{SUBFOLDER_ID}"),
+        "docs",
+        false,
+    );
+    let sub_text = snapshot::render(sub.room.as_ref().expect("subfolder"));
+    assert!(
+        sub_text.contains("subtitle=\"Docs › Tax 2026 › Receipts\""),
+        "{sub_text}"
+    );
+    assert!(sub_text.contains("back \"Tax 2026\""), "{sub_text}");
+    assert!(sub_text.contains("key add"), "{sub_text}");
+    assert!(sub_text.contains("This folder is empty."), "{sub_text}");
+
+    let folder = open(&handle, &format!("docs/folder/{FOLDER_ID}"), "docs", false);
+    let folder_text = snapshot::render(folder.room.as_ref().expect("folder"));
+    assert!(
+        folder_text.contains("trailing=\"PDF · 1 KB\""),
+        "{folder_text}"
+    );
+    assert!(
+        folder_text.contains("2 documents") || folder_text.contains("1 document"),
+        "{folder_text}"
+    );
+
+    let pdf = open(&handle, &format!("docs/doc/{DOC_FOLDER_ID}"), "docs", false);
+    let pdf_detail = snapshot::render(pdf.room.as_ref().expect("pdf detail"));
+    assert!(
+        pdf_detail.contains("title=\"W-2 Form.pdf\""),
+        "{pdf_detail}"
+    );
+    assert!(pdf_detail.contains("back \"Tax 2026\""), "{pdf_detail}");
+    assert!(
+        pdf_detail.contains("fact \"PDF · 1 KB\" \"Changed today\""),
+        "{pdf_detail}"
+    );
+
+    let no_text = open(
+        &handle,
+        &format!("docs/doc/{DOC_FOLDER_ID}/edit"),
+        "docs",
+        false,
+    );
+    let no_text = snapshot::render(no_text.room.as_ref().expect("no text"));
+    assert!(
+        no_text.contains("This document has no text to edit."),
+        "{no_text}"
+    );
+
+    let editor = open(
+        &handle,
+        &format!("docs/doc/{DOC_TOP_ID}/edit"),
+        "docs",
+        false,
+    );
+    let editor_text = snapshot::render(editor.room.as_ref().expect("editor"));
+    assert!(editor_text.contains("title=\"Edit\""), "{editor_text}");
+    assert!(editor_text.contains("Version 2"), "{editor_text}");
 }
 
 #[test]

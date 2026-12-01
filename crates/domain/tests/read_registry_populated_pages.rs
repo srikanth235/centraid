@@ -804,7 +804,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         );
     }
     assert_eq!(
-        checked, 100,
+        checked, 102,
         "all registered PagedList declarations were visited"
     );
     assert!(
@@ -817,10 +817,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "calendar.range_short",
                 "chat.threads",
                 "docs.top_level",
-                "docs.top_level_by_title",
+                "docs.library",
+                "docs.library_oldest",
+                "docs.library_by_title",
+                "docs.library_by_title_desc",
                 "docs.in_folder",
                 "docs.starred",
-                "docs.starred_by_title",
                 "entity.in_home",
                 "entity.by_kind_recent",
                 "entity.titles_by_kind_page",
@@ -848,7 +850,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "reminders.inbox",
                 "reminders.in_list",
             ],
-        "expected the known 30 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
+        "expected the known 34 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
 }
 
