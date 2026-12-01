@@ -264,7 +264,12 @@ struct RoomView: View {
                             .accessibilityAddTraits(.isHeader)
                     }
                     Spacer(minLength: 0)
-                    if room.hasHeader, room.header.hasBack {
+                    if room.hasHeader {
+                        ForEach(Array(room.header.keys.enumerated()), id: \.offset) { _, key in
+                            RoomHeaderKeyView(key: key, onTap: callbacks.tap)
+                        }
+                    }
+                    if room.hasHeader, room.header.hasBack, !room.header.keys.contains(where: { $0.role == .verb }) {
                         KitIconKey(
                             iconKey: "X",
                             label: room.header.back.label.isEmpty ? KitWords.DISMISS : room.header.back.label,
@@ -464,7 +469,7 @@ private struct RoomReadyContent: View {
             case .calendarGrid(let grid)?:
                 // List view draws its days as the room's own sections, which must scroll with it.
                 return grid.view != .list
-            case .photoGrid?, .noteEditor?, .chart?:
+            case .photoGrid?, .noteEditor?, .chart?, .photoCrop?:
                 return true
             default:
                 return false

@@ -207,7 +207,30 @@ message RoomBlock {
     RoomPhotoShelves photo_shelves = 61;
     RoomHealthMetrics health_metrics = 62;
     RoomTags tags = 80;
+    RoomPhotoCrop photo_crop = 81;
   }
+}
+
+// THE PHOTO EDITOR'S CROP (PhotoEditor), the fifth canvas (owner ruling 2026-12-01): the photo turned
+// by `quarters` and flipped, a crop frame the member drags to move and pinches to resize, and a
+// straighten slider. The frame keeps its shape; Rust sends it in thousandths of the turned frame.
+message RoomPhotoCrop {
+  string selector_id = 1;
+  RoomThumb photo = 2;
+  // The turned frame's width over its height, in thousandths.
+  uint32 aspect_milli = 3;
+  uint32 quarters = 4;
+  bool flip_horizontal = 5;
+  uint32 crop_x_milli = 6;
+  uint32 crop_y_milli = 7;
+  uint32 crop_w_milli = 8;
+  uint32 crop_h_milli = 9;
+  // Degrees, -15 to 15.
+  sint32 straighten = 10;
+  // "Drag to move the crop, pinch to resize it".
+  string hint = 11;
+  // "Straighten +3°".
+  string straighten_label = 12;
 }
 
 // AN ITEM'S TAGS AS CHIPS (Photos' details, an editor): each tag a chip, with a remove where it can
@@ -1351,7 +1374,17 @@ message RoomCanvasEvent {
     RoomNoteEdited note_edit = 6;
     RoomNoteTriggered note_trigger = 7;
     RoomChartScrubbed chart_scrub = 8;
+    RoomPhotoCropped photo_crop = 60;
   }
+}
+
+// The member moved or resized the crop, or moved the straighten slider (sent when the gesture ends).
+message RoomPhotoCropped {
+  uint32 crop_x_milli = 1;
+  uint32 crop_y_milli = 2;
+  uint32 crop_w_milli = 3;
+  uint32 crop_h_milli = 4;
+  sint32 straighten = 5;
 }
 
 enum RoomTransition {

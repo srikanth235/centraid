@@ -32,6 +32,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::PhotoShelves(_) => "photo_shelves",
         B::HealthMetrics(_) => "health_metrics",
         B::Tags(_) => "tags",
+        B::PhotoCrop(_) => "photo_crop",
         B::Trash(_) => "trash",
         B::Confirm(_) => "confirm",
         B::Menu(_) => "menu",
@@ -626,6 +627,13 @@ fn everything() -> (wire::Room, Sel) {
             shelves,
             health,
             tags,
+            blocks::photo_crop(wire::RoomPhotoCrop {
+                selector_id: blocks::canvas(s, "crop", "crop"),
+                aspect_milli: 1500,
+                crop_w_milli: 1000,
+                crop_h_milli: 1000,
+                ..Default::default()
+            }),
         ])
         .build();
     (built, sel)
@@ -640,7 +648,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 34, "30 blocks and 4 canvases: {seen:?}");
+    assert_eq!(seen.len(), 35, "30 blocks and 5 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

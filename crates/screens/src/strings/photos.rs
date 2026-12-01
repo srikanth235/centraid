@@ -148,6 +148,9 @@ catalog! {
     plain edit_flip = ("Flip", "Flip");
     plain edit_reset = ("Reset", "Reset");
     plain edit_status_crop = ("Cropped to {ratio}", "Cropped to {ratio}");
+    plain edit_status_cropped = ("Cropped", "Cropped");
+    plain edit_crop_hint = ("Drag to move the crop, pinch to resize it", "Drag to move the crop, pinch to resize it");
+    plain edit_straighten = ("Straighten {degrees}", "Straighten {degrees}");
     plain edit_status_rotate = ("Rotated {degrees}", "Rotated {degrees}");
     plain edit_status_flip = ("Flipped left to right", "Flipped left to right");
     plain edit_explanation = ("Saves a new photo with the original's date and place; the original stays untouched.", "Saves a new photo with the original's date and place; the original stays untouched.");

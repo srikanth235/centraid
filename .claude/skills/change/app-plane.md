@@ -1,8 +1,8 @@
 # The app plane
 
-The one interface between the vault, the core, the assistant and both shells. A read is registered SQL. A write is a typed action. A screen is a **room** holding **blocks** and at most one of four **canvases**; Rust decides which blocks, in what order, with what words and data; SwiftUI and Compose draw each block once. Everything here is stated as meaning, never layout. The wire is [`room.proto`](../../../crates/api-proto/proto/centraid/core/v1/room.proto); field names below are its field names.
+The one interface between the vault, the core, the assistant and both shells. A read is registered SQL. A write is a typed action. A screen is a **room** holding **blocks** and at most one of five **canvases**; Rust decides which blocks, in what order, with what words and data; SwiftUI and Compose draw each block once. Everything here is stated as meaning, never layout. The wire is [`room.proto`](../../../crates/api-proto/proto/centraid/core/v1/room.proto); field names below are its field names.
 
-**Built.** The app plane has the Rust room plane, native renderers, supported follow adapters and shell-effect performers: the vault below ([`crates/vault`](../../../crates/vault), [`001_baseline.sql`](../../../contracts/migrations/001_baseline.sql), [`vault-commands.txt`](../../../contracts/schema/vault-commands.txt)); the declaration layer ([`crates/domain`](../../../crates/domain): read registry in sections 2–3, action catalogue in section 4, kind registry in section 8, and the chat census in section 7, held by the registry and census tests); the core services (reads, actions, draft service, notification scheduler, device store with its key registry, and widget snapshots); the room builders, room runtime and rooms for Home, Chat, Settings, Backup and all nine apps ([`crates/screens/src/room`](../../../crates/screens/src/room)); and the blocks and four canvases in both shells (iOS SwiftUI and Android Compose). Physical OS prompts, permissions, save/share/picker flows and background delivery still need device verification (sections 16–17). Chat Send remains unavailable and Photos place naming is a target.
+**Built.** The app plane has the Rust room plane, native renderers, supported follow adapters and shell-effect performers: the vault below ([`crates/vault`](../../../crates/vault), [`001_baseline.sql`](../../../contracts/migrations/001_baseline.sql), [`vault-commands.txt`](../../../contracts/schema/vault-commands.txt)); the declaration layer ([`crates/domain`](../../../crates/domain): read registry in sections 2–3, action catalogue in section 4, kind registry in section 8, and the chat census in section 7, held by the registry and census tests); the core services (reads, actions, draft service, notification scheduler, device store with its key registry, and widget snapshots); the room builders, room runtime and rooms for Home, Chat, Settings, Backup and all nine apps ([`crates/screens/src/room`](../../../crates/screens/src/room)); and the blocks and canvases in both shells (the photo crop canvas is iOS only so far) (iOS SwiftUI and Android Compose). Physical OS prompts, permissions, save/share/picker flows and background delivery still need device verification (sections 16–17). Chat Send remains unavailable and Photos place naming is a target.
 
 **Day one** is in [`room/first.rs`](../../../crates/screens/src/room/first.rs): a phone with no vault, or a founded vault with nothing of the member's, opens the `welcome` room (a system place, not a Stage, so what its buttons open is seen). With no vault (`Door::founded`), Get started opens the make flow (`custody::routes::make()`) and Restore backup the restore flow (`custody::routes::restore()`), both as `open_screen` effects; the shelf writes the device key `welcome.seen` into the first vault it founds. With a vault, Get started writes `welcome.seen` and replaces Home with it; Home then shows one layout at every stage, each empty widget teaching with its own line, and every app's root shows one `first_open` card. The import and Open Settings buttons send the follow tags (`follow:enrol:<system>`, `follow:settings:<system>`), which the runtime hands to `follow::handle` before the screen, so a card or Home widget uses the same enrolment and `open_settings` effect as the More sheet; a refusal is read from `follow::status`. The room plane receives `RoomOpen.platform`; Notes seeds the two `teaching_starter` notes at founding (`crates/core/src/starters.rs`), kept out of Home counts until edited.
 
@@ -192,7 +192,7 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 
 ### 5.3 Blocks
 
-Twenty-seven blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **30 blocks**, plus the room's `status_line`, plus four canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
+Twenty-seven blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **30 blocks**, plus the room's `status_line`, plus five canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
 
 | Block | Fields (meaning) |
 | --- | --- |
@@ -256,13 +256,13 @@ What moves into Rust is **which blocks a screen holds, in what order, with what 
 
 Each platform keeps its own type scale, its haptics as `behaviour.md` rules them, and its accessibility roles. Values come only from the generated tokens.
 
-3. **No lowest common denominator.** A block that cannot feel right on one platform grows a platform variant, or the screen becomes a canvas. Never a per-app native screen; never a fifth canvas.
-4. **Hand-written native, outside the spec:** the four canvases; widgets, the share extension and the Android receiver; system pickers (photos, files, contacts permission); notifications and their actions; the Locker wall's biometric prompt.
+3. **No lowest common denominator.** A block that cannot feel right on one platform grows a platform variant, or the screen becomes a canvas. Never a per-app native screen; a new canvas only by owner ruling (the fifth, `photo_crop`, by the ruling of 2026-12-01).
+4. **Hand-written native, outside the spec:** the five canvases; widgets, the share extension and the Android receiver; system pickers (photos, files, contacts permission); notifications and their actions; the Locker wall's biometric prompt.
 5. **Proof:** each block is built to its part board and, where Android draws differently, its Android board; the board is the visual reference and no screenshot is committed; iOS simulator screenshots at the hand-offs.
 
-### 5.5 The four canvases
+### 5.5 The five canvases
 
-A canvas is a `RoomBlock` arm that owns the room's scrolling area. At most one per room; blocks before it pin above, blocks after it pin below. A canvas takes finished words, never raw numbers to format, and sends `RoomCanvasEvent` (its own `selector_id` plus a typed payload) or `RoomTap`. A screen a block cannot draw well becomes one of these four or the block grows; there is no fifth.
+A canvas is a `RoomBlock` arm that owns the room's scrolling area. At most one per room; blocks before it pin above, blocks after it pin below. A canvas takes finished words, never raw numbers to format, and sends `RoomCanvasEvent` (its own `selector_id` plus a typed payload) or `RoomTap`. A screen a block cannot draw well becomes one of these five or the block grows; a sixth needs an owner ruling.
 
 | Canvas | Takes | Draws | Events back | Boundary |
 | --- | --- | --- | --- | --- |
@@ -270,6 +270,7 @@ A canvas is a `RoomBlock` arm that owns the room's scrolling area. At most one p
 | `photo_grid` | `zoom` (years, months, all; unspecified on album, place and viewer grids, which draw no zoom pill), `sections[]` (`heading` the month on its first run, `day` the run's day at All) of `tiles[]` (`thumb.ref`, `aspect_milli`, `starred`, `selected`), `next_page_selector_id`, optional `viewer` (`toolbar[]` verbs with `on`, "…" `menu`, `details[]`, and `title`, `subtitle`, `close_selector_id` for the viewer's own bar) | The justified grid with month and day headings and the floating zoom pill on the Library root (canvas selector `photo-grid-zoom`); the viewer (its own bar of Close, centred day and time · place, and menu in place of the system bar; paging, pinch zoom, the glass toolbar, details sheet, slideshow) | `photo_zoom`, `photo_page`, taps; selection through `RoomTap` | Only library photos (`parent_id IS NULL`); Places is a list of rows, not a map |
 | `note_editor` | `title`, `body` (Markdown text), `rich[]` (the body as `prose.rich` lines, links resolved through the note's mentions), `rev`, `base_revision_id`, `autosave`, `suggest` (`[[`/`@` candidates), `assets[]`, `read_only`, `focused` (a new, empty note) | The body drawn from `rich` until the member taps into it, then the Markdown text to edit; its formatting accessory and inline attachments | `note_edit` (text, `seq`), `note_trigger`, taps on suggestions, chips and checkboxes (a checkbox flips its line and saves) | Autosave is Rust's; the body is plain text the vault stores, nothing native keeps a second copy |
 | `chart` | `series[]` (`mark` line, bar, area or point; `points[]` with finished `x_label`/`y_label`, optional `y_low`/`y_high`), `x_ticks`, `y_ticks`, `rules[]`, `summary` (a11y), `readout_point_id` | One mark set shared by Money's charts and Health's trends | `chart_scrub` (a point id) | Every label is finished by Rust; the canvas keeps no unit or currency logic |
+| `photo_crop` | `photo` (thumb), `aspect_milli` of the turned frame, `quarters`, `flip_horizontal`, the crop `crop_x/y/w/h_milli` (thousandths of the turned frame), `straighten` (−15 to 15), finished `hint` and `straighten_label` | The turned, flipped photo; a crop frame that keeps its shape, moved by a drag and resized by a pinch, dimming outside it; a straighten slider | `photo_crop` (the frame and the tilt, once per gesture); Rust keeps the frame inside the photo | PhotoEditor only; Android draws none yet |
 
 ## 6. Gestures, selection, and keeping your place
 
@@ -380,7 +381,7 @@ Persisted outside the vault, so frozen: every key a shell or the core writes is 
 
 ## 11. Money's CSV column mapping, from blocks
 
-No fifth canvas. The import is a pushed page of blocks over the remembered layout (the `layout` of `account.remember_layout`: `delimiter`, `date_order`, `sign_mode`, `date_col`, `amount_col`, `debit_col`, `credit_col`, `indicator_col`, `indicator_out_value`, `desc_col`, `memo_col`):
+No new canvas. The import is a pushed page of blocks over the remembered layout (the `layout` of `account.remember_layout`: `delimiter`, `date_order`, `sign_mode`, `date_col`, `amount_col`, `debit_col`, `credit_col`, `indicator_col`, `indicator_out_value`, `desc_col`, `memo_col`):
 
 | Block | Meaning |
 | --- | --- |

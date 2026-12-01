@@ -869,6 +869,11 @@ pub fn photo_grid(grid: wire::RoomPhotoGrid) -> wire::RoomBlock {
 }
 
 #[must_use]
+pub fn photo_crop(crop: wire::RoomPhotoCrop) -> wire::RoomBlock {
+    block(B::PhotoCrop(crop))
+}
+
+#[must_use]
 pub fn note_editor(editor: wire::RoomNoteEditor) -> wire::RoomBlock {
     block(B::NoteEditor(editor))
 }

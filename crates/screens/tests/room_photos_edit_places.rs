@@ -334,7 +334,10 @@ fn details_list_the_labels_and_offer_to_add_one() {
     let bare = open(&handle, &format!("photos/photo/{PHOTO_B}"));
     let tags = details_tags(&bare);
     assert!(tags.chips.is_empty());
-    assert_eq!(tags.add.as_ref().expect("the add chip").label, "Add a label");
+    assert_eq!(
+        tags.add.as_ref().expect("the add chip").label,
+        "Add a label"
+    );
 
     call(
         &handle,

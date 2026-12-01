@@ -1270,6 +1270,37 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 media_of(out, depth + 1, asset);
             }
         }
+        B::PhotoCrop(crop) => {
+            let photo = crop
+                .photo
+                .as_ref()
+                .map(|thumb| thumb.r#ref.clone())
+                .unwrap_or_default();
+            out.line(
+                depth,
+                "photo_crop",
+                &[
+                    ("", sel(&crop.selector_id)),
+                    ("photo", q(&photo)),
+                    ("aspect", num(crop.aspect_milli)),
+                    ("quarters", num(crop.quarters)),
+                    ("flip", flag(crop.flip_horizontal)),
+                    (
+                        "crop",
+                        format!(
+                            "{},{},{},{}",
+                            crop.crop_x_milli,
+                            crop.crop_y_milli,
+                            crop.crop_w_milli,
+                            crop.crop_h_milli
+                        ),
+                    ),
+                    ("straighten", num(crop.straighten)),
+                    ("hint", q(&crop.hint)),
+                    ("slider", q(&crop.straighten_label)),
+                ],
+            );
+        }
         B::Chart(chart) => {
             out.line(
                 depth,
