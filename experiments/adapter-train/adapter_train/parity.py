@@ -206,6 +206,7 @@ def main(argv=None) -> int:
     adapters.add_argument("--base-only", action="store_true", help="diagnose the base without an adapter")
     t.add_argument("--base", required=True)
     t.add_argument("--revision", required=True)
+    t.add_argument("--device", default="cpu", help="torch device for greedy generation")
     t.add_argument("--prompts", required=True)
     t.add_argument("--out", required=True)
     t.add_argument("--max-new-tokens", type=int, default=64)
@@ -250,7 +251,7 @@ def main(argv=None) -> int:
         q4_0.load_into(model, q4_0.read_tensors(a.gguf), torch=torch)
     processor = AutoProcessor.from_pretrained(a.base, revision=a.revision)
     prompts = json.loads(Path(a.prompts).read_text())
-    results = trainer_side(a.adapter, model, prompts, a.max_new_tokens, processor=processor)
+    results = trainer_side(a.adapter, model, prompts, a.max_new_tokens, processor=processor, device=a.device)
     Path(a.out).write_text(json.dumps(results))
     return 0
 

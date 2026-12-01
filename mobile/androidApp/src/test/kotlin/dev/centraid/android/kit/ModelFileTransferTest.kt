@@ -103,6 +103,29 @@ class ModelFileTransferTest {
         assertEquals("previous verified model", target.readText())
     }
 
+    @Test
+    fun interruptedTransferHonoursRetryAfterAndOnlyAppendsTheRequestedRange() = runTest {
+        val bytes = "verified after an interruption".toByteArray()
+        val split = 9
+        val transfer = request("https://models.example/model", bytes)
+        assertFalse(ModelFileTransfer.downloadTo(transfer, unmetered = true) { url ->
+            Connection(url, 200, body = bytes.copyOf(split), declaredLength = bytes.size.toLong())
+        })
+        val calls = mutableListOf<Connection>()
+        val kept = ModelFileTransfer.downloadTo(transfer, unmetered = true) { url ->
+            val response = if (calls.isEmpty()) Connection(url, 429, headers = mapOf("Retry-After" to "0"))
+                else Connection(url, 206, body = bytes.copyOfRange(split, bytes.size),
+                    headers = mapOf("Content-Range" to "bytes $split-${bytes.lastIndex}/${bytes.size}"))
+            response.also(calls::add)
+        }
+        assertTrue(kept)
+        assertEquals(listOf("bytes=$split-", "bytes=$split-"), calls.map { it.getRequestProperty("Range") })
+        assertEquals(bytes.toList(), modelFile(transfer).readBytes().toList())
+        assertEquals(3_000L, ModelFileTransfer.retryDelayMillis("3", 0))
+        assertEquals(2_000L, ModelFileTransfer.retryDelayMillis("Thu, 01 Jan 1970 00:00:04 GMT", 0, 2_000L))
+        assertEquals(null, ModelFileTransfer.retryDelayMillis("3600", 0))
+    }
+
     private fun request(url: String, bytes: ByteArray) = ModelDownload(
         url = url,
         file_name = "model.bin",
@@ -123,12 +146,13 @@ class ModelFileTransferTest {
         private val body: ByteArray = byteArrayOf(),
         private val header: String? = null,
         private val declaredLength: Long? = null,
+        private val headers: Map<String, String> = emptyMap(),
     ) : HttpURLConnection(url) {
         override fun connect() = Unit
         override fun disconnect() = Unit
         override fun usingProxy() = false
         override fun getResponseCode() = status
-        override fun getHeaderField(name: String?): String? = if (name.equals("Location", ignoreCase = true)) header else null
+        override fun getHeaderField(name: String?): String? = if (name.equals("Location", ignoreCase = true)) header else headers[name]
         override fun getInputStream(): InputStream = ByteArrayInputStream(body)
         override fun getContentLengthLong(): Long = if (status in 200..299) declaredLength ?: body.size.toLong() else -1L
     }

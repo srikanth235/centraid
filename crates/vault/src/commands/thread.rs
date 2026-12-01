@@ -139,6 +139,7 @@ fn save_turn_schema() -> &'static str {
           "properties": {
             "thread_id": { "type": "string", "minLength": 1 },
             "replace_last": { "type": "boolean" },
+            "append_to": {"type":"integer","minimum":0},
             "scope_app": { "enum": scopes },
             "turn_context": { "type": ["string", "null"], "maxLength": 262_144 },
             "turn": {
@@ -160,7 +161,19 @@ const SETTLE_SCHEMA: &str = r#"{
   "properties": {
     "thread_id": { "type": "string", "minLength": 1 },
     "outcome": { "enum": ["applied", "dismissed", "stale", "failed"] },
+    "turn_context": { "type": ["string", "null"], "maxLength": 262144 },
+    "assistant_ordinal": {"type":"integer","minimum":0},
     "text": { "type": "string", "minLength": 1, "maxLength": 20000 }
+  }
+}"#;
+
+const RENAME_SCHEMA: &str = r#"{
+  "type": "object",
+  "required": ["id", "title"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 }
   }
 }"#;
 
@@ -405,6 +418,7 @@ struct TurnInput {
 struct SaveTurnInput {
     thread_id: Option<String>,
     replace_last: Option<bool>,
+    append_to: Option<i64>,
     scope_app: Option<String>,
     turn_context: Option<String>,
     turn: TurnInput,
@@ -435,25 +449,45 @@ fn insert_message(
             ctx.now_ms,
         ],
     )?;
-    for (position, card) in answer.cards.iter().enumerate() {
-        let entity_bytes = if find(ctx.connection(), &card.entity_id)?.is_some() {
+    append_cards(ctx.connection(), &thread_bytes, ordinal, &answer.cards)
+}
+
+fn append_cards(
+    conn: &rusqlite::Connection,
+    thread: &[u8; 16],
+    ordinal: i64,
+    cards: &[CardInput],
+) -> Result<()> {
+    if cards.is_empty() {
+        return Ok(());
+    }
+    let mut next:i64=conn.query_row("SELECT CAST(coalesce(max(position),-1) AS INTEGER)+1 FROM message_card WHERE thread_id=?1 AND ordinal=?2",rusqlite::params![thread,ordinal],|r|r.get(0))?;
+    let mut insert=conn.prepare_cached("INSERT INTO message_card(thread_id,ordinal,position,entity_id,qualifier)
+        SELECT ?1,?2,?3,?4,?5 WHERE ?4 IS NULL OR NOT EXISTS(SELECT 1 FROM message_card WHERE thread_id=?1 AND ordinal=?2 AND entity_id=?4 AND qualifier IS ?5)")?;
+    for card in cards {
+        let id = if find(conn, &card.entity_id)?.is_some() {
             Some(crate::id::parse_id_bytes(&card.entity_id)?)
         } else {
             None
         };
-        ctx.connection().execute(
-            "INSERT INTO message_card (thread_id, ordinal, position, entity_id, qualifier)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![
-                thread_bytes,
-                ordinal,
-                i64::try_from(position).unwrap_or(0),
-                entity_bytes,
-                card.qualifier,
-            ],
-        )?;
+        if insert.execute(rusqlite::params![thread, ordinal, next, id, card.qualifier])? != 0 {
+            next += 1;
+        }
     }
     Ok(())
+}
+
+fn decode_turn_context(encoded: Option<&str>) -> Result<Option<Vec<u8>>> {
+    encoded
+        .map(|s| {
+            base64::engine::general_purpose::STANDARD
+                .decode(s)
+                .map_err(|_| VaultError::InvalidInput {
+                    name: "thread.turn_context".into(),
+                    detail: "turn_context must be valid base64".into(),
+                })
+        })
+        .transpose()
 }
 
 fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
@@ -461,20 +495,8 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let question = &input.turn.question;
     let answer = &input.turn.answer;
     let connection = ctx.connection();
-    let turn_context: Option<Vec<u8>> = input
-        .turn_context
-        .as_deref()
-        .map(|encoded| {
-            base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .map_err(|_| VaultError::InvalidInput {
-                    name: "thread.save_turn".to_owned(),
-                    detail: "turn_context must be valid base64".to_owned(),
-                })
-        })
-        .transpose()?;
+    let turn_context = decode_turn_context(input.turn_context.as_deref())?;
 
-    // THE THREAD: the named one, or a new one titled by its first question.
     let (thread_id, created) = match input.thread_id {
         Some(existing) => (existing, false),
         None => {
@@ -493,6 +515,28 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
             "UPDATE thread SET turn_context = ?2 WHERE id = ?1",
             rusqlite::params![thread_bytes, turn_context],
         )?;
+    }
+
+    if let Some(ordinal) = input.append_to {
+        let target = last_answer(connection, &thread_id)?;
+        if created
+            || !target.is_some_and(|(last, outcome)| last == ordinal && outcome == "answered")
+        {
+            return Err(VaultError::InvalidInput {
+                name: "thread.save_turn".into(),
+                detail: "This result belongs to an earlier answer.".into(),
+            });
+        }
+        append_cards(connection, &thread_bytes, ordinal, &answer.cards)?;
+        ctx.touch(&thread_id)?;
+        let title: String = connection.query_row(
+            "SELECT title FROM entity WHERE id=?1",
+            [thread_bytes],
+            |r| r.get(0),
+        )?;
+        return Ok(
+            json!({"thread_id":thread_id,"assistant_ordinal":ordinal,"title":title,"created":false,"released":[]}),
+        );
     }
 
     // A REGENERATE REPLACES THE LAST TURN: its two messages (and their attachments, by cascade) go.
@@ -588,6 +632,7 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         "created": created,
         "user_ordinal": user_ordinal,
         "assistant_ordinal": assistant_ordinal,
+        "created_at":ctx.now_ms,
         "released": released,
     }))
 }
@@ -603,14 +648,20 @@ fn pre_settle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     // ONLY THE LAST ANSWER CAN BE WAITING: `save_turn` dismisses the one before it.
     let asked = ctx.required_str("outcome")?;
-    let waiting = last_answer(ctx.connection(), thread_id)?
-        .is_some_and(|(_, outcome)| outcome == "proposed" || outcome == asked);
+    let waiting = last_answer(ctx.connection(), thread_id)?.is_some_and(|(ordinal, outcome)| {
+        ctx.input
+            .get("assistant_ordinal")
+            .and_then(Value::as_i64)
+            .is_none_or(|expected| expected == ordinal)
+            && (outcome == "proposed" || outcome == asked)
+    });
     Ok((!waiting).then(|| "Nothing is waiting on that.".to_owned()))
 }
 
 #[derive(serde::Deserialize)]
 struct SettleProposalInput {
     thread_id: String,
+    turn_context: Option<String>,
     outcome: String,
     text: Option<String>,
 }
@@ -634,8 +685,29 @@ fn settle_proposal(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
           WHERE thread_id = ?4 AND ordinal = ?5",
         rusqlite::params![input.outcome, input.text, ctx.now_ms, thread_bytes, ordinal],
     )?;
+    if let Some(checkpoint) = decode_turn_context(input.turn_context.as_deref())? {
+        ctx.connection().execute(
+            "UPDATE thread SET turn_context=?1 WHERE id=?2",
+            rusqlite::params![checkpoint, thread_bytes],
+        )?;
+    }
     ctx.touch(&input.thread_id)?;
     Ok(json!({ "thread_id": input.thread_id, "assistant_ordinal": ordinal, "settled": true }))
+}
+
+fn pre_rename(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if ctx.required_str("title")?.trim().is_empty() {
+        return Ok(Some("A chat needs a title.".to_owned()));
+    }
+    unusable(ctx, ctx.required_str("id")?)
+}
+
+/// The member's own title for a chat (owner ruling 2026-12-01): the model never writes one.
+fn rename(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
+    let id = ctx.required_str("id")?.to_owned();
+    let title = title_of(ctx.required_str("title")?);
+    crate::commands::entity::rename(ctx, &id, &title)?;
+    Ok(json!({ "id": id, "title": title }))
 }
 
 fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
@@ -710,8 +782,19 @@ pub fn definitions() -> Vec<CommandDefinition> {
             postconditions: &[],
             handler: settle_proposal,
             // The settled line is what was said, like the turn it replaces.
-            sealed_input: &["text"],
+            sealed_input: &["text", "turn_context"],
         },
+        CommandDefinition::plain(
+            "thread.rename",
+            "thread",
+            RENAME_SCHEMA,
+            Idempotency::Idempotent,
+            &[CommandCondition {
+                predicate: "the_chat_is_live_and_the_title_has_words",
+                check: pre_rename,
+            }],
+            rename,
+        ),
         // Permanent, and the member asked for it: every chat, with its messages and thumbnails.
         CommandDefinition {
             risk: Risk::High,

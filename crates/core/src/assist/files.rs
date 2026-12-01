@@ -6,12 +6,12 @@
 //! retained across one successful cold reopen before its superseded digests appear in
 //! `AssistPlan.delete`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::bundle::{
@@ -19,6 +19,7 @@ use centraid_assist::bundle::{
 };
 use centraid_assist::host::ModelHost;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::asset;
 
@@ -180,12 +181,25 @@ pub fn write_active_pointer_atomic(
 ) -> std::io::Result<()> {
     fs::create_dir_all(models_dir)?;
     let target = asset::active_pointer_path(models_dir);
-    let tmp = target.with_extension("json.tmp");
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = target.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    ));
     let encoded = serde_json::to_vec_pretty(pointer)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    fs::write(&tmp, encoded)?;
-    fs::rename(&tmp, &target)?;
-    Ok(())
+    let result = (|| {
+        let mut file = File::create_new(&tmp)?;
+        file.write_all(&encoded)?;
+        file.sync_all()?;
+        fs::rename(&tmp, &target)?;
+        File::open(models_dir)?.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Returns the prior bundle digests that must be retained until one cold reopen succeeds.
@@ -194,7 +208,7 @@ pub fn retained_digests(pointer: Option<&ActiveBundlePointer>) -> BTreeSet<Strin
     let Some(pointer) = pointer else {
         return BTreeSet::new();
     };
-    let mut retained = BTreeSet::new();
+    let mut retained = pointer.digests();
     if !pointer.cold_reopened
         && let Some(prior) = &pointer.prior
     {
@@ -203,226 +217,185 @@ pub fn retained_digests(pointer: Option<&ActiveBundlePointer>) -> BTreeSet<Strin
     retained
 }
 
-/// Marks the active bundle as having survived a cold reopen, releasing the prior rollback bundle
-/// so superseded digests become eligible for deletion.
-pub fn mark_cold_reopen(models_dir: &Path) -> Option<ActiveBundlePointer> {
-    let mut pointer = read_active_pointer(models_dir)?;
-    if !pointer.cold_reopened || pointer.prior.is_some() {
-        pointer.cold_reopened = true;
-        pointer.prior = None;
-        let _ = write_active_pointer_atomic(models_dir, &pointer);
+fn from_spec(spec: &BundleSpec) -> ActiveBundlePointer {
+    ActiveBundlePointer {
+        protocol_hash: spec.protocol_hash.clone(),
+        base_sha256: spec.base.sha256.clone(),
+        mmproj_sha256: spec.mmproj.sha256.clone(),
+        adapter_sha256: spec.adapter.as_ref().map(|a| a.asset.sha256.clone()),
+        prior: None,
+        cold_reopened: false,
     }
-    Some(pointer)
 }
 
-/// Verifies SHA-256 digests and runs a bounded self-test before atomically flipping
-/// `active_bundle.json`.
-///
-/// On adapter verification or self-test failure, falls back in order:
-/// 1. Prior working bundle (if all files exist on disk and pass verification + self-test).
-/// 2. Compatible bundle from `compatible` (if all files exist on disk and pass).
-/// 3. Detached `(base, mmproj)` with `adapter_sha256: None` (`lora_scale = 0.0`).
-///
-/// # Errors
-/// Returns a diagnostic error if neither the target bundle nor any fallback can be verified.
+fn candidates(
+    target: &BundleSpec,
+    existing: Option<&ActiveBundlePointer>,
+    compatible: &[BundleSpec],
+    prefer_existing: bool,
+) -> Vec<ActiveBundlePointer> {
+    let target = from_spec(target);
+    let mut ordered = Vec::new();
+    if !prefer_existing {
+        ordered.push(target.clone());
+    }
+    if let Some(active) = existing {
+        ordered.push(active.clone());
+        if let Some(prior) = active.prior.as_deref() {
+            ordered.push(prior.clone());
+        }
+    }
+    ordered.push(target.clone());
+    ordered.extend(compatible.iter().map(from_spec));
+    if target.adapter_sha256.is_some() {
+        ordered.push(ActiveBundlePointer {
+            adapter_sha256: None,
+            ..target
+        });
+    }
+    let mut seen = BTreeSet::new();
+    ordered.retain(|p| {
+        seen.insert((
+            p.base_sha256.clone(),
+            p.mmproj_sha256.clone(),
+            p.adapter_sha256.clone(),
+        ))
+    });
+    ordered
+}
+
+fn choose_bundle(
+    models_dir: &Path,
+    spec: &BundleSpec,
+    existing: Option<&ActiveBundlePointer>,
+    compatible: &[BundleSpec],
+    prefer_existing: bool,
+    state: Option<&State>,
+    mut healthy: impl FnMut(&ActiveBundlePointer) -> Result<(), String>,
+) -> Result<ActiveBundlePointer, String> {
+    let mut verified = std::collections::BTreeMap::new();
+    let mut last_error = "No complete bundle passed digest verification.".to_owned();
+    for candidate in candidates(spec, existing, compatible, prefer_existing) {
+        if candidate.digests().iter().all(|digest| {
+            *verified.entry(digest.clone()).or_insert_with(|| {
+                let path = asset::digest_path(models_dir, digest);
+                let ok = is_sha256_hex(digest)
+                    && sha256_file(&path).is_ok_and(|actual| &actual == digest);
+                if !ok
+                    && let Some(state) = state
+                    && let Some(stamp) = file_stamp(&path)
+                {
+                    super::locked(&state.corrupt).insert(path, stamp);
+                }
+                ok
+            })
+        }) {
+            match healthy(&candidate) {
+                Ok(()) => return Ok(candidate),
+                Err(detail) => {
+                    if let Some(state) = state {
+                        super::locked(&state.unhealthy)
+                            .insert(bundle_stamp(models_dir, &candidate));
+                    }
+                    last_error = detail;
+                }
+            }
+        }
+    }
+    Err(format!("No healthy Chat bundle is available. {last_error}"))
+}
+
+/// Stores a verified selection and preserves a known rollback until the new bundle survives restart.
+fn commit_pointer(
+    dir: &Path,
+    existing: Option<&ActiveBundlePointer>,
+    mut selected: ActiveBundlePointer,
+    confirmed_cold: bool,
+) -> Result<ActiveBundlePointer, String> {
+    if let Some(active) = existing {
+        if selected.same_assets(active) {
+            selected = active.clone();
+        } else if active
+            .prior
+            .as_deref()
+            .is_some_and(|prior| selected.same_assets(prior))
+        {
+            selected.prior = None;
+        } else {
+            selected.prior = Some(Box::new(ActiveBundlePointer {
+                prior: None,
+                ..active.clone()
+            }));
+            selected.cold_reopened = false;
+        }
+    }
+    if confirmed_cold {
+        selected.prior = None;
+        selected.cold_reopened = true;
+    }
+    if existing != Some(&selected) {
+        write_active_pointer_atomic(dir, &selected)
+            .map_err(|e| format!("Writing active_bundle.json: {e}"))?;
+    }
+    Ok(selected)
+}
+
+/// Verifies bytes and tool/vision health before installing a new pointer. Failures retain the last
+/// working pointer; the selected bundle may be a healthy prior version or detached stock base.
 pub fn activate_bundle(
     models_dir: &Path,
     spec: &BundleSpec,
     compatible: &[BundleSpec],
     host: &ModelHost,
 ) -> Result<ActiveBundlePointer, String> {
-    let existing = read_active_pointer(models_dir);
-
-    let base_ok = verify_asset(models_dir, &spec.base);
-    let mmproj_ok = verify_asset(models_dir, &spec.mmproj);
-
-    if base_ok && mmproj_ok {
-        if let Some(adapter) = &spec.adapter {
-            let adapter_verified = verify_asset(models_dir, &adapter.asset);
-            if adapter_verified
-                && self_test_passes(
-                    models_dir,
-                    &spec.base.sha256,
-                    &spec.mmproj.sha256,
-                    Some(&adapter.asset.sha256),
-                    host,
-                )
-            {
-                return commit_pointer(
-                    models_dir,
-                    existing,
-                    ActiveBundlePointer {
-                        protocol_hash: spec.protocol_hash.clone(),
-                        base_sha256: spec.base.sha256.clone(),
-                        mmproj_sha256: spec.mmproj.sha256.clone(),
-                        adapter_sha256: Some(adapter.asset.sha256.clone()),
-                        prior: None,
-                        cold_reopened: false,
-                    },
-                );
-            }
-            // Adapter failed SHA-256 or self-test: try prior working bundle or compatible bundle first.
-            if let Some(fallback) =
-                try_prior_or_compatible(models_dir, existing.as_ref(), compatible, host)
-            {
-                return commit_pointer(models_dir, existing, fallback);
-            }
-            // Otherwise fall back to detached (base, mmproj) at lora_scale = 0.0.
-            if self_test_passes(
-                models_dir,
-                &spec.base.sha256,
-                &spec.mmproj.sha256,
-                None,
-                host,
-            ) {
-                return commit_pointer(
-                    models_dir,
-                    existing,
-                    ActiveBundlePointer {
-                        protocol_hash: spec.protocol_hash.clone(),
-                        base_sha256: spec.base.sha256.clone(),
-                        mmproj_sha256: spec.mmproj.sha256.clone(),
-                        adapter_sha256: None,
-                        prior: None,
-                        cold_reopened: false,
-                    },
-                );
-            }
-            return Err(
-                "bundle adapter and detached base fallback both failed self-test".to_owned(),
-            );
-        }
-
-        if self_test_passes(
-            models_dir,
-            &spec.base.sha256,
-            &spec.mmproj.sha256,
-            None,
-            host,
-        ) {
-            return commit_pointer(
-                models_dir,
-                existing,
-                ActiveBundlePointer {
-                    protocol_hash: spec.protocol_hash.clone(),
-                    base_sha256: spec.base.sha256.clone(),
-                    mmproj_sha256: spec.mmproj.sha256.clone(),
-                    adapter_sha256: None,
-                    prior: None,
-                    cold_reopened: false,
-                },
-            );
-        }
-    }
-
-    if let Some(fallback) = try_prior_or_compatible(models_dir, existing.as_ref(), compatible, host)
-    {
-        return commit_pointer(models_dir, existing, fallback);
-    }
-
-    Err("bundle verification or self-test failed with no working fallback".to_owned())
+    activate_with_state(models_dir, spec, compatible, host, None)
 }
 
-fn try_prior_or_compatible(
+fn activate_with_state(
     models_dir: &Path,
-    existing: Option<&ActiveBundlePointer>,
+    spec: &BundleSpec,
     compatible: &[BundleSpec],
     host: &ModelHost,
-) -> Option<ActiveBundlePointer> {
-    if let Some(prev) = existing
-        && verify_digest_file(models_dir, &prev.base_sha256)
-        && verify_digest_file(models_dir, &prev.mmproj_sha256)
-        && prev
-            .adapter_sha256
-            .as_deref()
-            .is_none_or(|sha| verify_digest_file(models_dir, sha))
-        && self_test_passes(
-            models_dir,
-            &prev.base_sha256,
-            &prev.mmproj_sha256,
-            prev.adapter_sha256.as_deref(),
-            host,
-        )
-    {
-        return Some(ActiveBundlePointer {
-            prior: None,
-            cold_reopened: prev.cold_reopened,
-            ..prev.clone()
-        });
-    }
-
-    for compat in compatible {
-        if verify_asset(models_dir, &compat.base)
-            && verify_asset(models_dir, &compat.mmproj)
-            && compat
-                .adapter
-                .as_ref()
-                .is_none_or(|a| verify_asset(models_dir, &a.asset))
-        {
-            let adapter_sha = compat.adapter.as_ref().map(|a| a.asset.sha256.as_str());
-            if self_test_passes(
-                models_dir,
-                &compat.base.sha256,
-                &compat.mmproj.sha256,
-                adapter_sha,
-                host,
-            ) {
-                return Some(ActiveBundlePointer {
-                    protocol_hash: compat.protocol_hash.clone(),
-                    base_sha256: compat.base.sha256.clone(),
-                    mmproj_sha256: compat.mmproj.sha256.clone(),
-                    adapter_sha256: adapter_sha.map(str::to_owned),
-                    prior: None,
-                    cold_reopened: false,
-                });
-            }
-        }
-    }
-    None
-}
-
-fn commit_pointer(
-    models_dir: &Path,
-    existing: Option<ActiveBundlePointer>,
-    mut next: ActiveBundlePointer,
+    state: Option<&State>,
 ) -> Result<ActiveBundlePointer, String> {
-    if let Some(prev) = existing
-        && !prev.same_assets(&next)
-    {
-        next.prior = Some(Box::new(ActiveBundlePointer {
-            prior: None,
-            cold_reopened: true,
-            ..prev
-        }));
-        next.cold_reopened = false;
-    }
-    write_active_pointer_atomic(models_dir, &next)
-        .map_err(|e| format!("writing active_bundle.json: {e}"))?;
-    Ok(next)
+    let prior = read_active_pointer(models_dir);
+    let selected = choose_bundle(
+        models_dir,
+        spec,
+        prior.as_ref(),
+        compatible,
+        false,
+        state,
+        |candidate| {
+            let report = host
+                .self_test(&candidate.to_bundle_paths(models_dir, None))
+                .map_err(|e| e.to_string())?;
+            if report.text_ok && report.vision_ok {
+                Ok(())
+            } else {
+                Err("The tool or image check failed.".into())
+            }
+        },
+    )?;
+    commit_pointer(models_dir, prior.as_ref(), selected, false)
 }
 
-fn verify_asset(models_dir: &Path, pin: &AssetPin) -> bool {
-    verify_digest_file(models_dir, &pin.sha256)
-}
-
-fn verify_digest_file(models_dir: &Path, expected_sha256: &str) -> bool {
-    let path = asset::digest_path(models_dir, expected_sha256);
-    sha256_file(&path).is_ok_and(|actual| actual == expected_sha256)
-}
-
-fn self_test_passes(
-    models_dir: &Path,
-    base_sha: &str,
-    mmproj_sha: &str,
-    adapter_sha: Option<&str>,
-    host: &ModelHost,
-) -> bool {
-    if !host.has_engine() {
-        return true;
-    }
-    let paths = asset::bundle_paths(models_dir, base_sha, mmproj_sha, adapter_sha, None);
-    host.self_test(&paths)
-        .is_ok_and(|report| report.text_ok && report.vision_ok)
+fn set_paths(plan: &mut wire::AssistPlan, selection: Option<&ActiveBundlePointer>, dir: &Path) {
+    let paths = selection.map(|bundle| bundle.to_bundle_paths(dir, None));
+    plan.load_path = paths
+        .as_ref()
+        .map(|paths| paths.base_path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    plan.projector_path = paths
+        .as_ref()
+        .and_then(|p| p.mmproj_path.as_ref())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    plan.adapter_path = paths
+        .as_ref()
+        .and_then(|p| p.adapter_path.as_ref())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
 }
 
 fn file_of(asset: &AssetPin, allow: bool, waits: bool) -> wire::AssistFile {
@@ -437,9 +410,31 @@ fn file_of(asset: &AssetPin, allow: bool, waits: bool) -> wire::AssistFile {
     }
 }
 
+type FileStamp = (u64, std::time::SystemTime);
+type BundleStamp = Vec<(std::path::PathBuf, Option<FileStamp>)>;
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let file = fs::metadata(path).ok()?;
+    Some((file.len(), file.modified().ok()?))
+}
+fn bundle_stamp(dir: &Path, bundle: &ActiveBundlePointer) -> BundleStamp {
+    bundle
+        .digests()
+        .iter()
+        .map(|d| {
+            let p = asset::digest_path(dir, d);
+            let stamp = file_stamp(&p);
+            (p, stamp)
+        })
+        .collect()
+}
+
 /// Core state remembered between `AssistPlanRequest`, `AssistFinishedRequest`, and `AssistOpenedRequest`.
 #[derive(Default)]
 pub struct State {
+    lifecycle: Mutex<()>,
+    corrupt: Mutex<BTreeMap<std::path::PathBuf, FileStamp>>,
+    unhealthy: Mutex<BTreeSet<BundleStamp>>,
+    at_process_start: OnceLock<Option<ActiveBundlePointer>>,
     cellular_ok: AtomicBool,
     reload_pending: AtomicBool,
     models_dir: Mutex<String>,
@@ -448,6 +443,8 @@ pub struct State {
 impl State {
     pub fn set_dir(&self, dir: &str) {
         if !dir.is_empty() {
+            self.at_process_start
+                .get_or_init(|| read_active_pointer(Path::new(dir)));
             *self
                 .models_dir
                 .lock()
@@ -490,48 +487,35 @@ impl State {
     ) -> wire::AssistPlan {
         self.set_dir(models_dir);
         let dir = Path::new(models_dir);
-        let on_disk = scan_digests(dir);
+        let mut on_disk = scan_digests(dir);
+        super::locked(&self.corrupt).retain(|path, stamp| {
+            if file_stamp(path) != Some(*stamp) {
+                return false;
+            }
+            if path.parent() == Some(dir)
+                && let Some(digest) = path.file_stem().and_then(|s| s.to_str())
+            {
+                on_disk.remove(digest);
+            }
+            true
+        });
         let pointer = read_active_pointer(dir);
         let retained = retained_digests(pointer.as_ref());
         let transition: BundlePlan = plan_bundle_transition(target, &on_disk, &retained);
 
-        let active_usable = pointer.as_ref().is_some_and(|p| {
-            on_disk.contains(&p.base_sha256) && on_disk.contains(&p.mmproj_sha256)
-        });
-        let compat_on_disk = compatible
-            .iter()
-            .find(|c| on_disk.contains(&c.base.sha256) && on_disk.contains(&c.mmproj.sha256));
-
-        let (stand, load_path, update_needed) = if transition.ready {
-            (
-                wire::AssistStand::UseCurrent,
-                asset::digest_path(dir, &target.base.sha256)
-                    .to_string_lossy()
-                    .into_owned(),
-                false,
-            )
-        } else if active_usable {
-            let base = &pointer.as_ref().expect("checked").base_sha256;
-            (
-                wire::AssistStand::UsePrevious,
-                asset::digest_path(dir, base).to_string_lossy().into_owned(),
-                false,
-            )
-        } else if let Some(compat) = compat_on_disk {
-            (
-                wire::AssistStand::UsePrevious,
-                asset::digest_path(dir, &compat.base.sha256)
-                    .to_string_lossy()
-                    .into_owned(),
-                false,
-            )
-        } else {
-            (
-                wire::AssistStand::NeedsModel,
-                String::new(),
-                !on_disk.is_empty(),
-            )
+        let current = from_spec(target);
+        let selected = candidates(target, pointer.as_ref(), compatible, true)
+            .into_iter()
+            .find(|p| {
+                p.digests().is_subset(&on_disk)
+                    && !super::locked(&self.unhealthy).contains(&bundle_stamp(dir, p))
+            });
+        let stand = match &selected {
+            Some(p) if p.same_assets(&current) => wire::AssistStand::UseCurrent,
+            Some(_) => wire::AssistStand::UsePrevious,
+            None => wire::AssistStand::NeedsModel,
         };
+        let update_needed = selected.is_none() && !on_disk.is_empty();
 
         let delete: Vec<String> = if transition.ready {
             transition
@@ -551,26 +535,17 @@ impl State {
 
         let mut plan = wire::AssistPlan {
             stand: stand as i32,
-            load_path,
             offer: offer as i32,
             offer_bytes,
             delete,
-            fetch: Vec::new(),
-            refusal: wire::AssistPlanRefusal::Unspecified as i32,
-            need_bytes: 0,
-            free_bytes: 0,
-            reload: false,
             update_needed,
+            ..Default::default()
         };
+        set_paths(&mut plan, selected.as_ref(), dir);
 
-        let wants_fetch = matches!(
-            intent,
-            wire::AssistIntent::Download | wire::AssistIntent::Update
-        ) && !transition.fetch.is_empty();
-        if !wants_fetch {
+        if transition.fetch.is_empty() {
             return plan;
         }
-
         if facts.too_little_memory() {
             plan.refusal = wire::AssistPlanRefusal::NoMemory as i32;
             return plan;
@@ -579,6 +554,12 @@ impl State {
             plan.refusal = wire::AssistPlanRefusal::NoSpace as i32;
             plan.need_bytes = transition.fetch_bytes;
             plan.free_bytes = facts.free_bytes;
+            return plan;
+        }
+        if !matches!(
+            intent,
+            wire::AssistIntent::Download | wire::AssistIntent::Update
+        ) {
             return plan;
         }
         let allow = match data {
@@ -620,9 +601,7 @@ impl State {
         )
     }
 
-    /// Handles `AssistFinishedRequest`: activates bundle if all digests are present and verified,
-    /// deferring reload if a turn is currently running.
-    #[must_use]
+    /// Rechecks a completed download. A running generation retains both its engine and the rollback.
     pub fn finished(
         &self,
         ok: bool,
@@ -630,42 +609,47 @@ impl State {
         facts: &Facts,
         turn_running: bool,
         host: &ModelHost,
-    ) -> wire::AssistPlan {
+    ) -> Result<wire::AssistPlan, String> {
         self.set_dir(models_dir);
         let target = asset::current_bundle();
-        let compat = asset::compatible_bundles();
+        let compatible = asset::compatible_bundles();
         let mut plan = self.plan_for_spec(
             target,
-            compat,
+            compatible,
             models_dir,
             facts,
             wire::AssistIntent::Status,
             Data::Keep,
         );
-        if ok && plan.offer == wire::AssistOffer::Unspecified as i32 {
-            let dir = Path::new(models_dir);
-            if let Ok(active) = activate_bundle(dir, target, compat, host) {
-                let reload_now = self.mark_reload_pending(turn_running);
-                plan.reload = reload_now;
-                plan.load_path = if reload_now {
-                    asset::digest_path(dir, &active.base_sha256)
-                        .to_string_lossy()
-                        .into_owned()
-                } else {
-                    String::new()
-                };
-            }
+        if !ok || plan.offer != wire::AssistOffer::Unspecified as i32 {
+            return Ok(plan);
         }
-        plan
+        if !self.mark_reload_pending(turn_running) {
+            set_paths(&mut plan, None, Path::new(models_dir));
+            plan.delete.clear();
+            return Ok(plan);
+        }
+        let _guard = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let dir = Path::new(models_dir);
+        let selected = activate_with_state(dir, target, compatible, host, Some(self))?;
+        plan = self.plan_for_spec(
+            target,
+            compatible,
+            models_dir,
+            facts,
+            wire::AssistIntent::Status,
+            Data::Keep,
+        );
+        set_paths(&mut plan, Some(&selected), dir);
+        plan.reload = true;
+        Ok(plan)
     }
 
-    /// Handles `AssistOpenedRequest`: marks cold reopen (releasing prior rollback bundle) and
-    /// drains any deferred reload.
-    #[must_use]
+    /// Reports an eligible reload. Merely opening a screen cannot release the rollback bundle.
     pub fn opened(&self, models_dir: &str, turn_running: bool) -> wire::AssistPlan {
-        self.set_dir(models_dir);
-        let dir = Path::new(models_dir);
-        let _ = mark_cold_reopen(dir);
         let mut plan = self.plan(
             models_dir,
             &Facts::default(),
@@ -673,211 +657,86 @@ impl State {
             Data::Keep,
         );
         plan.reload = self.take_reload(turn_running);
-        if !plan.reload {
-            plan.load_path = String::new();
+        if plan.reload {
+            set_paths(
+                &mut plan,
+                Some(&from_spec(asset::current_bundle())),
+                Path::new(models_dir),
+            );
         }
         plan
     }
-}
 
-// ---------------------------------------------------------------------------
-// Self-contained FIPS 180-4 SHA-256 (avoids adding `sha2` crate dependency).
-// ---------------------------------------------------------------------------
-
-const K: [u32; 64] = [
-    0x428a_2f98,
-    0x7137_4491,
-    0xb5c0_fbcf,
-    0xe9b5_dba5,
-    0x3956_c25b,
-    0x59f1_11f1,
-    0x923f_82a4,
-    0xab1c_5ed5,
-    0xd807_aa98,
-    0x1283_5b01,
-    0x2431_85be,
-    0x550c_7dc3,
-    0x72be_5d74,
-    0x80de_b1fe,
-    0x9bdc_06a7,
-    0xc19b_f174,
-    0xe49b_69c1,
-    0xefbe_4786,
-    0x0fc1_9dc6,
-    0x240c_a1cc,
-    0x2de9_2c6f,
-    0x4a74_84aa,
-    0x5cb0_a9dc,
-    0x76f9_88da,
-    0x983e_5152,
-    0xa831_c66d,
-    0xb003_27c8,
-    0xbf59_7fc7,
-    0xc6e0_0bf3,
-    0xd5a7_9147,
-    0x06ca_6351,
-    0x1429_2967,
-    0x27b7_0a85,
-    0x2e1b_2138,
-    0x4d2c_6dfc,
-    0x5338_0d13,
-    0x650a_7354,
-    0x766a_0abb,
-    0x81c2_c92e,
-    0x9272_2c85,
-    0xa2bf_e8a1,
-    0xa81a_664b,
-    0xc24b_8b70,
-    0xc76c_51a3,
-    0xd192_e819,
-    0xd699_0624,
-    0xf40e_3585,
-    0x106a_a070,
-    0x19a4_c116,
-    0x1e37_6c08,
-    0x2748_774c,
-    0x34b0_bcb5,
-    0x391c_0cb3,
-    0x4ed8_aa4a,
-    0x5b9c_ca4f,
-    0x682e_6ff3,
-    0x748f_82ee,
-    0x78a5_636f,
-    0x84c8_7814,
-    0x8cc7_0208,
-    0x90be_fffa,
-    0xa450_6ceb,
-    0xbef9_a3f7,
-    0xc671_78f2,
-];
-
-struct Sha256 {
-    state: [u32; 8],
-    buf: [u8; 64],
-    buf_len: usize,
-    total_bits: u64,
-}
-
-impl Sha256 {
-    const fn new() -> Self {
-        Self {
-            state: [
-                0x6a09_e667,
-                0xbb67_ae85,
-                0x3c6e_f372,
-                0xa54f_f53a,
-                0x510e_527f,
-                0x9b05_688c,
-                0x1f83_d9ab,
-                0x5be0_cd19,
-            ],
-            buf: [0; 64],
-            buf_len: 0,
-            total_bits: 0,
+    pub(super) fn load(
+        &self,
+        host: &ModelHost,
+        asked: centraid_assist::model::BundlePaths,
+    ) -> Result<centraid_assist::model::BundlePaths, String> {
+        let directory = self
+            .models_dir
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let dir = Path::new(&directory);
+        if directory.is_empty() || asked.base_path.parent() != Some(dir) {
+            return host
+                .load(asked.clone())
+                .map(|_| asked)
+                .map_err(|e| e.to_string());
         }
+        self.load_managed(
+            dir,
+            asset::current_bundle(),
+            asset::compatible_bundles(),
+            host,
+            asked,
+        )
     }
 
-    fn compress(&mut self, block: &[u8; 64]) {
-        let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                block[i * 4],
-                block[i * 4 + 1],
-                block[i * 4 + 2],
-                block[i * 4 + 3],
-            ]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        for (slot, delta) in self.state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-            *slot = slot.wrapping_add(delta);
-        }
-    }
-
-    fn update(&mut self, mut data: &[u8]) {
-        self.total_bits = self.total_bits.wrapping_add((data.len() as u64) * 8);
-        if self.buf_len > 0 {
-            let take = (64 - self.buf_len).min(data.len());
-            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
-            self.buf_len += take;
-            data = &data[take..];
-            if self.buf_len == 64 {
-                let block = self.buf;
-                self.compress(&block);
-                self.buf_len = 0;
-            }
-        }
-        while data.len() >= 64 {
-            let mut block = [0u8; 64];
-            block.copy_from_slice(&data[..64]);
-            self.compress(&block);
-            data = &data[64..];
-        }
-        if !data.is_empty() {
-            self.buf[..data.len()].copy_from_slice(data);
-            self.buf_len = data.len();
-        }
-    }
-
-    fn finalize_hex(mut self) -> String {
-        let mut pad = [0u8; 64];
-        pad[0] = 0x80;
-        let pad_len = if self.buf_len < 56 {
-            56 - self.buf_len
-        } else {
-            120 - self.buf_len
-        };
-        let total = self.total_bits;
-        self.update(&pad[..pad_len.min(64)]);
-        if pad_len > 64 {
-            self.update(&[0u8; 64][..pad_len - 64]);
-        }
-        let len_bytes = total.to_be_bytes();
-        // Append bit length without altering total_bits.
-        self.buf[56..64].copy_from_slice(&len_bytes);
-        let block = self.buf;
-        self.compress(&block);
-        let mut out = [0u8; 32];
-        for (i, word) in self.state.iter().enumerate() {
-            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-        }
-        hex::encode(out)
+    fn load_managed(
+        &self,
+        dir: &Path,
+        target: &BundleSpec,
+        compatible: &[BundleSpec],
+        host: &ModelHost,
+        asked: centraid_assist::model::BundlePaths,
+    ) -> Result<centraid_assist::model::BundlePaths, String> {
+        let _guard = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let prior = read_active_pointer(dir);
+        let paths = |p: &ActiveBundlePointer| p.to_bundle_paths(dir, asked.kv_cache_dir.clone());
+        let prefer_existing = prior.as_ref().is_some_and(|p| paths(p) == asked);
+        let selected = choose_bundle(
+            dir,
+            target,
+            prior.as_ref(),
+            compatible,
+            prefer_existing,
+            Some(self),
+            |candidate| {
+                host.load_verified(paths(candidate))
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            },
+        )?;
+        let confirmed_cold = prior.as_ref().is_some_and(|current| {
+            self.at_process_start
+                .get()
+                .and_then(Option::as_ref)
+                .is_some_and(|saved| saved.same_assets(current))
+        });
+        let actual = paths(&selected);
+        commit_pointer(dir, prior.as_ref(), selected, confirmed_cold)?;
+        Ok(actual)
     }
 }
 
 /// Computes lowercase hex SHA-256 of an in-memory byte slice.
 #[must_use]
 pub fn sha256_bytes(data: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(data);
-    h.finalize_hex()
+    hex::encode(Sha256::digest(data))
 }
 
 /// Computes lowercase hex SHA-256 of a file on disk using buffered streaming reads.
@@ -895,7 +754,7 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
         }
         h.update(&buf[..n]);
     }
-    Ok(h.finalize_hex())
+    Ok(hex::encode(h.finalize()))
 }
 
 #[cfg(test)]
@@ -911,20 +770,38 @@ mod tests {
 
     struct StubModel {
         has_adapter: bool,
+        blind: bool,
         fail_with_adapter: bool,
     }
 
     impl Model for StubModel {
         fn generate(
             &self,
-            _request: &GenerateRequest,
+            request: &GenerateRequest,
             _on_token: &mut dyn FnMut(&str),
         ) -> Result<GenerateOutput, ModelError> {
             if self.has_adapter && self.fail_with_adapter {
                 return Err(ModelError::Engine("bad adapter weights".to_owned()));
             }
             Ok(GenerateOutput {
-                text: "ok".to_owned(),
+                text: match &request.vision {
+                    None => "query [task()]",
+                    Some(_) if self.blind => "red",
+                    Some(v)
+                        if v.bytes.as_slice()
+                            == include_bytes!("../../../assist/src/fixtures/red.png") =>
+                    {
+                        "red"
+                    }
+                    Some(v)
+                        if v.bytes.as_slice()
+                            == include_bytes!("../../../assist/src/fixtures/blue.png") =>
+                    {
+                        "blue"
+                    }
+                    Some(_) => return Err(ModelError::Engine("Unexpected vision probe".into())),
+                }
+                .to_owned(),
                 decision_prob: Some(0.99),
                 tokens_generated: 1,
             })
@@ -947,6 +824,11 @@ mod tests {
         fn load(&self, paths: &BundlePaths) -> Result<EngineHandle, ModelError> {
             Ok(Arc::new(StubModel {
                 has_adapter: paths.adapter_path.is_some(),
+                blind: paths
+                    .mmproj_path
+                    .as_deref()
+                    .and_then(|p| fs::read(p).ok())
+                    .is_some_and(|data| data == b"blind-projector"),
                 fail_with_adapter: self.fail_with_adapter,
             }))
         }
@@ -1074,7 +956,17 @@ mod tests {
         );
 
         // After cold reopen, superseded old_adapter appears in AssistPlan.delete.
-        mark_cold_reopen(dir.path()).expect("marks cold reopen");
+        let restarted = State::default();
+        restarted.set_dir(dir.path().to_str().unwrap());
+        restarted
+            .load_managed(
+                dir.path(),
+                &b2,
+                &[],
+                &host,
+                active2.to_bundle_paths(dir.path(), None),
+            )
+            .expect("health-checked cold load");
         let after_reopen = state.plan_for_spec(
             &b2,
             &[],
@@ -1087,6 +979,59 @@ mod tests {
             after_reopen.delete,
             vec![asset::digest_file_name(&old_adapter.sha256)]
         );
+    }
+
+    #[test]
+    fn a_verified_prior_survives_a_failed_cold_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = write_asset(dir.path(), b"base");
+        let old = make_bundle(
+            base.clone(),
+            write_asset(dir.path(), b"old-projector"),
+            None,
+        );
+        let next = make_bundle(base, write_asset(dir.path(), b"new-projector"), None);
+        let host = ModelHost::new(Box::new(StubLoader {
+            fail_with_adapter: false,
+        }));
+        let first = activate_bundle(dir.path(), &old, &[], &host).unwrap();
+        let update = activate_bundle(dir.path(), &next, &[], &host).unwrap();
+        assert!(update.prior.is_some());
+        let state = State::default();
+        state.opened(dir.path().to_str().unwrap(), false);
+        assert!(read_active_pointer(dir.path()).unwrap().prior.is_some());
+        fs::write(
+            asset::digest_path(dir.path(), &next.mmproj.sha256),
+            b"damaged after activation",
+        )
+        .unwrap();
+        let actual = state
+            .load_managed(
+                dir.path(),
+                &next,
+                &[],
+                &host,
+                update.to_bundle_paths(dir.path(), None),
+            )
+            .unwrap();
+        assert_eq!(actual, first.to_bundle_paths(dir.path(), None));
+        let selected = read_active_pointer(dir.path()).unwrap();
+        assert!(selected.same_assets(&first) && selected.cold_reopened && selected.prior.is_none());
+    }
+
+    #[test]
+    fn an_engine_without_visual_discrimination_never_becomes_active() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = make_bundle(
+            write_asset(dir.path(), b"base"),
+            write_asset(dir.path(), b"blind-projector"),
+            None,
+        );
+        let host = ModelHost::new(Box::new(StubLoader {
+            fail_with_adapter: false,
+        }));
+        assert!(activate_bundle(dir.path(), &bad, &[], &host).is_err());
+        assert!(read_active_pointer(dir.path()).is_none());
     }
 
     #[test]

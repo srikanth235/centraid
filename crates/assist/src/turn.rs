@@ -2,13 +2,15 @@ use std::collections::BTreeMap;
 
 use crate::escape;
 use crate::grammar::compile_provenance_gbnf_with_state;
-use crate::ground::{GroundedTurn, PreGrounder};
+use crate::ground::{CeixHit, GroundedTurn, PreGrounder, ScreenFocus};
 use crate::ir::{
     ActCall, AstGuard, ChatCall, Handle, IntentIr, ParsedTurn, QueryCall, ResolvedWrite, SlotValue,
     parse_ir, resolve_partial_ir,
 };
 use crate::manifest::CatalogManifest;
-use crate::model::{CancelFlag, GenerateRequest, LoraMode, Model, ModelError, VisionInput};
+use crate::model::{
+    CancelFlag, GenerateOutput, GenerateRequest, LoraMode, Model, ModelError, VisionInput,
+};
 use crate::result::{CARD_CAP, Card, Chip, ChipKind, Guide};
 use crate::state::{EntityHandle, PendingProposal, SessionState, WorkingSet, static_system_prefix};
 
@@ -62,6 +64,8 @@ pub struct QueryResult {
     pub working_set: WorkingSet,
     pub cards: Vec<Card>,
     pub has_more: bool,
+    pub summary: Option<String>,
+    pub next_page_count: Option<usize>,
 }
 
 pub trait VaultDoor: Send + Sync {
@@ -84,6 +88,44 @@ pub trait VaultDoor: Send + Sync {
     /// Returns an error if the query cannot be executed.
     fn execute_query(&self, query: &QueryCall, tz: &str) -> Result<QueryResult, String>;
 
+    /// Resolves navigation and set references against this session's working sets.
+    ///
+    /// # Errors
+    /// Returns the vault's query error.
+    fn execute_scoped_query(
+        &self,
+        query: &QueryCall,
+        _state: &SessionState,
+        tz: &str,
+    ) -> Result<QueryResult, String> {
+        self.execute_query(query, tz)
+    }
+
+    /// Obtains permitted index hits and current focus for this turn.
+    ///
+    /// # Errors
+    /// Returns an error if the vault cannot be read.
+    fn grounding(
+        &self,
+        _text: &str,
+        _state: &SessionState,
+    ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
+        Ok((Vec::new(), None))
+    }
+
+    /// Reads a bounded page of actual rows for grounded free-form answers.
+    ///
+    /// # Errors
+    /// Returns an error when the context was removed or cannot be read.
+    fn grounded_cards(
+        &self,
+        _context: &Handle,
+        _state: &SessionState,
+        _tz: &str,
+    ) -> Result<Vec<Card>, String> {
+        Err("The referenced items are unavailable.".to_owned())
+    }
+
     /// Revalidates entity handles in the salience ring against SQLite at turn start, marking
     /// deleted/trashed rows with `deleted = true`.
     fn revalidate_entities(&self, entities: &mut [EntityHandle]);
@@ -101,6 +143,12 @@ impl TurnEngine {
             grounder: PreGrounder::new(),
             catalog,
         }
+    }
+
+    #[must_use]
+    pub fn compiled() -> &'static Self {
+        static ENGINE: std::sync::OnceLock<TurnEngine> = std::sync::OnceLock::new();
+        ENGINE.get_or_init(|| Self::new(CatalogManifest::compiled()))
     }
 
     #[must_use]
@@ -125,59 +173,138 @@ impl TurnEngine {
         cancel: CancelFlag,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
+        let mut staged = state.clone();
+        let outcome = self.compile_turn(
+            model,
+            door,
+            &mut staged,
+            user_text,
+            ocr_lines,
+            vision,
+            tz,
+            cancel.clone(),
+            on_event,
+        )?;
+        if cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
+        }
+        if let TurnOutcome::Answered { text, .. } = &outcome {
+            staged.record_turn(user_text, text);
+            *state = staged;
+        }
+        Ok(outcome)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_turn(
+        &self,
+        model: &dyn Model,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        user_text: &str,
+        ocr_lines: &[String],
+        vision: Option<VisionInput>,
+        tz: &str,
+        cancel: CancelFlag,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> Result<TurnOutcome, ModelError> {
+        if cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
+        }
         door.revalidate_entities(&mut state.salience_ring);
         state.retain_ocr(ocr_lines);
 
-        let grounded = self.grounder.ground_with_catalog(
+        if let Some(capacity) = model.context_capacity() {
+            let inputs = std::iter::once(user_text).chain(
+                state
+                    .ocr_retention
+                    .iter()
+                    .flat_map(|r| r.lines.iter().map(String::as_str)),
+            );
+            if inputs.clone().map(str::len).sum::<usize>() > capacity {
+                let tokens = inputs
+                    .filter_map(|input| model.token_count(input))
+                    .try_fold(0usize, |n, count| {
+                        n.checked_add(count).filter(|total| *total <= capacity)
+                    });
+                if tokens.is_none() {
+                    return Err(ModelError::TooLong);
+                }
+            }
+        }
+        let (hits, focus) = match door.grounding(user_text, state) {
+            Ok(context) => context,
+            Err(detail) => {
+                return Ok(TurnOutcome::Refused {
+                    reason: "grounding_failed".to_owned(),
+                    detail,
+                });
+            }
+        };
+        let mut grounded = self.grounder.ground_for_model(
             user_text,
             ocr_lines,
             state,
             &self.catalog,
-            &[],
-            None,
+            &hits,
+            focus.as_ref(),
             tz,
-            None,
+            model,
         );
+        if model.token_count("").is_some() {
+            let _ = grounded.fit_token_budget_for_input(
+                state,
+                &self.catalog,
+                vision.is_some(),
+                |text| model.token_count(text).unwrap_or(usize::MAX),
+            );
+        }
+        state.set_visible_entities(grounded.entities.clone());
         let grammar = compile_provenance_gbnf_with_state(&grounded, &self.catalog, state);
+        let lora_mode = if model.has_adapter() {
+            LoraMode::On
+        } else {
+            LoraMode::Off
+        };
         let request = GenerateRequest {
             static_prefix: static_system_prefix().to_owned(),
-            dynamic_prompt: grounded.render_dynamic_prompt_with_state(state, &self.catalog),
+            dynamic_prompt: grounded.render_for_input(state, &self.catalog, vision.is_some()),
             gbnf_grammar: Some(grammar),
-            lora_mode: if model.has_adapter() {
-                LoraMode::On
-            } else {
-                LoraMode::Off
-            },
-            kv_cartridge: None,
+            lora_mode,
+            kv_cartridge: model.cartridge_key(static_system_prefix(), lora_mode),
             vision,
             max_tokens: 64,
             stop: vec!["<|im_end|>".to_owned()],
             cancel: cancel.clone(),
         };
 
-        let (first_parsed, first_prob) = match Self::generate_and_parse(model, &request)? {
-            Ok((parsed, prob)) => (parsed, prob),
-            Err(detail) => {
-                return Ok(TurnOutcome::Refused {
-                    reason: "unparsable".to_owned(),
-                    detail,
-                });
+        let first = model.generate(&request, &mut |_| {})?;
+        let mut generations = vec![first];
+        if generations[0]
+            .decision_prob
+            .is_some_and(|p| p < BEAM_PROB_THRESHOLD)
+            && let Some(next) = model.alternate(&request)?
+        {
+            generations.push(next);
+        }
+        let mut candidates = Vec::new();
+        let mut diagnostic = String::new();
+        for generation in generations {
+            match Self::parse_generation(generation) {
+                Ok((parsed, probability)) => {
+                    candidates.push((parsed, probability.unwrap_or_default()))
+                }
+                Err(error) => diagnostic = error,
             }
-        };
-
-        let chosen = if first_prob.is_some_and(|p| p < BEAM_PROB_THRESHOLD) {
-            let mut candidates = vec![(first_parsed, first_prob.unwrap_or(0.5))];
-            if let Ok((second_parsed, second_prob)) = Self::generate_and_parse(model, &request)? {
-                candidates.push((second_parsed, second_prob.unwrap_or(0.5)));
-            }
-            if let Some(best_idx) = AstGuard::pick_best_beam(&candidates, &grounded) {
-                candidates.swap_remove(best_idx).0
-            } else {
-                candidates.swap_remove(0).0
-            }
-        } else {
-            first_parsed
-        };
+        }
+        if candidates.is_empty() {
+            return Ok(TurnOutcome::Refused {
+                reason: "unparsable".to_owned(),
+                detail: diagnostic,
+            });
+        }
+        let best = AstGuard::pick_best_beam(&candidates, &grounded).unwrap_or(0);
+        let chosen = candidates.swap_remove(best).0;
 
         if let Err(err) = AstGuard::check(&chosen.ir) {
             return Ok(TurnOutcome::Refused {
@@ -186,9 +313,23 @@ impl TurnEngine {
             });
         }
 
-        self.dispatch_parsed(
-            chosen, &grounded, model, door, state, user_text, tz, cancel, on_event,
-        )
+        let next_focus = grounded.date_anchor(&chosen.ir);
+        let outcome = self.dispatch_parsed(
+            chosen,
+            &grounded,
+            model,
+            door,
+            state,
+            user_text,
+            tz,
+            request.vision,
+            cancel,
+            on_event,
+        )?;
+        if let Some(date) = next_focus {
+            state.date_focus = Some(date);
+        }
+        Ok(outcome)
     }
 
     /// Handles a 0-ms quick-tap chip (`ResolveSlot`, `ShowMore`, `OpenRoute`) without invoking the LLM.
@@ -201,24 +342,33 @@ impl TurnEngine {
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
         match chip.kind {
-            ChipKind::ResolveSlot => self.apply_draft_chip(chip, door, state, tz, on_event),
+            ChipKind::ResolveSlot => {
+                let mut staged = state.clone();
+                let outcome = self.apply_draft_chip(chip, door, &mut staged, tz, on_event);
+                if let TurnOutcome::Answered { text, .. } = &outcome {
+                    staged.replace_recent_reply(text);
+                    *state = staged;
+                }
+                outcome
+            }
             ChipKind::ShowMore => self.advance_working_set(chip, door, state, tz, on_event),
             ChipKind::OpenRoute => {
-                let guide = self
+                let Some(route) = self
                     .catalog
                     .guides
                     .iter()
                     .find(|g| g.route == chip.payload || g.id == chip.payload)
-                    .map(|g| Guide {
-                        id: g.id.clone(),
-                        title: g.title.clone(),
-                        route: g.route.clone(),
-                    })
-                    .unwrap_or_else(|| Guide {
-                        id: chip.id.clone(),
-                        title: chip.label.clone(),
-                        route: chip.payload.clone(),
-                    });
+                else {
+                    return TurnOutcome::Refused {
+                        reason: "unknown_guide".to_owned(),
+                        detail: "That screen is unavailable.".to_owned(),
+                    };
+                };
+                let guide = Guide {
+                    id: route.id.clone(),
+                    title: route.title.clone(),
+                    route: route.route.clone(),
+                };
                 TurnOutcome::Answered {
                     text: format!("Open {}.", guide.title),
                     cards: Vec::new(),
@@ -256,13 +406,9 @@ impl TurnEngine {
     }
 
     // Single unescape-before-parse site enforced by `tests/unescape_guard.rs`.
-    fn generate_and_parse(
-        model: &dyn Model,
-        request: &GenerateRequest,
-    ) -> Result<Result<(ParsedTurn, Option<f32>), String>, ModelError> {
-        let generated = model.generate(request, &mut |_| {})?;
+    fn parse_generation(generated: GenerateOutput) -> Result<(ParsedTurn, Option<f32>), String> {
         let unescaped = escape::unescape(&generated.text);
-        Ok(parse_ir(&unescaped).map(|parsed| (parsed, generated.decision_prob)))
+        parse_ir(&unescaped).map(|parsed| (parsed, generated.decision_prob))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -275,6 +421,7 @@ impl TurnEngine {
         state: &mut SessionState,
         user_text: &str,
         tz: &str,
+        vision: Option<VisionInput>,
         cancel: CancelFlag,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
@@ -292,9 +439,13 @@ impl TurnEngine {
                     });
                 }
                 if is_retract_pending(&calls) {
-                    state.retract_pending();
+                    if !state.retract_pending() {
+                        return Ok(TurnOutcome::Refused {
+                            reason: "no_pending_change".to_owned(),
+                            detail: "There is no change to cancel.".to_owned(),
+                        });
+                    }
                     let text = "Cancelled the pending change.".to_owned();
-                    state.record_turn(user_text, &text);
                     return Ok(TurnOutcome::Answered {
                         text,
                         cards: Vec::new(),
@@ -304,15 +455,44 @@ impl TurnEngine {
                     });
                 }
 
-                let effective_calls = merge_pending_revision(&calls, state);
+                if calls.len() == 1 && calls[0].op == "undo" {
+                    if state.last_undo_calls.is_empty()
+                        || !matches!(
+                            calls[0].slots.get("id"),
+                            Some(SlotValue::Handle(Handle::Undo(_)))
+                        )
+                    {
+                        return Ok(TurnOutcome::Refused {
+                            reason: "undo_unavailable".to_owned(),
+                            detail: "There is no change to undo.".to_owned(),
+                        });
+                    }
+                    return Ok(self.preview_write(
+                        state.last_undo_calls.clone(),
+                        door,
+                        state,
+                        tz,
+                        on_event,
+                    ));
+                }
+                let effective_calls = match merge_pending_revision(&calls, state) {
+                    Ok(calls) => calls,
+                    Err(detail) => {
+                        return Ok(TurnOutcome::Refused {
+                            reason: "ambiguous_revision".to_owned(),
+                            detail,
+                        });
+                    }
+                };
                 match resolve_partial_ir(&effective_calls, grounded, state, &self.catalog) {
                     ResolvedWrite::Draft {
                         draft,
                         chips,
                         question,
                     } => {
+                        state.pending_proposal = None;
                         state.pending_draft = Some(draft);
-                        state.record_turn(user_text, &question);
+                        state.draft_choices.clone_from(&chips);
                         Ok(TurnOutcome::Answered {
                             text: question,
                             cards: Vec::new(),
@@ -322,21 +502,33 @@ impl TurnEngine {
                         })
                     }
                     ResolvedWrite::Complete { calls: resolved } => {
-                        Ok(self.preview_write(resolved, door, state, user_text, tz, on_event))
+                        Ok(self.preview_write(resolved, door, state, tz, on_event))
                     }
                 }
             }
-            IntentIr::Query(query) => {
+            IntentIr::Query(mut query) => {
                 if query.kind == "locker" || query.kind == "locker_item" {
                     return Ok(self.locker_wall_outcome());
                 }
-                Ok(self.run_query(&query, door, state, user_text, tz, on_event))
+                for value in query.filters.values_mut() {
+                    if let SlotValue::Handle(h) = value {
+                        *value = crate::ir::substitute_handle(h, grounded, state);
+                    }
+                }
+                Ok(self.run_query(&query, door, state, tz, on_event))
             }
             IntentIr::Guide(guide_call) => {
-                let title = self
+                let Some(known) = self
                     .catalog
                     .guide(&guide_call.id)
-                    .map_or_else(|| guide_call.id.clone(), |g| g.title.clone());
+                    .filter(|guide| guide.route == guide_call.route)
+                else {
+                    return Ok(TurnOutcome::Refused {
+                        reason: "unknown_guide".to_owned(),
+                        detail: "That screen is unavailable.".to_owned(),
+                    });
+                };
+                let title = known.title.clone();
                 let guide = Guide {
                     id: guide_call.id.clone(),
                     title: title.clone(),
@@ -349,7 +541,6 @@ impl TurnEngine {
                     payload: guide.route.clone(),
                 };
                 let text = format!("Open {title} to continue.");
-                state.record_turn(user_text, &text);
                 Ok(TurnOutcome::Answered {
                     text,
                     cards: Vec::new(),
@@ -358,9 +549,18 @@ impl TurnEngine {
                     pending: None,
                 })
             }
-            IntentIr::Chat(chat_call) => {
-                self.run_chat(&chat_call, model, state, user_text, cancel, on_event)
-            }
+            IntentIr::Chat(chat_call) => self.run_chat(
+                &chat_call,
+                model,
+                door,
+                state,
+                user_text,
+                &grounded.ocr_lines,
+                tz,
+                vision,
+                cancel,
+                on_event,
+            ),
         }
     }
 
@@ -369,7 +569,6 @@ impl TurnEngine {
         calls: Vec<ActCall>,
         door: &dyn VaultDoor,
         state: &mut SessionState,
-        user_text: &str,
         tz: &str,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
@@ -391,11 +590,9 @@ impl TurnEngine {
                     preview.summary_lines.join("\n")
                 };
                 state.pending_draft = None;
+                state.draft_choices.clear();
                 state.pending_proposal = Some(preview.proposal.clone());
                 on_event(TurnEvent::Pending(preview.proposal.clone()));
-                if !user_text.is_empty() {
-                    state.record_turn(user_text, &text);
-                }
                 TurnOutcome::Answered {
                     text,
                     cards: Vec::new(),
@@ -416,7 +613,6 @@ impl TurnEngine {
         query: &QueryCall,
         door: &dyn VaultDoor,
         state: &mut SessionState,
-        user_text: &str,
         tz: &str,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
@@ -428,7 +624,7 @@ impl TurnEngine {
             app,
             op: query.kind.clone(),
         });
-        match door.execute_query(query, tz) {
+        match door.execute_scoped_query(query, state, tz) {
             Ok(result) => {
                 let total = result.working_set.total_count;
                 let kind = result.working_set.kind.clone();
@@ -448,6 +644,7 @@ impl TurnEngine {
                         deleted: false,
                     })
                     .collect();
+                state.visible_ids = visible.iter().map(|ent| ent.entity_id.clone()).collect();
                 if !visible.is_empty() {
                     state.set_visible_entities(visible);
                 }
@@ -455,18 +652,31 @@ impl TurnEngine {
                     on_event(TurnEvent::Cards(result.cards.clone()));
                 }
                 let mut chips = Vec::new();
-                if result.has_more {
+                if result.has_more
+                    && let Some(set) = state.working_set(&set_handle)
+                {
+                    let next = result.next_page_count.or_else(|| {
+                        (query.kind != "page").then(|| {
+                            total
+                                .saturating_sub(result.cards.len() as u64)
+                                .min(CARD_CAP as u64) as usize
+                        })
+                    });
+                    let label = match next {
+                        Some(1) => "Show 1 more result".to_owned(),
+                        Some(n) if n > 0 => format!("Show {n} more results"),
+                        _ => "Show more".to_owned(),
+                    };
                     chips.push(Chip {
-                        id: format!("show_more_{set_handle}"),
-                        label: "Show more".to_owned(),
+                        id: page_chip_id(set),
+                        label,
                         kind: ChipKind::ShowMore,
                         payload: set_handle,
                     });
                 }
-                let text = format!("Found {total} {kind} item(s).");
-                if !user_text.is_empty() {
-                    state.record_turn(user_text, &text);
-                }
+                let text = result
+                    .summary
+                    .unwrap_or_else(|| format!("Found {total} {}.", kind_label(&kind, total)));
                 TurnOutcome::Answered {
                     text,
                     cards: result.cards,
@@ -482,51 +692,76 @@ impl TurnEngine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_chat(
         &self,
         chat_call: &ChatCall,
         model: &dyn Model,
+        door: &dyn VaultDoor,
         state: &mut SessionState,
         user_text: &str,
+        ocr: &[String],
+        tz: &str,
+        vision: Option<VisionInput>,
         cancel: CancelFlag,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
-        let mut dynamic = String::new();
-        dynamic.push_str("<|im_start|>user\n");
-        if let Some(ctx) = &chat_call.context {
-            dynamic.push_str("CONTEXT: ");
-            match ctx {
-                Handle::Set(h) => {
-                    if let Some(set) = state.working_set(h) {
-                        dynamic.push_str(&escape::vault_text(&format!(
-                            "{} ({}, {} items)",
-                            set.handle, set.kind, set.total_count
-                        )));
-                    }
-                }
-                Handle::Entity(h) => {
-                    if let Some(ent) = state.salience_ring.iter().find(|e| e.handle == *h) {
-                        dynamic.push_str(&escape::vault_text(&format!(
-                            "{} ({}: {})",
-                            ent.handle, ent.kind, ent.title
-                        )));
-                    }
-                }
-                _ => {}
+        const PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely. For questions about their vault or image use only supplied facts, and say what is missing.\n<|im_end|>\n";
+        let mut dynamic = String::from("<|im_start|>user\n");
+        if vision.is_some() {
+            dynamic.push_str("<__media__>\n");
+        }
+        if !ocr.is_empty() {
+            dynamic.push_str("Recognized text:\n");
+            for line in ocr {
+                dynamic.push_str(&escape::vault_text(line));
+                dynamic.push('\n');
             }
-            dynamic.push('\n');
+        }
+        if let Some(ctx) = &chat_call.context {
+            let rows = match door.grounded_cards(ctx, state, tz) {
+                Ok(rows) => rows,
+                Err(detail) => {
+                    return Ok(TurnOutcome::Refused {
+                        reason: "context_unavailable".to_owned(),
+                        detail,
+                    });
+                }
+            };
+            if let Handle::Set(h) = ctx
+                && let Some(set) = state.working_set(h)
+            {
+                dynamic.push_str(&format!(
+                    "Matching rows: {}. Showing up to {}.\n",
+                    set.total_count, CARD_CAP
+                ));
+            }
+            for card in rows.iter().take(CARD_CAP) {
+                if matches!(card.entity.as_str(), "locker" | "locker_item") || card.app == "locker"
+                {
+                    return Ok(self.locker_wall_outcome());
+                }
+                for field in [&card.title, &card.subtitle, &card.meta, &card.qualifier] {
+                    if !field.is_empty() {
+                        let bounded: String = field.chars().take(180).collect();
+                        dynamic.push_str(&escape::vault_text(&bounded));
+                        dynamic.push(' ');
+                    }
+                }
+                dynamic.push('\n');
+            }
         }
         dynamic.push_str(&state.render_session_state());
         dynamic.push_str(&escape::vault_text(user_text));
-        dynamic.push_str("<|im_end|>\n<|im_start|>assistant\n");
+        dynamic.push_str(crate::state::ASSISTANT_START);
 
         let req = GenerateRequest {
-            static_prefix: "<|im_start|>system\nYou are Centraid Assist. Answer concisely using only grounded context.\n<|im_end|>\n".to_owned(),
+            static_prefix: PREFIX.to_owned(),
             dynamic_prompt: dynamic,
             gbnf_grammar: None,
             lora_mode: LoraMode::Off,
-            kv_cartridge: None,
-            vision: None,
+            kv_cartridge: model.cartridge_key(PREFIX, LoraMode::Off),
+            vision,
             max_tokens: 256,
             stop: vec!["<|im_end|>".to_owned()],
             cancel,
@@ -535,7 +770,6 @@ impl TurnEngine {
             on_event(TurnEvent::Token(tok.to_owned()));
         })?;
         let reply = out.text.trim().to_owned();
-        state.record_turn(user_text, &reply);
         Ok(TurnOutcome::Answered {
             text: reply,
             cards: Vec::new(),
@@ -553,6 +787,12 @@ impl TurnEngine {
         tz: &str,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
+        if !state.draft_choices.iter().any(|offered| offered == chip) {
+            return TurnOutcome::Refused {
+                reason: "stale_chip".to_owned(),
+                detail: "This choice is no longer available.".to_owned(),
+            };
+        }
         let Some(mut draft) = state.pending_draft.take() else {
             return TurnOutcome::Refused {
                 reason: "no_pending_draft".to_owned(),
@@ -581,29 +821,78 @@ impl TurnEngine {
             };
         };
 
-        if let Some(call) = draft.calls.get_mut(step_idx) {
-            let slot_val = if raw_val.starts_with("@e") {
-                SlotValue::Handle(Handle::Entity(raw_val.to_owned()))
-            } else if raw_val == "true" {
-                SlotValue::Bool(true)
-            } else if raw_val == "false" {
-                SlotValue::Bool(false)
-            } else {
-                SlotValue::Enum(raw_val.to_owned())
+        if !draft.missing_slots.iter().any(|missing| missing == lhs)
+            || step_idx >= draft.calls.len()
+        {
+            state.pending_draft = Some(draft);
+            return TurnOutcome::Refused {
+                reason: "stale_chip".to_owned(),
+                detail: "This choice is no longer needed.".to_owned(),
             };
-            call.slots.insert(slot_name.to_owned(), slot_val);
-            draft.missing_slots.retain(|m| m != lhs);
         }
+        let slot_val = if let Some(id) = raw_val.strip_prefix("entity:") {
+            let mut entity = EntityHandle {
+                handle: String::new(),
+                kind: String::new(),
+                entity_id: id.to_owned(),
+                title: chip.label.clone(),
+                exact: false,
+                last_committed: false,
+                deleted: false,
+            };
+            door.revalidate_entities(std::slice::from_mut(&mut entity));
+            if entity.deleted {
+                state.pending_draft = Some(draft);
+                return TurnOutcome::Refused {
+                    reason: "stale_chip".to_owned(),
+                    detail: "This item is no longer available.".to_owned(),
+                };
+            }
+            SlotValue::Handle(Handle::Entity(id.to_owned()))
+        } else if let Some(value) = raw_val.strip_prefix("value:") {
+            SlotValue::Text(value.to_owned())
+        } else if let Ok(value) = raw_val.parse::<bool>() {
+            SlotValue::Bool(value)
+        } else {
+            SlotValue::Enum(raw_val.to_owned())
+        };
+        let slots = &mut draft.calls[step_idx].slots;
+        if let Some((name, index)) = slot_name.strip_suffix(']').and_then(|s| s.split_once('[')) {
+            let target = index
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| match slots.get_mut(name) {
+                    Some(SlotValue::HandleList(list)) => list.get_mut(i),
+                    _ => None,
+                });
+            let (Some(target), SlotValue::Handle(bound)) = (target, slot_val) else {
+                state.pending_draft = Some(draft);
+                return TurnOutcome::Refused {
+                    reason: "stale_chip".to_owned(),
+                    detail: "This choice is no longer available.".to_owned(),
+                };
+            };
+            *target = bound;
+        } else {
+            slots.insert(slot_name.to_owned(), slot_val);
+        }
+        draft.missing_slots.retain(|missing| missing != lhs);
+        state.draft_choices.retain(|choice| {
+            choice
+                .payload
+                .split_once('=')
+                .is_some_and(|(slot, _)| draft.missing_slots.iter().any(|missing| missing == slot))
+        });
 
         if draft.missing_slots.is_empty() {
-            self.preview_write(draft.calls, door, state, "", tz, on_event)
+            self.preview_write(draft.calls, door, state, tz, on_event)
         } else {
             let remaining = draft.missing_slots.join(", ");
             state.pending_draft = Some(draft);
             TurnOutcome::Answered {
                 text: format!("Still need: {remaining}."),
                 cards: Vec::new(),
-                chips: Vec::new(),
+                chips: state.draft_choices.clone(),
                 guide: None,
                 pending: None,
             }
@@ -618,6 +907,15 @@ impl TurnEngine {
         tz: &str,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
+        if state
+            .working_set(&chip.payload)
+            .is_none_or(|set| page_chip_id(set) != chip.id)
+        {
+            return TurnOutcome::Refused {
+                reason: "stale_chip".to_owned(),
+                detail: "This page has already changed.".to_owned(),
+            };
+        }
         let mut filters = BTreeMap::new();
         filters.insert("dir".to_owned(), SlotValue::Enum("next".to_owned()));
         let query = QueryCall {
@@ -628,7 +926,7 @@ impl TurnEngine {
             aggregate: None,
             page: Some(CARD_CAP as u32),
         };
-        self.run_query(&query, door, state, "", tz, on_event)
+        self.run_query(&query, door, state, tz, on_event)
     }
 
     fn locker_wall_outcome(&self) -> TurnOutcome {
@@ -660,6 +958,20 @@ impl TurnEngine {
             pending: None,
         }
     }
+}
+
+fn page_chip_id(set: &WorkingSet) -> String {
+    let cursor_hash = blake3::hash(set.cursor.as_deref().unwrap_or_default().as_bytes()).to_hex();
+    format!("show_more_{}_{}", set.handle, &cursor_hash[..16])
+}
+
+fn kind_label(kind: &str, count: u64) -> &str {
+    centraid_domain::chat::KINDS
+        .iter()
+        .find(|k| k.id == kind || k.entity == kind)
+        .map_or(if count == 1 { "item" } else { "items" }, |k| {
+            if count == 1 { k.name } else { k.plural }
+        })
 }
 
 fn find_deleted_entity_ref(calls: &[ActCall], state: &SessionState) -> Option<String> {
@@ -706,25 +1018,57 @@ fn is_retract_pending(calls: &[ActCall]) -> bool {
             .any(|v| matches!(v, SlotValue::Handle(Handle::Proposal(_))))
 }
 
-fn merge_pending_revision(calls: &[ActCall], state: &SessionState) -> Vec<ActCall> {
-    let Some(existing) = &state.pending_proposal else {
-        return calls.to_vec();
-    };
-    let targets_pending = calls.iter().any(|c| {
-        c.slots
-            .values()
-            .any(|v| matches!(v, SlotValue::Handle(Handle::Proposal(_))))
-    });
-    if !targets_pending || existing.calls.is_empty() {
-        return calls.to_vec();
+fn merge_pending_revision(calls: &[ActCall], state: &SessionState) -> Result<Vec<ActCall>, String> {
+    let patches: Vec<_> = calls
+        .iter()
+        .filter(|call| {
+            matches!(
+                call.slots.get("id"),
+                Some(SlotValue::Handle(Handle::Proposal(_)))
+            )
+        })
+        .collect();
+    if patches.is_empty() {
+        return Ok(calls.to_vec());
     }
-    let mut merged = existing.calls.clone();
-    if let Some(patch) = calls.first() {
+    let existing = state
+        .pending_calls()
+        .ok_or("The change is no longer pending.")?;
+    if patches.len() != calls.len() {
+        return Err("Revise the pending change separately from new actions.".to_owned());
+    }
+    let mut merged = existing.to_vec();
+    for patch in patches {
+        let step = if patch.op == "proposal.revise" {
+            let index = match patch.slots.get("step") {
+                Some(SlotValue::Enum(raw)) => {
+                    raw.parse::<usize>().ok().and_then(|n| n.checked_sub(1))
+                }
+                _ => None,
+            };
+            index
+                .and_then(|i| merged.get_mut(i))
+                .ok_or("That step is no longer pending.")?
+        } else {
+            let (kind, "edit") = patch.op.split_once('.').ok_or("Unknown revision.")? else {
+                return Err("Choose a step in the pending change to revise.".to_owned());
+            };
+            let mut matching = merged
+                .iter_mut()
+                .filter(|call| call.op.split('.').next() == Some(kind));
+            let step = matching
+                .next()
+                .ok_or("That item is not in the pending change.")?;
+            if matching.next().is_some() {
+                return Err("Choose which step in the pending change to revise.".to_owned());
+            }
+            step
+        };
         for (k, v) in &patch.slots {
-            if !matches!(v, SlotValue::Handle(Handle::Proposal(_))) {
-                merged[0].slots.insert(k.clone(), v.clone());
+            if k != "id" && k != "step" {
+                step.slots.insert(k.clone(), v.clone());
             }
         }
     }
-    merged
+    Ok(merged)
 }

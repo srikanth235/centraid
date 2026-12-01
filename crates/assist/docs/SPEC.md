@@ -4,7 +4,9 @@
 
 Centraid Assist is an on-device assistant running `Qwen3.5-0.8B` (`Q4_0` base + `F16` vision `mmproj` + optional `Q4_0`-dequantized Meta-LoRA adapter) inside the phone's Rust core via [`crates/assist-llama`](../../assist-llama/src/lib.rs). Nothing the member says leaves the device.
 
-Every turn follows a four-stage pipeline with an `O(1)` prompt budget (~180 cached static tokens + ~200–280 dynamic tokens + ~14 output tokens):
+The compiler uses a bounded history and a 280-token dynamic prompt target. Output length depends on the chosen action. The shipped manifest selects the zero-shot base and vision projector. A trained adapter, independent held-out metrics and physical-phone latency measurements are release targets.
+
+A turn has four stages.
 
 1. **Pre-Grounder** ([`crates/assist/src/ground.rs`](../src/ground.rs)) — extracts pointer-only handles over user text, on-device OS OCR lines (`ocr_lines`), `CEIX` entities, and `SESSION_STATE`.
 2. **Structured Decode** ([`crates/assist/src/grammar.rs`](../src/grammar.rs), [`crates/assist/src/ir.rs`](../src/ir.rs)) — runs `Qwen3.5-0.8B` at `lora_scale = 1.0` over a disk-backed KV-Cartridge static prefix and Provenance GBNF grammar to emit a compact Unified Partial IR (~14 tokens).

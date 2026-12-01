@@ -41,6 +41,7 @@ import dev.centraid.android.kit.EffectReason
 import dev.centraid.android.kit.ClipboardSensitivity
 import dev.centraid.android.kit.SecretStores
 import dev.centraid.android.kit.SecretRead
+import dev.centraid.android.kit.ChatModelStore
 import dev.centraid.android.kit.ModelFileTransfer
 import dev.centraid.android.kit.effectAttempt
 import dev.centraid.android.notify.Notify
@@ -249,10 +250,26 @@ internal class ShellEffects(
                 val transfer = effect.model_download!!.transfer
                 if (transfer == null) {
                     ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
-                } else if (ModelFileTransfer.download(context, transfer)) {
+                } else {
+                    when (ModelFileTransfer.downloadOutcome(context, transfer)) {
+                        ModelFileTransfer.Outcome.KEPT -> ShellEffectResult(done = ShellDone())
+                        ModelFileTransfer.Outcome.PAUSED ->
+                            ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
+                        ModelFileTransfer.Outcome.FAILED -> ShellEffectResult(failed = ShellFailed(reason = EffectReason.FAILED))
+                    }
+                }
+            }
+            effect.model_download_pause != null -> {
+                val pause = effect.model_download_pause!!
+                ModelFileTransfer.pause(pause.models_dir, pause.name)
+                ShellEffectResult(done = ShellDone())
+            }
+            effect.delete_model_file != null -> {
+                val gone = effect.delete_model_file!!
+                if (ChatModelStore.deleteFile(context, gone.models_dir, gone.file_name)) {
                     ShellEffectResult(done = ShellDone())
                 } else {
-                    ShellEffectResult(failed = ShellFailed(reason = EffectReason.FAILED))
+                    ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNWRITABLE))
                 }
             }
             else -> ui?.performShell(effect) ?: ShellEffectResult(failed = ShellFailed(reason = EffectReason.NO_WINDOW))

@@ -278,7 +278,7 @@ private fun RoomStandardLayout(
                                     block,
                                     onTap = onTap,
                                     onChange = onChange,
-                                    modifier = if (block.intro != null) Modifier.fillParentMaxHeight() else Modifier,
+                                    modifier = if (block.intro != null || block.chat_thread != null) Modifier.fillParentMaxHeight() else Modifier,
                                     onCanvas = onCanvas,
                                 )
                             }

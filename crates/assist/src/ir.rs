@@ -51,6 +51,7 @@ pub enum SlotValue {
     Enum(String),
     Bool(bool),
     Text(String),
+    Json(serde_json::Value),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,7 +144,7 @@ impl AstGuard {
         for v in &grounded.values {
             live.insert(v.handle.clone());
         }
-        for e in &grounded.entities {
+        for e in grounded.entities.iter().filter(|e| !e.deleted) {
             live.insert(e.handle.clone());
         }
         for a in &grounded.ambiguous {
@@ -217,7 +218,7 @@ fn collect_slot_handles(val: &SlotValue, out: &mut BTreeSet<String>) {
                 out.insert(h.as_str());
             }
         }
-        SlotValue::Enum(_) | SlotValue::Bool(_) | SlotValue::Text(_) => {}
+        SlotValue::Enum(_) | SlotValue::Bool(_) | SlotValue::Text(_) | SlotValue::Json(_) => {}
     }
 }
 
@@ -259,7 +260,7 @@ pub fn resolve_partial_ir(
                                 id: format!("resolve_{step_idx}_{key}_{}", cand.entity_id),
                                 label: cand.title.clone(),
                                 kind: ChipKind::ResolveSlot,
-                                payload: format!("{step_idx}:{key}={}", cand.handle),
+                                payload: format!("{step_idx}:{key}=entity:{}", cand.entity_id),
                             });
                         }
                     } else {
@@ -271,11 +272,11 @@ pub fn resolve_partial_ir(
                     new_slots.insert(key.clone(), substitute_handle(h, grounded, state));
                 }
                 SlotValue::HandleList(list) => {
-                    let mut amb_found = false;
-                    for h in list {
+                    let mut bound = Vec::with_capacity(list.len());
+                    for (index, h) in list.iter().enumerate() {
                         if let Handle::Ambiguous(amb_handle) = h {
-                            amb_found = true;
-                            missing_slots.push(format!("{step_idx}:{key}"));
+                            let slot = format!("{step_idx}:{key}[{index}]");
+                            missing_slots.push(slot.clone());
                             if let Some(group) =
                                 grounded.ambiguous.iter().find(|g| g.handle == *amb_handle)
                             {
@@ -283,20 +284,23 @@ pub fn resolve_partial_ir(
                                     .push(format!("Which {} did you mean?", group.surface));
                                 for cand in &group.candidates {
                                     chips.push(Chip {
-                                        id: format!("resolve_{step_idx}_{key}_{}", cand.entity_id),
+                                        id: format!(
+                                            "resolve_{step_idx}_{key}_{index}_{}",
+                                            cand.entity_id
+                                        ),
                                         label: cand.title.clone(),
                                         kind: ChipKind::ResolveSlot,
-                                        payload: format!("{step_idx}:{key}={}", cand.handle),
+                                        payload: format!("{slot}=entity:{}", cand.entity_id),
                                     });
                                 }
                             }
                         }
+                        bound.push(match substitute_handle(h, grounded, state) {
+                            SlotValue::Handle(value) => value,
+                            _ => h.clone(),
+                        });
                     }
-                    if !amb_found {
-                        new_slots.insert(key.clone(), SlotValue::HandleList(list.clone()));
-                    } else {
-                        new_slots.insert(key.clone(), val.clone());
-                    }
+                    new_slots.insert(key.clone(), SlotValue::HandleList(bound));
                 }
                 other => {
                     new_slots.insert(key.clone(), other.clone());
@@ -352,7 +356,11 @@ pub fn resolve_partial_ir(
     }
 }
 
-fn substitute_handle(handle: &Handle, grounded: &GroundedTurn, state: &SessionState) -> SlotValue {
+pub(crate) fn substitute_handle(
+    handle: &Handle,
+    grounded: &GroundedTurn,
+    state: &SessionState,
+) -> SlotValue {
     match handle {
         Handle::Date(h) if h == "@d_focus" => {
             if let Some(focus) = &state.date_focus {
@@ -372,6 +380,14 @@ fn substitute_handle(handle: &Handle, grounded: &GroundedTurn, state: &SessionSt
                 SlotValue::Handle(handle.clone())
             }
         }
+        Handle::Entity(h) => grounded
+            .entities
+            .iter()
+            .find(|e| e.handle == *h && !e.deleted)
+            .map_or_else(
+                || SlotValue::Handle(handle.clone()),
+                |e| SlotValue::Handle(Handle::Entity(e.entity_id.clone())),
+            ),
         Handle::Reply(_) => {
             if let Some(reply) = &state.last_reply {
                 SlotValue::Text(reply.clone())
@@ -407,7 +423,39 @@ fn append_slot_chips(
                     id: format!("slot_{step_idx}_{field_name}_{}", ent.entity_id),
                     label: ent.title.clone(),
                     kind: ChipKind::ResolveSlot,
-                    payload: format!("{step_idx}:{field_name}={}", ent.handle),
+                    payload: format!("{step_idx}:{field_name}=entity:{}", ent.entity_id),
+                });
+            }
+        }
+        FieldType::Money
+        | FieldType::Date
+        | FieldType::Number
+        | FieldType::Phone
+        | FieldType::Email
+        | FieldType::ContactValue => {
+            use crate::ground::ValueKind;
+            let mut offered = BTreeSet::new();
+            for value in grounded
+                .values
+                .iter()
+                .filter(|v| {
+                    matches!(
+                        (field_type, v.kind),
+                        (FieldType::Money, ValueKind::Money)
+                            | (FieldType::Date, ValueKind::Date)
+                            | (FieldType::Number, ValueKind::Number)
+                            | (FieldType::Phone | FieldType::ContactValue, ValueKind::Phone)
+                            | (FieldType::Email | FieldType::ContactValue, ValueKind::Email)
+                    )
+                })
+                .filter(|v| offered.insert(&v.normalized))
+                .take(4)
+            {
+                chips.push(Chip {
+                    id: format!("slot_{step_idx}_{field_name}_{}", value.handle),
+                    label: value.normalized.clone(),
+                    kind: ChipKind::ResolveSlot,
+                    payload: format!("{step_idx}:{field_name}=value:{}", value.normalized),
                 });
             }
         }
@@ -686,7 +734,9 @@ impl<'a> Parser<'a> {
             let key = self.parse_ident()?;
             self.expect_char('=')?;
             let val = self.parse_slot_value(step_idx)?;
-            map.insert(key, val);
+            if map.insert(key.clone(), val).is_some() {
+                return Err(format!("duplicate slot {key}"));
+            }
             self.skip_ws();
             if self.peek() == Some(',') {
                 self.pos += 1;

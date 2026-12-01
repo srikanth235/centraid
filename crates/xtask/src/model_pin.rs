@@ -190,59 +190,31 @@ fn build_adapter_lineage(input: &AdapterInput<'_>, bundle: &BundleSpec) -> Resul
         url: input.url,
         file: input.file,
     })?;
-    let header = gguf_lineage(input.file)?;
-
-    let dataset_tag = input
-        .dataset_tag
-        .map(str::to_owned)
-        .or_else(|| header.as_ref().map(|h| h.dataset_tag.clone()))
-        .ok_or_else(|| anyhow!("adapter missing dataset_tag (stamp centraid.dataset_tag in GGUF or pass --dataset-tag)"))?;
-    let dataset_sha256 = input
-        .dataset_sha256
-        .map(str::to_owned)
-        .or_else(|| header.as_ref().map(|h| h.dataset_sha256.clone()))
-        .ok_or_else(|| anyhow!("adapter missing dataset_sha256 (stamp centraid.dataset_sha256 in GGUF or pass --dataset-sha256)"))?;
-    let heldout_tag = input
-        .heldout_tag
-        .map(str::to_owned)
-        .or_else(|| header.as_ref().map(|h| h.heldout_tag.clone()))
-        .ok_or_else(|| anyhow!("adapter missing heldout_tag (stamp centraid.heldout_tag in GGUF or pass --heldout-tag)"))?;
-    let trained_catalog_hash = input
-        .trained_catalog_hash
-        .map(str::to_owned)
-        .or_else(|| header.as_ref().map(|h| h.trained_catalog_hash.clone()))
-        .unwrap_or_else(|| CATALOG_HASH.to_owned());
-    let git_commit = input
-        .git_commit
-        .map(str::to_owned)
-        .or_else(|| header.as_ref().map(|h| h.git_commit.clone()))
-        .ok_or_else(|| anyhow!("adapter missing git_commit (stamp centraid.git_commit in GGUF or pass --git-commit)"))?;
-    let seed = input
-        .seed
-        .or_else(|| header.as_ref().map(|h| h.seed))
-        .unwrap_or(0);
-
+    let hdr = gguf_lineage(input.file)?.context("adapter GGUF has no training lineage")?;
     let lineage = AdapterLineage {
         asset,
-        dataset_tag,
-        dataset_sha256,
-        heldout_tag,
-        trained_catalog_hash,
+        dataset_tag: input.dataset_tag.unwrap_or(&hdr.dataset_tag).to_owned(),
+        dataset_sha256: input
+            .dataset_sha256
+            .unwrap_or(&hdr.dataset_sha256)
+            .to_owned(),
+        heldout_tag: input.heldout_tag.unwrap_or(&hdr.heldout_tag).to_owned(),
+        trained_catalog_hash: input
+            .trained_catalog_hash
+            .unwrap_or(&hdr.trained_catalog_hash)
+            .to_owned(),
         protocol_hash: PROTOCOL_HASH.to_owned(),
         base_sha256: bundle.base.sha256.clone(),
-        git_commit,
-        seed,
-        eval: input.eval.clone(),
+        git_commit: input.git_commit.unwrap_or(&hdr.git_commit).to_owned(),
+        seed: input.seed.unwrap_or(hdr.seed),
+        eval: Some(input.eval.as_ref().unwrap_or(&hdr.eval).clone()),
     };
-
-    if let Some(hdr) = &header {
-        let mismatches = validate_gguf_lineage(hdr, &lineage);
-        if !mismatches.is_empty() {
-            bail!(
-                "adapter GGUF header lineage disagrees with model.json:\n- {}",
-                mismatches.join("\n- ")
-            );
-        }
+    let mismatches = validate_gguf_lineage(&hdr, &lineage);
+    if !mismatches.is_empty() {
+        bail!(
+            "adapter GGUF header disagrees with requested pin: {}",
+            mismatches.join(", ")
+        );
     }
 
     let found = adapter_problems(bundle, &lineage);
@@ -394,6 +366,7 @@ fn read_lineage(reader: &mut impl Read) -> Result<Option<GgufLineageHeader>> {
     let mut base_sha256 = None;
     let mut git_commit = None;
     let mut seed = None;
+    let mut eval = None;
 
     for _ in 0..entries {
         let key = string_of(reader)?;
@@ -408,6 +381,7 @@ fn read_lineage(reader: &mut impl Read) -> Result<Option<GgufLineageHeader>> {
             ("centraid.protocol_hash", 8) => protocol_hash = Some(string_of(reader)?),
             ("centraid.base_sha256", 8) => base_sha256 = Some(string_of(reader)?),
             ("centraid.git_commit", 8) => git_commit = Some(string_of(reader)?),
+            ("centraid.eval", 8) => eval = Some(serde_json::from_str(&string_of(reader)?)?),
             ("centraid.seed", 10) => seed = Some(u64_of(reader)?),
             ("centraid.seed", 4) => seed = Some(u64::from(u32_of(reader)?)),
             ("centraid.seed", 8) => {
@@ -431,15 +405,77 @@ fn read_lineage(reader: &mut impl Read) -> Result<Option<GgufLineageHeader>> {
     }
 
     Ok(Some(GgufLineageHeader {
-        dataset_tag: dataset_tag.unwrap_or_default(),
-        dataset_sha256: dataset_sha256.unwrap_or_default(),
-        heldout_tag: heldout_tag.unwrap_or_default(),
-        trained_catalog_hash: trained_catalog_hash.unwrap_or_default(),
-        protocol_hash: protocol_hash.unwrap_or_default(),
-        base_sha256: base_sha256.unwrap_or_default(),
-        git_commit: git_commit.unwrap_or_default(),
-        seed: seed.unwrap_or(0),
+        dataset_tag: dataset_tag.context("GGUF missing dataset_tag")?,
+        dataset_sha256: dataset_sha256.context("GGUF missing dataset_sha256")?,
+        heldout_tag: heldout_tag.context("GGUF missing heldout_tag")?,
+        trained_catalog_hash: trained_catalog_hash.context("GGUF missing trained_catalog_hash")?,
+        protocol_hash: protocol_hash.context("GGUF missing protocol_hash")?,
+        base_sha256: base_sha256.context("GGUF missing base_sha256")?,
+        git_commit: git_commit.context("GGUF missing git_commit")?,
+        seed: seed.context("GGUF missing seed")?,
+        eval: eval.context("GGUF missing eval")?,
     }))
+}
+
+/// Verify the released bytes independently of the manifest that names them.
+pub fn verify_recorded_adapters() -> Result<()> {
+    let manifest = centraid_assist::bundle::manifest();
+    let local_dir = std::env::var_os("CENTRAID_ASSIST_ASSET_DIR").map(std::path::PathBuf::from);
+    for bundle in std::iter::once(&manifest.current).chain(&manifest.compatible) {
+        let Some(adapter) = &bundle.adapter else {
+            continue;
+        };
+        let invalid = adapter_problems(bundle, adapter);
+        anyhow::ensure!(
+            invalid.is_empty(),
+            "invalid pinned adapter: {}",
+            invalid.join(", ")
+        );
+        if let Some(dir) = &local_dir {
+            verify_adapter_bytes(adapter, &dir.join(&adapter.asset.file_name))?;
+        } else {
+            let tmp = tempfile::NamedTempFile::new()?;
+            let status = std::process::Command::new("curl")
+                .args([
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--location",
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--output",
+                ])
+                .arg(tmp.path())
+                .arg(&adapter.asset.url)
+                .status()
+                .context("fetch pinned adapter GGUF")?;
+            anyhow::ensure!(
+                status.success(),
+                "could not fetch {}",
+                adapter.asset.file_name
+            );
+            verify_adapter_bytes(adapter, tmp.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn verify_adapter_bytes(adapter: &AdapterLineage, file: &Path) -> Result<()> {
+    let (sha, bytes) = digest(file)?;
+    anyhow::ensure!(
+        sha == adapter.asset.sha256 && bytes == adapter.asset.bytes,
+        "pinned adapter bytes or SHA-256 mismatch"
+    );
+    let header = gguf_lineage(file)?.context("pinned adapter has no embedded lineage")?;
+    let errors = validate_gguf_lineage(&header, adapter);
+    anyhow::ensure!(
+        errors.is_empty(),
+        "pinned adapter lineage mismatch: {}",
+        errors.join(", ")
+    );
+    Ok(())
 }
 
 fn digest(file: &Path) -> Result<(String, u64)> {
@@ -507,8 +543,12 @@ mod tests {
         let mut out = b"GGUF".to_vec();
         out.extend(3u32.to_le_bytes());
         out.extend(0u64.to_le_bytes());
-        out.extend(8u64.to_le_bytes());
+        out.extend(9u64.to_le_bytes());
         for (k, v) in [
+            (
+                "centraid.eval",
+                r#"{"id_em":0.9,"unseen_em":0.8,"schema_mutation_em":0.7}"#,
+            ),
             ("centraid.dataset_tag", "assist-data@v0"),
             (
                 "centraid.dataset_sha256",

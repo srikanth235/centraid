@@ -11,98 +11,45 @@ pub struct RenderedTokens {
     pub weights: Vec<f32>,
 }
 
-/// Deterministic offline tokenizer & per-token decision weighter compatible with `adapter_train`.
+pub fn tokenizer() -> anyhow::Result<&'static crate::tokenizer::Bpe> {
+    static TOKENIZER: std::sync::OnceLock<Result<crate::tokenizer::Bpe, String>> =
+        std::sync::OnceLock::new();
+    TOKENIZER
+        .get_or_init(|| {
+            crate::tokenizer::Bpe::from_packed(include_bytes!("../assets/qwen-bpe.json.zst"))
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Encodes the complete wire text once so BPE merges across IR punctuation keep their real IDs.
 ///
-/// - Prompt tokens receive `0.0`.
-/// - Target decision tokens (root verb, action/kind/guide name, handles `@*`/`$*`, enum values,
-///   routes `@screen.*`) receive `3.0`.
-/// - Quoted string spans, punctuation/delimiters, and `<|im_end|>` receive `1.0`.
-#[must_use]
-pub fn render_weighted_tokens(prompt: &str, target_ir: &str) -> RenderedTokens {
-    let mut input_ids = Vec::new();
-    let mut weights = Vec::new();
-
-    for tok in tokenize_stream(prompt) {
-        input_ids.push(hash_token_id(&tok));
-        weights.push(PROMPT_WEIGHT);
+/// # Errors
+/// Returns an error if the pinned tokenizer or loss spans are invalid.
+pub fn render_weighted_tokens(prompt: &str, target_ir: &str) -> anyhow::Result<RenderedTokens> {
+    let text = format!("{prompt}{target_ir}<|im_end|>");
+    let (input_ids, offsets) = tokenizer()?.encode(&text)?;
+    let mut byte_weights = vec![STRING_SPAN_WEIGHT; text.len()];
+    byte_weights[..prompt.len()].fill(PROMPT_WEIGHT);
+    let mut pos = 0;
+    for (word, weight) in tokenize_target_with_weights(target_ir) {
+        let offset = target_ir[pos..]
+            .find(&word)
+            .ok_or_else(|| anyhow::anyhow!("unaligned loss span {word}"))?;
+        pos += offset;
+        byte_weights[prompt.len() + pos..prompt.len() + pos + word.len()].fill(weight);
+        pos += word.len();
     }
-
-    for (tok, weight) in tokenize_target_with_weights(target_ir) {
-        input_ids.push(hash_token_id(&tok));
-        weights.push(weight);
-    }
-
-    let eos = "<|im_end|>";
-    input_ids.push(hash_token_id(eos));
-    weights.push(STRING_SPAN_WEIGHT);
-
-    let text = format!("{prompt}{target_ir}{eos}");
-    RenderedTokens {
+    let weights = offsets
+        .into_iter()
+        .map(|(a, b)| byte_weights[a..b].iter().copied().fold(0.0, f32::max))
+        .collect();
+    Ok(RenderedTokens {
         text,
         input_ids,
         weights,
-    }
-}
-
-fn hash_token_id(token: &str) -> u32 {
-    let digest = blake3::hash(token.as_bytes());
-    let bytes = digest.as_bytes();
-    let raw = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    // Keep IDs in a realistic positive vocab range [16, 151_936).
-    16 + (raw % 151_900)
-}
-
-fn tokenize_stream(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let bytes = text.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if text[i..].starts_with("<|im_start|>") {
-            out.push("<|im_start|>".to_owned());
-            i += "<|im_start|>".len();
-            continue;
-        }
-        if text[i..].starts_with("<|im_end|>") {
-            out.push("<|im_end|>".to_owned());
-            i += "<|im_end|>".len();
-            continue;
-        }
-        let ch = text[i..].chars().next().unwrap_or(' ');
-        if ch.is_ascii_whitespace() {
-            i += ch.len_utf8();
-            continue;
-        }
-        if ch == '@' || ch == '$' {
-            let start = i;
-            i += ch.len_utf8();
-            while i < bytes.len() {
-                let c = text[i..].chars().next().unwrap_or(' ');
-                if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '?') {
-                    i += c.len_utf8();
-                } else {
-                    break;
-                }
-            }
-            out.push(text[start..i].to_owned());
-            continue;
-        }
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            let start = i;
-            while i < bytes.len() {
-                let c = text[i..].chars().next().unwrap_or(' ');
-                if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
-                    i += c.len_utf8();
-                } else {
-                    break;
-                }
-            }
-            out.push(text[start..i].to_owned());
-            continue;
-        }
-        out.push(ch.to_string());
-        i += ch.len_utf8();
-    }
-    out
+    })
 }
 
 fn tokenize_target_with_weights(target_ir: &str) -> Vec<(String, f32)> {
@@ -219,10 +166,11 @@ mod tests {
     fn assigns_zero_prompt_three_decision_and_one_string_weights() {
         let prompt = "<|im_start|>system\nhi<|im_end|>\n<|im_start|>user\nlog coffee<|im_end|>\n<|im_start|>assistant\n";
         let target = r#"act [touch.log(kind=in_person, people=[@e1, @e2], note="great coffee")]"#;
-        let rendered = render_weighted_tokens(prompt, target);
+        let rendered = render_weighted_tokens(prompt, target).expect("valid tokenizer");
+        assert_eq!(rendered.input_ids.last(), Some(&248046));
         assert_eq!(rendered.input_ids.len(), rendered.weights.len());
 
-        let prompt_len = tokenize_stream(prompt).len();
+        let prompt_len = tokenizer().unwrap().encode(prompt).unwrap().0.len();
         assert!(rendered.weights[..prompt_len].iter().all(|&w| w == 0.0));
 
         let target_pairs = tokenize_target_with_weights(target);

@@ -191,7 +191,7 @@ Six request kinds and two events, all on `centraid_call` and `centraid_next_even
 
 **The device store is the registry's.** `DeviceRequest` reads, writes and deletes a key; a key the registry does not list, or a JSON value without its `"v"`, is `INVALID_REQUEST`. **A follow request** runs `follow.<system>` for one of the eight followed stores, or `follow.stop`, and answers the vault's own sentence when it declines. **The share-in drain** (`ShareInRequest`) files what the extension left and is cancellable.
 
-**The chat model's files are decided here** (`AssistRequest.plan`, `.finished`, `.opened`): the shell transfers, checks the SHA-256 and reports; the core says what to fetch (with the mobile-data rule), what to load, what to delete and when to reload (never under a running turn).
+**The chat model's files are decided here** (`AssistRequest.plan`, `.finished`, `.opened`): the shell transfers, checks the SHA-256 and reports; the core says what to fetch (with the mobile-data rule), what to load, what to delete and when to reload (never under a running turn). The Chat rooms ask through the same requests: the shell sends `RoomRequest.facts` (network, free space, memory, the models directory) at launch and whenever one changes, and `RoomRequest.progress` while a `model_download` effect runs; that effect stays open until it ends. A room sends and loads with `detach`, so the call answers at once and the turn (or load) reaches the rooms only as `Event.assist`, which the core hands to the rooms before the shell sees it.
 
 ## 5. `next_event` surfaces bounded-queue backpressure as a health event
 

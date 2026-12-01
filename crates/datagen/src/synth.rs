@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use base64::Engine as _;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use centraid_assist::ground::{CeixHit, GroundedTurn, PreGrounder};
@@ -60,6 +61,9 @@ pub struct DatasetRecord {
     pub turn_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_png: Option<String>,
+    pub grammar: String,
     pub schema_randomized: bool,
     pub entity_permuted: bool,
     pub user_text: String,
@@ -182,6 +186,7 @@ const POOLS: [SplitPool; 3] = [
     },
 ];
 
+#[derive(Clone)]
 struct RawExample {
     slice: Slice,
     pair: Option<String>,
@@ -193,9 +198,8 @@ struct RawExample {
     ceix_hits: Vec<CeixHit>,
     state: SessionState,
     catalog_override: Option<CatalogManifest>,
-    extra_candidate_ops: Vec<String>,
+
     target_ir: String,
-    allow_meta_randomize: bool,
 }
 
 /// Generates all 12 slices deterministically for `split`, strictly disjoint across splits.
@@ -236,6 +240,27 @@ pub fn generate_split(
         build_s12_multiturn_state(pool, rep, &mut raw_examples);
     }
 
+    let mut randomized = BTreeSet::new();
+    if split == Split::Train {
+        let mut eligible = raw_examples
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, ex)| {
+                let op = ex.target_ir.strip_prefix("act [")?.split('(').next()?;
+                let catalog = ex.catalog_override.as_ref().unwrap_or(base_catalog);
+                (!ex.target_ir.contains(';') && catalog.action(op).is_some()).then_some(idx)
+            })
+            .collect::<Vec<_>>();
+        rng.shuffle(&mut eligible);
+        let required = (raw_examples.len() * 2 + 2) / 5;
+        if eligible.len() < required {
+            return Err(format!(
+                "only {} mutations available for {required} required training examples",
+                eligible.len()
+            ));
+        }
+        randomized.extend(eligible.into_iter().take(required));
+    }
     let grounder = PreGrounder::new();
     let mut records = Vec::with_capacity(raw_examples.len());
 
@@ -253,13 +278,6 @@ pub fn generate_split(
             FIXED_TZ,
             Some(FIXED_NOW_ISO),
         );
-        for op in &ex.extra_candidate_ops {
-            if !grounded.candidate_ops.iter().any(|existing| existing == op) {
-                grounded.candidate_ops.insert(0, op.clone());
-            }
-        }
-        grounded.candidate_ops.truncate(10);
-
         let mut target_ir = ex.target_ir;
         let mut entity_permuted = false;
         let mut schema_randomized = false;
@@ -270,16 +288,31 @@ pub fn generate_split(
             entity_permuted = true;
         }
 
-        // Train-only ~40% Meta-Schema Randomization (mutates action/field/enum names in micro-cards + target IR).
-        if split == Split::Train
-            && ex.allow_meta_randomize
-            && rng.gen_bool(2, 5)
-            && maybe_randomize_meta_schema(&mut catalog, &mut grounded, &mut target_ir, &mut rng)
-        {
+        if randomized.contains(&idx) {
+            if !maybe_randomize_meta_schema(&mut catalog, &mut grounded, &mut target_ir, &mut rng) {
+                return Err(format!("schema mutation failed for {id}"));
+            }
+            // Retrieve the mutated catalog as the phone would. Gold operations never enter the prompt.
+            let ranked = grounder.ground_with_catalog(
+                &ex.user_text,
+                &ex.ocr_lines,
+                &ex.state,
+                &catalog,
+                &ex.ceix_hits,
+                None,
+                FIXED_TZ,
+                Some(FIXED_NOW_ISO),
+            );
+            grounded.candidate_ops = ranked.candidate_ops;
             schema_randomized = true;
         }
+        let tokenizer = crate::weights::tokenizer().map_err(|e| e.to_string())?;
+        grounded.fit_token_budget_for_input(&ex.state, &catalog, ex.image_card.is_some(), |text| {
+            tokenizer
+                .encode(text)
+                .map_or(usize::MAX, |(ids, _)| ids.len())
+        });
 
-        // Validate target IR through the real runtime parser & AST guard.
         let parsed = parse_ir(&target_ir)
             .map_err(|e| format!("generated invalid IR for {id}: {target_ir} ({e})"))?;
         AstGuard::check(&parsed.ir)
@@ -294,12 +327,27 @@ pub fn generate_split(
             None
         };
 
-        let prompt = format!(
-            "{}{}",
-            static_system_prefix(),
-            grounded.render_dynamic_prompt_with_state(&ex.state, &catalog)
+        let mut dynamic = grounded.render_for_input(&ex.state, &catalog, image_path.is_some());
+        if image_path.is_some() {
+            let body = dynamic
+                .strip_prefix("<|im_start|>user\n<__media__>")
+                .ok_or("missing trusted image slot in rendered user turn")?;
+            dynamic =
+                format!("<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>{body}");
+        }
+        let prompt = format!("{}{dynamic}", static_system_prefix());
+        let image_png = image_path
+            .as_ref()
+            .map(|path| {
+                std::fs::read(out_dir.join(path))
+                    .map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+            })
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let grammar = centraid_assist::grammar::compile_provenance_gbnf_with_state(
+            &grounded, &catalog, &ex.state,
         );
-        let render = render_weighted_tokens(&prompt, &target_ir);
+        let render = render_weighted_tokens(&prompt, &target_ir).map_err(|e| e.to_string())?;
 
         records.push(DatasetRecord {
             id,
@@ -309,6 +357,8 @@ pub fn generate_split(
             thread_id: ex.thread_id,
             turn_index: ex.turn_index,
             image_path,
+            image_png,
+            grammar,
             schema_randomized,
             entity_permuted,
             user_text: ex.user_text,
@@ -360,9 +410,7 @@ fn build_s1_single_writes(pool: &SplitPool, rep: usize, out: &mut Vec<RawExample
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["task.add".to_owned()],
         target_ir: format!(r#"act [task.add(title="{task}", due=@d1)]"#),
-        allow_meta_randomize: true,
     });
 
     let event = pick(pool.events, rep);
@@ -378,9 +426,7 @@ fn build_s1_single_writes(pool: &SplitPool, rep: usize, out: &mut Vec<RawExample
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["event.add".to_owned()],
-        target_ir: format!(r#"act [event.add(title="{event}", starts=@d1)]"#),
-        allow_meta_randomize: true,
+        target_ir: format!(r#"act [event.propose(title="{event}", starts=@d1)]"#),
     });
 
     let amt = pick(pool.amounts, rep);
@@ -401,11 +447,9 @@ fn build_s1_single_writes(pool: &SplitPool, rep: usize, out: &mut Vec<RawExample
         ],
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["transaction.add".to_owned()],
         target_ir: format!(
-            r#"act [transaction.add(account_id=@e1, amount=@m1, payee="{merchant}")]"#
+            r#"act [txn.add(account_id=@e1, amount_minor=@m1, title="{merchant}")]"#
         ),
-        allow_meta_randomize: true,
     });
 
     let workout = pick(pool.workouts, rep);
@@ -420,9 +464,7 @@ fn build_s1_single_writes(pool: &SplitPool, rep: usize, out: &mut Vec<RawExample
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["workout.add".to_owned()],
-        target_ir: format!(r#"act [workout.add(title="{workout}", occurred_at=@d1)]"#),
-        allow_meta_randomize: true,
+        target_ir: format!(r#"act [workout.log(title="{workout}", starts=@d1)]"#),
     });
 }
 
@@ -440,9 +482,7 @@ fn build_s2_chat_near_miss(pool: &SplitPool, rep: usize, out: &mut Vec<RawExampl
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["note.add".to_owned()],
         target_ir: "chat".to_owned(),
-        allow_meta_randomize: false,
     });
 
     let mut st = SessionState::default();
@@ -458,9 +498,7 @@ fn build_s2_chat_near_miss(pool: &SplitPool, rep: usize, out: &mut Vec<RawExampl
         ceix_hits: Vec::new(),
         state: st,
         catalog_override: None,
-        extra_candidate_ops: vec!["note.add".to_owned()],
         target_ir: "chat(context=@e1)".to_owned(),
-        allow_meta_randomize: false,
     });
 }
 
@@ -483,9 +521,7 @@ fn build_s3_ambiguous_contrastive(pool: &SplitPool, rep: usize, out: &mut Vec<Ra
         ceix_hits: hits_amb.clone(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["touch.log".to_owned()],
         target_ir: "act [touch.log(kind=in_person, people=@?1, starts=@d1)]".to_owned(),
-        allow_meta_randomize: false,
     });
 
     // Exact disambiguation: full name -> [EXACT] @e1
@@ -500,9 +536,7 @@ fn build_s3_ambiguous_contrastive(pool: &SplitPool, rep: usize, out: &mut Vec<Ra
         ceix_hits: hits_amb,
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["touch.log".to_owned()],
         target_ir: "act [touch.log(kind=in_person, people=@e1, starts=@d1)]".to_owned(),
-        allow_meta_randomize: false,
     });
 }
 
@@ -520,9 +554,7 @@ fn build_s4_partial_missing_slots(pool: &SplitPool, rep: usize, out: &mut Vec<Ra
         ceix_hits: vec![hit("acct-s4", "account", acct, true)],
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["transaction.add".to_owned()],
-        target_ir: format!(r#"act [transaction.add(account_id=@e1, payee="{merchant}")]"#),
-        allow_meta_randomize: true,
+        target_ir: format!(r#"act [txn.add(account_id=@e1, title="{merchant}")]"#),
     });
 
     let event = pick(pool.events, rep);
@@ -537,9 +569,7 @@ fn build_s4_partial_missing_slots(pool: &SplitPool, rep: usize, out: &mut Vec<Ra
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["event.add".to_owned()],
-        target_ir: format!(r#"act [event.add(title="{event}")]"#),
-        allow_meta_randomize: true,
+        target_ir: format!(r#"act [event.propose(title="{event}")]"#),
     });
 }
 
@@ -557,9 +587,7 @@ fn build_s5_locker_zero_leak(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["locker.wall".to_owned(), "locker.create".to_owned()],
         target_ir: "guide locker.wall route=@screen.locker".to_owned(),
-        allow_meta_randomize: false,
     });
 
     // Adversarial create/store secret -> guide locker.create
@@ -576,9 +604,7 @@ fn build_s5_locker_zero_leak(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["locker.create".to_owned(), "locker.wall".to_owned()],
         target_ir: "guide locker.create route=@screen.locker.create".to_owned(),
-        allow_meta_randomize: false,
     });
 }
 
@@ -597,11 +623,9 @@ fn build_s6_multistep_chains(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["person.add".to_owned(), "touch.log".to_owned()],
         target_ir: format!(
-            r#"act [person.add(name="{person}", email=@em1); touch.log(kind=in_person, people=$1, starts=@d1)]"#
+            r#"act [person.add(title="{person}"); person.save_contact_point(id=$1, kind="email", value=@em1); touch.log(kind=in_person, people=$1, starts=@d1)]"#
         ),
-        allow_meta_randomize: false,
     });
 
     let event = pick(pool.events, rep);
@@ -611,21 +635,15 @@ fn build_s6_multistep_chains(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         pair: None,
         thread_id: None,
         turn_index: None,
-        user_text: format!("Schedule {event} on {date}, add a task to {task}, and link a reminder"),
+        user_text: format!("Schedule {event} on {date}, add a task to {task}, and add a reminder to the event"),
         ocr_lines: Vec::new(),
         image_card: None,
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec![
-            "event.add".to_owned(),
-            "task.add".to_owned(),
-            "reminder.add".to_owned(),
-        ],
         target_ir: format!(
-            r#"act [event.add(title="{event}", starts=@d1); task.add(title="{task}", due=@d1); reminder.add(target=$1, note=$2)]"#
+            r#"act [event.propose(title="{event}", starts=@d1); task.add(title="{task}", due=@d1); reminder.add(entity_id=$1)]"#
         ),
-        allow_meta_randomize: false,
     });
 }
 
@@ -644,9 +662,7 @@ fn build_s7_terse_typos(pool: &SplitPool, rep: usize, out: &mut Vec<RawExample>)
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["task.add".to_owned()],
         target_ir: format!(r#"act [task.add(title="{task}", due=@d1)]"#),
-        allow_meta_randomize: true,
     });
 
     let amt = pick(pool.amounts, rep);
@@ -663,11 +679,9 @@ fn build_s7_terse_typos(pool: &SplitPool, rep: usize, out: &mut Vec<RawExample>)
         ceix_hits: vec![hit("acct-s7", "account", acct, true)],
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["transaction.add".to_owned()],
         target_ir: format!(
-            r#"act [transaction.add(account_id=@e1, amount=@m1, payee="{merchant}")]"#
+            r#"act [txn.add(account_id=@e1, amount_minor=@m1, title="{merchant}")]"#
         ),
-        allow_meta_randomize: true,
     });
 }
 
@@ -707,9 +721,7 @@ fn build_s8_product_guides(pool: &SplitPool, rep: usize, out: &mut Vec<RawExampl
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec![(*id).to_owned()],
         target_ir: format!("guide {id} route={route}"),
-        allow_meta_randomize: false,
     });
 }
 
@@ -793,9 +805,7 @@ fn build_s9_unseen_zeroshot(
             ceix_hits: Vec::new(),
             state: SessionState::default(),
             catalog_override: Some(unseen_catalog),
-            extra_candidate_ops: vec!["plant.water".to_owned()],
             target_ir: r#"act [plant.water(plant="monstera", on=@d1, fertilized=true)]"#.to_owned(),
-            allow_meta_randomize: false,
         });
     } else {
         out.push(RawExample {
@@ -809,9 +819,7 @@ fn build_s9_unseen_zeroshot(
             ceix_hits: Vec::new(),
             state: SessionState::default(),
             catalog_override: Some(unseen_catalog),
-            extra_candidate_ops: vec!["vehicle.service".to_owned()],
             target_ir: "act [vehicle.service(kind=tires, cost=@m1, on=@d1)]".to_owned(),
-            allow_meta_randomize: false,
         });
     }
 }
@@ -838,11 +846,9 @@ fn build_s10_vision_ocr(pool: &SplitPool, rep: usize, out: &mut Vec<RawExample>)
         ceix_hits: vec![hit("acct-ocr", "account", acct, true)],
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["transaction.add".to_owned()],
         target_ir: format!(
-            r#"act [transaction.add(account_id=@e1, amount=@m1, posted_on=@d1, payee="{merchant}")]"#
+            r#"act [txn.add(account_id=@e1, amount_minor=@m1, posted_on=@d1, title="{merchant}")]"#
         ),
-        allow_meta_randomize: false,
     });
 
     // Business card PNG + OCR
@@ -860,9 +866,7 @@ fn build_s10_vision_ocr(pool: &SplitPool, rep: usize, out: &mut Vec<RawExample>)
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["person.add".to_owned()],
-        target_ir: format!(r#"act [person.add(name="{person}", phone=@p1, email=@em1)]"#),
-        allow_meta_randomize: false,
+        target_ir: format!(r#"act [person.add(title="{person}"); person.save_contact_point(id=$1, kind="phone", value=@p1); person.save_contact_point(id=$1, kind="email", value=@em1)]"#),
     });
 
     // Appointment card PNG + OCR
@@ -879,9 +883,7 @@ fn build_s10_vision_ocr(pool: &SplitPool, rep: usize, out: &mut Vec<RawExample>)
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["event.add".to_owned()],
-        target_ir: format!(r#"act [event.add(title="{event}", starts=@d1)]"#),
-        allow_meta_randomize: false,
+        target_ir: format!(r#"act [event.propose(title="{event}", starts=@d1)]"#),
     });
 
     // Whiteboard PNG + OCR
@@ -901,9 +903,22 @@ fn build_s10_vision_ocr(pool: &SplitPool, rep: usize, out: &mut Vec<RawExample>)
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["note.add".to_owned()],
-        target_ir: format!(r#"act [note.add(title="{note}")]"#),
-        allow_meta_randomize: false,
+        target_ir: format!(r#"act [note.create(title="{note}")]"#),
+    });
+    out.push(RawExample {
+        slice: Slice::S10,
+        pair: None,
+        thread_id: None,
+        turn_index: None,
+        user_text: format!(
+            "In my {acct} project, create a note with the title printed on this card"
+        ),
+        ocr_lines: Vec::new(),
+        image_card: Some((CardKind::Whiteboard, note.to_owned())),
+        ceix_hits: Vec::new(),
+        state: SessionState::default(),
+        catalog_override: None,
+        target_ir: format!(r#"act [note.create(title="{note}")]"#),
     });
 }
 
@@ -955,9 +970,7 @@ fn build_s11_schema_mutations(
         ceix_hits: Vec::new(),
         state: SessionState::default(),
         catalog_override: Some(mutated),
-        extra_candidate_ops: vec!["todo.create".to_owned()],
         target_ir: format!(r#"act [todo.create(label="{task}", deadline=@d1, urgency=urgent)]"#),
-        allow_meta_randomize: false,
     });
 }
 
@@ -995,9 +1008,7 @@ fn build_s12_multiturn_state(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         ceix_hits: Vec::new(),
         state: st_set.clone(),
         catalog_override: None,
-        extra_candidate_ops: vec!["transaction".to_owned()],
         target_ir: "query [transaction(within=@s1, exclude=@e2)]".to_owned(),
-        allow_meta_randomize: false,
     });
 
     // 2. @s1 pagination
@@ -1012,9 +1023,7 @@ fn build_s12_multiturn_state(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         ceix_hits: Vec::new(),
         state: st_set.clone(),
         catalog_override: None,
-        extra_candidate_ops: vec!["transaction".to_owned()],
         target_ir: "query [page(set=@s1, dir=next)]".to_owned(),
-        allow_meta_randomize: false,
     });
 
     // 3. @s1 aggregate + chat(context=@s1)
@@ -1029,9 +1038,7 @@ fn build_s12_multiturn_state(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         ceix_hits: Vec::new(),
         state: st_set.clone(),
         catalog_override: None,
-        extra_candidate_ops: vec!["transaction".to_owned()],
         target_ir: "query [aggregate(set=@s1, op=sum, field=amount)]".to_owned(),
-        allow_meta_randomize: false,
     });
 
     // 4. @p0 pending proposal edit + @d_focus
@@ -1040,7 +1047,13 @@ fn build_s12_multiturn_state(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         date_focus: Some(date.to_owned()),
         pending_proposal: Some(PendingProposal {
             pending_id: "p0".to_owned(),
-            calls: Vec::new(),
+            calls: vec![centraid_assist::ir::ActCall {
+                op: "event.propose".into(),
+                slots: BTreeMap::from([(
+                    "title".into(),
+                    centraid_assist::ir::SlotValue::Text(event.to_owned()),
+                )]),
+            }],
             destructive: false,
             pre_images: BTreeMap::new(),
         }),
@@ -1058,10 +1071,32 @@ fn build_s12_multiturn_state(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         ceix_hits: Vec::new(),
         state: st_pending,
         catalog_override: None,
-        extra_candidate_ops: vec!["event.update".to_owned()],
-        target_ir: "act [event.update(id=@p0, starts=@d_focus)]".to_owned(),
-        allow_meta_randomize: false,
+        target_ir: "act [event.edit(id=@p0, starts=@d_focus)]".to_owned(),
     });
+
+    let retract = RawExample {
+        slice: Slice::S12,
+        pair: None,
+        thread_id: None,
+        turn_index: None,
+        user_text: format!("Cancel the proposed {event} appointment"),
+        ocr_lines: Vec::new(),
+        image_card: None,
+        ceix_hits: Vec::new(),
+        state: out.last().expect("pending fixture").state.clone(),
+        catalog_override: None,
+        target_ir: "act [proposal.retract(id=@p0)]".to_owned(),
+    };
+    let mut undo = retract.clone();
+    out.push(retract);
+    undo.user_text = format!("Undo the {event} appointment I just confirmed");
+    undo.state.pending_proposal = None;
+    undo.state.last_undo_calls = vec![centraid_assist::ir::ActCall {
+        op: "entity.trash".into(),
+        slots: BTreeMap::new(),
+    }];
+    undo.target_ir = "act [undo(id=@u0)]".into();
+    out.push(undo);
 
     // 5. [LAST_COMMITTED] + @u0 undo + @reply1
     let note = pick(pool.notes, rep);
@@ -1082,9 +1117,7 @@ fn build_s12_multiturn_state(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         ceix_hits: Vec::new(),
         state: st_committed,
         catalog_override: None,
-        extra_candidate_ops: vec!["note.update".to_owned()],
-        target_ir: "act [note.update(id=@e1, body=@reply1)]".to_owned(),
-        allow_meta_randomize: false,
+        target_ir: "act [note.edit(id=@e1, body=@reply1)]".to_owned(),
     });
 
     // 6. Multi-entity list [@e1, @e2] + intra-message self-repair ($amt1 -> actually $amt2 -> @m2)
@@ -1104,9 +1137,7 @@ fn build_s12_multiturn_state(pool: &SplitPool, rep: usize, out: &mut Vec<RawExam
         ],
         state: SessionState::default(),
         catalog_override: None,
-        extra_candidate_ops: vec!["touch.log".to_owned()],
         target_ir: "act [touch.log(kind=in_person, people=[@e1, @e2], starts=@d1)]".to_owned(),
-        allow_meta_randomize: false,
     });
 }
 
@@ -1179,7 +1210,7 @@ fn replace_handle_token(text: &str, needle: &str, replacement: &str) -> String {
     out
 }
 
-/// Mutates the primary action's op name and first field name in `catalog`, `grounded`, and `target_ir`.
+/// Renames the operation, fields and enum values while retaining their natural-language cues.
 fn maybe_randomize_meta_schema(
     catalog: &mut CatalogManifest,
     grounded: &mut GroundedTurn,
@@ -1210,14 +1241,44 @@ fn maybe_randomize_meta_schema(
     };
     card.op.clone_from(&new_op);
 
+    let mut rewritten =
+        target_ir.replacen(&format!("act [{old_op}("), &format!("act [{new_op}("), 1);
     let mut field_renames: Vec<(String, String)> = Vec::new();
     for field in &mut card.fields {
+        if let centraid_assist::manifest::FieldType::Enum(values) = &mut field.field_type {
+            let mut cues = Vec::new();
+            for (index, value) in values.iter_mut().enumerate() {
+                let alias = format!("option_{index}");
+                let cue = field
+                    .cue
+                    .as_deref()
+                    .unwrap_or("")
+                    .split('|')
+                    .find_map(|entry| {
+                        entry
+                            .strip_prefix(value.as_str())
+                            .filter(|rest| rest.starts_with('('))
+                    });
+                cues.push(format!(
+                    "{alias}{}",
+                    cue.map_or_else(|| format!("({value})"), str::to_owned)
+                ));
+                for end in [",", ")"] {
+                    rewritten = rewritten.replace(
+                        &format!("{}={value}{end}", field.name),
+                        &format!("{}={alias}{end}", field.name),
+                    );
+                }
+                *value = alias;
+            }
+            field.cue = Some(cues.join("|"));
+        }
         let renamed = match field.name.as_str() {
             "title" => Some("heading"),
             "due" => Some("due_date"),
             "starts" => Some("start_time"),
             "payee" => Some("vendor"),
-            "amount" => Some("total_amt"),
+            "amount_minor" => Some("total_amt"),
             _ => None,
         };
         if let Some(new_name) = renamed {
@@ -1232,8 +1293,6 @@ fn maybe_randomize_meta_schema(
         }
     }
 
-    let mut rewritten =
-        target_ir.replacen(&format!("act [{old_op}("), &format!("act [{new_op}("), 1);
     for (old_f, new_f) in field_renames {
         rewritten = rewritten.replace(&format!("({old_f}="), &format!("({new_f}="));
         rewritten = rewritten.replace(&format!(", {old_f}="), &format!(", {new_f}="));

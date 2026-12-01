@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 pub struct Request {
     #[serde(default)]
     pub static_prefix: String,
+    #[serde(default)]
+    pub image_png: Option<String>,
+    #[serde(default)]
+    pub return_ids: bool,
     pub dynamic_prompt: String,
     #[serde(default)]
     pub gbnf_grammar: Option<String>,
@@ -29,9 +33,25 @@ const fn default_max_tokens() -> u32 {
 }
 
 impl Request {
-    #[must_use]
-    pub fn to_generate_request(&self) -> GenerateRequest {
-        GenerateRequest {
+    pub fn to_generate_request(&self) -> Result<GenerateRequest, String> {
+        use base64::Engine as _;
+        let vision = self
+            .image_png
+            .as_ref()
+            .map(|s| {
+                if s.len() > 32 * 1024 * 1024 {
+                    return Err("image exceeds request limit".to_owned());
+                }
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(s)
+                    .map_err(|e| e.to_string())?;
+                Ok(centraid_assist::model::VisionInput {
+                    bytes,
+                    mime: "image/png".into(),
+                })
+            })
+            .transpose()?;
+        Ok(GenerateRequest {
             static_prefix: self.static_prefix.clone(),
             dynamic_prompt: self.dynamic_prompt.clone(),
             gbnf_grammar: self.gbnf_grammar.clone(),
@@ -41,11 +61,11 @@ impl Request {
                 LoraMode::Off
             },
             kv_cartridge: None,
-            vision: None,
+            vision,
             max_tokens: self.max_tokens,
             stop: self.stop.clone(),
             cancel: CancelFlag::new(),
-        }
+        })
     }
 }
 
@@ -64,6 +84,8 @@ pub struct Reply {
     pub decision_prob: Option<f32>,
     pub tokens_generated: u32,
     pub ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generated_ids: Option<Vec<i32>>,
 }
 
 impl Reply {
@@ -74,6 +96,7 @@ impl Reply {
             decision_prob: output.decision_prob,
             tokens_generated: output.tokens_generated,
             ms,
+            generated_ids: None,
         }
     }
 
@@ -105,7 +128,7 @@ mod tests {
         let req = parse_request(r#"{"dynamic_prompt": "hello"}"#).unwrap();
         assert!(req.lora_on);
         assert_eq!(req.max_tokens, 64);
-        let gen_req = req.to_generate_request();
+        let gen_req = req.to_generate_request().unwrap();
         assert_eq!(gen_req.lora_mode, LoraMode::On);
 
         let reply = Reply::of(

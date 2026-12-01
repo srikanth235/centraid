@@ -18,11 +18,13 @@ pub struct SelfTestReport {
 pub struct ModelHost {
     loader: Option<Box<dyn ModelLoader>>,
     state: Mutex<HostState>,
+    lifecycle: Mutex<()>,
 }
 
 #[derive(Default)]
 struct HostState {
     loaded: Option<EngineHandle>,
+    verified: bool,
     active_paths: Option<BundlePaths>,
     kv_cache_dir: Option<PathBuf>,
 }
@@ -40,6 +42,7 @@ impl ModelHost {
         Self {
             loader: Some(loader),
             state: Mutex::new(HostState::default()),
+            lifecycle: Mutex::new(()),
         }
     }
 
@@ -49,6 +52,7 @@ impl ModelHost {
         Self {
             loader: None,
             state: Mutex::new(HostState::default()),
+            lifecycle: Mutex::new(()),
         }
     }
 
@@ -71,23 +75,73 @@ impl ModelHost {
     ///
     /// # Errors
     /// Returns [`ModelError::NoEngine`] when no loader is linked, or the loader's error.
-    pub fn load(&self, mut paths: BundlePaths) -> Result<EngineHandle, ModelError> {
+    pub fn load(&self, paths: BundlePaths) -> Result<EngineHandle, ModelError> {
+        let _operation = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.install(paths, false, false)
+    }
+
+    /// Installs the exact engine that passed the bundle health check. A failed
+    /// candidate leaves the previous engine available to in-flight and future turns.
+    ///
+    /// # Errors
+    /// Returns a loading or inference error if the candidate fails verification.
+    pub fn load_verified(&self, paths: BundlePaths) -> Result<EngineHandle, ModelError> {
+        let _operation = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.install(paths, true, false)
+    }
+
+    fn install(
+        &self,
+        mut paths: BundlePaths,
+        verify: bool,
+        force: bool,
+    ) -> Result<EngineHandle, ModelError> {
         let loader = self.loader.as_ref().ok_or(ModelError::NoEngine)?;
-        if paths.kv_cache_dir.is_none() {
-            let guard = self
+        let reusable = {
+            let state = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            paths.kv_cache_dir.clone_from(&guard.kv_cache_dir);
+            if paths.kv_cache_dir.is_none() {
+                paths.kv_cache_dir.clone_from(&state.kv_cache_dir);
+            }
+            let existing = (!force && state.active_paths.as_ref() == Some(&paths))
+                .then(|| state.loaded.clone())
+                .flatten();
+            if let Some(ref handle) = existing
+                && (!verify || state.verified)
+            {
+                return Ok(handle.clone());
+            }
+            existing
+        };
+        let candidate = match reusable {
+            Some(handle) => handle,
+            None => loader.load(&paths)?,
+        };
+        if verify {
+            let report = Self::check_candidate(&candidate, &paths)?;
+            if !report.text_ok || !report.vision_ok {
+                return Err(ModelError::Engine(format!(
+                    "bundle health check failed (text={}, vision={})",
+                    report.text_ok, report.vision_ok
+                )));
+            }
         }
-        let handle = loader.load(&paths)?;
-        let mut guard = self
+        let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.loaded = Some(handle.clone());
-        guard.active_paths = Some(paths);
-        Ok(handle)
+        state.loaded = Some(candidate.clone());
+        state.active_paths = Some(paths);
+        state.verified = verify;
+        Ok(candidate)
     }
 
     /// Reloads the currently active bundle (e.g. after an adapter update completes).
@@ -95,18 +149,29 @@ impl ModelHost {
     /// # Errors
     /// Returns [`ModelError::NotLoaded`] when no bundle has been loaded yet.
     pub fn reload(&self) -> Result<EngineHandle, ModelError> {
-        let paths = {
+        let _operation = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (paths, verified) = {
             let guard = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.active_paths.clone().ok_or(ModelError::NotLoaded)?
+            (
+                guard.active_paths.clone().ok_or(ModelError::NotLoaded)?,
+                guard.verified,
+            )
         };
-        self.load(paths)
+        self.install(paths, verified, true)
     }
 
     /// Releases loaded weights (e.g. on background OS memory warning).
     pub fn unload(&self) {
+        let _operation = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut guard = self
             .state
             .lock()
@@ -131,10 +196,18 @@ impl ModelHost {
     pub fn self_test(&self, paths: &BundlePaths) -> Result<SelfTestReport, ModelError> {
         let loader = self.loader.as_ref().ok_or(ModelError::NoEngine)?;
         let candidate = loader.load(paths)?;
-        let req = GenerateRequest {
+        Self::check_candidate(&candidate, paths)
+    }
+
+    fn check_candidate(
+        candidate: &EngineHandle,
+        paths: &BundlePaths,
+    ) -> Result<SelfTestReport, ModelError> {
+        let mut req = GenerateRequest {
             static_prefix: String::new(),
-            dynamic_prompt: "ping".to_owned(),
-            gbnf_grammar: None,
+            dynamic_prompt: "<|im_start|>user\nList tasks.<|im_end|>\n<|im_start|>assistant\n"
+                .into(),
+            gbnf_grammar: Some(r#"root ::= "query [task()]" "#.trim_end().to_owned()),
             lora_mode: if candidate.has_adapter() {
                 LoraMode::On
             } else {
@@ -142,14 +215,39 @@ impl ModelHost {
             },
             kv_cartridge: None,
             vision: None,
-            max_tokens: 4,
-            stop: Vec::new(),
+            max_tokens: 16,
+            stop: vec!["<|im_end|>".into()],
             cancel: CancelFlag::new(),
         };
-        let out = candidate.generate(&req, &mut |_| {})?;
-        Ok(SelfTestReport {
-            text_ok: !out.text.is_empty(),
-            vision_ok: paths.mmproj_path.is_none() || candidate.has_vision(),
-        })
+        let tool = candidate.generate(&req, &mut |_| {})?;
+        let text_ok = tool.text.trim() == "query [task()]";
+        let mut vision_ok = paths.mmproj_path.is_none();
+        if paths.mmproj_path.is_some() && candidate.has_vision() {
+            req.gbnf_grammar = Some(r#"root ::= "red" | "blue""#.to_owned());
+            req.dynamic_prompt = "<|im_start|>user\n<__media__>What color fills this image? Answer red or blue.<|im_end|>\n<|im_start|>assistant\n".into();
+            req.lora_mode = LoraMode::Off;
+            vision_ok = true;
+            for (expected, png) in [
+                (
+                    "red",
+                    &include_bytes!("../../../assets/assist/bundle-health/red.png")[..],
+                ),
+                (
+                    "blue",
+                    &include_bytes!("../../../assets/assist/bundle-health/blue.png")[..],
+                ),
+            ] {
+                req.vision = Some(crate::model::VisionInput {
+                    bytes: png.to_vec(),
+                    mime: "image/png".into(),
+                });
+                let answer = candidate.generate(&req, &mut |_| {})?;
+                if answer.text.trim() != expected {
+                    vision_ok = false;
+                    break;
+                }
+            }
+        }
+        Ok(SelfTestReport { text_ok, vision_ok })
     }
 }

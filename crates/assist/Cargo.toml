@@ -23,6 +23,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [build-dependencies]
+serde.workspace = true
 blake3.workspace = true
 centraid-domain = { path = "../domain" }
 serde_json.workspace = true

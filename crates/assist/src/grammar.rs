@@ -20,8 +20,9 @@ pub fn compile_provenance_gbnf_with_state(
     let candidate_actions: Vec<&ActionCard> = select_actions(grounded, catalog);
     let candidate_reads: Vec<&ReadCard> = select_reads(grounded, catalog);
 
+    let mut write_forms = Vec::new();
     if !candidate_actions.is_empty() {
-        root_alts.push("act");
+        write_forms.push("write-steps".to_owned());
         let mut step1_alts = Vec::new();
         let mut step2_alts = Vec::new();
         let mut step3_alts = Vec::new();
@@ -42,11 +43,60 @@ pub fn compile_provenance_gbnf_with_state(
         rules.push(format!("act-step-2 ::= {}", step2_alts.join(" | ")));
         rules.push(format!("act-step-3 ::= {}", step3_alts.join(" | ")));
         rules.push(
-            "act ::= \"act [\" act-step-1 (\"; \" act-step-2 (\"; \" act-step-3)?)? \"]\""
+            "write-steps ::= \"act [\" act-step-1 (\"; \" act-step-2 (\"; \" act-step-3)?)? \"]\""
                 .to_owned(),
         );
     }
 
+    if let Some(pending) = state.pending_calls() {
+        write_forms.push(r#""act [proposal.retract(id=@p0)]""#.to_owned());
+        for (step, call) in pending.iter().enumerate() {
+            let Some(card) = catalog.action(&call.op) else {
+                continue;
+            };
+            let Some((kind, _)) = call.op.split_once('.') else {
+                continue;
+            };
+            let fields = card
+                .fields
+                .iter()
+                .filter(|f| f.name != "id")
+                .filter_map(|field| {
+                    field_value_gbnf(field, &handles, 0)
+                        .map(|value| format!("\"{}=\" {value}", gbnf_escape(&field.name)))
+                })
+                .collect::<Vec<_>>();
+            if !fields.is_empty() {
+                let rule = format!("pending-edit-{step}");
+                let mut prefixes = vec![format!(
+                    "\"act [proposal.revise(id=@p0, step={}, \"",
+                    step + 1
+                )];
+                if pending
+                    .iter()
+                    .filter(|other| other.op.split('.').next() == Some(kind))
+                    .count()
+                    == 1
+                {
+                    prefixes.push(format!("\"act [{}.edit(id=@p0, \"", gbnf_escape(kind)));
+                }
+                rules.push(format!(
+                    "{rule} ::= ({}) ({}) (\", \" ({}))* \")]\"",
+                    prefixes.join(" | "),
+                    fields.join(" | "),
+                    fields.join(" | ")
+                ));
+                write_forms.push(rule);
+            }
+        }
+    }
+    if !state.last_undo_calls.is_empty() {
+        write_forms.push(r#""act [undo(id=@u0)]""#.to_owned());
+    }
+    if !write_forms.is_empty() {
+        root_alts.push("act");
+        rules.push(format!("act ::= {}", write_forms.join(" | ")));
+    }
     let mut query_alts = Vec::new();
     for (idx, card) in candidate_reads.iter().enumerate() {
         let rname = format!("query-op-{idx}");
@@ -73,19 +123,20 @@ pub fn compile_provenance_gbnf_with_state(
         ));
     }
 
-    if !catalog.guides.is_empty() {
+    let guide_alts: Vec<_> = grounded
+        .candidate_ops
+        .iter()
+        .filter_map(|op| catalog.guide(op))
+        .map(|g| {
+            format!(
+                "\"guide {} route={}\"",
+                gbnf_escape(&g.id),
+                gbnf_escape(&g.route)
+            )
+        })
+        .collect();
+    if !guide_alts.is_empty() {
         root_alts.push("guide");
-        let guide_alts: Vec<String> = catalog
-            .guides
-            .iter()
-            .map(|g| {
-                format!(
-                    "\"guide {} route={}\"",
-                    gbnf_escape(&g.id),
-                    gbnf_escape(&g.route)
-                )
-            })
-            .collect();
         rules.push(format!("guide ::= {}", guide_alts.join(" | ")));
     }
 
@@ -179,8 +230,6 @@ struct LiveHandles {
     entities: Vec<String>,
     ambiguous: Vec<String>,
     sets: Vec<String>,
-    has_pending: bool,
-    has_undo: bool,
     has_reply: bool,
 }
 
@@ -204,7 +253,17 @@ impl LiveHandles {
         if state.date_focus.is_some() && !dates.iter().any(|d| d == "@d_focus") {
             dates.push("@d_focus".to_owned());
         }
-        let entities: Vec<String> = grounded.entities.iter().map(|e| e.handle.clone()).collect();
+        let ambiguous_rows: std::collections::BTreeSet<_> = grounded
+            .ambiguous
+            .iter()
+            .flat_map(|group| group.candidates.iter().map(|row| row.handle.as_str()))
+            .collect();
+        let entities: Vec<String> = grounded
+            .entities
+            .iter()
+            .filter(|e| !e.deleted && !ambiguous_rows.contains(e.handle.as_str()))
+            .map(|e| e.handle.clone())
+            .collect();
         let ambiguous: Vec<String> = grounded
             .ambiguous
             .iter()
@@ -225,8 +284,6 @@ impl LiveHandles {
             entities,
             ambiguous,
             sets,
-            has_pending: state.pending_proposal.is_some(),
-            has_undo: state.last_undo_summary.is_some(),
             has_reply: state.last_reply.is_some(),
         }
     }
@@ -235,12 +292,6 @@ impl LiveHandles {
         let mut atoms = Vec::new();
         atoms.extend(self.entities.iter().cloned());
         atoms.extend(self.ambiguous.iter().cloned());
-        if self.has_pending {
-            atoms.push("@p0".to_owned());
-        }
-        if self.has_undo {
-            atoms.push("@u0".to_owned());
-        }
         if step >= 1 {
             atoms.push("$1".to_owned());
         }
@@ -255,29 +306,19 @@ fn select_actions<'a>(
     grounded: &GroundedTurn,
     catalog: &'a CatalogManifest,
 ) -> Vec<&'a ActionCard> {
-    if grounded.candidate_ops.is_empty() {
-        return catalog.actions.iter().take(10).collect();
-    }
-    let mut out = Vec::new();
-    for op in &grounded.candidate_ops {
-        if let Some(card) = catalog.action(op) {
-            out.push(card);
-        }
-    }
-    out
+    grounded
+        .candidate_ops
+        .iter()
+        .filter_map(|op| catalog.action(op))
+        .collect()
 }
 
 fn select_reads<'a>(grounded: &GroundedTurn, catalog: &'a CatalogManifest) -> Vec<&'a ReadCard> {
-    if grounded.candidate_ops.is_empty() {
-        return catalog.reads.iter().take(10).collect();
-    }
-    let mut out = Vec::new();
-    for op in &grounded.candidate_ops {
-        if let Some(card) = catalog.read(op) {
-            out.push(card);
-        }
-    }
-    out
+    grounded
+        .candidate_ops
+        .iter()
+        .filter_map(|op| catalog.read(op))
+        .collect()
 }
 
 fn build_action_rule(
@@ -340,6 +381,16 @@ fn field_value_gbnf(field: &FieldCard, handles: &LiveHandles, step: usize) -> Op
         FieldType::Date => (!handles.dates.is_empty()).then(|| "date-handle".to_owned()),
         FieldType::Phone => (!handles.phones.is_empty()).then(|| "phone-handle".to_owned()),
         FieldType::Email => (!handles.emails.is_empty()).then(|| "email-handle".to_owned()),
+        FieldType::ContactValue => {
+            let mut alternatives = vec!["text-val"];
+            if !handles.phones.is_empty() {
+                alternatives.push("phone-handle");
+            }
+            if !handles.emails.is_empty() {
+                alternatives.push("email-handle");
+            }
+            Some(format!("({})", alternatives.join(" | ")))
+        }
         FieldType::Set => (!handles.sets.is_empty()).then(|| "set-handle".to_owned()),
         FieldType::EntityRef => {
             (!handles.entity_atoms(step).is_empty()).then(|| format!("entity-ref-{step}"))
@@ -383,6 +434,35 @@ mod tests {
     use crate::ground::PreGrounder;
     use crate::manifest::compiled_manifest;
     use crate::state::{EntityHandle, WorkingSet};
+
+    #[test]
+    fn contact_fields_accept_live_phone_and_email_while_amount_and_date_are_typed() {
+        let state = SessionState {
+            last_reply: Some("Previous note".into()),
+            ..SessionState::default()
+        };
+        let catalog = compiled_manifest();
+        let mut g = PreGrounder::new().ground_with_catalog(
+            "Telephone +1 (555) 123-4567 or email alex@example.com today for $8",
+            &[],
+            &state,
+            catalog,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-01T10:00"),
+        );
+        g.candidate_ops = vec![
+            "person.save_contact_point".into(),
+            "txn.add".into(),
+            "note.create".into(),
+        ];
+        let grammar = compile_provenance_gbnf_with_state(&g, catalog, &state);
+        assert!(grammar.contains("\"value=\" (text-val | phone-handle | email-handle)"));
+        assert!(grammar.contains("\"posted_on=\" date-handle"));
+        assert!(grammar.contains("\"amount_minor=\" money-handle"));
+        assert!(grammar.contains("text-val ::= \"@reply1\" | quoted-str"));
+    }
 
     #[test]
     fn provenance_gbnf_locks_slots_to_live_handles_only() {

@@ -26,6 +26,8 @@ pub struct GgufLineage {
     pub heldout_tag: Option<String>,
     pub trained_catalog_hash: Option<String>,
     pub git_commit: Option<String>,
+    pub seed: Option<u64>,
+    pub eval: Option<serde_json::Value>,
 }
 
 /// What an adapter file's header says.
@@ -138,6 +140,17 @@ pub fn verify_gguf_lineage(
     expected: &centraid_assist::bundle::AdapterLineage,
 ) -> Result<GgufLineage, AdapterError> {
     let lineage = read_gguf_lineage(path)?;
+    let seed = lineage.seed.map(|seed| seed.to_string());
+    let expected_seed = expected.seed.to_string();
+    let expected_eval = expected
+        .eval
+        .as_ref()
+        .and_then(|v| serde_json::to_value(v).ok())
+        .ok_or(AdapterError::MissingLineage {
+            field: "manifest.eval",
+        })?
+        .to_string();
+    let observed_eval = lineage.eval.as_ref().map(serde_json::Value::to_string);
     for (field, found, want) in [
         (
             "centraid.protocol_hash",
@@ -153,6 +166,32 @@ pub fn verify_gguf_lineage(
             "centraid.dataset_sha256",
             lineage.dataset_sha256.as_deref(),
             expected.dataset_sha256.as_str(),
+        ),
+        (
+            "centraid.dataset_tag",
+            lineage.dataset_tag.as_deref(),
+            expected.dataset_tag.as_str(),
+        ),
+        (
+            "centraid.heldout_tag",
+            lineage.heldout_tag.as_deref(),
+            expected.heldout_tag.as_str(),
+        ),
+        (
+            "centraid.trained_catalog_hash",
+            lineage.trained_catalog_hash.as_deref(),
+            expected.trained_catalog_hash.as_str(),
+        ),
+        (
+            "centraid.git_commit",
+            lineage.git_commit.as_deref(),
+            expected.git_commit.as_str(),
+        ),
+        ("centraid.seed", seed.as_deref(), expected_seed.as_str()),
+        (
+            "centraid.eval",
+            observed_eval.as_deref(),
+            expected_eval.as_str(),
         ),
     ] {
         let Some(actual) = found else {
@@ -212,6 +251,12 @@ pub fn inspect(path: &Path) -> Result<AdapterHeader, AdapterError> {
             ("centraid.trained_catalog_hash", STRING) => {
                 lineage.trained_catalog_hash = Some(string_of(&mut r)?);
             }
+            ("centraid.seed", 10) => lineage.seed = Some(u64_of(&mut r)?),
+            ("centraid.eval", STRING) => {
+                lineage.eval = Some(
+                    serde_json::from_str(&string_of(&mut r)?).map_err(|_| AdapterError::NotGguf)?,
+                )
+            }
             ("centraid.git_commit", STRING) => lineage.git_commit = Some(string_of(&mut r)?),
             _ => skip(&mut r, kind)?,
         }
@@ -251,15 +296,15 @@ fn array_of<const N: usize>(r: &mut impl Read) -> Result<[u8; N], AdapterError> 
     Ok(bytes)
 }
 
-fn u32_of(r: &mut impl Read) -> Result<u32, AdapterError> {
+pub(crate) fn u32_of(r: &mut impl Read) -> Result<u32, AdapterError> {
     Ok(u32::from_le_bytes(array_of(r)?))
 }
 
-fn u64_of(r: &mut impl Read) -> Result<u64, AdapterError> {
+pub(crate) fn u64_of(r: &mut impl Read) -> Result<u64, AdapterError> {
     Ok(u64::from_le_bytes(array_of(r)?))
 }
 
-fn string_of(r: &mut impl Read) -> Result<String, AdapterError> {
+pub(crate) fn string_of(r: &mut impl Read) -> Result<String, AdapterError> {
     let len = u64_of(r)?;
     if len > MAX_TEXT {
         return Err(AdapterError::NotGguf);
@@ -282,7 +327,7 @@ const fn width(kind: u32) -> Option<i64> {
 }
 
 /// Step over one value of `kind` without keeping it.
-fn skip(r: &mut BufReader<File>, kind: u32) -> Result<(), AdapterError> {
+pub(crate) fn skip(r: &mut BufReader<File>, kind: u32) -> Result<(), AdapterError> {
     let seek =
         |r: &mut BufReader<File>, by: i64| r.seek_relative(by).map_err(|_| AdapterError::NotGguf);
     if let Some(bytes) = width(kind) {
@@ -365,8 +410,13 @@ pub mod fixture {
     ) -> std::io::Result<()> {
         const ALIGN: usize = 32;
         let mut extra: Vec<(&str, &str)> = Vec::new();
+        let encoded_eval = lineage
+            .and_then(|l| l.eval.as_ref())
+            .map(serde_json::Value::to_string);
+        let seed = lineage.and_then(|l| l.seed);
         if let Some(lineage) = lineage {
             for (k, v) in [
+                ("centraid.eval", encoded_eval.as_deref()),
                 ("centraid.protocol_hash", lineage.protocol_hash.as_deref()),
                 ("centraid.base_sha256", lineage.base_sha256.as_deref()),
                 ("centraid.dataset_sha256", lineage.dataset_sha256.as_deref()),
@@ -386,7 +436,9 @@ pub mod fixture {
         let mut out = b"GGUF".to_vec();
         out.extend_from_slice(&3u32.to_le_bytes());
         out.extend_from_slice(&(fixture.tensors.len() as u64).to_le_bytes());
-        out.extend_from_slice(&((4 + extra.len()) as u64).to_le_bytes());
+        out.extend_from_slice(
+            &((4 + extra.len() + usize::from(seed.is_some())) as u64).to_le_bytes(),
+        );
         string_kv(&mut out, "general.architecture", fixture.architecture);
         string_kv(&mut out, "general.type", fixture.general_type);
         string_kv(&mut out, "adapter.type", fixture.adapter_type);
@@ -395,6 +447,11 @@ pub mod fixture {
         out.extend_from_slice(&fixture.alpha.to_le_bytes());
         for (k, v) in extra {
             string_kv(&mut out, k, v);
+        }
+        if let Some(seed) = seed {
+            text(&mut out, "centraid.seed");
+            out.extend_from_slice(&10u32.to_le_bytes());
+            out.extend_from_slice(&seed.to_le_bytes());
         }
         let mut offset = 0u64;
         for (name, dims, data) in &fixture.tensors {
@@ -667,6 +724,8 @@ mod tests {
             heldout_tag: Some("assist-heldout@v1".to_owned()),
             trained_catalog_hash: Some("cat-hash-v0".to_owned()),
             git_commit: Some("abcdef123456".to_owned()),
+            seed: Some(42),
+            eval: Some(serde_json::json!({"id_em":0.9,"unseen_em":0.8,"schema_mutation_em":0.7})),
         };
         fixture::write_with_lineage(&path, &lora(), Some(&stamped)).expect("writes");
         assert_eq!(read_gguf_lineage(&path).expect("reads"), stamped);
@@ -688,7 +747,11 @@ mod tests {
             base_sha256: "b".repeat(64),
             git_commit: "abcdef123456".to_owned(),
             seed: 42,
-            eval: None,
+            eval: Some(centraid_assist::bundle::AdapterEval {
+                id_em: 0.9,
+                unseen_em: 0.8,
+                schema_mutation_em: 0.7,
+            }),
         };
         verify_gguf_lineage(&path, &expected).expect("lineage matches");
 

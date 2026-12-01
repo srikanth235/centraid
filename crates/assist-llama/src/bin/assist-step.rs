@@ -10,12 +10,23 @@ use centraid_assist_llama::wire::{self, Request};
 use centraid_assist_llama::{Config, DEFAULT_CONTEXT, LlamaLoader};
 
 fn serve(model: &dyn Model, request: &Request) -> String {
-    let req = request.to_generate_request();
+    let req = match request.to_generate_request() {
+        Ok(r) => r,
+        Err(e) => return wire::error_line(&e),
+    };
     let start = Instant::now();
-    let outcome = model.generate(&req, &mut |_| {});
+    let outcome = if request.return_ids {
+        model.generate_with_ids(&req).map(|(o, ids)| (o, Some(ids)))
+    } else {
+        model.generate(&req, &mut |_| {}).map(|o| (o, None))
+    };
     let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     match outcome {
-        Ok(output) => wire::Reply::of(output, ms).line(),
+        Ok((output, ids)) => {
+            let mut reply = wire::Reply::of(output, ms);
+            reply.generated_ids = ids;
+            reply.line()
+        }
         Err(error) => wire::error_line(&error.to_string()),
     }
 }
@@ -92,7 +103,7 @@ fn run() -> Result<(), String> {
         adapter_path,
         kv_cache_dir: None,
     };
-    let model = LlamaLoader::new(config)
+    let model = LlamaLoader::for_evaluation(config)
         .load(&paths)
         .map_err(|error| error.to_string())?;
 

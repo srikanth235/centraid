@@ -53,6 +53,36 @@ pub fn compare_reports(
         .map(|o| (o.id.as_str(), o.passed))
         .collect();
 
+    if !min_z.is_finite()
+        || min_z < 0.0
+        || base_map.is_empty()
+        || base_map.len() != base.outcomes.len()
+        || cand_map.len() != cand.outcomes.len()
+    {
+        return Err(
+            "comparison requires unique, nonempty cases and a finite nonnegative threshold".into(),
+        );
+    }
+    if base.protocol_hash != cand.protocol_hash
+        || base.protocol_hash != centraid_assist::manifest::PROTOCOL_HASH
+    {
+        return Err("different evaluation protocols".into());
+    }
+    let cohorts = |report: &EvalReport| {
+        report
+            .outcomes
+            .iter()
+            .map(|case| {
+                (
+                    case.id.clone(),
+                    (case.slice, case.sensitive_domain, case.thread_id.clone()),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    if cohorts(base) != cohorts(cand) {
+        return Err("case IDs or evaluation cohorts differ".into());
+    }
     if base_map.len() != cand_map.len() || base_map.keys().ne(cand_map.keys()) {
         return Err("base and candidate reports do not cover the same case IDs".to_owned());
     }
@@ -305,4 +335,23 @@ mod tests {
         assert_eq!(cmp.sensitive_regressions.len(), 1);
         assert_eq!(cmp.sensitive_regressions[0].domain, "money");
     }
+}
+
+/// Release comparisons require actual coverage of all declared suites.
+pub fn require_promotion_coverage(report: &EvalReport) -> Result<(), String> {
+    for slice in crate::score::Slice::ALL {
+        if !report.outcomes.iter().any(|row| row.slice == slice) {
+            return Err(format!("missing held-out slice {}", slice.as_str()));
+        }
+    }
+    for domain in SensitiveDomain::ALL {
+        if !report
+            .outcomes
+            .iter()
+            .any(|row| row.sensitive_domain == Some(domain))
+        {
+            return Err(format!("missing sensitive domain {}", domain.as_str()));
+        }
+    }
+    Ok(())
 }

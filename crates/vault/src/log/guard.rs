@@ -66,6 +66,7 @@ pub struct CommitTx<'conn> {
     connection: &'conn Connection,
     producer: RefCell<String>,
     pending: &'conn RefCell<Pending>,
+    census: Option<&'conn Census>,
 }
 
 /// What a commit owes the search index: the entities it changed.
@@ -118,6 +119,40 @@ impl<'conn> CommitTx<'conn> {
     #[must_use]
     pub const fn connection(&self) -> &'conn Connection {
         self.connection
+    }
+
+    /// Reads the entities affected since the previous observation inside this transaction.
+    /// The observer sees the committed pre-image and the current uncommitted writer.
+    ///
+    /// # Errors
+    /// Propagates vault and observer errors. Only the outer transaction owns the change census.
+    pub fn observe_changes(
+        &self,
+        vault: &Vault,
+        cursor: &mut usize,
+        mut observe: impl FnMut(&str, &Connection, &Connection) -> Result<()>,
+    ) -> Result<()> {
+        let census = self.census.ok_or_else(|| VaultError::Invariant {
+            context: "change observations require the outer transaction".into(),
+        })?;
+        let rows = {
+            let census = census.lock().map_err(|_| VaultError::Invariant {
+                context: "the commit census was poisoned".into(),
+            })?;
+            let rows = census
+                .touched_rows
+                .get(*cursor..)
+                .unwrap_or_default()
+                .to_vec();
+            *cursor = census.touched_rows.len();
+            rows
+        };
+        let snapshot = vault.snapshot_connection()?;
+        let touched = crate::history::resolve_touched(self.connection, &snapshot, &rows)?;
+        for id in touched.history.union(&touched.stamp) {
+            observe(id, &snapshot, self.connection)?;
+        }
+        Ok(())
     }
 
     /// The one timestamp shared by every nested command in this commit.
@@ -368,6 +403,7 @@ impl Vault {
                 connection: &connection,
                 producer: RefCell::new(String::new()),
                 pending: &self.pending,
+                census: None,
             };
             let value = body(&tx)?;
             return Ok(CommitResult {
@@ -405,6 +441,7 @@ impl Vault {
                 connection: &connection,
                 producer: RefCell::new("unnamed".to_owned()),
                 pending: &self.pending,
+                census: Some(&census),
             };
             let value = body(&tx)?;
             let (now, stamp_now) = {
@@ -578,11 +615,14 @@ impl Vault {
                 })
             }
             Err(error) => {
-                let _ = self.connection().execute_batch("ROLLBACK");
+                let rollback = self.connection().execute_batch("ROLLBACK");
                 // A ROLLBACK REPORTS NOTHING. The hook fired for every row the
                 // body wrote and none of those rows exists any more, so the
                 // census is dropped rather than returned.
                 let _ = hook.take(&census);
+                rollback.map_err(|rollback| VaultError::Invariant {
+                    context: format!("rolling back after {error}: {rollback}"),
+                })?;
                 Err(error)
             }
         }
