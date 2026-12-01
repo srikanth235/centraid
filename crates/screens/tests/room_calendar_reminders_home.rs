@@ -634,7 +634,11 @@ fn editing_task_notes_preserves_zoned_due_and_clears_empty_optional_fields() {
         false,
     );
     let detail_text = snapshot::render(room_of(&detail));
-    assert!(detail_text.contains("Wed 2 Dec · 04:00"), "{detail_text}");
+    assert!(
+        detail_text.contains("meta=\"Wednesday 2 December\"")
+            && detail_text.contains("meta=\"04:00\""),
+        "{detail_text}"
+    );
     assert!(
         !detail_text.contains("2026-12-02T09:00:00.000Z"),
         "{detail_text}"
@@ -688,7 +692,10 @@ fn reminders_use_zoned_due_day_and_display_local_time() {
         false,
     );
     let detail = snapshot::render(room_of(&detail));
-    assert!(detail.contains("Mon 15 Jun · 23:00"), "{detail}");
+    assert!(
+        detail.contains("meta=\"Monday 15 June\"") && detail.contains("meta=\"23:00\""),
+        "{detail}"
+    );
     assert!(!detail.contains("2026-06-16T06:00"), "{detail}");
 }
 
