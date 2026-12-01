@@ -1980,10 +1980,9 @@ impl RoomScreen for NewCalendarForm {
                 &entity_reads::FOLLOWED_STORES,
                 &Args::new().text("system", "calendar"),
             ) {
-                Ok(answer) => answer
-                    .rows
-                    .iter()
-                    .any(|store| store.fills.as_deref() == Some(id.as_str())),
+                Ok(answer) => answer.rows.iter().any(|store| {
+                    store.retired_at.is_none() && store.fills.as_deref() == Some(id.as_str())
+                }),
                 Err(err) => {
                     return room(wire::RoomKind::Editor, &self.key())
                         .title(&self.title())

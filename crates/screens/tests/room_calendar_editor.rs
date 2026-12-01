@@ -430,3 +430,55 @@ fn custom_repeat_on_a_date_defaults_to_a_month_after_the_start() {
         Some("FREQ=WEEKLY;BYDAY=MO;UNTIL=20260715")
     );
 }
+
+#[test]
+fn a_phone_calendar_says_why_it_has_no_trash_until_its_follow_stops() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let followed = handle
+        .command(
+            "follow.calendar",
+            &json!({
+                "origin": { "ref": "calendar:home", "label": "home", "device_id": "phone-1" },
+                "complete": true,
+                "records": [{ "external_id": "uid:home1", "fields": {
+                    "title": "home 1", "starts": "2026-03-02T09:00:00",
+                    "ends": "2026-03-02T10:00:00", "zone": "Europe/Paris" } }]
+            }),
+            "follow.calendar",
+        )
+        .expect("command runs");
+    assert_eq!(
+        followed.status,
+        centraid_vault::CommandStatus::Executed,
+        "{:?}",
+        followed.reason
+    );
+    let home = reader(&handle)
+        .run(
+            &entity_reads::FOLLOWED_STORES,
+            &Args::new().text("system", "calendar"),
+        )
+        .expect("followed stores")
+        .rows
+        .into_iter()
+        .find_map(|store| store.fills)
+        .expect("the phone calendar fills a calendar");
+    let page = render(&open(&handle, &format!("calendar/calendar/{home}/edit")));
+    assert!(page.contains("Read from your phone"), "{page}");
+    assert!(!page.contains("Move to trash"), "{page}");
+
+    let stopped = handle
+        .command(
+            "follow.stop",
+            &json!({ "system": "calendar", "ref": "calendar:home" }),
+            "follow.stop",
+        )
+        .expect("command runs");
+    assert_eq!(stopped.status, centraid_vault::CommandStatus::Executed);
+    let page = render(&open(&handle, &format!("calendar/calendar/{home}/edit")));
+    assert!(
+        page.contains("Move to trash"),
+        "a stopped follow frees it\n{page}"
+    );
+}
