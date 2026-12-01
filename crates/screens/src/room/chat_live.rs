@@ -566,6 +566,8 @@ impl AssistChatState {
                 String::new()
             },
             stop_label: words::stop(EN),
+            dictate_label: words::dictate(EN),
+            listening_label: words::listening(EN),
             attachments,
             suggestions,
             editing: self.editing.as_ref().map(|_| wire::RoomChatEditing {
@@ -1193,7 +1195,10 @@ impl AssistChatState {
             "chat:attach" => {
                 return Some(Outcome::effect(
                     "chat:picked",
-                    wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto::default()),
+                    wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto {
+                        read_text: true,
+                        ..wire::ShellPickPhoto::default()
+                    }),
                 ));
             }
             "chat:picked" => {

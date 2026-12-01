@@ -388,6 +388,10 @@ message RoomChatComposer {
   repeated RoomAction suggestions = 15;
   // Editing an earlier question: "Editing your question", what sending does, and Cancel.
   RoomChatEditing editing = 16;
+  // The dictation key, and what the composer says while it listens ("Listening on this phone").
+  // Dictation is the shell's own speech-to-text into the draft; nothing reaches Rust until it is.
+  string dictate_label = 17;
+  string listening_label = 18;
 }
 
 message RoomChatEditing {
@@ -1731,6 +1735,8 @@ message ShellPickFile {
 message ShellPickPhoto {
   bool multiple = 1;
   bool video = 2;
+  // Read the photo's text on the phone and return it as `ShellPickedItem.ocr_lines` (Chat's attach).
+  bool read_text = 3;
 }
 
 // The document scanner. Answered with `ShellPicked` (one page per item).
