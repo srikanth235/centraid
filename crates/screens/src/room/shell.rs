@@ -5,6 +5,7 @@ use centraid_api_proto::core_v1 as wire;
 use serde_json::{Value, json};
 
 use super::blocks::{self, Confirm};
+use super::form;
 
 use super::frame::room;
 use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
@@ -17,6 +18,7 @@ use crate::strings::{
 pub const HOME: &str = "home";
 pub const SETTINGS: &str = "settings";
 pub const SETTINGS_RECOVERY: &str = "settings/recovery-key";
+pub const SETTINGS_DETAILS: &str = "settings/details";
 
 const EN: Locale = Locale::En;
 
@@ -31,6 +33,7 @@ pub fn registry() -> Registry {
     Registry::new()
         .exact(SETTINGS, || Box::new(Settings))
         .exact(SETTINGS_RECOVERY, || Box::new(RecoveryKeyConfirm))
+        .exact(SETTINGS_DETAILS, || Box::new(ShowDetails))
         .merge(super::follow::registry())
         .merge(super::people::registry())
         .merge(super::money::registry())
@@ -160,7 +163,7 @@ impl RoomScreen for Settings {
             &mut b.sel,
             "row/details",
             &settings_words::settings_details(EN),
-            Handler::Tag(TOGGLE_DETAILS.to_owned()),
+            Handler::Open(SETTINGS_DETAILS.to_owned()),
         )
         .mark(blocks::glyph_mark("Bell", "slate"))
         .chevron()
@@ -287,14 +290,7 @@ impl RoomScreen for Settings {
                 }),
             );
         }
-        let toggled;
-        let (tag, choice) = if tag == TOGGLE_DETAILS {
-            let now = stored_door(e.door, DETAILS_KEY, "on");
-            toggled = if now == "off" { "on" } else { "off" }.to_owned();
-            ("details", &toggled)
-        } else if let Input::Option(choice) = input {
-            (tag, choice)
-        } else {
+        let Input::Option(choice) = input else {
             return Outcome::default();
         };
         let (key, refused) = match tag {
@@ -303,16 +299,121 @@ impl RoomScreen for Settings {
                 settings_words::settings_appearance_refused(EN),
             ),
             "units" => (UNITS_KEY, settings_words::settings_units_refused(EN)),
-            "details" => (DETAILS_KEY, settings_words::settings_details_refused(EN)),
             _ => return Outcome::default(),
         };
-        match e
-            .door
-            .device_put(key, &json!({ "v": 1, "value": choice }).to_string())
-        {
-            Ok(()) => Outcome::default(),
-            Err(_) => Outcome::refuse(&refused),
-        }
+        keep(e, key, choice, &refused)
+    }
+}
+
+fn keep(e: &mut Event<'_>, key: &str, value: &str, refused: &str) -> Outcome {
+    match e
+        .door
+        .device_put(key, &json!({ "v": 1, "value": value }).to_string())
+    {
+        Ok(()) => Outcome::default(),
+        Err(_) => Outcome::refuse(refused),
+    }
+}
+
+/// SHOW DETAILS (the NotifyShowDetails board): the one switch, what it changes, and what a
+/// notification looks like each way. Off, the samples say what a notification really says.
+struct ShowDetails;
+
+impl ShowDetails {
+    fn samples(
+        b: &mut Build<'_>,
+        id: &str,
+        heading: &str,
+        samples: [(String, String); 2],
+    ) -> wire::RoomBlock {
+        let rows: Vec<_> = samples
+            .into_iter()
+            .enumerate()
+            .map(|(n, (title, body))| {
+                blocks::still_row(&mut b.sel, &format!("{id}/{n}"), &title)
+                    .snippet(&settings_words::settings_details_source(EN))
+                    .meta(&body)
+                    .mark(blocks::glyph_mark("Bell", "accent"))
+                    .into_block()
+            })
+            .collect();
+        blocks::section(&mut b.sel, id, heading)
+            .style(wire::RoomSectionStyle::Eyebrow)
+            .blocks(rows)
+            .into_block()
+    }
+}
+
+impl RoomScreen for ShowDetails {
+    fn key(&self) -> String {
+        SETTINGS_DETAILS.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let shown = stored(b, DETAILS_KEY, "on") != "off";
+        let switch = form::toggle(
+            &mut b.sel,
+            "details",
+            &settings_words::settings_details(EN),
+            shown,
+        )
+        .build();
+        let on = Self::samples(
+            b,
+            "section/on",
+            &settings_words::settings_details_on(EN),
+            [
+                (
+                    settings_words::settings_details_sample_task(EN),
+                    settings_words::settings_details_sample_task_when(EN),
+                ),
+                (
+                    settings_words::settings_details_sample_event(EN),
+                    settings_words::settings_details_sample_event_when(EN),
+                ),
+            ],
+        );
+        let off = Self::samples(
+            b,
+            "section/off",
+            &settings_words::settings_details_off(EN),
+            [
+                (
+                    words::notify_private_task(EN),
+                    words::notify_private_body(EN),
+                ),
+                (
+                    words::notify_private_event(EN),
+                    words::notify_private_body(EN),
+                ),
+            ],
+        );
+        room(wire::RoomKind::Sheet, SETTINGS_DETAILS)
+            .title(&settings_words::settings_notifications(EN))
+            .back(&mut b.sel, &shared::kit_dismiss(EN))
+            .ready(vec![
+                form::form(
+                    vec![switch],
+                    Vec::new(),
+                    form::Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
+                ),
+                blocks::prose(&settings_words::settings_details_note(EN)),
+                on,
+                off,
+            ])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        let ("details", Input::Flag(on)) = (tag, input) else {
+            return Outcome::default();
+        };
+        keep(
+            e,
+            DETAILS_KEY,
+            if *on { "on" } else { "off" },
+            &settings_words::settings_details_refused(EN),
+        )
     }
 }
 
@@ -320,7 +421,6 @@ impl RoomScreen for Settings {
 /// status line and Settings' Backup row all open it.
 pub const OPEN_BACKUP: &str = "backup:open";
 const OPEN_EXPORT: &str = "settings:export";
-const TOGGLE_DETAILS: &str = "settings:details";
 
 #[must_use]
 pub fn open_backup() -> Outcome {
