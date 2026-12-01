@@ -1366,7 +1366,11 @@ impl RoomScreen for PhotoViewer {
                 "Plus",
                 organize,
             );
-            let spoken = format!("{}: {}", words::fact_labels(EN), titles.join(" · "));
+            let spoken = if titles.is_empty() {
+                words::fact_labels(EN)
+            } else {
+                format!("{}: {}", words::fact_labels(EN), titles.join(" · "))
+            };
             details_blocks.push(blocks::tags(
                 &mut b.sel,
                 "fact/labels",
