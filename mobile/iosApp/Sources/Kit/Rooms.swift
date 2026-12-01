@@ -493,17 +493,18 @@ struct KitInkButton: View {
     let action: () -> Void
 
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.appAccent) private var accent
     @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 20
 
-    /// THE ONE FILLED ELEMENT (#1173): a full-width pill in ink under a light label in every app
-    /// (ruling O-1); a destructive one is the outlined state-red pill at the same width, or the
-    /// filled red one beside Cancel. Disabled is still drawn: meta ink, never hidden, never faded.
+    /// THE ONE FILLED ELEMENT (#1173): a full-width pill in the app's own accent, ink in the shell
+    /// (owner ruling 2026-12-01); a destructive one is the outlined state-red pill at the same
+    /// width, or the filled red one beside Cancel. Disabled is a grey filled pill with meta words.
     private var outlined: Bool { destructive && !filled }
 
     private var ink: Color {
         guard enabled else { return Surface.meta }
         if outlined { return StateColor.red.text }
-        return destructive ? .white : AppAccent.shell.onFill
+        return destructive ? .white : accent.onFill
     }
 
     var body: some View {
@@ -525,7 +526,7 @@ struct KitInkButton: View {
                 .frame(maxWidth: .infinity, minHeight: sheetButtonHeight)
                 .background {
                     if !outlined {
-                        KitPillShape().fill(enabled ? (destructive ? StateColor.red.fill : AppAccent.shell.fill) : Surface.fill)
+                        KitPillShape().fill(enabled ? (destructive ? StateColor.red.fill : accent.fill) : Surface.border)
                     }
                 }
                 .overlay {

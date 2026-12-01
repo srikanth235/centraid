@@ -1900,6 +1900,17 @@ final class RoomStore: ObservableObject {
             UIApplication.shared.open(url, options: [:]) { [weak self] opened in
                 self?.answer(effect, instance: instance, done: opened)
             }
+        case .openURL(let open)?:
+            guard let url = URL(string: open.url),
+                  let scheme = url.scheme?.lowercased(),
+                  ["https", "http", "mailto"].contains(scheme)
+            else {
+                answer(effect, instance: instance, failed: EffectReason.unsupported)
+                return
+            }
+            UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+                self?.answer(effect, instance: instance, done: opened)
+            }
         case .share(let share)?:
             guard !backgrounded,
                   Self.allows(effect: effect, responseEpoch: responseEpoch, secureEpochFloor: secureEpochFloor)
@@ -2831,12 +2842,20 @@ final class RoomStore: ObservableObject {
                 stacks[tab] = stack
             }
 
+        case .pop where shown.room.kind == .sheet:
+            activeTab = tab
+            sheet = shown
+
+        case .pop where shown.room.kind == .stage:
+            activeTab = tab
+            stage = shown
+
         case .pop:
             activeTab = tab
-            if sheet != nil && shown.room.kind != .sheet {
+            if sheet != nil {
                 sheet = nil
             }
-            if stage != nil && shown.room.kind != .stage {
+            if stage != nil {
                 stage = nil
             }
             var stack = stacks[tab] ?? []

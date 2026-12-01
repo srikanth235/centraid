@@ -10,7 +10,7 @@
 //!
 //! | Check | Why |
 //! |---|---|
-//! | every one of the 55 native role names is in both schemes, and the schemes name the same set | the shells look roles up by string; a dropped role is a silent fallback |
+//! | every one of the 56 native role names is in both schemes, and the schemes name the same set | the shells look roles up by string; a dropped role is a silent fallback |
 //! | every colour is `#RRGGBB` (roles may also be `rgba(…)` or a CSS shadow) | a typo must not reach a `Color(0x…)` literal |
 //! | every app and state has `light`, `dark_fill` and `dark_text` | dark is designed, not inverted |
 //! | app and state colours reach 4.5:1 as text on the light page; dark text values reach 4.5:1 on the dark card; dark fills reach 4.5:1 under white glyphs | the issue's accessibility rule (text 4.5:1) |
@@ -61,7 +61,7 @@ pub const LIST_IDS: [&str; 8] = [
 /// The shells call `Theme.color("…")` with these exact spellings (about 1500
 /// call sites), so the list is a contract and not a derivation: a role dropped
 /// from the file is refused by name.
-pub const NATIVE_COLOR_ROLES: [&str; 55] = [
+pub const NATIVE_COLOR_ROLES: [&str; 56] = [
     "accent",
     "accentDeep",
     "accentDeepHover",
@@ -70,6 +70,7 @@ pub const NATIVE_COLOR_ROLES: [&str; 55] = [
     "accentLight",
     "accentSoft",
     "accentText",
+    "accentTint",
     "appIdentityText",
     "attention",
     "bg",

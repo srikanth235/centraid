@@ -78,6 +78,8 @@ catalog! {
     plain item_hidden = ("••••••••••••", "••••••••••••");
     plain item_reveal_hint = ("Lock Locker to hide revealed values. Copies stay until they expire.", "Lock Locker to hide revealed values. Copies stay until they expire.");
     plain item_address = ("Address", "Address");
+    plain item_change_password = ("Change password on website", "Change password on website");
+    plain item_website_failed = ("The website could not be opened.", "The website could not be opened.");
     plain item_passkey = ("Passkey", "Passkey");
     plain item_passkey_stored = ("Stored", "Stored");
     plain item_passkey_for = ("Passkey for {site}", "Passkey for {site}");

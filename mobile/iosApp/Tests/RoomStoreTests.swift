@@ -37,6 +37,18 @@ final class RoomStoreTests: XCTestCase {
         ), "write-only acknowledgements must not clear locally typed secrets")
     }
 
+    func testRoomTextSyncResumesAfterTheCoresSeq() {
+        var redrawn = RoomTextSync()
+        redrawn.resume(after: 6)
+        XCTAssertEqual(redrawn.nextSeq(), 7, "a redrawn field's next keystroke must not read as stale")
+        redrawn.resume(after: 3)
+        XCTAssertEqual(redrawn.nextSeq(), 8)
+
+        XCTAssertFalse(redrawn.isEcho("Sim-pa", remoteValue: "Sim-pa", acceptedSeq: 7), "an edit is in flight")
+        XCTAssertTrue(redrawn.isEcho("Sim-pa", remoteValue: "Sim-pa", acceptedSeq: 8))
+        XCTAssertFalse(redrawn.isEcho("Sim-pass", remoteValue: "Sim-pa", acceptedSeq: 8))
+    }
+
     func testParseAppearance() {
         XCTAssertEqual(RoomStore.parseAppearance(#"{"v":1,"value":"light"}"#), .light)
         XCTAssertEqual(RoomStore.parseAppearance(#"{"v":1,"value":"dark"}"#), .dark)

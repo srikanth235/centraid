@@ -18,7 +18,7 @@ room pushed_page key="locker/item/019a1111-1111-7111-8111-111111111111" secure
       fact "Username" "srikanth" kind=text copy=#field/71073d77-318c-802e-b876-3b38e5c68610/copy
       fact "Password" "••••••••••••" kind=secret sealed copy=#field/bb9aecfc-c93b-851f-9c30-3467eaa8afc4/copy reveal=#field/bb9aecfc-c93b-851f-9c30-3467eaa8afc4/reveal
     prose "Lock Locker to hide revealed values. Copies stay until they expire."
-    facts
+    facts inline
       fact "Passport renewal" "2027-01-15" kind=date
     section #section/files "Private files"
       facts

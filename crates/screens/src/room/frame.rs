@@ -128,10 +128,23 @@ impl Frame {
     #[must_use]
     pub fn filter(mut self, sel: &mut Sel, menu: wire::RoomMenu, ui: &Ui) -> Self {
         let filtering = ui.filtering();
+        let clear_selector_id = sel.on("filter/clear", Handler::FilterClear);
+        let chip = filtering.then(|| {
+            let mut labels = Vec::new();
+            for section in &menu.sections {
+                active_labels(&section.items, ui, &mut labels);
+            }
+            wire::RoomChip {
+                label: labels.join(" · "),
+                tone: wire::RoomTone::Unspecified as i32,
+                remove_selector_id: clear_selector_id.clone(),
+            }
+        });
         self.header().filter = Some(wire::RoomFilterMenu {
             menu: Some(menu),
             filtering,
-            clear_selector_id: sel.on("filter/clear", Handler::FilterClear),
+            clear_selector_id,
+            chip: chip.filter(|chip| !chip.label.is_empty()),
         });
         self
     }
@@ -277,5 +290,14 @@ pub fn band(
         home_selector_id: home.map(|h| sel.on("band/home", h)).unwrap_or_default(),
         search_selector_id: search.map(|h| sel.on("band/search", h)).unwrap_or_default(),
         ..wire::RoomBand::default()
+    }
+}
+
+fn active_labels(items: &[wire::RoomMenuItem], ui: &Ui, labels: &mut Vec<String>) {
+    for item in items {
+        if item.checked && ui.is_filtered(&item.selector_id) {
+            labels.push(item.label.clone());
+        }
+        active_labels(&item.submenu, ui, labels);
     }
 }

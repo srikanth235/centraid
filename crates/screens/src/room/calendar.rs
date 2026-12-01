@@ -85,6 +85,7 @@ pub fn registry() -> Registry {
                         id: id.to_owned(),
                         occurrence: Some(occurrence.to_owned()),
                         expected_rev: None,
+                        reply_to: None,
                     }));
                 }
                 if let Some(id) = rest.strip_suffix("/link") {
@@ -106,6 +107,7 @@ pub fn registry() -> Registry {
                     id: rest.to_owned(),
                     occurrence: None,
                     expected_rev: None,
+                    reply_to: None,
                 }));
             }
             None
@@ -2419,6 +2421,8 @@ struct EventDetailRoom {
     id: String,
     occurrence: Option<String>,
     expected_rev: Option<i64>,
+    /// The organizer's `mailto:` for an invite, which "Reply in Mail" opens.
+    reply_to: Option<String>,
 }
 
 impl RoomScreen for EventDetailRoom {
@@ -2803,6 +2807,22 @@ impl RoomScreen for EventDetailRoom {
                 .blocks(guest_rows);
             content.push(sec.into_block());
         }
+        self.reply_to = guests
+            .iter()
+            .find(|g| g.organizer)
+            .and_then(|g| g.address.as_deref())
+            .and_then(|address| mailto(address, &event.title));
+        if self.reply_to.is_some() {
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "reply",
+                    &words::reply_in_mail(EN),
+                    Handler::Tag("event:reply".to_owned()),
+                )
+                .into_block(),
+            );
+        }
 
         if !alerts.is_empty() {
             let alert_rows: Vec<wire::RoomBlock> = alerts
@@ -3040,12 +3060,33 @@ impl RoomScreen for EventDetailRoom {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
         if tag == "link:add" {
             return Outcome::push(&format!("calendar/event/{}/link", self.id));
+        }
+        if tag == "event:reply"
+            && let Some(url) = self.reply_to.clone()
+        {
+            return Outcome::effect(
+                "event:replied",
+                wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl { url }),
+            );
+        }
+        if tag == "event:replied" {
+            return match input {
+                Input::Effect(result)
+                    if !matches!(
+                        result.outcome,
+                        Some(wire::shell_effect_result::Outcome::Done(_))
+                    ) =>
+                {
+                    Outcome::refuse(&words::reply_in_mail_failed(EN))
+                }
+                _ => Outcome::default(),
+            };
         }
         if tag == "event:trash" {
             let act = Act::new("entity.trash", json!({ "ids": [self.id] }));
@@ -5445,6 +5486,38 @@ impl RoomScreen for PurgeConfirm {
         }
         Outcome::default()
     }
+}
+
+/// A `mailto:` to an invite's organizer, the event's title as its subject. `None` for an address
+/// that is not one mailbox.
+fn mailto(address: &str, title: &str) -> Option<String> {
+    let address = address.trim();
+    let address = address
+        .strip_prefix("mailto:")
+        .or_else(|| address.strip_prefix("MAILTO:"))
+        .unwrap_or(address);
+    let (user, host) = address.split_once('@')?;
+    if user.is_empty()
+        || !host.contains('.')
+        || address
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '?' | '&' | '#' | '/' | '<' | '>'))
+    {
+        return None;
+    }
+    let mut subject = String::new();
+    for byte in title.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            subject.push(char::from(byte));
+        } else {
+            subject.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Some(if subject.is_empty() {
+        format!("mailto:{address}")
+    } else {
+        format!("mailto:{address}?subject={subject}")
+    })
 }
 
 #[cfg(test)]

@@ -23,8 +23,7 @@ struct AppAccent: Equatable {
     let fill: Color
     let text: Color
     let tile: Color
-    /// The pale ground of the app's own chip (`TONE_ACCENT`), under `text`. The shell has none and
-    /// wears [wash].
+    /// The pale ground of the app's own chip (`TONE_ACCENT`), under `text`; the shell's is lichen.
     let tint: Color?
     /// The label or glyph on `fill`: white on an app's fill, the page's own ink on the shell's.
     let onFill: Color
@@ -42,7 +41,7 @@ struct AppAccent: Equatable {
         case "reminders": self.init(appId, CentraidAsset.appReminders, CentraidAsset.appRemindersText, CentraidAsset.appRemindersTile, CentraidAsset.appRemindersTint)
         default:
             let ink = Theme.adaptive("accent")
-            self.init("", ink, ink, ink, nil, onFill: Theme.adaptive("onAccent"))
+            self.init("", ink, ink, ink, Theme.adaptive("accentTint"), onFill: Theme.adaptive("onAccent"))
         }
     }
 
@@ -61,7 +60,8 @@ struct AppAccent: Equatable {
 
     /// The tint behind an app's glyph: the fill at the icon chip's own strength.
     func wash(dark: Bool) -> Color {
-        fill.opacity(dark ? CentraidGeometry.iconChipTintDark : CentraidGeometry.iconChipTintLight)
+        if appId.isEmpty, let tint { return tint }
+        return fill.opacity(dark ? CentraidGeometry.iconChipTintDark : CentraidGeometry.iconChipTintLight)
     }
 
     /// The shell has no colour of its own: its accent is the native ink.

@@ -375,7 +375,7 @@ fn activity_row(
     let mut row = blocks::row(sel, &format!("row/{}", txn.id), &txn.title, tap)
         .meta(&meta)
         .mark(mark)
-        .trailing(&amount, tone)
+        .amount(&amount, tone)
         .selected(ui.is_picked(&txn.id))
         .menu(menu)
         .swipe(
@@ -1492,7 +1492,7 @@ impl RoomScreen for SpendingRoom {
                     blocks::still_row(&mut b.sel, &row_id, title)
                 };
                 rows.push(
-                    row.trailing(&fmt_minor(*spent, &code), wire::RoomTone::Neutral)
+                    row.amount(&fmt_minor(*spent, &code), wire::RoomTone::Neutral)
                         .into_block(),
                 );
             }
@@ -1506,7 +1506,7 @@ impl RoomScreen for SpendingRoom {
                         &format!("spending/{code}/other"),
                         &words::spending_other_categories(EN),
                     )
-                    .trailing(&fmt_minor(rest, &code), wire::RoomTone::Neutral)
+                    .amount(&fmt_minor(rest, &code), wire::RoomTone::Neutral)
                     .into_block(),
                 );
             }
@@ -1517,7 +1517,7 @@ impl RoomScreen for SpendingRoom {
                         &format!("spending/{code}/uncategorized"),
                         &words::no_category_chip(EN),
                     )
-                    .trailing(
+                    .amount(
                         &fmt_minor(group.uncategorized, &code),
                         wire::RoomTone::Neutral,
                     )
@@ -2296,7 +2296,7 @@ impl RoomScreen for TxnDetailRoom {
                 .map(|(i, sp)| {
                     let mut row =
                         blocks::still_row(&mut b.sel, &format!("split/{i}"), &sp.category_title)
-                            .trailing(
+                            .amount(
                                 &fmt_minor(sp.amount_minor, &txn.currency),
                                 wire::RoomTone::Neutral,
                             );
@@ -2326,7 +2326,7 @@ impl RoomScreen for TxnDetailRoom {
                 Handler::Open(format!("money/txn/{other_id}")),
             )
             .meta(&day_words(other_day))
-            .trailing(&fmt_minor(other_minor, other_cur), wire::RoomTone::Neutral)
+            .amount(&fmt_minor(other_minor, other_cur), wire::RoomTone::Neutral)
             .into_block();
             blocks_out.push(
                 blocks::section(&mut b.sel, "section/transfer", &words::section_transfer(EN))
@@ -4115,7 +4115,7 @@ impl RoomScreen for CsvImportRoom {
                                 &read.description,
                             )
                             .meta(&crate::kit::civil::short_date(EN, &read.posted_on))
-                            .trailing(&fmt_minor_signed(amount, &currency), tone)
+                            .amount(&fmt_minor_signed(amount, &currency), tone)
                         }
                     };
                     rows.push(block.into_block());
@@ -4497,7 +4497,7 @@ impl AccountsRoom {
         )
         .snippet(&about.join(" · "))
         .meta(&statement)
-        .trailing(
+        .amount(
             &fmt_minor(line.balance, &acc.currency),
             wire::RoomTone::Neutral,
         );
@@ -5039,7 +5039,7 @@ impl RoomScreen for AccountDetailRoom {
                 .iter()
                 .map(|cp| {
                     blocks::still_row(&mut b.sel, &format!("cp/{}", cp.day), &day_words(&cp.day))
-                        .trailing(
+                        .amount(
                             &fmt_minor(cp.balance_minor, &acc.currency),
                             wire::RoomTone::Neutral,
                         )
@@ -5068,7 +5068,7 @@ impl RoomScreen for AccountDetailRoom {
                         Handler::Open(format!("money/txn/{}", t.id)),
                     )
                     .meta(&day_words(&t.posted_on))
-                    .trailing(
+                    .amount(
                         &fmt_minor(t.amount_minor, &t.currency),
                         wire::RoomTone::Neutral,
                     )
@@ -5669,7 +5669,7 @@ impl RoomScreen for BudgetsRoom {
                     fmt_minor(spent, &currency),
                     fmt_minor(bg.amount_minor, &currency)
                 ))
-                .trailing(&fmt_minor(bg.amount_minor, &currency), tone);
+                .amount(&fmt_minor(bg.amount_minor, &currency), tone);
                 if bg.carry {
                     row = row.chip(blocks::chip(
                         &words::budget_carry_on(EN),
@@ -7264,7 +7264,7 @@ impl RoomScreen for TransfersRoom {
                         Handler::Open(format!("money/txn/{}", p.a_id)),
                     )
                     .meta(&format!("{} · {}", p.a_day, p.b_day))
-                    .trailing(
+                    .amount(
                         &p.a_minor.checked_abs().map_or_else(
                             || fmt_minor_signed(p.a_minor, &p.a_currency),
                             |minor| fmt_minor(minor, &p.a_currency),
@@ -7325,7 +7325,7 @@ impl RoomScreen for DismissalsRoom {
                         &format!("{} ≠ {}", d.hand_title, d.statement_title),
                     )
                     .meta(&format!("{} · {}", d.hand_day, d.statement_day))
-                    .trailing(
+                    .amount(
                         &fmt_minor(d.amount_minor, &d.currency),
                         wire::RoomTone::Neutral,
                     )

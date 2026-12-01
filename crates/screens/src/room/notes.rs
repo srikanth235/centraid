@@ -2006,6 +2006,9 @@ impl RoomScreen for NoteEditor {
         if tag == "editor" {
             match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edit)) => {
+                    if edit.title == self.title && edit.body == self.body {
+                        return Outcome::default();
+                    }
                     self.title = edit.title.clone();
                     self.body = edit.body.clone();
                     self.rev = edit.seq;

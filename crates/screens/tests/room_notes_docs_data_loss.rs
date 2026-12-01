@@ -926,6 +926,25 @@ fn text_document_body_edit_autosaves_without_a_save_action() {
 }
 
 #[test]
+fn text_document_editor_says_nothing_until_an_edit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path());
+    let id = "01900000-0000-7000-8000-000000000403";
+    text_document(&handle, id, "Trip plan", "Lisbon, 12 December.");
+    let head = revision_head(&handle, id);
+
+    let editor = open(&handle, format!("docs/doc/{id}/edit"));
+    let unchanged = send(
+        &handle,
+        &editor,
+        text_change("field/body", "Lisbon, 12 December."),
+    );
+    let after = editor_text(unchanged.shown.last().expect("editor after a no-op change"));
+    assert!(!after.contains("autosave saved"), "{after}");
+    assert_eq!(revision_head(&handle, id), head);
+}
+
+#[test]
 fn text_document_autosave_keeps_earlier_versions() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());

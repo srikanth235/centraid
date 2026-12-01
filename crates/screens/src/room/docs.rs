@@ -1582,6 +1582,7 @@ struct TextDocForm {
     no_text: bool,
     markdown: bool,
     version: i64,
+    stored: Option<(String, String)>,
 }
 
 impl TextDocForm {
@@ -1601,6 +1602,7 @@ impl TextDocForm {
             no_text: false,
             markdown: false,
             version: 0,
+            stored: None,
         }
     }
 
@@ -1620,6 +1622,7 @@ impl TextDocForm {
             no_text: false,
             markdown: false,
             version: 0,
+            stored: None,
         }
     }
 }
@@ -1661,9 +1664,10 @@ impl RoomScreen for TextDocForm {
                 {
                     self.no_text = !doc.media_type.to_ascii_lowercase().starts_with("text/");
                     self.markdown = is_markdown(&doc.media_type, &doc.title);
+                    let body = doc.body_text.unwrap_or_default();
                     b.ui.fields.get_or("name", &doc.title);
-                    b.ui.fields
-                        .get_or("body", doc.body_text.as_deref().unwrap_or(""));
+                    b.ui.fields.get_or("body", &body);
+                    self.stored = Some((doc.title, body));
                 }
                 if let Ok(answer) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
                 {
@@ -1713,7 +1717,7 @@ impl RoomScreen for TextDocForm {
             &mut b.ui.fields,
             "body",
             &words::field_body(EN),
-            wire::RoomTextKind::Paragraph,
+            wire::RoomTextKind::Source,
             "",
             MAX_BODY_CHARS,
         );
@@ -1724,7 +1728,7 @@ impl RoomScreen for TextDocForm {
             ));
         }
         if self.id.is_some() {
-            body_field = body_field.hint(&fill(
+            body_field = body_field.note(&fill(
                 &words::version_label(EN),
                 &[("n", &(self.version + 1).to_string())],
             ));
@@ -1852,6 +1856,14 @@ impl TextDocForm {
             return Outcome::default();
         }
         self.error = None;
+        let body = e.ui.fields.value("body").unwrap_or("").to_owned();
+        if self
+            .stored
+            .as_ref()
+            .is_some_and(|(title, text)| *title == name && *text == body)
+        {
+            return Outcome::default();
+        }
         let Some(expected_rev) = self.expected_rev else {
             self.autosave_phase = wire::RoomAutosavePhase::Refused;
             self.autosave_label = shared::autosave_not_saved(EN);
@@ -1859,7 +1871,7 @@ impl TextDocForm {
         };
         let mut input = json!({ "id": id, "title": name, "expected_rev": expected_rev });
         if self.body_dirty {
-            input["body_text"] = json!(e.ui.fields.value("body").unwrap_or(""));
+            input["body_text"] = json!(body);
         }
         match e.door.act(&Act::new("document.edit", input).quiet()) {
             Ok(done) => {
@@ -1867,6 +1879,7 @@ impl TextDocForm {
                     self.expected_rev = Some(rev);
                 }
                 self.body_dirty = false;
+                self.stored = Some((name, body));
                 self.autosave_phase = wire::RoomAutosavePhase::Saved;
                 self.autosave_label = shared::autosave_saved(EN);
                 Outcome::default()
@@ -2025,7 +2038,7 @@ impl RoomScreen for DocDetail {
                 wire::RoomFactKind::Text,
             ));
         }
-        content.push(blocks::facts(facts));
+        content.push(blocks::inline_facts(facts));
         if text_doc {
             let format = if markdown {
                 words::format_markdown(EN)

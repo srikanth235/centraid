@@ -307,6 +307,13 @@ impl Row {
         self
     }
 
+    /// A trailing amount, drawn strong; a plain `trailing` value is drawn as meta.
+    #[must_use]
+    pub fn amount(mut self, text: &str, tone: wire::RoomTone) -> Self {
+        self.0.trailing_figure = true;
+        self.trailing(text, tone)
+    }
+
     #[must_use]
     pub fn chip(mut self, chip: wire::RoomChip) -> Self {
         self.0.chips.push(chip);
@@ -425,7 +432,19 @@ pub fn sealed_fact(sel: &mut Sel, label: &str, id: &str, reveal: Handler) -> wir
 
 #[must_use]
 pub fn facts(facts: Vec<wire::RoomFact>) -> wire::RoomBlock {
-    block(B::Facts(wire::RoomFacts { facts }))
+    block(B::Facts(wire::RoomFacts {
+        facts,
+        ..wire::RoomFacts::default()
+    }))
+}
+
+/// A card of attributes, one line each: the label leading, the value trailing.
+#[must_use]
+pub fn inline_facts(facts: Vec<wire::RoomFact>) -> wire::RoomBlock {
+    block(B::Facts(wire::RoomFacts {
+        facts,
+        inline: true,
+    }))
 }
 
 #[must_use]

@@ -250,7 +250,7 @@ impl RoomScreen for RecurringRoom {
                         &candidate.display_payee,
                     )
                     .meta(&meta)
-                    .trailing(
+                    .amount(
                         &money::fmt_minor(candidate.amount_minor, &candidate.currency),
                         wire::RoomTone::Neutral,
                     )
@@ -437,7 +437,7 @@ impl RoomScreen for MatchHandsRoom {
                         Handler::Open(format!("{MATCH_CANDIDATES}/{}", proposal.hand_id)),
                     )
                     .meta(&meta)
-                    .trailing(
+                    .amount(
                         &money::fmt_minor(proposal.amount_minor, &proposal.currency),
                         wire::RoomTone::Neutral,
                     )
@@ -554,7 +554,7 @@ impl RoomScreen for MatchCandidatesRoom {
                     )),
                 )
                 .meta(&meta)
-                .trailing(
+                .amount(
                     &money::fmt_minor(candidate.statement_amount_minor, &hand.currency),
                     wire::RoomTone::Neutral,
                 )
@@ -662,14 +662,14 @@ impl RoomScreen for MatchConfirmRoom {
         let details = vec![
             blocks::still_row(&mut b.sel, "hand", &hand.title)
                 .meta(&hand_meta)
-                .trailing(
+                .amount(
                     &money::fmt_minor(hand.amount_minor, &hand.currency),
                     wire::RoomTone::Neutral,
                 )
                 .into_block(),
             blocks::still_row(&mut b.sel, "statement", &statement.title)
                 .meta(&statement_meta)
-                .trailing(
+                .amount(
                     &money::fmt_minor(statement.amount_minor, &statement.currency),
                     wire::RoomTone::Neutral,
                 )

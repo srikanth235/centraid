@@ -173,6 +173,7 @@ internal fun roomToneColor(tone: RoomTone): Color = when (tone) {
     RoomTone.ROOM_TONE_SEAM, RoomTone.ROOM_TONE_WARNING -> StateColor.Amber.text
     RoomTone.ROOM_TONE_NET -> StateColor.Green.text
     RoomTone.ROOM_TONE_ACCENT -> appAccent().text
+    RoomTone.ROOM_TONE_ALERT -> StateColor.Red.text
     else -> Surface.ink
 }
 

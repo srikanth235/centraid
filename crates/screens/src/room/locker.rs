@@ -181,6 +181,22 @@ fn field_kind_label(kind: &str) -> String {
     }
 }
 
+/// The address a login's website opens at: `https://` unless it names its own web scheme.
+fn website(address: &str) -> Option<String> {
+    let address = address.trim();
+    if address.is_empty() || address.contains(char::is_whitespace) {
+        return None;
+    }
+    let lower = address.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return Some(address.to_owned());
+    }
+    if address.contains("://") || !address.contains('.') {
+        return None;
+    }
+    Some(format!("https://{address}"))
+}
+
 fn clipboard_clear(door: &dyn super::door::Door) -> wire::shell_effect::Kind {
     wire::shell_effect::Kind::ClipboardCopy(wire::ShellClipboardCopy {
         sealed: true,
@@ -1005,7 +1021,24 @@ impl RoomScreen for LockerDetailRoom {
             .map(|answer| answer.rows)
             .unwrap_or_default();
         tags.sort_by_key(|tag| tag.title.to_lowercase());
-        let mut carried: Vec<wire::RoomFact> = passkey_facts;
+        let mut carried: Vec<wire::RoomFact> = Vec::new();
+        if let Some(address) = fields.iter().find(|f| {
+            f.field_key.as_deref() == Some("url")
+                && f.value_text.as_deref().is_some_and(|url| website(url).is_some())
+        }) {
+            carried.push(blocks::fact_actions(
+                &mut b.sel,
+                blocks::fact(
+                    &words::item_change_password(EN),
+                    "",
+                    wire::RoomFactKind::Link,
+                ),
+                "website",
+                Some(Handler::Tag(format!("website:{}", address.id))),
+                None,
+            ));
+        }
+        carried.extend(passkey_facts);
         carried.extend(other_facts);
         if let Some(joined) = tags
             .iter()
@@ -1024,7 +1057,7 @@ impl RoomScreen for LockerDetailRoom {
             ));
         }
         if !carried.is_empty() {
-            blocks_out.push(blocks::facts(carried));
+            blocks_out.push(blocks::inline_facts(carried));
         }
 
         if let Some(memo) = memo {
@@ -1267,6 +1300,24 @@ impl RoomScreen for LockerDetailRoom {
                         Outcome::say(&words::item_copied(EN))
                     }
                     _ => Outcome::refuse(&words::item_copy_failed(EN)),
+                },
+                _ => Outcome::default(),
+            };
+        }
+        if let Some(id) = tag.strip_prefix("website:") {
+            return match self.plain_values.get(id).and_then(|url| website(url)) {
+                Some(url) => Outcome::effect(
+                    "locker:website",
+                    wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl { url }),
+                ),
+                None => Outcome::refuse(&words::item_website_failed(EN)),
+            };
+        }
+        if tag == "locker:website" {
+            return match input {
+                Input::Effect(result) => match &result.outcome {
+                    Some(wire::shell_effect_result::Outcome::Done(_)) => Outcome::default(),
+                    _ => Outcome::refuse(&words::item_website_failed(EN)),
                 },
                 _ => Outcome::default(),
             };

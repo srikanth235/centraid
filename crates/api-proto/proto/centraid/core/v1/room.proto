@@ -29,6 +29,8 @@ enum RoomTone {
   ROOM_TONE_NET = 3;
   ROOM_TONE_WARNING = 4;
   ROOM_TONE_ACCENT = 5;
+  // Past due or failed: the state red (an Overdue chip or heading).
+  ROOM_TONE_ALERT = 60;
 }
 
 message Room {
@@ -312,6 +314,8 @@ message RoomFilterMenu {
   RoomMenu menu = 1;
   bool filtering = 2;
   string clear_selector_id = 3;
+  // The active filters as one chip under the title; its remove clears them. Absent when not filtering.
+  RoomChip chip = 60;
 }
 
 message RoomGlyph {
@@ -381,6 +385,8 @@ message RoomRow {
   bool chevron = 31;
   // A trailing "…" key opens `menu`, so long-press is not the only way in (Money's categories).
   bool menu_key = 32;
+  // `trailing` is an amount, drawn strong; otherwise it is a value drawn as meta.
+  bool trailing_figure = 60;
 }
 
 message RoomSection {
@@ -440,6 +446,9 @@ message RoomFact {
 
 message RoomFacts {
   repeated RoomFact facts = 1;
+  // A card of attributes: each fact on one line, its label leading and its value trailing as meta.
+  // A fact with an open action and no value is a link line. Otherwise the label sits over the value.
+  bool inline = 60;
 }
 
 message RoomOption {
@@ -472,6 +481,8 @@ enum RoomTextKind {
   ROOM_TEXT_KIND_PHONE = 4;
   ROOM_TEXT_KIND_URL = 5;
   ROOM_TEXT_KIND_NUMBER = 6;
+  // A document's own text: monospace, no autocorrect, growing with its lines.
+  ROOM_TEXT_KIND_SOURCE = 60;
 }
 
 message RoomText {
@@ -536,6 +547,9 @@ message RoomField {
   string error = 4;
   bool required = 5;
   bool focused = 6;
+  // A line under the field while it holds text: what Save will do with it ("Review before adding ·
+  // due Friday"), the version it writes. `hint` is the placeholder of an empty field.
+  string note = 60;
   oneof input {
     RoomText text = 10;
     RoomMoney money = 11;
@@ -1449,7 +1463,14 @@ message ShellEffect {
     ShellPermissionStatus permission_status = 15;
     ShellOpenScreen open_screen = 16;
     ShellRenderEdit render_edit = 17;
+    ShellOpenUrl open_url = 40;
   }
+}
+
+// Open a web or mail address in the phone's own app (browser, Mail). The shell opens only
+// `https`, `http` and `mailto`, and answers done or failed.
+message ShellOpenUrl {
+  string url = 1;
 }
 
 // Read a phone store (app-plane §16). `ask_permission` is true only in the ask a member's tap made.

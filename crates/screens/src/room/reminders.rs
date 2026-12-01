@@ -1208,7 +1208,7 @@ fn quick_add(b: &mut Build<'_>) -> wire::RoomBlock {
     .hint(&words::add_task(EN));
     let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
     if let Some((_, _, iso)) = extract_typed_date(&typed, &today, &tomorrow) {
-        field = field.hint(&fill(
+        field = field.note(&fill(
             &words::quick_add_preview(EN),
             &[("date", &civil::short_day(EN, &iso))],
         ));
@@ -3627,7 +3627,7 @@ impl RoomScreen for TaskForm {
         if self.preview_confirm
             && let Some(date) = b.ui.fields.value("due")
         {
-            title = title.hint(&fill(&words::quick_add_preview(EN), &[("date", date)]));
+            title = title.note(&fill(&words::quick_add_preview(EN), &[("date", date)]));
         }
         if let Some(err) = &self.title_error {
             title = title.error(err);

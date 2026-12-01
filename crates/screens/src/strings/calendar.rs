@@ -132,6 +132,8 @@ catalog! {
     plain alert_before_minutes = ("{minutes} min before", "{minutes} min before");
     plain section_details = ("Details", "Details");
     plain section_guests = ("Guests", "Guests");
+    plain reply_in_mail = ("Reply in Mail", "Reply in Mail");
+    plain reply_in_mail_failed = ("Mail could not be opened.", "Mail could not be opened.");
     plain guest_fallback = ("Guest", "Guest");
     plain guest_invited = ("Invited", "Invited");
     plain guest_accepted = ("Accepted", "Accepted");

@@ -266,12 +266,14 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
         }
     }
     if let Some(filter) = &header.filter {
+        let chip = filter.chip.as_ref().map_or("", |chip| chip.label.as_str());
         out.line(
             2,
             "filter",
             &[
                 ("filtering", flag(filter.filtering)),
                 ("clear", sel(&filter.clear_selector_id)),
+                ("chip", q(chip)),
             ],
         );
         if let Some(menu) = &filter.menu {
@@ -598,7 +600,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::Row(row) => row_of(out, depth, row, "row"),
         B::Facts(facts) => {
-            out.line(depth, "facts", &[]);
+            out.line(depth, "facts", &[("inline", flag(facts.inline))]);
             for fact in &facts.facts {
                 let kind = wire::RoomFactKind::try_from(fact.kind)
                     .map(|kind| lower(kind.as_str_name(), "ROOM_FACT_KIND_"))
@@ -1473,6 +1475,7 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
             ("", q(&field.label)),
             ("", value),
             ("hint", q(&field.hint)),
+            ("note", q(&field.note)),
             ("error", q(&field.error)),
             ("required", flag(field.required)),
             ("focused", flag(field.focused)),

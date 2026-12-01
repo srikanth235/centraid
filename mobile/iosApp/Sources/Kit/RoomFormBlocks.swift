@@ -43,6 +43,7 @@ struct RoomFieldView: View {
                     selectorID: field.selectorID,
                     label: field.label,
                     hint: field.hint,
+                    note: field.note,
                     error: field.error,
                     focusedOnAppear: field.focused,
                     text: text,
@@ -417,10 +418,12 @@ private struct RoomSecretField: View {
             }
         }
         .onAppear {
+            sync.resume(after: secret.acceptedSeq)
             typed = secret.masked ? "" : secret.value
             if focusedOnAppear { isFocused = true }
         }
         .onChange(of: typed) { _, next in
+            if !secret.masked, sync.isEcho(next, remoteValue: secret.value, acceptedSeq: secret.acceptedSeq) { return }
             let seq = sync.nextSeq()
             onEdit(seq, next)
         }
