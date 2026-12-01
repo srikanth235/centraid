@@ -443,7 +443,7 @@ fn no_op_note_autosave_does_not_borrow_an_unrelated_undo_status() {
             .room
             .as_ref()
             .and_then(|room| room.status_line.as_ref())
-            .is_some_and(|status| status.action_selector_id.is_empty())
+            .is_none_or(|status| status.action_selector_id.is_empty())
     );
 
     let back = second

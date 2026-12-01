@@ -61,7 +61,7 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use centraid_gateway::client::{Client, ClientError, Destination as Pinned, Part, Source};
+use centraid_gateway::client::{Client, ClientError, ConnectionPath, Destination, Part, Source};
 use centraid_gateway::rules::code::Refusal as WireRefusal;
 use centraid_gateway::rules::ids::{GatewayId, Name as WireName, Token, VaultId};
 use centraid_gateway::rules::signing::{
@@ -91,16 +91,16 @@ fn signed(ms: u64) -> i64 {
     i64::try_from(ms).unwrap_or(i64::MAX)
 }
 
-/// A gateway id in its one spelling, 32 lower-case hex, as the protocol's.
+/// A gateway id in its one spelling, 64 lower-case hex (32-byte Ed25519 EndpointId).
 ///
 /// # Errors
 /// [`CoreError::Invariant`] for a row whose id will not read.
 pub(crate) fn gateway_of(gateway_id: &str) -> Result<GatewayId> {
-    let bytes: [u8; 16] = hex::decode(gateway_id)
+    let bytes: [u8; 32] = hex::decode(gateway_id)
         .ok()
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or_else(|| CoreError::Invariant {
-            context: format!("gateway id {gateway_id} is not 32 hex characters"),
+            context: format!("gateway id {gateway_id} is not 64 hex characters"),
         })?;
     Ok(GatewayId::from_bytes(bytes))
 }
@@ -157,8 +157,8 @@ pub struct GatewayStore {
 }
 
 impl GatewayStore {
-    /// The store for a paired gateway row, trusting its certificate by its
-    /// exact bytes and writing under `token`.
+    /// The store for a paired gateway row, authenticating its 32-byte Ed25519
+    /// EndpointId over iroh and writing under `token`.
     ///
     /// # Errors
     /// [`CoreError::Invariant`] for a row whose id will not read.
@@ -168,12 +168,17 @@ impl GatewayStore {
         identity: &ed25519_dalek::SigningKey,
         runtime: &tokio::runtime::Handle,
     ) -> Result<Self> {
+        let gateway = gateway_of(&row.gateway_id)?;
         Self::over(
-            Client::new(&Pinned {
-                addrs: row.addrs.clone(),
-                cert_der: row.cert_der.clone(),
+            Client::new(
+                &Destination {
+                    gateway_id: gateway,
+                    relay_url: row.relay_url.clone(),
+                    addrs: row.addrs.clone(),
+                    custom_relay: row.relay_custom,
+                },
                 token,
-            }),
+            ),
             identity,
             row.gateway_id.clone(),
             row.epoch,
@@ -400,6 +405,10 @@ impl GatewayStore {
 impl Store for GatewayStore {
     fn gateway_id(&self) -> &str {
         &self.gateway_id
+    }
+
+    fn is_relayed(&self) -> bool {
+        matches!(self.client.connection_path(), Some(ConnectionPath::Relayed))
     }
 
     fn exists(&self, names: &[Name]) -> std::result::Result<Vec<Name>, StoreError> {
@@ -971,7 +980,7 @@ mod tests {
 
     fn answer(time_ms: i64) -> std::result::Result<Info, StoreError> {
         Ok(Info {
-            gateway_id: centraid_gateway::rules::ids::GatewayId::from_bytes([1; 16]),
+            gateway_id: centraid_gateway::rules::ids::GatewayId::from_bytes([1; 32]),
             protocol: centraid_gateway::rules::limits::PROTOCOL,
             time_ms,
             label: None,
@@ -1031,10 +1040,15 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().expect("a runtime");
         let mine = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
         let stranger = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
-        let gateway = GatewayId::from_bytes([3; 16]);
-        let elsewhere = GatewayId::from_bytes([4; 16]);
+        let gateway = GatewayId::from_bytes([3; 32]);
+        let elsewhere = GatewayId::from_bytes([4; 32]);
         let store = GatewayStore::over(
-            Client::trusting(vec!["127.0.0.1:1".to_owned()], vec![1]),
+            Client::first_contact(&Destination {
+                gateway_id: gateway,
+                relay_url: None,
+                addrs: vec!["127.0.0.1:1".to_owned()],
+                custom_relay: false,
+            }),
             &mine,
             gateway.hex(),
             2,

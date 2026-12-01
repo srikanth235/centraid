@@ -158,21 +158,11 @@ hex_id!(
 );
 
 hex_id!(
-    /// THE GATEWAY'S ID: 16 random bytes minted with its certificate.
+    /// THE GATEWAY'S ID: its 32-byte Ed25519 iroh EndpointId.
     ///
-    /// Signed into every claim, so a claim made to one gateway cannot be
-    /// replayed at another.
+    /// Authenticated directly by iroh's TLS 1.3 handshake and signed into every
+    /// claim, so a claim made to one gateway cannot be replayed at another.
     GatewayId,
-    16,
-    public
-);
-
-hex_id!(
-    /// THE CERTIFICATE PIN: BLAKE3 of the gateway's end-entity certificate DER.
-    ///
-    /// Carried by the pairing QR; the phone compares it on first contact and
-    /// keeps the certificate's bytes from then on.
-    Pin,
     32,
     public
 );
@@ -259,14 +249,6 @@ impl Digest {
     #[must_use]
     pub fn from_hash(hash: &blake3::Hash) -> Self {
         Self(*hash.as_bytes())
-    }
-}
-
-impl Pin {
-    /// The pin of one end-entity certificate's DER.
-    #[must_use]
-    pub fn of(certificate_der: &[u8]) -> Self {
-        Self(*blake3::hash(certificate_der).as_bytes())
     }
 }
 

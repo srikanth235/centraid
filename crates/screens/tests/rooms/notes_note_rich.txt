@@ -1,11 +1,13 @@
 room editor key="notes/note/01900000-0000-7000-8000-000000004030"
-  header title="Lisbon trip"
+  header title="Lisbon trip" subtitle="Edited today"
     back "Notes" #back
     key menu sym="MoreHoriz" "More" #header/more
       menu title="Lisbon trip" sheet #header/menu
         section
           item "Pin" sym="Pin" #header/menu/pin
-          item "Earlier versions" sym="History" #header/menu/versions
+          item "Attachments" sym="Paperclip" chevron #header/menu/attachments
+          item "Linked to" sym="Link" chevron #header/menu/linked
+          item "Earlier versions" sym="History" chevron #header/menu/versions
         section
           item "Share" sym="Share" #header/menu/share
           item "Move to trash" sym="Trash" destructive #header/menu/trash
@@ -19,7 +21,7 @@ room editor key="notes/note/01900000-0000-7000-8000-000000004030"
           link "Lisbon itinerary" hue=notes #link/01900000-0000-7000-8000-000000004020
         para
           text "Still to write: "
-          missing "Packing list"
+          missing "Packing list" #missing/1
           text "."
         check done #check/3
           text "Book the flights"
@@ -28,12 +30,3 @@ room editor key="notes/note/01900000-0000-7000-8000-000000004030"
           mention "Ana Díaz" hue=people #link/01900000-0000-7000-8000-000000004010
           text " to water the plants"
       autosave clean
-    attachments
-      menu #attach/add
-        section
-          item "Add photo" sym="Image" #attach/add/photo
-          item "Add file" sym="Paperclip" #attach/add/file
-        section
-          item "Scan" sym="Camera" #attach/add/scan
-    linked
-      add "Add link" #footer/linked/add

@@ -88,7 +88,8 @@ pub struct GatewayNotesRecord {
 pub struct Gateway {
     pub gateway_id: String,
     pub addrs: Vec<String>,
-    pub cert_der: Vec<u8>,
+    pub relay_url: Option<String>,
+    pub relay_custom: bool,
     pub label: String,
     pub epoch: u64,
     pub generation: u64,
@@ -117,7 +118,8 @@ impl Gateway {
     pub const fn paired(
         gateway_id: String,
         addrs: Vec<String>,
-        cert_der: Vec<u8>,
+        relay_url: Option<String>,
+        relay_custom: bool,
         label: String,
         epoch: u64,
         now_ms: u64,
@@ -125,7 +127,8 @@ impl Gateway {
         Self {
             gateway_id,
             addrs,
-            cert_der,
+            relay_url,
+            relay_custom,
             label,
             epoch,
             generation: 0,
@@ -262,7 +265,7 @@ struct GatewayRaw {
     scrub_cursor: Option<Vec<u8>>,
 }
 
-const GATEWAY_COLUMNS: &str = "gateway_id, addrs, cert_der, label, epoch, generation, conf, conf_ms, \
+const GATEWAY_COLUMNS: &str = "gateway_id, addrs, relay_url, relay_custom, label, epoch, generation, conf, conf_ms, \
      troot, troot_ms, oroot, oroot_ms, reach, moved_epoch, reach_ms, paired_ms, sample_counter, \
      scrub_cursor, directory_dirty, regressed, collected_ms, held_count, held_purge_at_ms, \
      refusal_code, damaged_flag, sample_checked, sample_of, manifest_unreadable";
@@ -346,7 +349,7 @@ impl DeviceState {
     // ── gateways ──
 
     /// Pair a gateway, or refresh the pairing of one already here (addresses,
-    /// certificate, label and epoch; what it confirmed is kept, unless the
+    /// relay URL, label and epoch; what it confirmed is kept, unless the
     /// epoch moved, which is a new writer and a new ask).
     ///
     /// # Errors
@@ -355,10 +358,13 @@ impl DeviceState {
         let addrs = serde_json::to_string(&gateway.addrs)
             .map_err(|error| invariant(format!("the addresses: {error}")))?;
         self.connection.execute(
-            "INSERT INTO gateway (gateway_id, addrs, cert_der, label, epoch, paired_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT (gateway_id) DO UPDATE SET
-               addrs = excluded.addrs, cert_der = excluded.cert_der, label = excluded.label,
+               addrs = excluded.addrs,
+               relay_url = excluded.relay_url,
+               relay_custom = excluded.relay_custom,
+               label = excluded.label,
                conf = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf END,
                conf_ms = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf_ms END,
                troot = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.troot END,
@@ -371,7 +377,8 @@ impl DeviceState {
             params![
                 gateway.gateway_id,
                 addrs,
-                gateway.cert_der,
+                gateway.relay_url,
+                i64::from(gateway.relay_custom),
                 gateway.label,
                 signed(gateway.epoch),
                 signed(gateway.paired_ms)
@@ -384,44 +391,45 @@ impl DeviceState {
         let gateway = Gateway {
             gateway_id: row.get(0)?,
             addrs: Vec::new(),
-            cert_der: row.get(2)?,
-            label: row.get(3)?,
-            epoch: unsigned(row.get(4)?),
-            generation: unsigned(row.get(5)?),
+            relay_url: row.get(2)?,
+            relay_custom: row.get::<_, i64>(3)? != 0,
+            label: row.get(4)?,
+            epoch: unsigned(row.get(5)?),
+            generation: unsigned(row.get(6)?),
             conf: None,
             troot: None,
             oroot: None,
             reach: Reach::Ok,
-            moved_epoch: row.get::<_, Option<i64>>(13)?.map(unsigned),
-            reach_ms: row.get::<_, Option<i64>>(14)?.map(unsigned),
-            paired_ms: unsigned(row.get(15)?),
-            sample_counter: unsigned(row.get(16)?),
+            moved_epoch: row.get::<_, Option<i64>>(14)?.map(unsigned),
+            reach_ms: row.get::<_, Option<i64>>(15)?.map(unsigned),
+            paired_ms: unsigned(row.get(16)?),
+            sample_counter: unsigned(row.get(17)?),
             scrub_cursor: None,
-            directory_dirty: row.get::<_, i64>(18)? != 0,
-            regressed: row.get::<_, i64>(19)? != 0,
+            directory_dirty: row.get::<_, i64>(19)? != 0,
+            regressed: row.get::<_, i64>(20)? != 0,
             notes: GatewayNotesRecord {
-                collected_ms: unsigned(row.get(20)?),
-                held_count: unsigned(row.get(21)?),
-                held_purge_at_ms: row.get(22)?,
+                collected_ms: unsigned(row.get(21)?),
+                held_count: unsigned(row.get(22)?),
+                held_purge_at_ms: row.get(23)?,
                 refusal_code: row
-                    .get::<_, Option<i64>>(23)?
+                    .get::<_, Option<i64>>(24)?
                     .map(|code| i32::try_from(code).unwrap_or(i32::MAX)),
-                damaged: row.get::<_, i64>(24)? != 0,
-                sample_checked: unsigned(row.get(25)?),
-                sample_of: unsigned(row.get(26)?),
-                manifest_unreadable: row.get::<_, i64>(27)? != 0,
+                damaged: row.get::<_, i64>(25)? != 0,
+                sample_checked: unsigned(row.get(26)?),
+                sample_of: unsigned(row.get(27)?),
+                manifest_unreadable: row.get::<_, i64>(28)? != 0,
             },
         };
         let raw = GatewayRaw {
             addrs: row.get(1)?,
-            reach: row.get(12)?,
-            conf: row.get(6)?,
-            conf_ms: row.get(7)?,
-            troot: row.get(8)?,
-            troot_ms: row.get(9)?,
-            oroot: row.get(10)?,
-            oroot_ms: row.get(11)?,
-            scrub_cursor: row.get(17)?,
+            reach: row.get(13)?,
+            conf: row.get(7)?,
+            conf_ms: row.get(8)?,
+            troot: row.get(9)?,
+            troot_ms: row.get(10)?,
+            oroot: row.get(11)?,
+            oroot_ms: row.get(12)?,
+            scrub_cursor: row.get(18)?,
         };
         Ok((gateway, raw))
     }
@@ -1292,75 +1300,6 @@ impl DeviceState {
             .query_map([gateway_id], |row| row.get::<_, Vec<u8>>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         names.iter().map(|name| name_from_bytes(name)).collect()
-    }
-
-    // ── OS background bundles ──
-
-    /// Record a bundle file written into staging for the OS background session (§6.5).
-    /// Persisted immediately so a crash before rotation still leaves it tracked.
-    ///
-    /// # Errors
-    /// SQLite's refusal.
-    pub fn put_os_bundle(&self, name: &Name, path: &str) -> Result<()> {
-        self.connection.execute(
-            "INSERT INTO os_bundle (name, path) VALUES (?1, ?2)
-             ON CONFLICT (name) DO UPDATE SET path = excluded.path",
-            params![name.as_bytes().as_slice(), path],
-        )?;
-        Ok(())
-    }
-
-    /// Every persisted OS bundle file, by name.
-    ///
-    /// # Errors
-    /// SQLite's refusal, or a row that will not read back.
-    pub fn os_bundles(&self) -> Result<Vec<(Name, PathBuf)>> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT name, path FROM os_bundle ORDER BY name")?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .map(|(name, path)| Ok((name_from_bytes(&name)?, PathBuf::from(path))))
-            .collect()
-    }
-
-    /// Replace the persisted set of OS bundle files with `current` and return the paths from
-    /// the previous set that are no longer in `current`, so the caller can unlink them without
-    /// ever deleting a file still referenced by `current`.
-    ///
-    /// # Errors
-    /// SQLite's refusal.
-    pub fn rotate_os_bundles(&self, current: &[(Name, PathBuf)]) -> Result<Vec<PathBuf>> {
-        let transaction = self.connection.unchecked_transaction()?;
-        let previous: Vec<PathBuf> = {
-            let mut statement = transaction.prepare("SELECT path FROM os_bundle ORDER BY name")?;
-            let rows = statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows.into_iter().map(PathBuf::from).collect()
-        };
-        transaction.execute("DELETE FROM os_bundle", [])?;
-        for (name, path) in current {
-            transaction.execute(
-                "INSERT INTO os_bundle (name, path) VALUES (?1, ?2)
-                 ON CONFLICT (name) DO UPDATE SET path = excluded.path",
-                params![name.as_bytes().as_slice(), path.to_string_lossy().as_ref()],
-            )?;
-        }
-        transaction.commit()?;
-        let keep: BTreeSet<&Path> = current.iter().map(|(_, path)| path.as_path()).collect();
-        let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
-        let mut gone = Vec::new();
-        for path in previous {
-            if !keep.contains(path.as_path()) && seen.insert(path.clone()) {
-                gone.push(path);
-            }
-        }
-        Ok(gone)
     }
 }
 

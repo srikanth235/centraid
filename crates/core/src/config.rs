@@ -93,6 +93,11 @@ pub struct CoreConfig {
     /// can run over the damaged file without touching it. The core holds no vault; the restore
     /// door replaces only that vault, by an atomic rename, after its snapshot checked.
     pub without_vault: bool,
+    /// Optional Pkarr relay URLs for short-code pairing and 24-words-only
+    /// discovery. `None` uses the default Pkarr client (Mainline DHT + public
+    /// relays); `Some(vec![])` disables Pkarr network access; `Some(relays)`
+    /// targets only those relay URLs (used for deterministic offline tests).
+    pub pkarr_relays: Option<Vec<String>>,
 }
 
 /// The directory a shelf holds its vaults in, and the one debug hook it takes.
@@ -140,7 +145,16 @@ impl CoreConfig {
             staging_ceiling: None,
             shelf: None,
             without_vault: false,
+            pkarr_relays: None,
         }
+    }
+
+    /// Override the Pkarr relay URLs used for short-code pairing and encrypted
+    /// discovery.
+    #[must_use]
+    pub fn with_pkarr_relays(mut self, relays: Vec<String>) -> Self {
+        self.pkarr_relays = Some(relays);
+        self
     }
 
     /// A core that opens no vault at its path and never reads the file there (decision 35).

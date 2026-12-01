@@ -630,16 +630,6 @@ fn the_old_phone_after_a_move_changes_nothing_at_the_gateway() {
         let refused = try_drain(&old, request).expect_err("a moved phone's pass");
         assert_eq!(refused.code(), wire::ErrorCode::VaultMoved, "{refused}");
     }
-    // THE OS'S BUNDLE FILES ARE ASKED FOR WITH THE PASS, so a moved phone hands the OS nothing.
-    let bundles = try_drain(
-        &old,
-        wire::DrainRequest {
-            os_uploads: true,
-            ..at_home()
-        },
-    )
-    .expect_err("a moved phone hands nothing to the OS");
-    assert_eq!(bundles.code(), wire::ErrorCode::VaultMoved, "{bundles}");
     assert!(status(&old).frozen);
     assert_eq!(gateway.writer(&vault_id()), writer);
     assert_eq!(gateway.held(&vault_id()), held, "no object moved");
@@ -695,6 +685,7 @@ fn try_pair(
         handle,
         wire::request::Kind::PairPhone(wire::PairRequest {
             payload: gateway.payload(),
+            short_code: String::new(),
         }),
     )
 }

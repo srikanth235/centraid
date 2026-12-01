@@ -762,3 +762,46 @@ fn assemble_incremental_reuses_unchanged_subtrees_in_o_delta() {
         after_ranges
     );
 }
+
+#[test]
+fn directory_v2_entries_seal_into_root_and_round_trip() {
+    use centraid_vault::backup::directory::{DIRECTORY_VERSION, Entry as DirectoryEntry};
+
+    let k = keys();
+    let gw_a = "aa".repeat(32);
+    let gw_b = "bb".repeat(32);
+    let directory = Directory::new(vec![
+        DirectoryEntry {
+            gateway_id: gw_b.clone(),
+            relay_url: Some("https://relay.example.com".to_owned()),
+            addrs: vec!["192.168.1.20:7000".to_owned()],
+            label: "office".to_owned(),
+        },
+        DirectoryEntry {
+            gateway_id: gw_a.clone(),
+            relay_url: None,
+            addrs: vec!["192.168.1.10:7000".to_owned()],
+            label: "home".to_owned(),
+        },
+    ])
+    .expect("directory builds");
+    assert_eq!(directory.v, DIRECTORY_VERSION);
+    let sealed_dir = directory.seal(&k).expect("directory seals");
+    let assembled =
+        tree::assemble(&k, header(), &[range_ref(0)], &[], sealed_dir.reference()).expect("tree");
+    let source = assembled.source();
+    let root = tree::root_of(&source, &assembled.root).expect("root");
+    assert_eq!(root.directory, sealed_dir.reference());
+
+    let opened =
+        centraid_media::sealed::open(&k, &root.directory, &sealed_dir.object).expect("opens");
+    let decoded = Directory::from_json(&opened).expect("decodes");
+    assert_eq!(decoded, directory);
+    assert_eq!(decoded.gateways[0].gateway_id, gw_a);
+    assert_eq!(decoded.gateways[0].relay_url, None);
+    assert_eq!(decoded.gateways[1].gateway_id, gw_b);
+    assert_eq!(
+        decoded.gateways[1].relay_url.as_deref(),
+        Some("https://relay.example.com")
+    );
+}

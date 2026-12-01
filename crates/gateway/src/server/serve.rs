@@ -1,219 +1,248 @@
 //! THE LISTENER, AND THE ONLY FILE IN THIS CRATE THAT ACCEPTS (#1080).
 //!
 //! The phone is the vault and a client: it dials, and accepts no inbound
-//! connection. The gateway is the thing it dials, so this file binds a TCP
-//! port, completes TLS handshakes and hands each connection to
-//! [`crate::server::http::router`]. `cargo xtask rules`' `no-listening-socket`
-//! allows this file by name and no other in the crate; the harness that tests
-//! bind on an ephemeral port bind through [`bind`] here.
+//! connection. The gateway is the thing it dials, so this file binds its iroh
+//! QUIC endpoint, advertises [`crate::rules::wire::ALPN`], accepts inbound
+//! connections and bidirectional streams, and hands each stream to
+//! [`crate::server::rpc::handle_stream`]. `cargo xtask rules`'
+//! `no-listening-socket` allows this file by name and no other in the crate;
+//! the test harness binds through [`GatewayEndpoint::bind`] here.
 //!
 //! The Bonjour advertisement lives here too: answering a LAN's queries is
 //! listening, and every way in belongs in the one file a reader checks.
-//!
-//! # HANDSHAKES DO NOT BLOCK THE ACCEPT LOOP
-//!
-//! Each accepted socket's TLS handshake runs on its own task under a timeout
-//! and a finished connection is queued for `axum::serve`; one slow or silent
-//! peer stalls only itself. The queue is bounded, so a flood of handshakes
-//! applies back-pressure to itself rather than to this process's memory.
-//!
-//! # EVERY CONNECTION RUNS THROUGH A CABLE A TEST CAN CUT
-//!
-//! What a phone owes its member when the gateway goes away part-way through
-//! a pass — a laptop that sleeps, leaves the network or is killed — is proved
-//! against this listener, not a stand-in. A relay in front of it would be a
-//! second listener, so the cut lives here: each accepted socket reads and
-//! writes through the listener's [`Cable`], whose other end the harness
-//! holds. `serve` never cuts its cable, and an uncut cable costs a read or a
-//! write two atomic loads (and a read a count of what the phones sent).
 
-use std::io;
+use std::future::Future;
 use std::net::SocketAddr;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Context, Poll};
-use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::ServerConfig;
-use tokio_rustls::server::TlsStream;
+use iroh::endpoint::{Connection, VarInt, WeakConnectionHandle, presets};
+#[cfg(feature = "test-harness")]
+use iroh::endpoint::{RecvStream, SendStream};
+use iroh::{Endpoint, EndpointAddr, RelayMap, RelayMode, RelayUrl, SecretKey};
 
 use crate::rules::ids::GatewayId;
-use crate::server::Handle;
-
-/// How long a peer has to finish a TLS handshake.
-pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+use crate::rules::short_code::ShortCode;
+use crate::rules::wire::ALPN;
+use crate::server::{Handle, OpenError};
 
 /// The Bonjour service type a gateway advertises and a phone browses.
 pub const SERVICE_TYPE: &str = "_centraid-gateway._tcp.local.";
 
-/// Bind the TCP port, e.g. `0.0.0.0:8443`, or `127.0.0.1:0` for a free one.
-///
-/// # Errors
-///
-/// If the address does not parse or the port cannot be bound; the address is
-/// in the message, because "bind failed" on a home box is otherwise
-/// unactionable.
-pub async fn bind(address: &str) -> std::io::Result<TcpListener> {
-    TcpListener::bind(address)
-        .await
-        .map_err(|error| std::io::Error::new(error.kind(), format!("binding {address}: {error}")))
+/// The Bonjour service type used for LAN short-code pairing when `--relay off`.
+pub const PAIR_SERVICE_TYPE: &str = "_centraid-pair._udp.local.";
+
+/// How the gateway uses iroh relays.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RelayConfig {
+    /// Use the default public iroh relays and Pkarr address publishing.
+    #[default]
+    Default,
+    /// Use one explicit relay URL (`https://...` or `http://...`).
+    Custom(String),
+    /// Disable relays completely (LAN / direct-only mode).
+    Off,
 }
 
-/// A bound port whose connections arrive already past TLS.
-pub struct TlsListener {
-    connections: mpsc::Receiver<(TlsStream<Cabled>, SocketAddr)>,
-    local: SocketAddr,
-    accepting: JoinHandle<()>,
+impl RelayConfig {
+    /// Parse `--relay <url|default|off>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error string when the value is neither `default`, `off`, nor
+    /// a valid `http://` / `https://` URL.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("none") {
+            return Ok(Self::Off);
+        }
+        if trimmed.eq_ignore_ascii_case("default") {
+            return Ok(Self::Default);
+        }
+        if !crate::rules::payload::is_relay_url(trimmed) {
+            return Err(format!(
+                "invalid --relay value {trimmed:?}; expected 'default', 'off', or an https:///http:// URL"
+            ));
+        }
+        Ok(Self::Custom(trimmed.to_owned()))
+    }
+
+    /// String form persisted in `serve.json` and CLI arguments.
+    #[must_use]
+    pub fn as_arg(&self) -> &str {
+        match self {
+            Self::Default => "default",
+            Self::Custom(url) => url.as_str(),
+            Self::Off => "off",
+        }
+    }
 }
 
-impl core::fmt::Debug for TlsListener {
+/// A bound iroh QUIC endpoint accepting Centraid backup connections.
+pub struct GatewayEndpoint {
+    endpoint: Endpoint,
+    cable: Arc<Cable>,
+    relay: RelayConfig,
+}
+
+impl core::fmt::Debug for GatewayEndpoint {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter
-            .debug_struct("TlsListener")
-            .field("local", &self.local)
+            .debug_struct("GatewayEndpoint")
+            .field("endpoint_id", &self.endpoint_id())
+            .field("local_addrs", &self.local_addrs())
+            .field("relay", &self.relay)
             .finish_non_exhaustive()
     }
 }
 
-impl TlsListener {
-    /// Start accepting on `listener`, completing handshakes with `config`,
-    /// through a cable nothing cuts.
+impl GatewayEndpoint {
+    /// Bind an iroh endpoint with `secret_key`, optional `bind_addr`, `relay`
+    /// policy, and [`ALPN`].
     ///
     /// # Errors
     ///
-    /// If the listener's own address cannot be read.
-    pub fn new(listener: TcpListener, config: Arc<ServerConfig>) -> std::io::Result<Self> {
-        Self::cabled(listener, config, Arc::default())
+    /// [`OpenError`] if the relay URL is invalid or the UDP socket cannot bind.
+    pub async fn bind(
+        secret_key: SecretKey,
+        bind_addr: Option<SocketAddr>,
+        relay: RelayConfig,
+        cable: Arc<Cable>,
+    ) -> Result<Self, OpenError> {
+        Self::bind_with_options(
+            secret_key,
+            bind_addr,
+            relay,
+            cable,
+            vec![ALPN.to_vec()],
+            false,
+        )
+        .await
     }
 
-    /// [`Self::new`], with every connection through `cable`, whose other end
-    /// the caller keeps: the harness's way to take the gateway away.
+    /// Bind with explicit ALPNs and optional IP-transport clearing (for relayed
+    /// transport tests).
     ///
     /// # Errors
     ///
-    /// If the listener's own address cannot be read.
-    pub fn cabled(
-        listener: TcpListener,
-        config: Arc<ServerConfig>,
+    /// [`OpenError`] if the relay URL is invalid or the endpoint cannot bind.
+    pub async fn bind_with_options(
+        secret_key: SecretKey,
+        bind_addr: Option<SocketAddr>,
+        relay: RelayConfig,
         cable: Arc<Cable>,
-    ) -> std::io::Result<Self> {
-        let local = listener.local_addr()?;
-        let acceptor = TlsAcceptor::from(config);
-        let (sender, connections) = mpsc::channel(64);
-        let accepting = tokio::spawn(async move {
-            loop {
-                let (socket, peer) = match listener.accept().await {
-                    Ok(accepted) => accepted,
-                    Err(error) => {
-                        // Out of descriptors, usually: wait rather than spin.
-                        tracing::debug!(%error, "accept failed");
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                        continue;
-                    }
-                };
-                let acceptor = acceptor.clone();
-                let sender = sender.clone();
-                let cable = Arc::clone(&cable);
-                tokio::spawn(async move {
-                    let _ = socket.set_nodelay(true);
-                    cable.connections.fetch_add(1, Ordering::SeqCst);
-                    let socket = Cabled { socket, cable };
-                    match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(socket)).await {
-                        Ok(Ok(stream)) => {
-                            let _ = sender.send((stream, peer)).await;
-                        }
-                        Ok(Err(error)) => tracing::debug!(%error, "a TLS handshake failed"),
-                        Err(_) => tracing::debug!("a TLS handshake timed out"),
-                    }
-                });
+        alpns: Vec<Vec<u8>>,
+        clear_ip: bool,
+    ) -> Result<Self, OpenError> {
+        let mut builder = match &relay {
+            RelayConfig::Default => Endpoint::builder(presets::N0),
+            RelayConfig::Custom(url) => {
+                let relay_url: RelayUrl = url.parse().map_err(|error| {
+                    OpenError::Transport(format!("invalid relay url {url}: {error}"))
+                })?;
+                Endpoint::builder(presets::Minimal)
+                    .relay_mode(RelayMode::Custom(RelayMap::from(relay_url)))
             }
-        });
+            RelayConfig::Off => Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Disabled)
+                .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled),
+        };
+        builder = builder.secret_key(secret_key).alpns(alpns);
+        if clear_ip {
+            builder = builder.clear_ip_transports();
+        } else if let Some(addr) = bind_addr {
+            builder = builder
+                .clear_ip_transports()
+                .bind_addr(addr)
+                .map_err(|error| OpenError::Transport(format!("binding {addr}: {error}")))?;
+        }
+        let endpoint = builder
+            .bind()
+            .await
+            .map_err(|error| OpenError::Transport(format!("binding iroh endpoint: {error}")))?;
         Ok(Self {
-            connections,
-            local,
-            accepting,
+            endpoint,
+            cable,
+            relay,
         })
     }
 
-    /// The address actually bound: what `:0` turned into.
+    /// Underlying iroh endpoint.
     #[must_use]
-    pub const fn local(&self) -> SocketAddr {
-        self.local
+    pub const fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
     }
-}
 
-impl Drop for TlsListener {
-    fn drop(&mut self) {
-        self.accepting.abort();
+    /// The gateway's 32-byte Ed25519 [`GatewayId`].
+    #[must_use]
+    pub fn endpoint_id(&self) -> GatewayId {
+        GatewayId::from_bytes(*self.endpoint.id().as_bytes())
     }
-}
 
-impl axum::serve::Listener for TlsListener {
-    type Io = TlsStream<Cabled>;
-    type Addr = SocketAddr;
+    /// Bound local UDP socket addresses.
+    #[must_use]
+    pub fn local_addrs(&self) -> Vec<SocketAddr> {
+        self.endpoint.bound_sockets()
+    }
 
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        loop {
-            if let Some(connection) = self.connections.recv().await {
-                return connection;
-            }
-            // The accept loop is gone and nothing more will arrive; park
-            // rather than spin. `axum::serve` has no way to be told "done".
-            std::future::pending::<()>().await;
+    /// The active home relay URL, if connected to a relay.
+    #[must_use]
+    pub fn relay_url(&self) -> Option<String> {
+        self.endpoint
+            .addr()
+            .relay_urls()
+            .next()
+            .map(ToString::to_string)
+    }
+
+    /// Current full [`EndpointAddr`].
+    #[must_use]
+    pub fn endpoint_addr(&self) -> EndpointAddr {
+        self.endpoint.addr()
+    }
+
+    /// The configured relay policy.
+    #[must_use]
+    pub const fn relay_config(&self) -> &RelayConfig {
+        &self.relay
+    }
+
+    /// Wait until the endpoint has established a home relay (when relays are enabled).
+    pub async fn online(&self) {
+        if !matches!(self.relay, RelayConfig::Off) {
+            self.endpoint.online().await;
         }
-    }
-
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        Ok(self.local)
     }
 }
 
 // ─── the cable ──────────────────────────────────────────────────────────────
 
 /// THE CONNECTIONS BETWEEN THIS GATEWAY AND ITS PHONES, AS A TEST CUTS THEM
-/// (#1080, the adversarial sweep). The module header has the reason.
+/// (#1080, the adversarial sweep).
 ///
-/// A cut is what a sleeping laptop looks like to a phone: every connection
-/// fails at its next read or write, and a new one fails in its handshake.
-/// A budget lets that many more bytes cross one way and then cuts. Bytes are
-/// counted on the TCP stream, below TLS: a budget is the bytes on the wire.
+/// A cut closes every active QUIC connection and refuses every new one. A
+/// stall holds every stream read/write silent forever until cut or dropped.
+/// A budget lets that many more bytes cross one way and then cuts.
 #[derive(Debug, Default)]
 pub struct Cable {
     cut: AtomicBool,
-    /// Every connection is open and silent: reads and writes never complete. A laptop that
-    /// went to sleep, or a network that changed under a live connection, as the phone sees it
-    /// when nothing resets the connection.
     stalled: AtomicBool,
-    /// Whether either way has a budget: the one load an uncut cable costs
-    /// beyond `cut`.
     budgeted: AtomicBool,
     budgets: Mutex<Budgets>,
-    wakers: Mutex<Vec<std::task::Waker>>,
-    /// Every byte the phones have sent.
+    connections_list: Mutex<Vec<WeakConnectionHandle>>,
     sent: AtomicU64,
-    /// Every TCP connection accepted: what "one handshake, not one per question" counts.
     connections: AtomicU64,
 }
 
-/// What may still cross each way before the cable is cut; `None` is no limit.
 #[derive(Debug, Default)]
 struct Budgets {
     sent: Option<u64>,
     answered: Option<u64>,
 }
 
-/// Which way bytes cross.
 #[derive(Debug, Clone, Copy)]
 enum Way {
-    /// From a phone to this gateway.
     Sent,
-    /// From this gateway to a phone.
     Answered,
 }
 
@@ -227,18 +256,23 @@ impl Budgets {
 }
 
 impl Cable {
-    /// Cut every connection now, and fail every new one in its handshake.
+    /// Cut every active connection now, and refuse every new one.
     pub fn cut(&self) {
         self.cut.store(true, Ordering::SeqCst);
-        let wakers =
-            std::mem::take(&mut *self.wakers.lock().unwrap_or_else(PoisonError::into_inner));
-        for waker in wakers {
-            waker.wake();
+        let handles = std::mem::take(
+            &mut *self
+                .connections_list
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for handle in handles {
+            if let Some(conn) = handle.upgrade() {
+                conn.close(VarInt::from_u32(1), b"cable cut");
+            }
         }
     }
 
-    /// Hold every connection open and answer nothing on it: a read or a write on it waits for
-    /// ever. [`Self::mend`] is for connections made after it.
+    /// Hold every stream open and silent: reads and writes never complete.
     pub fn stall(&self) {
         self.stalled.store(true, Ordering::SeqCst);
     }
@@ -248,25 +282,20 @@ impl Cable {
         self.budget(Way::Sent, bytes);
     }
 
-    /// Let `bytes` more of this gateway's answers through, then cut: a
-    /// restore asks little and is answered a vault.
+    /// Let `bytes` more of this gateway's answers through, then cut.
     pub fn cut_after_answers(&self, bytes: u64) {
         self.budget(Way::Answered, bytes);
     }
 
-    /// Join the cable again: no cut, and no budget either way.
+    /// Join the cable again: no cut, no stall, and no budget either way.
     pub fn mend(&self) {
         *self.budgets() = Budgets::default();
-        self.wakers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
         self.budgeted.store(false, Ordering::SeqCst);
         self.cut.store(false, Ordering::SeqCst);
         self.stalled.store(false, Ordering::SeqCst);
     }
 
-    /// Every connection accepted so far.
+    /// Every QUIC connection accepted so far.
     #[must_use]
     pub fn connections(&self) -> u64 {
         self.connections.load(Ordering::SeqCst)
@@ -278,6 +307,97 @@ impl Cable {
         self.sent.load(Ordering::SeqCst)
     }
 
+    pub(crate) fn is_cut(&self) -> bool {
+        self.cut.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn is_stalled(&self) -> bool {
+        self.stalled.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn track(&self, conn: &Connection) {
+        let mut list = self
+            .connections_list
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        list.retain(|weak| weak.upgrade().is_some());
+        list.push(conn.weak_handle());
+    }
+
+    /// Account for `count` bytes received from a phone; cuts the cable and
+    /// returns `false` if the budget was exhausted.
+    pub(crate) fn record_sent(&self, count: u64) -> bool {
+        self.sent.fetch_add(count, Ordering::SeqCst);
+        if self.is_cut() {
+            return false;
+        }
+        if !self.budgeted.load(Ordering::SeqCst) {
+            return true;
+        }
+        let mut budgets = self.budgets();
+        let Some(left) = *budgets.of(Way::Sent) else {
+            return true;
+        };
+        if left <= count {
+            *budgets.of(Way::Sent) = Some(0);
+            drop(budgets);
+            self.cut();
+            return false;
+        }
+        *budgets.of(Way::Sent) = Some(left - count);
+        true
+    }
+
+    /// How many bytes may still be read from a phone right now (`None` = unbounded).
+    pub(crate) fn sent_room(&self) -> Option<usize> {
+        if !self.budgeted.load(Ordering::SeqCst) {
+            return None;
+        }
+        let mut budgets = self.budgets();
+        (*budgets.of(Way::Sent)).map(|left| usize::try_from(left).unwrap_or(usize::MAX))
+    }
+
+    /// Account for `count` bytes sent to a phone; cuts the cable and returns
+    /// `false` if the answer budget was exhausted.
+    pub(crate) fn consume_answered(&self, count: u64) -> Option<usize> {
+        if self.is_cut() {
+            return Some(0);
+        }
+        if !self.budgeted.load(Ordering::SeqCst) {
+            return None;
+        }
+        let mut budgets = self.budgets();
+        let left = (*budgets.of(Way::Answered))?;
+        if left == 0 {
+            drop(budgets);
+            self.cut();
+            return Some(0);
+        }
+        let allow = count.min(left);
+        let after = left - allow;
+        *budgets.of(Way::Answered) = Some(after);
+        let cut_now = after == 0;
+        drop(budgets);
+        if cut_now {
+            // Caller writes `allow` bytes then cable cuts.
+            return Some(usize::try_from(allow).unwrap_or(usize::MAX));
+        }
+        Some(usize::try_from(allow).unwrap_or(usize::MAX))
+    }
+
+    pub(crate) fn maybe_cut_answered(&self) {
+        if !self.budgeted.load(Ordering::SeqCst) {
+            return;
+        }
+        let zero = {
+            let mut budgets = self.budgets();
+            *budgets.of(Way::Answered) == Some(0)
+        };
+        if zero {
+            self.cut();
+        }
+    }
+
     fn budget(&self, way: Way, bytes: u64) {
         *self.budgets().of(way) = Some(bytes);
         self.budgeted.store(true, Ordering::SeqCst);
@@ -286,193 +406,116 @@ impl Cable {
     fn budgets(&self) -> std::sync::MutexGuard<'_, Budgets> {
         self.budgets.lock().unwrap_or_else(PoisonError::into_inner)
     }
-
-    fn is_stalled(&self) -> bool {
-        self.stalled.load(Ordering::SeqCst)
-    }
-
-    fn is_cut(&self) -> bool {
-        self.cut.load(Ordering::SeqCst)
-    }
-
-    fn on_pending<T>(
-        &self,
-        context: &Context<'_>,
-        polled: Poll<io::Result<T>>,
-    ) -> Poll<io::Result<T>> {
-        if polled.is_pending() {
-            self.wakers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(context.waker().clone());
-            if self.is_cut() {
-                return Poll::Ready(Err(cut_error()));
-            }
-        }
-        polled
-    }
 }
 
-/// The error every read and write of a cut cable answers.
-fn cut_error() -> io::Error {
-    io::Error::new(io::ErrorKind::ConnectionReset, "the gateway's cable is cut")
-}
-
-/// One accepted socket, reading and writing through its listener's [`Cable`].
-#[derive(Debug)]
-pub struct Cabled {
-    socket: TcpStream,
-    cable: Arc<Cable>,
-}
-
-impl AsyncRead for Cabled {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-        if this.cable.is_cut() {
-            return Poll::Ready(Err(cut_error()));
-        }
-        if this.cable.is_stalled() {
-            // Never woken: the socket is held open and silent.
-            return Poll::Pending;
-        }
-        let before = buf.filled().len();
-        if !this.cable.budgeted.load(Ordering::SeqCst) {
-            let polled = Pin::new(&mut this.socket).poll_read(context, buf);
-            let read = buf.filled().len() - before;
-            this.cable.sent.fetch_add(read as u64, Ordering::SeqCst);
-            return this.cable.on_pending(context, polled);
-        }
-        // BUDGETED: the lock is held across the read, which never blocks, so
-        // two connections cannot both spend what is left.
-        let mut budgets = this.cable.budgets();
-        let Some(left) = *budgets.of(Way::Sent) else {
-            let polled = Pin::new(&mut this.socket).poll_read(context, buf);
-            let read = buf.filled().len() - before;
-            this.cable.sent.fetch_add(read as u64, Ordering::SeqCst);
-            drop(budgets);
-            return this.cable.on_pending(context, polled);
-        };
-        if left == 0 {
-            drop(budgets);
-            this.cable.cut();
-            return Poll::Ready(Err(cut_error()));
-        }
-        let room = buf
-            .remaining()
-            .min(usize::try_from(left).unwrap_or(usize::MAX));
-        let mut window = vec![0_u8; room];
-        let mut limited = ReadBuf::new(&mut window);
-        let polled = Pin::new(&mut this.socket).poll_read(context, &mut limited);
-        let mut cut_now = false;
-        if let Poll::Ready(Ok(())) = polled {
-            let read = limited.filled();
-            buf.put_slice(read);
-            this.cable
-                .sent
-                .fetch_add(read.len() as u64, Ordering::SeqCst);
-            let after = left.saturating_sub(read.len() as u64);
-            *budgets.of(Way::Sent) = Some(after);
-            cut_now = after == 0;
-        }
-        drop(budgets);
-        if cut_now {
-            this.cable.cut();
-        }
-        this.cable.on_pending(context, polled)
-    }
-}
-
-impl AsyncWrite for Cabled {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        data: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        let this = self.get_mut();
-        if this.cable.is_cut() {
-            return Poll::Ready(Err(cut_error()));
-        }
-        if this.cable.is_stalled() {
-            return Poll::Pending;
-        }
-        if !this.cable.budgeted.load(Ordering::SeqCst) {
-            let polled = Pin::new(&mut this.socket).poll_write(context, data);
-            return this.cable.on_pending(context, polled);
-        }
-        let mut budgets = this.cable.budgets();
-        let Some(left) = *budgets.of(Way::Answered) else {
-            let polled = Pin::new(&mut this.socket).poll_write(context, data);
-            drop(budgets);
-            return this.cable.on_pending(context, polled);
-        };
-        if left == 0 {
-            drop(budgets);
-            this.cable.cut();
-            return Poll::Ready(Err(cut_error()));
-        }
-        let room = data.len().min(usize::try_from(left).unwrap_or(usize::MAX));
-        let polled = Pin::new(&mut this.socket).poll_write(context, &data[..room]);
-        let mut cut_now = false;
-        if let Poll::Ready(Ok(written)) = polled {
-            let after = left.saturating_sub(written as u64);
-            *budgets.of(Way::Answered) = Some(after);
-            cut_now = after == 0;
-        }
-        drop(budgets);
-        if cut_now {
-            this.cable.cut();
-        }
-        this.cable.on_pending(context, polled)
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-        let polled = Pin::new(&mut this.socket).poll_flush(context);
-        this.cable.on_pending(context, polled)
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-        let polled = Pin::new(&mut this.socket).poll_shutdown(context);
-        this.cable.on_pending(context, polled)
-    }
-}
-
-/// Serve the routes on `listener` until `shutdown` resolves.
+/// Serve the Centraid RPC protocol on `gateway` until `shutdown` resolves.
 ///
 /// # Errors
 ///
-/// If the server stops with an error.
+/// Currently always returns `Ok(())` on graceful shutdown.
 pub async fn run(
-    listener: TlsListener,
+    gateway: GatewayEndpoint,
     shared: Handle,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, crate::server::http::router(shared))
-        .with_graceful_shutdown(shutdown)
-        .await
+    let endpoint = gateway.endpoint;
+    let cable = gateway.cable;
+    tokio::pin!(shutdown);
+    loop {
+        tokio::select! {
+            () = &mut shutdown => {
+                endpoint.close().await;
+                return Ok(());
+            }
+            incoming = endpoint.accept() => {
+                let Some(incoming) = incoming else {
+                    return Ok(());
+                };
+                if cable.is_cut() {
+                    incoming.refuse();
+                    continue;
+                }
+                let shared = Arc::clone(&shared);
+                let cable = Arc::clone(&cable);
+                tokio::spawn(async move {
+                    let conn = match incoming.await {
+                        Ok(conn) => conn,
+                        Err(error) => {
+                            tracing::debug!(%error, "incoming iroh handshake failed");
+                            return;
+                        }
+                    };
+                    if cable.is_cut() {
+                        conn.close(VarInt::from_u32(1), b"cable cut");
+                        return;
+                    }
+                    cable.connections.fetch_add(1, Ordering::SeqCst);
+                    cable.track(&conn);
+                    while let Ok((send, recv)) = conn.accept_bi().await {
+                        let shared = Arc::clone(&shared);
+                        let cable = Arc::clone(&cable);
+                        tokio::spawn(async move {
+                            crate::server::rpc::handle_stream(shared, cable, send, recv).await;
+                        });
+                    }
+                });
+            }
+        }
+    }
 }
 
-/// Serve any `router` on `listener` until `shutdown` resolves: how a test
-/// plays a gateway of another protocol, with a real certificate and real TLS,
-/// through the one file that accepts.
+/// Serve a custom stream handler on `gateway` until `shutdown` resolves: how a
+/// test plays a gateway of another protocol or scripted refusal over real iroh
+/// QUIC through the one file that accepts.
 ///
 /// # Errors
 ///
-/// If the server stops with an error.
+/// Currently always returns `Ok(())` on graceful shutdown.
 #[cfg(feature = "test-harness")]
-pub async fn run_router(
-    listener: TlsListener,
-    router: axum::Router,
+pub async fn run_custom<F, Fut>(
+    gateway: GatewayEndpoint,
+    handler: Arc<F>,
     shutdown: impl Future<Output = ()> + Send + 'static,
-) -> std::io::Result<()> {
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown)
-        .await
+) -> std::io::Result<()>
+where
+    F: Fn(SendStream, RecvStream) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let endpoint = gateway.endpoint;
+    let cable = gateway.cable;
+    tokio::pin!(shutdown);
+    loop {
+        tokio::select! {
+            () = &mut shutdown => {
+                endpoint.close().await;
+                return Ok(());
+            }
+            incoming = endpoint.accept() => {
+                let Some(incoming) = incoming else {
+                    return Ok(());
+                };
+                if cable.is_cut() {
+                    incoming.refuse();
+                    continue;
+                }
+                let handler = Arc::clone(&handler);
+                let cable = Arc::clone(&cable);
+                tokio::spawn(async move {
+                    let Ok(conn) = incoming.await else {
+                        return;
+                    };
+                    cable.connections.fetch_add(1, Ordering::SeqCst);
+                    cable.track(&conn);
+                    while let Ok((send, recv)) = conn.accept_bi().await {
+                        let handler = Arc::clone(&handler);
+                        tokio::spawn(async move {
+                            handler(send, recv).await;
+                        });
+                    }
+                });
+            }
+        }
+    }
 }
 
 /// The Bonjour advertisement of one gateway: `_centraid-gateway._tcp` on the
@@ -528,6 +571,45 @@ impl Advertisement {
         daemon.register(service)?;
         Ok(Self { daemon })
     }
+
+    /// Advertise an encrypted short-code pairing payload on the LAN (`--relay off`
+    /// fallback) under `_centraid-pair._udp.local.`.
+    ///
+    /// # Errors
+    ///
+    /// If the responder cannot start or the record is malformed.
+    pub fn start_short_code(
+        code: &ShortCode,
+        sealed: &[u8],
+        host: &str,
+        port: u16,
+    ) -> Result<Self, mdns_sd::Error> {
+        let daemon = mdns_sd::ServiceDaemon::new()?;
+        let pub_hex = hex::encode(code.rendezvous_public_key());
+        let encoded = hex::encode(sealed);
+        let mut owned: Vec<(String, String)> = vec![("pk".to_owned(), pub_hex.clone())];
+        for (idx, chunk) in encoded.as_bytes().chunks(200).enumerate() {
+            owned.push((
+                format!("d{idx}"),
+                String::from_utf8_lossy(chunk).into_owned(),
+            ));
+        }
+        let props: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let service = mdns_sd::ServiceInfo::new(
+            PAIR_SERVICE_TYPE,
+            &format!("centraid-pair-{}", &pub_hex[..12]),
+            &format!("{host}.local."),
+            "",
+            port,
+            props.as_slice(),
+        )?
+        .enable_addr_auto();
+        daemon.register(service)?;
+        Ok(Self { daemon })
+    }
 }
 
 fn valid_txt_label(label: Option<&str>) -> Option<&str> {
@@ -540,6 +622,76 @@ impl Drop for Advertisement {
     }
 }
 
+/// In-memory HTTP/1.1 Pkarr relay for offline integration tests. Lives in `serve.rs` because
+/// `serve.rs` is the sole listener file permitted by `no-listening-socket`.
+#[cfg(feature = "test-harness")]
+pub struct LocalPkarrRelay {
+    pub url: String,
+    _runtime: tokio::runtime::Runtime,
+}
+
+#[cfg(feature = "test-harness")]
+impl LocalPkarrRelay {
+    /// Start an ephemeral loopback Pkarr HTTP relay (`GET /{id}`, `PUT /{id}`).
+    ///
+    /// # Panics
+    /// If the test runtime or loopback listener cannot be created.
+    #[must_use]
+    pub fn spawn() -> Self {
+        use axum::Router;
+        use axum::body::Bytes;
+        use axum::extract::{Path as AxumPath, State};
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        type Store = Arc<Mutex<HashMap<String, Bytes>>>;
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let store: Store = Arc::default();
+        let url = runtime.block_on(async {
+            let app = Router::new()
+                .route(
+                    "/{id}",
+                    get(
+                        |AxumPath(id): AxumPath<String>, State(store): State<Store>| async move {
+                            match store.lock().expect("store").get(&id).cloned() {
+                                Some(bytes) => (StatusCode::OK, bytes),
+                                None => (StatusCode::NOT_FOUND, Bytes::new()),
+                            }
+                        },
+                    )
+                    .put(
+                        |AxumPath(id): AxumPath<String>,
+                         State(store): State<Store>,
+                         body: Bytes| async move {
+                            store.lock().expect("store").insert(id, body);
+                            StatusCode::OK
+                        },
+                    ),
+                )
+                .with_state(store);
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("binds pkarr relay");
+            let addr = listener.local_addr().expect("local addr");
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            format!("http://{addr}")
+        });
+        Self {
+            url,
+            _runtime: runtime,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +701,17 @@ mod tests {
         assert_eq!(valid_txt_label(Some("a=b")), Some("a=b"));
         assert_eq!(valid_txt_label(Some("")), None);
         assert_eq!(valid_txt_label(None), None);
+    }
+
+    #[test]
+    fn relay_config_parses_default_off_and_urls() {
+        assert_eq!(RelayConfig::parse("default"), Ok(RelayConfig::Default));
+        assert_eq!(RelayConfig::parse("off"), Ok(RelayConfig::Off));
+        assert_eq!(RelayConfig::parse("NONE"), Ok(RelayConfig::Off));
+        assert_eq!(
+            RelayConfig::parse("https://relay.example.com/"),
+            Ok(RelayConfig::Custom("https://relay.example.com/".to_owned()))
+        );
+        assert!(RelayConfig::parse("ftp://bad").is_err());
     }
 }

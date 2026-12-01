@@ -1,5 +1,5 @@
 room app_place key="notes/journal"
-  header title="Journal" subtitle="1 entry"
+  header title="Notes" subtitle="1 entry"
     key add sym="Plus" "New entry" #header/add
   band home=#band/home search=#band/search more=#band/more
     tab "Notes" sym="FileText" #tab/notes

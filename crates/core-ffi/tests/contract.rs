@@ -1173,6 +1173,7 @@ fn the_phones_four_flows_round_trip_through_call() {
             13,
             wire::request::Kind::PairPhone(wire::PairRequest {
                 payload: "not-a-pairing-code".to_owned(),
+                short_code: String::new(),
             }),
         ),
     );

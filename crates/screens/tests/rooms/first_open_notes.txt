@@ -5,7 +5,8 @@ room app_place key="notes"
       menu #notes-filter-menu
         section "Show"
           item "Pinned" #filter/pinned
-          item "Journal" #filter/journal
+          item "About people" #filter/about-people
+          item "About events" #filter/about-events
         section "Sort"
           item "Recently updated" checked #sort/updated
           item "Title" #sort/title

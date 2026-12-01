@@ -7,8 +7,7 @@
 //! - sealed vault ranges between the pin and their confirmation (the vault
 //!   moves on, so the page bytes of that moment cannot be read again);
 //! - originals whose bytes only the OS photo library holds, until every
-//!   gateway confirms them;
-//! - bundle files handed to the OS background session.
+//!   gateway confirms them.
 //!
 //! **The budget** is the smaller of 512 MiB and a tenth of the free space. A
 //! file reaches its name by rename after fsync, so a name is either whole or

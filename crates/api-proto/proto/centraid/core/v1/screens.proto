@@ -440,7 +440,6 @@ message Effect {
     ScheduleWindows schedule_windows = 1370;
     PassWindowDone pass_window_done = 1371;
     LongRun long_run = 1372;
-    UploadsOp uploads = 1373;
     // ---- the shell (1000-1999): chat (1600-1699) ----
     ModelDownload model_download = 1600;
     DeleteModelFile delete_model_file = 1602;
@@ -456,8 +455,10 @@ message Effect {
   // `FetchOriginal` and `FreeUpSpace`: Rust calls the core's `fetch_original`,
   // `census`, `releasable` and `released` itself and asks the shell only
   // `LibraryDelete`. `StreamFromLibrary`: the camera roll serves the bytes a
-  // pass asks for again.
-  reserved 21, 24, 1374;
+  // pass asks for again. `uploads` (1373): OS-owned background uploads removed
+  // with iroh transport.
+  reserved 21, 24, 1373, 1374;
+  reserved "uploads";
   // 6, 7 and 11 were `pick_photos`, `capture_photo` and `schedule_notification`:
   // no screen asked for them and neither shell performed them (#1152).
   reserved 6, 7, 11;
@@ -759,12 +760,13 @@ message EffectResult {
     BackgroundStatus background_status = 1350;
     // ---- passes (1370-1399, lane H2) ----
     WindowsScheduled windows_scheduled = 1370;
-    UploadsState uploads_state = 1371;
     PassNoted pass_noted = 1373;
   }
   // `OriginalFetched` and `FreeUpFacts`: the fetch and the count are Rust's.
   // `LibraryStreamed`: the camera roll reports to the pass service itself.
-  reserved 11, 13, 1372;
+  // `uploads_state` (1371): OS-owned background uploads removed with iroh transport.
+  reserved 11, 13, 1371, 1372;
+  reserved "uploads_state";
   // 4 was `photos` (`PhotosPicked`): no effect asked for it and no shell sent it (#1152).
   reserved 4;
   reserved "photos";

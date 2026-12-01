@@ -97,7 +97,7 @@ mod tests {
     const KEY: [u8; 32] = [7; 32];
 
     fn gateway() -> GatewayId {
-        GatewayId::from_bytes([1; 16])
+        GatewayId::from_bytes([1; 32])
     }
 
     #[test]
@@ -114,7 +114,7 @@ mod tests {
             "another gateway's key"
         );
         assert!(
-            open(&KEY, &GatewayId::from_bytes([2; 16]), &nonce, 1_000).is_none(),
+            open(&KEY, &GatewayId::from_bytes([2; 32]), &nonce, 1_000).is_none(),
             "another gateway's id"
         );
         let mut forged = *nonce.as_bytes();

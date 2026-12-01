@@ -77,7 +77,7 @@ BlobsStats  orig_files, orig_bytes, thumb_files, thumb_bytes,
 Entry       h (content hash, 32B), kind: EntryKind (u8: 1=Original, 2=Thumbnail, 3=ExcludedOriginal),
             size (u64), media_type (utf8), taken_at_ms (i64be, signed),
             original: [Ref] (class originals), thumbnail: [Ref] (class thumbnails)
-Directory   as the skill's E8 (phone.md, "Restore"; gateways, addresses, pins, labels; never a token)
+Directory   v2 as the skill's E8 (phone.md, "Restore"; gateways by 32-byte Ed25519 EndpointId, optional relay_url, direct addrs, labels; no cert/pin, never a token)
 ```
 
 - Every `BlobsNode` carries rolled-up `BlobsStats` equal to the exact sum of its children's or entries' stats; `Node::decode` verifies leaf `BlobsStats` against its entries, and full tree traversal (`entries_of`) verifies internal branch `BlobsStats` against their children so counts are structural.
@@ -90,19 +90,23 @@ Directory   as the skill's E8 (phone.md, "Restore"; gateways, addresses, pins, l
 
 ## 4. Gateway protocol & storage (`CGW4`, protocol 1)
 
-Routes stay under `/v1/`; `info` answers `protocol: 1` and includes `label: String` (the gateway's configured `--name` or clean hostname). One namespace per vault id.
+Transport is **`iroh 1.5.0` QUIC** (`ALPN = "centraid-backup/1"`). A gateway's long-lived identity is a 32-byte Ed25519 key (`endpoint.key`, mode `0600`) whose public key IS both its iroh `EndpointId` and its protocol `GatewayId` (64 lowercase hex); iroh's TLS 1.3 handshake authenticates `GatewayId` directly with no X.509 certificate or separate pin. `Info` answers `protocol: 1` and includes `label: String` (the gateway's configured `--name` or clean hostname). One namespace per vault id.
 
+- **Framed bidirectional QUIC RPC:** each call opens one bidirectional QUIC stream carrying `u32be(header_len) ‖ json(RpcRequest)` and answering `u32be(header_len) ‖ json(RpcResponse)`. `RpcOp::Bundle` streams raw `rules::bundle` frames `name (32) ‖ digest (32) ‖ u32be(len) ‖ object` up to `MAX_BUNDLE_BYTES` (256 MiB) immediately after the request header; `RpcResponse::Object` streams raw object bytes and `RpcResponse::FetchStream` streams `rules::bundle` frames after the response header.
 - **`MAX_OBJECT_BYTES`** = `CHUNK_BYTES + 51` (`4,194,355` bytes).
-- **`POST /v1/v/{vault}/bundle`**: streamed frames `name (32) ‖ digest (32) ‖ u32be(len) ‖ object`, up to `MAX_BUNDLE_BYTES` (256 MiB).
 - **Append-only packfile store (`CGW4`)**:
   - Gateway `state.db` carries `application_id = CGW4`. The `object` table records `(vault_id, name, digest, size, pack_id, pack_pos, state, created_at_ms, held_at_ms, purge_after_ms)`.
-  - Bundle arrivals append sequentially into active packfiles under `packs/<vault_id>/<pack_id>.pack` (rotating around 256 MiB). On bundle stream completion or early disconnect, the active packfile is `fsync`ed once and all completed frames commit in one SQLite `BEGIN IMMEDIATE … COMMIT` transaction; any truncated trailing frame is truncated/ignored before commit so no `object` row ever points past durable bytes.
-  - `GET /o/{name}`, ranged `GET`, and `POST /fetch` serve slices directly by `(pack_id, pack_pos, size)` via `pread` / positioned read without per-object `open`/`close` storms.
+  - Bundle arrivals append sequentially into staged packfiles under `staging/<pack_id>.pack` and promote into `packs/<vault_id>/<pack_id>.pack` (rotating around 256 MiB). On bundle stream completion or early disconnect, the staged packfile is `fsync`ed once, atomically renamed, and all completed frames commit in one SQLite `BEGIN IMMEDIATE … COMMIT` transaction; any truncated trailing frame is truncated/ignored before commit so no `object` row ever points past durable bytes.
+  - `GetObject`, ranged `GetObject`, and `Fetch` serve slices directly by `(pack_id, pack_pos, size)` via `pread` / positioned read without per-object `open`/`close` storms.
   - Scrub hashes pack regions sequentially, and the housekeeping sweep compacts sparse packfiles once ≥ 50% of a packfile's bytes belong to purged objects (rewriting live objects to a new packfile, `fsync`ing, atomically remapping `object` rows in SQLite, and unlinking the old packfile).
-- **Operator CLI & reachability**:
-  - `centraid-gateway serve` and `centraid-gateway pair` accept `--name <label>` (persisted/used as default label, falling back to clean hostname) and repeatable `--announce <host:port>` (appended to advertised addresses for Tailscale, WireGuard, port-forwarded or reverse-proxied gateways).
-  - `PairPayload` carries optional `label` alongside `v`, `gw`, `addrs`, `pin`, `secret`.
+- **Three-tier `--relay` policy & reachability**:
+  - `centraid-gateway serve`, `pair`, and `install` accept `--relay <default|url|off>`: `default` uses the public iroh relay + Pkarr for NAT traversal and hole punching; `--relay <https://...>` pins a member-run custom relay; `--relay off` disables relays for LAN-direct-only operation.
+  - `serve` and `pair` also accept `--name <label>` (persisted/used as default label, falling back to clean hostname) and repeatable `--announce <host:port>` (appended to advertised direct UDP/QUIC address hints).
   - Address discovery ranks RFC1918 LAN (`192.168.0.0/16`, `10.0.0.0/8`) and Tailscale CGNAT (`100.64.0.0/10`) ahead of `172.16.0.0/12` Docker bridges, and `refresh_destination` preserves DNS/`.local` hostnames alongside discovered IP literals.
+- **Pairing (`PairPayload` v3, short codes) & 24-words-only discovery (`CD1`)**:
+  - `PairPayload` v3 carries `{"v":3,"gw":"<64 hex>","relay"?,"addrs":[...],"secret","exp_ms","label"?}` (no `pin` or certificate DER; `addrs` may be empty when `relay` is set).
+  - Universal 8-character Crockford Base32 short pairing codes (`XXXX-XXXX`, 40-bit random secret) deterministically derive a single-use Pkarr rendezvous Ed25519 keypair and XChaCha20-Poly1305 key/nonce sealing `PairPayload` v3 in a `"CP1"` envelope, published over encrypted Pkarr with LAN mDNS fallback so a member can pair from anywhere without scanning a QR.
+  - 24-words-only encrypted Pkarr gateway discovery (`"CD1"`, `v: 1`): the phone derives a deterministic Pkarr keypair and XChaCha20-Poly1305 key from `K_backup` and publishes `DiscoveryRecord { v: 1, updated_ms, gateways: [{ gw, relay?, addrs, label? }] }` (never tokens or secrets). A new phone with only the 24 words resolves `"CD1"` to rediscover its gateways without a QR or pairing code.
 
 ## 5. Snapshot & WAL ownership
 
@@ -110,7 +114,7 @@ Routes stay under `/v1/`; `info` answers `protocol: 1` and includes `label: Stri
 - **Bounded WAL folding when unpaired or offline:** Every vault connection sets `wal_autocheckpoint = 0`. Whenever the phone is unpaired or no paired gateway is reachable and `-wal` exceeds `WAL_FOLD_FRAMES` (4,096 frames, ~16 MiB), `fold_wal_if_needed` harvests `wal::dirty_ranges` into `state.db`'s persistent `dirty_range` table, runs `PRAGMA wal_checkpoint(TRUNCATE)`, and updates `disk_mark`. The next snapshot unions `dirty_range` with live WAL frames and clears `dirty_range` once recorded.
 - **Periodic full read & write-behind guard:** Every 4th snapshot, at least daily, on `fresh_open`, or whenever `disk_mark` differs from the post-checkpoint mark, every range is read and `db_hash` is set.
 - **Durable `blob_chunks` & cloud-only safety (`CBS2`):**
-  - `state.db` (`STATE_APPLICATION_ID = CBS2`) stores `blob_chunks(hash, class)` for every sealed blob (populated on stream-in in `stage.rs`, on snapshot sealing, and hydrated from the gateway's standing `head` on `VAULT_KNOWN` re-pair before any snapshot runs).
+  - `state.db` (`STATE_APPLICATION_ID = CBS2`, no `os_bundle` table) stores `gateway` rows with `(gateway_id, addrs, relay_url, relay_custom, label, epoch, …)` (no certificate DER or pin) and `blob_chunk(hash, class)` for every sealed blob (populated on stream-in in `stage.rs`, on snapshot sealing, and hydrated from the gateway's standing `head` on `VAULT_KNOWN` re-pair before any snapshot runs).
   - Toggling `exclude_videos` switches video entries between `EntryKind::ExcludedOriginal` and `EntryKind::Original` using `blob_chunks` without erasing known chunk refs.
   - `Env::rebuild` checks local `Staging`, `ByteStore`, and finally peer gateways (`peer_stores`) so a newly paired second gateway repairs cloud-only ("Free up space") originals from Gateway 1.
 
@@ -118,8 +122,9 @@ Routes stay under `/v1/`; `info` answers `protocol: 1` and includes `label: Stri
 
 - **Split-brain guard (`pair::head_is_ahead`):** `pair::head_is_ahead` compares `root.writes > own.writes` directly against local vault history (while `pair::take_over` separately compares `epoch > held`); a local timestamp `last_write_ms >= head.taken_at_ms` never masks a remote head with higher `writes`.
 - **Unheld media guard:** `enter_media` adds `unheld_orig_files` (for `Originals`) or `unheld_thumb_files` (for `Thumbnails`) to `phase.skipped`, preventing `oroot`/`troot` confirmation until every in-scope file has sealed refs and every ref is confirmed on the gateway.
+- **Path-aware `Relayed` bandwidth policy:** When a gateway's iroh connection is `ConnectionPath::Relayed` over a public relay (`!relay_custom`), the engine still confirms records and thumbnails so the vault stays current away from home, while holding heavy originals (`WaitReason::Relayed`) until a direct P2P/LAN path upgrades or a custom `--relay <url>` (`relay_custom = true`) is used.
 - **Persistent `GatewayNotes`:** `collected_ms`, `held_count`, `held_purge_at_ms`, `refusal`, `damaged`, `sample_checked`, and `manifest_unreadable` live as typed columns on `gateway` in `state.db` (`CBS2`) so `retention::collect` (every 6 hours) and status notes survive mobile process suspension/termination, and `held_count` pages through all held rows without truncating at 200.
-- **Concurrent multi-gateway pass & batch loops:** Reachable gateways run upload bundles concurrently in `drive::run_pass`; `"Back up now"` loops until debt is cleared or a gateway refuses/stalls (no 8-round cliff); `bring_originals` loops batches until all due originals are fetched or the pass budget/cancellation triggers; iOS `VaultFileProtection` applies `completeUntilFirstUserAuthentication` on top-level vault directories rather than walking every file in `vault.bytes/` on launch.
+- **Concurrent multi-gateway pass & in-process mobile execution:** Reachable gateways run upload bundles concurrently in `drive::run_pass`; `"Back up now"` loops until debt is cleared or a gateway refuses/stalls (no 8-round cliff); `bring_originals` loops batches until all due originals are fetched or the pass budget/cancellation triggers. Both shells run passes in-process over the iroh QUIC client (no `URLSession` background uploader or `os_bundles` handoff): iOS uses `beginBackgroundTask` (foreground departure), `BGContinuedProcessingTask` (iOS 26+ user-initiated `"Back up now"`), and `BGProcessingTask` / `BGAppRefreshTask` (overnight and periodic windows), while Android uses WorkManager; iOS `VaultFileProtection` applies `completeUntilFirstUserAuthentication` on top-level vault directories rather than walking every file in `vault.bytes/` on launch.
 
 ## 7. Invariants and simulation
 

@@ -512,7 +512,6 @@ internal class ShellEffects(
             effect.background_probe != null -> PassWork.registered?.let {
                 EffectResult(background_status = BackgroundStatus(registered = it))
             } ?: failed(EffectReason.NO_WINDOW)
-            effect.uploads != null -> failed(EffectReason.UNAVAILABLE)
             effect.camera_roll != null -> cameraRoll(effect.camera_roll!!)
             effect.library_derivatives != null -> {
                 if (withContext(Dispatchers.IO) { LibraryRoll.derivatives(context, core, effect.library_derivatives!!) }) {

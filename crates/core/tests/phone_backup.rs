@@ -417,73 +417,6 @@ fn a_library_film_larger_than_staging_backs_up_a_window_at_a_time() {
 }
 
 #[test]
-fn os_bundle_files_are_uploaded_by_the_os_and_only_wake_a_pass() {
-    let home = gateway();
-    let dir = tempfile::tempdir().expect("a directory");
-    let phone = phone(dir.path());
-    pair(&phone, &home);
-    let mut names = BTreeSet::new();
-    for label in ["a", "b"] {
-        names.extend(names_of(
-            Class::Originals,
-            &owned_photo(&phone, label, 300_000),
-        ));
-    }
-    let vault = vault_id();
-    // A WINDOW THAT ENDS AT ONCE leaves the work to the OS: the pass names its bundle files.
-    let window = drain(
-        &phone,
-        wire::DrainRequest {
-            deadline_ms: 1,
-            os_uploads: true,
-            ..at_home()
-        },
-    );
-    assert!(window.os_bundles.len() <= centraid_vault::backup::engine::OS_BUNDLES);
-    assert!(!window.os_bundles.is_empty(), "{window:?}");
-    for part in &window.os_bundles {
-        assert_eq!(part.method, "POST");
-        assert!(part.size <= centraid_vault::backup::engine::OS_BUNDLE_BYTES);
-        assert!(part.url.ends_with("/bundle"), "{}", part.url);
-        assert_eq!(part.gateway_id, home.spawned.gateway_id.hex());
-    }
-    // THE OS UPLOADS THEM while the app is suspended. Nothing the OS says is recorded: the
-    // status still reads the originals as not backed up until a pass re-reads the head.
-    assert_eq!(
-        the_os_uploads(&home, &window.os_bundles),
-        window.os_bundles.len()
-    );
-    assert!(
-        names.is_subset(&home.held(&vault)),
-        "the gateway holds what the OS uploaded"
-    );
-    let unconfirmed = status(&phone);
-    assert!(
-        unconfirmed.classes.iter().any(|class| !class.backed_up),
-        "an upload the OS reported confirms nothing: {unconfirmed:?}"
-    );
-    // A PASS WAKES, re-reads the head, finds the objects there and confirms them itself.
-    let commits = committed(&home);
-    let woken = drain(&phone, at_home());
-    assert_eq!(woken.stopped, wire::DrainStop::Empty as i32, "{woken:?}");
-    assert!(woken.confirmed_parts > 0);
-    let backed = status(&phone);
-    assert!(
-        backed.classes.iter().all(|class| class.backed_up),
-        "{backed:?}"
-    );
-    assert!(
-        committed(&home) >= commits,
-        "the objects the OS uploaded were answered there, not stored again"
-    );
-    assert_eq!(
-        committed(&home),
-        home.held(&vault).len(),
-        "each object committed once"
-    );
-}
-
-#[test]
 fn held_whole_names_the_gateways_that_hold_an_original_and_says_none_before_the_pass() {
     let (one, two) = (gateway(), gateway());
     let dir = tempfile::tempdir().expect("a directory");
@@ -555,17 +488,16 @@ fn held_whole_names_the_gateways_that_hold_an_original_and_says_none_before_the_
     );
 }
 
-/// An older gateway: real TLS, and `/v1/info` answers protocol 0.
+/// An older gateway: real iroh QUIC, and `Info` answers protocol 0.
 mod older {
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
-    use axum::Router;
-    use axum::http::{StatusCode, Uri};
-    use axum::response::{IntoResponse as _, Response};
-    use axum::routing::any;
+    use centraid_gateway::rules::code::RefusalBody;
     use centraid_gateway::rules::ids::GatewayId;
-    use centraid_gateway::server::serve::{TlsListener, bind, run_router};
-    use centraid_gateway::server::tls::Identity;
+    use centraid_gateway::rules::wire::{Info, RpcOp, RpcResponse};
+    use centraid_gateway::server::identity::Identity;
+    use centraid_gateway::server::rpc::{read_request_header, write_response_header};
+    use centraid_gateway::server::serve::{Cable, GatewayEndpoint, RelayConfig, run_custom};
 
     pub struct Stub {
         /// Kept alive: the stub serves on it.
@@ -573,30 +505,8 @@ mod older {
         pub runtime: tokio::runtime::Runtime,
         pub addr: std::net::SocketAddr,
         pub gateway_id: GatewayId,
-        pub cert_der: Vec<u8>,
-        pub paths: Arc<std::sync::Mutex<Vec<String>>>,
+        pub ops: Arc<Mutex<Vec<String>>>,
         _dir: tempfile::TempDir,
-    }
-
-    async fn answer(
-        uri: Uri,
-        paths: Arc<std::sync::Mutex<Vec<String>>>,
-        gateway: GatewayId,
-    ) -> Response {
-        paths.lock().expect("paths").push(uri.path().to_owned());
-        if uri.path() == "/v1/info" {
-            return axum::Json(serde_json::json!({
-                "gateway_id": gateway.hex(),
-                "protocol": 0,
-                "time_ms": 1
-            }))
-            .into_response();
-        }
-        (
-            StatusCode::NOT_FOUND,
-            axum::Json(serde_json::json!({"code": "NOT_FOUND", "time_ms": 1})),
-        )
-            .into_response()
     }
 
     pub fn spawn() -> Stub {
@@ -606,29 +516,66 @@ mod older {
             .build()
             .expect("a runtime");
         let dir = tempfile::tempdir().expect("a directory");
-        let gateway_id = GatewayId::from_bytes([5; 16]);
-        let identity = Identity::load_or_mint(dir.path(), || gateway_id).expect("a certificate");
-        let paths: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
-        let (addr, cert_der) = runtime.block_on(async {
-            let listener = TlsListener::new(
-                bind("127.0.0.1:0").await.expect("binds"),
-                identity.server_config().expect("a TLS config"),
+        let identity = Identity::load_or_mint(dir.path()).expect("an identity");
+        let gateway_id = identity.gateway_id();
+        let ops: Arc<Mutex<Vec<String>>> = Arc::default();
+        let addr = runtime.block_on(async {
+            let cable = Arc::new(Cable::default());
+            let endpoint = GatewayEndpoint::bind(
+                identity.secret_key().clone(),
+                Some("127.0.0.1:0".parse().expect("addr")),
+                RelayConfig::Off,
+                Arc::clone(&cable),
             )
-            .expect("a TLS listener");
-            let addr = listener.local();
-            let seen = Arc::clone(&paths);
-            let router = Router::new().fallback(any(move |uri: Uri| {
-                answer(uri, Arc::clone(&seen), gateway_id)
-            }));
-            tokio::spawn(run_router(listener, router, std::future::pending()));
-            (addr, identity.cert_der().to_vec())
+            .await
+            .expect("binds");
+            let addr = endpoint.local_addrs()[0];
+            let seen = Arc::clone(&ops);
+            let handler_cable = Arc::clone(&cable);
+            let handler = Arc::new(move |mut send, mut recv| {
+                let seen = Arc::clone(&seen);
+                let cable = Arc::clone(&handler_cable);
+                async move {
+                    let Ok(req) = read_request_header(&mut recv, &cable).await else {
+                        return;
+                    };
+                    let label = match req.op {
+                        RpcOp::Info => "info",
+                        _ => "other",
+                    };
+                    seen.lock().expect("ops").push(label.to_owned());
+                    let resp = if matches!(req.op, RpcOp::Info) {
+                        RpcResponse::Ok {
+                            body: Some(
+                                serde_json::to_value(Info {
+                                    gateway_id,
+                                    protocol: 0,
+                                    time_ms: 1,
+                                    label: None,
+                                })
+                                .expect("json"),
+                            ),
+                        }
+                    } else {
+                        RpcResponse::Refused {
+                            refusal: Box::new(RefusalBody::bare(
+                                centraid_gateway::rules::code::Code::NotFound,
+                                1,
+                            )),
+                        }
+                    };
+                    let _ = write_response_header(&mut send, &cable, &resp).await;
+                    let _ = send.finish();
+                }
+            });
+            tokio::spawn(run_custom(endpoint, handler, std::future::pending()));
+            addr
         });
         Stub {
             runtime,
             addr,
             gateway_id,
-            cert_der,
-            paths,
+            ops,
             _dir: dir,
         }
     }
@@ -660,7 +607,8 @@ fn a_gateway_older_than_this_build_is_told_to_be_updated() {
         .add_gateway(&Row::paired(
             stub.gateway_id.hex(),
             vec![stub.addr.to_string()],
-            stub.cert_der.clone(),
+            None,
+            false,
             "old".to_owned(),
             1,
             1,
@@ -686,9 +634,9 @@ fn a_gateway_older_than_this_build_is_told_to_be_updated() {
         wire::DrainStop::TooOld as i32,
         "{drained:?}"
     );
-    let seen = stub.paths.lock().expect("paths").clone();
+    let seen = stub.ops.lock().expect("ops").clone();
     assert!(
-        seen.iter().all(|path| path == "/v1/info"),
+        seen.iter().all(|op| op == "info"),
         "nothing but the version was asked of it: {seen:?}"
     );
     let status = status(&phone);
@@ -968,205 +916,6 @@ fn a_phone_with_no_room_says_so() {
 }
 
 #[test]
-fn two_os_bundle_passes_over_the_same_missing_set_do_not_self_delete() {
-    let home = gateway();
-    let dir = tempfile::tempdir().expect("a directory");
-    let phone = phone(dir.path());
-    pair(&phone, &home);
-    for label in ["a", "b"] {
-        owned_photo(&phone, label, 300_000);
-    }
-    let req = wire::DrainRequest {
-        deadline_ms: 1,
-        os_uploads: true,
-        ..at_home()
-    };
-    let first = drain(&phone, req);
-    assert!(!first.os_bundles.is_empty(), "{first:?}");
-    for part in &first.os_bundles {
-        assert!(
-            std::path::Path::new(&part.path).exists(),
-            "first pass bundle exists: {}",
-            part.path
-        );
-    }
-    // A second pass while the OS upload is still in flight sees the exact same missing set
-    // and deterministic bundle path; rotation must not unlink the path still in use.
-    let second = drain(&phone, req);
-    assert_eq!(second.os_bundles.len(), first.os_bundles.len());
-    for part in &second.os_bundles {
-        assert!(
-            std::path::Path::new(&part.path).exists(),
-            "second pass bundle was self-deleted: {}",
-            part.path
-        );
-    }
-    assert_eq!(
-        the_os_uploads(&home, &second.os_bundles),
-        second.os_bundles.len()
-    );
-}
-
-#[test]
-fn restarting_after_os_bundle_handoff_does_not_leak_staging_bytes() {
-    let home = gateway();
-    let dir = tempfile::tempdir().expect("a directory");
-    let vault_path = dir.path().join("vault.db");
-    let first = {
-        let phone = phone(dir.path());
-        pair(&phone, &home);
-        for label in ["a", "b"] {
-            owned_photo(&phone, label, 300_000);
-        }
-        let window = drain(
-            &phone,
-            wire::DrainRequest {
-                deadline_ms: 1,
-                os_uploads: true,
-                ..at_home()
-            },
-        );
-        assert!(!window.os_bundles.is_empty(), "{window:?}");
-        assert!(status(&phone).spool_bytes > 0);
-        window
-    };
-    // Simulate an app kill and relaunch: files stay on disk until the next pass rotates them,
-    // so an in-flight OS upload is not disrupted by reopen.
-    let phone = reopen(&vault_path);
-    for part in &first.os_bundles {
-        assert!(
-            std::path::Path::new(&part.path).exists(),
-            "in-flight bundle survives reopen: {}",
-            part.path
-        );
-    }
-    assert_eq!(
-        the_os_uploads(&home, &first.os_bundles),
-        first.os_bundles.len()
-    );
-    // The next pass confirms the uploads and reclaims the persisted OS bundle files.
-    let woken = drain(&phone, at_home());
-    assert_eq!(woken.stopped, wire::DrainStop::Empty as i32, "{woken:?}");
-    for part in &first.os_bundles {
-        assert!(
-            !std::path::Path::new(&part.path).exists(),
-            "old OS bundle leaked across restart: {}",
-            part.path
-        );
-    }
-    assert_eq!(
-        status(&phone).spool_bytes,
-        0,
-        "staging bytes are reclaimed after restart"
-    );
-}
-
-#[test]
-fn multiple_gateways_with_identical_missing_sets_keep_bundles_and_respect_cap() {
-    let (one, two, three) = (gateway(), gateway(), gateway());
-    let dir = tempfile::tempdir().expect("a directory");
-    let phone = phone(dir.path());
-    pair(&phone, &one);
-    pair(&phone, &two);
-    pair(&phone, &three);
-
-    // One photo with a thumbnail gives 2 classes x 3 gateways = 6 potential bundles,
-    // exceeding OS_BUNDLES (4), all with identical missing sets per class across gateways.
-    let photo = bytes_of("shared photo", 200_000);
-    let photo_handle = stage(&phone, owned("image/heic", &photo), &photo);
-    add_asset(&phone, &photo_handle, "photo");
-    let thumb = bytes_of("shared thumb", 8_000);
-    stage(&phone, thumb_of(&photo_handle, &thumb), &thumb);
-
-    let window = drain(
-        &phone,
-        wire::DrainRequest {
-            deadline_ms: 1,
-            os_uploads: true,
-            ..at_home()
-        },
-    );
-    assert_eq!(
-        window.os_bundles.len(),
-        centraid_vault::backup::engine::OS_BUNDLES,
-        "capped at OS_BUNDLES: {window:?}"
-    );
-    for part in &window.os_bundles {
-        assert!(
-            std::path::Path::new(&part.path).exists(),
-            "shared bundle file was unlinked by another gateway: {}",
-            part.path
-        );
-        assert!(
-            std::fs::read(&part.path).is_ok_and(|bytes| bytes.len() as u64 == part.size),
-            "bundle file is readable and whole"
-        );
-    }
-}
-
-#[test]
-fn staging_full_during_os_bundles_returns_parts_built_so_far_and_sets_no_room() {
-    let home = gateway();
-    let dir = tempfile::tempdir().expect("a directory");
-    // Large enough for the snapshot and the small thumbnail bundle, too small for the 300 KiB
-    // original bundle.
-    let phone = phone_with(dir.path(), |config| config.with_staging_ceiling(120_000));
-    pair(&phone, &home);
-
-    let photo = bytes_of("large original", 300_000);
-    let photo_handle = stage(&phone, owned("image/heic", &photo), &photo);
-    add_asset(&phone, &photo_handle, "photo");
-    let thumb = bytes_of("small thumb", 6_000);
-    stage(&phone, thumb_of(&photo_handle, &thumb), &thumb);
-
-    // Confirm records first on a metered tap so snapshot ranges are released from staging
-    // while both the thumbnail and the original remain owed.
-    let records = drain(
-        &phone,
-        wire::DrainRequest {
-            metered: true,
-            asked: true,
-            os_uploads: false,
-            ..at_home()
-        },
-    );
-    assert_eq!(
-        records.stopped,
-        wire::DrainStop::Empty as i32,
-        "{records:?}"
-    );
-    assert_eq!(status(&phone).spool_bytes, 0);
-
-    // Now build OS bundles: thumbnails fit, originals hit StagingFull. The drain must succeed
-    // with the thumbnail bundle built so far and flag NoRoom.
-    let window = drain(
-        &phone,
-        wire::DrainRequest {
-            deadline_ms: 1,
-            os_uploads: true,
-            ..at_home()
-        },
-    );
-    assert_eq!(
-        window.os_bundles.len(),
-        1,
-        "returns the thumbnail bundle built before StagingFull: {window:?}"
-    );
-    assert!(
-        std::path::Path::new(&window.os_bundles[0].path).exists(),
-        "returned bundle exists on disk"
-    );
-    assert!(
-        status(&phone)
-            .waiting
-            .iter()
-            .any(|row| row.reason == wire::WaitReason::NoRoom as i32),
-        "sets the no-room note: {:?}",
-        status(&phone).waiting
-    );
-}
-
-#[test]
 fn exclude_videos_confirms_originals_without_stalling_and_toggling_back_uploads_the_video() {
     let home = gateway();
     let dir = tempfile::tempdir().expect("a directory");
@@ -1401,71 +1150,6 @@ fn a_metered_wifi_only_pass_skips_read_back_with_zero_gets() {
         after_wifi + 1,
         "read-back should run under metered WifiAndCellularPhotos"
     );
-}
-
-#[test]
-fn os_bundles_never_allow_cellular_for_video_frames() {
-    let home = gateway();
-    let dir = tempfile::tempdir().expect("a directory");
-    let phone = phone(dir.path());
-    pair(&phone, &home);
-
-    let photo = owned_photo(&phone, "a photograph for os bundle", 300_000);
-    let film = bytes_of("a video for os bundle", 300_000);
-    let film_handle = stage(&phone, owned("video/mp4", &film), &film);
-    add_asset(&phone, &film_handle, "video");
-
-    let photo_names: BTreeSet<Name> = names_of(Class::Originals, &photo).into_iter().collect();
-    let film_names: BTreeSet<Name> = names_of(Class::Originals, &film).into_iter().collect();
-
-    // Unmetered Wi-Fi with WifiAndCellularPhotos and a tight deadline so originals are handed off
-    // to the OS as bundle files.
-    let window = drain(
-        &phone,
-        wire::DrainRequest {
-            deadline_ms: 1,
-            os_uploads: true,
-            rule: wire::TransferRule::WifiAndCellularPhotos as i32,
-            ..at_home()
-        },
-    );
-    assert!(
-        window.os_bundles.len() >= 2,
-        "photo and video originals must be packed into separate OS bundles: {window:?}"
-    );
-
-    let mut saw_photo_bundle = false;
-    let mut saw_video_bundle = false;
-    for part in &window.os_bundles {
-        let body = std::fs::read(&part.path).expect("os bundle file exists");
-        let frames = centraid_gateway::rules::bundle::decode(&body).expect("valid bundle framing");
-        let frame_names: BTreeSet<Name> = frames
-            .iter()
-            .map(|frame| Name::from_bytes(*frame.name.as_bytes()))
-            .collect();
-        let has_photo = !frame_names.is_disjoint(&photo_names);
-        let has_video = !frame_names.is_disjoint(&film_names);
-        assert!(
-            !(has_photo && has_video),
-            "photo and video frames must not share an OS bundle"
-        );
-        if has_video {
-            saw_video_bundle = true;
-            assert!(
-                !part.allows_cellular,
-                "any OS bundle containing a video frame must have allows_cellular == false: {part:?}"
-            );
-        }
-        if has_photo {
-            saw_photo_bundle = true;
-            assert!(
-                part.allows_cellular,
-                "photo-only OS bundle should have allows_cellular == true under WifiAndCellularPhotos: {part:?}"
-            );
-        }
-    }
-    assert!(saw_photo_bundle, "expected a photo-only OS bundle");
-    assert!(saw_video_bundle, "expected a video OS bundle");
 }
 
 #[test]
@@ -1719,4 +1403,142 @@ fn gateway_notes_persist_across_core_reopen() {
         .expect("gateway row after restart");
     assert_eq!(row_after.sample_checked, row_before.sample_checked);
     assert_eq!(row_after.sample_of, row_before.sample_of);
+}
+
+fn note(handle: &centraid_core::Handle, title: &str, body: &str) {
+    command(
+        handle,
+        "note.create",
+        &serde_json::json!({ "title": title, "body": body, "format": "plain" }),
+        &format!("note:{title}"),
+    );
+}
+
+/// In-memory HTTP Pkarr relay for deterministic offline tests: `PUT /{id}`
+/// stores the signed packet bytes and `GET /{id}` returns them (or 404).
+use centraid_gateway::server::harness::LocalPkarrRelay;
+
+#[test]
+fn short_code_pairing_resolves_sealed_envelope_and_backs_up() {
+    use centraid_gateway::client::pkarr::{pkarr_client_with_relays, publish_short_code};
+    use centraid_gateway::rules::short_code::ShortCode;
+
+    let pkarr_relay = LocalPkarrRelay::spawn();
+    let home = gateway();
+    let payload = home.spawned.pair_payload();
+    let code = ShortCode::generate([0x12, 0x34, 0x56, 0x78, 0x9A]);
+
+    let pkarr = pkarr_client_with_relays(&[&pkarr_relay.url]).expect("pkarr client");
+    home.runtime
+        .block_on(publish_short_code(&code, &payload, &pkarr))
+        .expect("publishes short code");
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone_with(dir.path(), |config| {
+        config.with_pkarr_relays(vec![pkarr_relay.url.clone()])
+    });
+
+    // Pair using the 8-character short code directly in `PairRequest.short_code`.
+    let wire::response::Kind::PairPhone(paired) = ask(
+        &phone,
+        wire::request::Kind::PairPhone(wire::PairRequest {
+            payload: String::new(),
+            short_code: code.format(),
+        }),
+    ) else {
+        panic!("a pairing answers");
+    };
+    keep_tokens_at(phone.path(), &paired.tokens);
+    let destination = paired.destination.expect("a destination");
+    assert_eq!(destination.gateway_id, home.spawned.gateway_id.hex());
+
+    // Back up a note and a photo to prove the paired iroh gateway works end to end.
+    note(&phone, "Short code", "paired via 8-char code");
+    let photo = owned_photo(&phone, "short-code photo", 48_000);
+    let drained = drain(&phone, at_home());
+    assert_eq!(
+        drained.stopped,
+        wire::DrainStop::Empty as i32,
+        "{drained:?}"
+    );
+    assert!(drained.acked_at_ms.is_some());
+    let held = home.held(&vault_id());
+    for name in names_of(Class::Originals, &photo) {
+        assert!(held.contains(&name), "gateway holds original chunk");
+    }
+}
+
+#[test]
+fn twenty_four_words_only_discovery_restores_full_vault_in_r3_order() {
+    use centraid_core::{Core, CoreConfig};
+
+    let pkarr_relay = LocalPkarrRelay::spawn();
+    let home = gateway();
+    let old_dir = tempfile::tempdir().expect("old phone dir");
+    let old = phone_with(old_dir.path(), |config| {
+        config.with_pkarr_relays(vec![pkarr_relay.url.clone()])
+    });
+
+    // Pairing automatically publishes the encrypted `DiscoveryRecord` sealed under `k_backup`.
+    pair(&old, &home);
+    note(&old, "Discovery note", "restored with 24 words only");
+    let photo = bytes_of("discovery photo original", 64_000);
+    let photo_handle = stage(&old, owned("image/heic", &photo), &photo);
+    add_asset(&old, &photo_handle, "photo");
+    let thumb = bytes_of("discovery photo thumb", 4_000);
+    stage(&old, thumb_of(&photo_handle, &thumb), &thumb);
+
+    let backed = drain(&old, at_home());
+    assert_eq!(backed.stopped, wire::DrainStop::Empty as i32, "{backed:?}");
+    assert!(backed.acked_at_ms.is_some());
+    let expected_rows = rows(old.path());
+    drop(old);
+
+    // Brand-new phone: 24 words ONLY, empty `payload`, pointing at the local Pkarr relay.
+    let new_dir = tempfile::tempdir().expect("new phone dir");
+    let shelf = Core::open(
+        CoreConfig::new(new_dir.path().join("custody.db"))
+            .opening_existing()
+            .with_pkarr_relays(vec![pkarr_relay.url.clone()]),
+    )
+    .expect("shelf opens");
+    let wire::response::Kind::Restore(restored) = ask(
+        &shelf,
+        wire::request::Kind::Restore(wire::RestoreRequest {
+            phrase: WORDS.to_owned(),
+            payload: String::new(),
+            confirm_unproven: true,
+            ..wire::RestoreRequest::default()
+        }),
+    ) else {
+        panic!("restore answers");
+    };
+    keep_restored(&restored);
+    assert_eq!(restored.vaults.len(), 1, "{restored:?}");
+    let restored_path = std::path::PathBuf::from(&restored.vaults[0].path);
+    assert_eq!(
+        rows(&restored_path),
+        expected_rows,
+        "R3 phase 1: records restored immediately from 24 words only"
+    );
+
+    // Reopen restored vault and run a pass to bring back thumbnails and originals (R3 phases 2 & 3).
+    let new = reopen(&restored_path);
+    let after_pass = drain(&new, at_home());
+    assert_eq!(
+        after_pass.stopped,
+        wire::DrainStop::Empty as i32,
+        "{after_pass:?}"
+    );
+    let bytes = new.bytes().expect("content store");
+    let thumb_hash = centraid_blobs::ContentHash::from_bytes(*blake3::hash(&thumb).as_bytes());
+    let photo_hash = centraid_blobs::ContentHash::from_bytes(*blake3::hash(&photo).as_bytes());
+    assert!(
+        bytes.store().path_of(thumb_hash).expect("reads").is_some(),
+        "R3 phase 2: thumbnail restored"
+    );
+    assert!(
+        bytes.store().path_of(photo_hash).expect("reads").is_some(),
+        "R3 phase 3: original restored"
+    );
 }

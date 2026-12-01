@@ -9,21 +9,20 @@ syntax = "proto3";
 package centraid.core.v1;
 
 import "centraid/core/v1/notify_screens.proto";
-import "centraid/core/v1/phone.proto";
 
 // ---------------------------------------------------------------------------
 // Facts the shell reports (ScreenRequest 1500 / ScreenEvent 1500)
 // ---------------------------------------------------------------------------
 
 message ShellFact {
+  reserved 6, 7;
+  reserved "settled", "drained";
   oneof fact {
     LinkChanged link = 1;
     WindowGranted window = 2;
     WindowExpired expired = 3;
     VaultsHeld held = 4;
     PassAsked asked = 5;
-    UploadSettled settled = 6;
-    UploadsDrained drained = 7;
     // The member pressed a notification's button or tapped it (#1173,
     // `notify_screens.proto`).
     NotificationAnswered notification_answered = 8;
@@ -94,24 +93,6 @@ message PassAsked {
   Ask ask = 1;
 }
 
-// One upload the OS ran while the app was suspended finished
-// (`URLSession`'s task delegate). `http_status` is 0 when no response arrived.
-//
-// **IT ONLY WAKES A PASS** (#1209, R7): nothing here marks anything stored. The pass re-reads
-// the gateway's head and diffs; only the engine's answers confirm.
-message UploadSettled {
-  string name = 1;
-  uint32 http_status = 2;
-  string error = 3;
-  string gateway_id = 4;
-  string vault_id = 5;
-}
-
-// The OS delivered every event for the upload session
-// (`urlSessionDidFinishEvents`): wake a pass, which writes the next bundle files before iOS
-// suspends the app again.
-message UploadsDrained {}
-
 // A wake, posted by name from one screen or service to another: something it holds
 // moved (an ask, a fact), look again. The pass conductor wakes the pass service and
 // the vault service with it; the follow coordinator and the folder follower wake
@@ -179,34 +160,7 @@ message LongRun {
   string channel_name = 3;
 }
 
-// The answer to an effect that asks nothing back (`PassWindowDone`, `LongRun`,
-// `UploadsOp` enqueue and cancel). Its own message so a bare `EffectDone` always
-// means the camera-roll walk ended: the pass service tells its effects apart by
-// what they answer.
+// The answer to an effect that asks nothing back (`PassWindowDone`, `LongRun`).
+// Its own message so a bare `EffectDone` always means the camera-roll walk ended:
+// the pass service tells its effects apart by what they answer.
 message PassNoted {}
-
-// The OS-owned uploads (iOS's background URLSession). `pending` answers
-// `UploadsState`; `enqueue` and `cancel_all` answer `PassNoted`.
-message UploadsOp {
-  oneof op {
-    // Answer how many tasks the OS holds that have not finished.
-    UploadsPending pending = 1;
-    // Hand these whole requests to the OS.
-    UploadsEnqueue enqueue = 2;
-    // Let go of every task; the core requeues what it never saw settled.
-    UploadsCancelAll cancel_all = 3;
-  }
-}
-
-message UploadsPending {}
-
-message UploadsEnqueue {
-  // The bundle files `DrainResponse.os_bundles` named (#1209), each a whole `POST bundle`.
-  repeated HandoffPart parts = 1;
-}
-
-message UploadsCancelAll {}
-
-message UploadsState {
-  uint32 pending = 1;
-}

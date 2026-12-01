@@ -276,7 +276,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     fn id() -> GatewayId {
-        "0123456789abcdef0123456789abcdef"
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
             .parse()
             .expect("a gateway id")
     }
@@ -299,7 +299,7 @@ mod tests {
                 "_centraid-gateway._tcp",
                 "local",
                 "8443",
-                "gw=0123456789abcdef0123456789abcdef",
+                "gw=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                 "v=1"
             ]
         );
@@ -311,7 +311,7 @@ mod tests {
                 "_centraid-gateway._tcp",
                 "local",
                 "8443",
-                "gw=0123456789abcdef0123456789abcdef",
+                "gw=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                 "v=1",
                 "label=a=b"
             ]
@@ -397,7 +397,7 @@ mod tests {
         assert_eq!(
             args,
             "-R centraid-gateway-01234567 _centraid-gateway._tcp local 8443 \
-             gw=0123456789abcdef0123456789abcdef v=1"
+             gw=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef v=1"
         );
         assert!(alive(&pid), "registered while the gateway holds it");
 

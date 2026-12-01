@@ -31,13 +31,14 @@ pub const CLOCK_TOLERANCE_MS: i64 = 5 * MINUTE_MS;
 pub const BACKLOG_STOOD_MS: i64 = DAY_MS;
 
 /// Every reason that can hold items, in the order the line lists them.
-const REASONS: [wire::WaitReason; 13] = [
+const REASONS: [wire::WaitReason; 14] = [
     wire::WaitReason::Wifi,
     wire::WaitReason::Charger,
     wire::WaitReason::Gateway,
     wire::WaitReason::Icloud,
     wire::WaitReason::Bytes,
     wire::WaitReason::Window,
+    wire::WaitReason::Relayed,
     wire::WaitReason::Ask,
     wire::WaitReason::Untrusted,
     wire::WaitReason::Refused,
@@ -553,6 +554,7 @@ fn waiting_words(locale: Locale, reason: wire::WaitReason, count: u64) -> String
         R::Icloud => words::backup_photos_icloud(locale, count),
         R::Bytes => words::backup_photos_bytes(locale, count),
         R::Window => words::backup_photos_window(locale, count),
+        R::Relayed => words::backup_photos_relayed(locale, count),
         R::Ask => words::backup_wait_ask(locale),
         R::Untrusted => words::backup_wait_untrusted(locale),
         R::Refused => words::backup_wait_refused(locale),
@@ -575,6 +577,7 @@ pub fn row_words(locale: Locale, reason: i32) -> String {
         R::Icloud => words::backup_wait_icloud(locale),
         R::Bytes => words::backup_wait_bytes(locale),
         R::Window => words::backup_wait_window(locale),
+        R::Relayed => words::backup_wait_relayed(locale),
         R::Ask => words::backup_wait_ask(locale),
         R::Untrusted => words::backup_wait_untrusted(locale),
         R::Refused => words::backup_wait_refused(locale),
@@ -607,6 +610,7 @@ fn row_reason(reason: wire::WaitReason) -> wire::backup_waiting_row::Reason {
         R::Icloud => W::Icloud,
         R::Bytes => W::Bytes,
         R::Window => W::Window,
+        R::Relayed => W::Relayed,
         R::Ask => W::Ask,
         R::Untrusted => W::Untrusted,
         R::Refused => W::Refused,

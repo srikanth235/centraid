@@ -296,13 +296,15 @@ targets:
         # array did not, and the first `submitTaskRequest` on a generated build
         # would have killed the app on launch.
         #
-        # ALL THREE IDENTIFIERS, and they are `BackgroundPasses.refreshIdentifier`,
-        # `.processingIdentifier` and `.nudgeIdentifier` in `Sources/BackgroundPasses.swift`: one fact in two
-        # files, and the plist is xcodegen's output of this one.
+        # ALL FOUR IDENTIFIERS, matching `BackgroundPasses.refreshIdentifier`,
+        # `.processingIdentifier`, `.nudgeIdentifier`, and `.continuedIdentifier` in
+        # `Sources/BackgroundPasses.swift`: one fact in two files, and the plist is
+        # xcodegen's output of this one.
         BGTaskSchedulerPermittedIdentifiers:
           - dev.centraid.sync-pass
           - dev.centraid.upload-pass
           - dev.centraid.nudge-pass
+          - dev.centraid.continued-pass
         UIBackgroundModes:
           - fetch
           - processing

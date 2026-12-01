@@ -11,9 +11,7 @@ import SwiftUI
 #if os(iOS)
 @main
 struct CentraidApp: App {
-    /// THE APPLICATION DELEGATE, FOR THE ONE CALLBACK SwiftUI HAS NO SCENE
-    /// FOR (#1080): `handleEventsForBackgroundURLSession`, which is how iOS
-    /// hands back finished background uploads. See `AppDelegate.swift`.
+    /// Installs launch-time delegates before SwiftUI scenes connect. See `AppDelegate.swift`.
     @UIApplicationDelegateAdaptor(CentraidAppDelegate.self) private var appDelegate
     /// THE PROCESS'S ONE SHELL, not a fresh one: a background relaunch may
     /// already have made it (`ShellModel.shared`).

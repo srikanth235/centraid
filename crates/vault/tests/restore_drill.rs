@@ -281,14 +281,16 @@ fn the_structural_check_still_judges_a_vault_file() {
 fn add_located_photo(rig: &Rig, title: &str, lat: f64, lon: f64) {
     let original = rig.add_original(format!("{title} pixels").as_bytes());
     let id = rig.vault().ids().next();
+    let id_bytes = centraid_vault::id::parse_id_bytes(&id).expect("id bytes");
     let now = rig.vault().clock().now_text();
+    let now_ms = centraid_vault::clock::parse_iso_ms(&now).expect("iso");
     rig.vault()
         .commit(|tx| {
             tx.insert_entity(&id, centraid_vault::model::Kind::Photo, title, &now)?;
             tx.connection().execute(
-                "INSERT INTO photo (id, blob, media_type, form, lat, lon)
-                 VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?4)",
-                rusqlite::params![id, original.to_hex(), lat, lon],
+                "INSERT INTO photo (id, blob, media_type, form, effective_at, lat, lon)
+                 VALUES (?1, ?2, 'image/jpeg', 'photo', ?3, ?4, ?5)",
+                rusqlite::params![id_bytes, original.as_bytes().as_slice(), now_ms, lat, lon],
             )?;
             Ok(())
         })
@@ -318,21 +320,31 @@ fn add_reminders(rig: &Rig) {
         rig.vault().ids().next(),
         rig.vault().ids().next(),
     );
+    let event_bytes = centraid_vault::id::parse_id_bytes(&event).expect("event id");
+    let task_bytes = centraid_vault::id::parse_id_bytes(&task).expect("task id");
+    let person_bytes = centraid_vault::id::parse_id_bytes(&person).expect("person id");
+    let date_bytes = centraid_vault::id::parse_id_bytes(&date).expect("date id");
     rig.vault()
         .commit(|tx| {
-            tx.connection().execute_batch(&format!(
-                "INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated_at)
-                   VALUES ('{event}', 'event', 'Standup', 'calendar:default', 'calendar', '{AT}', '{AT}');
-                 INSERT INTO event (id, starts, timing) VALUES ('{event}', '2031-03-01T10:00', 'floating');
-                 INSERT INTO entity (id, kind, title, created_at, updated_at)
-                   VALUES ('{task}', 'task', 'Call', '{AT}', '{AT}');
-                 INSERT INTO task (id, due, due_timing) VALUES ('{task}', '2031-03-02T10:00', 'floating');
-                 INSERT INTO entity (id, kind, title, created_at, updated_at)
-                   VALUES ('{person}', 'person', 'Ada', '{AT}', '{AT}');
-                 INSERT INTO person (id) VALUES ('{person}');
-                 INSERT INTO person_date (id, person_id, kind, single, label, date)
-                   VALUES ('{date}', '{person}', 'birthday', 1, NULL, '1990-03-14');"
-            ))?;
+            use centraid_vault::model::Kind;
+            tx.insert_entity_in(&event, Kind::Event, "Standup", Some("calendar:default"), AT)?;
+            tx.connection().execute(
+                "INSERT INTO event (id, starts, timing) VALUES (?1, '2031-03-01T10:00', 'floating')",
+                [event_bytes],
+            )?;
+            tx.insert_entity(&task, Kind::Task, "Call", AT)?;
+            tx.connection().execute(
+                "INSERT INTO task (id, due, due_timing) VALUES (?1, '2031-03-02T10:00', 'floating')",
+                [task_bytes],
+            )?;
+            tx.insert_entity(&person, Kind::Person, "Ada", AT)?;
+            tx.connection()
+                .execute("INSERT INTO person (id) VALUES (?1)", [person_bytes])?;
+            tx.connection().execute(
+                "INSERT INTO person_date (id, person_id, kind, label, date)
+                 VALUES (?1, ?2, 'birthday', NULL, '1990-03-14')",
+                rusqlite::params![date_bytes, person_bytes],
+            )?;
             Ok(())
         })
         .expect("the fixtures");

@@ -20,12 +20,11 @@ import UIKit
 final class ShellModel: ObservableObject {
     /// ONE PER PROCESS, AND REACHABLE WITHOUT A SCENE (#1080).
     ///
-    /// A background relaunch (a `BGProcessingTask`, or iOS waking the app to
-    /// report finished uploads) may never connect a scene, so the app delegate and
-    /// `BackgroundPasses` reach the shell here rather than through SwiftUI's
-    /// `@StateObject`, which `CentraidApp` points at this same instance. Two
-    /// shells would be two openers of the vault directory, and the second would
-    /// be refused every file the first holds.
+    /// A background relaunch (a `BGProcessingTask` or `BGAppRefreshTask`) may
+    /// never connect a scene, so `BackgroundPasses` reaches the shell here rather
+    /// than through SwiftUI's `@StateObject`, which `CentraidApp` points at this
+    /// same instance. Two shells would be two openers of the vault directory, and
+    /// the second would be refused every file the first holds.
     static let shared = ShellModel()
 
     enum Route: Hashable {
@@ -281,10 +280,6 @@ final class ShellModel: ObservableObject {
         store.onNotificationsChanged = { [weak roomStore] in
             Task { await roomStore?.refreshWidgetSnapshots() }
         }
-        store.onAnnounce = { [weak self] topic in
-            // A GATEWAY WAS PAIRED (`pair.laptop`): the mover must hold its certificate.
-            if topic == "backup.destinations" { self?.refreshUploadPins() }
-        }
         roomStore.onOpenScreenRoute = { [weak self] route in self?.open(route) }
         roomStore.onAppearanceChanged = { [weak self] scheme in
             if self?.preferredScheme != scheme { self?.preferredScheme = scheme }
@@ -294,9 +289,6 @@ final class ShellModel: ObservableObject {
         let openURLs = queuedOpenURLs
         queuedOpenURLs.removeAll()
         for item in openURLs { handleOpenURL(item.url, ownerVaultID: item.ownerVaultID) }
-        // Attach performers directly so startup effects can settle. Cold platform
-        // callbacks receive this store only after its first snapshot succeeds.
-        UploadSettlement.shared.attach(ScreenUploadSink(store))
         links.start(store)
         NotificationStartupTrace.mark(.coreAttachCompleted)
         Task {
@@ -310,7 +302,6 @@ final class ShellModel: ObservableObject {
             let queued = queuedFacts
             queuedFacts = []
             for fact in queued { store.report(fact) }
-            refreshUploadPins()
             await Notifications.launch(core: core)
             await roomStore.refreshWidgetSnapshots()
             await Notifications.drain(store)
@@ -488,26 +479,5 @@ final class ShellModel: ObservableObject {
     /// Tell Home whether the phone itself is dark: what "follow the phone" means.
     func tellPhoneScheme() {
         screens?.sendHome(.phoneSchemeTold(.with { $0.dark = phoneDark }))
-    }
-
-    // MARK: The background mover's pins (#1080 §2, A11)
-
-    /// Re-read the pinned certificates from the core and keep them where a cold
-    /// background launch can read them (`UploadPins`): when the core opens, when a
-    /// pairing lands and when a gateway is forgotten — the moments the core's
-    /// answer to `pins` changes. A refusal keeps the pins as they were.
-    func refreshUploadPins() {
-        guard let screens else { return }
-        Task {
-            guard let destinations = await screens.pins() else { return }
-            var table: [String: UploadPins.Pin] = [:]
-            for destination in destinations {
-                table[destination.gatewayID] = UploadPins.Pin(
-                    certificate: destination.certDer,
-                    hosts: destination.addrs.map { UploadPins.host(of: $0) }
-                )
-            }
-            BackgroundUploader.shared.pins.replace(with: table)
-        }
     }
 }

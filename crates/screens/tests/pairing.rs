@@ -697,7 +697,8 @@ fn record(driver: &Driver, gateway_id: &str, addrs: &[&str]) {
         .add_gateway(&centraid_vault::backup::state::Gateway::paired(
             gateway_id.to_owned(),
             addrs.iter().map(|a| (*a).to_owned()).collect(),
-            vec![1, 2, 3],
+            None,
+            false,
             "Home laptop".to_owned(),
             1,
             1,

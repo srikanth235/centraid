@@ -242,7 +242,6 @@ fn at_home() -> wire::DrainRequest {
         wants_snapshot: true,
         exclude_videos: false,
         asked: false,
-        os_uploads: false,
     }
 }
 
@@ -322,6 +321,7 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
         &old,
         wire::request::Kind::PairPhone(wire::PairRequest {
             payload: gateway.payload(),
+            short_code: String::new(),
         }),
     ) else {
         panic!("a pairing answers");
@@ -472,7 +472,13 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
         needles.push((label.to_owned(), key));
     }
     let held = gateway.files();
-    assert!(held.len() > names.len(), "the gateway holds the objects");
+    let held_bytes: usize = held.iter().map(|(_, bytes)| bytes.len()).sum();
+    assert!(
+        held_bytes > 10 * 1024 * 1024,
+        "the gateway holds the objects on disk ({} files, {} bytes)",
+        held.len(),
+        held_bytes
+    );
     let leaked = found_in(&held, &needles);
     assert!(leaked.is_empty(), "the gateway can read: {leaked:?}");
 

@@ -29,11 +29,12 @@ fn claim(rig: &Rig, bytes: &[u8]) -> String {
         .expect("a content store")
         .put(bytes)
         .expect("stores");
+    let hash_bytes = PlaintextHash::from_hex(&hash).expect("a hash");
     rig.vault()
         .commit(|tx| {
             tx.connection().execute(
                 "INSERT INTO blob (hash, size) VALUES (?1, ?2) ON CONFLICT (hash) DO NOTHING",
-                rusqlite::params![hash, bytes.len() as i64],
+                rusqlite::params![hash_bytes.as_bytes().as_slice(), bytes.len() as i64],
             )?;
             Ok(())
         })
@@ -41,43 +42,56 @@ fn claim(rig: &Rig, bytes: &[u8]) -> String {
     hash
 }
 
-/// A Locker item with one sealed file field holding `bytes`; returns the item's id.
-fn sealed_file(rig: &Rig, bytes: &[u8]) -> String {
+/// A Locker item with one sealed file field holding `bytes`; returns the item's id and field id.
+fn sealed_file(rig: &Rig, bytes: &[u8]) -> (String, String) {
     let hash = claim(rig, bytes);
+    let hash_bytes = PlaintextHash::from_hex(&hash).expect("a hash");
     let id = rig.vault().ids().next();
+    let field_id = rig.vault().ids().next();
+    let id_bytes = centraid_vault::id::parse_id_bytes(&id).expect("id bytes");
+    let field_id_bytes = centraid_vault::id::parse_id_bytes(&field_id).expect("field id bytes");
+    let at_ms = centraid_vault::clock::parse_iso_ms(AT).expect("iso");
     rig.vault()
         .commit(|tx| {
             let c = tx.connection();
             c.execute(
-                "INSERT INTO locker_key (id, key_id, created_at) VALUES (1, 'k1', ?1)",
-                [AT],
+                "INSERT INTO locker_key (key_id, created_at) VALUES ('k1', ?1)",
+                [at_ms],
             )?;
             tx.insert_entity(&id, Kind::LockerItem, "Passport scan", AT)?;
             c.execute(
                 "INSERT INTO locker_item (id, type) VALUES (?1, 'document')",
-                [&id],
+                [id_bytes],
             )?;
             c.execute(
                 "INSERT INTO locker_item_field (id, item_id, label, kind, value_sealed, value_blob,
                                                key_id, value_set_at, created_at, updated_at)
-                 VALUES ('f-file', ?1, 'Scan', 'file', 'lk1:AAAA', ?2, 'k1', ?3, ?3, ?3)",
-                rusqlite::params![id, hash, AT],
+                 VALUES (?1, ?2, 'Scan', 'file', 'lk1:AAAA', ?3, 'k1', ?4, ?4, ?4)",
+                rusqlite::params![
+                    field_id_bytes,
+                    id_bytes,
+                    hash_bytes.as_bytes().as_slice(),
+                    at_ms
+                ],
             )?;
             Ok(())
         })
         .expect("a sealed file");
-    id
+    (id, field_id)
 }
 
 fn video(rig: &Rig, bytes: &[u8]) -> String {
     let hash = claim(rig, bytes);
+    let hash_bytes = PlaintextHash::from_hex(&hash).expect("a hash");
     let id = rig.vault().ids().next();
+    let id_bytes = centraid_vault::id::parse_id_bytes(&id).expect("id bytes");
+    let at_ms = centraid_vault::clock::parse_iso_ms(AT).expect("iso");
     rig.vault()
         .commit(|tx| {
             tx.insert_entity(&id, Kind::Photo, "", AT)?;
             tx.connection().execute(
-                "INSERT INTO photo (id, blob, media_type, form) VALUES (?1, ?2, 'video/mp4', 'video')",
-                rusqlite::params![id, hash],
+                "INSERT INTO photo (id, blob, media_type, form, effective_at) VALUES (?1, ?2, 'video/mp4', 'video', ?3)",
+                rusqlite::params![id_bytes, hash_bytes.as_bytes().as_slice(), at_ms],
             )?;
             Ok(())
         })
@@ -131,14 +145,17 @@ fn a_sealed_file_is_in_the_tree_with_every_exclusion_on() {
 #[test]
 fn the_listing_flags_a_sealed_file_and_an_earlier_one_stays_flagged() {
     let rig = Rig::new("sealed-listing");
-    let item = sealed_file(&rig, b"lk1:first file");
+    let (item, field_id) = sealed_file(&rig, b"lk1:first file");
     let second = claim(&rig, b"lk1:second file");
+    let second_bytes = PlaintextHash::from_hex(&second).expect("a hash");
+    let field_id_bytes = centraid_vault::id::parse_id_bytes(&field_id).expect("field id bytes");
+    let at_ms = centraid_vault::clock::parse_iso_ms(AT).expect("iso");
     rig.vault()
         .commit(|tx| {
             tx.connection().execute(
                 "UPDATE locker_item_field SET value_blob = ?1, value_sealed = 'lk1:BBBB',
-                        updated_at = ?2 WHERE id = 'f-file'",
-                rusqlite::params![second, AT],
+                        updated_at = ?2 WHERE id = ?3",
+                rusqlite::params![second_bytes.as_bytes().as_slice(), at_ms, field_id_bytes],
             )?;
             Ok(())
         })
@@ -206,14 +223,16 @@ fn a_sealed_file_crosses_to_the_gateway_and_back_with_every_exclusion_on() {
 #[test]
 fn a_sealed_file_is_never_among_what_a_pass_may_free() {
     let rig = Rig::new("sealed-never-freed");
-    sealed_file(&rig, b"lk1:first file");
+    let (_, field_id) = sealed_file(&rig, b"lk1:first file");
     let second = claim(&rig, b"lk1:second file");
+    let second_bytes = PlaintextHash::from_hex(&second).expect("a hash");
+    let field_id_bytes = centraid_vault::id::parse_id_bytes(&field_id).expect("field id bytes");
     let plain = video(&rig, b"a film");
     rig.vault()
         .commit(|tx| {
             tx.connection().execute(
-                "UPDATE locker_item_field SET value_blob = ?1 WHERE id = 'f-file'",
-                [&second],
+                "UPDATE locker_item_field SET value_blob = ?1 WHERE id = ?2",
+                rusqlite::params![second_bytes.as_bytes().as_slice(), field_id_bytes],
             )?;
             Ok(())
         })

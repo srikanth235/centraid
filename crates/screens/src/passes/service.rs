@@ -63,7 +63,6 @@ pub fn build(
 enum Kind {
     Schedule,
     Noted,
-    Count,
     Load,
 }
 
@@ -142,23 +141,6 @@ impl Service {
                         VaultRequest::Drain(request),
                     );
                 }
-                Action::UploadsPending => self.effect(
-                    Kind::Count,
-                    uploads(wire::uploads_op::Op::Pending(wire::UploadsPending {})),
-                    out,
-                ),
-                Action::UploadsEnqueue(parts) => self.effect(
-                    Kind::Noted,
-                    uploads(wire::uploads_op::Op::Enqueue(wire::UploadsEnqueue {
-                        parts,
-                    })),
-                    out,
-                ),
-                Action::UploadsCancelAll => self.effect(
-                    Kind::Noted,
-                    uploads(wire::uploads_op::Op::CancelAll(wire::UploadsCancelAll {})),
-                    out,
-                ),
                 Action::Schedule => self.effect(Kind::Schedule, windows::schedule(rule), out),
                 Action::Nudge => self.effect(Kind::Schedule, windows::schedule_nudge(rule), out),
                 Action::LongRun(start) => self.effect(
@@ -285,10 +267,6 @@ impl Service {
             }
             Some(Fact::Asked(asked)) => wire::pass_asked::Ask::try_from(asked.ask)
                 .map_or_else(|_| Vec::new(), |ask| self.ask(ask)),
-            // WHAT THE OS REPORTS ONLY WAKES A PASS (#1209, R7): nothing is recorded as stored, and
-            // the pass re-reads each head and diffs.
-            Some(Fact::Settled(settled)) => self.conductor.upload_settled(&settled),
-            Some(Fact::Drained(_)) => self.conductor.uploads_drained(),
         }
     }
 
@@ -317,13 +295,8 @@ impl Service {
                 self.answered(&[Kind::Noted]);
                 Vec::new()
             }
-            Some(Outcome::UploadsState(state)) => {
-                self.answered(&[Kind::Count]);
-                self.conductor.pending(state.pending)
-            }
             Some(Outcome::Failed(_)) => {
-                match self.answered(&[Kind::Schedule, Kind::Noted, Kind::Count, Kind::Load]) {
-                    Some(Kind::Count) => self.conductor.pending(UNKNOWN_PENDING),
+                match self.answered(&[Kind::Schedule, Kind::Noted, Kind::Load]) {
                     Some(Kind::Load) => {
                         self.loading = None;
                         self.replay(ctx, out);
@@ -363,9 +336,6 @@ impl Service {
     }
 }
 
-/// An unanswered count is treated as the OS being full: nothing is enqueued.
-const UNKNOWN_PENDING: u32 = super::conductor::UNKNOWN_PENDING;
-
 /// `Ctx::vault_async`'s answer, produced on another vault's core.
 fn vault_called(handle: &centraid_core::Handle, request: VaultRequest) -> Vec<u8> {
     let called = match handle.call(&request.into_request()) {
@@ -381,23 +351,12 @@ fn vault_called(handle: &centraid_core::Handle, request: VaultRequest) -> Vec<u8
     called.encode_to_vec()
 }
 
-fn uploads(op: wire::uploads_op::Op) -> wire::Effect {
-    wire::Effect {
-        kind: Some(wire::effect::Kind::Uploads(wire::UploadsOp {
-            op: Some(op),
-        })),
-    }
-}
-
 impl Screen for Service {
     fn update(&mut self, event: wire::ScreenEvent, ctx: &Ctx) -> Vec<wire::Effect> {
         let mut out = Vec::new();
         let Some(kind) = event.kind else {
             return out;
         };
-        // THE PLATFORM CARRIES THE BUNDLE FILES while the app is suspended: iOS's
-        // background session only; Android writes none (WorkManager runs the pass itself inside its window).
-        self.conductor.set_uploads(ctx.platform() == "ios");
         match kind {
             E::Appeared(_) => {
                 if self.secrets.loaded() {

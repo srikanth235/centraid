@@ -148,8 +148,6 @@ pub struct Answer {
     pub confirmed_parts: u32,
     pub waiting_bytes_parts: u32,
     pub need_bytes: Vec<wire::NeedBytes>,
-    /// The bundle files the OS is to upload (`DrainRequest.os_uploads`), at most four.
-    pub os_bundles: Vec<wire::HandoffPart>,
     /// When the gateway says the vault moved; set only with [`Stopped::Moved`].
     pub moved_at_ms: Option<i64>,
 }
@@ -222,7 +220,6 @@ impl Drained {
                         .filter(|need| need.content_hash.len() == 32)
                         .cloned()
                         .collect(),
-                    os_bundles: response.os_bundles.clone(),
                     moved_at_ms: None,
                 })
             }
@@ -233,7 +230,6 @@ impl Drained {
                 confirmed_parts: 0,
                 waiting_bytes_parts: 0,
                 need_bytes: Vec::new(),
-                os_bundles: Vec::new(),
                 moved_at_ms: Some(*at_ms),
             }),
             Self::Unavailable => Pass::Unavailable,
@@ -342,12 +338,6 @@ pub enum Action {
         vault: String,
         needs: Vec<wire::NeedBytes>,
     },
-    /// Ask the OS how many tasks it holds, then [`Conductor::pending`].
-    UploadsPending,
-    /// Give these whole requests to the OS.
-    UploadsEnqueue(Vec<wire::HandoffPart>),
-    /// Let go of every task the OS holds.
-    UploadsCancelAll,
     /// Keep the standing windows scheduled under the rule now held.
     Schedule,
     /// One more window soon.
@@ -416,11 +406,6 @@ struct Inner {
     held: Option<Vec<Held>>,
     rules: Rules,
     link: Link,
-    /// The OS carries bundle files while the app is suspended.
-    uploads: bool,
-    /// The bundle files the last pass answered, parked while the OS is asked how many tasks it
-    /// holds: enqueued only when it holds none.
-    parked: Option<Vec<wire::HandoffPart>>,
     next_run: u64,
     runs: BTreeMap<u64, Run>,
     busy: BTreeSet<String>,
@@ -475,8 +460,6 @@ impl Conductor {
                 held: None,
                 rules: Rules::default(),
                 link: Link::UNKNOWN,
-                uploads: false,
-                parked: None,
                 next_run: 1,
                 runs: BTreeMap::new(),
                 busy: BTreeSet::new(),
@@ -564,11 +547,6 @@ impl Conductor {
     /// before EVERY pass and never cached across passes.
     pub fn set_rules(&self, rules: Rules) {
         self.lock().rules = rules;
-    }
-
-    /// Whether the OS carries bundle files while the app is suspended.
-    pub fn set_uploads(&self, on: bool) {
-        self.lock().uploads = on;
     }
 
     /// What the OS said to a request for windows.
@@ -877,69 +855,11 @@ impl Conductor {
         out
     }
 
-    // ---- the OS's uploads -------------------------------------------------------
-
-    /// One upload the OS ran finished, failed or was lost. **It only wakes a pass** (R7): nothing
-    /// here records anything as stored. The pass re-reads each gateway's head and diffs, and only
-    /// the engine confirms.
-    #[must_use]
-    pub fn upload_settled(&self, _settled: &wire::UploadSettled) -> Vec<Action> {
-        self.uploads_reported()
-    }
-
-    /// The OS delivered every event for its session: a pass writes the next bundle files before
-    /// the OS suspends the app again.
-    #[must_use]
-    pub fn uploads_drained(&self) -> Vec<Action> {
-        self.uploads_reported()
-    }
-
-    /// Something the OS did with a background upload: start one pass for all of it. A burst of
-    /// reports (one per task, then the session's end) is one pass, inside the platform's grace.
-    #[must_use]
-    pub fn uploads_reported(&self) -> Vec<Action> {
-        {
-            let inner = self.lock();
-            if !inner.uploads
-                || inner
-                    .runs
-                    .values()
-                    .any(|run| run.reason == Reason::UploadsReported)
-            {
-                return Vec::new();
-            }
-        }
-        self.trigger(Reason::UploadsReported, BACKGROUND_GRACE_MS)
-    }
-
-    /// The member changed the rule: the OS's tasks were written under the rule of the pass that
-    /// made them, so they are all let go and the next pass writes its files under the new rule.
-    /// The windows are asked for again under the new constraints.
+    /// The member changed the rule: the windows are asked for again under the
+    /// new constraints.
     #[must_use]
     pub fn rule_changed(&self) -> Vec<Action> {
-        let mut inner = self.lock();
-        inner.parked = None;
-        let mut out = vec![Action::Schedule];
-        if inner.uploads {
-            out.push(Action::UploadsCancelAll);
-        }
-        out.push(Action::Changed);
-        out
-    }
-
-    /// The OS holds `count` unfinished tasks. The files the last pass named are enqueued only when
-    /// it holds none: a slow upload is not asked for twice.
-    #[must_use]
-    pub fn pending(&self, count: u32) -> Vec<Action> {
-        let mut inner = self.lock();
-        let Some(parts) = inner.parked.take() else {
-            return Vec::new();
-        };
-        if count == 0 && !parts.is_empty() {
-            vec![Action::UploadsEnqueue(parts)]
-        } else {
-            Vec::new()
-        }
+        vec![Action::Schedule, Action::Changed]
     }
 }
 
@@ -980,7 +900,6 @@ impl Inner {
         Conditions {
             rules: self.rules,
             link: self.link,
-            uploads: self.uploads,
         }
     }
 
@@ -1231,16 +1150,6 @@ impl Inner {
         }
         self.last.insert(cur.vault.clone(), pass);
         out.push(Action::Changed);
-        // A PASS THAT NAMED BUNDLE FILES for the OS to carry while the app is suspended: ask how
-        // many tasks the OS holds, and enqueue them only if it holds none.
-        if self.uploads
-            && !self.moved.contains(&cur.vault)
-            && let Some(Pass::Ran(answer)) = self.last.get(&cur.vault)
-            && !answer.os_bundles.is_empty()
-        {
-            self.parked = Some(answer.os_bundles.clone());
-            out.push(Action::UploadsPending);
-        }
     }
 
     fn finish(&mut self, id: u64, out: &mut Vec<Action>) {

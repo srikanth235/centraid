@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use centraid_gateway::client::{Client, ClientError, Destination};
+use centraid_gateway::client::{Client, ClientError};
 use centraid_gateway::rules::bundle::Frame;
 use centraid_gateway::rules::conformance::{self, CASES, Failure, ScrubCounts, Target};
 use centraid_gateway::rules::engine::Operated;
@@ -25,6 +25,7 @@ struct WireTarget {
     root: tempfile::TempDir,
     generation: u32,
     spawned: Option<Spawned>,
+    base_client: Option<Client>,
 }
 
 impl WireTarget {
@@ -32,19 +33,24 @@ impl WireTarget {
         self.spawned.as_ref().expect("reset before use")
     }
 
-    /// A phone holding `token`, trusting the gateway by its certificate.
+    /// A phone holding `token`, authenticating the gateway's EndpointId and
+    /// sharing the same QUIC connection across calls in one test case.
     fn phone(&self, token: &Token) -> Client {
-        let spawned = self.spawned();
-        Client::new(&Destination {
-            addrs: vec![spawned.addr.to_string()],
-            cert_der: spawned.cert_der.clone(),
-            token: *token,
-        })
+        let client = self
+            .base_client
+            .as_ref()
+            .expect("reset before use")
+            .sibling();
+        client.set_token(*token);
+        client
     }
 
     /// A phone with no token yet: what pairs.
     fn stranger(&self) -> Client {
-        self.spawned().first_contact()
+        self.base_client
+            .as_ref()
+            .expect("reset before use")
+            .sibling()
     }
 }
 
@@ -84,12 +90,18 @@ fn every_byte(dir: &Path) -> Vec<u8> {
 
 impl Target for WireTarget {
     async fn reset(&mut self) -> Result<(), String> {
+        if let Some(old_client) = self.base_client.take() {
+            old_client.drop_connection().await;
+        }
         if let Some(old) = self.spawned.take() {
             old.shutdown().await;
         }
         self.generation += 1;
         let dir = self.root.path().join(self.generation.to_string());
-        self.spawned = Some(spawn(&dir).await.map_err(|error| error.to_string())?);
+        let spawned = spawn(&dir).await.map_err(|error| error.to_string())?;
+        let base_client = spawned.first_contact();
+        self.spawned = Some(spawned);
+        self.base_client = Some(base_client);
         Ok(())
     }
 
@@ -359,6 +371,7 @@ async fn the_real_gateway_passes_every_case_through_the_real_client() {
         root: tempfile::tempdir().expect("a temp dir"),
         generation: 0,
         spawned: None,
+        base_client: None,
     };
     let report = conformance::run(&mut target).await;
     print!("{}", report.render());
@@ -379,6 +392,7 @@ async fn named(test: &str) {
         root: tempfile::tempdir().expect("a temp dir"),
         generation: 0,
         spawned: None,
+        base_client: None,
     };
     let found = conformance::run_one(&mut target, case)
         .await

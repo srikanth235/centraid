@@ -180,7 +180,7 @@ pub const LIST: Read<NoteRow> = read(
                      e.pinned_at IS NOT NULL AS pinned, n.journal_on, n.mood, \
                      substr(n.body, 1, 600) AS head \
               FROM entity e JOIN note n ON n.id = e.id \
-              WHERE e.kind = 'note' AND e.deleted_at IS NULL \
+              WHERE e.kind = 'note' AND n.journal_on IS NULL AND e.deleted_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
               ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
         params: &[],
@@ -201,7 +201,7 @@ pub const LIST_BY_TITLE: Read<NoteRow> = read(
                      e.parent_id, e.updated_at AS at, e.pinned_at IS NOT NULL AS pinned, n.journal_on, n.mood, \
                      substr(n.body, 1, 600) AS head \
               FROM note n INDEXED BY note_by_sort_title CROSS JOIN entity e ON e.id = n.id \
-              WHERE e.kind = 'note' AND e.deleted_at IS NULL \
+              WHERE e.kind = 'note' AND n.journal_on IS NULL AND e.deleted_at IS NULL \
                 AND n.sort_title COLLATE NOCASE >= :a COLLATE NOCASE \
                 AND ((n.sort_title COLLATE NOCASE), n.id) > (:a COLLATE NOCASE, :b) \
               ORDER BY n.sort_title COLLATE NOCASE ASC, n.id ASC LIMIT :n",
@@ -223,7 +223,7 @@ pub const PINNED_BY_TITLE: Read<NoteRow> = read(
                      e.parent_id, e.pinned_at AS at, 1 AS pinned, n.journal_on, n.mood, \
                      substr(n.body, 1, 600) AS head \
               FROM note n INDEXED BY note_by_sort_title CROSS JOIN entity e ON e.id = n.id \
-              WHERE e.kind = 'note' AND e.pinned_at IS NOT NULL AND e.deleted_at IS NULL \
+              WHERE e.kind = 'note' AND e.pinned_at IS NOT NULL AND n.journal_on IS NULL AND e.deleted_at IS NULL \
                 AND n.sort_title COLLATE NOCASE >= :a COLLATE NOCASE \
                 AND ((n.sort_title COLLATE NOCASE), n.id) > (:a COLLATE NOCASE, :b) \
               ORDER BY n.sort_title COLLATE NOCASE ASC, n.id ASC LIMIT :n",
@@ -266,7 +266,7 @@ pub const PINNED: Read<NoteRow> = read(
                      1 AS pinned, n.journal_on, n.mood, \
                      substr(n.body, 1, 600) AS head \
               FROM entity e JOIN note n ON n.id = e.id \
-              WHERE e.kind = 'note' AND e.pinned_at IS NOT NULL AND e.deleted_at IS NULL \
+              WHERE e.kind = 'note' AND e.pinned_at IS NOT NULL AND n.journal_on IS NULL AND e.deleted_at IS NULL \
                 AND (e.pinned_at, e.id) < (:a, :b) \
               ORDER BY e.pinned_at DESC, e.id DESC LIMIT :n",
         params: &[],
@@ -477,6 +477,67 @@ pub const NOTE_TAGS: Read<TagRow> = read(
     TagRow::of,
 );
 
+/// What a note is about: a person or an event the member pointed it at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AboutRow {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+}
+
+impl AboutRow {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            kind: row.get("kind")?,
+            title: row.get("title")?,
+        })
+    }
+}
+
+/// The first thing one note is about, for its row's "About · …" and its editor line.
+pub const ABOUT: Read<AboutRow> = read(
+    ReadDecl {
+        name: "notes.about",
+        shape: Shape::BoundedChild,
+        sql: "SELECT t.id, t.kind, t.title \
+              FROM edge x JOIN entity t ON t.id = x.to_id \
+              WHERE x.from_id = :id AND x.rel = 'about' AND t.deleted_at IS NULL \
+              ORDER BY x.to_id ASC LIMIT 2",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["edge", "entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    AboutRow::of,
+);
+
+/// Notes about something of one kind (`person`, `event`), most recently edited first: the
+/// Show menu's About people and About events.
+pub const ABOUT_KIND: Read<NoteRow> = read(
+    ReadDecl {
+        name: "notes.about_kind",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.updated_at AS at, \
+                     e.pinned_at IS NOT NULL AS pinned, n.journal_on, n.mood, \
+                     substr(n.body, 1, 600) AS head \
+              FROM entity e JOIN note n ON n.id = e.id \
+              WHERE e.kind = 'note' AND n.journal_on IS NULL AND e.deleted_at IS NULL \
+                AND EXISTS (SELECT 1 FROM edge x JOIN entity t ON t.id = x.to_id \
+                            WHERE x.from_id = e.id AND x.rel = 'about' AND t.kind = :kind \
+                              AND t.deleted_at IS NULL) \
+                AND (e.updated_at, e.id) < (:a, :b) \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
+        params: &[param("kind", ParamTy::Text)],
+        reads: &["entity", "note", "edge"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    NoteRow::of,
+);
+
 pub const MENTION_SUGGEST: Read<SuggestCandidate> = read(
     ReadDecl {
         name: "notes.mention_suggest",
@@ -517,6 +578,8 @@ pub const READS: &[ReadDecl] = &[
     TAG_BY_ID.decl,
     BY_TAG.decl,
     NOTE_TAGS.decl,
+    ABOUT.decl,
+    ABOUT_KIND.decl,
     MENTION_SUGGEST.decl,
     TRASH.decl,
 ];

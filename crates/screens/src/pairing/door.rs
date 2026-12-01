@@ -58,6 +58,7 @@ pub fn pair(ctx: &Ctx, ticket: &str) {
         super::laptop::PAIR_TAG,
         VaultRequest::PairPhone(wire::PairRequest {
             payload: ticket.to_owned(),
+            short_code: String::new(),
         }),
     );
 }

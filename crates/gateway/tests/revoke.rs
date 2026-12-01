@@ -94,7 +94,7 @@ async fn the_operator_revokes_a_lost_phone_by_the_id_pairings_prints() {
     let id = report::token_id(&token.hash());
     let printed: Vec<String> = pairings
         .iter()
-        .flat_map(|pairing| report::pairing_lines(pairing, &gateway.pin))
+        .flat_map(|pairing| report::pairing_lines(pairing, &gateway.gateway_id))
         .collect();
     assert!(
         printed.iter().any(|line| line.contains(&id)),
