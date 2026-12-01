@@ -89,8 +89,6 @@ catalog! {
     plain fact_format = ("Format", "Format");
     plain format_text = ("Text document", "Text document");
     plain format_markdown = ("Markdown document", "Markdown document");
-    plain missing_body = ("This document isn't on this phone yet.", "This document isn't on this phone yet.");
-    plain missing_download = ("Download", "Download");
     plain no_text_to_edit = ("This document has no text to edit.", "This document has no text to edit.");
     plain markdown_chip = ("Markdown", "Markdown");
     plain version_label = ("Version {n}", "Version {n}");

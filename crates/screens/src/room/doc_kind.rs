@@ -70,7 +70,6 @@ fn kind_from_media_type(media_type: &str) -> Option<Kind> {
     None
 }
 
-/// The extension a file name ends in, when it is one this module knows ("Budget.XLSX" → "XLSX").
 #[must_use]
 pub fn extension_of(name: &str) -> Option<&str> {
     let dot = name.rfind('.')?;
@@ -81,7 +80,6 @@ pub fn extension_of(name: &str) -> Option<&str> {
     kind_from_extension(ext).map(|_| ext)
 }
 
-/// The usual extension for a media type, for a document whose name carries none.
 #[must_use]
 pub fn extension_for(media_type: &str) -> Option<&'static str> {
     let t = media_type.split(';').next().unwrap_or_default().trim();

@@ -103,7 +103,6 @@ fn modified_label(id: &str) -> String {
     }
 }
 
-/// `Today`, `Yesterday`, else `28 Oct`: when a document last changed, the way the boards write it.
 fn when(door: &dyn Door, iso: &str) -> String {
     let local = door.wall_time(iso).unwrap_or_else(|| iso.to_owned());
     let Some(day) = local.get(..10) else {
@@ -130,7 +129,6 @@ fn kind_icon(kind: super::doc_kind::Kind) -> &'static str {
     }
 }
 
-/// What a row and a header tell the kind by: the file's own extension, else the media type's.
 fn badge(media_type: &str, title: &str) -> String {
     super::doc_kind::extension_of(title)
         .or_else(|| super::doc_kind::extension_for(media_type))
@@ -140,8 +138,6 @@ fn badge(media_type: &str, title: &str) -> String {
         )
 }
 
-/// The name a document's own page carries: its title with the file's extension, as the boards
-/// write "Passport scan.pdf".
 fn file_name(title: &str, media_type: &str) -> String {
     if super::doc_kind::extension_of(title).is_some() {
         return title.to_owned();
@@ -162,7 +158,6 @@ fn kind_size(media_type: &str, title: &str, size: i64) -> String {
     )
 }
 
-/// The folders from Docs down to `folder`, outermost first, `MAX_FOLDER_DEPTH` at most.
 fn folder_path(b: &mut Build<'_>, folder: &str) -> Vec<(String, String)> {
     let mut path = Vec::new();
     let mut next = Some(folder.to_owned());
@@ -185,7 +180,6 @@ fn folder_path(b: &mut Build<'_>, folder: &str) -> Vec<(String, String)> {
     path
 }
 
-/// `Docs › Taxes › 2025`: where a folder or document sits.
 fn breadcrumb<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     names.into_iter().fold(words::title(EN), |trail, name| {
         fill(
@@ -362,8 +356,6 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
     )
 }
 
-/// How a document row reads: Recents and Starred say when it changed and how big it is under the
-/// name with its kind's glyph; a folder's page lists the kind and size at the trailing edge.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RowStyle {
     Library,
@@ -457,7 +449,6 @@ fn add_key(room: frame::Frame, sel: &mut Sel, route: String) -> frame::Frame {
     )
 }
 
-/// The filters the Recents funnel has on: a media-type prefix, a changed-since instant and a label.
 struct Filters {
     media_type: &'static str,
     since_ms: i64,
@@ -489,7 +480,7 @@ impl Filters {
     }
 }
 
-/// A funnel submenu with its own id, so a shell that keys menu rows by id keeps the three apart.
+/// The shell keys menu rows by id: without one, three submenus draw as the first.
 fn group(
     sel: &mut Sel,
     id: &str,
@@ -621,7 +612,6 @@ impl DocsList {
         )
     }
 
-    /// One choice of a funnel group: the group's other choice goes off, "Any" leaves none on.
     fn pick(&self, e: &mut Event<'_>, id: &str) {
         let group: Vec<String> = if id.starts_with("type/") {
             TYPE_FILTERS
@@ -829,6 +819,11 @@ impl RoomScreen for StarredList {
             }
         };
         b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        let total = b
+            .run(&reads::STARRED_COUNT, &Args::new())
+            .ok()
+            .and_then(|answer| answer.rows.first().copied())
+            .map_or(0, |n| u64::try_from(n).unwrap_or(0));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let content = if answer.rows.is_empty() {
@@ -858,7 +853,7 @@ impl RoomScreen for StarredList {
         let band = docs_band(b, STARRED);
         let place = room(wire::RoomKind::AppPlace, STARRED)
             .title(&words::starred_title(EN))
-            .subtitle(&words::docs_count(EN, answer.rows.len() as u64));
+            .subtitle(&words::docs_count(EN, total));
         add_key(place, &mut b.sel, ADD_SHEET.to_owned())
             .band(band)
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)

@@ -302,13 +302,30 @@ pub const LIBRARY_BY_TITLE_DESC: Read<DocRow> = read(
     DocRow::of,
 );
 
-/// How many documents Docs' library holds: the Recents count, never a page's.
+/// The Recents count, never a page's.
 pub const LIBRARY_COUNT: Read<i64> = read(
     ReadDecl {
         name: "docs.library_count",
         shape: Shape::Aggregate,
         sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_live_kind \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder')",
+        params: &[],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
+/// The Starred count, never a page's.
+pub const STARRED_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "docs.starred_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_starred \
+              WHERE e.kind = 'document' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
                 AND (e.parent_id IS NULL OR e.parent_kind = 'folder')",
         params: &[],
         reads: &["entity"],
@@ -398,6 +415,7 @@ pub const READS: &[ReadDecl] = &[
     LIBRARY_BY_TITLE.decl,
     LIBRARY_BY_TITLE_DESC.decl,
     LIBRARY_COUNT.decl,
+    STARRED_COUNT.decl,
     IN_FOLDER.decl,
     STARRED.decl,
     FOLDERS.decl,
