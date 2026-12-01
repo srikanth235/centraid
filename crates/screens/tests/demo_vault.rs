@@ -1,12 +1,13 @@
 //! The demo vault as `mobile/scripts/demo-vault.sh` lays it down (seeded by `nativetools`, its
 //! content store renamed to `vault.bytes`), opened through the shelf as a debug build opens it
-//! with the demo seed: its photographs resolve to files.
+//! with the demo seed: its photographs resolve to files and its Locker secrets open.
 
 mod vault_support;
 
 use std::path::Path;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::rooms::RoomCtx;
 use centraid_nativetools::seed::{Options, demo_seed, seed_with};
 use vault_support::*;
 
@@ -107,5 +108,29 @@ fn every_demo_photograph_is_a_file_the_shell_can_open() {
         );
         let path = url.path.as_deref().expect("a held file has a path");
         assert!(Path::new(path).is_file(), "{path} is on disk");
+    }
+}
+
+#[test]
+fn every_demo_locker_secret_opens_under_the_demo_seed() {
+    let dir = scratch();
+    let file = lay_down_demo(&dir);
+    let sealed = ids(
+        &file,
+        "SELECT lower(hex(f.item_id)), lower(hex(f.id)) FROM locker_item_field f
+           JOIN entity e ON e.id = f.item_id
+          WHERE f.kind = 'sealed' AND e.deleted_at IS NULL ORDER BY f.id",
+    );
+    assert!(!sealed.is_empty());
+    let phone = opened(&dir);
+
+    phone.driver.handle.locker_unlock().expect("Locker unlocks");
+    for row in &sealed {
+        let plain = phone
+            .driver
+            .handle
+            .locker_reveal_field(&row[0], &row[1])
+            .unwrap_or_else(|error| panic!("{} {}: {error}", row[0], row[1]));
+        assert!(!plain.is_empty());
     }
 }
