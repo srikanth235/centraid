@@ -1,5 +1,5 @@
 room pushed_page key="calendar/event/01900000-0000-7000-8000-000000000102"
-  header title="Morning standup"
+  header title="Calendar"
     back "Calendar" #back
     key menu sym="MoreHoriz" "Details" #key/menu
       menu #event/menu
@@ -11,13 +11,12 @@ room pushed_page key="calendar/event/01900000-0000-7000-8000-000000000102"
           item "Move to trash" destructive #menu/trash
           item "Move or tag" #menu/organize
   ready
-    hero "Morning standup" noun="Event" mark=glyph:Calendar
-      line "Mon 15 Jun 09:00 – Mon 15 Jun 09:30"
+    hero "Morning standup" noun="Event" chips="Repeats weekly":accent
+      line "Monday 15 June · 09:00–09:30"
     facts
-      fact "When" "Mon 15 Jun 09:00 – Mon 15 Jun 09:30" kind=date
       fact "Calendar" "Family" kind=text
       fact "Location" "Kitchen" kind=address
-      fact "Repeats" "Weekly" kind=text
+      fact "Show as" "Busy" kind=text
     section #section/guests "Guests"
       row #guest/3b193eee-1ed0-7778-89a4-8160fa14b09a "Priya Nair" meta="Accepted"
     section #section/alerts "Alerts"
