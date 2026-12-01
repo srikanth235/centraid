@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use centraid_assist::native::door::{Row, row_from_image};
 use centraid_assist::native::{Flags, Session};
-use centraid_vault::bytes::FsBlobStore;
 use centraid_vault::{Clock, Command, CommandStatus, Principal, Registry, SeededIds, Vault};
 
 pub use centraid_assist::native::door::{
@@ -483,9 +482,12 @@ impl Handle {
     }
 }
 
+/// The app's own content store (`centraid_blobs`), so a seeded store is laid out as the phone
+/// reads it and `demo-vault.sh` can move it into place as `vault.bytes`.
 fn with_store(vault: Vault, path: &Path) -> Result<Vault, String> {
-    let store = FsBlobStore::open(blobs_dir(path)).map_err(|error| error.to_string())?;
-    Ok(vault.with_blobs(Box::new(store)))
+    let store =
+        centraid_blobs::ByteStore::open(blobs_dir(path)).map_err(|error| error.to_string())?;
+    Ok(vault.with_blobs(Box::new(centraid_blobs::ContentBytes::new(store))))
 }
 
 impl Door for Handle {
