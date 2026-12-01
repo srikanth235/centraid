@@ -173,7 +173,7 @@ fn seed_world(handle: &Handle) {
             "timing": "floating",
             "calendar_id": CAL_ID,
             "status": "tentative",
-            "guests": [{ "address": "alex@example.com", "name": "Alex", "status": "needs-action" }],
+            "guests": [{ "address": "alex@example.com", "name": "Alex", "status": "accepted", "organizer": true }],
             "arrived_via": "ics",
             "arrived_label": "invite.ics"
         }),
@@ -248,7 +248,7 @@ fn room_of(shown: &wire::RoomShown) -> &wire::Room {
 }
 
 #[test]
-fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
+fn calendar_day_grid_tentative_invite_detail_ics_and_trash() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path());
     seed_world(&handle);
@@ -305,7 +305,7 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
     let rendered = snapshot::render(room_of(&week));
     assert!(rendered.contains("calendar_grid week"), "{rendered}");
 
-    // RSVP and "Needs reply" are dropped (ruling O-10): a reply can't reach the organiser.
+    // An invite says who sent it, read-only: no RSVP, no "Needs reply" (owner, 2026-12-01).
     assert!(!rendered.contains("needs-reply"), "{rendered}");
     assert!(!rendered.contains("Needs reply"), "{rendered}");
     let invite = open(
@@ -318,6 +318,10 @@ fn calendar_day_grid_needs_reply_detail_ics_and_trash() {
     assert!(invite_text.contains("Design review"), "{invite_text}");
     assert!(!invite_text.contains("Needs reply"), "{invite_text}");
     assert!(!invite_text.contains("guest/accept"), "{invite_text}");
+    assert!(
+        invite_text.contains("fact \"Invited by\" \"Alex\""),
+        "{invite_text}"
+    );
 
     // Open event detail.
     let detail = open(
