@@ -388,7 +388,7 @@ fn build_doc_row(
     let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &doc.title, tap).selected(selected);
     row = match style {
         RowStyle::Library => {
-            let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
+            let glyph = kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title));
             row.meta(&fill(
                 &shared::footer_kind_size(EN),
                 &[
@@ -396,7 +396,7 @@ fn build_doc_row(
                     ("size", &format_bytes(doc.size)),
                 ],
             ))
-            .mark(blocks::glyph_mark(kind_icon(kind), "docs"))
+            .mark(blocks::glyph_mark(glyph, "docs"))
         }
         RowStyle::InFolder => row.trailing(
             &kind_size(&doc.media_type, &doc.title, doc.size),
