@@ -4,40 +4,45 @@ room pushed_page key="photos/photo/01900000-0000-7000-8000-000000003010"
     key menu sym="MoreHoriz" "More" #header/more
       menu #viewer/menu
         section
-          item "Unstar" #viewer/menu/star
-          item "Details" #viewer/menu/details
-          item "Move or tag" #viewer/menu/organize
-          item "Slideshow" #viewer/menu/slideshow
           item "Add to album" #viewer/menu/album
           item "Adjust location" #viewer/menu/place
+          item "Move or tag" #viewer/menu/organize
           item "Add edited copy" #viewer/menu/edited-copy
           item "Download original" #viewer/menu/download
-          item "Move to trash" destructive #viewer/menu/trash
   ready
     photo_grid unspecified
       viewer index=1 count=2 tile=#tile/01900000-0000-7000-8000-000000003010 previous="01900000-0000-7000-8000-000000003020" title="26 November 2026" line="10:15 · Baker Beach" close=#back
         media image #viewer/media thumb="01900000-0000-7000-8000-000000003010"
+        verb "Send a copy" sym="Share" #viewer/verb/send
         verb on "Unstar" sym="Star" #viewer/verb/star
         verb "Info" sym="Info" #viewer/verb/info
         verb "Edit" sym="Pencil" #viewer/verb/edit
+        verb "Archive" sym="Archive" #viewer/verb/archive
         verb "Move to trash" sym="Trash" destructive #viewer/verb/trash
         menu #viewer/menu
           section
-            item "Unstar" #viewer/menu/star
-            item "Details" #viewer/menu/details
-            item "Move or tag" #viewer/menu/organize
-            item "Slideshow" #viewer/menu/slideshow
             item "Add to album" #viewer/menu/album
             item "Adjust location" #viewer/menu/place
+            item "Move or tag" #viewer/menu/organize
             item "Add edited copy" #viewer/menu/edited-copy
             item "Download original" #viewer/menu/download
-            item "Move to trash" destructive #viewer/menu/trash
         facts
           fact "Caption" "Golden Gate Fog" kind=text
-          fact "Taken" "Thu 26 November" kind=date
-          fact "Type" "JPEG" kind=text
-          fact "Size" "120 KB" kind=text
-          fact "Dimensions" "4000 × 3000" kind=text
-          fact "Place" "Baker Beach" kind=address open=#fact/place/open
+          fact "Captured" "26 November 2026 10:15 · Baker Beach" kind=date
+          fact "Camera" "4000 × 3000 · 120 KB" kind=text
+        row #fact/place "Baker Beach" meta="Place" mark=glyph:MapPin menu_key
+          menu #fact/place/menu
+            section
+              item "Change" #fact/place/change
+              item "Remove" #fact/place/remove
+        facts
+          fact "Albums" "Coastline" kind=text
+        attachments
+          menu #attach/add
+            section
+              item "Add photo" sym="Image" #attach/add/photo
+              item "Add file" sym="Paperclip" #attach/add/file
+            section
+              item "Scan" sym="Camera" #attach/add/scan
         linked
           add "Add link" #footer/linked/add

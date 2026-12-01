@@ -4,8 +4,7 @@ room app_place key="photos"
     filter clear=#filter/clear
       menu #photos-filter-menu
         section "Show"
-          item "Videos" #filter/videos
-          item "Scans" #filter/scans
+          item "All photos" checked #filter/all
           item "Starred" #filter/starred
   band home=#band/home search=#band/search more=#band/more
     tab "Library" sym="Image" selected #tab/library
@@ -16,10 +15,10 @@ room app_place key="photos"
         item "Export" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    photo_grid months
-      section "November 2026"
+    photo_grid all
+      section "November 2026" day="Thu, Nov 26"
         tile kind=photo #tile/01900000-0000-7000-8000-000000003010 thumb="01900000-0000-7000-8000-000000003010" aspect=1333 a11y="Golden Gate Fog" starred
-      section "October 2026"
+      section "October 2026" day="Mon, Oct 12"
         tile kind=video #tile/01900000-0000-7000-8000-000000003020 thumb="01900000-0000-7000-8000-000000003020" aspect=1777 a11y="Harbour Waves" duration="0:14"
   search placeholder="Search photos" #search
   selection

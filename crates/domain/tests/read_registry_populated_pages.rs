@@ -513,6 +513,11 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     world.ok("entity.move", json!({ "id": document, "parent": folder }));
     world.ok("flag.set", json!({ "id": document, "flag": "starred" }));
     world.ok("flag.set", json!({ "id": photo, "flag": "starred" }));
+    // An archived photo leaves the Starred shelf, so the shelf gets a photo of its own.
+    world.ok(
+        "flag.set",
+        json!({ "id": id_at(&world, "photo", 2), "flag": "starred" }),
+    );
     world.ok("flag.set", json!({ "id": photo, "flag": "archived" }));
     world.ok("flag.set", json!({ "id": locker_item, "flag": "starred" }));
     world.ok("locker.mark_used", json!({ "item_id": locker_item }));

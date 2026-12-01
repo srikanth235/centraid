@@ -44,6 +44,22 @@ pub fn share(title: &str, noun: &str, text: Option<&str>, done_words: &str) -> O
     )
 }
 
+/// Hand a staged file to the system share sheet.
+pub fn share_file(name: &str, media_type: &str, path: &str, subject: &str) -> Outcome {
+    Outcome::effect(
+        SHARE,
+        wire::shell_effect::Kind::Share(wire::ShellShare {
+            items: vec![wire::ShellShareItem {
+                name: name.to_owned(),
+                media_type: media_type.to_owned(),
+                text: String::new(),
+                path: path.to_owned(),
+            }],
+            subject: subject.to_owned(),
+        }),
+    )
+}
+
 pub fn copy(text: &str, done_words: &str) -> Outcome {
     Outcome::effect(
         &format!("{CLIPBOARD}{done_words}"),

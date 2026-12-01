@@ -20,6 +20,16 @@ catalog! {
     plain verb_info = ("Info", "Info");
     plain fact_caption = ("Caption", "Caption");
     plain verb_edit = ("Edit", "Edit");
+    plain verb_send_copy = ("Send a copy", "Send a copy");
+    plain verb_archive = ("Archive", "Archive");
+    plain verb_unarchive = ("Unarchive", "Unarchive");
+    plain shelf_archived = ("Archived", "Archived");
+    plain search_matched = ("Matched {term}", "Matched {term}");
+    plain picker_title = ("Add to “{title}”", "Add to “{title}”");
+    plain picker_already = ("Already in this album", "Already in this album");
+    plain picker_note = ("An album points to a photo where it lives.", "An album points to a photo where it lives.");
+    counted picker_chosen = ("1 chosen", "{n} chosen");
+    counted picker_add = ("Add 1", "Add {n}");
     plain zoom_years = ("Years", "Years");
     plain zoom_months = ("Months", "Months");
     plain zoom_all = ("All", "All");
@@ -31,9 +41,8 @@ catalog! {
     plain kind_scan = ("Scan", "Scan");
 
     plain filter_section_show = ("Show", "Show");
-    plain filter_all = ("All", "All");
+    plain filter_all_photos = ("All photos", "All photos");
     plain filter_videos = ("Videos", "Videos");
-    plain filter_scans = ("Scans", "Scans");
     plain filter_starred = ("Starred", "Starred");
 
     plain section_albums = ("Albums", "Albums");
@@ -85,6 +94,12 @@ catalog! {
     plain menu_details = ("Details", "Details");
 
     plain fact_taken = ("Taken", "Taken");
+    plain fact_captured = ("Captured", "Captured");
+    plain fact_camera = ("Camera", "Camera");
+    plain fact_albums = ("Albums", "Albums");
+    plain fact_labels = ("Labels", "Labels");
+    plain place_change = ("Change", "Change");
+    plain place_remove = ("Remove", "Remove");
     plain fact_dimensions = ("Dimensions", "Dimensions");
     plain fact_size = ("Size", "Size");
     plain fact_place = ("Place", "Place");
