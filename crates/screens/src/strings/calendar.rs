@@ -5,7 +5,6 @@ catalog! {
     counted calendar_more_items = (" and 1 more", " and {n} more");
     plain year_hint = ("Tap a month to open it", "Tap a month to open it");
     plain calendar_item_a11y_template = ("{title}{timing}{state}", "{title}{timing}{state}");
-    plain calendar_state_needs_reply = ("Needs reply", "Needs reply");
     plain calendar_state_tentative = ("Tentative", "Tentative");
     plain calendar_state_done = ("Completed", "Completed");
     plain calendar_state_overdue = ("Overdue", "Overdue");
@@ -143,6 +142,7 @@ catalog! {
     plain section_mentioned = ("Mentioned in", "Mentioned in");
     plain earlier_versions_label = ("Earlier versions", "Earlier versions");
     plain fact_calendar = ("Calendar", "Calendar");
+    plain fact_invited_by = ("Invited by", "Invited by");
     plain fact_location = ("Location", "Location");
     plain fact_status = ("Status", "Status");
     plain fact_snoozed = ("Snoozed until", "Snoozed until");
@@ -194,7 +194,11 @@ catalog! {
     plain repeats_chip = ("Repeats {rule}", "Repeats {rule}");
     plain field_reminder = ("Reminder", "Reminder");
     plain field_reminder_second = ("Second reminder", "Second reminder");
-    plain reminder_no_time_hint = ("No alert will sound because no time is set", "No alert will sound because no time is set");
+    plain all_day_alert_hint = (
+        "An alert for an all-day event sounds at {time} that day. The day itself keeps no time: {time} is when the alert sounds, and Centraid never adds it to the item.",
+        "An alert for an all-day event sounds at {time} that day. The day itself keeps no time: {time} is when the alert sounds, and Centraid never adds it to the item."
+    );
+    plain alert_on_the_day = ("On the day, {time}", "On the day, {time}");
     plain alert_2_hours = ("2 hours before", "2 hours before");
     plain alert_2_days = ("2 days before", "2 days before");
     plain field_show_as = ("Show as", "Show as");

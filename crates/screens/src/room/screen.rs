@@ -313,6 +313,20 @@ pub trait RoomScreen: Send {
         let _ = (e, tag, input);
         Outcome::default()
     }
+
+    /// The assistant's stream (`Event.assist`). `Some` draws the room again, with the outcome's
+    /// status line and effect; its navigation is ignored.
+    fn on_assist(&mut self, e: &mut Event<'_>, event: &wire::AssistEvent) -> Option<Outcome> {
+        let _ = (e, event);
+        None
+    }
+
+    /// The phone's facts changed or a model transfer moved (`Door::device_facts`,
+    /// `Door::download_progress`). Answered as [`Self::on_assist`].
+    fn on_device(&mut self, e: &mut Event<'_>) -> Option<Outcome> {
+        let _ = e;
+        None
+    }
 }
 
 pub type Factory = Box<dyn Fn(&str) -> Option<Box<dyn RoomScreen>> + Send + Sync>;

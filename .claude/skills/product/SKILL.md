@@ -35,7 +35,7 @@ These are decided. Do not build them, propose them in passing, or leave a hook "
 - **A second client.** No desktop shell, browser extension, paired client or remote query surface. A later desktop would be a read-only replica, never a writer.
 - **A listening phone, or push.** The phone dials and never accepts. No gateway holds a push credential, because that puts a third party's delivery path inside the member's own machine. A backgrounded phone backs up in the next window the platform grants.
 - **A recognition plane.** No faces, no People-in-photos, no memories, no enrichment queue or engine profiles, no "prioritise" controls. If on-device detection is ever wanted, it is proposed separately.
-- **Map SDKs and tile fetches.** A tile URL is a bounding box and tells a server roughly where a member photographs. Places are drawn as a zero-egress plot of the member's own coordinates.
+- **Map SDKs and tile fetches.** A tile URL is a bounding box and tells a server roughly where a member photographs. Places are named-place cover cards; a map comes back only with an offline basemap (owner, 2026-12-01).
 - **Breach checking and anything else that sends Locker data off the phone.** Weak and reused password scoring is likewise not done and is said not to be.
 - **A second vault on the phone (v0)** (owner, 2026-11-23, #1209). One vault per phone. Everything stays vault-scoped (keys, state files, tokens, gateway namespaces) so a second vault later is a feature, not a migration.
 - **Shared expenses.** No Tally, group balances, debts or settle verbs. Money is one person's own imported statements.

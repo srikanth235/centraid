@@ -895,6 +895,56 @@ impl Rooms {
         shown
     }
 
+    /// The assistant's stream: every room that hears it is told, and each top room that asks is
+    /// drawn again.
+    pub fn assist(&mut self, door: &dyn Door, event: &wire::AssistEvent) -> Vec<Shown> {
+        self.tell_each(door, |screen, e| screen.on_assist(e, event))
+    }
+
+    /// The phone's facts or a transfer's progress moved.
+    pub fn device(&mut self, door: &dyn Door) -> Vec<Shown> {
+        self.tell_each(door, |screen, e| screen.on_device(e))
+    }
+
+    fn tell_each(
+        &mut self,
+        door: &dyn Door,
+        mut tell: impl FnMut(
+            &mut dyn RoomScreen,
+            &mut Event<'_>,
+        ) -> Option<Outcome>,
+    ) -> Vec<Shown> {
+        let mut shown = Vec::new();
+        let tabs: Vec<String> = self.stacks.keys().cloned().collect();
+        for tab in tabs {
+            let stack = self.stacks.get_mut(&tab).expect("listed");
+            let Some(last) = stack.len().checked_sub(1) else {
+                continue;
+            };
+            let mut top_changed = false;
+            for (index, entry) in stack.iter_mut().enumerate() {
+                let outcome = {
+                    let mut e = Event {
+                        ui: &mut entry.ui,
+                        door,
+                    };
+                    tell(entry.screen.as_mut(), &mut e)
+                };
+                if let Some(outcome) = outcome {
+                    take_outcome(entry, outcome);
+                    top_changed |= index == last;
+                }
+            }
+            if top_changed {
+                let entry = stack.last_mut().expect("nonempty stack");
+                if rebuild(entry, door).is_ok() {
+                    shown.push(self.shown(&tab, Move::Reload));
+                }
+            }
+        }
+        shown
+    }
+
     fn wipe_locker_rooms(&mut self, door: &dyn Door) -> Vec<String> {
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();
         for tab in &tabs {
@@ -1445,6 +1495,13 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
         super::follow::handle(&mut event, tag)
             .unwrap_or_else(|| entry.screen.on(&mut event, tag, input))
     };
+    match take_outcome(entry, outcome) {
+        Nav::Stay => Then::Rebuild,
+        other => Then::Go(other),
+    }
+}
+
+fn take_outcome(entry: &mut Entry, outcome: Outcome) -> Nav {
     if let Some(status) = outcome.status {
         entry.status = Some(status);
     }
@@ -1457,10 +1514,7 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
             kind: Some(kind),
         });
     }
-    match outcome.nav {
-        Nav::Stay => Then::Rebuild,
-        other => Then::Go(other),
-    }
+    outcome.nav
 }
 
 fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {

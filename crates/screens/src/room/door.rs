@@ -1,6 +1,8 @@
 //! WHAT A ROOM MAY ASK OF THE CORE: run one catalogue action, take it back, and the time. A room
 //! never opens the vault itself; the core hands the runtime this door.
 
+use centraid_api_proto::core_v1 as wire;
+
 use super::selector::Act;
 
 /// An action that ran.
@@ -329,6 +331,17 @@ pub trait Door {
     /// Whether this phone has a Reminders store to import from (iOS does, Android has none).
     fn reminders_source(&self) -> bool {
         true
+    }
+
+    /// What the phone last said of itself (`RoomRequest.facts`); `None` before it has.
+    fn device_facts(&self) -> Option<wire::RoomDeviceFacts> {
+        None
+    }
+
+    /// The last progress of the model transfer of `file_name` (`RoomRequest.progress`).
+    fn download_progress(&self, file_name: &str) -> Option<wire::RoomDownloadProgress> {
+        let _ = file_name;
+        None
     }
 
     /// What a draft is kept under for the vault in front.

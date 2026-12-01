@@ -40,6 +40,8 @@ pub struct RoomRuntime {
     platform: Mutex<String>,
     photo_delete_supported: AtomicBool,
     time_zone: Mutex<Option<String>>,
+    facts: Mutex<Option<wire::RoomDeviceFacts>>,
+    progress: Mutex<BTreeMap<String, wire::RoomDownloadProgress>>,
 }
 
 type RoomDevice = Arc<centraid_core::device::Checked<centraid_core::device::DirStore>>;
@@ -61,6 +63,8 @@ impl RoomRuntime {
             platform: Mutex::new(String::new()),
             photo_delete_supported: AtomicBool::new(false),
             time_zone: Mutex::new(None),
+            facts: Mutex::new(None),
+            progress: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -1035,6 +1039,23 @@ impl Door for CtxDoor<'_> {
     fn founded(&self) -> bool {
         self.ctx.founded()
     }
+
+    fn device_facts(&self) -> Option<wire::RoomDeviceFacts> {
+        self.runtime
+            .facts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn download_progress(&self, file_name: &str) -> Option<wire::RoomDownloadProgress> {
+        self.runtime
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(file_name)
+            .cloned()
+    }
 }
 
 fn refused(refusal: &Refusal) -> CoreError {
@@ -1108,6 +1129,17 @@ impl RoomHost for RoomRuntime {
                 shown.extend(rooms.take_transitions());
                 shown
             }
+            Some(K::Facts(facts)) => {
+                *self.facts.lock().unwrap_or_else(PoisonError::into_inner) = Some(facts.clone());
+                rooms.device(&door)
+            }
+            Some(K::Progress(progress)) => {
+                self.progress
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(progress.file_name.clone(), progress.clone());
+                rooms.device(&door)
+            }
             Some(K::Lifecycle(lifecycle)) => {
                 match wire::room_lifecycle::Phase::try_from(lifecycle.phase).ok() {
                     Some(wire::room_lifecycle::Phase::Background) => {
@@ -1144,6 +1176,23 @@ impl RoomHost for RoomRuntime {
                 let shown = rooms.changed(&door, tables.iter().map(String::as_str));
                 (shown, Vec::new())
             }
+        };
+        for effect in effects {
+            ctx.push_effect(effect);
+        }
+        for each in shown {
+            let mut shown = each.wire();
+            shown.secure_epoch = ctx.locker_epoch();
+            ctx.push(shown);
+        }
+    }
+
+    fn assist(&self, ctx: &dyn RoomCtx, event: &wire::AssistEvent) {
+        let door = CtxDoor { ctx, runtime: self };
+        let (shown, effects) = {
+            let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
+            let shown = rooms.assist(&door, event);
+            (shown, rooms.take_effects())
         };
         for effect in effects {
             ctx.push_effect(effect);

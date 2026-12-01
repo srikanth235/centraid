@@ -170,6 +170,12 @@ impl RoomScreen for Organizer {
                         {
                             continue;
                         }
+                        let initial: String = container
+                            .title
+                            .chars()
+                            .take(1)
+                            .flat_map(char::to_uppercase)
+                            .collect();
                         move_rows.push(
                             blocks::row(
                                 &mut b.sel,
@@ -180,6 +186,7 @@ impl RoomScreen for Organizer {
                                     json!({ "ids": &self.ids, "parent": container.id }),
                                 )),
                             )
+                            .mark(blocks::initials_mark(&initial, "", false))
                             .into_block(),
                         );
                     }
@@ -218,6 +225,7 @@ impl RoomScreen for Organizer {
             if !move_rows.is_empty() {
                 content.push(
                     blocks::section(&mut b.sel, "organize/move", &shared::move_to(EN))
+                        .style(wire::RoomSectionStyle::Eyebrow)
                         .blocks(move_rows)
                         .into_block(),
                 );
@@ -267,15 +275,6 @@ impl RoomScreen for Organizer {
                     .into_block()
                 })
                 .collect();
-            tag_rows.push(
-                blocks::row(
-                    &mut b.sel,
-                    "organize/tag/new",
-                    &shared::new_tag(EN),
-                    Handler::Open(format!("organize/{}/tag/new", self.ids.join(","))),
-                )
-                .into_block(),
-            );
             if self.next.contains_key("tags") {
                 tag_rows.push(
                     blocks::row(
@@ -287,8 +286,18 @@ impl RoomScreen for Organizer {
                     .into_block(),
                 );
             }
+            tag_rows.push(
+                blocks::row(
+                    &mut b.sel,
+                    "organize/tag/new",
+                    &shared::new_tag(EN),
+                    Handler::Open(format!("organize/{}/tag/new", self.ids.join(","))),
+                )
+                .into_block(),
+            );
             content.push(
                 blocks::section(&mut b.sel, "organize/tags", &shared::add_tag(EN))
+                    .style(wire::RoomSectionStyle::Eyebrow)
                     .blocks(tag_rows)
                     .into_block(),
             );
@@ -299,7 +308,6 @@ impl RoomScreen for Organizer {
                 EN,
                 u64::try_from(self.ids.len()).unwrap_or(u64::MAX),
             ))
-            .subtitle(&shared::organize(EN))
             .back(&mut b.sel, &shared::back(EN))
             .ready(content)
             .build()

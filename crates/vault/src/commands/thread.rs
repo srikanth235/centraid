@@ -164,6 +164,16 @@ const SETTLE_SCHEMA: &str = r#"{
   }
 }"#;
 
+const RENAME_SCHEMA: &str = r#"{
+  "type": "object",
+  "required": ["id", "title"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 }
+  }
+}"#;
+
 const EMPTY_SCHEMA: &str =
     r#"{ "type": "object", "additionalProperties": false, "properties": {} }"#;
 
@@ -638,6 +648,21 @@ fn settle_proposal(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     Ok(json!({ "thread_id": input.thread_id, "assistant_ordinal": ordinal, "settled": true }))
 }
 
+fn pre_rename(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if ctx.required_str("title")?.trim().is_empty() {
+        return Ok(Some("A chat needs a title.".to_owned()));
+    }
+    unusable(ctx, ctx.required_str("id")?)
+}
+
+/// The member's own title for a chat (owner ruling 2026-12-01): the model never writes one.
+fn rename(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
+    let id = ctx.required_str("id")?.to_owned();
+    let title = title_of(ctx.required_str("title")?);
+    crate::commands::entity::rename(ctx, &id, &title)?;
+    Ok(json!({ "id": id, "title": title }))
+}
+
 fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let ids: Vec<String> = ctx
         .connection()
@@ -712,6 +737,17 @@ pub fn definitions() -> Vec<CommandDefinition> {
             // The settled line is what was said, like the turn it replaces.
             sealed_input: &["text"],
         },
+        CommandDefinition::plain(
+            "thread.rename",
+            "thread",
+            RENAME_SCHEMA,
+            Idempotency::Idempotent,
+            &[CommandCondition {
+                predicate: "the_chat_is_live_and_the_title_has_words",
+                check: pre_rename,
+            }],
+            rename,
+        ),
         // Permanent, and the member asked for it: every chat, with its messages and thumbnails.
         CommandDefinition {
             risk: Risk::High,

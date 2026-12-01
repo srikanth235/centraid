@@ -561,16 +561,12 @@ impl State {
             free_bytes: 0,
             reload: false,
             update_needed,
+            mock: false,
         };
 
-        let wants_fetch = matches!(
-            intent,
-            wire::AssistIntent::Download | wire::AssistIntent::Update
-        ) && !transition.fetch.is_empty();
-        if !wants_fetch {
+        if transition.fetch.is_empty() {
             return plan;
         }
-
         if facts.too_little_memory() {
             plan.refusal = wire::AssistPlanRefusal::NoMemory as i32;
             return plan;
@@ -579,6 +575,12 @@ impl State {
             plan.refusal = wire::AssistPlanRefusal::NoSpace as i32;
             plan.need_bytes = transition.fetch_bytes;
             plan.free_bytes = facts.free_bytes;
+            return plan;
+        }
+        if !matches!(
+            intent,
+            wire::AssistIntent::Download | wire::AssistIntent::Update
+        ) {
             return plan;
         }
         let allow = match data {

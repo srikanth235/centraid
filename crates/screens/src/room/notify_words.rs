@@ -138,6 +138,13 @@ impl Words for Catalogue {
         (words::notify_locker_title(self.locale), String::new())
     }
 
+    fn paused(&self) -> (String, String) {
+        (
+            words::notify_paused_title(self.locale),
+            words::notify_paused_body(self.locale),
+        )
+    }
+
     fn done_label(&self) -> String {
         words::notify_done(self.locale)
     }

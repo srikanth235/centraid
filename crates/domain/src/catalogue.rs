@@ -2273,6 +2273,13 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .hand(Handoff::Open),
+    act(
+        "thread",
+        "rename",
+        "thread.rename",
+        &[req("id", Ty::Text), req("title", Ty::Text)],
+    )
+    .hand(Handoff::Open),
     act("thread", "clear", "thread.clear", &[])
         .irreversible()
         .outlined()

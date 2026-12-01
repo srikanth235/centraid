@@ -381,7 +381,7 @@ impl Backend for Session<'_> {
 
     fn image_tokens(&mut self, vision: &VisionInput) -> Result<u32, ModelError> {
         let ctx = self.vision.ok_or(ModelError::VisionAbsent)?;
-        let bitmap = MtmdBitmap::from_buffer(ctx, &vision.bytes)
+        let bitmap = MtmdBitmap::from_buffer(ctx, &vision.bytes, false)
             .map_err(|error| failed("image would not decode", error))?;
         let chunks = ctx
             .tokenize(
