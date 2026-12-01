@@ -50,7 +50,7 @@ struct ChatComposerView: View {
                     .accessibilityIdentifier("chat-field")
                 if let onDictate, !words.dictate.isEmpty {
                     roundKey(icon: "Mic", tint: Surface.ink, fill: .clear, label: words.dictate, id: "chat-dictate", action: onDictate)
-                        .disabled(!enabled || streaming)
+                        .disabled(!enabled)
                 }
                 if !words.scope.isEmpty {
                     Button { onScope?() } label: {

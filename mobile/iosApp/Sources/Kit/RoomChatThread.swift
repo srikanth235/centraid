@@ -10,6 +10,7 @@ struct RoomChatThreadBlock: View {
     @State private var draft = ""
     @State private var sync = RoomTextSync()
     @State private var atBottom = true
+    @State private var dictation = ChatDictation()
 
     private static let bottomID = "chat-bottom"
 
@@ -21,7 +22,9 @@ struct RoomChatThreadBlock: View {
                 // Lazy, so the bottom marker's appear and disappear follow scrolling: that is what
                 // shows Latest and stops streaming text dragging a reader who scrolled up.
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    if thread.hasSetup {
+                    if dictation.listening {
+                        ChatListeningView(label: thread.composer.listeningLabel, level: dictation.level, transcript: dictation.transcript)
+                    } else if thread.hasSetup {
                         ChatSetupView(setup: thread.setup, onTap: onTap)
                     }
                     if !thread.intro.isEmpty {
@@ -171,28 +174,36 @@ struct RoomChatThreadBlock: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        let edit: @MainActor (String) -> Void = { next in
+            guard next != draft else { return }
+            draft = next
+            callbacks.change(composer.textSelectorID, sync.nextSeq(), .text(next))
+        }
         ChatComposerView(
-            text: Binding(
-                get: { draft },
-                set: { next in
-                    guard next != draft else { return }
-                    draft = next
-                    callbacks.change(composer.textSelectorID, sync.nextSeq(), .text(next))
-                }
-            ),
+            text: Binding(get: { draft }, set: { edit($0) }),
             words: .init(
                 placeholder: composer.placeholder,
                 scope: composer.scopeLabel,
                 attach: composer.attachLabel,
                 send: composer.sendLabel,
-                stop: composer.stopLabel
+                stop: composer.stopLabel,
+                dictate: composer.dictateLabel
             ),
             enabled: composer.enabled,
-            streaming: composer.streaming,
+            streaming: composer.streaming || dictation.listening,
             note: composer.note,
             onSend: { onTap(composer.sendSelectorID) },
-            onStop: composer.stopSelectorID.isEmpty ? nil : { onTap(composer.stopSelectorID) },
-            onAttach: composer.attachSelectorID.isEmpty ? nil : { onTap(composer.attachSelectorID) }
+            onStop: {
+                if dictation.listening {
+                    dictation.stop()
+                } else if !composer.stopSelectorID.isEmpty {
+                    onTap(composer.stopSelectorID)
+                }
+            },
+            onAttach: composer.attachSelectorID.isEmpty ? nil : { onTap(composer.attachSelectorID) },
+            onDictate: composer.dictateLabel.isEmpty ? nil : {
+                if dictation.listening { dictation.stop() } else { dictation.start(onText: edit) }
+            }
         )
     }
 
@@ -301,6 +312,38 @@ struct RoomChatThreadBlock: View {
                     .accessibilityIdentifier(item.selectorID)
             }
         }
+    }
+}
+
+/// "Listening on this phone", the microphone's level as bars, and the words so far.
+struct ChatListeningView: View {
+    let label: String
+    let level: Float
+    let transcript: String
+
+    private static let shape: [CGFloat] = [0.25, 0.55, 0.85, 0.4, 0.7, 0.95, 0.5, 0.3, 0.65, 0.45]
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(label).font(.system(size: 15)).foregroundStyle(Surface.meta)
+            HStack(spacing: 4) {
+                ForEach(Array(Self.shape.enumerated()), id: \.offset) { _, height in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(AppAccent("").fill)
+                        .frame(width: 4, height: max(6, 40 * height * CGFloat(max(0.15, level))))
+                }
+            }
+            .frame(height: 40)
+            .animation(.easeOut(duration: 0.1), value: level)
+            .accessibilityHidden(true)
+            if !transcript.isEmpty {
+                Text(transcript).font(.system(size: 20)).lineSpacing(4).foregroundStyle(Surface.ink).multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 160)
+        .padding(.horizontal, 12)
+        .accessibilityElement(children: .combine)
     }
 }
 
