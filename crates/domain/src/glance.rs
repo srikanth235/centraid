@@ -453,7 +453,6 @@ fn recurring_today(connection: &Connection, day: &Day<'_>) -> rusqlite::Result<V
                 busy: detail.busy,
                 location: detail.location,
                 starred_at: detail.starred_at,
-                needs_reply: false,
             };
             by_id.insert(event.id.clone(), event.clone());
             event

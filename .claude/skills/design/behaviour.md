@@ -34,13 +34,13 @@ Six rulings sit behind the rooms and are not re-decided per screen: trash, casin
 | --- | --- | --- |
 | Header, title | **in the top row on every screen** (item 23, 2026-11-09): an app root draws it large at the leading edge beside the trailing keys, a sheet inline beside its close key; a pushed page draws it large at the head of its content under the round back key (and no section heading repeats it). The scope line (`HeaderSubtitle`, count) is the only thing under it. A detail page's hero (a person, a workout, a Locker item) stands in for the large title, and the bar keeps the page's name for VoiceOver | an app root's title under an empty key row, a second large title in the content |
 | Header, trailing | at most two keys: a glass tool key (the filter menu) and a filled `+` in the ink pill; Select where the app makes nothing | a word, a third key, search, any other menu (a "…" that opens the platform menu is allowed on a pushed or stage page, never on an app root) |
-| Header, filter | **the filter is always the funnel**: one button that opens the platform's own menu (SwiftUI `Menu`, Material `DropdownMenu`), in every app that filters or sorts: filters as checked options, a Type / Modified / Label style filter as a submenu, then the sort, then any view choice. Rust finishes the whole menu (`FilterMenu`) and says whether a filter is on (`filtering`): the funnel is then drawn solid, never a dot or a count, and "Clear filters" stands first. A sort or a view never lights it. Ids `<app>-filter-menu`, `<app>-filter-<section>-<option>`. A scope the page is in (a notebook, Money's month) is the title's second line (`HeaderSubtitle`), with a ✕ when it can be cleared | a chip row, a sort sheet, a second sort control, a filter in More |
+| Header, filter | **the filter is always the funnel**: one button that opens the platform's own menu (SwiftUI `Menu`, Material `DropdownMenu`), in every app that filters or sorts: filters as checked options, a Type / Modified / Tags style filter as a submenu, then the sort, then any view choice. Rust finishes the whole menu (`FilterMenu`) and says whether a filter is on (`filtering`): the funnel is then drawn solid, never a dot or a count, and "Clear filters" stands first. A sort or a view never lights it. Ids `<app>-filter-menu`, `<app>-filter-<section>-<option>`. A scope the page is in (a notebook, Money's month) is the title's second line (`HeaderSubtitle`), with a ✕ when it can be cleared | a chip row, a sort sheet, a second sort control, a filter in More |
 | Band, trailing | the search key, id `band-search` on both shells; tapped, the field takes the band's place at the foot, focused and just over the keyboard, with a ✕ that closes search and brings the band back. An app with no search draws no key | a bar under the title, a More row, a header glyph, a place in the plate |
 | Band, zoom | a view of the same things (Photos' Years · Months · All) is a segmented control in the band; away while selecting | a chip, a toggle in More, a second floating bar |
 | Band, places | two to four places, then More | a filter |
 | More | an `OptionSheet` titled with the app's name, a tile, subtitle and chevron on each row, in the board's order: following (with the phone's permission state) first, the app's own rows, Import and Export, Trash, and the stop row last | Search, Sort, a filter |
 
-An app has one home. Calendar (`Calendar · Calendars · More`, "Needs reply" a filter) and Reminders (`Reminders · More`) are two apps with a home each, and Tasks is not an app of its own: the tasks are Reminders'. Every band ends with More; a one-shot tool is never a band tab.
+An app has one home. Calendar (`Calendar · Calendars · More`) and Reminders (`Reminders · More`) are two apps with a home each, and Tasks is not an app of its own: the tasks are Reminders'. Every band ends with More; a one-shot tool is never a band tab.
 
 ## Muscle memory
 
@@ -123,9 +123,9 @@ Search says what it searched for, and offers the assistant when it found nothing
 
 | Control | Kit (iOS · Android) | Behaviour |
 | --- | --- | --- |
-| Ink button | `KitInkButton` · `InkButton` | the one thing to do: full width, in ink in every app (ruling O-1, never an app's hue); destructive is the outlined state-red variant at the same width, or, in a stop-following confirm (`ROOM_CONFIRM_CLASS_FILLED`), the filled red key beside Cancel. At most one filled element per view |
+| Ink button | `KitInkButton` · `InkButton` | the one thing to do: full width, in the app's own fill inside an app and in ink in the shell (owner, 2026-12-01); destructive is the outlined state-red variant at the same width, or, in a stop-following confirm (`ROOM_CONFIRM_CLASS_FILLED`), the filled red key beside Cancel. At most one filled element per view |
 | Outline button | `KitOutlineButton` · `OutlineButton` | a secondary verb: hugs its label, aligns with the leading edge of the text above it |
-| Link | `KitLink` · `KitLink` | a verb that reads as words, in the page's ink inside an app (never its hue) |
+| Link | `KitLink` · `KitLink` | a verb that reads as words, in the current app's colour inside an app and in ink in the shell; a link into another app wears that app's colour on its icon |
 | Choice stack | `KitChoiceStack` · `ChoiceStack` | alternatives stacked vertically (an Ink button with Cancel or Not now) in one column sharing one full width |
 | Icon key | `KitIconKey` · `IconKey` | 44 target |
 | Chip | `KitChip` · `KitChip` | a filter or a choice among several; selected is never the accent |
@@ -152,10 +152,10 @@ Width belongs to the control, not to the call: there is no per-call width switch
 
 **Colour has one job each.**
 
-- An app's colour marks that app: its tile and its content markers. Buttons, text links and selection ticks are ink (ruling O-1); the filled `+` and a sheet's Save are the ink pill, never a hue. Anything shown from another app uses that app's colour.
+- An app's colour marks that app: its tiles, its content markers and its primary actions (the filled `+`, a sheet's Save, the one filled button), drawn in the app's `-fill` with `on-fill` words; its text links take the app's colour (owner, 2026-12-01). Selection ticks stay ink. Anything shown from another app, a linked row's icon among them, uses that app's colour.
 - State colours only mean state: red, amber and green appear in words and badges to say overdue, pending or done, never as decoration. An app colour is chosen so it never collides with a state that appears inside the app (Calendar red is out of Calendar because overdue is red, so Calendar keeps the logo blue; Reminders is a pine teal clear of every state colour; Money is not green because income is). Inside Health every metric wears the Health colour.
 - The shell has no colour of its own (Welcome, Home, Chat, Backup): its accent is the native ink, so a primary button is the ink pill and the band's lit tab is ink, never a hue. App hues are for app identity only; state colours are for status only.
-- Lists, calendars and categories draw from one shared palette, only as dots, bars, tiles and big titles. There are no red, amber or green lists; an imported red list becomes raspberry.
+- Lists, calendars and categories draw from one shared palette, only as dots, bars, tiles and big titles. A month day with anything on it carries one neutral dot in the meta ink, never a calendar's colour (owner, 2026-12-01, D12). There are no red, amber or green lists; an imported red list becomes raspberry.
 - Colour is never the only channel: every app mark is told apart by silhouette alone.
 
 The values are in `design/tokens.toml`; the reasoning per app is on the rules board `design/mockups/DesignRules.dc.html`.

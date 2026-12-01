@@ -5,7 +5,6 @@ catalog! {
     counted calendar_more_items = (" and 1 more", " and {n} more");
     plain year_hint = ("Tap a month to open it", "Tap a month to open it");
     plain calendar_item_a11y_template = ("{title}{timing}{state}", "{title}{timing}{state}");
-    plain calendar_state_needs_reply = ("Needs reply", "Needs reply");
     plain calendar_state_tentative = ("Tentative", "Tentative");
     plain calendar_state_done = ("Completed", "Completed");
     plain calendar_state_overdue = ("Overdue", "Overdue");
@@ -143,6 +142,7 @@ catalog! {
     plain section_mentioned = ("Mentioned in", "Mentioned in");
     plain earlier_versions_label = ("Earlier versions", "Earlier versions");
     plain fact_calendar = ("Calendar", "Calendar");
+    plain fact_invited_by = ("Invited by", "Invited by");
     plain fact_location = ("Location", "Location");
     plain fact_status = ("Status", "Status");
     plain fact_snoozed = ("Snoozed until", "Snoozed until");

@@ -31,7 +31,7 @@ catalog! {
 
     plain filter_type = ("Type · {value}", "Type · {value}");
     plain filter_modified = ("Modified · {value}", "Modified · {value}");
-    plain filter_label = ("Label · {value}", "Label · {value}");
+    plain filter_tag = ("Tags · {value}", "Tags · {value}");
     plain type_any = ("Any type", "Any type");
     plain type_pdf = ("PDFs", "PDFs");
     plain type_image = ("Images", "Images");
@@ -42,7 +42,7 @@ catalog! {
     plain modified_week = ("Past week", "Past week");
     plain modified_month = ("Past month", "Past month");
     plain modified_year = ("Past year", "Past year");
-    plain label_any = ("Any label", "Any label");
+    plain tag_any = ("Any tag", "Any tag");
     plain filter_section_sort = ("Sort", "Sort");
     plain sort_changed_newest = ("Date changed · Newest first", "Date changed · Newest first");
     plain sort_changed_oldest = ("Date changed · Oldest first", "Date changed · Oldest first");
@@ -85,7 +85,7 @@ catalog! {
     plain menu_versions = ("Earlier versions", "Earlier versions");
 
     plain fact_changed = ("Changed {day}", "Changed {day}");
-    plain fact_labels = ("Labels", "Labels");
+    plain fact_tags = ("Tags", "Tags");
     plain fact_format = ("Format", "Format");
     plain format_text = ("Text document", "Text document");
     plain format_markdown = ("Markdown document", "Markdown document");

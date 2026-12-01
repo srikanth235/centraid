@@ -51,7 +51,7 @@ struct HealthView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(entry.snapshot?.title ?? KitWords.HEALTH_LABEL)
                 .font(WidgetType.heading)
-                .foregroundStyle(WidgetPalette.meta)
+                .foregroundStyle(WidgetPalette.health)
                 .lineLimit(1)
             if let snapshot = entry.snapshot {
                 if snapshot.isStale(now: entry.date) {
@@ -71,28 +71,64 @@ struct HealthView: View {
         .widgetURL(HealthGlanceSnapshot.appURL(entry.snapshot?.open))
     }
 
+    private func figured(_ snapshot: HealthGlanceSnapshot) -> [HealthGlanceSnapshot.Metric] {
+        snapshot.metrics.filter { !($0.figure ?? "").isEmpty && !($0.name ?? "").isEmpty }
+    }
+
     @ViewBuilder
     private func content(_ snapshot: HealthGlanceSnapshot) -> some View {
-        if !snapshot.summary.isEmpty {
+        let metrics = figured(snapshot)
+        if metrics.isEmpty {
             Text(snapshot.summary)
-                .font(WidgetType.meta)
-                .foregroundStyle(WidgetPalette.meta)
-                .lineLimit(family == .systemSmall ? 2 : 3)
+                .font(WidgetType.body)
+                .foregroundStyle(WidgetPalette.ink)
+                .lineLimit(3)
+                .minimumScaleFactor(0.8)
                 .privacySensitive()
+        } else if family == .systemSmall {
+            HealthSmall(snapshot: snapshot, steps: metrics.first { $0.metric == "steps" })
+        } else {
+            HealthMetricGrid(metrics: Array(metrics.prefix(4)))
         }
-        if !snapshot.metrics.isEmpty {
-            let count = family == .systemSmall ? 2 : 4
-            HealthMetricGrid(metrics: Array(snapshot.metrics.prefix(count)))
-        }
-        if !snapshot.lines.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(snapshot.lines.prefix(family == .systemSmall ? 1 : 2))) { line in
-                    if let url = URL(string: line.url) {
-                        Link(destination: url) { HealthLine(line: line) }
-                    } else {
-                        HealthLine(line: line)
-                    }
+    }
+}
+
+private struct HealthSmall: View {
+    let snapshot: HealthGlanceSnapshot
+    let steps: HealthGlanceSnapshot.Metric?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let steps, let figure = steps.figure {
+                Text(figure)
+                    .font(WidgetType.bigCount)
+                    .monospacedDigit()
+                    .foregroundStyle(WidgetPalette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .privacySensitive()
+                if let caption = snapshot.stepsCaption, !caption.isEmpty {
+                    Text(caption)
+                        .font(WidgetType.meta)
+                        .foregroundStyle(WidgetPalette.meta)
+                        .lineLimit(1)
                 }
+            } else {
+                Text(snapshot.summary)
+                    .font(WidgetType.body)
+                    .foregroundStyle(WidgetPalette.ink)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .privacySensitive()
+            }
+            Spacer(minLength: 0)
+            if let sleep = snapshot.sleepLine, !sleep.isEmpty {
+                Text(sleep)
+                    .font(WidgetType.meta)
+                    .foregroundStyle(WidgetPalette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .privacySensitive()
             }
         }
     }
@@ -103,34 +139,30 @@ private struct HealthMetricGrid: View {
 
     var body: some View {
         let columns = [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)]
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
             ForEach(metrics) { metric in
-                Text(metric.label)
-                    .font(WidgetType.rowTitle)
-                    .foregroundStyle(WidgetPalette.ink)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(metric.name ?? "")
+                        .font(WidgetType.meta)
+                        .foregroundStyle(WidgetPalette.meta)
+                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(metric.figure ?? metric.label)
+                            .font(WidgetType.body)
+                            .monospacedDigit()
+                            .foregroundStyle(WidgetPalette.ink)
+                        if let unit = metric.figureUnit, !unit.isEmpty {
+                            Text(unit)
+                                .font(WidgetType.meta)
+                                .foregroundStyle(WidgetPalette.meta)
+                        }
+                    }
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .privacySensitive()
-                    .accessibilityElement(children: .combine)
+                }
+                .privacySensitive()
+                .accessibilityElement(children: .combine)
             }
         }
-    }
-}
-
-private struct HealthLine: View {
-    let line: HealthGlanceSnapshot.Line
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(WidgetPalette.health)
-                .frame(width: 5, height: 5)
-            Text(line.text)
-                .font(WidgetType.rowTitle)
-                .foregroundStyle(WidgetPalette.ink)
-                .lineLimit(1)
-                .privacySensitive()
-        }
-        .accessibilityElement(children: .combine)
     }
 }

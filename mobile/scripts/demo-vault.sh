@@ -7,7 +7,7 @@
 #
 # The vault is founded and filled through the vault's own commands by
 # `nativetools seed` from `mobile/scripts/demo-world.json`, a world drawn from the
-# design boards (Ada Lovelace, Lunch with Ana, the October rent), so it is a real
+# design boards (Ada Lindell, Lunch with Ana, the October rent), so it is a real
 # vault of the current schema. Its dates are `today` offsets, resolved when this
 # runs, so the vault is as current as the day it is seeded. It is never committed.
 # Re-run it after pulling.
