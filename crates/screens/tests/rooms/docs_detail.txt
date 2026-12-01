@@ -12,7 +12,7 @@ room pushed_page key="docs/doc/01900000-0000-7000-8000-000000002030"
   ready
     prose "Monthly rent due on the first. Renewal in May."
     row #body/edit "Edit" mark=glyph:FileEdit
-    facts
+    facts inline
       fact "Document · 1 KB" "Changed today" kind=text
     section #section/details "Details"
       facts

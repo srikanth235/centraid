@@ -288,17 +288,14 @@ fn calendar_day_grid_tentative_invite_detail_ics_and_trash() {
         .iter()
         .find(|item| item.title == "Design review")
         .expect("the tentative invite is on the day");
-    assert!(
-        review.needs_reply,
-        "a tentative event is drawn dashed amber"
-    );
+    assert!(review.tentative, "a tentative event is drawn dashed amber");
     assert!(review.a11y_label.ends_with("Tentative"), "{review:?}");
     let standup = day
         .items
         .iter()
         .find(|item| item.title == "Morning standup")
         .expect("the confirmed standup is on the day");
-    assert!(!standup.needs_reply, "{standup:?}");
+    assert!(!standup.tentative, "{standup:?}");
 
     // Switch lens to week and verify D3 persistence.
     let week = send(&handle, root.instance, tap("key/view/menu/week")).remove(0);

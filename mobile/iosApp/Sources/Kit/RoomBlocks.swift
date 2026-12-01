@@ -16,6 +16,7 @@ enum RoomToneStyle {
         case .net: return StateColor.green.text
         case .warning: return StateColor.amber.text
         case .accent: return accent.text
+        case .alert: return StateColor.red.text
         case .neutral, .unspecified, .UNRECOGNIZED: return neutral
         }
     }
@@ -24,6 +25,7 @@ enum RoomToneStyle {
         switch tone {
         case .seam, .warning: return .amber
         case .net: return .green
+        case .alert: return .red
         case .neutral, .accent, .unspecified, .UNRECOGNIZED: return nil
         }
     }
@@ -43,6 +45,10 @@ struct RoomBlockView: View {
             RoomRowBlock(row: row, onTap: callbacks.tap)
         case .facts(let facts)?:
             RoomFactsBlock(facts: facts, onTap: callbacks.tap)
+        case .tags(let tags)?:
+            RoomTagsBlock(tags: tags, onTap: callbacks.tap)
+        case .notice(let notice)?:
+            RoomNoticeBlock(notice: notice)
         case .form(let form)?:
             RoomFormBlock(form: form, callbacks: callbacks)
         case .choice(let choice)?:
@@ -97,6 +103,8 @@ struct RoomBlockView: View {
             NoteEditorCanvasView(editor: editor, onTap: callbacks.tap, onCanvas: callbacks.canvas)
         case .chart(let chart)?:
             ChartCanvasView(chart: chart, onCanvas: callbacks.canvas)
+        case .photoCrop(let crop)?:
+            PhotoCropCanvasView(crop: crop, callbacks: callbacks)
         case .lockerCode(let code)?:
             RoomLockerCodeBlock(code: code, onTap: callbacks.tap)
         case .chatThread(let thread)?:
@@ -164,6 +172,12 @@ struct RoomMarkView: View {
             KitTile(iconKey: glyph.icon, size: size, fill: fill)
         case .thumb(let thumb)?:
             RoomThumbMark(thumb: thumb, size: size)
+        case .dot(let dot)?:
+            Circle()
+                .fill(KitHue.color(dot.hueKey, scheme: scheme) ?? Surface.border)
+                .frame(width: 12, height: 12)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
         case .initials(let initials)?:
             let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
             let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile
@@ -584,12 +598,17 @@ struct RoomRowBlock: View {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
                     if !row.trailing.isEmpty {
                         Text(row.trailing)
-                            .centraidType("smallStrong")
+                            .centraidType(row.trailingFigure ? "smallStrong" : "small")
                             .monospacedDigit()
                             .foregroundStyle(
                                 row.dimmed
                                     ? Surface.meta
-                                    : RoomToneStyle.color(row.trailingTone, scheme: scheme, accent: accent)
+                                    : RoomToneStyle.color(
+                                        row.trailingTone,
+                                        scheme: scheme,
+                                        accent: accent,
+                                        neutral: row.trailingFigure ? Surface.ink : Surface.meta
+                                    )
                             )
                             .kitLineLimit(1, wide: 2)
                     }
@@ -601,6 +620,15 @@ struct RoomRowBlock: View {
                         }
                     }
                 }
+            }
+            if row.hasToggle {
+                Toggle(
+                    row.title,
+                    isOn: Binding(get: { row.toggle.on }, set: { _ in onTap(row.selectorID) })
+                )
+                .labelsHidden()
+                .tint(accent.fill)
+                .accessibilityIdentifier("\(row.selectorID)-toggle")
             }
             if row.selected {
                 CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
@@ -691,6 +719,8 @@ struct RoomFactsBlock: View {
     let facts: Centraid_Core_V1_RoomFacts
     let onTap: (String) -> Void
 
+    @Environment(\.appAccent) private var accent
+
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(facts.facts.enumerated()), id: \.offset) { index, fact in
@@ -724,7 +754,79 @@ struct RoomFactsBlock: View {
         }
     }
 
+    @ViewBuilder
+    private func factKeys(_ fact: Centraid_Core_V1_RoomFact) -> some View {
+        if !fact.revealSelectorID.isEmpty {
+            // A revealed value carries its Hide in `reveal_selector_id`.
+            KitIconKey(
+                iconKey: fact.sealed ? "Eye" : "EyeOff",
+                label: fact.sealed ? KitWords.reveal(label: fact.label) : KitWords.hide(label: fact.label),
+                identifier: fact.revealSelectorID,
+                action: { onTap(fact.revealSelectorID) }
+            )
+        }
+        if !fact.copySelectorID.isEmpty {
+            KitIconKey(
+                iconKey: "Copy",
+                label: KitWords.copy(label: fact.label),
+                identifier: fact.copySelectorID,
+                action: { onTap(fact.copySelectorID) }
+            )
+        }
+    }
+
+    @ViewBuilder
     private func factRow(_ fact: Centraid_Core_V1_RoomFact) -> some View {
+        if facts.inline {
+            inlineFactRow(fact)
+        } else {
+            stackedFactRow(fact)
+        }
+    }
+
+    @ViewBuilder
+    private func inlineFactRow(_ fact: Centraid_Core_V1_RoomFact) -> some View {
+        if fact.value.isEmpty, !fact.openSelectorID.isEmpty {
+            Button { onTap(fact.openSelectorID) } label: {
+                HStack(spacing: 10) {
+                    CentraidIconView(iconKey: "OpenExternal", tint: accent.text, size: 18)
+                    Text(fact.label)
+                        .kitType(.row)
+                        .foregroundStyle(accent.text)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isLink)
+            .accessibilityIdentifier(fact.openSelectorID)
+        } else {
+            HStack(spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(fact.label)
+                        .kitType(.row)
+                        .foregroundStyle(Surface.ink)
+                    Spacer(minLength: 8)
+                    Text(fact.value)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .monospacedDigit()
+                        .multilineTextAlignment(.trailing)
+                        .privacySensitive(fact.kind == .secret || fact.sealed)
+                }
+                .accessibilityElement(children: .combine)
+                factKeys(fact)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+        }
+    }
+
+    private func stackedFactRow(_ fact: Centraid_Core_V1_RoomFact) -> some View {
         HStack(spacing: 10) {
             Group {
                 if fact.openSelectorID.isEmpty {
@@ -735,22 +837,7 @@ struct RoomFactsBlock: View {
                 }
             }
             Spacer(minLength: 0)
-            if fact.sealed, !fact.revealSelectorID.isEmpty {
-                KitIconKey(
-                    iconKey: "Eye",
-                    label: KitWords.reveal(label: fact.label),
-                    identifier: fact.revealSelectorID,
-                    action: { onTap(fact.revealSelectorID) }
-                )
-            }
-            if !fact.copySelectorID.isEmpty {
-                KitIconKey(
-                    iconKey: "Copy",
-                    label: KitWords.copy(label: fact.label),
-                    identifier: fact.copySelectorID,
-                    action: { onTap(fact.copySelectorID) }
-                )
-            }
+            factKeys(fact)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -829,6 +916,34 @@ struct RoomChoiceBlock: View {
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                 }
 
+            case .swatches:
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(choice.options, id: \.id) { option in
+                        RoomSwatch(
+                            option: option,
+                            identifier: "\(choice.selectorID)-\(option.id)",
+                            action: { pick(option.id) }
+                        )
+                    }
+                }
+                .padding(14)
+                .kitCard()
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+
+            case .glyphs:
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(choice.options, id: \.id) { option in
+                        RoomGlyphTile(
+                            option: option,
+                            identifier: "\(choice.selectorID)-\(option.id.isEmpty ? "none" : option.id)",
+                            action: { pick(option.id) }
+                        )
+                    }
+                }
+                .padding(14)
+                .kitCard()
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+
             case .list, .unspecified, .UNRECOGNIZED:
                 VStack(spacing: 0) {
                     ForEach(choice.options, id: \.id) { option in
@@ -853,6 +968,69 @@ struct RoomChoiceBlock: View {
     }
 }
 
+/// A colour dot (ListStyle): the option's id is the colour key; the chosen one wears a ring.
+private struct RoomSwatch: View {
+    let option: Centraid_Core_V1_RoomOption
+    let identifier: String
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let fill = KitHue.color(option.id, scheme: scheme) ?? Surface.border
+        Button(action: action) {
+            Circle()
+                .fill(fill)
+                .frame(width: 30, height: 30)
+                .padding(4)
+                .overlay {
+                    if option.selected {
+                        Circle().strokeBorder(fill, lineWidth: 2)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.label)
+        .accessibilityAddTraits(option.selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// A glyph tile (ListStyle): the option's id is the icon key; the empty id is "None", in words.
+private struct RoomGlyphTile: View {
+    let option: Centraid_Core_V1_RoomOption
+    let identifier: String
+    let action: () -> Void
+
+    @Environment(\.appAccent) private var accent
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        Button(action: action) {
+            Group {
+                if option.id.isEmpty {
+                    Text(option.label)
+                        .kitType(.meta)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(option.selected ? accent.onFill : Surface.ink)
+                } else {
+                    CentraidIconView(iconKey: option.id, tint: option.selected ? accent.onFill : Surface.ink, size: 20)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .background(option.selected ? accent.fill : Surface.fill, in: shape)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.label)
+        .accessibilityAddTraits(option.selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
 // MARK: - Figure
 
 struct RoomFigureBlock: View {
@@ -869,10 +1047,12 @@ struct RoomFigureBlock: View {
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
             }
-            Text(figure.value)
-                .kitType(.title)
-                .monospacedDigit()
-                .foregroundStyle(RoomToneStyle.color(figure.tone, scheme: scheme, accent: accent))
+            if !figure.value.isEmpty {
+                Text(figure.value)
+                    .kitType(.title)
+                    .monospacedDigit()
+                    .foregroundStyle(RoomToneStyle.color(figure.tone, scheme: scheme, accent: accent))
+            }
             if figure.hasPlanBp {
                 RoomFigurePlanBar(planBP: figure.planBp, paceBP: figure.hasPaceBp ? figure.paceBp : nil)
                     .padding(.top, 6)
@@ -891,8 +1071,10 @@ struct RoomFigureBlock: View {
                 }
             }
             if !figure.columns.isEmpty {
-                KitHairline(inset: 0)
-                    .padding(.top, 8)
+                if !figure.value.isEmpty || !figure.label.isEmpty {
+                    KitHairline(inset: 0)
+                        .padding(.top, 8)
+                }
                 HStack(alignment: .top, spacing: 8) {
                     ForEach(Array(figure.columns.enumerated()), id: \.offset) { _, column in
                         VStack(alignment: .leading, spacing: 2) {

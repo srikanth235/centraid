@@ -215,6 +215,12 @@ impl Field {
     }
 
     #[must_use]
+    pub fn note(mut self, note: &str) -> Self {
+        self.0.note = note.to_owned();
+        self
+    }
+
+    #[must_use]
     pub fn error(mut self, error: &str) -> Self {
         self.0.error = error.to_owned();
         self

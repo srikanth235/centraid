@@ -486,7 +486,7 @@ struct CalendarGridCanvasView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
-                        item.needsReply ? StateColor.amber.text : Color.clear,
+                        item.tentative ? StateColor.amber.text : Color.clear,
                         style: StrokeStyle(lineWidth: 1, dash: [3, 2])
                     )
             )
@@ -722,10 +722,10 @@ struct CalendarGridCanvasView: View {
         .frame(height: CalendarGridMath.totalGridHeight)
     }
 
-    /// An event is a tinted block with its calendar's bar. A reminder, and a tentative event (the
-    /// `needsReply` flag, which since ruling O-10 carries only that), is a dashed amber outline.
+    /// An event is a tinted block with its calendar's bar. A reminder, and a tentative event, is a
+    /// dashed amber outline.
     private func timedItemBlock(item: Centraid_Core_V1_RoomCalendarItem, compact: Bool) -> some View {
-        let dashed = item.kind == .task || item.needsReply
+        let dashed = item.kind == .task || item.tentative
         let color = dashed && item.hueKey.isEmpty
             ? StateColor.amber.text
             : CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent)

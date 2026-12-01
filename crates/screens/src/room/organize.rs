@@ -263,7 +263,7 @@ impl RoomScreen for Organizer {
             let mut tag_rows: Vec<wire::RoomBlock> = tags
                 .into_iter()
                 .map(|tag| {
-                    blocks::row(
+                    let row = blocks::row(
                         &mut b.sel,
                         &format!("organize/tag/{}", tag.id),
                         &tag.title,
@@ -271,7 +271,11 @@ impl RoomScreen for Organizer {
                             "tag.add",
                             json!({ "ids": &self.ids, "label": tag.title }),
                         )),
-                    )
+                    );
+                    match tag.color.as_deref().filter(|color| !color.is_empty()) {
+                        Some(color) => row.mark(blocks::dot_mark(color)),
+                        None => row,
+                    }
                     .into_block()
                 })
                 .collect();

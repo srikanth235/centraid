@@ -106,9 +106,8 @@ struct KitLink: View {
     @Environment(\.appAccent) private var accent
 
     var body: some View {
-        // A link inside an app's place is the page's ink, never the app's hue (O-1, W-3); the
-        // shell's links keep the link blue.
-        let ink = tint ?? (accent.appId.isEmpty ? Theme.color("link", scheme) : Surface.ink)
+        // A link takes the current app's accent (owner ruling 2026-12-01); the shell's keep the link blue.
+        let ink = tint ?? (accent.appId.isEmpty ? Theme.color("link", scheme) : accent.text)
         Button(action: action) {
             Text(label)
                 .centraidType(dense ? "annotLabelOn" : "smallStrong")
@@ -133,6 +132,7 @@ struct KitChipFace: View {
     var count: String = ""
     let selected: Bool
     var chevron: Bool = false
+    var trailingIcon: String = ""
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
@@ -160,6 +160,9 @@ struct KitChipFace: View {
             }
             if chevron {
                 CentraidIconView(iconKey: "ChevronDown", tint: ink, size: 10)
+            }
+            if !trailingIcon.isEmpty {
+                CentraidIconView(iconKey: trailingIcon, tint: faint, size: 10)
             }
         }
         .padding(.horizontal, 12)
@@ -476,11 +479,25 @@ struct KitSpinner: View {
 
     @Environment(\.colorScheme) private var scheme
 
+    @Environment(\.appAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var turning = false
+
     var body: some View {
         HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
-                .tint(Theme.color("textSoft", scheme))
+            ZStack {
+                Circle().stroke(Surface.border, lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: 0.25)
+                    .stroke(accent.fill, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(turning ? 360 : 0))
+                    .animation(
+                        reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false),
+                        value: turning
+                    )
+            }
+            .frame(width: 20, height: 20)
+            .onAppear { turning = true }
             if !label.isEmpty {
                 Text(label)
                     .centraidType("small")

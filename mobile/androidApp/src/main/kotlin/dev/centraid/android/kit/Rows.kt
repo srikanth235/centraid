@@ -271,6 +271,7 @@ public fun StatusChipView(chip: RoomChip, modifier: Modifier = Modifier) {
     when (chip.tone) {
         RoomTone.ROOM_TONE_SEAM, RoomTone.ROOM_TONE_WARNING -> KitBadge(chip.label, StateColor.Amber, tagged)
         RoomTone.ROOM_TONE_NET -> KitBadge(chip.label, StateColor.Green, tagged)
+        RoomTone.ROOM_TONE_ALERT -> KitBadge(chip.label, StateColor.Red, tagged)
         RoomTone.ROOM_TONE_ACCENT -> {
             val accent = appAccent()
             KitText(

@@ -687,7 +687,7 @@ fn roster_row(
     if folded.overdue_by.is_some() && !my_card {
         row = row.chip(blocks::chip(
             &words::overdue_chip(EN),
-            wire::RoomTone::Warning,
+            wire::RoomTone::Alert,
         ));
     }
     if !selecting {

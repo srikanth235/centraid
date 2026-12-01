@@ -8,6 +8,17 @@ struct RoomTextSync: Equatable, Sendable {
         return lastSentSeq
     }
 
+    /// A field drawn again (a new view, the same field) carries on after the edits the core took,
+    /// or the core reads each keystroke as stale until the count catches up and drops it.
+    mutating func resume(after acceptedSeq: UInt64) {
+        lastSentSeq = max(lastSentSeq, acceptedSeq)
+    }
+
+    /// The field now shows what the core holds and nothing is in flight: no edit to send.
+    func isEcho(_ value: String, remoteValue: String, acceptedSeq: UInt64) -> Bool {
+        value == remoteValue && acceptedSeq >= lastSentSeq
+    }
+
     func shouldAdopt(remoteValue: String, acceptedSeq: UInt64, localText: String) -> Bool {
         remoteValue != localText && acceptedSeq >= lastSentSeq
     }
@@ -26,6 +37,7 @@ struct RoomTextField: View {
     let selectorID: String
     let label: String
     let hint: String
+    var note: String = ""
     let error: String
     let focusedOnAppear: Bool
     let text: Centraid_Core_V1_RoomText
@@ -83,9 +95,15 @@ struct RoomTextField: View {
                 Text(error)
                     .kitType(.meta)
                     .foregroundStyle(StateColor.red.text)
+            } else if !note.isEmpty, !typed.isEmpty {
+                Text(note)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .accessibilityIdentifier("\(selectorID)-note")
             }
         }
         .onAppear {
+            sync.resume(after: text.acceptedSeq)
             typed = text.value
             if focusedOnAppear { isFocused = true }
         }
@@ -95,6 +113,7 @@ struct RoomTextField: View {
                 typed = limited
                 return
             }
+            if sync.isEcho(limited, remoteValue: text.value, acceptedSeq: text.acceptedSeq) { return }
             let seq = sync.nextSeq()
             onEdit(seq, limited)
         }
@@ -118,7 +137,13 @@ struct RoomTextField: View {
         switch text.kind {
         case .paragraph:
             TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
-                .lineLimit(3...10)
+                .lineLimit(3...)
+        case .source:
+            TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
+                .lineLimit(6...)
+                .font(.system(.body, design: .monospaced))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
         case .email:
             TextField("", text: $typed, prompt: accessiblePrompt)
                 .keyboardType(.emailAddress)

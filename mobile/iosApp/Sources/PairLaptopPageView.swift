@@ -62,7 +62,7 @@ struct PairLaptopPageView: View {
                     size: 28
                 )
                 .kitScaledSquare(64, relativeTo: .title)
-                .background(AppAccent.shell.fill.opacity(0.14), in: RoundedRectangle(cornerRadius: Theme.radius("lg", scheme), style: .continuous))
+                .background(AppAccent.shell.wash(dark: scheme == .dark), in: RoundedRectangle(cornerRadius: Theme.radius("lg", scheme), style: .continuous))
                 .accessibilityHidden(true)
                 WordsHead(title: state.title, lead: state.body, centered: true)
             }

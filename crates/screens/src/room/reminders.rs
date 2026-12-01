@@ -1208,7 +1208,7 @@ fn quick_add(b: &mut Build<'_>) -> wire::RoomBlock {
     .hint(&words::add_task(EN));
     let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
     if let Some((_, _, iso)) = extract_typed_date(&typed, &today, &tomorrow) {
-        field = field.hint(&fill(
+        field = field.note(&fill(
             &words::quick_add_preview(EN),
             &[("date", &civil::short_day(EN, &iso))],
         ));
@@ -1951,7 +1951,7 @@ impl RoomScreen for ListStyleForm {
             &mut b.sel,
             "color",
             &words::field_color(EN),
-            wire::RoomChoiceStyle::Chips,
+            wire::RoomChoiceStyle::Swatches,
             LIST_COLORS
                 .iter()
                 .map(|(key, label)| blocks::option(key, &label(EN), self.color == *key))
@@ -1971,7 +1971,7 @@ impl RoomScreen for ListStyleForm {
             &mut b.sel,
             "glyph",
             &words::field_icon(EN),
-            wire::RoomChoiceStyle::Chips,
+            wire::RoomChoiceStyle::Glyphs,
             icons,
         );
         let save_label = if self.editing.is_some() {
@@ -2486,14 +2486,7 @@ impl RoomScreen for TaskDetailRoom {
                 &words::row_star(EN),
                 Handler::Act(star_act.clone()),
             )
-            .trailing(
-                &if starred {
-                    words::star_on(EN)
-                } else {
-                    words::star_off(EN)
-                },
-                wire::RoomTone::Neutral,
-            )
+            .toggle(starred)
             .mark(blocks::glyph_mark("Star", "amber"))
             .into_block(),
         );
@@ -3637,7 +3630,7 @@ impl RoomScreen for TaskForm {
         if self.preview_confirm
             && let Some(date) = b.ui.fields.value("due")
         {
-            title = title.hint(&fill(&words::quick_add_preview(EN), &[("date", date)]));
+            title = title.note(&fill(&words::quick_add_preview(EN), &[("date", date)]));
         }
         if let Some(err) = &self.title_error {
             title = title.error(err);

@@ -17,6 +17,7 @@ room app_place key="everything"
             item "Star" #row/1/star
             item "Select" #row/1/select
       row #row/2 "Pending one" dimmed pending
+      row #row/3 "Work" mark=dot:petrol
     facts
       fact "Phone" "555 0100" kind=phone open=#fact/phone/open copy=#fact/phone/copy
       fact "Password" kind=secret sealed reveal=#fact/pw/reveal
@@ -110,6 +111,10 @@ room app_place key="everything"
       shelf "Summer" count="48" sym="Layers" #shelf/summer
     health_metrics
       metric "Steps" when="So far today" value="9,108" unit="steps" typical="Above your typical 6,900–8,100" good wide spark=5000,-1,10000 sym="Footprints" #metric/steps
+    tags #tags "Lisbon" a11y="Tags: Lisbon"
+      add "Add a tag" sym="Plus" #tags/add
+    notice #notice app="reminders" sym="Bell" source="Centraid · now" "Pay rent" body="Due today, 09:00"
+    photo_crop #crop aspect=1500 crop=0,0,1000,1000
   status "Done" action="Undo" #status/undo
   search placeholder="Search" #search
   selection

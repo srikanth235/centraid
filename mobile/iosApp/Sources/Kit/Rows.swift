@@ -80,6 +80,22 @@ extension KitHue {
     /// The colour a glyph, thumb or mark wears: an app's own accent, else a wheel role.
     static func color(_ key: String, scheme: ColorScheme) -> Color? {
         if let app = appId(key) { return AppAccent(app).fill }
+        if let list = listColor(key) { return list }
         return role(key).map { Theme.color($0, scheme) }
+    }
+
+    /// A list's own colour key (Reminders lists, Calendar calendars, Money categories).
+    static func listColor(_ key: String) -> Color? {
+        switch key.lowercased() {
+        case "blue": Color(CentraidAsset.listBlue)
+        case "graphite": Color(CentraidAsset.listGraphite)
+        case "indigo": Color(CentraidAsset.listIndigo)
+        case "mustard": Color(CentraidAsset.listMustard)
+        case "orchid": Color(CentraidAsset.listOrchid)
+        case "petrol": Color(CentraidAsset.listPetrol)
+        case "raspberry": Color(CentraidAsset.listRaspberry)
+        case "violet": Color(CentraidAsset.listViolet)
+        default: nil
+        }
     }
 }

@@ -266,12 +266,14 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
         }
     }
     if let Some(filter) = &header.filter {
+        let chip = filter.chip.as_ref().map_or("", |chip| chip.label.as_str());
         out.line(
             2,
             "filter",
             &[
                 ("filtering", flag(filter.filtering)),
                 ("clear", sel(&filter.clear_selector_id)),
+                ("chip", q(chip)),
             ],
         );
         if let Some(menu) = &filter.menu {
@@ -382,6 +384,7 @@ fn mark_of(mark: Option<&wire::RoomMark>) -> String {
     match mark.and_then(|mark| mark.kind.as_ref()) {
         Some(wire::room_mark::Kind::Glyph(glyph)) => format!("glyph:{}", glyph.icon),
         Some(wire::room_mark::Kind::Thumb(thumb)) => format!("thumb:{}", thumb.r#ref),
+        Some(wire::room_mark::Kind::Dot(dot)) => format!("dot:{}", dot.hue_key),
         Some(wire::room_mark::Kind::Initials(initials)) => format!(
             "initials:{}{}{}",
             initials.text,
@@ -521,6 +524,13 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("snippet", q(&row.snippet)),
             ("meta", q(&row.meta)),
             ("trailing", trailing),
+            (
+                "toggle",
+                row.toggle
+                    .as_ref()
+                    .map(|toggle| if toggle.on { "on" } else { "off" }.to_owned())
+                    .unwrap_or_default(),
+            ),
             ("chips", chips_of(&row.chips)),
             ("mark", mark_of(row.mark.as_ref())),
             ("a11y", q(&row.a11y_label)),
@@ -598,7 +608,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::Row(row) => row_of(out, depth, row, "row"),
         B::Facts(facts) => {
-            out.line(depth, "facts", &[]);
+            out.line(depth, "facts", &[("inline", flag(facts.inline))]);
             for fact in &facts.facts {
                 let kind = wire::RoomFactKind::try_from(fact.kind)
                     .map(|kind| lower(kind.as_str_name(), "ROOM_FACT_KIND_"))
@@ -764,6 +774,35 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("", sel(&card.selector_id)),
                     ],
                 );
+            }
+        }
+        B::Notice(notice) => {
+            let glyph = q(&notice.icon);
+            out.line(
+                depth,
+                "notice",
+                &[
+                    ("", sel(&notice.selector_id)),
+                    ("app", q(&notice.app_id)),
+                    ("sym", glyph),
+                    ("source", q(&notice.source)),
+                    ("", q(&notice.title)),
+                    ("body", q(&notice.body)),
+                ],
+            );
+        }
+        B::Tags(tags) => {
+            out.line(
+                depth,
+                "tags",
+                &[
+                    ("", sel(&tags.selector_id)),
+                    ("", chips_of(&tags.chips)),
+                    ("a11y", q(&tags.a11y_label)),
+                ],
+            );
+            if let Some(add) = &tags.add {
+                action_of(out, depth + 1, "add", add);
             }
         }
         B::PhotoShelves(strip) => {
@@ -1141,7 +1180,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ("all_day", flag(item.all_day)),
                             ("done", flag(item.done)),
                             ("overdue", flag(item.overdue)),
-                            ("needs_reply", flag(item.needs_reply)),
+                            ("tentative", flag(item.tentative)),
                             ("start", num(item.start_minute)),
                             ("end", num(item.end_minute)),
                             ("hue", q(&item.hue_key)),
@@ -1285,6 +1324,37 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             for asset in &editor.assets {
                 media_of(out, depth + 1, asset);
             }
+        }
+        B::PhotoCrop(crop) => {
+            let photo = crop
+                .photo
+                .as_ref()
+                .map(|thumb| thumb.r#ref.clone())
+                .unwrap_or_default();
+            out.line(
+                depth,
+                "photo_crop",
+                &[
+                    ("", sel(&crop.selector_id)),
+                    ("photo", q(&photo)),
+                    ("aspect", num(crop.aspect_milli)),
+                    ("quarters", num(crop.quarters)),
+                    ("flip", flag(crop.flip_horizontal)),
+                    (
+                        "crop",
+                        format!(
+                            "{},{},{},{}",
+                            crop.crop_x_milli,
+                            crop.crop_y_milli,
+                            crop.crop_w_milli,
+                            crop.crop_h_milli
+                        ),
+                    ),
+                    ("straighten", num(crop.straighten)),
+                    ("hint", q(&crop.hint)),
+                    ("slider", q(&crop.straighten_label)),
+                ],
+            );
         }
         B::Chart(chart) => {
             out.line(
@@ -1512,6 +1582,7 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
             ("", q(&field.label)),
             ("", value),
             ("hint", q(&field.hint)),
+            ("note", q(&field.note)),
             ("error", q(&field.error)),
             ("required", flag(field.required)),
             ("focused", flag(field.focused)),

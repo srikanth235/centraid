@@ -969,7 +969,7 @@ private fun CalendarTimedBlock(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!compact && !isShort && item.needs_reply) {
+            if (!compact && !isShort && item.tentative) {
                 KitBadge(label = KitWords.CALENDAR_STATE_TENTATIVE, state = StateColor.Amber)
             }
         }
@@ -1012,7 +1012,7 @@ private fun CalendarAllDayChip(
             ),
             color = if (item.done) Surface.meta else Surface.ink,
         )
-        if (item.needs_reply) {
+        if (item.tentative) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(StateColor.Amber.fill))
         }
     }
@@ -1101,7 +1101,7 @@ private fun CalendarItemRow(
         }
         if (item.overdue && !item.done) {
             KitBadge(label = KitWords.CALENDAR_STATE_OVERDUE, state = StateColor.Red)
-        } else if (item.needs_reply) {
+        } else if (item.tentative) {
             KitBadge(label = KitWords.CALENDAR_STATE_TENTATIVE, state = StateColor.Amber)
         }
     }

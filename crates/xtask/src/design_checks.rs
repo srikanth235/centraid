@@ -4,7 +4,7 @@
 //! the rest of the TypeScript design pipeline. Its `native-emission`,
 //! `icons-contract`, `identity` and `native-contract` tests carried guarantees
 //! that the Rust generator does not give by construction; the ones that are not
-//! already a rule in `centraid_design::tokens::Tokens::validate` (all 55 roles
+//! already a rule in `centraid_design::tokens::Tokens::validate` (all 56 roles
 //! in both schemes, well-formed hex, the contrast floors), in `design_words`
 //! (the kit's words are read from `strings/shared.rs` at emit time and the drift
 //! check compares the result), in `crates/design/src/lib.rs` (the identity

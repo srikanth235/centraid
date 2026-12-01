@@ -32,7 +32,7 @@ struct RoomHostView: View {
             if let shown = store.sheet {
                 RoomView(shown: shown, store: store)
                     .id(shown.instance)
-                    .modifier(RoutedSheetDetents(fits: shown.room.isStandaloneConfirm))
+                    .modifier(RoutedSheetDetents(fits: shown.room.isStandaloneConfirm || shown.room.isCompactSheet))
                     .presentationDragIndicator(.visible)
                     .sheetPageGround()
                     .kitRootTint()
@@ -92,12 +92,16 @@ struct RoomView: View {
         }
         guard titleInContent else { return nil }
         let title = heroFirst ? "" : room.header.title
-        guard !title.isEmpty || !room.header.subtitle.isEmpty else { return nil }
+        let chip = room.header.filter.hasChip
+        guard !title.isEmpty || !room.header.subtitle.isEmpty || chip else { return nil }
         return AnyView(
             VStack(alignment: .leading, spacing: 0) {
                 KitHeader(title: title)
                 if !room.header.subtitle.isEmpty {
                     RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
+                }
+                if chip {
+                    RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
                 }
             }
         )
@@ -161,6 +165,10 @@ struct RoomView: View {
         VStack(spacing: 0) {
             if room.hasHeader, !lockedUp, !titleInContent, !room.header.subtitle.isEmpty {
                 RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
+                    .readableColumn(readable, alignment: .leading)
+            }
+            if room.hasHeader, !lockedUp, !titleInContent, room.header.filter.hasChip {
+                RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
             if room.hasSearch, room.search.open {
@@ -256,7 +264,12 @@ struct RoomView: View {
                             .accessibilityAddTraits(.isHeader)
                     }
                     Spacer(minLength: 0)
-                    if room.hasHeader, room.header.hasBack {
+                    if room.hasHeader {
+                        ForEach(Array(room.header.keys.enumerated()), id: \.offset) { _, key in
+                            RoomHeaderKeyView(key: key, onTap: callbacks.tap)
+                        }
+                    }
+                    if room.hasHeader, room.header.hasBack, !room.header.keys.contains(where: { $0.role == .verb }) {
                         KitIconKey(
                             iconKey: "X",
                             label: room.header.back.label.isEmpty ? KitWords.DISMISS : room.header.back.label,
@@ -270,15 +283,23 @@ struct RoomView: View {
                 .padding(.bottom, 8)
             }
 
-            roomBodyContent(readable: false)
-                .environment(\.saveInHeader, headerSave != nil)
+            if room.isCompactSheet, case .ready(let ready)? = room.state {
+                ForEach(Array(ready.blocks.enumerated()), id: \.offset) { _, block in
+                    RoomBlockView(block: block, callbacks: callbacks)
+                }
+            } else {
+                roomBodyContent(readable: false)
+                    .environment(\.saveInHeader, headerSave != nil)
+            }
 
             if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
                 RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
                     .padding(.bottom, 12)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.bottom, room.isCompactSheet ? 12 : 0)
+        .frame(maxWidth: .infinity, maxHeight: room.isCompactSheet ? nil : .infinity, alignment: .top)
+        .modifier(CompactSheetFit(on: room.isCompactSheet))
     }
 
     private var hasStandaloneConfirm: Bool { room.isStandaloneConfirm }
@@ -451,7 +472,7 @@ private struct RoomReadyContent: View {
             case .calendarGrid(let grid)?:
                 // List view draws its days as the room's own sections, which must scroll with it.
                 return grid.view != .list
-            case .photoGrid?, .noteEditor?, .chart?, .chatThread?:
+            case .photoGrid?, .noteEditor?, .chart?, .photoCrop?, .chatThread?:
                 return true
             default:
                 return false
@@ -571,6 +592,26 @@ private struct RoomSubtitleBar: View {
                 .accessibilityLabel(KitWords.DISMISS)
                 .accessibilityIdentifier(header.subtitleClearSelectorID)
             }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.bottom, 6)
+    }
+}
+
+/// The active funnel filters as one selected chip; its ✕ clears them.
+private struct RoomFilterChipBar: View {
+    let chip: Centraid_Core_V1_RoomChip
+    let onTap: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { onTap(chip.removeSelectorID) } label: {
+                KitChipFace(label: chip.label, selected: true, trailingIcon: "X")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(KitWords.removeChip(label: chip.label))
+            .accessibilityIdentifier(chip.removeSelectorID)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
@@ -990,6 +1031,42 @@ extension Centraid_Core_V1_Room {
             return false
         }
         return true
+    }
+}
+
+extension Centraid_Core_V1_Room {
+    /// A sheet of a sentence and a row or two ("No note called …" / Create note): it takes the
+    /// height of its words rather than half the screen.
+    var isCompactSheet: Bool {
+        guard kind == .sheet, case .ready(let ready)? = state,
+              (1...3).contains(ready.blocks.count) else { return false }
+        return ready.blocks.allSatisfy { block in
+            switch block.kind {
+            case .prose?, .row?, .facts?, .empty?: true
+            default: false
+            }
+        }
+    }
+}
+
+/// THE COMPACT SHEET'S ONE DETENT: its measured height, scrolling inside when it is taller.
+private struct CompactSheetFit: ViewModifier {
+    let on: Bool
+    @State private var natural: CGFloat = 0
+    @State private var floor: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if on {
+            ScrollView {
+                content
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { floor = $0 }
+            .presentationDetents(natural > 0 ? [.height(natural + floor)] : [.medium])
+        } else {
+            content
+        }
     }
 }
 

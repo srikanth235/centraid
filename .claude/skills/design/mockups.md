@@ -41,7 +41,7 @@ A screen board uses it with a marker on its own line:
 `cargo xtask design` fills the region between the markers with the variant, indented to the marker, and puts each `tN="…"` into the element with `data-slot="tN"`. A part with one variant needs no `variant`. Parts may nest; a cycle is an error. The text of a slot has no `"` and no line break.
 
 - Change a block by editing its variant in the part file, then run the generator. A region edited inside a board fails the check, and the message names the part file.
-- A block gets a part board when it is a `RoomBlock`, a room slot (header, band, status line, filter, search, selection) or one of the four canvases ([app-plane](../change/app-plane.md)). A block no board draws is drawn on its part board first.
+- A block gets a part board when it is a `RoomBlock`, a room slot (header, band, status line, filter, search, selection) or one of the five canvases ([app-plane](../change/app-plane.md)). A block no board draws is drawn on its part board first.
 - Whitespace inside a variant is content when the text wraps (`white-space: pre-wrap`); such a block is left in its board.
 
 ## Links

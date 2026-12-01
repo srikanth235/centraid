@@ -167,8 +167,6 @@ catalog! {
     plain row_star = ("Star", "Star");
     plain row_tags = ("Tags", "Tags");
     plain date_overdue = ("{date} · overdue", "{date} · overdue");
-    plain star_on = ("On", "On");
-    plain star_off = ("Off", "Off");
     plain field_color = ("Color", "Color");
     plain field_icon = ("Icon", "Icon");
     plain icon_none = ("No icon", "No icon");

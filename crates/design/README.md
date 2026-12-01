@@ -8,7 +8,7 @@ Two jobs. Both are pure data and arithmetic, and neither touches TypeScript ([#1
 
 | Check | Why |
 | --- | --- |
-| every one of the 55 native roles is in both schemes, and the schemes name the same set | the shells look roles up by string; a dropped role is a silent fallback |
+| every one of the 56 native roles is in both schemes, and the schemes name the same set | the shells look roles up by string; a dropped role is a silent fallback |
 | every colour is `#RRGGBB` (a role may also be `rgba(…)` or a CSS shadow) | a typo must not reach a `Color(0x…)` literal |
 | every app and state has `light`, `dark_fill` and `dark_text` | dark is designed, not inverted |
 | app and state colours reach 4.5:1 as text on the light page; dark text values reach 4.5:1 on the dark card; white glyphs reach 4.5:1 on each dark fill | accessibility: text 4.5:1 |

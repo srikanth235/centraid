@@ -17,7 +17,7 @@ room pushed_page key="reminders/task/01900000-0000-7000-8000-000000000202"
       row #when/repeat "Repeat" trailing="Never" mark=glyph:Repeat
     section #section/organisation "Organisation"
       row #organise/list "List" trailing="Work" mark=glyph:List
-      row #organise/star "Star" trailing="On" mark=glyph:Star
+      row #organise/star "Star" toggle=on mark=glyph:Star
       row #organise/priority "Priority" trailing="High" mark=glyph:Flag
     section #section/subtasks "Subtasks"
       trailing "Add subtask" sym="Plus" #subtasks/add

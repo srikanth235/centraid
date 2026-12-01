@@ -35,6 +35,19 @@ struct RoomFieldView: View {
 
     @State private var seq: UInt64 = 0
 
+    /// A switch or a choice has no placeholder to carry its hint, so it is a line under it.
+    @ViewBuilder
+    private var fieldHint: some View {
+        if !field.hint.isEmpty {
+            Text(field.hint)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .accessibilityIdentifier("\(field.selectorID)-hint")
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             switch field.input {
@@ -43,6 +56,7 @@ struct RoomFieldView: View {
                     selectorID: field.selectorID,
                     label: field.label,
                     hint: field.hint,
+                    note: field.note,
                     error: field.error,
                     focusedOnAppear: field.focused,
                     text: text,
@@ -80,6 +94,7 @@ struct RoomFieldView: View {
 
             case .choice(let choice)?:
                 RoomChoiceBlock(choice: choice, callbacks: callbacks)
+                fieldHint
 
             case .toggle(let toggle)?:
                 Toggle(
@@ -99,6 +114,7 @@ struct RoomFieldView: View {
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .frame(minHeight: CentraidGeometry.targetMinCoarse)
                 .accessibilityIdentifier(field.selectorID)
+                fieldHint
 
             case .item(let pick)?:
                 RoomPickField(
@@ -417,10 +433,12 @@ private struct RoomSecretField: View {
             }
         }
         .onAppear {
+            sync.resume(after: secret.acceptedSeq)
             typed = secret.masked ? "" : secret.value
             if focusedOnAppear { isFocused = true }
         }
         .onChange(of: typed) { _, next in
+            if !secret.masked, sync.isEcho(next, remoteValue: secret.value, acceptedSeq: secret.acceptedSeq) { return }
             let seq = sync.nextSeq()
             onEdit(seq, next)
         }

@@ -217,3 +217,56 @@ fn a_trash_row_draws_its_apps_tile_and_the_count_once() {
     assert!(!row.restore_selector_id.is_empty());
     assert!(!row.purge_selector_id.is_empty());
 }
+
+fn send(handle: &Handle, instance: u64, kind: wire::room_event::Kind) -> Vec<wire::RoomShown> {
+    room_call(
+        handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance,
+            event: Some(wire::RoomEvent { kind: Some(kind) }),
+        }),
+    )
+    .shown
+}
+
+#[test]
+fn a_swiped_away_confirm_closes_in_the_core_and_the_page_under_it_still_goes_back() {
+    let dir = tempfile::tempdir().expect("temporary vault dir");
+    let handle = phone(dir.path());
+    let root = open(&handle, "notes", true);
+    let trash = open(&handle, "notes/trash", false);
+    let confirm = open(&handle, "notes/trash/empty", false);
+    assert!(
+        confirm.room.as_ref().is_some_and(|room| room
+            .header
+            .as_ref()
+            .is_none_or(|header| header.back.is_none())),
+        "the confirm has no back key of its own"
+    );
+
+    let after = send(
+        &handle,
+        confirm.instance,
+        wire::room_event::Kind::Dismissed(wire::RoomDismissed {}),
+    );
+    let under = after.last().expect("the page under the confirm");
+    assert_eq!(under.instance, trash.instance);
+
+    let back = trash
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .and_then(|header| header.back.as_ref())
+        .expect("the trash page's back key")
+        .selector_id
+        .clone();
+    let after = send(
+        &handle,
+        trash.instance,
+        wire::room_event::Kind::Tap(wire::RoomTap { selector_id: back }),
+    );
+    assert_eq!(
+        after.last().map(|shown| shown.instance),
+        Some(root.instance)
+    );
+}

@@ -332,11 +332,9 @@ fn details_list_the_labels_and_offer_to_add_one() {
     let dir = tempfile::tempdir().expect("temporary vault dir");
     let handle = phone(dir.path());
     let bare = open(&handle, &format!("photos/photo/{PHOTO_B}"));
-    let row = details_rows(&bare)
-        .into_iter()
-        .find(|row| row.selector_id.contains("fact/labels"))
-        .expect("the labels row");
-    assert_eq!(row.title, "Add a tag");
+    let tags = details_tags(&bare);
+    assert!(tags.chips.is_empty());
+    assert_eq!(tags.add.as_ref().expect("the add chip").label, "Add a tag");
 
     call(
         &handle,
@@ -345,18 +343,29 @@ fn details_list_the_labels_and_offer_to_add_one() {
         "tag-park",
     );
     let shown = open(&handle, &format!("photos/photo/{PHOTO_A}"));
-    let row = details_rows(&shown)
-        .into_iter()
-        .find(|row| row.selector_id.contains("fact/labels"))
-        .expect("the labels row");
-    assert_eq!(row.title, "park");
-    assert_eq!(row.trailing, "Add a tag");
-    let organize = tap(&handle, shown.instance, &row.selector_id);
+    let tags = details_tags(&shown);
+    let labels: Vec<&str> = tags.chips.iter().map(|chip| chip.label.as_str()).collect();
+    assert_eq!(labels, ["park"]);
+    let add = tags.add.as_ref().expect("the add chip");
+    let organize = tap(&handle, shown.instance, &add.selector_id);
     assert!(
         room(&organize).key.starts_with("organize/"),
         "{}",
         room(&organize).key
     );
+}
+
+fn details_tags(shown: &wire::RoomShown) -> &wire::RoomTags {
+    grid(shown)
+        .and_then(|grid| grid.viewer.as_ref())
+        .expect("the viewer")
+        .details
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Tags(tags)) => Some(tags),
+            _ => None,
+        })
+        .expect("the tags block")
 }
 
 #[test]

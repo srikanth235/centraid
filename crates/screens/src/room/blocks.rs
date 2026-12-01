@@ -28,6 +28,37 @@ pub fn glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     }
 }
 
+/// A notification drawn as the phone shows it: the app's tile, its source, title and body.
+#[must_use]
+pub fn notice(
+    sel: &mut Sel,
+    id: &str,
+    app_id: &str,
+    icon: &str,
+    source: &str,
+    title: &str,
+    body: &str,
+) -> wire::RoomBlock {
+    block(B::Notice(wire::RoomNotice {
+        selector_id: sel.anchor(id),
+        app_id: app_id.to_owned(),
+        icon: icon.to_owned(),
+        source: source.to_owned(),
+        title: title.to_owned(),
+        body: body.to_owned(),
+    }))
+}
+
+/// A colour dot (a tag's colour): `hue_key` is a colour key.
+#[must_use]
+pub fn dot_mark(hue_key: &str) -> wire::RoomMark {
+    wire::RoomMark {
+        kind: Some(wire::room_mark::Kind::Dot(wire::RoomDot {
+            hue_key: hue_key.to_owned(),
+        })),
+    }
+}
+
 #[must_use]
 pub fn initials_mark(text: &str, hue_key: &str, round: bool) -> wire::RoomMark {
     wire::RoomMark {
@@ -307,6 +338,20 @@ impl Row {
         self
     }
 
+    /// A switch at the trailing edge; flipping it is the row's tap.
+    #[must_use]
+    pub fn toggle(mut self, on: bool) -> Self {
+        self.0.toggle = Some(wire::RoomToggle { on });
+        self
+    }
+
+    /// A trailing amount, drawn strong; a plain `trailing` value is drawn as meta.
+    #[must_use]
+    pub fn amount(mut self, text: &str, tone: wire::RoomTone) -> Self {
+        self.0.trailing_figure = true;
+        self.trailing(text, tone)
+    }
+
     #[must_use]
     pub fn chip(mut self, chip: wire::RoomChip) -> Self {
         self.0.chips.push(chip);
@@ -425,7 +470,19 @@ pub fn sealed_fact(sel: &mut Sel, label: &str, id: &str, reveal: Handler) -> wir
 
 #[must_use]
 pub fn facts(facts: Vec<wire::RoomFact>) -> wire::RoomBlock {
-    block(B::Facts(wire::RoomFacts { facts }))
+    block(B::Facts(wire::RoomFacts {
+        facts,
+        ..wire::RoomFacts::default()
+    }))
+}
+
+/// A card of attributes, one line each: the label leading, the value trailing.
+#[must_use]
+pub fn inline_facts(facts: Vec<wire::RoomFact>) -> wire::RoomBlock {
+    block(B::Facts(wire::RoomFacts {
+        facts,
+        inline: true,
+    }))
 }
 
 #[must_use]
@@ -623,6 +680,23 @@ pub fn intro(
 #[must_use]
 pub fn health_metrics(metrics: Vec<wire::RoomHealthMetric>) -> wire::RoomBlock {
     block(B::HealthMetrics(wire::RoomHealthMetrics { metrics }))
+}
+
+/// An item's tags as chips, then the dashed add chip.
+#[must_use]
+pub fn tags(
+    sel: &mut Sel,
+    id: &str,
+    chips: Vec<wire::RoomChip>,
+    add: Option<wire::RoomAction>,
+    a11y_label: &str,
+) -> wire::RoomBlock {
+    block(B::Tags(wire::RoomTags {
+        selector_id: sel.anchor(id),
+        chips,
+        add,
+        a11y_label: a11y_label.to_owned(),
+    }))
 }
 
 /// A strip of photo shelf cards (Collections).
@@ -823,6 +897,11 @@ pub fn calendar_grid(grid: wire::RoomCalendarGrid) -> wire::RoomBlock {
 #[must_use]
 pub fn photo_grid(grid: wire::RoomPhotoGrid) -> wire::RoomBlock {
     block(B::PhotoGrid(grid))
+}
+
+#[must_use]
+pub fn photo_crop(crop: wire::RoomPhotoCrop) -> wire::RoomBlock {
+    block(B::PhotoCrop(crop))
 }
 
 #[must_use]

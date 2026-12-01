@@ -7,15 +7,8 @@ enum CanvasHue {
         scheme: ColorScheme,
         accent: AppAccent
     ) -> Color {
+        if let list = KitHue.listColor(hueKey) { return list }
         switch hueKey.lowercased() {
-        case "blue": return Color(CentraidAsset.listBlue)
-        case "graphite": return Color(CentraidAsset.listGraphite)
-        case "indigo": return Color(CentraidAsset.listIndigo)
-        case "mustard": return Color(CentraidAsset.listMustard)
-        case "orchid": return Color(CentraidAsset.listOrchid)
-        case "petrol": return Color(CentraidAsset.listPetrol)
-        case "raspberry": return Color(CentraidAsset.listRaspberry)
-        case "violet": return Color(CentraidAsset.listViolet)
         case "calendar": return AppAccent("calendar").fill
         case "docs": return AppAccent("docs").fill
         case "health": return AppAccent("health").fill

@@ -1212,6 +1212,7 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
             None => Then::Nothing,
         },
         Some(E::Tap(tap)) => dispatch(entry, &tap.selector_id, &Input::Tap, door),
+        Some(E::Dismissed(_)) => Then::Go(Nav::Pop),
         Some(E::Change(change)) => {
             let input = match &change.value {
                 Some(wire::room_change::Value::Text(text)) => Input::Text(text.clone()),

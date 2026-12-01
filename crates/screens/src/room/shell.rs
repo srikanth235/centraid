@@ -330,11 +330,15 @@ impl ShowDetails {
             .into_iter()
             .enumerate()
             .map(|(n, (title, body))| {
-                blocks::still_row(&mut b.sel, &format!("{id}/{n}"), &title)
-                    .snippet(&settings_words::settings_details_source(EN))
-                    .meta(&body)
-                    .mark(blocks::glyph_mark("Bell", "accent"))
-                    .into_block()
+                blocks::notice(
+                    &mut b.sel,
+                    &format!("{id}/{n}"),
+                    "",
+                    "Bell",
+                    &settings_words::settings_details_source(EN),
+                    &title,
+                    &body,
+                )
             })
             .collect();
         blocks::section(&mut b.sel, id, heading)
@@ -357,6 +361,7 @@ impl RoomScreen for ShowDetails {
             &settings_words::settings_details(EN),
             shown,
         )
+        .hint(&settings_words::settings_details_note(EN))
         .build();
         let on = Self::samples(
             b,
@@ -390,14 +395,12 @@ impl RoomScreen for ShowDetails {
         );
         room(wire::RoomKind::Sheet, SETTINGS_DETAILS)
             .title(&settings_words::settings_notifications(EN))
-            .back(&mut b.sel, &shared::kit_dismiss(EN))
             .ready(vec![
                 form::form(
                     vec![switch],
                     Vec::new(),
                     form::Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
                 ),
-                blocks::prose(&settings_words::settings_details_note(EN)),
                 on,
                 off,
             ])

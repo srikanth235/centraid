@@ -1,5 +1,5 @@
-//! Crop and rotate (PhotoEditor): a plan of ratio, quarter turns and a flip, held here until Save
-//! new photo, which asks the shell to draw the edit from the original and adds what it drew as a
+//! Crop and rotate (PhotoEditor): a plan of ratio, crop, quarter turns, straighten and a flip, held
+//! here until Save new photo, which asks the shell to draw the edit from the original and adds what it drew as a
 //! new photo edited from this one. Nothing is written before that, and the original never is.
 
 use centraid_api_proto::core_v1 as wire;
@@ -47,11 +47,18 @@ impl Ratio {
     }
 }
 
+/// The smallest side a crop keeps, in thousandths of the turned frame.
+const MIN_CROP_MILLI: u32 = 50;
+const MAX_STRAIGHTEN: i32 = 15;
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct Plan {
     ratio: Ratio,
     quarters: u32,
     flip: bool,
+    /// The frame the member dragged or pinched to, in thousandths: left, top, width, height.
+    crop: Option<(u32, u32, u32, u32)>,
+    straighten: i32,
 }
 
 impl Plan {
@@ -59,8 +66,22 @@ impl Plan {
         self != Self::default()
     }
 
-    /// The centred rectangle of the chosen ratio in the turned frame, in thousandths of it.
+    /// A crop the canvas sent, kept inside the turned frame and no smaller than the least side.
+    fn accept(&mut self, crop: &wire::RoomPhotoCropped) {
+        let side = |value: u32| value.clamp(MIN_CROP_MILLI, 1000);
+        let (w, h) = (side(crop.crop_w_milli), side(crop.crop_h_milli));
+        let x = crop.crop_x_milli.min(1000 - w);
+        let y = crop.crop_y_milli.min(1000 - h);
+        self.crop = Some((x, y, w, h));
+        self.straighten = crop.straighten.clamp(-MAX_STRAIGHTEN, MAX_STRAIGHTEN);
+    }
+
+    /// The crop in the turned frame, in thousandths of it: the member's own frame, else the
+    /// centred rectangle of the chosen ratio.
     fn crop_milli(self, width: Option<i64>, height: Option<i64>) -> (u32, u32, u32, u32) {
+        if let Some(crop) = self.crop {
+            return crop;
+        }
         let (Some(ratio), Some(w), Some(h)) = (self.ratio.value(), width, height) else {
             return (0, 0, 1000, 1000);
         };
@@ -83,7 +104,7 @@ impl Plan {
         }
     }
 
-    /// What the plan changes, as one sentence: "Cropped to 1 : 1, rotated +90°". Nothing changed
+    /// What the plan changes, as one sentence: "Cropped to 1 : 1, rotated +93°". Nothing changed
     /// says nothing.
     fn status(self) -> String {
         let mut parts = Vec::new();
@@ -92,9 +113,12 @@ impl Plan {
                 &words::edit_status_crop(EN),
                 &[("ratio", &self.ratio.name())],
             ));
+        } else if self.crop.is_some() {
+            parts.push(words::edit_status_cropped(EN));
         }
-        if !self.quarters.is_multiple_of(4) {
-            let degrees = format!("+{}°", (self.quarters % 4) * 90);
+        let turned = i64::from(self.quarters % 4) * 90 + i64::from(self.straighten);
+        if turned != 0 {
+            let degrees = signed_degrees(turned);
             parts.push(fill(
                 &words::edit_status_rotate(EN),
                 &[("degrees", &degrees)],
@@ -168,7 +192,7 @@ impl PhotoEditor {
                 path,
                 name: format!("{stem}.jpg"),
                 quarters: self.plan.quarters % 4,
-                straighten: 0,
+                straighten: self.plan.straighten,
                 flip_horizontal: self.plan.flip,
                 crop_x_milli,
                 crop_y_milli,
@@ -209,20 +233,37 @@ impl RoomScreen for PhotoEditor {
                 .build();
         };
 
-        let mut picture = blocks::media(
-            &mut b.sel,
-            "edit/photo",
-            wire::RoomMediaKind::Image,
-            wire::RoomThumb {
+        let aspect = super::aspect_milli(photo.width, photo.height);
+        let turned_aspect = if self.plan.quarters % 2 == 1 && aspect > 0 {
+            1_000_000 / aspect
+        } else {
+            aspect
+        };
+        let (crop_x_milli, crop_y_milli, crop_w_milli, crop_h_milli) =
+            self.plan.crop_milli(photo.width, photo.height);
+        let crop = blocks::photo_crop(wire::RoomPhotoCrop {
+            selector_id: blocks::canvas(&mut b.sel, "edit/crop", "crop"),
+            photo: Some(wire::RoomThumb {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
                 hue_key: "photos".to_owned(),
-            },
-            Handler::Tag("photo".to_owned()),
-        );
-        picture.aspect_milli = super::aspect_milli(photo.width, photo.height);
+            }),
+            aspect_milli: turned_aspect,
+            quarters: self.plan.quarters % 4,
+            flip_horizontal: self.plan.flip,
+            crop_x_milli,
+            crop_y_milli,
+            crop_w_milli,
+            crop_h_milli,
+            straighten: self.plan.straighten,
+            hint: words::edit_crop_hint(EN),
+            straighten_label: fill(
+                &words::edit_straighten(EN),
+                &[("degrees", &signed_degrees(i64::from(self.plan.straighten)))],
+            ),
+        });
         let mut content = vec![
-            blocks::media_block(picture),
+            crop,
             blocks::choice_block(blocks::choice(
                 &mut b.sel,
                 "edit/ratio",
@@ -313,8 +354,17 @@ impl RoomScreen for PhotoEditor {
             return outcome;
         }
         match (tag, input) {
-            ("ratio", Input::Option(id)) => self.plan.ratio = Ratio::of(id),
-            ("rotate", _) => self.plan.quarters = (self.plan.quarters + 1) % 4,
+            ("crop", Input::Canvas(wire::room_canvas_event::Kind::PhotoCrop(crop))) => {
+                self.plan.accept(crop);
+            }
+            ("ratio", Input::Option(id)) => {
+                self.plan.ratio = Ratio::of(id);
+                self.plan.crop = None;
+            }
+            ("rotate", _) => {
+                self.plan.quarters = (self.plan.quarters + 1) % 4;
+                self.plan.crop = None;
+            }
             ("flip", _) => self.plan.flip = !self.plan.flip,
             ("reset", _) => self.plan = Plan::default(),
             ("save", _) => return self.save(e),
@@ -324,9 +374,52 @@ impl RoomScreen for PhotoEditor {
     }
 }
 
+/// "+3°", "−12°", "0°": the sign shown when there is one, a true minus.
+fn signed_degrees(degrees: i64) -> String {
+    if degrees == 0 {
+        "0°".to_owned()
+    } else if degrees < 0 {
+        format!("\u{2212}{}°", degrees.unsigned_abs())
+    } else {
+        format!("+{degrees}°")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Plan, Ratio};
+
+    #[test]
+    fn a_dragged_crop_stays_inside_the_frame_and_wins_over_the_ratio() {
+        let mut plan = Plan {
+            ratio: Ratio::Square,
+            ..Plan::default()
+        };
+        plan.accept(&centraid_api_proto::core_v1::RoomPhotoCropped {
+            crop_x_milli: 900,
+            crop_y_milli: 0,
+            crop_w_milli: 400,
+            crop_h_milli: 10,
+            straighten: 40,
+        });
+        assert_eq!(plan.crop, Some((600, 0, 400, 50)));
+        assert_eq!(plan.straighten, 15);
+        assert_eq!(plan.crop_milli(Some(4000), Some(3000)), (600, 0, 400, 50));
+        assert_eq!(plan.status(), "Cropped to 1 : 1, rotated +15°");
+    }
+
+    #[test]
+    fn a_free_crop_and_a_tilt_say_so() {
+        let mut plan = Plan::default();
+        plan.accept(&centraid_api_proto::core_v1::RoomPhotoCropped {
+            crop_x_milli: 100,
+            crop_y_milli: 100,
+            crop_w_milli: 800,
+            crop_h_milli: 800,
+            straighten: -3,
+        });
+        assert_eq!(plan.status(), "Cropped, rotated \u{2212}3°");
+    }
 
     #[test]
     fn a_ratio_crops_the_middle_of_the_turned_frame() {
@@ -365,6 +458,7 @@ mod tests {
             ratio: Ratio::Square,
             quarters: 1,
             flip: true,
+            ..Plan::default()
         };
         assert_eq!(
             plan.status(),

@@ -30,6 +30,8 @@ enum RoomTone {
   ROOM_TONE_NET = 3;
   ROOM_TONE_WARNING = 4;
   ROOM_TONE_ACCENT = 5;
+  // Past due or failed: the state red (an Overdue chip or heading).
+  ROOM_TONE_ALERT = 60;
 }
 
 message Room {
@@ -205,7 +207,53 @@ message RoomBlock {
     RoomIntro intro = 60;
     RoomPhotoShelves photo_shelves = 61;
     RoomHealthMetrics health_metrics = 62;
+    RoomTags tags = 80;
+    RoomPhotoCrop photo_crop = 81;
+    RoomNotice notice = 82;
   }
+}
+
+// A NOTIFICATION AS THE PHONE WOULD SHOW IT (the notification settings' samples): the app's tile,
+// the source line ("Centraid · now"), the title in bold and the body.
+message RoomNotice {
+  string selector_id = 1;
+  // The app whose tile it wears (its hue), and the tile's icon.
+  string app_id = 2;
+  string icon = 3;
+  string source = 4;
+  string title = 5;
+  string body = 6;
+}
+
+// THE PHOTO EDITOR'S CROP (PhotoEditor), the fifth canvas (owner ruling 2026-12-01): the photo turned
+// by `quarters` and flipped, a crop frame the member drags to move and pinches to resize, and a
+// straighten slider. The frame keeps its shape; Rust sends it in thousandths of the turned frame.
+message RoomPhotoCrop {
+  string selector_id = 1;
+  RoomThumb photo = 2;
+  // The turned frame's width over its height, in thousandths.
+  uint32 aspect_milli = 3;
+  uint32 quarters = 4;
+  bool flip_horizontal = 5;
+  uint32 crop_x_milli = 6;
+  uint32 crop_y_milli = 7;
+  uint32 crop_w_milli = 8;
+  uint32 crop_h_milli = 9;
+  // Degrees, -15 to 15.
+  sint32 straighten = 10;
+  // "Drag to move the crop, pinch to resize it".
+  string hint = 11;
+  // "Straighten +3°".
+  string straighten_label = 12;
+}
+
+// AN ITEM'S TAGS AS CHIPS (Photos' details, an editor): each tag a chip, with a remove where it can
+// be taken off here, then a dashed "Add a tag" chip.
+message RoomTags {
+  string selector_id = 1;
+  repeated RoomChip chips = 2;
+  RoomAction add = 3;
+  string a11y_label = 4;
 }
 
 // CHAT'S CONVERSATION (`PartChatThread.dc.html`), a dedicated view: the member's words in ink
@@ -469,6 +517,8 @@ message RoomFilterMenu {
   RoomMenu menu = 1;
   bool filtering = 2;
   string clear_selector_id = 3;
+  // The active filters as one chip under the title; its remove clears them. Absent when not filtering.
+  RoomChip chip = 60;
 }
 
 message RoomGlyph {
@@ -501,7 +551,13 @@ message RoomMark {
     RoomThumb thumb = 2;
     RoomCheck check = 3;
     RoomInitials initials = 4;
+    // A tag's or a list's colour as a small dot: `hue_key` is a colour key.
+    RoomDot dot = 60;
   }
+}
+
+message RoomDot {
+  string hue_key = 1;
 }
 
 // A letter tile: Locker's item ("G"), a person's avatar ("AD"). Rust states the finished letters and
@@ -538,6 +594,10 @@ message RoomRow {
   bool chevron = 31;
   // A trailing "…" key opens `menu`, so long-press is not the only way in (Money's categories).
   bool menu_key = 32;
+  // `trailing` is an amount, drawn strong; otherwise it is a value drawn as meta.
+  bool trailing_figure = 60;
+  // A switch at the trailing edge in place of `trailing`; flipping it taps the row.
+  RoomToggle toggle = 61;
 }
 
 message RoomSection {
@@ -597,6 +657,9 @@ message RoomFact {
 
 message RoomFacts {
   repeated RoomFact facts = 1;
+  // A card of attributes: each fact on one line, its label leading and its value trailing as meta.
+  // A fact with an open action and no value is a link line. Otherwise the label sits over the value.
+  bool inline = 60;
 }
 
 message RoomOption {
@@ -611,6 +674,10 @@ enum RoomChoiceStyle {
   ROOM_CHOICE_STYLE_MENU = 2;
   ROOM_CHOICE_STYLE_LIST = 3;
   ROOM_CHOICE_STYLE_CHIPS = 4;
+  // Each option's id is a colour key: a row of colour dots (ListStyle).
+  ROOM_CHOICE_STYLE_SWATCHES = 60;
+  // Each option's id is an icon key (empty for none): a grid of glyph tiles (ListStyle).
+  ROOM_CHOICE_STYLE_GLYPHS = 61;
 }
 
 message RoomChoice {
@@ -629,6 +696,8 @@ enum RoomTextKind {
   ROOM_TEXT_KIND_PHONE = 4;
   ROOM_TEXT_KIND_URL = 5;
   ROOM_TEXT_KIND_NUMBER = 6;
+  // A document's own text: monospace, no autocorrect, growing with its lines.
+  ROOM_TEXT_KIND_SOURCE = 60;
 }
 
 message RoomText {
@@ -693,6 +762,9 @@ message RoomField {
   string error = 4;
   bool required = 5;
   bool focused = 6;
+  // A line under the field while it holds text: what Save will do with it ("Review before adding ·
+  // due Friday"), the version it writes. `hint` is the placeholder of an empty field.
+  string note = 60;
   oneof input {
     RoomText text = 10;
     RoomMoney money = 11;
@@ -1149,7 +1221,7 @@ message RoomCalendarItem {
   bool done = 9;
   bool overdue = 10;
   // A tentative event: the canvas draws it dashed amber.
-  bool needs_reply = 11;
+  bool tentative = 11;
   string a11y_label = 12;
   // The finished second line: the place or the calendar ("Café Lume", "Errands"). `time_label` is the span.
   string detail = 13;
@@ -1408,8 +1480,12 @@ message RoomEvent {
     RoomCanvasEvent canvas = 4;
     // The answer to a `ShellEffect` this room asked for (app-plane §17).
     ShellEffectResult effect_result = 5;
+    // The member swiped the sheet or stage away: the room closes as its back would.
+    RoomDismissed dismissed = 60;
   }
 }
+
+message RoomDismissed {}
 
 message RoomTap {
   string selector_id = 1;
@@ -1476,7 +1552,17 @@ message RoomCanvasEvent {
     RoomNoteEdited note_edit = 6;
     RoomNoteTriggered note_trigger = 7;
     RoomChartScrubbed chart_scrub = 8;
+    RoomPhotoCropped photo_crop = 60;
   }
+}
+
+// The member moved or resized the crop, or moved the straighten slider (sent when the gesture ends).
+message RoomPhotoCropped {
+  uint32 crop_x_milli = 1;
+  uint32 crop_y_milli = 2;
+  uint32 crop_w_milli = 3;
+  uint32 crop_h_milli = 4;
+  sint32 straighten = 5;
 }
 
 enum RoomTransition {
@@ -1629,6 +1715,7 @@ message ShellEffect {
     ShellPermissionStatus permission_status = 15;
     ShellOpenScreen open_screen = 16;
     ShellRenderEdit render_edit = 17;
+    ShellOpenUrl open_url = 40;
     ShellModelDownloadPause model_download_pause = 18;
     DeleteModelFile delete_model_file = 19;
   }
@@ -1640,6 +1727,12 @@ message ShellEffect {
 message ShellModelDownloadPause {
   string name = 1;
   string models_dir = 2;
+}
+
+// Open a web or mail address in the phone's own app (browser, Mail). The shell opens only
+// `https`, `http` and `mailto`, and answers done or failed.
+message ShellOpenUrl {
+  string url = 1;
 }
 
 // Read a phone store (app-plane §16). `ask_permission` is true only in the ask a member's tap made.
