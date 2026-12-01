@@ -303,7 +303,7 @@ pub(super) fn writer_token(
         })?;
         return Ok((token, true));
     }
-    Ok((new_token()?, credentials.is_none()))
+    Ok((new_token()?, false))
 }
 
 fn existing_writer(
@@ -635,10 +635,7 @@ pub fn pair(
         claim: None,
         read: None,
     };
-    let existing = request
-        .credentials
-        .as_ref()
-        .and_then(|_| existing_writer(&client, keyring, &payload.gw, secret_token, runtime));
+    let existing = existing_writer(&client, keyring, &payload.gw, secret_token, runtime);
     let (paired, head) = if let Some(state) = existing {
         client.set_token(secret_token);
         (

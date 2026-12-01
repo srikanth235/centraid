@@ -312,6 +312,7 @@ message PairRequest {
   // Optional 8-character Crockford Base32 short pairing code (`XXXX-XXXX`).
   // Either `payload` or `short_code` may be provided.
   string short_code = 2;
+  // The first request prepares credentials. Echo only tokens read back from the device store.
   WriterCredentials credentials = 3;
 }
 
@@ -356,14 +357,13 @@ message GatewayToken {
   string token = 3;
 }
 
-// The tokens the shell holds for this vault, read at open (LIST the prefix
-// `gateway-token.<vault_id>.`, then GET). The core replaces its in-memory set
-// for the vault with these.
-// Presence requests a device-store handoff before any writer grant changes.
+// Credentials that the caller read back from device storage before a writer change.
 message WriterCredentials {
   repeated GatewayToken saved = 1;
 }
 
+// The tokens the shell holds for this vault, read at open. The core replaces its
+// in-memory set for the vault with these.
 message GatewayTokensRequest {
   repeated GatewayToken tokens = 1;
 }
@@ -425,6 +425,7 @@ message RestoreRequest {
   // the newest backup claims nothing and answers `unproven_newest`. Set, the same restore goes
   // ahead with the greatest head it could verify. Never set before the member said yes.
   bool confirm_unproven = 8;
+  // Echo the durably stored credentials for every gateway involved in this restore.
   WriterCredentials credentials = 9;
 }
 

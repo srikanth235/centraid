@@ -29,7 +29,6 @@ trait Ask {
     fn count(&self, sql: &str) -> i64;
     fn count_where(&self, sql: &str, param: &str) -> i64;
     fn maybe<T: rusqlite::types::FromSql>(&self, sql: &str, params: &[&str]) -> Option<T>;
-    fn by_title(&self, kind: &str, title: &str) -> String;
     fn raw_result(&self, sql: &str) -> Result<(), String>;
     fn try_run(&self, name: &str, input: Json) -> Result<centraid_vault::CommandOutcome, String>;
 }
@@ -57,12 +56,6 @@ impl Ask for World {
                 .flatten())
             })
             .expect("a read")
-    }
-    fn by_title(&self, kind: &str, title: &str) -> String {
-        self.one(
-            "SELECT id FROM entity WHERE kind = ?1 AND title = ?2 COLLATE NOCASE",
-            &[kind, title],
-        )
     }
     fn raw_result(&self, sql: &str) -> Result<(), String> {
         self.vault()

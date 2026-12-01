@@ -1882,6 +1882,10 @@ fn reset_device_files(plane: &Plane) {
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/writer.rs"]
+mod test_writer;
+
+#[cfg(test)]
 mod cancellation_tests {
     use super::*;
     use crate::{Core, CoreConfig};
@@ -1889,11 +1893,14 @@ mod cancellation_tests {
     const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
 
     fn ask(handle: &crate::Handle, kind: wire::request::Kind) -> wire::response::Kind {
-        handle
-            .call(&wire::Request { kind: Some(kind) })
-            .expect("the request succeeds")
-            .kind
-            .expect("an answer")
+        super::test_writer::with_writer_credentials(kind, |request| {
+            handle
+                .call(&wire::Request {
+                    kind: Some(request),
+                })
+                .map(|reply| reply.kind.expect("an answer"))
+        })
+        .expect("the request succeeds")
     }
 
     #[test]
@@ -1942,13 +1949,25 @@ mod cancellation_tests {
             config.create = false;
             let front = Core::open(config).expect("the restore door opens");
             let cancellation = front.registered_cancellation(42);
-            let request = wire::RestoreRequest {
+            let mut request = wire::RestoreRequest {
                 phrase: WORDS.to_owned(),
                 payload: gateway.payload().to_json(),
                 indices: vec![0, 1],
                 confirm_unproven: true,
                 ..wire::RestoreRequest::default()
             };
+            let response = front
+                .call(&wire::Request {
+                    kind: Some(wire::request::Kind::Restore(request.clone())),
+                })
+                .expect("prepare the writer credentials");
+            let Some(wire::response::Kind::Restore(prepared)) = response.kind else {
+                panic!("expected a restore response");
+            };
+            assert_eq!(prepared.credentials_to_store.len(), 2);
+            request.credentials = Some(wire::WriterCredentials {
+                saved: prepared.credentials_to_store,
+            });
             let mut before = |index| {
                 if !after_claim && index == 0 {
                     front.cancel(42).expect("cancels");

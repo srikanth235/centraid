@@ -107,14 +107,18 @@ impl Gateway {
     }
 }
 
+#[path = "../../core/tests/common/writer.rs"]
+mod test_writer;
+
 fn ask(handle: &Handle, kind: wire::request::Kind) -> wire::response::Kind {
-    handle
-        .call(&wire::Request {
-            kind: Some(kind.clone()),
-        })
-        .unwrap_or_else(|error| panic!("refused: {error}"))
-        .kind
-        .expect("an answer has a kind")
+    test_writer::with_writer_credentials(kind, |request| {
+        handle
+            .call(&wire::Request {
+                kind: Some(request),
+            })
+            .map(|reply| reply.kind.expect("an answer has a kind"))
+    })
+    .unwrap_or_else(|error| panic!("refused: {error}"))
 }
 
 /// Bytes nobody else has: a label's hash, stretched.

@@ -324,7 +324,17 @@ fn a_saved_writer_grant_recovers_a_lost_pair_reply_without_moving_the_epoch() {
         };
         reply
     };
-    let prepared = request(&phone, vec![]);
+    let initial = phone
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::PairPhone(wire::PairRequest {
+                payload: payload.clone(),
+                ..Default::default()
+            })),
+        })
+        .expect("an ordinary request starts credential preparation");
+    let Some(wire::response::Kind::PairPhone(prepared)) = initial.kind else {
+        panic!("expected a prepare response");
+    };
     assert!(prepared.destination.is_none());
     assert_eq!(prepared.credentials_to_store.len(), 1);
     assert!(
