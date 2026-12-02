@@ -765,6 +765,11 @@ fn a_followed_folder_is_stopped_from_its_page_and_its_grant_is_released() {
     shell.open("docs/followed");
     assert!(shell.rendered().contains("Taxes"), "{}", shell.rendered());
     shell.open("follow/stop/files:/Documents/Taxes");
+    assert!(
+        shell.rendered().contains("Disconnect Taxes?"),
+        "{}",
+        shell.rendered()
+    );
     shell.tap_id("confirm/yes");
     shell.pump();
     assert_eq!(

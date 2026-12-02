@@ -138,7 +138,7 @@ fn every_more_sheet_is_titled_tiled_and_in_board_order() {
         "health",
         "Health",
         &[
-            "Connect Health",
+            "Connect Health | Changes on your phone come in. Nothing here is written back.",
             "Vitals | Weight, blood pressure, glucose",
             "Workout kinds | Names for your workouts",
             "Export | Daily totals and workouts as a spreadsheet",
@@ -150,7 +150,7 @@ fn every_more_sheet_is_titled_tiled_and_in_board_order() {
         "docs",
         "Docs",
         &[
-            "Connect a folder",
+            "Connect a folder | Changes on your phone come in. Nothing here is written back.",
             "Connected folders | Folders read from Files",
             "Export | Your files as one archive",
             "Trash | 30 days, then erased",
@@ -161,7 +161,7 @@ fn every_more_sheet_is_titled_tiled_and_in_board_order() {
         "calendar",
         "Calendar",
         &[
-            "Connect Calendar",
+            "Connect Calendar | Changes on your phone come in. Nothing here is written back.",
             "Import .ics | Events from a calendar file",
             "Export",
             "Trash | 30 days, then erased",

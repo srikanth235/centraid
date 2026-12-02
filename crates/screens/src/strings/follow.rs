@@ -40,6 +40,7 @@ catalog! {
     );
 
     plain store_contacts = ("Contacts", "Contacts");
+    plain stop_folder_fallback = ("this folder", "this folder");
     plain folder_fallback = ("Folder", "Folder");
     plain store_calendar = ("Calendar", "Calendar");
     plain store_reminders = ("Reminders", "Reminders");

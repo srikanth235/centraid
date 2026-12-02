@@ -355,6 +355,31 @@ struct StopConfirm {
     origin: Option<String>,
 }
 
+impl StopConfirm {
+    fn name(&self, door: &dyn Door) -> String {
+        let Some(origin) = &self.origin else {
+            return store(door, &self.system);
+        };
+        folder_label(door, origin).unwrap_or_else(|| words::stop_folder_fallback(EN))
+    }
+}
+
+fn folder_label(door: &dyn Door, external_ref: &str) -> Option<String> {
+    let reader = door.reader().ok()?;
+    let answer = reader
+        .run(
+            &centraid_domain::apps::docs::FOLLOWED_FOLDERS,
+            &centraid_domain::read::Args::new(),
+        )
+        .ok()?;
+    answer
+        .rows
+        .into_iter()
+        .find(|origin| origin.external_ref == external_ref && origin.retired_at.is_none())
+        .map(|origin| origin.label)
+        .filter(|label| !label.is_empty())
+}
+
 impl RoomScreen for StopConfirm {
     fn key(&self) -> String {
         match &self.origin {
@@ -364,7 +389,7 @@ impl RoomScreen for StopConfirm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let name = store(b.door, &self.system);
+        let name = self.name(b.door);
         let holes = [("store", name.as_str())];
         let title = fill(&words::stop_title(EN), &holes);
         let body = fill(&words::stop_body(EN), &holes);
@@ -409,7 +434,7 @@ impl RoomScreen for StopConfirm {
                 status: Some(Status {
                     sentence: sentence(fill(
                         &words::stopped_status(EN),
-                        &[("store", &store(e.door, &self.system))],
+                        &[("store", &self.name(e.door))],
                     )),
                     undo: false,
                     refused: false,
