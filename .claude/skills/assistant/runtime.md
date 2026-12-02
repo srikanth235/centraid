@@ -24,3 +24,28 @@
   - The member renames a chat with `thread.rename`.
 - Without weights: a debug build run with `CENTRAID_MOCK_MODEL=1` (and every test that calls `Hub::use_mock_model`) answers through a deterministic stand-in ([`crates/core/src/assist/mock.rs`](../../../crates/core/src/assist/mock.rs)). It streams a reply, proposes a reminder for "remind me to …", finds nothing for "plumber", and refuses "weather". Release builds carry no mock.
 - Native shells (`mobile/iosApp`, `mobile/androidApp`): extract on-device Vision / ML Kit `ocr_lines` on image attach, send `AssistUnloadRequest` on OS background memory warning, and stay in parity via `cargo xtask rules` (`native-shell-parity`).
+
+## Query compiler (target)
+
+The SQL a `query` turn runs is built in `crates/domain/src/chat_query.rs` (target), not in `crates/core`. `crates/core/src/assist/query.rs` keeps the session half: the `centraid_assist` IR, working sets, handles, the salience ring, cursors as JSON, and the cards it returns. It calls the builder with plain values and runs what comes back.
+
+The interface is neutral. It names no `centraid_assist` type and no `rusqlite` type:
+
+```rust
+pub enum Bind { Text(String), Int(i64), Real(f64), Blob(Vec<u8>) }
+pub struct Filter { pub name: String, pub value: String, pub zone: String }
+pub struct Predicate { pub kind: String, pub fields: Vec<Filter>, pub only: Option<Vec<u8>>, pub omitted: Vec<Vec<u8>>, pub except: Vec<Predicate> }
+pub struct Boundary { pub stamp: i64, pub key: Vec<u8> }
+pub enum Sort { NewestFirst, OldestFirst }
+pub enum Aggregate { Count, Sum(String), Avg(String) }
+pub struct Compiled { pub sql: String, pub binds: Vec<Bind> }
+pub fn kind(name: &str) -> Result<&'static ChatKind, QueryError>;
+pub fn matched(p: &Predicate) -> Result<Matched, QueryError>;                       // FROM … WHERE …, binds
+pub fn count(m: &Matched) -> Compiled;
+pub fn ids(m: &Matched, cap: usize) -> Compiled;                                      // key, newest first
+pub fn page(m: &Matched, after: Option<&Boundary>, sort: Sort, limit: usize) -> Compiled; // key, stamp, title, facts
+pub fn aggregate(m: &Matched, op: &Aggregate) -> Result<AggregateQuery, QueryError>;  // sql + how to read the row
+pub fn card(kind: &str) -> Result<Compiled, QueryError>;                              // one row by key
+```
+
+`QueryError` carries the member-facing sentence the compiler returns today. Every shape the catalogue can produce (each kind, with and without a date or money filter, `except`, `only`, `omitted`, each page direction, each aggregate) has a test that prepares it and checks its plan against the query-plan allowlist (no new allowlist entry).
