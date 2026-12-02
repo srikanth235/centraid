@@ -129,7 +129,7 @@ room app_place key="everything"
     photo_shelves
       shelf "Summer" count="48" sym="Layers" #shelf/summer
     health_metrics
-      metric "Steps" when="So far today" value="9,108" unit="steps" typical="Above your typical 6,900–8,100" good wide spark=5000,-1,10000 sym="Footprints" #metric/steps
+      metric "Steps" when="So far today" value="9,108" unit="steps" typical="Above your typical 6,900–8,100" good wide spark=5000,-1,10000 sym="Footprints" note="Apple Health says 5.0 km" take="Use Apple Health’s" #metric/steps/take #metric/steps
     tags #tags "Lisbon" a11y="Tags: Lisbon"
       add "Add a tag" sym="Plus" #tags/add
     notice #notice app="reminders" sym="Bell" source="Centraid · now" "Pay rent" body="Due today, 09:00"
