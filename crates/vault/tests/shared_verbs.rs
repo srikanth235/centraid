@@ -1844,7 +1844,7 @@ fn every_shared_verb_acts_on_a_hundred_rows_in_one_commit_and_a_bad_one_stops_th
     assert!(notes.iter().all(|id| w.trashed(id)));
     w.ok("entity.restore", json!({"ids": &notes}));
     assert!(notes.iter().all(|id| !w.trashed(id)));
-    let one_command = w.run("flag.set", json!({"ids": &notes, "flag": "archived"}));
+    let one_command = w.run("flag.set", json!({"ids": &notes, "flag": "starred"}));
     assert_eq!(one_command.status, CommandStatus::Executed);
     assert_eq!(
         one_command.output["count"],
