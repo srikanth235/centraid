@@ -734,6 +734,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "centraid-demo"
+version = "1.0.0-alpha.0"
+dependencies = [
+ "centraid-identity",
+ "centraid-vault",
+ "hex",
+ "image",
+ "jiff",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "centraid-design"
 version = "1.0.0-alpha.0"
 dependencies = [

@@ -1,0 +1,29 @@
+[package]
+name = "centraid-demo"
+description = "The demo vault seeder: founds a vault from mobile/scripts/demo-world.json through the vault's typed commands, for simulator and emulator checks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+name = "centraid_demo"
+path = "src/lib.rs"
+
+[[bin]]
+name = "demo"
+path = "src/bin/demo.rs"
+
+[dependencies]
+centraid-identity = { path = "../identity" }
+centraid-vault = { path = "../vault" }
+hex.workspace = true
+image.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+tempfile.workspace = true
