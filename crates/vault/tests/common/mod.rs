@@ -549,7 +549,10 @@ pub fn plant_canary(vault: &Vault, canary: &str) -> Result<()> {
         tx.set_producer("test.plant_canary");
         tx.connection().execute(
             "INSERT INTO locker_key (key_id, created_at) VALUES (?1, ?2)",
-            rusqlite::params![canary, now],
+            rusqlite::params![
+                canary,
+                centraid_vault::time::recurrence::parse_instant_ms(&now).expect("an instant")
+            ],
         )?;
         Ok(())
     })?;
