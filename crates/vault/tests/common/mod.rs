@@ -95,6 +95,20 @@ fn blob_ids_statement(statement: &str) -> String {
             out.push_str(lead);
             out.push_str(&sql_id(&value[1..value.len() - 1]));
             out.push_str(&text[lead.len() + value.len()..]);
+        } else if columns.get(field).is_some_and(|column| {
+            matches!(
+                column.as_str(),
+                "hash" | "blob" | "thumb" | "value_blob" | "blob_hash"
+            )
+        }) && value.len() == 66
+            && value.starts_with('\'')
+            && value.ends_with('\'')
+            && value[1..65].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            let lead = &text[..text.len() - text.trim_start().len()];
+            out.push_str(lead);
+            out.push_str(&format!("x'{}'", &value[1..65]));
+            out.push_str(&text[lead.len() + value.len()..]);
         } else if columns
             .get(field)
             .is_some_and(|column| column.ends_with("_at"))
@@ -306,6 +320,12 @@ pub fn first_column<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rus
                 let id = centraid_vault::id::format_id_bytes(bytes)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?;
                 return T::column_result(ValueRef::Text(id.as_bytes())).map_err(|_| error);
+            }
+            if let ValueRef::Blob(bytes) = row.get_ref(0)?
+                && bytes.len() == 32
+            {
+                let hex = hex::encode(bytes);
+                return T::column_result(ValueRef::Text(hex.as_bytes())).map_err(|_| error);
             }
             // An instant column holds epoch milliseconds; a test reads it as the ISO text it names.
             if let ValueRef::Integer(ms) = row.get_ref(0)?
