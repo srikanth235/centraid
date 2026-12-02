@@ -6,7 +6,8 @@
 set -uo pipefail
 
 attempts=3
-transient='MavenArtifactFetcher|Could not (GET|HEAD|resolve|download)|Received status code|Read timed out|Connect timed out|Connection reset|Remote host terminated|Premature end of Content-Length|Plugin \[id: .*was not found|nativeruntime-dist-compat|android-all|SSLHandshakeException|UnknownHostException|HTTP error|IOException: Server returned HTTP response code'
+transient='Could not (GET|HEAD|download|resolve) |AssertionError at MavenArtifactFetcher|Plugin \[id: .*\] was not found|Received status code [45][0-9][0-9]|(Read|Connect) timed out|Connection reset|UnknownHostException|SSLHandshakeException|Premature end of Content-Length'
+real_failure='tests completed, [0-9]+ failed|^e: file://|There were failing tests'
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
@@ -14,7 +15,9 @@ for attempt in $(seq 1 "$attempts"); do
   ./gradlew "$@" 2>&1 | tee "$log"
   status="${PIPESTATUS[0]}"
   [ "$status" -eq 0 ] && exit 0
-  if [ "$attempt" -lt "$attempts" ] && grep -Eq "$transient" "$log"; then
+  # A failing test or a compile error is never retried, whatever else the log says: the retry is for a
+  # download that did not arrive, and never re-runs failing tests until they pass.
+  if [ "$attempt" -lt "$attempts" ] && grep -Eq "$transient" "$log" && ! grep -Eq "$real_failure" "$log"; then
     wait=$((attempt * 20))
     echo "::warning::gradlew failed on a download (attempt ${attempt} of ${attempts}); retrying in ${wait}s"
     sleep "$wait"
