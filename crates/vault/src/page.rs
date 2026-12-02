@@ -28,12 +28,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
             "created_at" | "written_at" | "first_member_item_at"
         ) | (
             "entity",
-            "created_at"
-                | "updated_at"
-                | "deleted_at"
-                | "purge_at"
-                | "starred_at"
-                | "archived_at"
+            "created_at" | "updated_at" | "deleted_at" | "purge_at" | "starred_at" | "archived_at"
         ) | ("edge" | "derivative" | "rule" | "locker_key", "created_at")
             | ("origin", "created_at" | "retired_at")
             | ("source", "seen_at" | "gone_at")

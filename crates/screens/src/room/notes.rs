@@ -304,7 +304,10 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
             json!({ "flag": "starred", "ids": [id] }),
         )
     } else {
-        Act::new("flag.set/starred", json!({ "flag": "starred", "ids": [id] }))
+        Act::new(
+            "flag.set/starred",
+            json!({ "flag": "starred", "ids": [id] }),
+        )
     };
     let mut trash = blocks::menu_item(
         sel,
@@ -1899,7 +1902,10 @@ impl RoomScreen for NoteEditor {
                     json!({ "flag": "starred", "ids": [id] }),
                 )
             } else {
-                Act::new("flag.set/starred", json!({ "flag": "starred", "ids": [id] }))
+                Act::new(
+                    "flag.set/starred",
+                    json!({ "flag": "starred", "ids": [id] }),
+                )
             };
             let mut trash = blocks::menu_item(
                 &mut b.sel,

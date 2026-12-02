@@ -21,9 +21,14 @@ pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Va
         return Ok(conn.query_row("SELECT m.outcome,m.created_at,m.text FROM message m JOIN entity e ON e.id=m.thread_id AND e.deleted_at IS NULL WHERE m.thread_id=?1 AND m.ordinal=?2",centraid_vault::rusqlite::params![thread,ordinal],|r|Ok(json!([r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?]))).optional()?.unwrap_or(Value::Null));
     }
     let bytes = centraid_vault::id::parse_id_bytes(id)?;
-    let flags: Option<EntityFlags> = conn.prepare_cached(
-        "SELECT kind,edit_version,deleted_at,starred_at,archived_at FROM entity WHERE id=?1"
-    )?.query_row([bytes],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
+    let flags: Option<EntityFlags> = conn
+        .prepare_cached(
+            "SELECT kind,edit_version,deleted_at,starred_at,archived_at FROM entity WHERE id=?1",
+        )?
+        .query_row([bytes], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .optional()?;
     let Some((kind, version, deleted, starred, archived)) = flags else {
         return Ok(Value::Null);
     };
@@ -334,10 +339,4 @@ pub(super) fn describe(before: &Value, after: &Value) -> String {
     lines.join("\n")
 }
 /// An entity's kind, edit version and its deleted, starred and archived stamps.
-type EntityFlags = (
-    String,
-    i64,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-);
+type EntityFlags = (String, i64, Option<i64>, Option<i64>, Option<i64>);
