@@ -170,12 +170,15 @@ message RoomSearch {
 }
 
 message RoomSelection {
+  reserved 4;
+  reserved "select_all_selector_id";
   bool on = 1;
   string label = 2;
   uint32 count = 3;
-  string select_all_selector_id = 4;
   string done_selector_id = 5;
   repeated RoomMenuItem actions = 6;
+  // The "…" beside Done: Select all.
+  RoomMenu more = 7;
 }
 
 message RoomPlace {
@@ -491,6 +494,8 @@ message RoomLockerCode {
 // A page's closing verbs as outline pills side by side, a destructive one in red (Health's workout: Share, Move to trash).
 message RoomActions {
   repeated RoomAction actions = 1;
+  // One full-width pill per line, in order, instead of side by side.
+  bool stacked = 2;
 }
 
 message RoomAction {
@@ -683,6 +688,8 @@ enum RoomFactKind {
   ROOM_FACT_KIND_EMAIL = 6;
   ROOM_FACT_KIND_ADDRESS = 7;
   ROOM_FACT_KIND_SECRET = 8;
+  // Plain text in the monospace face (a bank's own words).
+  ROOM_FACT_KIND_MONO = 9;
 }
 
 message RoomFact {
@@ -895,6 +902,8 @@ message RoomFigure {
   // One more line under the caption, in its own tone ("1,100 above your typical day" in green).
   string note = 26;
   RoomTone note_tone = 27;
+  // Chips under the value (a transaction's NO CATEGORY).
+  repeated RoomChip chips = 28;
 }
 
 message RoomFigurePart {
@@ -1467,6 +1476,9 @@ message RoomHealthMetric {
   string a11y_label = 11;
   // The value as parts when it has more than one unit ("7 h 12 min": 7, h, 12, min); a unit part is drawn smaller and in meta. Then `value` and `unit` are the whole read aloud.
   repeated RoomFigurePart value_parts = 12;
+  // A line inside the card ("Apple Health says 5.0 km") and the verb beside it ("Use Apple Health’s").
+  string note = 13;
+  RoomAction take = 14;
 }
 
 message RoomPhotoVerb {
@@ -1555,6 +1567,8 @@ message RoomChart {
   repeated RoomChartRule rules = 6;
   string readout_point_id = 7;
   string empty_sentence = 8;
+  // No card behind the chart, and the page scrolls as a whole around it.
+  bool bare = 9;
 }
 
 message RoomEvent {

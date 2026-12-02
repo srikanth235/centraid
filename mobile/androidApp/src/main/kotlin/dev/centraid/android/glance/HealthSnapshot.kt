@@ -25,6 +25,7 @@ internal data class HealthSnapshot(
     val day: String,
     val summary: String,
     val refreshAfterMs: Long,
+    val staleTitle: String,
     val staleSentence: String,
     val open: String,
     val metrics: List<HealthMetric>,
@@ -72,6 +73,7 @@ internal data class HealthSnapshot(
                 day = root.optString("day"),
                 summary = root.optString("summary"),
                 refreshAfterMs = root.optLong("refresh_after_ms", 0L),
+                staleTitle = root.optString("stale_title"),
                 staleSentence = root.optString("stale_sentence"),
                 open = root.optString("open"),
                 metrics = objects(root.optJSONArray("metrics")).map { item ->

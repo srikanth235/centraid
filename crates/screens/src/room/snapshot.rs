@@ -174,12 +174,18 @@ pub fn render(room: &wire::Room) -> String {
                 ("on", flag(selection.on)),
                 ("", q(&selection.label)),
                 ("count", num(selection.count)),
-                ("all", sel(&selection.select_all_selector_id)),
                 ("done", sel(&selection.done_selector_id)),
             ],
         );
         for item in &selection.actions {
             menu_item_of(&mut out, 2, item);
+        }
+        if let Some(more) = &selection.more {
+            for section in &more.sections {
+                for item in &section.items {
+                    menu_item_of(&mut out, 2, item);
+                }
+            }
         }
     }
     if let Some(bar) = &room.action_bar {
@@ -676,6 +682,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("mono", set(figure.mono)),
                     ("bare", set(figure.bare)),
                     ("note", q(&figure.note)),
+                    ("chips", chips_of(&figure.chips)),
                     (
                         "note_tone",
                         if figure.note.is_empty() {
@@ -853,6 +860,16 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("wide", flag(card.wide)),
                         ("spark", spark),
                         ("sym", q(&mark)),
+                        ("note", q(&card.note)),
+                        (
+                            "take",
+                            card.take
+                                .as_ref()
+                                .map(|take| {
+                                    format!("{} {}", q(&take.label), sel(&take.selector_id))
+                                })
+                                .unwrap_or_default(),
+                        ),
                         ("", sel(&card.selector_id)),
                     ],
                 );
@@ -888,7 +905,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Actions(pills) => {
-            out.line(depth, "actions", &[]);
+            out.line(depth, "actions", &[("stacked", set(pills.stacked))]);
             for action in &pills.actions {
                 action_of(out, depth + 1, "pill", action);
             }
@@ -1479,6 +1496,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("summary", q(&chart.summary)),
                     ("readout", q(&chart.readout_point_id)),
                     ("empty", q(&chart.empty_sentence)),
+                    ("bare", set(chart.bare)),
                 ],
             );
             for series in &chart.series {

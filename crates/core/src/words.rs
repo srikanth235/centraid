@@ -21,6 +21,7 @@ catalog! {
     plain notify_invalid_button = ("That button does nothing.", "That button does nothing.");
 
     plain widget_health_title = ("Health", "Health");
+    plain widget_health_stale_title = ("Not updated today", "Not updated today");
     plain widget_steps_template = ("{n} steps", "{n} steps");
     plain widget_sleep_hours_minutes_template = ("{h} h {m} min sleep", "{h} h {m} min sleep");
     plain widget_sleep_hours_template = ("{h} h sleep", "{h} h sleep");

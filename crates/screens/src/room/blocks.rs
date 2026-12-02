@@ -817,7 +817,19 @@ pub fn tags(
 /// A page's closing verbs as outline pills side by side.
 #[must_use]
 pub fn action_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
-    block(B::Actions(wire::RoomActions { actions }))
+    block(B::Actions(wire::RoomActions {
+        actions,
+        stacked: false,
+    }))
+}
+
+/// A page's closing verbs as full-width outline pills, one to a line (a transaction's Set a category … Move to trash).
+#[must_use]
+pub fn action_stack(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        stacked: true,
+    }))
 }
 
 /// Documents as cards, three to a row (Docs' Recents).

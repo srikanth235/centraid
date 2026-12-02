@@ -130,7 +130,7 @@ fn shelf_launch_commit_and_widget_reads_use_the_foreground_child() {
     assert_eq!(today["v"], 1);
     assert!(today["day"].as_str().is_some());
     assert_eq!(today["owner_vault_id"], owner_vault_id);
-    assert_eq!(today["stale_sentence"], "Open Centraid to update.");
+    assert_eq!(today["stale_sentence"], "Open Centraid to refresh");
     assert!(today["refresh_after_ms"].as_i64().is_some());
     assert_eq!(health["v"], 1);
     assert!(health["day"].as_str().is_some());

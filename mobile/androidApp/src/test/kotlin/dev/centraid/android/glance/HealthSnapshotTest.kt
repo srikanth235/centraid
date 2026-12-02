@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 class HealthSnapshotTest {
     private val sample = """
         {"v":1,"title":"Health","day":"2026-11-11","summary":"Today’s activity",
-         "refresh_after_ms":500,"stale_sentence":"Refresh Health","open":"centraid://open/health",
+         "refresh_after_ms":500,"stale_title":"Not updated today","stale_sentence":"Refresh Health","open":"centraid://open/health",
          "metrics":[{"metric":"steps","value":8412,"unit":"steps","label":"8,412 steps"},
                     {"metric":"sleep_min","value":450,"unit":"min","label":"7h 30m"},
                     {"metric":"weight","value":"72.4","unit":"kg","label":""}],
@@ -37,6 +37,7 @@ class HealthSnapshotTest {
         assertEquals("centraid://open/workout/w1", snapshot.lines.single().url)
         assertEquals(false, snapshot.stale(499L))
         assertEquals(true, snapshot.stale(500L))
+        assertEquals("Not updated today", snapshot.staleTitle)
     }
 
     @Test

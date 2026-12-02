@@ -60,10 +60,17 @@ struct HealthView: View {
             .foregroundStyle(WidgetPalette.health)
             if let snapshot = entry.snapshot {
                 if snapshot.isStale(now: entry.date) {
+                    Spacer(minLength: 0)
+                    if let title = snapshot.staleTitle, !title.isEmpty {
+                        Text(title)
+                            .font(WidgetType.body.weight(.semibold))
+                            .foregroundStyle(WidgetPalette.ink)
+                            .minimumScaleFactor(0.8)
+                    }
                     if let sentence = snapshot.staleSentence, !sentence.isEmpty {
                         Text(sentence)
-                            .font(WidgetType.body)
-                            .foregroundStyle(WidgetPalette.ink)
+                            .font(WidgetType.meta)
+                            .foregroundStyle(WidgetPalette.meta)
                             .minimumScaleFactor(0.8)
                     }
                 } else {

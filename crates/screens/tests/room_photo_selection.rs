@@ -147,7 +147,7 @@ fn photos_select_bulk_star_undo_preserves_preexisting_star_and_removes_new_star(
     let room = selected.room.as_ref().expect("room");
     let selection = room.selection.as_ref().expect("selection toolbar");
     assert!(selection.on, "normal photo grid must enter Select mode");
-    assert!(!selection.select_all_selector_id.is_empty());
+    assert!(selection.more.is_some());
     assert!(!selection.done_selector_id.is_empty());
     let selected = tap(&handle, selected.instance, &format!("tile/{PHOTO_A}"));
     let selected = selected.last().expect("first pick refreshes grid");

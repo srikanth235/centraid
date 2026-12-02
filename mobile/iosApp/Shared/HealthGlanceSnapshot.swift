@@ -18,6 +18,7 @@ struct HealthGlanceSnapshot: Codable, Equatable, Sendable {
     var lines: [Line]
     var open: String?
     var refreshAfterMs: Int64?
+    var staleTitle: String?
     var staleSentence: String?
     var stepsCaption: String?
     var sleepLine: String?

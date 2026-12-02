@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -566,7 +567,9 @@ internal fun RoomRowBlock(
             }
             CentraidRow(
                 title = row.title,
-                meta = if (row.meta_accent.isEmpty()) row.meta else listOf(row.meta, row.meta_accent).filter { it.isNotEmpty() }.joinToString(" · "),
+                meta = if (row.meta_accent.isEmpty()) row.meta else "",
+                metaParts = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta),
+                metaAccented = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta_accent),
                 snippet = row.snippet,
                 trailing = row.trailing,
                 trailingTone = row.trailing_tone,
@@ -629,18 +632,15 @@ internal fun RoomActionsBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-            .testTag("block-actions"),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    val pillModifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+        .testTag("block-actions")
+    val pillContent: @Composable (RowScope?) -> Unit = { row ->
         pills.actions.forEach { action ->
             val ink = if (action.destructive) StateColor.Red.text else Surface.ink
             Box(
-                Modifier
-                    .weight(1f)
+                (if (row != null) with(row) { Modifier.weight(1f) } else Modifier.fillMaxWidth())
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clip(CircleShape)
                     .border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape)
@@ -659,6 +659,11 @@ internal fun RoomActionsBlock(
             }
         }
     }
+    if (pills.stacked) {
+        Column(pillModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) { pillContent(null) }
+    } else {
+        Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) { pillContent(this) }
+    }
 }
 
 @Composable
@@ -675,7 +680,7 @@ internal fun RoomFactsBlock(
             .testTag("block-facts"),
     ) {
         facts.facts.forEachIndexed { index, fact ->
-            val mono = fact.kind == RoomFactKind.ROOM_FACT_KIND_SECRET
+            val mono = fact.kind == RoomFactKind.ROOM_FACT_KIND_SECRET || fact.kind == RoomFactKind.ROOM_FACT_KIND_MONO
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -972,6 +977,11 @@ internal fun RoomFigureBlock(
                 },
                 color = roomToneColor(figure.tone),
             )
+        }
+        if (figure.chips.isNotEmpty()) {
+            Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                figure.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
+            }
         }
         if (figure.segments.isNotEmpty()) FigureShareBar(figure.segments)
         figure.plan_bp?.let { plan -> FigurePlanBar(plan, figure.pace_bp) }

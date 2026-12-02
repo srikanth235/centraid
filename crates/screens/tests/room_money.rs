@@ -600,7 +600,8 @@ fn home_tile_opens_money_activity_and_list_flows_work() {
     );
     let salary_after_undo = snapshot::render(salary.room.as_ref().unwrap());
     assert!(
-        salary_after_undo.contains("fact \"Category\" \"No category\""),
+        salary_after_undo.contains("No category")
+            && !salary_after_undo.contains("fact \"Category\""),
         "{salary_after_undo}"
     );
     let grocery = open(
@@ -3176,7 +3177,7 @@ fn moving_a_transaction_to_the_trash_from_its_page_returns_to_the_list_with_undo
         "home",
         false,
     );
-    let shown = send(&handle, detail.instance, tap("menu/trash"))
+    let shown = send(&handle, detail.instance, tap("footer/trash"))
         .pop()
         .expect("the trash shows a page");
     assert_eq!(shown.instance, activity.instance, "the list is shown again");

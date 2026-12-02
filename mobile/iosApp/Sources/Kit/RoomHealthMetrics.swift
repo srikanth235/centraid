@@ -116,6 +116,27 @@ private struct RoomHealthMetricCard: View {
                     Spacer(minLength: 8)
                     if metric.wide, !metric.sparkBp.isEmpty { spark }
                 }
+                if !metric.note.isEmpty {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text(metric.note)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                        Spacer(minLength: 4)
+                        if metric.hasTake {
+                            Button { onTap(metric.take.selectorID) } label: {
+                                Text(metric.take.label)
+                                    .kitType(.meta)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(accent.text)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.vertical, -12)
+                            .accessibilityIdentifier(metric.take.selectorID)
+                        }
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)

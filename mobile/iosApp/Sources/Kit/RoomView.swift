@@ -379,6 +379,19 @@ struct RoomView: View {
 
         ToolbarItemGroup(placement: .primaryAction) {
             if selecting {
+                if room.selection.hasMore {
+                    RoomHeaderKeyView(
+                        key: Centraid_Core_V1_RoomKey.with {
+                            $0.selectorID = room.selection.more.selectorID
+                            $0.role = .menu
+                            $0.icon = "MoreHoriz"
+                            $0.label = KitWords.BAND_MORE
+                            $0.enabled = true
+                            $0.menu = room.selection.more
+                        },
+                        onTap: callbacks.tap
+                    )
+                }
                 RoomHeaderKeyView(
                     key: Centraid_Core_V1_RoomKey.with {
                         $0.selectorID = room.selection.doneSelectorID
@@ -497,7 +510,9 @@ private struct RoomReadyContent: View {
             case .calendarGrid(let grid)?:
                 // List view draws its days as the room's own sections, which must scroll with it.
                 return grid.view != .list
-            case .photoGrid?, .noteEditor?, .chart?, .photoCrop?, .chatThread?:
+            case .chart(let chart)?:
+                return !chart.bare
+            case .photoGrid?, .noteEditor?, .photoCrop?, .chatThread?:
                 return true
             default:
                 return false

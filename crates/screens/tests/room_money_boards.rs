@@ -318,9 +318,20 @@ fn transaction_detail_reads_like_its_board() {
         "{detail}"
     );
     assert!(!detail.contains("fact \"Status\""), "{detail}");
-    for item in ["Set a category", "Rename", "Set who it was with", "Share"] {
+    assert!(
+        detail.contains("fact \"Bank wrote\" \"THIRD WAVE COFFEE BLR 4412\" kind=mono"),
+        "{detail}"
+    );
+    assert!(detail.contains("actions stacked"), "{detail}");
+    for item in [
+        "Set a category",
+        "Rename",
+        "Set who it was with",
+        "Share",
+        "Move to trash",
+    ] {
         assert!(
-            detail.contains(&format!("item \"{item}\"")),
+            detail.contains(&format!("pill \"{item}\"")),
             "{item}: {detail}"
         );
     }

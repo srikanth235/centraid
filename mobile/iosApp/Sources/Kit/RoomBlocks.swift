@@ -423,7 +423,8 @@ struct RoomActionsBlock: View {
     let onTap: (String) -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        let layout = pills.stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             ForEach(pills.actions, id: \.selectorID) { action in
                 KitOutlineButton(
                     label: action.label,
@@ -888,6 +889,7 @@ struct RoomFactsBlock: View {
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
                     .monospacedDigit()
+                    .modifier(RoomFactFace(mono: fact.kind == .mono))
                     .privacySensitive(fact.kind == .secret || fact.sealed)
             }
         }
@@ -1199,6 +1201,18 @@ private struct RoomGlyphTile: View {
 
 // MARK: - Figure
 
+private struct RoomFactFace: ViewModifier {
+    let mono: Bool
+
+    func body(content: Content) -> some View {
+        if mono {
+            content.font(.system(.callout, design: .monospaced))
+        } else {
+            content
+        }
+    }
+}
+
 struct RoomFigureBlock: View {
     let figure: Centraid_Core_V1_RoomFigure
     let onTap: (String) -> Void
@@ -1250,6 +1264,14 @@ struct RoomFigureBlock: View {
                     .foregroundStyle(Surface.meta)
             }
             valueLine
+            if !figure.chips.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(Array(figure.chips.enumerated()), id: \.offset) { _, chip in
+                        RoomChipView(chip: chip, onTap: onTap)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
             if !figure.segments.isEmpty {
                 RoomShareBar(segments: figure.segments)
                     .padding(.top, 6)

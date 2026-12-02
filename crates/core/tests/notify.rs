@@ -1542,9 +1542,13 @@ fn notify_launch_writes_both_widget_snapshots_with_no_commit() {
         }),
     );
     assert!(matches!(launched, wire::response::Kind::Notify(_)));
-    let health: serde_json::Value =
-        serde_json::from_str(&store.get("widget.health").unwrap().expect("a Health snapshot"))
-            .unwrap();
+    let health: serde_json::Value = serde_json::from_str(
+        &store
+            .get("widget.health")
+            .unwrap()
+            .expect("a Health snapshot"),
+    )
+    .unwrap();
     assert_eq!(health["title"], "Health");
     assert!(store.get("widget.today").unwrap().is_some());
 }

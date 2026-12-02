@@ -36,7 +36,7 @@ catalog! {
     plain widget_up_next = ("Up next", "Up next");
     plain widget_nothing_else = ("Nothing else today", "Nothing else today");
     plain widget_tomorrow = ("Tomorrow", "Tomorrow");
-    plain widget_stale = ("Open Centraid to update.", "Open Centraid to update.");
+    plain widget_stale = ("Open Centraid to refresh", "Open Centraid to refresh");
     counted widget_events = ("{n} event", "{n} events");
     counted widget_tasks = ("{n} task", "{n} tasks");
     plain home_title = ("Centraid", "Centraid");

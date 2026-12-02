@@ -917,6 +917,8 @@ fn summary_cards(
                 Vec::new()
             },
             wide,
+            note: String::new(),
+            take: None,
         });
     }
     if let Some((value, unit, day)) = weight {
@@ -1237,6 +1239,8 @@ impl RoomScreen for TrendsRoom {
                     })
                     .collect(),
                 wide: true,
+                note: String::new(),
+                take: None,
             });
         }
         if let Some(weight) = weight_trend(b, &owner, units, span, &today) {
@@ -1681,6 +1685,7 @@ impl RoomScreen for MetricRoom {
                 .unwrap_or_default(),
             readout_point_id: readout,
             empty_sentence: words::period_empty(EN),
+            bare: true,
         }));
 
         let by_month = self.period.months().is_some();
@@ -2370,23 +2375,24 @@ impl RoomScreen for WorkoutDetailRoom {
                 .distance_m
                 .is_some_and(|mine| (mine - stated_dist).abs() > 0.5)
         {
-            let says_fields = vec![blocks::says_field(
-                &mut b.sel,
-                "says/distance",
-                &words::workout_distance_label(EN),
-                &fmt_distance(units, stated_dist),
-                &fmt_distance(units, detail.distance_m.unwrap_or_default()),
-                Handler::Act(Act::new(
-                    "follow.take_stated",
-                    json!({ "id": self.id, "fields": ["distance_m"] }),
-                )),
-            )];
-            blocks_out.push(blocks::says(
-                wire::RoomSaysSource::Phone,
-                &fill(&words::store_says(EN), &[("store", &store)]),
-                says_fields,
-                &fill(&words::take_store_value(EN), &[("store", &store)]),
-            ));
+            let stated = fmt_distance(units, stated_dist);
+            if let Some(card) = cards.first_mut() {
+                card.note = format!(
+                    "{} {stated}",
+                    fill(&words::store_says(EN), &[("store", &store)])
+                );
+                card.take = Some(blocks::action(
+                    &mut b.sel,
+                    "take/distance",
+                    &fill(&words::take_store_value(EN), &[("store", &store)]),
+                    "",
+                    Handler::Act(Act::new(
+                        "follow.take_stated",
+                        json!({ "id": self.id, "fields": ["distance_m"] }),
+                    )),
+                ));
+                card.a11y_label = format!("{}, {}", card.a11y_label, card.note);
+            }
         }
         if !cards.is_empty() {
             for (index, card) in cards.iter_mut().enumerate() {
@@ -3246,6 +3252,7 @@ impl RoomScreen for VitalsRoom {
             rules: Vec::new(),
             readout_point_id: self.readout_point_id.clone(),
             empty_sentence: fill(&words::vitals_chart_empty(EN), &[("metric", &mlabel)]),
+            bare: false,
         }));
 
         if page.rows.is_empty() {

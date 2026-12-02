@@ -373,16 +373,26 @@ struct ChartCanvasView: View {
                 chartBody(activeEntry: activeEntry)
             }
         }
-        .padding(16)
-        .kitCard()
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        let framed = Group {
+            if chart.bare {
+                content.padding(.horizontal, CentraidGeometry.pageMargin + 4)
+            } else {
+                content.padding(16).kitCard().padding(.horizontal, CentraidGeometry.pageMargin)
+            }
+        }
         .padding(.vertical, 8)
         .readableColumn()
 
         // The whole chart when the page has room for it; it scrolls only when it does not (the largest text).
-        ViewThatFits(in: .vertical) {
-            content
-            ScrollView { content }
+        Group {
+            if chart.bare {
+                framed
+            } else {
+                ViewThatFits(in: .vertical) {
+                    framed
+                    ScrollView { framed }
+                }
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(spoken)

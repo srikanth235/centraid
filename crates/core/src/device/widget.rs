@@ -452,6 +452,7 @@ pub fn health(
         "open": open_url::health_home_owned(owner_vault_id),
         "day": day,
         "refresh_after_ms": to,
+        "stale_title": crate::words::widget_health_stale_title(),
         "stale_sentence": words.stale_sentence(),
         "summary": summary,
         "metrics": metrics,
@@ -612,6 +613,7 @@ mod tests {
             parsed["open"],
             "centraid://open/health?owner_vault_id=vault-test"
         );
+        assert_eq!(parsed["stale_title"], "Not updated today");
         assert_eq!(parsed["stale_sentence"], "Open Centraid to update.");
         assert!(parsed["refresh_after_ms"].as_i64().is_some());
 

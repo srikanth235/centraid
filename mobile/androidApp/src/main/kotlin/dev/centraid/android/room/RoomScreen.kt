@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -219,7 +221,8 @@ private fun RoomStandardLayout(
             } else {
                 RoomHeaderSlot(
                     kind = room.kind,
-                    header = header,
+                    header = room.selection?.takeIf { it.on && it.done_selector_id.isNotEmpty() }
+                        ?.let { selectingHeader(header, it) } ?: header,
                     onTap = onTap,
                 )
             }
@@ -813,6 +816,30 @@ internal fun RoomSearchSlot(
     }
 }
 
+/** While selecting, the count takes the subtitle's place and the keys are "…" (Select all) and Done. */
+private fun selectingHeader(header: RoomHeader, selection: RoomSelection): RoomHeader = header.copy(
+    subtitle = selection.label.ifEmpty { header.subtitle },
+    filter = null,
+    keys = listOfNotNull(
+        selection.more?.let { more ->
+            RoomKey(
+                selector_id = more.selector_id,
+                role = RoomKeyRole.ROOM_KEY_ROLE_MENU,
+                icon = "MoreHoriz",
+                label = KitWords.BAND_MORE,
+                enabled = true,
+                menu = more,
+            )
+        },
+        RoomKey(
+            selector_id = selection.done_selector_id,
+            role = RoomKeyRole.ROOM_KEY_ROLE_VERB,
+            label = KitWords.DONE,
+            enabled = true,
+        ),
+    ),
+)
+
 @Composable
 internal fun RoomSelectionSlot(
     selection: RoomSelection,
@@ -825,47 +852,45 @@ internal fun RoomSelectionSlot(
             .padding(horizontal = BandPolicy.BAND_INSET.dp, vertical = 6.dp)
             .bandFloor()
             .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp))
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("room-selection"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        KitText(selection.label, KitType.Row, Surface.ink, Modifier.weight(1f), maxLines = 1)
-        if (selection.select_all_selector_id.isNotEmpty()) {
-            KitLink(
-                label = KitWords.SELECT,
-                onClick = { onTap(selection.select_all_selector_id) },
-                dense = true,
-                modifier = Modifier.testTag(selection.select_all_selector_id),
-            )
-        }
-        selection.actions.forEach { action ->
-            if (action.icon.isNotEmpty()) {
-                IconKey(
-                    iconKey = action.icon,
-                    label = action.label,
-                    testTag = action.selector_id,
-                    bordered = false,
-                    enabled = action.enabled,
-                    onPress = { onTap(action.selector_id) },
-                )
-            } else {
-                KitLink(
-                    label = action.label,
-                    onClick = { onTap(action.selector_id) },
-                    dense = true,
-                    enabled = action.enabled,
-                    modifier = Modifier.testTag(action.selector_id),
-                )
+        Text(
+            selection.label,
+            style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
+            color = Surface.ink,
+            maxLines = 1,
+        )
+        Row(
+            Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
+            selection.actions.forEach { action ->
+                val tint = if (action.destructive) StateColor.Red.text else Surface.ink
+                Box(
+                    Modifier
+                        .heightIn(min = KitGeometry.ROW_MIN)
+                        .clip(CircleShape)
+                        .background(Surface.card, CircleShape)
+                        .border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape)
+                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                        .semantics { role = Role.Button }
+                        .testTag(action.selector_id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        action.label,
+                        style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
+                        color = if (action.enabled) tint else Surface.meta,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
             }
-        }
-        if (selection.done_selector_id.isNotEmpty()) {
-            KitLink(
-                label = KitWords.DONE,
-                onClick = { onTap(selection.done_selector_id) },
-                dense = true,
-                modifier = Modifier.testTag(selection.done_selector_id),
-            )
         }
     }
 }

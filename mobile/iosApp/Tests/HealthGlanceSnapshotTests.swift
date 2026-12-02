@@ -9,7 +9,7 @@ final class HealthGlanceSnapshotTests: XCTestCase {
          "metrics":[{"metric":"steps","value":8412,"unit":"count","label":"8,412 steps"}],
          "lines":[{"text":"Morning walk","url":"centraid://open/workout/w1","kind":"workout"}],
          "open":"centraid://open/health","refresh_after_ms":1794438000000,
-         "stale_sentence":"Open Centraid to refresh","future_key":true}
+         "stale_title":"Not updated today","stale_sentence":"Open Centraid to refresh","future_key":true}
         """
 
     func testDecodesRustOwnedSnapshotShape() throws {
@@ -24,6 +24,7 @@ final class HealthGlanceSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.metrics[0].label, "8,412 steps")
         XCTAssertEqual(snapshot.lines.first?.text, "Morning walk")
         XCTAssertEqual(snapshot.open, "centraid://open/health")
+        XCTAssertEqual(snapshot.staleTitle, "Not updated today")
     }
 
     func testUnknownVersionAndMalformedJSONAreRejected() {

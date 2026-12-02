@@ -2045,6 +2045,7 @@ impl RoomScreen for CashflowRoom {
                     .unwrap_or_default()
                     .to_owned(),
                 empty_sentence: words::cashflow_empty(EN),
+                bare: false,
             });
             let month = blocks::figure_block(wire::RoomFigure {
                 label: crate::kit::civil::month_short(EN, end_m),
@@ -2179,35 +2180,47 @@ impl RoomScreen for TxnDetailRoom {
                 json!({ "flag": "starred", "ids": [self.id] }),
             )
         };
-        let mut trash_item = blocks::menu_item(
-            &mut b.sel,
-            "menu/trash",
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
-        );
-        trash_item.destructive = true;
-        let mut menu_items = Vec::new();
+        let mut pills = Vec::new();
         if splits.len() <= 1 {
-            menu_items.push(blocks::menu_item(
+            pills.push(blocks::action(
                 &mut b.sel,
-                "menu/category",
+                "footer/category",
                 &words::set_category(EN),
+                "",
                 Handler::Open(format!("money/txn/{}/category", self.id)),
             ));
         }
-        menu_items.extend([
-            blocks::menu_item(
+        pills.extend([
+            blocks::action(
                 &mut b.sel,
-                "menu/rename",
+                "footer/rename",
                 &words::menu_rename(EN),
+                "",
                 Handler::Open(format!("money/txn/{}/rename", self.id)),
             ),
-            blocks::menu_item(
+            blocks::action(
                 &mut b.sel,
-                "menu/with",
+                "footer/with",
                 &words::set_with(EN),
+                "",
                 Handler::Open(format!("money/txn/{}/with", self.id)),
             ),
+            blocks::action(
+                &mut b.sel,
+                "footer/share",
+                &words::menu_share(EN),
+                "",
+                Handler::Tag("share".to_owned()),
+            ),
+            blocks::destructive(
+                &mut b.sel,
+                "footer/trash",
+                &shared::trash_move(EN),
+                "",
+                Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
+            ),
+        ]);
+        let mut menu_items = vec![
             blocks::menu_item(
                 &mut b.sel,
                 "menu/edit",
@@ -2224,13 +2237,7 @@ impl RoomScreen for TxnDetailRoom {
                 },
                 Handler::Act(star_act),
             ),
-            blocks::menu_item(
-                &mut b.sel,
-                "menu/share",
-                &words::menu_share(EN),
-                Handler::Tag("share".to_owned()),
-            ),
-        ]);
+        ];
         if !transfers.is_empty() {
             menu_items.push(blocks::menu_item(
                 &mut b.sel,
@@ -2239,7 +2246,6 @@ impl RoomScreen for TxnDetailRoom {
                 Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": self.id }))),
             ));
         }
-        menu_items.push(trash_item);
         let page_menu = blocks::menu(
             "txn/menu",
             vec![blocks::menu_section("", menu_items)],
@@ -2263,6 +2269,14 @@ impl RoomScreen for TxnDetailRoom {
             ],
             mono: true,
             bare: true,
+            chips: if splits.is_empty() {
+                vec![blocks::chip(
+                    &words::no_category_chip(EN),
+                    wire::RoomTone::Warning,
+                )]
+            } else {
+                Vec::new()
+            },
             ..Default::default()
         })];
 
@@ -2292,19 +2306,13 @@ impl RoomScreen for TxnDetailRoom {
             facts.push(blocks::fact(
                 &words::field_bank_wrote(EN),
                 &bank,
-                wire::RoomFactKind::Text,
+                wire::RoomFactKind::Mono,
             ));
         }
         if splits.len() == 1 {
             facts.push(blocks::fact(
                 &words::field_category(EN),
                 &splits[0].category_title,
-                wire::RoomFactKind::Text,
-            ));
-        } else if splits.is_empty() {
-            facts.push(blocks::fact(
-                &words::field_category(EN),
-                &words::no_category_chip(EN),
                 wire::RoomFactKind::Text,
             ));
         }
@@ -2511,6 +2519,7 @@ impl RoomScreen for TxnDetailRoom {
                 None,
             ));
         }
+        blocks_out.push(blocks::action_stack(pills));
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&txn.title)

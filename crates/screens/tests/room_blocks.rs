@@ -391,6 +391,14 @@ fn everything() -> (wire::Room, Sel) {
         wide: true,
         a11y_label: "Steps, 9,108".to_owned(),
         value_parts: blocks::figure_parts_of("7 h 12 min"),
+        note: "Apple Health says 5.0 km".to_owned(),
+        take: Some(blocks::action(
+            s,
+            "metric/steps/take",
+            "Use Apple Health’s",
+            "",
+            open("health/metric/steps"),
+        )),
     }]);
     let add_tag = blocks::action(
         s,

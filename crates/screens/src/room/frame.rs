@@ -253,17 +253,27 @@ impl Frame {
             on,
             label: if on { label.to_owned() } else { String::new() },
             count: u32::try_from(ui.picked_count()).unwrap_or(u32::MAX),
-            select_all_selector_id: if on {
-                sel.on("selection/all", Handler::SelectAll)
-            } else {
-                String::new()
-            },
             done_selector_id: if on {
                 sel.on("selection/done", Handler::SelectMode(false))
             } else {
                 String::new()
             },
             actions: if on { actions } else { Vec::new() },
+            more: on.then(|| {
+                let all = super::blocks::menu_item(
+                    sel,
+                    "selection/all",
+                    &super::super::strings::shared::selection_select_all(
+                        super::super::strings::Locale::En,
+                    ),
+                    Handler::SelectAll,
+                );
+                super::blocks::menu(
+                    "selection/more",
+                    vec![super::blocks::menu_section("", vec![all])],
+                    sel,
+                )
+            }),
         });
         self
     }

@@ -81,19 +81,21 @@ public class HealthWidget : AppWidgetProvider() {
             val stale = snapshot.stale(now)
             val first = if (stale) null else snapshot.metrics.firstOrNull()
             val line = if (stale) "" else snapshot.lines.firstOrNull()?.text.orEmpty()
-            val message = if (stale) snapshot.staleSentence else snapshot.summary
+            val message = if (stale) snapshot.staleTitle.ifEmpty { snapshot.staleSentence } else snapshot.summary
+            val hint = if (stale && snapshot.staleTitle.isNotEmpty()) snapshot.staleSentence else ""
             views.setTextViewText(R.id.glance_title, snapshot.title)
             views.show(R.id.health_figure, first != null)
             views.show(R.id.health_caption, false)
             views.show(R.id.health_sleep, line.isNotEmpty())
             views.show(R.id.glance_message, first == null && message.isNotEmpty())
-            views.show(R.id.health_hint, false)
+            views.show(R.id.health_hint, hint.isNotEmpty())
+            if (hint.isNotEmpty()) views.setTextViewText(R.id.health_hint, hint)
             if (first != null) {
                 views.setTextViewText(R.id.health_figure, first.text)
             }
             if (line.isNotEmpty()) views.setTextViewText(R.id.health_sleep, line)
             if (first == null) views.setTextViewText(R.id.glance_message, message)
-            views.describe(R.id.glance_root, snapshot.title, first?.text.orEmpty(), line, message)
+            views.describe(R.id.glance_root, snapshot.title, first?.text.orEmpty(), line, message, hint)
             return views
         }
 
@@ -106,11 +108,13 @@ public class HealthWidget : AppWidgetProvider() {
                 return bare(context, views)
             }
             val stale = snapshot.stale(now)
-            val message = if (stale) snapshot.staleSentence else snapshot.summary
+            val message = if (stale) snapshot.staleTitle.ifEmpty { snapshot.staleSentence } else snapshot.summary
+            val hint = if (stale && snapshot.staleTitle.isNotEmpty()) snapshot.staleSentence else ""
             val metrics = if (stale) emptyList() else snapshot.metrics.take(GRID_CELLS.size)
             views.setTextViewText(R.id.glance_title, snapshot.title)
             views.show(R.id.glance_message, metrics.isEmpty() && message.isNotEmpty())
-            views.show(R.id.health_hint, false)
+            views.show(R.id.health_hint, hint.isNotEmpty())
+            if (hint.isNotEmpty()) views.setTextViewText(R.id.health_hint, hint)
             if (metrics.isEmpty()) views.setTextViewText(R.id.glance_message, message)
             val spoken = mutableListOf(snapshot.title)
             metrics.forEachIndexed { index, metric ->
@@ -122,6 +126,7 @@ public class HealthWidget : AppWidgetProvider() {
             }
             hideCells(views, metrics.size)
             spoken += message
+            if (hint.isNotEmpty()) spoken += hint
             views.describe(R.id.glance_root, *spoken.toTypedArray())
             return views
         }

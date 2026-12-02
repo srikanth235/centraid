@@ -16,6 +16,8 @@ Every number is a quantity with its unit, in the member's one units choice (metr
 
 - **Preferences stay with their vault in v0.** Appearance, units and lock-screen detail preferences are separate per-vault settings, not a shared device-wide preference (owner ruling, 2026-11-28).
 
+- **A bank's own words are monospace (owner, 2026-12-02).** The amount on a transaction and its "Bank wrote" line, the raw text the statement carried, are drawn in the monospace face. The member's own title stays in the normal face.
+
 - **Money keeps its currency.** An amount has no meaning without one. A base-currency total is an explicit valuation with a rate and a source, and says "unavailable" when the rate is missing.
 
 ## Permissions
