@@ -64,9 +64,9 @@ fn sealed_file(rig: &Rig, bytes: &[u8]) -> (String, String) {
                 [id_bytes],
             )?;
             c.execute(
-                "INSERT INTO locker_item_field (id, item_id, label, kind, value_sealed, value_blob,
+                "INSERT INTO locker_item_field (id, item_id, item_type, label, kind, value_sealed, value_blob,
                                                key_id, value_set_at, created_at, updated_at)
-                 VALUES (?1, ?2, 'Scan', 'file', 'lk1:AAAA', ?3, 'k1', ?4, ?4, ?4)",
+                 VALUES (?1, ?2, 'document', 'Scan', 'file', 'lk1:AAAA', ?3, 'k1', ?4, ?4, ?4)",
                 rusqlite::params![
                     field_id_bytes,
                     id_bytes,
