@@ -26,7 +26,7 @@ catalog! {
     plain task_noun = ("Task", "Task");
     plain alert_at_due_time = ("At due time", "At due time");
     plain alert_on_the_day = ("On the day, {time}", "On the day, {time}");
-    plain day_alert_hint = ("A reminder for a day with no time sounds at {time} that day.", "A reminder for a day with no time sounds at {time} that day.");
+    plain day_alert_hint = ("A reminder for a day with no time sounds at {time}.", "A reminder for a day with no time sounds at {time}.");
     counted alert_minutes_before = ("{n} min before", "{n} min before");
     plain section_series = ("Series", "Series");
     plain section_mentioned = ("Mentioned in", "Mentioned in");
@@ -208,7 +208,7 @@ catalog! {
     plain icon_music = ("Music", "Music");
     plain icon_pin = ("Pin", "Pin");
     plain icon_plant = ("Plant", "Plant");
-    plain icon_receipt = ("Receipt", "Receipt");
+    plain icon_receipt = ("Bill", "Bill");
     plain icon_star = ("Star", "Star");
     plain icon_sun = ("Sun", "Sun");
     plain icon_users = ("People", "People");

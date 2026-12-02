@@ -1333,7 +1333,9 @@ pub fn notices_for(
                 has_task: row.get::<_, i64>(13)? != 0,
                 task_due: row.get(14)?,
                 task_due_timing: row.get(15)?,
-                place: row.get::<_, Option<String>>(16)?.filter(|title| !title.trim().is_empty()),
+                place: row
+                    .get::<_, Option<String>>(16)?
+                    .filter(|title| !title.trim().is_empty()),
             })
         })?;
         for row in rows {
