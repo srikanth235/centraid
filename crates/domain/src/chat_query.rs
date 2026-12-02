@@ -38,6 +38,9 @@ impl From<String> for QueryError {
     }
 }
 
+/// The most accounts a money total reads.
+pub const ACCOUNT_CAP: usize = 1_000;
+
 type Result<T> = std::result::Result<T, QueryError>;
 
 /// One field filter: the model's field name, its value, and the zone a day is read in.
@@ -58,10 +61,18 @@ pub struct Predicate {
     pub except: Vec<Self>,
 }
 
+/// What a kind sorts by: an instant, or the stored text of a day or month.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Stamp {
+    Int(i64),
+    Text(String),
+}
+
 /// A keyset position: the sort stamp and key of a row already shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Boundary {
-    pub stamp: i64,
+    pub stamp: Stamp,
     pub key: Vec<u8>,
 }
 
@@ -91,6 +102,9 @@ pub struct Compiled {
 pub enum AggregateShape {
     /// `(currency, total)` rows, one per currency.
     PerCurrency,
+    /// The accounts to ask, then `(sum, rows)` of the matched rows in each, with the account's
+    /// key bound last; the caller adds the sums per currency. `mean` divides by the row count.
+    PerAccount { accounts: Compiled, mean: bool },
     /// One `(currency, value)` row per matched row, summed per currency by the caller. `mean` says
     /// whether to divide each total by its row count.
     PerRow { mean: bool },
@@ -109,6 +123,8 @@ struct Source {
     from: String,
     key: &'static str,
     stamp: &'static str,
+    tie: &'static str,
+    range: Option<&'static str>,
     title: &'static str,
     facts: &'static str,
     entity: bool,
@@ -137,10 +153,10 @@ impl Source {
             _ => "''",
         };
         match kind.id {
-            "daily_figure" => Self { from:"measurement t JOIN vault own ON own.self_id=t.person_id JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"unixepoch(t.day)",title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false },
-            "budget" => Self { from:"budget t JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"unixepoch(t.month || '-01')",title:"owner.title",facts:"t.month || ' · ' || t.amount_minor || ' minor units'",entity:false },
-            "rule" => Self { from:"rule t JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",title:"t.match_text",facts:"owner.title",entity:false },
-            _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",title:"e.title",facts,entity:true },
+            "daily_figure" => Self { from:"vault own CROSS JOIN measurement t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"t.day",tie:"t.metric",range:None,title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false },
+            "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"t.month",tie:"t.category_id",range:Some("t.month>=''"),title:"owner.title",facts:"t.month || ' · ' || t.amount_minor || ' minor units'",entity:false },
+            "rule" => Self { from:"rule t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",range:Some("t.created_at>=0"),title:"t.match_text",facts:"owner.title",entity:false },
+            _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",tie:"e.id",range:None,title:"e.title",facts,entity:true },
         }
     }
 }
@@ -172,6 +188,28 @@ pub fn kind(name: &str) -> Result<&'static ChatKind> {
 #[must_use]
 pub fn key_is_id(kind: &ChatKind) -> bool {
     Source::of(kind).entity || kind.id == "rule"
+}
+
+fn tie_of(kind: &ChatKind, key: &[u8]) -> Result<Bind> {
+    let bad = || QueryError::from("Invalid saved cursor");
+    match kind.id {
+        "daily_figure" => {
+            let text = std::str::from_utf8(key).map_err(|_| bad())?;
+            let (_, metric) = text.split_once(':').ok_or_else(bad)?;
+            Ok(Bind::Text(metric.to_owned()))
+        }
+        "budget" => {
+            let text = std::str::from_utf8(key).map_err(|_| bad())?;
+            let (category, _) = text.split_once('/').ok_or_else(bad)?;
+            let raw = (0..category.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(category.get(i..i + 2).unwrap_or(""), 16))
+                .collect::<std::result::Result<Vec<u8>, _>>()
+                .map_err(|_| bad())?;
+            Ok(Bind::Blob(raw))
+        }
+        _ => Ok(Bind::Blob(key.to_vec())),
+    }
 }
 
 fn bind(values: &mut Vec<Bind>, value: Bind) -> String {
@@ -304,6 +342,9 @@ fn predicate_sql(
         let k = bind(values, Bind::Text(kind.entity.into()));
         clauses.push(format!("e.kind={k} AND e.deleted_at IS NULL"));
     }
+    if let Some(range) = source.range {
+        clauses.push(range.to_owned());
+    }
     for Filter {
         name,
         value: val,
@@ -425,11 +466,11 @@ impl Matched {
         self.kind
     }
 
-    /// How many rows match.
+    /// How many rows match, read no further than `cap` rows: a count of `cap` means "at least".
     #[must_use]
-    pub fn count(&self) -> Compiled {
+    pub fn count(&self, cap: usize) -> Compiled {
         Compiled {
-            sql: format!("SELECT count(*) {}", self.from),
+            sql: format!("SELECT count(*) FROM (SELECT 1 {} LIMIT {cap})", self.from),
             binds: self.binds.clone(),
         }
     }
@@ -440,37 +481,46 @@ impl Matched {
         self.source.entity.then(|| Compiled {
             sql: format!(
                 "SELECT {} {} ORDER BY {} DESC,{} DESC LIMIT {cap}",
-                self.source.key, self.from, self.source.stamp, self.source.key
+                self.source.key, self.from, self.source.stamp, self.source.tie
             ),
             binds: self.binds.clone(),
         })
     }
 
     /// A page of `(key, stamp, title, facts)` rows after a boundary, `limit` rows long.
-    #[must_use]
-    pub fn page(&self, after: Option<&Boundary>, sort: Sort, limit: usize) -> Compiled {
+    ///
+    /// # Errors
+    /// The sentence for a boundary that is not one of this kind's.
+    pub fn page(&self, after: Option<&Boundary>, sort: Sort, limit: usize) -> Result<Compiled> {
         let mut binds = self.binds.clone();
         let src = &self.source;
         let back = sort == Sort::OldestFirst;
         let mut tail = String::new();
         if let Some(at) = after {
-            let stamp = bind(&mut binds, Bind::Int(at.stamp));
-            let key = bind(&mut binds, Bind::Blob(at.key.clone()));
+            let tie = tie_of(self.kind, &at.key)?;
+            let stamp = bind(
+                &mut binds,
+                match &at.stamp {
+                    Stamp::Int(i) => Bind::Int(*i),
+                    Stamp::Text(t) => Bind::Text(t.clone()),
+                },
+            );
+            let tie = bind(&mut binds, tie);
             tail = format!(
-                " AND ({},{}) {} ({stamp},{key})",
+                " AND ({},{}) {} ({stamp},{tie})",
                 src.stamp,
-                src.key,
+                src.tie,
                 if back { ">" } else { "<" }
             );
         }
         let order = if back { "ASC" } else { "DESC" };
-        Compiled {
+        Ok(Compiled {
             sql: format!(
                 "SELECT {},{},{},{} {}{tail} ORDER BY {} {order},{} {order} LIMIT {limit}",
-                src.key, src.stamp, src.title, src.facts, self.from, src.stamp, src.key
+                src.key, src.stamp, src.title, src.facts, self.from, src.stamp, src.tie
             ),
             binds,
-        }
+        })
     }
 
     /// A sum or mean of one numeric field over the matched rows.
@@ -512,16 +562,26 @@ impl Matched {
             });
         }
         if f.ty == "money" {
-            let currency = currency_of(self.kind)?;
+            let slot = binds.len() + 1;
             return Ok(AggregateQuery {
                 compiled: Compiled {
                     sql: format!(
-                        "SELECT {currency} AS currency, {agg}({}) {} GROUP BY currency ORDER BY currency",
+                        "SELECT SUM({}), count(*) {} AND t.account_id=?{slot}",
                         f.expr, self.from
                     ),
                     binds,
                 },
-                shape: AggregateShape::PerCurrency,
+                shape: AggregateShape::PerAccount {
+                    accounts: Compiled {
+                        sql: format!(
+                            "SELECT a.id, a.currency FROM entity e INDEXED BY entity_by_updated \
+                             CROSS JOIN account a ON a.id=e.id \
+                             WHERE e.kind='account' AND e.deleted_at IS NULL LIMIT {ACCOUNT_CAP}"
+                        ),
+                        binds: Vec::new(),
+                    },
+                    mean: matches!(op, Aggregate::Avg(_)),
+                },
             });
         }
         Ok(AggregateQuery {

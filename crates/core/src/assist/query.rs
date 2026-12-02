@@ -96,7 +96,7 @@ struct Filter {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Boundary {
-    stamp: i64,
+    stamp: compile::Stamp,
     key: String,
 }
 
@@ -214,6 +214,30 @@ pub(super) fn run(
     Ok(result)
 }
 
+fn sum_per_currency(totals: BTreeMap<String, (i64, i64)>, mean: bool) -> String {
+    let amounts: Vec<String> = totals
+        .into_iter()
+        .filter(|(_, (_, rows))| *rows > 0)
+        .map(|(code, (sum, rows))| {
+            let minor = if mean {
+                (sum as f64 / rows as f64).round() as i64
+            } else {
+                sum
+            };
+            let exponent = u32::from(centraid_domain::money::minor_units(&code));
+            centraid_domain::money::format(
+                &centraid_domain::money::Amount::new(minor, &code, exponent),
+                "en",
+            )
+        })
+        .collect();
+    if amounts.is_empty() {
+        "No matching amounts.".into()
+    } else {
+        amounts.join(", ")
+    }
+}
+
 fn run_aggregate(
     conn: &Connection,
     matched: &compile::Matched,
@@ -222,7 +246,11 @@ fn run_aggregate(
     total: u64,
 ) -> Result<String, String> {
     if op == "count" {
-        return Ok(format!("{total} {}", matched.kind().plural));
+        return Ok(if total > WORKING_SET_ID_CAP as u64 {
+            format!("more than {WORKING_SET_ID_CAP} {}", matched.kind().plural)
+        } else {
+            format!("{total} {}", matched.kind().plural)
+        });
     }
     let name = field_name.ok_or("Name a numeric field for this aggregate.")?;
     let reduction = match op {
@@ -262,6 +290,30 @@ fn run_aggregate(
                 amounts.join(", ")
             })
         }
+        AggregateShape::PerAccount { accounts, mean } => {
+            let mut stmt_accounts = conn
+                .prepare_cached(&accounts.sql)
+                .map_err(|e| e.to_string())?;
+            let listed: Vec<(Vec<u8>, String)> = stmt_accounts
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+            for (account, code) in listed {
+                let mut with = args.clone();
+                with.push(Value::Blob(account));
+                let (sum, rows): (Option<i64>, i64) = stmt
+                    .query_row(params_from_iter(&with), |r| Ok((r.get(0)?, r.get(1)?)))
+                    .map_err(|e| e.to_string())?;
+                if let Some(sum) = sum {
+                    let entry = totals.entry(code).or_default();
+                    entry.0 = entry.0.saturating_add(sum);
+                    entry.1 += rows;
+                }
+            }
+            Ok(sum_per_currency(totals, mean))
+        }
         AggregateShape::PerRow { mean } => {
             let rows = stmt
                 .query_map(params_from_iter(&args), |r| {
@@ -280,26 +332,7 @@ fn run_aggregate(
                 entry.0 = entry.0.saturating_add(minor);
                 entry.1 += 1;
             }
-            let amounts: Vec<String> = totals
-                .into_iter()
-                .map(|(code, (sum, rows))| {
-                    let minor = if mean {
-                        (sum as f64 / rows as f64).round() as i64
-                    } else {
-                        sum
-                    };
-                    let exponent = u32::from(centraid_domain::money::minor_units(&code));
-                    centraid_domain::money::format(
-                        &centraid_domain::money::Amount::new(minor, &code, exponent),
-                        "en",
-                    )
-                })
-                .collect();
-            Ok(if amounts.is_empty() {
-                "No matching amounts.".into()
-            } else {
-                amounts.join(", ")
-            })
+            Ok(sum_per_currency(totals, mean))
         }
         AggregateShape::Total { unit } => {
             let val: Option<f64> = stmt
@@ -322,7 +355,7 @@ fn query_rows(
     let (pred, base) = prepare(q, state, tz)?;
     let kind = catalog(&pred.kind)?;
     let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
-    let count = matched.count();
+    let count = matched.count(WORKING_SET_ID_CAP + 1);
     let count: i64 = conn
         .query_row(&count.sql, params_from_iter(values(&count.binds)), |row| {
             row.get(0)
@@ -395,26 +428,32 @@ fn query_rows(
         Some(prior) => {
             let at = if back { &prior.first } else { &prior.last };
             Some(compile::Boundary {
-                stamp: at.stamp,
+                stamp: at.stamp.clone(),
                 key: hex::decode(&at.key).map_err(|_| "Invalid saved cursor")?,
             })
         }
         None => None,
     };
-    let page = matched.page(
-        after.as_ref(),
-        if back {
-            compile::Sort::OldestFirst
-        } else {
-            compile::Sort::NewestFirst
-        },
-        limit + CARD_CAP,
-    );
+    let page = matched
+        .page(
+            after.as_ref(),
+            if back {
+                compile::Sort::OldestFirst
+            } else {
+                compile::Sort::NewestFirst
+            },
+            limit + CARD_CAP,
+        )
+        .map_err(|e| e.0)?;
     let mut stmt = conn.prepare_cached(&page.sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params_from_iter(values(&page.binds)), |row| {
             let id: Vec<u8> = row.get(0)?;
-            let stamp: i64 = row.get(1)?;
+            let stamp = match row.get::<_, Value>(1)? {
+                Value::Integer(i) => compile::Stamp::Int(i),
+                Value::Text(t) => compile::Stamp::Text(t),
+                _ => return Err(centraid_vault::rusqlite::Error::InvalidQuery),
+            };
             let title: String = row.get(2)?;
             let fact: Option<String> = row.get(3)?;
             let id_str = if compile::key_is_id(kind) {

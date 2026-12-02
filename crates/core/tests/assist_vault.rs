@@ -321,7 +321,10 @@ fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
     );
     assert_eq!(answer(&first).cards.len(), 6);
     let count = s.send(id, 2, "Count that same set of notes");
-    assert!(answer(&count).text.contains("1001 notes"), "{count:?}");
+    assert!(
+        answer(&count).text.contains("more than 1000 notes"),
+        "{count:?}"
+    );
     assert_eq!(
         model.prompts.lock().unwrap()[1]
             .matches("PineMarker")

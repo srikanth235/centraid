@@ -1240,6 +1240,7 @@ CREATE TABLE rule (
 ) STRICT;
 CREATE INDEX rule_by_account ON rule(account_id) WHERE account_id IS NOT NULL;
 CREATE INDEX rule_by_category ON rule(category_id);
+CREATE INDEX rule_by_created  ON rule(created_at, id);
 
 -- L5: a chat is an ordinary trashable entity: trash, restore and Delete forever are `entity`'s,
 -- like every kind's. Nothing here is special.
