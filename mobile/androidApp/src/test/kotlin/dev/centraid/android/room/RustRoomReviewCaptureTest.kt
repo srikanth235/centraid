@@ -8,7 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.captureRoboImage
 import centraid.core.v1.Room
@@ -148,7 +149,7 @@ class RustRoomReviewCaptureTest {
             val footerBounds = rule.onNodeWithTag("room-glass-footer").fetchSemanticsNode().boundsInRoot
             assertTrue("The scrolling source must extend behind the footer", contentBounds.top < footerBounds.top && contentBounds.bottom >= footerBounds.bottom)
 
-            rule.onNodeWithTag(rows[20]).performScrollTo()
+            rule.onNodeWithTag("room-scroll-content").performScrollToNode(hasTestTag(rows[20]))
             rule.waitForIdle()
             val variant = if (isDark) "dark" else "light"
             val image = File(reportDir, "$variant/money_glass_scroll.png")

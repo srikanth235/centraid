@@ -154,14 +154,15 @@ impl Phone {
         last
     }
 
-    /// Collects pushed rooms until the newest answer stops streaming.
+    /// Collects pushed rooms until the newest message is an answer that has stopped streaming: the
+    /// send's own redraw ends on the member's question, before the answer's first push.
     fn settle(&self, last: &mut wire::RoomShown) {
         for _ in 0..2000 {
-            let streaming = thread(last.room.as_ref().expect("room"))
+            let pending = thread(last.room.as_ref().expect("room"))
                 .messages
                 .last()
-                .is_some_and(|m| m.streaming);
-            if !streaming {
+                .is_some_and(|m| m.mine || m.streaming);
+            if !pending {
                 return;
             }
             match self.handle.next_event(Duration::from_secs(10)) {
@@ -338,7 +339,9 @@ fn a_picked_image_crosses_the_room_boundary_and_the_core_decodes_it() {
         );
         assert_eq!(
             answer(&shown).text == centraid_core::assist::mock::REPLY,
-            readable
+            readable,
+            "{:?}",
+            answer(&shown)
         );
     }
 }
