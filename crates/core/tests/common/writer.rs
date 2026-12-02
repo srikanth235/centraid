@@ -33,3 +33,22 @@ pub fn with_writer_credentials<E>(
             .extend_from_slice(grants);
     }
 }
+
+/// Run a restore that is called directly rather than through a handle: the first answer names the
+/// writer credentials the shell has to keep, and the restore is run again with them saved.
+pub fn restore_with_credentials<E>(
+    mut request: wire::RestoreRequest,
+    mut run: impl FnMut(&wire::RestoreRequest) -> Result<wire::RestoreResponse, E>,
+) -> Result<wire::RestoreResponse, E> {
+    loop {
+        let reply = run(&request)?;
+        if reply.credentials_to_store.is_empty() {
+            return Ok(reply);
+        }
+        request
+            .credentials
+            .get_or_insert_default()
+            .saved
+            .extend_from_slice(&reply.credentials_to_store);
+    }
+}

@@ -13,7 +13,7 @@
 #![allow(dead_code)]
 
 pub mod chat;
-mod writer;
+pub mod writer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

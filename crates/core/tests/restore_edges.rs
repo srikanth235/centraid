@@ -46,16 +46,21 @@ fn a_restore_killed_before_its_claim_is_finished_by_the_next_one() {
     let new_dir = tempfile::tempdir().expect("a directory");
     let runtime = runtime();
     let killed = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        centraid_core::phone::restore::run_observed(
-            &new_dir.path().join("custody.db"),
-            &wire::RestoreRequest {
+        common::writer::restore_with_credentials(
+            wire::RestoreRequest {
                 phrase: WORDS.to_owned(),
                 payload: gateway.payload(),
                 confirm_unproven: true,
                 ..wire::RestoreRequest::default()
             },
-            runtime.handle(),
-            &mut |_| panic!("the phone dies between the check and the claim"),
+            |request| {
+                centraid_core::phone::restore::run_observed(
+                    &new_dir.path().join("custody.db"),
+                    request,
+                    runtime.handle(),
+                    &mut |_| panic!("the phone dies between the check and the claim"),
+                )
+            },
         )
     }));
     assert!(killed.is_err(), "the first attempt died");
@@ -458,18 +463,23 @@ fn a_gateway_that_dies_after_the_claim_leaves_the_restored_vault() {
 
     let new_dir = tempfile::tempdir().expect("a directory");
     let runtime = runtime();
-    let restored = centraid_core::phone::restore::run_observed(
-        &new_dir.path().join("custody.db"),
-        &wire::RestoreRequest {
+    let restored = common::writer::restore_with_credentials(
+        wire::RestoreRequest {
             phrase: WORDS.to_owned(),
             payload: gateway.payload(),
             confirm_unproven: true,
             ..wire::RestoreRequest::default()
         },
-        runtime.handle(),
-        // THE GATEWAY GOES once the claim's answer is through, before the
-        // grid's 360 KB.
-        &mut |_| gateway.cable().cut_after_answers(8 * 1024),
+        |request| {
+            centraid_core::phone::restore::run_observed(
+                &new_dir.path().join("custody.db"),
+                request,
+                runtime.handle(),
+                // THE GATEWAY GOES once the claim's answer is through, before the
+                // grid's 360 KB.
+                &mut |_| gateway.cable().cut_after_answers(8 * 1024),
+            )
+        },
     )
     .unwrap_or_else(|error| panic!("the claim landed and the vault is kept: {error}"));
     keep_restored(&restored);
@@ -1424,24 +1434,29 @@ fn a_claim_that_landed_is_never_forgotten_when_adopting_fails() {
     let new_dir = tempfile::tempdir().expect("a directory");
     let runtime = runtime();
     let mut broken = None;
-    let first = centraid_core::phone::restore::run_hooked(
-        &new_dir.path().join("custody.db"),
-        &wire::RestoreRequest {
+    let first = common::writer::restore_with_credentials(
+        wire::RestoreRequest {
             phrase: WORDS.to_owned(),
             payload: gateway.payload(),
             confirm_unproven: true,
             ..wire::RestoreRequest::default()
         },
-        runtime.handle(),
-        &mut |_| {},
-        &mut |_| {
-            // THE CLAIM LANDED; the ledger's place is taken by a directory, so adopting fails.
-            let file = laid_down(new_dir.path()).expect("the checked file is laid down");
-            let ledger = centraid_vault::backup::state::DeviceState::path_for(
-                &file.with_file_name("vault.db"),
-            );
-            std::fs::create_dir_all(&ledger).expect("a directory where the ledger goes");
-            broken = Some(ledger);
+        |request| {
+            centraid_core::phone::restore::run_hooked(
+                &new_dir.path().join("custody.db"),
+                request,
+                runtime.handle(),
+                &mut |_| {},
+                &mut |_| {
+                    // THE CLAIM LANDED; the ledger's place is taken by a directory, so adopting fails.
+                    let file = laid_down(new_dir.path()).expect("the checked file is laid down");
+                    let ledger = centraid_vault::backup::state::DeviceState::path_for(
+                        &file.with_file_name("vault.db"),
+                    );
+                    std::fs::create_dir_all(&ledger).expect("a directory where the ledger goes");
+                    broken = Some(ledger);
+                },
+            )
         },
     )
     .expect("a claim that landed is answered, not refused");
@@ -1462,16 +1477,21 @@ fn a_claim_that_landed_is_never_forgotten_when_adopting_fails() {
 
     // THE MEMBER RESTORES AGAIN, naming the vault, and it is finished.
     std::fs::remove_dir_all(broken.expect("the hook ran")).expect("the way is clear");
-    let again = centraid_core::phone::restore::run(
-        &new_dir.path().join("custody.db"),
-        &wire::RestoreRequest {
+    let again = common::writer::restore_with_credentials(
+        wire::RestoreRequest {
             phrase: WORDS.to_owned(),
             payload: gateway.payload(),
             indices: first.unclaimed.iter().map(|vault| vault.index).collect(),
             confirm_unproven: true,
             ..wire::RestoreRequest::default()
         },
-        runtime.handle(),
+        |request| {
+            centraid_core::phone::restore::run(
+                &new_dir.path().join("custody.db"),
+                request,
+                runtime.handle(),
+            )
+        },
     )
     .expect("restores again");
     assert_eq!(again.vaults.len(), 1, "{again:?}");
