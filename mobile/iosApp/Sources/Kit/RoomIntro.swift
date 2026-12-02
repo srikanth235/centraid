@@ -45,8 +45,7 @@ struct RoomIntroBlock: View {
                 if intro.hasSecondary {
                     Button { onTap(intro.secondary.selectorID) } label: {
                         Text(intro.secondary.label)
-                            .kitType(.row)
-                            .fontWeight(.semibold)
+                            .centraidType("sheetKey")
                             .foregroundStyle(Surface.ink)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(Rectangle())
@@ -82,8 +81,7 @@ struct RoomIntroBlock: View {
                 .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 2) {
                 Text(point.title)
-                    .kitType(.row)
-                    .fontWeight(.semibold)
+                    .centraidType("sheetKey")
                     .foregroundStyle(Surface.ink)
                 Text(point.body)
                     .kitType(.row)

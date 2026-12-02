@@ -288,6 +288,7 @@ fn everything() -> (wire::Room, Sel) {
     let wall = blocks::wall(
         "Locker is locked",
         "Unlock with Face ID.",
+        "",
         blocks::action(
             s,
             "wall/unlock",

@@ -437,6 +437,28 @@ fn counted_people(b: &mut Build<'_>, circle: &Circle) -> usize {
     })
 }
 
+/// How many people are past their cadence today: Home's People tile says "3 reconnect".
+pub(super) fn reconnect_count(b: &mut Build<'_>) -> Option<usize> {
+    let roster = b.run(&reads::ROSTER, &Args::new()).ok()?;
+    let today = b.door.today();
+    Some(
+        roster
+            .rows
+            .iter()
+            .filter(|person| {
+                let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
+                let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
+                let since = days_between(local.get(..10).unwrap_or(&local), &today)
+                    .unwrap_or(0)
+                    .max(0);
+                person
+                    .cadence_days
+                    .is_some_and(|cadence| cadence > 0 && since > cadence)
+            })
+            .count(),
+    )
+}
+
 impl Circle {
     fn fold(b: &mut Build<'_>, window: Vec<reads::RosterPerson>, today: &str) -> Self {
         let upcoming = upcoming_dates(b, today);

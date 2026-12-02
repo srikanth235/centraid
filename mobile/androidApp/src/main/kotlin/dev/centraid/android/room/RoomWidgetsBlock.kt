@@ -392,7 +392,7 @@ private fun LineFace(widget: RoomWidget, title: String, line: String, modifier: 
 private fun InvitationFace(widget: RoomWidget, modifier: Modifier) {
     val accent = appAccent(widget.app_key).text
     val quiet = widget.holds || widget.state == RoomWidgetState.ROOM_WIDGET_STATE_UNKNOWN
-    val inviteColor = if (quiet) Surface.ink else accent
+    val inviteColor = if (quiet) Surface.body else accent
     val day = widget.day
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         when {
@@ -444,19 +444,29 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
     }
     Box(Modifier.fillMaxSize().heightIn(min = floorOf(2))) {
         Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
-            cell(0, Modifier.weight(1f).fillMaxHeight())
+            cell(0, Modifier.weight(if (thumbs.size >= 3) 2f else 1f).fillMaxHeight())
             when (thumbs.size) {
                 2 -> cell(1, Modifier.weight(1f).fillMaxHeight())
                 3 -> Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
                     cell(1, Modifier.weight(1f).fillMaxWidth())
                     cell(2, Modifier.weight(1f).fillMaxWidth())
                 }
-                in 4..Int.MAX_VALUE -> {
+                4 -> {
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
                         cell(1, Modifier.weight(1f).fillMaxWidth())
                         cell(2, Modifier.weight(1f).fillMaxWidth())
                     }
                     cell(3, Modifier.weight(1f).fillMaxHeight())
+                }
+                in 5..Int.MAX_VALUE -> {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
+                        cell(1, Modifier.weight(1f).fillMaxWidth())
+                        cell(2, Modifier.weight(1f).fillMaxWidth())
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
+                        cell(3, Modifier.weight(1f).fillMaxWidth())
+                        cell(4, Modifier.weight(1f).fillMaxWidth())
+                    }
                 }
             }
         }
@@ -466,8 +476,7 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
                 .background(Surface.card, RoundedCornerShape(16.dp))
                 .padding(horizontal = (tokens.spacing["3"] ?: 12).dp, vertical = (tokens.spacing["1"] ?: 4).dp),
         ) {
-            WText(widget.name, Surface.ink, strong = true)
-            if (mosaic.caption.isNotEmpty()) WText(mosaic.caption, Surface.meta)
+            WText(if (mosaic.caption.isEmpty()) widget.name else "${widget.name} · ${mosaic.caption}", Surface.ink, strong = true)
             if (mosaic.absent_line.isNotEmpty()) WText(mosaic.absent_line, Surface.meta)
         }
     }

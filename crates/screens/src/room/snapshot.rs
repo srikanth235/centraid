@@ -718,6 +718,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 &[
                     ("", q(&wall.title)),
                     ("body", q(&wall.body)),
+                    ("note", q(&wall.note)),
                     ("failure", q(&wall.failure)),
                 ],
             );

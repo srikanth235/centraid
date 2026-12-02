@@ -8,4 +8,4 @@ room app_place key="locker" secure
         item "Expiry alerts" secondary="Before a card or document expires" sym="Bell" chevron #more/alerts
   ready
     wall "Your passwords and secure notes" body="Locker opens with your face or your passcode, every time."
-      unlock "Confirm it's you" sym="Lock" #wall/unlock
+      unlock "Confirm it's you" #wall/unlock

@@ -629,10 +629,17 @@ pub fn empty(
 }
 
 #[must_use]
-pub fn wall(title: &str, body: &str, unlock: wire::RoomAction, failure: &str) -> wire::RoomBlock {
+pub fn wall(
+    title: &str,
+    body: &str,
+    note: &str,
+    unlock: wire::RoomAction,
+    failure: &str,
+) -> wire::RoomBlock {
     block(B::Wall(wire::RoomWall {
         title: title.to_owned(),
         body: body.to_owned(),
+        note: note.to_owned(),
         unlock: Some(unlock),
         failure: failure.to_owned(),
     }))

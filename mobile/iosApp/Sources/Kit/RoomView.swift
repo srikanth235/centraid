@@ -179,7 +179,7 @@ struct RoomView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.proseCard, room.kind == .home)
-        .background(Surface.page.ignoresSafeArea())
+        .background((room.kind == .systemPlace ? Surface.plainPage : Surface.page).ignoresSafeArea())
         .navigationTitle(room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
