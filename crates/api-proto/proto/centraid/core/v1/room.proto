@@ -1831,8 +1831,9 @@ message ShellModelDownloadPause {
   string models_dir = 2;
 }
 
-// Open a web or mail address in the phone's own app (browser, Mail). The shell opens only
-// `https`, `http` and `mailto`, and answers done or failed.
+// Open an address in the phone's own app (browser, Mail, Calendar). The shell opens only `https`,
+// `http`, `mailto` and, for Calendar, `calshow` on iOS and `content://com.android.calendar/` on
+// Android, and answers done or failed.
 message ShellOpenUrl {
   string url = 1;
 }

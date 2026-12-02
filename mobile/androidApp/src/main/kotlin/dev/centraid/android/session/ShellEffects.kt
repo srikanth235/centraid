@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import centraid.core.v1.BackgroundStatus
@@ -234,6 +236,14 @@ internal class ShellEffects(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
                 }
                 asShell(start(intent))
+            }
+            effect.open_url != null -> {
+                val address = effect.open_url!!.url
+                if (phoneOpenable(address)) {
+                    openAddress(Uri.parse(address))
+                } else {
+                    ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNSUPPORTED))
+                }
             }
             effect.clipboard_copy != null -> copyToClipboard(effect.clipboard_copy!!)
             effect.permission_status != null -> permissionStatus(effect.permission_status!!.kind)
@@ -686,6 +696,18 @@ internal class ShellEffects(
     private fun clipboard(): ClipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
     private fun failed(reason: String) = EffectResult(failed = EffectFailed(reason = reason))
+}
+
+private const val CALENDAR_AUTHORITY = "com.android.calendar"
+
+/** The addresses a room may open in the phone's own apps: the web, Mail, and Calendar's events. */
+internal fun phoneOpenable(address: String): Boolean {
+    val uri = runCatching { java.net.URI(address) }.getOrNull() ?: return false
+    return when (uri.scheme?.lowercase()) {
+        "https", "http", "mailto" -> true
+        "content" -> uri.authority == CALENDAR_AUTHORITY
+        else -> false
+    }
 }
 
 internal fun performKeychain(

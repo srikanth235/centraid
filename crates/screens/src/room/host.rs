@@ -386,6 +386,14 @@ impl Door for CtxDoor<'_> {
             .and_then(|name| centraid_vault::time::FireZone::named(name).ok())
     }
 
+    fn platform(&self) -> String {
+        self.runtime
+            .platform
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     fn reminders_source(&self) -> bool {
         let platform = self
             .runtime

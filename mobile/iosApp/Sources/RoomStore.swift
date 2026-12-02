@@ -1304,8 +1304,11 @@ final class RoomStore: ObservableObject {
                     guard alarm.relativeOffset <= 0 else { return nil }
                     return Int((-alarm.relativeOffset / 60).rounded())
                 }
+                let organizerURL = event.organizer?.url
                 let attendees = (event.attendees ?? []).map { participant -> [String: Any] in
-                    ["name": participant.name, "email": participant.url.absoluteString, "state": Self.participantState(participant.participantStatus)]
+                    var guest: [String: Any] = ["name": participant.name, "email": participant.url.absoluteString, "state": Self.participantState(participant.participantStatus)]
+                    if let organizerURL, participant.url == organizerURL { guest["organizer"] = true }
+                    return guest
                 }
                 let fields: [String: Any] = [
                     "title": event.title ?? "", "starts": starts, "ends": ends,
@@ -1938,7 +1941,7 @@ final class RoomStore: ObservableObject {
         case .openURL(let open)?:
             guard let url = URL(string: open.url),
                   let scheme = url.scheme?.lowercased(),
-                  ["https", "http", "mailto"].contains(scheme)
+                  ["https", "http", "mailto", "calshow"].contains(scheme)
             else {
                 answer(effect, instance: instance, failed: EffectReason.unsupported)
                 return

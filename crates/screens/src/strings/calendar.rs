@@ -133,6 +133,8 @@ catalog! {
     plain section_guests = ("Guests", "Guests");
     plain reply_in_mail = ("Reply in Mail", "Reply in Mail");
     plain reply_in_mail_failed = ("Mail could not be opened.", "Mail could not be opened.");
+    plain reply_in_calendar = ("Reply in Calendar", "Reply in Calendar");
+    plain reply_in_calendar_failed = ("Calendar could not be opened.", "Calendar could not be opened.");
     plain guest_fallback = ("Guest", "Guest");
     plain guest_invited = ("Invited", "Invited");
     plain guest_accepted = ("Accepted", "Accepted");
