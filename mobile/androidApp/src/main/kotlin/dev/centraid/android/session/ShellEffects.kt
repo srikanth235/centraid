@@ -292,6 +292,20 @@ internal class ShellEffects(
         else -> ShellEffectResult(failed = ShellFailed(reason = result.failed?.reason ?: EffectReason.FAILED))
     }
 
+    private suspend fun openAddress(address: Uri): ShellEffectResult {
+        val uid = address.getQueryParameter("uid")
+        val target = if (address.authority == CALENDAR_AUTHORITY && uid != null) {
+            val row = withContext(Dispatchers.IO) {
+                calendarRowOf({ u, p, sel, args, sort -> context.contentResolver.query(u, p, sel, args, sort) }, uid)
+            }
+                ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+            ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, row)
+        } else {
+            address
+        }
+        return asShell(start(Intent(Intent.ACTION_VIEW, target)))
+    }
+
     private suspend fun copyToClipboard(copy: centraid.core.v1.ShellClipboardCopy): ShellEffectResult {
         if (copy.clear_owned) {
             withContext(Dispatchers.Main) { ClipboardDeadline.clearOwned(context, copy.owner_vault_id) }
@@ -699,6 +713,19 @@ internal class ShellEffects(
 }
 
 private const val CALENDAR_AUTHORITY = "com.android.calendar"
+
+/** The row of the phone Calendar event with this iCalendar UID, or null when it is gone or unreadable. */
+internal fun calendarRowOf(query: PhoneStoreQuery, uid: String): Long? = try {
+    query(
+        CalendarContract.Events.CONTENT_URI,
+        arrayOf(CalendarContract.Events._ID),
+        "${CalendarContract.Events.UID_2445} = ? AND ${CalendarContract.Events.DELETED} = 0",
+        arrayOf(uid),
+        null,
+    )?.use { if (it.moveToFirst()) it.getLong(0) else null }
+} catch (_: SecurityException) {
+    null
+}
 
 /** The addresses a room may open in the phone's own apps: the web, Mail, and Calendar's events. */
 internal fun phoneOpenable(address: String): Boolean {

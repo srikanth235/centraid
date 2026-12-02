@@ -99,6 +99,16 @@ class FollowReadersTest {
     }
 
     @Test
+    fun aUidResolvesToItsCalendarRowOrToNothing() {
+        val found: PhoneStoreQuery = { _, projection, _, args, _ ->
+            MatrixCursor(projection).apply { if (args?.firstOrNull() == "event-7") addRow(arrayOf<Any?>(7L)) }
+        }
+        assertEquals(7L, calendarRowOf(found, "event-7"))
+        assertEquals(null, calendarRowOf(found, "gone"))
+        assertEquals(null, calendarRowOf({ _, _, _, _, _ -> throw SecurityException("no READ_CALENDAR") }, "event-7"))
+    }
+
+    @Test
     fun anInvitedEventStatesItsGuestsAndMarksTheOrganizer() {
         val start = System.currentTimeMillis()
         val query: PhoneStoreQuery = { uri, projection, _, _, _ ->
