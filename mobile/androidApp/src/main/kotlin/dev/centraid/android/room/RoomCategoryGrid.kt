@@ -38,7 +38,7 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.rememberLargestText
 
-/** A grid of category tiles (`PartCategoryGrid.dc.html`): coloured tiles two to a row, then the optional bar. */
+/** A grid of category tiles (`PartCategoryGrid.dc.html`): white card tiles two to a row, then the optional bar. */
 @Composable
 internal fun RoomCategoryGridBlock(
     smart: RoomCategoryGrid,
@@ -56,11 +56,7 @@ internal fun RoomCategoryGridBlock(
         smart.tiles.chunked(perRow).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { list ->
-                    if (smart.card) {
-                        CardTile(list, onTap, Modifier.weight(1f))
-                    } else {
-                        SmartTile(list, onTap, Modifier.weight(1f))
-                    }
+                    CardTile(list, onTap, Modifier.weight(1f))
                 }
                 repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -104,26 +100,6 @@ private fun CardTile(list: RoomCategoryTile, onTap: (String) -> Unit, modifier: 
             Text(list.count_label, color = Surface.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
         Text(list.label, color = Surface.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-@Composable
-private fun SmartTile(list: RoomCategoryTile, onTap: (String) -> Unit, modifier: Modifier) {
-    Column(
-        modifier
-            .heightIn(min = 96.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(smartFill(list))
-            .smartTarget(list, onTap)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 24.dp)
-            Spacer(Modifier.weight(1f))
-            Text(list.count_label, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-        KitText(list.label, KitType.Section, Color.White, maxLines = 1)
     }
 }
 

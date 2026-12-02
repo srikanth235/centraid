@@ -93,7 +93,6 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
             wire::RoomCategoryGrid {
                 tiles: lists,
                 bar: Some(completed),
-                card: true,
             },
         )),
     }
@@ -138,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn smart_tiles_are_white_cards_that_carry_no_app_or_state_hue() {
+    fn smart_tiles_carry_no_app_or_state_hue() {
         let mut sel = Sel::new();
         let block = smart_lists(
             &mut sel,
@@ -153,9 +152,11 @@ mod tests {
         let Some(wire::room_block::Kind::CategoryGrid(grid)) = block.kind else {
             panic!("the smart lists are a category grid");
         };
-        assert!(grid.card, "white cards, not solid tiles");
         for tile in grid.tiles.iter().chain(grid.bar.as_ref()) {
-            let hue = tile.glyph.as_ref().map_or("", |glyph| glyph.hue_key.as_str());
+            let hue = tile
+                .glyph
+                .as_ref()
+                .map_or("", |glyph| glyph.hue_key.as_str());
             assert!(!hue.is_empty(), "{} has a list colour", tile.label);
             assert!(
                 !hue.starts_with("app.") && !matches!(hue, "red" | "amber" | "green" | "raspberry"),

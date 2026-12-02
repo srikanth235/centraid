@@ -1251,11 +1251,10 @@ message RoomOrigin {
 // The colour is never an app's or a state's. Rust states the words, counts and hue keys; the shell
 // draws the tiles.
 message RoomCategoryGrid {
+  reserved 20;
+  reserved "card";
   repeated RoomCategoryTile tiles = 1;
   RoomCategoryTile bar = 2;
-  // White card tiles with the glyph in a coloured circle (Locker's home, Reminders' smart lists)
-  // instead of solid colour tiles.
-  bool card = 20;
 }
 
 message RoomCategoryTile {

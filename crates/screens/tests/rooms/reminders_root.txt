@@ -18,7 +18,7 @@ room app_place key="reminders"
         item "Export" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    category_grid card
+    category_grid
       tile "Today" count="2" sym="Calendar" hue="blue" say="Today, 2" #smart/today
       tile "Scheduled" count="2" sym="Clock" hue="violet" say="Scheduled, 2" #smart/scheduled
       tile "All" count="4" sym="Inbox" hue="graphite" say="All, 4" #smart/all
