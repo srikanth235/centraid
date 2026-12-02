@@ -24,7 +24,7 @@ fn edit_note(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<Value> {
     if let Some(body) = ctx.input.get("body").and_then(Value::as_str) {
         ctx.connection().execute(
             "UPDATE note SET body = ?2 WHERE id = ?1",
-            [common::bind_param(&id), common::bind_param(&body)],
+            [common::bind_param(&id), common::bind_param(body)],
         )?;
     }
     ctx.touch(&id)?;
@@ -84,7 +84,7 @@ impl World {
                 tx.insert_entity_in(&id, Kind::Note, title, None, AT)?;
                 tx.connection().execute(
                     "INSERT INTO note (id, body) VALUES (?1, ?2)",
-                    [common::bind_param(&id), common::bind_param(&body)],
+                    [common::bind_param(&id), common::bind_param(body)],
                 )?;
                 Ok(())
             })

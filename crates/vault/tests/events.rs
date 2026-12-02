@@ -49,8 +49,8 @@ fn email(w: &World, person: &str, address: &str) {
              VALUES (?1, ?2, 'email', ?3, ?4, 0)",
             rusqlite::params![
                 common::bind_param(&id),
-                common::bind_param(&person),
-                common::bind_param(&address),
+                common::bind_param(person),
+                common::bind_param(address),
                 common::bind_param(&address.to_lowercase())
             ],
         )?;
@@ -65,7 +65,7 @@ fn days(w: &World, series: &str) -> Vec<(String, i64, Option<String>)> {
                 "SELECT original_start, cancelled, starts FROM occurrence
                   WHERE series_id = ?1 ORDER BY 1",
             )?
-            .query_map([common::bind_param(&series)], |r| {
+            .query_map([common::bind_param(series)], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?
             .collect::<rusqlite::Result<_>>()?)
