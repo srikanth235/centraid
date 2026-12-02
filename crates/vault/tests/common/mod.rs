@@ -27,6 +27,148 @@ pub fn sql_id(id: &str) -> String {
     format!("x'{}'", hex_id(id))
 }
 
+/// Raw test SQL written the way the schema stores ids: a quoted canonical id anywhere is the BLOB
+/// literal, and in `INSERT INTO t (cols) VALUES (...)` every value of an id column (`id`, `*_id`) is
+/// too, so a seed may keep naming a row `'calendar:default'` or `'01900000-…'` as a test reads it.
+pub fn blob_ids(sql: &str) -> String {
+    sql.split(';')
+        .map(|statement| blob_ids_statement(statement))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn blob_ids_statement(statement: &str) -> String {
+    let trimmed = statement.trim_start();
+    if !trimmed.to_ascii_uppercase().starts_with("INSERT") {
+        return blob_uuid_literals(statement);
+    }
+    let Some(columns_at) = statement.find('(') else {
+        return blob_uuid_literals(statement);
+    };
+    let Some(columns_end) = statement[columns_at..].find(')').map(|n| n + columns_at) else {
+        return blob_uuid_literals(statement);
+    };
+    let columns: Vec<String> = statement[columns_at + 1..columns_end]
+        .split(',')
+        .map(|column| column.trim().to_ascii_lowercase())
+        .collect();
+    let Some(values_at) = statement[columns_end..]
+        .to_ascii_uppercase()
+        .find("VALUES")
+        .map(|n| n + columns_end + "VALUES".len())
+    else {
+        return blob_uuid_literals(statement);
+    };
+    let mut out = String::from(&statement[..values_at]);
+    let rest = &statement[values_at..];
+    let bytes = rest.as_bytes();
+    let (mut at, mut depth, mut quoted, mut field) = (0usize, 0usize, false, 0usize);
+    let mut token_start = None::<usize>;
+    let mut flush = |out: &mut String, from: usize, to: usize, field: usize| {
+        let text = &rest[from..to];
+        let value = text.trim();
+        let is_id = columns
+            .get(field)
+            .is_some_and(|column| column == "id" || column.ends_with("_id"));
+        if is_id
+            && value.len() >= 2
+            && value.starts_with('\'')
+            && value.ends_with('\'')
+            && !value[1..value.len() - 1].contains('\'')
+        {
+            let lead = &text[..text.len() - text.trim_start().len()];
+            out.push_str(lead);
+            out.push_str(&sql_id(&value[1..value.len() - 1]));
+            out.push_str(&text[lead.len() + value.len()..]);
+        } else if columns
+            .get(field)
+            .is_some_and(|column| column.ends_with("_at"))
+            && value.len() >= 2
+            && value.starts_with('\'')
+            && value.ends_with('\'')
+            && let Some(ms) =
+                centraid_vault::time::recurrence::parse_instant_ms(&value[1..value.len() - 1])
+        {
+            let lead = &text[..text.len() - text.trim_start().len()];
+            out.push_str(lead);
+            out.push_str(&ms.to_string());
+            out.push_str(&text[lead.len() + value.len()..]);
+        } else {
+            out.push_str(&blob_uuid_literals(text));
+        }
+    };
+    let mut last = 0usize;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if quoted {
+            if byte == b'\'' {
+                if bytes.get(at + 1) == Some(&b'\'') {
+                    at += 1;
+                } else {
+                    quoted = false;
+                }
+            }
+        } else {
+            match byte {
+                b'\'' => quoted = true,
+                b'(' => {
+                    depth += 1;
+                    if depth == 1 {
+                        out.push_str(&rest[last..=at]);
+                        last = at + 1;
+                        token_start = Some(last);
+                        field = 0;
+                    }
+                }
+                b',' if depth == 1 => {
+                    flush(&mut out, last, at, field);
+                    out.push(',');
+                    last = at + 1;
+                    field += 1;
+                }
+                b')' => {
+                    if depth == 1 {
+                        flush(&mut out, last, at, field);
+                        out.push(')');
+                        last = at + 1;
+                        token_start = None;
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+        at += 1;
+    }
+    let _ = token_start;
+    out.push_str(&rest[last..]);
+    out
+}
+
+fn blob_uuid_literals(sql: &str) -> String {
+    let bytes = sql.as_bytes();
+    let mut out = String::with_capacity(sql.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'\''
+            && at + 38 <= bytes.len()
+            && bytes[at + 37] == b'\''
+            && bytes[at + 9] == b'-'
+            && sql[at + 1..at + 37]
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b'-')
+        {
+            out.push_str(&sql_id(&sql[at + 1..at + 37]));
+            at += 38;
+        } else {
+            let ch = sql[at..].chars().next().expect("a char");
+            out.push(ch);
+            at += ch.len_utf8();
+        }
+    }
+    out
+}
+
 pub fn bind_param(text: &str) -> rusqlite::types::Value {
     use rusqlite::types::Value;
     let canonical = text.len() == 36 && text.as_bytes().get(8) == Some(&b'-');

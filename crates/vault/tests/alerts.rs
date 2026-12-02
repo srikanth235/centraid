@@ -38,7 +38,7 @@ impl World {
         self.scratch
             .vault
             .commit(|tx| {
-                tx.connection().execute_batch(sql)?;
+                tx.connection().execute_batch(&common::blob_ids(sql))?;
                 Ok(())
             })
             .unwrap_or_else(|error| panic!("{sql}\n{error}"));
