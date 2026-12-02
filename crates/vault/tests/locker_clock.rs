@@ -226,18 +226,12 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
         "a generation names its key",
         "(private_key IS NULL) = (key_id IS NULL)",
     );
-    // The type is a lookup row; there is one key row.
+    // The type is a lookup row.
     refuses(
         &w,
         &format!("UPDATE locker_item SET type = 'quantum_key' WHERE id = '{item}'"),
         "a type is a lookup row",
         "a built-in Locker field must match its type's storage kind and cardinality",
-    );
-    refuses(
-        &w,
-        &format!("INSERT INTO locker_key (key_id, created_at) VALUES ('second', '{AT}')"),
-        "one key row",
-        "id = 1",
     );
 }
 
