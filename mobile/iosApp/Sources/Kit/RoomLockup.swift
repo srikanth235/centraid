@@ -24,6 +24,11 @@ struct RoomLockupBar: View {
         }
     }
 
+    /// The dot and the sentence as one run of text, read as the sentence alone: the dot is a mark, not a word.
+    private var statusText: some View {
+        (Text(Image(systemName: "circle.fill")).font(.system(size: dotSize)).foregroundColor(dot).baselineOffset(dotLift) + Text("  ") + Text(lockup.status).foregroundColor(Surface.meta)).centraidType("mono").accessibilityLabel(lockup.status)
+    }
+
     private var statusLine: some View {
         let stacked = dynamicTypeSize.isAccessibilitySize
         let layout = stacked
@@ -33,13 +38,7 @@ struct RoomLockupBar: View {
             if !lockup.statusSelectorID.isEmpty { onTap(lockup.statusSelectorID) }
         } label: {
             layout {
-                (Text(Image(systemName: "circle.fill"))
-                    .font(.system(size: dotSize))
-                    .foregroundColor(dot)
-                    .baselineOffset(dotLift)
-                    + Text("  ")
-                    + Text(lockup.status).foregroundColor(Surface.meta))
-                    .centraidType("mono")
+                statusText
                     .fixedSize(horizontal: false, vertical: true)
                 if !lockup.statusVerb.isEmpty {
                     if !stacked {
