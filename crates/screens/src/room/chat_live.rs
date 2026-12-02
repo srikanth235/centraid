@@ -13,6 +13,7 @@ use super::door::Door;
 use super::field::Fields;
 use super::screen::{Event, Input, Outcome};
 use super::selector::{Act, Handler, Sel};
+use crate::kit::read::Page;
 use crate::strings::{Locale, chat as words, fill};
 
 const EN: Locale = Locale::En;
@@ -20,11 +21,16 @@ pub(super) const DRAFT: &str = "chat_draft";
 const DRAFT_MAX_CHARS: usize = 4000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Load {
-    Failed,
-    Loading,
+enum Engine {
     Ready,
     NoEngine,
+}
+
+fn engine(of: Engine) -> Page<Engine> {
+    Page::Ready {
+        data: of,
+        note: None,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +93,7 @@ pub(super) struct AssistChatState {
     models_dir: String,
     cache_dir: String,
     plan: Option<wire::AssistPlan>,
-    load: Option<Load>,
+    load: Option<Page<Engine>>,
     vision_ready: bool,
     queue: Vec<wire::AssistFile>,
     active_file: Option<wire::AssistFile>,
@@ -164,7 +170,7 @@ fn value_json(value: &wire::Value) -> Json {
 
 impl AssistChatState {
     pub(super) fn is_ready(&self) -> bool {
-        self.plan.as_ref().is_some_and(|p| p.mock) || self.load == Some(Load::Ready)
+        self.plan.as_ref().is_some_and(|p| p.mock) || self.load == Some(engine(Engine::Ready))
     }
 
     fn streaming(&self) -> bool {
@@ -235,7 +241,7 @@ impl AssistChatState {
             _ => wire::AssistModelState::Unspecified,
         };
         self.load = Some(match state {
-            wire::AssistModelState::NoEngine => Load::NoEngine,
+            wire::AssistModelState::NoEngine => engine(Engine::NoEngine),
             _ => {
                 let started = assist_call(
                     door,
@@ -252,14 +258,14 @@ impl AssistChatState {
                         if s.state() == wire::AssistModelState::Ready =>
                     {
                         self.vision_ready = s.vision() == wire::AssistVisionState::Ready;
-                        Load::Ready
+                        engine(Engine::Ready)
                     }
                     Some(wire::assist_response::Kind::Status(s))
                         if s.state() == wire::AssistModelState::Loading =>
                     {
-                        Load::Loading
+                        Page::Loading
                     }
-                    _ => Load::Failed,
+                    _ => Page::Failed,
                 }
             }
         });
@@ -331,9 +337,15 @@ impl AssistChatState {
             });
         }
         match self.load {
-            Some(Load::Ready) => None,
-            Some(Load::Failed) => Some(P::LoadFailed),
-            Some(Load::NoEngine) => Some(P::Unsupported),
+            Some(Page::Ready {
+                data: Engine::Ready,
+                ..
+            }) => None,
+            Some(Page::Failed) => Some(P::LoadFailed),
+            Some(Page::Ready {
+                data: Engine::NoEngine,
+                ..
+            }) => Some(P::Unsupported),
             _ => Some(P::Loading),
         }
     }
@@ -798,16 +810,16 @@ impl AssistChatState {
     ) -> Option<Outcome> {
         use wire::assist_event::Kind as K;
         if let Some(K::Loaded(status)) = &event.kind {
-            if self.load != Some(Load::Loading) {
+            if self.load != Some(Page::Loading) {
                 return None;
             }
             self.load = Some(match status.state() {
-                wire::AssistModelState::Ready => Load::Ready,
-                wire::AssistModelState::NoEngine => Load::NoEngine,
-                _ => Load::Failed,
+                wire::AssistModelState::Ready => engine(Engine::Ready),
+                wire::AssistModelState::NoEngine => engine(Engine::NoEngine),
+                _ => Page::Failed,
             });
             self.vision_ready = status.vision() == wire::AssistVisionState::Ready;
-            if self.load == Some(Load::Failed) {
+            if self.load == Some(Page::Failed) {
                 let _ = self.refresh_plan(
                     e.door,
                     wire::AssistIntent::Status,
@@ -951,7 +963,7 @@ impl AssistChatState {
         if self.active_file.is_some() {
             return Some(Outcome::default());
         }
-        if self.load == Some(Load::Ready)
+        if self.load == Some(engine(Engine::Ready))
             && let Some(plan) = self.plan.as_ref()
         {
             let status = assist_call(

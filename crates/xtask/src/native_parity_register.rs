@@ -123,6 +123,69 @@ pub const REGISTER: &[Entry] = &[
         ),
     ),
     ("AssistRequest.plan", rust_only(ASSIST_RUST_ONLY)),
+    (
+        "AssistLoadRequest.detach",
+        rust_only_named(
+            "Rust screens/core handle AssistLoadRequest.detach; Kotlin's `detach` is `RustRoot.detach`, another symbol",
+            Missing::Ios,
+        ),
+    ),
+    (
+        "AssistSendRequest.detach",
+        rust_only_named(
+            "Rust screens/core handle AssistSendRequest.detach; Kotlin's `detach` is `RustRoot.detach`, another symbol",
+            Missing::Ios,
+        ),
+    ),
+    (
+        "AssistHealthAccessRequest.allow",
+        rust_only_named(
+            "Rust screens/core handle AssistHealthAccessRequest.allow; a shell's `allow` is another symbol",
+            Missing::Both,
+        ),
+    ),
+    (
+        "AssistSendRequest.focused_entity_id",
+        rust_only_named(
+            "Rust screens/core handle AssistSendRequest.focused_entity_id; a shell's spelling of the name is another symbol",
+            Missing::Both,
+        ),
+    ),
+    (
+        "AssistSendRequest.visible_entity_ids",
+        rust_only_named(
+            "Rust screens/core handle AssistSendRequest.visible_entity_ids; a shell's spelling of the name is another symbol",
+            Missing::Both,
+        ),
+    ),
+    (
+        "AssistAnswer.found_nothing",
+        rust_only_named(
+            "Rust screens/core handle AssistAnswer.found_nothing; a shell's `found_nothing` is another symbol",
+            Missing::Both,
+        ),
+    ),
+    (
+        "AssistEvent.saved",
+        rust_only_named(
+            "Rust screens/core handle AssistEvent.saved; a shell's `saved` is another symbol",
+            Missing::Both,
+        ),
+    ),
+    (
+        "AssistSaved.thread_title",
+        rust_only_named(
+            "Rust screens/core handle AssistSaved.thread_title; a shell's `threadTitle` is another symbol",
+            Missing::Both,
+        ),
+    ),
+    (
+        "AssistPlan.mock",
+        rust_only_named(
+            "Rust screens/core handle AssistPlan.mock; a shell's `mock` is the DEBUG launch hook, another symbol",
+            Missing::Both,
+        ),
+    ),
     ("AssistRequest.opened", rust_only(ASSIST_RUST_ONLY)),
     (
         "AssistResponse.started",
