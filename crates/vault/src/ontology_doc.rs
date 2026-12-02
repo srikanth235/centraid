@@ -298,7 +298,7 @@ pub const TABLES: &[(&str, &str, &str)] = &[
     (
         "follow",
         "source_fingerprint",
-        "Vault-keyed HMAC-SHA256 fingerprints for a source, enabling replacement-phone matching and suppression without retaining purged plaintext.",
+        "Vault-keyed BLAKE3 fingerprints for a source, enabling replacement-phone matching and suppression without retaining purged plaintext.",
     ),
     (
         "locker",
