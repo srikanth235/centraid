@@ -280,7 +280,7 @@ fn totals_and_means_keep_account_currencies_separate() {
 }
 
 #[test]
-fn health_consent_is_revocable_and_does_not_survive_reopen() {
+fn health_reads_like_any_other_app() {
     let s = common::chat::sample();
     s.handle
         .command(
@@ -289,50 +289,15 @@ fn health_consent_is_revocable_and_does_not_survive_reopen() {
             "health-seed",
         )
         .unwrap();
-    install(&s, &["query [daily_figure()]"; 4]);
-    let id = s.start("health");
-    assert!(matches!(
-        s.send(id, 1, "Show my daily Health figures").outcome,
-        Some(wire::assist_sent::Outcome::Refused(_))
-    ));
-    let grant = |allow| {
-        s.assist(wire::assist_request::Kind::HealthAccess(
-            wire::AssistHealthAccessRequest {
-                session_id: id,
-                allow,
-            },
-        ))
-        .unwrap()
-    };
-    grant(true);
-    let allowed = s.send(id, 2, "Show my daily Health figures");
+    install(&s, &["query [daily_figure()]"]);
+    let id = s.start("");
+    let shown = s.send(id, 1, "Show my daily Health figures");
     assert!(
-        answer(&allowed)
+        answer(&shown)
             .cards
             .iter()
             .any(|c| c.subtitle.contains("1234"))
     );
-    let open = s
-        .assist(wire::assist_request::Kind::Start(
-            wire::AssistStartRequest {
-                thread_id: allowed.thread_id,
-                ..Default::default()
-            },
-        ))
-        .unwrap();
-    let Some(wire::assist_response::Kind::Started(reopened)) = open.kind else {
-        panic!("reopen")
-    };
-    assert!(matches!(
-        s.send(reopened.session_id, 3, "Show my daily Health figures")
-            .outcome,
-        Some(wire::assist_sent::Outcome::Refused(_))
-    ));
-    grant(false);
-    assert!(matches!(
-        s.send(id, 4, "Show my daily Health figures").outcome,
-        Some(wire::assist_sent::Outcome::Refused(_))
-    ));
 }
 
 #[test]

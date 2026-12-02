@@ -433,7 +433,7 @@ message RoomChatItem {
 
 message RoomChatComposer {
   string placeholder = 1;
-  string scope_label = 2;
+  reserved 2;
   string attach_label = 3;
   string send_label = 4;
   // Sending works. False while the assistant isn't available; `note` then says so.
@@ -457,9 +457,7 @@ message RoomChatComposer {
   repeated RoomAction suggestions = 15;
   // Editing an earlier question: "Editing your question", what sending does, and Cancel.
   RoomChatEditing editing = 16;
-  // A per-session switch. Chat only reads manually added Health records after an explicit tap.
-  RoomAction health_access = 17;
-  bool health_allowed = 18;
+  reserved 17, 18;
   // The dictation key, and what the composer says while it listens ("Listening on this phone").
   // Dictation is the shell's own speech-to-text into the draft; nothing reaches Rust until it is.
   string dictate_label = 19;
@@ -501,6 +499,9 @@ message RoomChip {
   string label = 1;
   RoomTone tone = 2;
   string remove_selector_id = 3;
+  // A glyph the chat thread draws before the label when the chip is a message's status line
+  // ("Stop" for Stopped, "AlertCircle" for Did not finish); empty for a plain chip.
+  string icon = 4;
 }
 
 message RoomMenu {

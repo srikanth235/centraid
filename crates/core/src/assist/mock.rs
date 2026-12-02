@@ -8,11 +8,14 @@
 //! | `plumber` | a read that matches no row ("Nothing in your vault answers that.") |
 //! | `due` | a read of the reminders |
 //! | `weather` | a refusal |
-//! | anything else | a short reply, streamed word by word |
+//! | anything else | a short reply, streamed word by word (`CENTRAID_MOCK_MODEL_PACE_MS` slows it) |
 
 use centraid_assist::model::{GenerateOutput, GenerateRequest, Model, ModelError};
 
 pub const ENV: &str = "CENTRAID_MOCK_MODEL";
+
+/// Milliseconds to wait between streamed words, so a person can reach Stop in a simulator.
+pub const PACE_ENV: &str = "CENTRAID_MOCK_MODEL_PACE_MS";
 
 pub const REPLY: &str =
     "This answer comes from the test model on this phone. It streams one word at a time.";
@@ -37,11 +40,18 @@ impl Model for MockModel {
         if request.gbnf_grammar.is_some() {
             return Ok(output(route(&asked)));
         }
+        let pace = std::env::var(PACE_ENV)
+            .ok()
+            .and_then(|ms| ms.parse::<u64>().ok())
+            .map(std::time::Duration::from_millis);
         for piece in REPLY.split_inclusive(' ') {
             if request.cancel.is_cancelled() {
                 return Err(ModelError::Cancelled);
             }
             on_token(piece);
+            if let Some(pace) = pace {
+                std::thread::sleep(pace);
+            }
         }
         Ok(output(REPLY.to_owned()))
     }
@@ -75,10 +85,7 @@ fn question(prompt: &str) -> &str {
 /// prompt's `VALUES:` line, so a number the member typed reaches the title as typed.
 fn resolved(prompt: &str) -> String {
     let mut asked = question(prompt).to_owned();
-    let Some(values) = prompt
-        .lines()
-        .find_map(|line| line.strip_prefix("VALUES:"))
-    else {
+    let Some(values) = prompt.lines().find_map(|line| line.strip_prefix("VALUES:")) else {
         return asked;
     };
     for pair in values.split(" @").map(|p| p.trim_start_matches('@')) {

@@ -4,22 +4,12 @@ use centraid_vault::{
 };
 use serde_json::{Value, json};
 
-pub(super) fn snapshot(
-    conn: &Connection,
-    id: &str,
-    allow_health: bool,
-) -> centraid_vault::Result<Value> {
+pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Value> {
     if let Some(key) = id.strip_prefix("aux:") {
         let key: Auxiliary = serde_json::from_str(key).map_err(|e| VaultError::InvalidInput {
             name: "assist.snapshot".into(),
             detail: e.to_string(),
         })?;
-        if matches!(key, Auxiliary::Measurement { .. }) && !allow_health {
-            return Err(VaultError::InvalidInput {
-                name: "assist.health".into(),
-                detail: "Allow Health in this chat first.".into(),
-            });
-        }
         return key.state(conn);
     }
     if let Some((thread, ordinal)) = id.strip_prefix("proposal/").and_then(|v| v.split_once('/')) {
@@ -46,21 +36,13 @@ pub(super) fn snapshot(
     if centraid_domain::chat::KINDS
         .iter()
         .any(|k| k.entity == kind && k.app == "health")
+        && kind == "workout"
+        && let Some(store) = centraid_vault::commands::workout::followed_by(conn, id)?
     {
-        if !allow_health {
-            return Err(VaultError::InvalidInput {
-                name: "assist.preview".into(),
-                detail: "To change Health here, turn on Allow Health in this chat.".into(),
-            });
-        }
-        if kind == "workout"
-            && let Some(store) = centraid_vault::commands::workout::followed_by(conn, id)?
-        {
-            return Err(VaultError::InvalidInput {
-                name: "assist.preview".into(),
-                detail: format!("This workout comes from {store}. Change it in {store}."),
-            });
-        }
+        return Err(VaultError::InvalidInput {
+            name: "assist.preview".into(),
+            detail: format!("This workout comes from {store}. Change it in {store}."),
+        });
     }
     let mut state = centraid_vault::history::current_state(conn, id)?.unwrap_or_else(|| json!({}));
     state["kind"] = kind.into();
@@ -205,16 +187,12 @@ pub(super) fn protect_measurement(
     conn: &Connection,
     command: &str,
     input: &serde_json::Map<String, Value>,
-    allow_health: bool,
 ) -> centraid_vault::Result<()> {
     let reject = |detail: String| VaultError::InvalidInput {
         name: "assist.health".into(),
         detail,
     };
     let check = |person: Option<&str>, day: &str, metric: &str| -> centraid_vault::Result<()> {
-        if !allow_health {
-            return Err(reject("Allow Health in this chat first.".into()));
-        }
         let person = person.map(centraid_vault::id::parse_id_bytes).transpose()?;
         let source:Option<String>=conn.query_row("SELECT coalesce(o.label,'the health store') FROM measurement m LEFT JOIN origin o ON o.id=m.origin_id WHERE m.person_id=coalesce(?1,(SELECT self_id FROM vault WHERE id=1)) AND m.day=?2 AND m.metric=?3 AND m.stated_value IS NOT NULL",centraid_vault::rusqlite::params![person,day,metric],|r|r.get(0)).optional()?;
         if let Some(store) = source {
@@ -357,5 +335,11 @@ pub(super) fn describe(before: &Value, after: &Value) -> String {
     lines.join("\n")
 }
 /// An entity's kind, edit version and its deleted, starred, pinned and archived stamps.
-type EntityFlags = (String, i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>);
-
+type EntityFlags = (
+    String,
+    i64,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);

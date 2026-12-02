@@ -2,7 +2,9 @@ package dev.centraid.android.room
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,8 +29,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +67,7 @@ import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChatBanner
 import centraid.core.v1.RoomChatChange
 import centraid.core.v1.RoomChatChangeState
+import centraid.core.v1.RoomTone
 import centraid.core.v1.RoomChatChangeStep
 import centraid.core.v1.RoomChatComposer
 import centraid.core.v1.RoomChatItem
@@ -125,21 +132,20 @@ internal fun RoomChatThreadBlock(
                 thread.messages.forEach { message -> ChatMessage(message, onTap) }
             }
             if (!atBottom && thread.latest_label.isNotEmpty() && thread.messages.isNotEmpty()) {
-                Row(
+                Box(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 8.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(Surface.card)
                         .border(1.dp, Surface.border, CircleShape)
                         .clickable { scope.launch { scroll.animateScrollTo(scroll.maxValue) } }
-                        .testTag("chat-latest")
-                        .padding(start = 12.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .semantics { contentDescription = thread.latest_label }
+                        .testTag("chat-latest"),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    CentraidIcon(iconKey = "ArrowDown", tint = Surface.ink, size = 16.dp)
-                    Text(thread.latest_label, color = Surface.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    CentraidIcon(iconKey = "ArrowDown", tint = Surface.ink, size = 18.dp)
                 }
             }
         }
@@ -315,21 +321,6 @@ private fun ChatComposer(
             if (onDictate != null) {
                 RoundKey("Mic", Surface.ink, androidx.compose.ui.graphics.Color.Transparent, composer.dictate_label, "chat-dictate", composer.enabled, onDictate)
             }
-            if (composer.scope_label.isNotEmpty()) {
-                Text(
-                    composer.scope_label,
-                    color = Surface.ink,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .padding(bottom = 6.dp)
-                        .clip(CircleShape)
-                        .background(Surface.card)
-                        .border(1.dp, Surface.border, CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("chat-scope"),
-                )
-            }
             if (listening) {
                 RoundKey("Stop", shell.onFill, Surface.tile, composer.stop_label, "chat-stop", true, onStopListening)
             } else if (composer.streaming && composer.stop_selector_id.isNotEmpty()) {
@@ -349,17 +340,6 @@ private fun ChatComposer(
         }
         if (composer.note.isNotEmpty()) {
             Text(composer.note, color = Surface.meta, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp))
-        }
-        composer.health_access?.let { permission ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(permission.label, color = Surface.ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = composer.health_allowed,
-                    onCheckedChange = { allow -> if (allow != composer.health_allowed) onTap(permission.selector_id) },
-                    colors = dev.centraid.android.kit.kitSwitchColors(),
-                    modifier = Modifier.testTag(permission.selector_id).semantics { contentDescription = permission.label },
-                )
-            }
         }
     }
 }
@@ -388,10 +368,12 @@ private fun RoundKey(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
     val shell = appAccent("")
     if (message.mine) {
+        var menuOpen by remember { mutableStateOf(false) }
         Box(Modifier.fillMaxWidth().padding(start = 64.dp), contentAlignment = Alignment.CenterEnd) {
             Text(
                 message.text,
@@ -400,15 +382,40 @@ private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
                     .background(shell.fill)
+                    .combinedClickable(onClick = {}, onLongClick = { menuOpen = true })
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             )
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                message.actions.forEach { action ->
+                    DropdownMenuItem(
+                        text = { Text(action.label) },
+                        enabled = action.enabled,
+                        onClick = {
+                            menuOpen = false
+                            onTap(action.selector_id)
+                        },
+                    )
+                }
+            }
         }
     } else if (message.text.isNotEmpty()) {
         Text(message.text, color = Surface.ink, fontSize = 16.sp, lineHeight = 23.sp, modifier = Modifier.padding(end = 24.dp))
     }
     val end = if (message.mine) Arrangement.spacedBy(6.dp, Alignment.End) else Arrangement.spacedBy(6.dp)
     if (message.chips.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = end) { message.chips.forEach { StatusChipView(it) } }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = end) {
+            message.chips.forEach { chip ->
+                if (chip.icon.isEmpty()) {
+                    StatusChipView(chip)
+                } else {
+                    val color = if (chip.tone == RoomTone.ROOM_TONE_WARNING) StateColor.Red.text else Surface.meta
+                    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CentraidIcon(iconKey = chip.icon, tint = color, size = 14.dp)
+                        Text(chip.label, color = color, fontSize = 15.sp)
+                    }
+                }
+            }
+        }
     }
     message.items.forEach { ChatItemCard(it, onTap) }
     message.change?.let { ChatChangeCard(it, onTap) }
@@ -422,16 +429,19 @@ private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    if (message.actions.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.mine) Arrangement.spacedBy(16.dp, Alignment.End) else Arrangement.spacedBy(16.dp)) {
+    if (!message.mine && message.actions.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().padding(start = (-12).dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             message.actions.forEach { action ->
-                Text(
-                    action.label,
-                    color = Surface.meta,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable(enabled = action.enabled) { onTap(action.selector_id) }.testTag(action.selector_id),
-                )
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                        .semantics { contentDescription = action.label }
+                        .testTag(action.selector_id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon(iconKey = action.icon, tint = Surface.meta, size = 18.dp)
+                }
             }
         }
     }
@@ -537,6 +547,7 @@ private fun ChatChangeStep(step: RoomChatChangeStep, done: Boolean, onTap: (Stri
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
     val shell = appAccent("")
@@ -576,19 +587,20 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
         }
         if (setup.note.isNotEmpty()) Text(setup.note, color = Surface.meta, fontSize = 13.sp, textAlign = TextAlign.Center)
         setup.ask?.let { ask ->
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Surface.card)
-                    .border(1.dp, Surface.border, RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ModalBottomSheet(
+                onDismissRequest = {},
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = Surface.page,
             ) {
-                Text(ask.title, color = Surface.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                if (ask.body.isNotEmpty()) Text(ask.body, color = Surface.meta, fontSize = 14.sp, textAlign = TextAlign.Center)
-                ask.actions.forEachIndexed { index, action -> SetupButton(action, index == 0, onTap) }
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(ask.title, color = Surface.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    if (ask.body.isNotEmpty()) Text(ask.body, color = Surface.meta, fontSize = 15.sp)
+                    Spacer(Modifier.height(8.dp))
+                    ask.actions.forEachIndexed { index, action -> SetupButton(action, index == 0, onTap, outlined = true) }
+                }
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -619,15 +631,19 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
 }
 
 @Composable
-private fun SetupButton(action: RoomAction, primary: Boolean, onTap: (String) -> Unit) {
+private fun SetupButton(action: RoomAction, primary: Boolean, onTap: (String) -> Unit, outlined: Boolean = false) {
     val shell = appAccent("")
     Text(
         action.label,
-        color = if (primary) shell.onFill else appAccent("calendar").text,
+        color = if (primary) shell.onFill else if (outlined) Surface.ink else appAccent("calendar").text,
         fontSize = 15.sp,
         fontWeight = FontWeight.SemiBold,
         textAlign = TextAlign.Center,
-        modifier = (if (primary) Modifier.fillMaxWidth().clip(CircleShape).background(shell.fill) else Modifier)
+        modifier = (
+            if (primary) Modifier.fillMaxWidth().clip(CircleShape).background(shell.fill)
+            else if (outlined) Modifier.fillMaxWidth().clip(CircleShape).background(Surface.card).border(1.dp, Surface.border, CircleShape)
+            else Modifier
+        )
             .clickable(enabled = action.enabled) { onTap(action.selector_id) }
             .testTag(action.selector_id)
             .padding(horizontal = 8.dp, vertical = 14.dp),
@@ -647,8 +663,11 @@ private fun ChatPillButton(action: RoomAction, onTap: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (action.icon.isNotEmpty()) CentraidIcon(iconKey = action.icon, tint = Surface.ink, size = 14.dp)
-        Text(action.label, color = Surface.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        if (action.icon.isNotEmpty()) {
+            CentraidIcon(iconKey = action.icon, tint = Surface.ink, size = 16.dp, modifier = Modifier.semantics { contentDescription = action.label })
+        } else {
+            Text(action.label, color = Surface.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 

@@ -789,13 +789,17 @@ mod tests {
                     Some(_) if self.blind => "red",
                     Some(v)
                         if v.bytes.as_slice()
-                            == include_bytes!("../../../../assets/assist/bundle-health/red.png") =>
+                            == include_bytes!(
+                                "../../../../assets/assist/bundle-health/red.png"
+                            ) =>
                     {
                         "red"
                     }
                     Some(v)
                         if v.bytes.as_slice()
-                            == include_bytes!("../../../../assets/assist/bundle-health/blue.png") =>
+                            == include_bytes!(
+                                "../../../../assets/assist/bundle-health/blue.png"
+                            ) =>
                     {
                         "blue"
                     }

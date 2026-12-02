@@ -383,12 +383,7 @@ pub fn reopen(handle: &Handle, thread_id: &str) -> crate::error::Result<Option<R
                 ..SessionState::default()
             }
         };
-        if state.health_context {
-            state = SessionState {
-                scope_app: scope.clone(),
-                ..Default::default()
-            };
-        } else if state.last_reply.is_none() {
+        if state.last_reply.is_none() {
             state.last_reply = stored.last_reply;
         }
         Ok(Some(Reopened {

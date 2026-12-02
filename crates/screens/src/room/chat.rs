@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 use super::blocks::{self, Confirm, glyph};
 use super::chat_live::AssistChatState;
 use super::form::{self, Explicit, Save};
-use super::frame::{self, room};
+use super::frame::room;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -72,30 +72,6 @@ pub fn registry() -> Registry {
             }
             None
         }))
-}
-
-fn chat_band(sel: &mut Sel) -> wire::RoomBand {
-    let tabs = vec![
-        frame::tab(sel, "tab/home", &home_words::band_home(EN), "Home", false),
-        frame::tab(sel, "tab/chat", &words::title(EN), "Star4", true),
-        frame::tab(
-            sel,
-            "tab/backup",
-            &home_words::band_backup(EN),
-            "Backup",
-            false,
-        ),
-    ];
-    frame::band(tabs, None, None, sel)
-}
-
-fn handle_shell_band(tag: &str) -> Option<Outcome> {
-    match tag {
-        "tab:tab/home" => Some(Outcome::replace(super::shell::HOME)),
-        "tab:tab/chat" => Some(Outcome::replace(CHAT)),
-        "tab:tab/backup" => Some(super::shell::open_backup()),
-        _ => None,
-    }
 }
 
 fn entity_route(kind: &str, id: &str) -> Option<String> {
@@ -173,10 +149,10 @@ pub(super) fn finished_which_for_file(file: &wire::AssistFile) -> wire::AssistFi
     }
 }
 
-/// A thread's scope (an app key) as the app's name: `money` reads `Money`.
-pub(super) fn scope_words(scope: &str) -> String {
+/// An app key as the app's name: `money` reads `Money`.
+pub(super) fn app_words(app: &str) -> String {
     use crate::strings::room as apps;
-    match scope {
+    match app {
         "people" => apps::home_people_tile(EN),
         "money" => apps::home_money_tile(EN),
         "calendar" => apps::home_calendar_tile(EN),
@@ -246,16 +222,15 @@ impl RoomScreen for ChatRootRoom {
                 &[("question", &question)],
             )));
         }
-        let scope = b.ui.chat_origin.app.clone();
-        blocks_out.push(thread_block(
-            &mut self.assist,
-            b,
-            scope.as_deref(),
-            Vec::new(),
-        ));
+        blocks_out.push(thread_block(&mut self.assist, b, Vec::new()));
 
-        room(wire::RoomKind::AppPlace, CHAT)
-            .title(&words::title(EN))
+        room(wire::RoomKind::PushedPage, CHAT)
+            .title(&words::new_chat(EN))
+            .back_to(
+                &mut b.sel,
+                &home_words::band_home(EN),
+                Handler::Tag("chat:home".to_owned()),
+            )
             .key(
                 &mut b.sel,
                 "key/threads",
@@ -264,14 +239,23 @@ impl RoomScreen for ChatRootRoom {
                 &words::threads_title(EN),
                 Handler::Open(THREADS.to_owned()),
             )
-            .band(chat_band(&mut b.sel))
+            .key(
+                &mut b.sel,
+                "key/new",
+                wire::RoomKeyRole::Tool,
+                "NewChat",
+                &words::new_chat(EN),
+                Handler::Tag("chat:new".to_owned()),
+            )
             .ready(blocks_out)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = handle_shell_band(tag) {
-            return outcome;
+        match tag {
+            "chat:home" => return Outcome::replace(super::shell::HOME),
+            "chat:new" => return Outcome::replace(CHAT),
+            _ => {}
         }
         let thread = self.assist.thread_id.clone();
         self.assist
@@ -293,7 +277,6 @@ impl RoomScreen for ChatRootRoom {
 fn thread_block(
     assist: &mut AssistChatState,
     b: &mut Build<'_>,
-    scope: Option<&str>,
     mut messages: Vec<wire::RoomChatMessage>,
 ) -> wire::RoomBlock {
     assist.prepare(b.door);
@@ -301,7 +284,7 @@ fn thread_block(
     let empty = messages.is_empty();
     let setup = assist.setup(&mut b.sel, b.door);
     let banner = assist.banner(&mut b.sel);
-    let composer = assist.composer(&mut b.sel, &mut b.ui.fields, b.door, scope, empty);
+    let composer = assist.composer(&mut b.sel, &mut b.ui.fields, b.door, empty);
     blocks::block(wire::room_block::Kind::ChatThread(Box::new(
         wire::RoomChatThread {
             intro: if empty && setup.is_none() {
@@ -393,8 +376,7 @@ impl RoomScreen for ThreadsListRoom {
                 .iter()
                 .map(|t| {
                     let day = super::said::day(EN, b.door, &t.at);
-                    let scope = t.scope.as_deref().map(scope_words);
-                    let meta = scope.as_deref().unwrap_or(&day);
+                    let meta = day.as_str();
                     blocks::row(
                         &mut b.sel,
                         &format!("thread/{}", t.id),
@@ -689,6 +671,7 @@ impl RoomScreen for ThreadDetailRoom {
                     &mut b.sel,
                     &format!("msg/{}/copy", msg.ordinal),
                     &words::copy(EN),
+                    "Copy",
                     format!("chat:copy:vault:{}", msg.ordinal),
                 ));
             }
@@ -697,6 +680,7 @@ impl RoomScreen for ThreadDetailRoom {
                     &mut b.sel,
                     &format!("msg/{}/edit", msg.ordinal),
                     &words::edit(EN),
+                    "Pencil",
                     "chat:edit:vault".to_owned(),
                 ));
             }
@@ -705,6 +689,7 @@ impl RoomScreen for ThreadDetailRoom {
                     &mut b.sel,
                     &format!("msg/{}/retry", msg.ordinal),
                     &words::try_again(EN),
+                    "Refresh",
                     "chat:retry:vault".to_owned(),
                 ));
             }
@@ -726,12 +711,7 @@ impl RoomScreen for ThreadDetailRoom {
         self.revealed
             .retain(|key, _| self.reveal_targets.contains_key(key));
 
-        let blocks_out = vec![thread_block(
-            &mut self.assist,
-            b,
-            thread.scope.as_deref(),
-            thread_messages,
-        )];
+        let blocks_out = vec![thread_block(&mut self.assist, b, thread_messages)];
 
         let rename_item = blocks::menu_item(
             &mut b.sel,
@@ -755,11 +735,8 @@ impl RoomScreen for ThreadDetailRoom {
         let mut frame = room(wire::RoomKind::PushedPage, &self.key())
             .title(&thread.title)
             .back(&mut b.sel, &words::threads_title(EN))
-            .menu_key(&mut b.sel, "key/menu", &words::title(EN), menu);
-        if let Some(scope) = thread.scope.as_deref() {
-            frame = frame.subtitle(&scope_words(scope));
-        }
-        let mut frame = frame.ready(blocks_out);
+            .menu_key(&mut b.sel, "key/menu", &words::title(EN), menu)
+            .ready(blocks_out);
         if !self.revealed.is_empty() {
             frame = frame.secure();
         }
@@ -887,10 +864,17 @@ impl RoomScreen for ThreadDetailRoom {
     }
 }
 
-fn message_action(sel: &mut Sel, id: &str, label: &str, tag: String) -> wire::RoomAction {
+fn message_action(
+    sel: &mut Sel,
+    id: &str,
+    label: &str,
+    icon: &str,
+    tag: String,
+) -> wire::RoomAction {
     wire::RoomAction {
         selector_id: sel.on(id.to_owned(), Handler::Tag(tag)),
         label: label.to_owned(),
+        icon: icon.to_owned(),
         enabled: true,
         ..wire::RoomAction::default()
     }
@@ -1300,12 +1284,6 @@ impl RoomScreen for ConceptMergeConfirm {
 #[cfg(test)]
 mod scope_tests {
     use super::*;
-
-    #[test]
-    fn a_scope_reads_as_the_app_name() {
-        assert_eq!(super::scope_words("money"), "Money");
-        assert_eq!(super::scope_words("health"), "Health");
-    }
 
     #[test]
     fn assist_routes_map_to_room_keys() {

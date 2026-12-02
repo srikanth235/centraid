@@ -311,7 +311,6 @@ fn prepare<'s>(
     query: &QueryCall,
     state: &'s SessionState,
     tz: &str,
-    allow_health: bool,
 ) -> Result<(Predicate, Option<&'s WorkingSet>), String> {
     let base = query
         .within
@@ -323,9 +322,6 @@ fn prepare<'s>(
     } else {
         catalog(&query.kind)?
     };
-    if kind.app == "health" && !allow_health {
-        return Err("To use Health here, turn on Allow Health in this chat.".into());
-    }
     let mut p = if let Some(set) = base {
         read_predicate(set)?
     } else {
@@ -380,13 +376,12 @@ pub(super) fn run(
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
-    allow_health: bool,
 ) -> Result<QueryResult, String> {
     if !conn.is_autocommit() {
-        return query_rows(conn, q, state, tz, allow_health);
+        return query_rows(conn, q, state, tz);
     }
     let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let result = query_rows(&transaction, q, state, tz, allow_health)?;
+    let result = query_rows(&transaction, q, state, tz)?;
     transaction.commit().map_err(|e| e.to_string())?;
     Ok(result)
 }
@@ -396,9 +391,8 @@ fn query_rows(
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
-    allow_health: bool,
 ) -> Result<QueryResult, String> {
-    let (pred, base) = prepare(q, state, tz, allow_health)?;
+    let (pred, base) = prepare(q, state, tz)?;
     let kind = catalog(&pred.kind)?;
     let src = Source::of(kind);
     let mut args = Vec::new();
@@ -696,12 +690,8 @@ pub(super) fn trusted_card(
     conn: &Connection,
     name: &str,
     id: &str,
-    allow_health: bool,
 ) -> Result<Option<Card>, String> {
     let kind = catalog(name)?;
-    if kind.app == "health" && !allow_health {
-        return Ok(None);
-    }
     let src = Source::of(kind);
     let mut args = vec![Value::Blob(row_key(kind, id)?)];
     let mut sql = format!(
@@ -722,11 +712,7 @@ pub(super) fn trusted_card(
         .map_err(|e| e.to_string())
 }
 
-pub(super) fn trusted_entity(
-    conn: &Connection,
-    id: &str,
-    allow_health: bool,
-) -> Result<Option<EntityHandle>, String> {
+pub(super) fn trusted_entity(conn: &Connection, id: &str) -> Result<Option<EntityHandle>, String> {
     let Some(key) = centraid_vault::id::try_parse_id_bytes(id) else {
         return Ok(None);
     };
@@ -737,9 +723,6 @@ pub(super) fn trusted_entity(
     let Ok(k) = catalog(&kind) else {
         return Ok(None);
     };
-    if k.app == "health" && !allow_health {
-        return Ok(None);
-    }
     Ok(Some(EntityHandle {
         kind: k.id.into(),
         entity_id: id.into(),
@@ -758,7 +741,6 @@ pub(super) fn ground(
     state: &SessionState,
     focused: &str,
     visible: &[String],
-    allow_health: bool,
 ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
     use centraid_search::{Principal, Search, SearchRequest, SqliteDoor};
     let scope = state.scope_app.as_deref();
@@ -767,10 +749,10 @@ pub(super) fn ground(
         ..Default::default()
     };
     if !focused.is_empty() {
-        focus.entity = trusted_entity(conn, focused, allow_health)?;
+        focus.entity = trusted_entity(conn, focused)?;
     }
     for id in visible.iter().take(CARD_CAP) {
-        if let Some(e) = trusted_entity(conn, id, allow_health)? {
+        if let Some(e) = trusted_entity(conn, id)? {
             focus.visible_cards.push(e);
         }
     }
@@ -786,7 +768,7 @@ pub(super) fn ground(
     let kinds = centraid_vault::index::SEARCHABLE
         .iter()
         .map(|k| k.as_str())
-        .filter(|s| catalog(s).is_ok_and(|k| k.app != "health" || allow_health))
+        .filter(|s| catalog(s).is_ok())
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let mut hits = Vec::new();
@@ -883,7 +865,6 @@ pub(super) fn grounded_cards(
     context: &Handle,
     state: &SessionState,
     tz: &str,
-    allow_health: bool,
 ) -> Result<Vec<Card>, String> {
     match context {
         Handle::Set(h) => {
@@ -896,7 +877,7 @@ pub(super) fn grounded_cards(
                 page: None,
                 aggregate: None,
             };
-            Ok(run(conn, &q, state, tz, allow_health)?.cards)
+            Ok(run(conn, &q, state, tz)?.cards)
         }
         Handle::Entity(h) => {
             let ent = state
@@ -904,7 +885,7 @@ pub(super) fn grounded_cards(
                 .iter()
                 .find(|e| e.handle == *h && !e.deleted)
                 .ok_or("That item is no longer available.")?;
-            trusted_card(conn, &ent.kind, &ent.entity_id, allow_health)?
+            trusted_card(conn, &ent.kind, &ent.entity_id)?
                 .map(|c| vec![c])
                 .ok_or_else(|| "That item is unavailable.".into())
         }

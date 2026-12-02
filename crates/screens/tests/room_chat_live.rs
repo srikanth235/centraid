@@ -344,49 +344,6 @@ fn a_picked_image_crosses_the_room_boundary_and_the_core_decodes_it() {
 }
 
 #[test]
-fn health_requires_a_tap_and_starts_off_again_for_a_new_chat() {
-    let phone = phone(true);
-    let _ = phone.open();
-    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
-    let composer = thread(shown.room.as_ref().expect("room"))
-        .composer
-        .expect("composer");
-    assert!(!composer.health_allowed);
-    let switch = composer.health_access.expect("visible Health permission");
-    let result = phone.tap(shown.instance, &switch.selector_id);
-    let allowed = result.shown.last().expect("redrawn");
-    assert!(
-        thread(allowed.room.as_ref().expect("room"))
-            .composer
-            .expect("composer")
-            .health_allowed
-    );
-    let revoked = phone.tap(shown.instance, &switch.selector_id);
-    assert!(
-        !thread(
-            revoked
-                .shown
-                .last()
-                .expect("redrawn")
-                .room
-                .as_ref()
-                .expect("room")
-        )
-        .composer
-        .expect("composer")
-        .health_allowed
-    );
-    let _ = phone.tap(shown.instance, &switch.selector_id);
-    let fresh = phone.open();
-    assert!(
-        !thread(fresh.room.as_ref().expect("room"))
-            .composer
-            .expect("composer")
-            .health_allowed
-    );
-}
-
-#[test]
 fn a_proposed_reminder_is_added_by_a_tap_and_taken_back_by_undo() {
     let mut phone = phone(true);
     let _ = phone.open();

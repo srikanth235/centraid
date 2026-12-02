@@ -6,13 +6,14 @@ use serde_json::Value as Json;
 
 use super::blocks;
 use super::chat::{
-    app_from_route, app_of_kind, assist_route_to_room_key, chat_item, finished_which_for_file,
-    format_bytes, scope_words,
+    app_from_route, app_of_kind, app_words, assist_route_to_room_key, chat_item,
+    finished_which_for_file, format_bytes,
 };
 use super::door::Door;
 use super::field::Fields;
 use super::screen::{Event, Input, Outcome};
 use super::selector::{Act, Handler, Sel};
+use crate::kit::read::Page;
 use crate::strings::{Locale, chat as words, fill};
 
 const EN: Locale = Locale::En;
@@ -20,11 +21,16 @@ pub(super) const DRAFT: &str = "chat_draft";
 const DRAFT_MAX_CHARS: usize = 4000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Load {
-    Failed,
-    Loading,
+enum Engine {
     Ready,
     NoEngine,
+}
+
+fn engine(of: Engine) -> Page<Engine> {
+    Page::Ready {
+        data: of,
+        note: None,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,8 +61,6 @@ struct Change {
 #[derive(Clone, Debug)]
 struct LiveTurn {
     turn_id: u64,
-    used_health_grant: bool,
-    grant_revoked: bool,
     question: String,
     attachments: Vec<wire::AssistAttachment>,
     text: String,
@@ -87,7 +91,7 @@ pub(super) struct AssistChatState {
     models_dir: String,
     cache_dir: String,
     plan: Option<wire::AssistPlan>,
-    load: Option<Load>,
+    load: Option<Page<Engine>>,
     vision_ready: bool,
     queue: Vec<wire::AssistFile>,
     active_file: Option<wire::AssistFile>,
@@ -96,8 +100,6 @@ pub(super) struct AssistChatState {
     download_gen: u64,
     paused: bool,
     ask_cellular: bool,
-    health_allowed: bool,
-    scope: Option<String>,
     deletes: Vec<String>,
     session_id: Option<u64>,
     next_turn_id: u64,
@@ -135,6 +137,11 @@ fn action(sel: &mut Sel, id: &str, label: &str, handler: Handler) -> wire::RoomA
     }
 }
 
+fn iconic(mut action: wire::RoomAction, icon: &str) -> wire::RoomAction {
+    action.icon = icon.to_owned();
+    action
+}
+
 fn tag(sel: &mut Sel, id: &str, label: &str, tag: String) -> wire::RoomAction {
     action(sel, id, label, Handler::Tag(tag))
 }
@@ -164,7 +171,7 @@ fn value_json(value: &wire::Value) -> Json {
 
 impl AssistChatState {
     pub(super) fn is_ready(&self) -> bool {
-        self.plan.as_ref().is_some_and(|p| p.mock) || self.load == Some(Load::Ready)
+        self.plan.as_ref().is_some_and(|p| p.mock) || self.load == Some(engine(Engine::Ready))
     }
 
     fn streaming(&self) -> bool {
@@ -235,7 +242,7 @@ impl AssistChatState {
             _ => wire::AssistModelState::Unspecified,
         };
         self.load = Some(match state {
-            wire::AssistModelState::NoEngine => Load::NoEngine,
+            wire::AssistModelState::NoEngine => engine(Engine::NoEngine),
             _ => {
                 let started = assist_call(
                     door,
@@ -252,14 +259,14 @@ impl AssistChatState {
                         if s.state() == wire::AssistModelState::Ready =>
                     {
                         self.vision_ready = s.vision() == wire::AssistVisionState::Ready;
-                        Load::Ready
+                        engine(Engine::Ready)
                     }
                     Some(wire::assist_response::Kind::Status(s))
                         if s.state() == wire::AssistModelState::Loading =>
                     {
-                        Load::Loading
+                        Page::Loading
                     }
-                    _ => Load::Failed,
+                    _ => Page::Failed,
                 }
             }
         });
@@ -276,12 +283,12 @@ impl AssistChatState {
         }
     }
 
-    pub(super) fn suggestions(&mut self, door: &dyn Door, scope: Option<&str>) -> &[String] {
+    pub(super) fn suggestions(&mut self, door: &dyn Door) -> &[String] {
         if self.suggestions.is_none() {
             let prompts = match assist_call(
                 door,
                 wire::assist_request::Kind::Suggest(wire::AssistSuggestRequest {
-                    app: scope.unwrap_or_default().to_owned(),
+                    app: String::new(),
                     tz: tz(door),
                 }),
             ) {
@@ -331,9 +338,15 @@ impl AssistChatState {
             });
         }
         match self.load {
-            Some(Load::Ready) => None,
-            Some(Load::Failed) => Some(P::LoadFailed),
-            Some(Load::NoEngine) => Some(P::Unsupported),
+            Some(Page::Ready {
+                data: Engine::Ready,
+                ..
+            }) => None,
+            Some(Page::Failed) => Some(P::LoadFailed),
+            Some(Page::Ready {
+                data: Engine::NoEngine,
+                ..
+            }) => Some(P::Unsupported),
             _ => Some(P::Loading),
         }
     }
@@ -408,11 +421,13 @@ impl AssistChatState {
                 setup.title = words::loading_title(EN);
             }
             P::Offer => {
+                setup.icon = "Smartphone".to_owned();
                 setup.title = words::offer_title(EN);
                 setup.body = fill(&words::offer_body(EN), &[("size", &size)]);
                 setup.actions = vec![wifi(sel), mobile(sel)];
             }
             P::AskMobileData => {
+                setup.icon = "Smartphone".to_owned();
                 setup.title = words::offer_title(EN);
                 setup.body = fill(&words::offer_short_body(EN), &[("size", &size)]);
                 setup.ask = Some(wire::RoomChatAsk {
@@ -496,7 +511,7 @@ impl AssistChatState {
             P::Unsupported => {
                 setup.title = words::empty_title(EN);
                 setup.body = words::empty_body(EN);
-                setup.icon = "Star4".to_owned();
+                setup.icon = "Smartphone".to_owned();
             }
             P::LoadFailed => {
                 setup.title = words::load_failed(EN);
@@ -538,10 +553,8 @@ impl AssistChatState {
         sel: &mut Sel,
         fields: &mut Fields,
         door: &dyn Door,
-        scope: Option<&str>,
         empty_thread: bool,
     ) -> Option<wire::RoomChatComposer> {
-        self.scope = scope.map(str::to_owned);
         if !self.is_ready() || self.phase(door).is_some() {
             return None;
         }
@@ -549,7 +562,7 @@ impl AssistChatState {
         let (text_selector_id, draft) = draft(sel, fields);
         let streaming = self.streaming();
         let suggestions = if empty_thread && !streaming {
-            self.suggestions(door, scope)
+            self.suggestions(door)
                 .to_vec()
                 .iter()
                 .enumerate()
@@ -579,24 +592,14 @@ impl AssistChatState {
             .unwrap_or_default();
         Some(wire::RoomChatComposer {
             placeholder: words::composer_placeholder(EN),
-            scope_label: scope.map_or_else(|| words::composer_scope_all(EN), scope_words),
             attach_label: words::composer_attach(EN),
             send_label: words::composer_send(EN),
             enabled: !streaming,
             note: if self.too_long {
                 words::too_long(EN)
-            } else if photos {
-                words::capability_photos(EN)
             } else {
-                words::capability_text(EN)
+                String::new()
             },
-            health_access: Some(tag(
-                sel,
-                "composer/health",
-                &words::health_in_chat(EN),
-                "chat:health".into(),
-            )),
-            health_allowed: self.health_allowed,
             text_selector_id,
             draft: Some(draft),
             send_selector_id: sel.on("composer/send", Handler::Tag("chat:send".to_owned())),
@@ -636,18 +639,24 @@ impl AssistChatState {
         for turn in &self.live_turns {
             let id = turn.turn_id;
             let is_newest = Some(id) == newest && turn.end != End::Streaming;
-            let mut q_actions = vec![tag(
-                sel,
-                &format!("live/{id}/q/copy"),
-                &words::copy(EN),
-                format!("chat:copy:q:{id}"),
+            let mut q_actions = vec![iconic(
+                tag(
+                    sel,
+                    &format!("live/{id}/q/copy"),
+                    &words::copy(EN),
+                    format!("chat:copy:q:{id}"),
+                ),
+                "Copy",
             )];
             if is_newest {
-                q_actions.push(tag(
-                    sel,
-                    &format!("live/{id}/q/edit"),
-                    &words::edit(EN),
-                    format!("chat:edit:{id}"),
+                q_actions.push(iconic(
+                    tag(
+                        sel,
+                        &format!("live/{id}/q/edit"),
+                        &words::edit(EN),
+                        format!("chat:edit:{id}"),
+                    ),
+                    "Pencil",
                 ));
             }
             out.push(wire::RoomChatMessage {
@@ -748,16 +757,16 @@ impl AssistChatState {
         match turn.end {
             End::Streaming => {}
             End::Answered => {}
-            End::Stopped => message.chips.push(blocks::chip(
-                &words::outcome_stopped(EN),
-                wire::RoomTone::Neutral,
-            )),
+            End::Stopped => message.chips.push(wire::RoomChip {
+                icon: "Stop".to_owned(),
+                ..blocks::chip(&words::outcome_stopped(EN), wire::RoomTone::Neutral)
+            }),
             End::Failed => {
                 if !turn.text.is_empty() {
-                    message.chips.push(blocks::chip(
-                        &words::did_not_finish(EN),
-                        wire::RoomTone::Warning,
-                    ));
+                    message.chips.push(wire::RoomChip {
+                        icon: "AlertCircle".to_owned(),
+                        ..blocks::chip(&words::did_not_finish(EN), wire::RoomTone::Warning)
+                    });
                 }
                 message.notice = words::failed_notice(EN);
             }
@@ -767,19 +776,25 @@ impl AssistChatState {
         }
         if turn.end != End::Streaming {
             if !turn.text.is_empty() {
-                message.actions.push(tag(
-                    sel,
-                    &format!("live/{id}/a/copy"),
-                    &words::copy(EN),
-                    format!("chat:copy:a:{id}"),
+                message.actions.push(iconic(
+                    tag(
+                        sel,
+                        &format!("live/{id}/a/copy"),
+                        &words::copy(EN),
+                        format!("chat:copy:a:{id}"),
+                    ),
+                    "Copy",
                 ));
             }
             if is_newest {
-                message.actions.push(tag(
-                    sel,
-                    &format!("live/{id}/a/retry"),
-                    &words::try_again(EN),
-                    format!("chat:retry:{id}"),
+                message.actions.push(iconic(
+                    tag(
+                        sel,
+                        &format!("live/{id}/a/retry"),
+                        &words::try_again(EN),
+                        format!("chat:retry:{id}"),
+                    ),
+                    "Refresh",
                 ));
             }
         }
@@ -798,16 +813,16 @@ impl AssistChatState {
     ) -> Option<Outcome> {
         use wire::assist_event::Kind as K;
         if let Some(K::Loaded(status)) = &event.kind {
-            if self.load != Some(Load::Loading) {
+            if self.load != Some(Page::Loading) {
                 return None;
             }
             self.load = Some(match status.state() {
-                wire::AssistModelState::Ready => Load::Ready,
-                wire::AssistModelState::NoEngine => Load::NoEngine,
-                _ => Load::Failed,
+                wire::AssistModelState::Ready => engine(Engine::Ready),
+                wire::AssistModelState::NoEngine => engine(Engine::NoEngine),
+                _ => Page::Failed,
             });
             self.vision_ready = status.vision() == wire::AssistVisionState::Ready;
-            if self.load == Some(Load::Failed) {
+            if self.load == Some(Page::Failed) {
                 let _ = self.refresh_plan(
                     e.door,
                     wire::AssistIntent::Status,
@@ -824,14 +839,11 @@ impl AssistChatState {
             return Some(Outcome::default());
         }
         let turn = self.turn_mut(event.turn_id)?;
-        if turn.grant_revoked {
-            return None;
-        }
         match event.kind.as_ref()? {
             K::Activity(activity) => {
                 let (_, app) = app_of_kind(&activity.app);
                 let app = if app.is_empty() {
-                    scope_words(&activity.app)
+                    app_words(&activity.app)
                 } else {
                     app
                 };
@@ -951,7 +963,7 @@ impl AssistChatState {
         if self.active_file.is_some() {
             return Some(Outcome::default());
         }
-        if self.load == Some(Load::Ready)
+        if self.load == Some(engine(Engine::Ready))
             && let Some(plan) = self.plan.as_ref()
         {
             let status = assist_call(
@@ -1101,7 +1113,7 @@ impl AssistChatState {
         let resp = assist_call(
             door,
             wire::assist_request::Kind::Start(wire::AssistStartRequest {
-                app: self.scope.clone().unwrap_or_default(),
+                app: String::new(),
                 thread_id: thread_id.unwrap_or_default().to_owned(),
             }),
         );
@@ -1137,8 +1149,6 @@ impl AssistChatState {
         self.too_long = false;
         self.live_turns.push(LiveTurn {
             turn_id,
-            used_health_grant: self.health_allowed,
-            grant_revoked: false,
             question: question.clone(),
             attachments: attachments.clone(),
             text: String::new(),
@@ -1302,43 +1312,6 @@ impl AssistChatState {
                     wire::AssistMobileData::Keep,
                 );
                 return Some(Outcome::default());
-            }
-            "chat:health" => {
-                let Some(session_id) = self.ensure_session(door, thread) else {
-                    return Some(Outcome::refuse(&words::failed_notice(EN)));
-                };
-                let allow = !self.health_allowed;
-                let granted = assist_call(
-                    door,
-                    wire::assist_request::Kind::HealthAccess(wire::AssistHealthAccessRequest {
-                        session_id,
-                        allow,
-                    }),
-                );
-                if matches!(granted, Some(wire::assist_response::Kind::Ack(_))) {
-                    self.health_allowed = allow;
-                    if !allow {
-                        for turn in self.live_turns.iter_mut().filter(|t| t.used_health_grant) {
-                            turn.grant_revoked = true;
-                            if turn.end == End::Streaming {
-                                turn.end = End::Stopped;
-                                turn.activity.clear();
-                            }
-                            if let Some(answer) = &mut turn.answer {
-                                answer.chips.clear();
-                                answer.pending = None;
-                            }
-                            if let Some(change) = &mut turn.change {
-                                change.undo.clear();
-                                if change.state == ChangeState::Proposed {
-                                    change.state = ChangeState::Dismissed;
-                                }
-                            }
-                        }
-                    }
-                    return Some(Outcome::default());
-                }
-                return Some(Outcome::refuse(&words::failed_notice(EN)));
             }
             "chat:attach" => {
                 return Some(Outcome::effect(
@@ -1775,11 +1748,14 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
                 .get(idx)
                 .is_some_and(|inverse| !inverse.action.is_empty())
             {
-                row.undo = Some(tag(
-                    sel,
-                    &format!("live/{turn_id}/change/{idx}/undo"),
-                    &words::undo(EN),
-                    format!("chat:undo:{turn_id}:{idx}"),
+                row.undo = Some(iconic(
+                    tag(
+                        sel,
+                        &format!("live/{turn_id}/change/{idx}/undo"),
+                        &words::undo(EN),
+                        format!("chat:undo:{turn_id}:{idx}"),
+                    ),
+                    "Reset",
                 ));
             }
         }

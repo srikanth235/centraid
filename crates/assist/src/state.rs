@@ -80,8 +80,6 @@ pub struct RetainedOcr {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnContextCheckpoint {
     pub version: u32,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub health_context: bool,
     pub scope_app: Option<String>,
     pub date_focus: Option<String>,
     pub salience_ring: Vec<EntityHandle>,
@@ -198,7 +196,6 @@ impl TurnContextCheckpoint {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionState {
-    pub health_context: bool,
     pub scope_app: Option<String>,
     pub date_focus: Option<String>,
     pub salience_ring: Vec<EntityHandle>,
@@ -221,7 +218,6 @@ impl SessionState {
     pub fn to_checkpoint(&self) -> TurnContextCheckpoint {
         let mut checkpoint = TurnContextCheckpoint {
             version: 1,
-            health_context: self.health_context,
             scope_app: self.scope_app.clone(),
             date_focus: self.date_focus.clone(),
             salience_ring: self
@@ -263,7 +259,6 @@ impl SessionState {
             .as_deref()
             .map_or_else(Vec::new, crate::ground::prior_money);
         Self {
-            health_context: checkpoint.health_context,
             scope_app: checkpoint.scope_app,
             date_focus: checkpoint.date_focus,
             salience_ring: checkpoint.salience_ring,
@@ -543,7 +538,6 @@ mod tests {
     #[test]
     fn checkpoint_strips_locker_and_stays_under_one_kilobyte() {
         let mut state = SessionState {
-            health_context: true,
             scope_app: Some("locker".to_owned()),
             date_focus: Some("2026-12-01".to_owned()),
             ..SessionState::default()
@@ -584,7 +578,6 @@ mod tests {
         assert!(bytes.len() <= MAX_CHECKPOINT_BYTES, "len={}", bytes.len());
         let restored = TurnContextCheckpoint::from_json_bytes(&bytes).expect("deserialize");
         assert_eq!(restored.scope_app, None);
-        assert!(restored.health_context);
         assert!(
             restored
                 .salience_ring

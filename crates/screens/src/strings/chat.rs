@@ -27,7 +27,6 @@ catalog! {
     plain attachments_heading = ("Attachments", "Attachments");
     plain messages_heading = ("Conversation", "Conversation");
     plain composer_placeholder = ("Ask your vault", "Ask your vault");
-    plain composer_scope_all = ("All apps", "All apps");
     plain composer_attach = ("Attach", "Attach");
     plain composer_send = ("Send", "Send");
 
@@ -135,11 +134,8 @@ catalog! {
     plain update = ("Update", "Update");
     plain update_needed_title = ("Chat needs a newer model", "Chat needs a newer model");
     plain update_needed_body = ("This version can’t use the model on this phone any more. The new one is {size}; the old one goes once it arrives.", "This version can’t use the model on this phone any more. The new one is {size}; the old one goes once it arrives.");
-    plain capability_photos = ("Chat can read photos and propose vault changes.", "Chat can read photos and propose vault changes.");
-    plain capability_text = ("Chat can answer text questions and propose vault changes.", "Chat can answer text questions and propose vault changes.");
     plain photo_unavailable = ("This model cannot read photos.", "This model cannot read photos.");
     plain load_failed = ("Chat could not open the model on this phone.", "Chat could not open the model on this phone.");
-    plain health_in_chat = ("Allow Health in this chat", "Allow Health in this chat");
     plain image_attachment = ("Photo", "Photo");
     plain one_more_change = ("And 1 more affected item", "And 1 more affected item");
     plain more_changes = ("And {count} more affected items", "And {count} more affected items");

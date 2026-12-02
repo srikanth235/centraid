@@ -52,6 +52,29 @@ pub struct Migration {
 /// order, and the rows founding seeds. Rung one.
 pub const BASELINE_SQL: &str = include_str!("../../../contracts/migrations/001_baseline.sql");
 
+/// The words `column`'s `CHECK (column IN (...))` allows in the baseline DDL's `table`.
+///
+/// # Panics
+/// When the baseline has no such table or no such check.
+#[must_use]
+pub fn check_words(table: &str, column: &str) -> Vec<String> {
+    let start = BASELINE_SQL
+        .find(&format!("CREATE TABLE {table} ("))
+        .unwrap_or_else(|| panic!("no table {table}"));
+    let body = &BASELINE_SQL[start..];
+    let body = &body[..body.find(") STRICT;").unwrap_or(body.len())];
+    let needle = format!("CHECK ({column} IN (");
+    let at = body
+        .find(&needle)
+        .unwrap_or_else(|| panic!("no CHECK on {table}.{column}"));
+    let list = &body[at + needle.len()..];
+    let list = &list[..list.find(')').unwrap_or(list.len())];
+    list.split(',')
+        .map(|word| word.trim().trim_matches('\'').to_owned())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
 /// The ladder, in order. Rung one is the baseline.
 ///
 /// A NEW RUNG IS APPENDED, NEVER INSERTED. Before the first release the

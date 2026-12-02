@@ -190,7 +190,6 @@ pub fn require_promotion_coverage(report: &EvalReport) -> Result<(), String> {
     Ok(())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -62,6 +62,15 @@ impl Frame {
     }
 
     #[must_use]
+    pub fn back_to(mut self, sel: &mut Sel, label: &str, handler: Handler) -> Self {
+        self.header().back = Some(wire::RoomBack {
+            label: label.to_owned(),
+            selector_id: sel.on("back", handler),
+        });
+        self
+    }
+
+    #[must_use]
     pub fn key(
         mut self,
         sel: &mut Sel,
@@ -162,6 +171,7 @@ impl Frame {
                 label: labels.join(" · "),
                 tone: wire::RoomTone::Unspecified as i32,
                 remove_selector_id: clear_selector_id.clone(),
+                icon: String::new(),
             }
         });
         self.header().filter = Some(wire::RoomFilterMenu {

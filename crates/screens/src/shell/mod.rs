@@ -59,16 +59,14 @@ pub mod routes {
         }
     }
 
-    /// The assistant, asking `question` in `scope` (an app id, or empty for every
-    /// app). The chat screen takes it; this is only the value.
+    /// The assistant, asking `question`. The chat screen takes it; this is only the value.
     #[must_use]
-    pub fn ask(question: &str, scope: &str) -> wire::Route {
+    pub fn ask(question: &str) -> wire::Route {
         wire::Route {
             sheet: false,
             screen: ASK.to_owned(),
             args: Some(wire::route::Args::Ask(wire::ShellAskRoute {
                 question: question.to_owned(),
-                scope: scope.to_owned(),
             })),
         }
     }
