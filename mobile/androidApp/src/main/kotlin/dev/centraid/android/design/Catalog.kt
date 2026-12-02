@@ -634,6 +634,9 @@ public object CentraidCatalog {
         "Trash" to listOf(
             NativeIconPath(d = "M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14M10 11v6M14 11v6", filled = false, evenOdd = false),
         ),
+        "TrendingDown" to listOf(
+            NativeIconPath(d = "M4 8l6 6 4-4 6 6M14 16h6v-6", filled = false, evenOdd = false),
+        ),
         "TrendingUp" to listOf(
             NativeIconPath(d = "M4 16l6-6 4 4 6-6M14 8h6v6", filled = false, evenOdd = false),
         ),

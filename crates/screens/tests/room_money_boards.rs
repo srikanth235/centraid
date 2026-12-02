@@ -307,7 +307,7 @@ fn transaction_detail_reads_like_its_board() {
 
     let detail = text(&open(&handle, &format!("money/txn/{id}")));
     assert!(detail.contains("title=\"Third Wave Coffee\""), "{detail}");
-    assert!(detail.contains("-₹610 · Money out"), "{detail}");
+    assert!(detail.contains("figure \"-₹610 Money out\""), "{detail}");
     assert!(
         detail.contains("fact \"Account\" \"Amex Gold\""),
         "{detail}"

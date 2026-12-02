@@ -673,6 +673,7 @@ fn roster_row(
     } else {
         Handler::Open(format!("person/{}", person.id))
     };
+    let mut accent_run = String::new();
     let meta = if my_card {
         words::my_card(EN)
     } else {
@@ -687,7 +688,7 @@ fn roster_row(
             touch
         });
         if let Some((label, days)) = &folded.upcoming {
-            parts.push(upcoming_words(label, *days));
+            accent_run = upcoming_words(label, *days);
         }
         parts.join(" · ")
     };
@@ -699,7 +700,8 @@ fn roster_row(
     )
     .selected(selecting && b.ui.is_picked(&person.id))
     .mark(avatar(&person.title, &person.id))
-    .meta(&meta);
+    .meta(&meta)
+    .meta_accent(&accent_run);
     if person.starred_at.is_some() {
         row = row
             .starred()

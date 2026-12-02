@@ -73,6 +73,10 @@ fn flag(on: bool) -> String {
     on.to_string()
 }
 
+fn set(on: bool) -> String {
+    if on { "true".to_owned() } else { String::new() }
+}
+
 fn num(n: impl ToString) -> String {
     n.to_string()
 }
@@ -559,6 +563,8 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("chevron", flag(row.chevron)),
             ("starred", flag(row.starred)),
             ("chips_inline", flag(row.chips_inline)),
+            ("picking", flag(row.picking)),
+            ("meta_accent", q(&row.meta_accent)),
             ("menu_key", flag(row.menu_key)),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
@@ -591,6 +597,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("noun", q(&hero.noun)),
                     ("mark", mark_of(hero.mark.as_ref())),
                     ("chips", chips_of(&hero.chips)),
+                    ("leading", set(hero.leading)),
                 ],
             );
             for line in &hero.lines {
@@ -666,8 +673,33 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("trailing", q(&figure.trailing)),
                     ("plan", figure.plan_bp.map(num).unwrap_or_default()),
                     ("pace", figure.pace_bp.map(num).unwrap_or_default()),
+                    ("mono", set(figure.mono)),
+                    ("bare", set(figure.bare)),
+                    ("note", q(&figure.note)),
+                    (
+                        "note_tone",
+                        if figure.note.is_empty() {
+                            String::new()
+                        } else {
+                            tone(figure.note_tone)
+                        },
+                    ),
                 ],
             );
+            for part in &figure.value_parts {
+                out.line(
+                    depth + 1,
+                    if part.unit { "unit" } else { "part" },
+                    &[("", q(&part.text))],
+                );
+            }
+            for share in &figure.segments {
+                out.line(
+                    depth + 1,
+                    "share",
+                    &[("", num(share.share_bp)), ("hue", q(&share.hue_key))],
+                );
+            }
             for column in &figure.columns {
                 out.line(
                     depth + 1,
@@ -682,11 +714,36 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::Prose(prose) => {
             if !prose.rich.is_empty() {
-                out.line(depth, "prose", &[]);
+                out.line(
+                    depth,
+                    "prose",
+                    &[(
+                        "mark",
+                        prose
+                            .mark
+                            .as_ref()
+                            .map(|mark| mark_of(Some(mark)))
+                            .unwrap_or_default(),
+                    )],
+                );
                 rich_of(out, depth + 1, &prose.rich);
                 return;
             }
-            out.line(depth, "prose", &[("", q(&prose.text))]);
+            out.line(
+                depth,
+                "prose",
+                &[
+                    ("", q(&prose.text)),
+                    (
+                        "mark",
+                        prose
+                            .mark
+                            .as_ref()
+                            .map(|mark| mark_of(Some(mark)))
+                            .unwrap_or_default(),
+                    ),
+                ],
+            );
             for span in &prose.spans {
                 out.line(
                     depth + 1,
@@ -828,6 +885,12 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             );
             if let Some(add) = &tags.add {
                 action_of(out, depth + 1, "add", add);
+            }
+        }
+        B::Actions(pills) => {
+            out.line(depth, "actions", &[]);
+            for action in &pills.actions {
+                action_of(out, depth + 1, "pill", action);
             }
         }
         B::DocCards(cards) => {

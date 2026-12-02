@@ -49,10 +49,15 @@ struct HealthView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(entry.snapshot?.title ?? KitWords.HEALTH_LABEL)
-                .font(WidgetType.heading)
-                .foregroundStyle(WidgetPalette.health)
-                .lineLimit(1)
+            HStack(spacing: 5) {
+                Image(systemName: "heart")
+                    .font(WidgetType.heading)
+                    .accessibilityHidden(true)
+                Text(entry.snapshot?.title ?? KitWords.HEALTH_LABEL)
+                    .font(WidgetType.heading)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(WidgetPalette.health)
             if let snapshot = entry.snapshot {
                 if snapshot.isStale(now: entry.date) {
                     if let sentence = snapshot.staleSentence, !sentence.isEmpty {

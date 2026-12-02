@@ -19,7 +19,7 @@ room app_place key="money/spending"
         item "Export" secondary="Transactions as a spreadsheet" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    choice menu "Month" #month
+    choice link "Month" #month
       option "November 2026" id="2026-11" selected
       option "October 2026" id="2026-10"
       option "September 2026" id="2026-09"
@@ -32,7 +32,11 @@ room app_place key="money/spending"
       option "February 2026" id="2026-02"
       option "January 2026" id="2026-01"
       option "December 2025" id="2025-12"
-    section #section/currency/USD "USD" count="Spent · budget"
-      figure "$144.50" caption="of $400.00" plan=3612
+    section #section/currency/USD "USD" count="Spent · budget" style=card
+      figure "$144.50 of $400.00"
+        part "$144.50"
+        unit "of $400.00"
+        share 8615 hue="indigo"
+        share 1384 hue="graphite"
       row #spending/USD/01900000-0000-7000-8000-000000000201 "Groceries" trailing="$124.50"
       row #spending/USD/01900000-0000-7000-8000-000000000202 "Dining" trailing="$20.00"

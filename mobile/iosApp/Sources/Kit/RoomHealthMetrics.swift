@@ -38,11 +38,13 @@ private struct RoomHealthMetricCard: View {
 
     private var head: some View {
         HStack(spacing: 6) {
-            CentraidIconView(iconKey: metric.icon, tint: accent.text, size: metric.wide ? 16 : 14)
+            if !metric.icon.isEmpty {
+                CentraidIconView(iconKey: metric.icon, tint: accent.text, size: metric.wide ? 16 : 14)
+            }
             Text(metric.label)
                 .kitType(.meta)
-                .fontWeight(.semibold)
-                .foregroundStyle(accent.text)
+                .fontWeight(metric.icon.isEmpty ? .regular : .semibold)
+                .foregroundStyle(metric.icon.isEmpty ? Surface.meta : accent.text)
                 .lineLimit(1)
             Spacer(minLength: 4)
             if metric.wide, !metric.when.isEmpty {
@@ -55,10 +57,25 @@ private struct RoomHealthMetricCard: View {
 
     private var figure: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(metric.value)
-                .font(.system(size: metric.wide ? 28 : 22, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(Surface.ink)
+            if !metric.valueParts.isEmpty {
+                ForEach(Array(metric.valueParts.enumerated()), id: \.offset) { _, part in
+                    if part.unit {
+                        Text(part.text)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                    } else {
+                        Text(part.text)
+                            .font(.system(size: metric.wide ? 28 : 22, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Surface.ink)
+                    }
+                }
+            } else {
+                Text(metric.value)
+                    .font(.system(size: metric.wide ? 28 : 22, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Surface.ink)
+            }
             if !metric.unit.isEmpty {
                 Text(metric.unit)
                     .kitType(.meta)

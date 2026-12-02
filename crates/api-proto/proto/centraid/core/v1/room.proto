@@ -227,6 +227,7 @@ message RoomBlock {
     RoomPhotoCrop photo_crop = 81;
     RoomNotice notice = 82;
     RoomDocCards doc_cards = 83;
+    RoomActions actions = 84;
   }
 }
 
@@ -487,6 +488,11 @@ message RoomLockerCode {
   string a11y_label = 8;
 }
 
+// A page's closing verbs as outline pills side by side, a destructive one in red (Health's workout: Share, Move to trash).
+message RoomActions {
+  repeated RoomAction actions = 1;
+}
+
 message RoomAction {
   string selector_id = 1;
   string label = 2;
@@ -622,6 +628,10 @@ message RoomRow {
   bool starred = 62;
   // `chips` sit in the meta line after its words instead of under the trailing value (Money's "No category").
   bool chips_inline = 63;
+  // While the room is selecting: a round box leads the row, filled with a tick when `selected`. A selected row draws no trailing tick.
+  bool picking = 64;
+  // A closing run of the meta line drawn in the app's colour after " · " (People's "Birthday in 5 days").
+  string meta_accent = 65;
 }
 
 message RoomSection {
@@ -647,9 +657,13 @@ enum RoomSectionStyle {
   ROOM_SECTION_STYLE_DAY = 2;
   // The small caps eyebrow over a card of rows (Settings).
   ROOM_SECTION_STYLE_EYEBROW = 50;
+  // One white card holds the heading line (heading leading, `count_label` trailing) and the section's blocks (Money's spending per currency).
+  ROOM_SECTION_STYLE_CARD = 51;
 }
 
 message RoomHero {
+  // Left-aligned, the chips above the title (Health's workout).
+  bool leading = 8;
   string title = 1;
   string noun = 2;
   RoomMark mark = 3;
@@ -704,6 +718,8 @@ enum RoomChoiceStyle {
   ROOM_CHOICE_STYLE_SWATCHES = 60;
   // Each option's id is an icon key (empty for none): a grid of glyph tiles (ListStyle).
   ROOM_CHOICE_STYLE_GLYPHS = 61;
+  // The current option as a link in the app's colour with a chevron, left-aligned under the title; a tap opens the options as a menu (Money's month).
+  ROOM_CHOICE_STYLE_LINK = 62;
 }
 
 message RoomChoice {
@@ -867,6 +883,28 @@ message RoomFigure {
   string trailing = 20;
   // Figures side by side under a hairline (In, Out, Net).
   repeated RoomFigureColumn columns = 21;
+  // The value as parts, drawn in a row: a unit part is smaller and meta ("7 h 12 min", "$68,420 of $75,000").
+  // When set the shell draws these in place of `value`; `value` stays the finished whole for reading aloud.
+  repeated RoomFigurePart value_parts = 22;
+  // A stacked bar of shares under the value, each in its hue; a share with no hue is drawn in the warm tint (what has no category yet).
+  repeated RoomShare segments = 23;
+  // The value is drawn in the monospace face (an amount on a bank's own terms).
+  bool mono = 24;
+  // No card around the figure: it sits on the page, its label in small caps (Health's metric).
+  bool bare = 25;
+  // One more line under the caption, in its own tone ("1,100 above your typical day" in green).
+  string note = 26;
+  RoomTone note_tone = 27;
+}
+
+message RoomFigurePart {
+  string text = 1;
+  bool unit = 2;
+}
+
+message RoomShare {
+  uint32 share_bp = 1;
+  string hue_key = 2;
 }
 
 message RoomFigureColumn {
@@ -885,6 +923,8 @@ message RoomProse {
   string text = 1;
   repeated RoomLinkSpan spans = 2;
   repeated RoomRichLine rich = 3;
+  // A mark leading the text in a card of its own (Health's Highlights); `rich` carries a bold span.
+  RoomMark mark = 5;
 }
 
 enum RoomRichLineKind {
@@ -1425,6 +1465,8 @@ message RoomHealthMetric {
   repeated int32 spark_bp = 9;
   bool wide = 10;
   string a11y_label = 11;
+  // The value as parts when it has more than one unit ("7 h 12 min": 7, h, 12, min); a unit part is drawn smaller and in meta. Then `value` and `unit` are the whole read aloud.
+  repeated RoomFigurePart value_parts = 12;
 }
 
 message RoomPhotoVerb {

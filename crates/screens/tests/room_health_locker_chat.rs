@@ -2552,7 +2552,7 @@ fn moving_a_workout_to_the_trash_from_its_page_returns_to_the_list() {
         .open(&door, &format!("health/workout/{id}"), "home", false)
         .expect("detail opens");
     let shown = rooms
-        .event(&door, detail.instance, &tap("menu/trash"))
+        .event(&door, detail.instance, &tap("footer/trash"))
         .expect("trash is handled")
         .expect("a page is shown");
     assert_eq!(shown.instance, list.instance, "the list is shown again");

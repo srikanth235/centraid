@@ -680,7 +680,10 @@ impl RoomScreen for SummaryRoom {
                         .blocks(
                             highlights
                                 .iter()
-                                .map(|line| blocks::prose(line))
+                                .map(|(line, bold, trend)| {
+                                    let mark = blocks::tinted_glyph_mark(trend, "health");
+                                    blocks::marked_prose(line, bold, mark)
+                                })
                                 .collect::<Vec<_>>(),
                         )
                         .into_block(),
@@ -889,6 +892,11 @@ fn summary_cards(
         } else {
             when
         };
+        let value_parts = if metric == "sleep_min" && value.is_some() {
+            blocks::figure_parts_of(&figure)
+        } else {
+            Vec::new()
+        };
         cards.push(wire::RoomHealthMetric {
             selector_id: sel.on(
                 format!("metric/{metric}"),
@@ -901,6 +909,7 @@ fn summary_cards(
             value: figure,
             unit: label,
             typical: typical_line,
+            value_parts,
             good,
             spark_bp: if wide {
                 spark(&rows, today)
@@ -953,7 +962,7 @@ fn month_change(rows: &[(String, f64, String)], today: &str) -> Option<f64> {
 fn highlight_sentences(
     today: &str,
     series: &BTreeMap<&str, Vec<(String, f64, String)>>,
-) -> Vec<String> {
+) -> Vec<(String, String, &'static str)> {
     let mut moves: Vec<(&str, f64)> = SUMMARY_METRICS
         .iter()
         .filter_map(|metric| {
@@ -979,7 +988,13 @@ fn highlight_sentences(
                 (_, true) => words::highlight_hr_more(EN),
                 (_, false) => words::highlight_hr_less(EN),
             };
-            fill(&template, &[("pct", &format!("{:.0}%", change.abs()))])
+            let pct = format!("{:.0}%", change.abs());
+            let line = fill(&template, &[("pct", &pct)]);
+            let bold = line
+                .split_once(&pct)
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .map_or(pct.clone(), |word| format!("{pct} {word}"));
+            (line, bold, if more { "TrendingUp" } else { "TrendingDown" })
         })
         .collect()
 }
@@ -1194,6 +1209,7 @@ impl RoomScreen for TrendsRoom {
                 .collect();
             let max = buckets.iter().copied().fold(0.0_f64, f64::max);
             cards.push(wire::RoomHealthMetric {
+                value_parts: Vec::new(),
                 selector_id: b.sel.on(
                     format!("trend/{metric}"),
                     Handler::Open(format!("health/metric/{metric}")),
@@ -1574,12 +1590,21 @@ impl RoomScreen for MetricRoom {
                 words::daily_average(EN)
             },
             value: format!("{figure} {figure_unit}").trim().to_owned(),
+            value_parts: if figure_unit.is_empty() {
+                blocks::figure_parts_of(&figure)
+            } else {
+                vec![
+                    blocks::figure_part(&figure, false),
+                    blocks::figure_part(&figure_unit, true),
+                ]
+            },
             caption: caption.clone(),
+            bare: true,
             ..Default::default()
         };
         if let Some((line, good)) = &versus {
-            figure_block.trailing.clone_from(line);
-            figure_block.tone = if *good {
+            figure_block.note.clone_from(line);
+            figure_block.note_tone = if *good {
                 wire::RoomTone::Net as i32
             } else {
                 wire::RoomTone::Neutral as i32
@@ -2115,9 +2140,14 @@ impl RoomScreen for WorkoutsRoom {
                         },
                     )
                     .meta(&parts.join(" · "))
-                    .chip(blocks::chip(&w.type_title, wire::RoomTone::Neutral))
-                    .selected(b.ui.is_picked(id));
-                    if !selecting {
+                    .mark(blocks::initials_mark(
+                        &w.type_title.to_uppercase(),
+                        "health",
+                        false,
+                    ));
+                    if selecting {
+                        row = row.picking(b.ui.is_picked(id));
+                    } else {
                         row = row.menu(menu).swipe(
                             &mut b.sel,
                             &format!("row/{id}/swipe"),
@@ -2324,7 +2354,8 @@ impl RoomScreen for WorkoutDetailRoom {
 
         let mut blocks_out = vec![
             blocks::hero(&title)
-                .chip(blocks::chip(&type_title, wire::RoomTone::Neutral))
+                .leading()
+                .chip(blocks::chip(&type_title, wire::RoomTone::Accent))
                 .line(&when)
                 .block(),
         ];
@@ -2473,13 +2504,22 @@ impl RoomScreen for WorkoutDetailRoom {
                 json!({ "flag": "starred", "ids": [self.id] }),
             )
         };
-        let mut trash_item = blocks::menu_item(
-            &mut b.sel,
-            "menu/trash",
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
-        );
-        trash_item.destructive = true;
+        blocks_out.push(blocks::action_pills(vec![
+            blocks::action(
+                &mut b.sel,
+                "footer/share",
+                &words::workout_share(EN),
+                "",
+                Handler::Tag("share".to_owned()),
+            ),
+            blocks::destructive(
+                &mut b.sel,
+                "footer/trash",
+                &shared::trash_move(EN),
+                "",
+                Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
+            ),
+        ]));
         let menu = blocks::menu(
             "header/menu",
             vec![blocks::menu_section(
@@ -2501,13 +2541,6 @@ impl RoomScreen for WorkoutDetailRoom {
                         },
                         Handler::Act(star_act),
                     ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/share",
-                        &words::workout_share(EN),
-                        Handler::Tag("share".to_owned()),
-                    ),
-                    trash_item,
                 ],
             )],
             &mut b.sel,

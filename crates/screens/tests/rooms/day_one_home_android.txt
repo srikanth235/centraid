@@ -19,7 +19,7 @@ room home key="home"
       widget reminders "Reminders" size=medium tall state=empty app="reminders" sym="Check" hue="reminders" invite="Write your first reminder" say="Open Reminders, Write your first reminder" #tile/reminders
       widget photos "Photos" size=large tall state=empty app="photos" sym="Image" hue="photos" invite="Import your camera roll" say="Open Photos, Import your camera roll" #tile/photos
       widget money "Money" size=small state=empty app="money" sym="Coin" hue="money" invite="Import a statement" say="Open Money, Import a statement" #tile/money
-      widget health "Health" size=small state=empty app="health" sym="Footprints" hue="health" invite="Turn on Health Connect" say="Open Health, Turn on Health Connect" #tile/health
+      widget health "Health" size=small state=empty app="health" sym="Heart" hue="health" invite="Turn on Health Connect" say="Open Health, Turn on Health Connect" #tile/health
       widget people "People" size=small state=empty app="people" sym="User" hue="people" invite="Import contacts" say="Open People, Import contacts" #tile/people
       widget locker "Locker" size=small state=empty app="locker" sym="Lock" hue="locker" invite="Set up Locker" say="Open Locker, Set up Locker" #tile/locker
       widget notes "Notes" size=medium state=empty app="notes" sym="Journal" hue="notes" invite="Write your first note" say="Open Notes, Write your first note" #tile/notes
