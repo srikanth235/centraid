@@ -449,7 +449,7 @@ fn everything() -> (wire::Room, Sel) {
                     hue_key: "blue".into(),
                 }],
                 foot: "Wed 2 Dec".into(),
-                none: String::new(),
+                nothing: String::new(),
             })),
             ..wire::RoomWidget::default()
         },

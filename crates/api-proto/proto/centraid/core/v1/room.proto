@@ -1122,7 +1122,7 @@ message RoomWidgetDay {
   // The grey line: the day, "Wed 2 Dec", and when more events follow, "Wed 2 Dec · 2 more".
   string foot = 4;
   // Said in place of the events when none are left: "No events today", "No more events today".
-  string none = 5;
+  string nothing = 5;
 }
 
 message RoomWidgetEvent {

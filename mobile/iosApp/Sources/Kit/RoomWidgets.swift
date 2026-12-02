@@ -193,8 +193,8 @@ private struct RoomWidgetBody: View {
     private func agenda(_ day: Centraid_Core_V1_RoomWidgetDay) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             header()
-            if !day.none.isEmpty {
-                Text(day.none)
+            if !day.nothing.isEmpty {
+                Text(day.nothing)
                     .centraidType("annotLabel")
                     .foregroundStyle(Surface.body)
             }

@@ -279,7 +279,7 @@ private fun DayFace(widget: RoomWidget, day: centraid.core.v1.RoomWidgetDay, mod
     val lines = if (rememberLargestText()) 4 else 1
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         WidgetHeader(widget)
-        if (day.none.isNotEmpty()) WText(day.none, Surface.body, maxLines = 2)
+        if (day.nothing.isNotEmpty()) WText(day.nothing, Surface.body, maxLines = 2)
         day.events.forEach { event ->
             val chip = resolveCanvasHueColor(event.hue_key, accent.fill)
             Column(

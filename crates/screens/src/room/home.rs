@@ -250,7 +250,7 @@ impl Home {
             .collect();
         coming.sort_by_key(|event| !event.all_day);
         let rest = coming.len().saturating_sub(DAY_EVENTS);
-        let none = if !coming.is_empty() {
+        let nothing = if !coming.is_empty() {
             String::new()
         } else if today.is_empty() {
             home_words::tile_agenda_none_today(EN)
@@ -282,7 +282,7 @@ impl Home {
             .collect();
         let lead = events
             .first()
-            .map_or(none.as_str(), |event| event.title.as_str());
+            .map_or(nothing.as_str(), |event| event.title.as_str());
         let said = format!(
             "{} {}, {lead}",
             weekday_long(&day),
@@ -292,7 +292,11 @@ impl Home {
             widget,
             String::new(),
             &said,
-            wire::room_widget::Face::Day(wire::RoomWidgetDay { events, foot, none }),
+            wire::room_widget::Face::Day(wire::RoomWidgetDay {
+                events,
+                foot,
+                nothing,
+            }),
         )
     }
 

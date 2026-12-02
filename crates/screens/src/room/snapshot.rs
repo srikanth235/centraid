@@ -473,7 +473,7 @@ fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
                 out.line(
                     depth + 2,
                     "day",
-                    &[("foot", q(&day.foot)), ("none", q(&day.none))],
+                    &[("foot", q(&day.foot)), ("nothing", q(&day.nothing))],
                 );
                 for event in &day.events {
                     out.line(
