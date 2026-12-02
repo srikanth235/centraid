@@ -842,7 +842,11 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("badge", q(&card.badge)),
                         (
                             "sym",
-                            q(&card.glyph.as_ref().map(|g| g.icon.clone()).unwrap_or_default()),
+                            q(&card
+                                .glyph
+                                .as_ref()
+                                .map(|g| g.icon.clone())
+                                .unwrap_or_default()),
                         ),
                         ("selected", flag(card.selected)),
                     ],

@@ -431,7 +431,7 @@ fn build_doc_card(
     let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
     let mark = kind_icon(kind);
     wire::RoomDocCard {
-        selector_id: sel.on(&format!("{prefix}/{id}"), tap),
+        selector_id: sel.on(format!("{prefix}/{id}"), tap),
         title: doc.title.clone(),
         a11y_label: format!("{}, {meta}", doc.title),
         meta,
@@ -2236,7 +2236,7 @@ impl RoomScreen for DocDetail {
         let parent = path
             .last()
             .map_or_else(|| words::title(EN), |(_, name)| name.clone());
-        let bar = vec![
+        let bar = [
             (
                 "bar/share",
                 "Share",
@@ -2273,7 +2273,14 @@ impl RoomScreen for DocDetail {
         let bar: Vec<_> = bar
             .iter()
             .map(|(id, icon, label, destructive, on, handler)| {
-                (*id, *icon, label.as_str(), *destructive, *on, handler.clone())
+                (
+                    *id,
+                    *icon,
+                    label.as_str(),
+                    *destructive,
+                    *on,
+                    handler.clone(),
+                )
             })
             .collect();
         room(wire::RoomKind::PushedPage, &self.key())
