@@ -108,7 +108,8 @@ fn blob_ids_statement(statement: &str) -> String {
                 || (column.ends_with("_id")
                     && column != "external_id"
                     && column != "key_id"
-                    && column != "rp_id")
+                    && column != "rp_id"
+                    && column != "device_id")
         });
         if is_id
             && value.len() >= 2
@@ -147,10 +148,12 @@ fn blob_ids_statement(statement: &str) -> String {
             out.push_str(lead);
             out.push_str(&ms.to_string());
             out.push_str(&text[lead.len() + value.len()..]);
-        } else if columns
-            .get(field)
-            .is_some_and(|column| matches!(column.as_str(), "key_id" | "external_id" | "rp_id"))
-        {
+        } else if columns.get(field).is_some_and(|column| {
+            matches!(
+                column.as_str(),
+                "key_id" | "external_id" | "rp_id" | "device_id"
+            )
+        }) {
             out.push_str(text);
         } else {
             out.push_str(&blob_uuid_literals(text));
@@ -228,7 +231,8 @@ fn id_columns_as_blobs(sql: &str) -> String {
                 || (ident.ends_with("_id")
                     && ident != "external_id"
                     && ident != "key_id"
-                    && ident != "rp_id"))
+                    && ident != "rp_id"
+                    && ident != "device_id"))
                 && let Some(eq) = after.strip_prefix('=')
                 && let Some(lit) = eq.trim_start().strip_prefix('\'')
                 && let Some(close) = lit.find('\'')
@@ -245,7 +249,8 @@ fn id_columns_as_blobs(sql: &str) -> String {
                 || (ident.ends_with("_id")
                     && ident != "external_id"
                     && ident != "key_id"
-                    && ident != "rp_id"))
+                    && ident != "rp_id"
+                    && ident != "device_id"))
                 && let Some(list) = after
                     .strip_prefix("IN")
                     .map(str::trim_start)

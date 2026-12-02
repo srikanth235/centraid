@@ -120,9 +120,10 @@ fn a_full_disk_at_the_log_insert_rolls_the_whole_commit_back() {
             Ok(())
         })
         .expect("the vault still works");
-    // Only the new row and its entity row, not a replay of the 20 that failed.
+    // Only the new row, its entity row and the vault row's first-item stamp, not a replay of the 20
+    // that failed.
     assert_eq!(
-        recovered.rows, 2,
+        recovered.rows, 3,
         "the rolled-back commit replayed: {} rows",
         recovered.rows
     );
