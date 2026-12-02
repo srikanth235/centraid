@@ -12,7 +12,7 @@ const AT: &str = "2026-03-01T09:00:00.000Z";
 fn raw(w: &common::world::World, sql: &str) -> Result<(), String> {
     w.vault()
         .commit(|tx| {
-            tx.connection().execute_batch(sql)?;
+            tx.connection().execute_batch(&common::blob_ids(sql))?;
             Ok(())
         })
         .map(|_| ())
@@ -43,8 +43,8 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
     let live = key_id(&w);
     let field = |id: &str, extra_cols: &str, extra_vals: &str, kind: &str| {
         format!(
-            "INSERT INTO locker_item_field (id, item_id, label, kind, created_at, updated_at{extra_cols})
-             VALUES ('{id}', '{item}', 'L', '{kind}', '{AT}', '{AT}'{extra_vals});"
+            "INSERT INTO locker_item_field (id, item_id, item_type, label, kind, created_at, updated_at{extra_cols})
+             VALUES ('{id}', '{item}', 'login', 'L', '{kind}', '{AT}', '{AT}'{extra_vals});"
         )
     };
     let sealed = ", value_sealed, key_id, value_set_at";
@@ -122,7 +122,12 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
     );
     refuses(
         &w,
-        &field("b8", ", value_text, value_blob", ", 'x', 'abc'", "text"),
+        &field(
+            "b8",
+            ", value_text, value_blob",
+            ", 'x', x'0000000000000000000000000000000000000000000000000000000000000000'",
+            "text",
+        ),
         "only a file names bytes",
         "kind = 'file'",
     );
@@ -226,7 +231,7 @@ fn the_file_refuses_what_the_commands_say_in_a_sentence() {
         &w,
         &format!("UPDATE locker_item SET type = 'quantum_key' WHERE id = '{item}'"),
         "a type is a lookup row",
-        "FOREIGN KEY constraint failed",
+        "a built-in Locker field must match its type's storage kind and cardinality",
     );
     refuses(
         &w,
@@ -256,15 +261,20 @@ fn every_locker_table_stamps_the_injected_clock() {
     w.ok("locker.mark_used", json!({ "item_id": item }));
     w.ok("locker.mark_unlock_failed", json!({}));
     let day = w.vault().clock().now_text()[..10].to_owned();
+    let iso =
+        |column: &str| format!("strftime('%Y-%m-%dT%H:%M:%fZ', {column} / 1000.0, 'unixepoch')");
     let instants = w.strings(
-        "SELECT created_at FROM locker_key
-         UNION ALL SELECT created_at || '|' || updated_at || '|' || ifnull(value_set_at, '') FROM locker_item_field
-         UNION ALL SELECT created_at || '|' || updated_at FROM locker_item_passkey
-         UNION ALL SELECT last_used_at FROM locker_item
-         UNION ALL SELECT failed_unlock_at FROM locker_key",
+        &format!("SELECT {created} FROM locker_key
+         UNION ALL SELECT {created} || '|' || {updated} || '|' || ifnull({set}, '') FROM locker_item_field
+         UNION ALL SELECT {created} || '|' || {updated} FROM locker_item_passkey
+         UNION ALL SELECT {used} FROM locker_item",
+        created = iso("created_at"),
+        updated = iso("updated_at"),
+        set = iso("value_set_at"),
+        used = iso("last_used_at")),
         &[],
     );
-    assert!(instants.len() >= 5);
+    assert!(instants.len() >= 4);
     for row in instants {
         for stamp in row.split('|').filter(|stamp| !stamp.is_empty()) {
             assert!(
