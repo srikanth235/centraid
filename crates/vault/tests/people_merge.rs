@@ -338,7 +338,14 @@ fn every_link_edge_and_mention_goes_to_the_survivor_with_no_duplicate_either_way
     let out = merge(&w, &bea, &ada);
     assert!(gone(&w, &bea));
     // Links: Ada—Cy once (not twice), Ada—passport moved, Ada—Bea dropped (not a link to herself).
-    let pairs = w.strings("SELECT a || '|' || b FROM link ORDER BY a, b", &[]);
+    let pairs = w.strings(
+        &format!(
+            "SELECT {} || '|' || {} FROM edge WHERE rel = 'linked' AND from_id < to_id ORDER BY 1",
+            common::uuid_sql("from_id"),
+            common::uuid_sql("to_id")
+        ),
+        &[],
+    );
     let pair = |x: &String, y: &String| {
         let (a, b) = if x < y { (x, y) } else { (y, x) };
         format!("{a}|{b}")
@@ -612,18 +619,25 @@ fn an_invitation_names_the_survivor_and_an_event_with_both_keeps_the_survivors_r
     merge(&w, &bea, &ada);
     assert_eq!(
         w.strings(
-            "SELECT id || '|' || status FROM event_guest WHERE event_id = ?1",
+            &format!(
+                "SELECT {} || '|' || status FROM event_guest WHERE event_id = ?1",
+                common::uuid_sql("id")
+            ),
             &[&both]
         ),
-        ["g-ada|declined"],
+        [format!("{}|declined", common::id_text("g-ada"))],
         "one row, and the survivor's answer"
     );
     assert_eq!(
         w.strings(
-            "SELECT id || '|' || person_id FROM event_guest WHERE event_id = ?1",
+            &format!(
+                "SELECT {} || '|' || {} FROM event_guest WHERE event_id = ?1",
+                common::uuid_sql("id"),
+                common::uuid_sql("person_id")
+            ),
             &[&only_bea]
         ),
-        [format!("g-bea2|{ada}")],
+        [format!("{}|{ada}", common::id_text("g-bea2"))],
         "the invitation is the survivor's"
     );
     assert_eq!(
@@ -702,7 +716,7 @@ fn readings_and_daily_figures_are_the_survivors_and_a_day_both_have_is_the_survi
         )?;
         for (person, day, value) in [(&ada, "2027-01-01", 1000), (&bea, "2027-01-01", 2000), (&bea, "2027-01-02", 3000)] {
             tx.connection().execute(
-                "INSERT INTO measurement (person_id, day, metric, value) VALUES (?1, ?2, 'steps', ?3)",
+                "INSERT INTO measurement (person_id, day, metric, manual_value) VALUES (?1, ?2, 'steps', ?3)",
                 rusqlite::params![common::bind_param(person), day, value],
             )?;
         }
