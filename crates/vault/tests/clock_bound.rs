@@ -185,7 +185,7 @@ fn the_bound_is_seven_days_to_the_millisecond_in_both_directions() {
         .vault
         .read(|connection| {
             let text: String =
-                connection.query_row("SELECT written_at FROM vault", [], |row| row.get(0))?;
+                connection.query_row("SELECT written_at FROM vault", [], common::first_column)?;
             Ok(text)
         })
         .expect("reads written_at");

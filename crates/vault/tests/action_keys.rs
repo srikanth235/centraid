@@ -100,7 +100,9 @@ fn an_entity_has_no_version_and_a_touch_stamps_its_time_only() {
     assert_eq!(
         count(
             &scratch.vault,
-            &format!("SELECT count(*) FROM entity WHERE id = '{id}' AND title = 'Third'")
+            &common::blob_ids(&format!(
+                "SELECT count(*) FROM entity WHERE id = '{id}' AND title = 'Third'"
+            ))
         ),
         1
     );
@@ -233,6 +235,11 @@ fn a_refused_or_failed_command_writes_nothing_anywhere() {
 fn the_write_counter_grows_by_one_per_changing_commit_and_not_for_a_no_op() {
     let scratch = common::Scratch::founded("counter").expect("a vault");
     let registry = registry();
+    // The first member item also stamps `vault.first_member_item_at`; count from an ordinary state.
+    scratch
+        .vault
+        .execute(&registry, &owner(), &create("First"))
+        .expect("runs");
     let start = writes(&scratch.vault);
     assert_eq!(
         count(&scratch.vault, "SELECT written_at IS NOT NULL FROM vault"),
@@ -256,7 +263,7 @@ fn the_write_counter_grows_by_one_per_changing_commit_and_not_for_a_no_op() {
     let stamped: String = scratch
         .vault
         .read(|connection| {
-            Ok(connection.query_row("SELECT written_at FROM vault", [], |row| row.get(0))?)
+            Ok(connection.query_row("SELECT written_at FROM vault", [], common::first_column)?)
         })
         .expect("reads");
     assert_eq!(stamped, scratch.vault.clock().now_text());
