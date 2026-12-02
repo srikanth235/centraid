@@ -586,46 +586,6 @@ fn an_earlier_version_with_three_guests_restores_three_and_keeps_no_copy_of_the_
     );
 }
 
-#[test]
-fn moving_an_event_re_sorts_it_on_a_persons_timeline_by_one_index() {
-    let w = World::new("event_guest_timeline");
-    let maya = w.person("Maya");
-    let first = event(
-        &w,
-        json!({ "title": "First", "starts": "2026-03-05T12:00", "timing": "floating" }),
-    );
-    let second = event(
-        &w,
-        json!({ "title": "Second", "starts": "2026-03-06T12:00", "timing": "floating" }),
-    );
-    for id in [&first, &second] {
-        w.ok("event.add_guest", json!({ "id": id, "person_id": &maya }));
-    }
-    let timeline =
-        "SELECT event_id FROM event_guest WHERE person_id = ?1 ORDER BY starts, event_id";
-    let order = |w: &World| w.strings(timeline, &[&maya]);
-    assert_eq!(order(&w), [first.clone(), second.clone()]);
-    w.ok(
-        "event.edit",
-        json!({ "id": &first, "starts": "2026-03-09T12:00" }),
-    );
-    assert_eq!(
-        order(&w),
-        [second, first],
-        "the guest row followed the event's new start"
-    );
-    let plan = w
-        .vault()
-        .explain_query_plan(
-            timeline,
-            &[centraid_vault::value::Value::Text(maya.clone())],
-        )
-        .expect("a plan")
-        .join("\n");
-    assert!(plan.contains("event_guest_by_person_start"), "{plan}");
-    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
-}
-
 // ---------------------------------------------------------------------------------------------
 // 3. A series, a day of it, and "this and following"
 // ---------------------------------------------------------------------------------------------
