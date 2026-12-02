@@ -446,7 +446,7 @@ fn month_choice(sel: &mut Sel, (year, month): (i32, u32), now_ms: i64) -> wire::
         sel,
         "month",
         &words::month_choice(EN),
-        wire::RoomChoiceStyle::Menu,
+        wire::RoomChoiceStyle::Link,
         false,
         options,
         "month",
@@ -1455,22 +1455,25 @@ impl RoomScreen for SpendingRoom {
 
         let mut blocks_out = vec![month_choice(&mut b.sel, (year, month), now_ms)];
         for (code, mut group) in groups {
+            let value = fmt_minor(group.spent, &code);
             let mut figure = wire::RoomFigure {
-                value: fmt_minor(group.spent, &code),
+                value: value.clone(),
                 ..Default::default()
             };
             if group.budget > 0 {
-                figure.caption = fill(
+                let of = fill(
                     &words::spending_of_budget(EN),
                     &[("amount", &fmt_minor(group.budget, &code))],
                 );
-                let spent_bp = group.spent.saturating_mul(10_000) / group.budget;
-                figure.plan_bp = Some(u32::try_from(spent_bp.clamp(0, 10_000)).unwrap_or(10_000));
+                figure.value = format!("{value} {of}");
+                figure.value_parts = vec![
+                    blocks::figure_part(&value, false),
+                    blocks::figure_part(&of, true),
+                ];
                 if group.spent > group.budget {
                     figure.tone = wire::RoomTone::Warning as i32;
                 }
             }
-            let mut rows = vec![blocks::figure_block(figure)];
             group
                 .categories
                 .sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
@@ -1480,6 +1483,32 @@ impl RoomScreen for SpendingRoom {
             } else {
                 group.categories.len()
             };
+            let share = |amount: i64, hue: &str| wire::RoomShare {
+                share_bp: u32::try_from(amount.saturating_mul(10_000) / group.spent.max(1))
+                    .unwrap_or(10_000),
+                hue_key: hue.to_owned(),
+            };
+            let mut segments: Vec<wire::RoomShare> = group.categories[..named]
+                .iter()
+                .map(|(id, _, spent)| {
+                    let stored = categories
+                        .iter()
+                        .find(|cat| cat.id == *id)
+                        .and_then(|cat| cat.color.as_deref());
+                    share(*spent, centraid_design::list_color_key(id, stored))
+                })
+                .collect();
+            if fold {
+                let rest = group.categories[named..]
+                    .iter()
+                    .fold(0_i64, |sum, (_, _, spent)| sum.saturating_add(*spent));
+                segments.push(share(rest, "graphite"));
+            }
+            if group.uncategorized > 0 {
+                segments.push(share(group.uncategorized, ""));
+            }
+            figure.segments = segments;
+            let mut rows = vec![blocks::figure_block(figure)];
             for (id, title, spent) in &group.categories[..named] {
                 let row_id = format!("spending/{code}/{id}");
                 let row = if code == currency {
@@ -1532,6 +1561,7 @@ impl RoomScreen for SpendingRoom {
             };
             blocks_out.push(
                 blocks::section(&mut b.sel, &format!("section/currency/{code}"), &code)
+                    .style(wire::RoomSectionStyle::Card)
                     .count_label(&caption)
                     .blocks(rows)
                     .into_block(),
@@ -2216,19 +2246,25 @@ impl RoomScreen for TxnDetailRoom {
             &mut b.sel,
         );
 
-        let mut said = vec![
-            amount_str.clone(),
-            if txn.amount_minor > 0 {
-                words::money_in(EN)
-            } else {
-                words::money_out(EN)
-            },
-        ];
+        let mut direction = vec![if txn.amount_minor > 0 {
+            words::money_in(EN)
+        } else {
+            words::money_out(EN)
+        }];
         if txn.status == "pending" {
-            said.push(words::pending_chip(EN));
+            direction.push(words::pending_chip(EN));
         }
-        let subtitle = said.join(" · ");
-        let mut blocks_out = Vec::new();
+        let direction = direction.join(" · ");
+        let mut blocks_out = vec![blocks::figure_block(wire::RoomFigure {
+            value: format!("{amount_str} {direction}"),
+            value_parts: vec![
+                blocks::figure_part(&amount_str, false),
+                blocks::figure_part(&direction, true),
+            ],
+            mono: true,
+            bare: true,
+            ..Default::default()
+        })];
 
         let mut facts = vec![
             blocks::fact(
@@ -2478,7 +2514,6 @@ impl RoomScreen for TxnDetailRoom {
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&txn.title)
-            .subtitle(&subtitle)
             .back(&mut b.sel, &words::title(EN))
             .menu_key(&mut b.sel, "key/menu", &words::menu_more(EN), page_menu)
             .ready(blocks_out)

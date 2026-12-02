@@ -55,10 +55,25 @@ private struct RoomHealthMetricCard: View {
 
     private var figure: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(metric.value)
-                .font(.system(size: metric.wide ? 28 : 22, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(Surface.ink)
+            if !metric.valueParts.isEmpty {
+                ForEach(Array(metric.valueParts.enumerated()), id: \.offset) { _, part in
+                    if part.unit {
+                        Text(part.text)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                    } else {
+                        Text(part.text)
+                            .font(.system(size: metric.wide ? 28 : 22, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Surface.ink)
+                    }
+                }
+            } else {
+                Text(metric.value)
+                    .font(.system(size: metric.wide ? 28 : 22, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Surface.ink)
+            }
             if !metric.unit.isEmpty {
                 Text(metric.unit)
                     .kitType(.meta)

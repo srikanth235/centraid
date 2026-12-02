@@ -42,9 +42,25 @@ room app_place key="everything"
     choice chips "View" multiple #choice/view
       option "Day" id="day" selected
       option "Week" id="week"
+    choice link "Month" #choice/month
+      option "November 2026" id="2026-11" selected
+      option "October 2026" id="2026-10"
     figure "Balance" "$1,204.00" caption="as of today" tone=seam
+    section #section/card "USD" count="Spent · budget" style=card
+      figure "$68,420 of $75,000" mono bare
+        part "$68,420"
+        unit "of $75,000"
+        share 6000 hue="petrol"
+        share 3000 hue="blue"
+        share 1000
+      row #row/card "Groceries" trailing="$18,200"
     prose "See [[Taxes]] later"
       link 4..13 #link/taxes
+    prose mark=glyph:TrendingUp/tinted
+      para
+        text "Over the last 30 days you walked "
+        text "12% more" bold
+        text " than the 30 days before."
     media image #media/1 thumb="thumb:1"
     progress "Exporting" done=3 total=10 count="3 of 10"
       cancel "Cancel" #progress/cancel

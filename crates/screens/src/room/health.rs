@@ -680,7 +680,10 @@ impl RoomScreen for SummaryRoom {
                         .blocks(
                             highlights
                                 .iter()
-                                .map(|line| blocks::prose(line))
+                                .map(|(line, bold, trend)| {
+                                    let mark = blocks::tinted_glyph_mark(trend, "health");
+                                    blocks::marked_prose(line, bold, mark)
+                                })
                                 .collect::<Vec<_>>(),
                         )
                         .into_block(),
@@ -889,6 +892,11 @@ fn summary_cards(
         } else {
             when
         };
+        let value_parts = if metric == "sleep_min" && value.is_some() {
+            blocks::figure_parts_of(&figure)
+        } else {
+            Vec::new()
+        };
         cards.push(wire::RoomHealthMetric {
             selector_id: sel.on(
                 format!("metric/{metric}"),
@@ -901,6 +909,7 @@ fn summary_cards(
             value: figure,
             unit: label,
             typical: typical_line,
+            value_parts,
             good,
             spark_bp: if wide {
                 spark(&rows, today)
@@ -953,7 +962,7 @@ fn month_change(rows: &[(String, f64, String)], today: &str) -> Option<f64> {
 fn highlight_sentences(
     today: &str,
     series: &BTreeMap<&str, Vec<(String, f64, String)>>,
-) -> Vec<String> {
+) -> Vec<(String, String, &'static str)> {
     let mut moves: Vec<(&str, f64)> = SUMMARY_METRICS
         .iter()
         .filter_map(|metric| {
@@ -979,7 +988,13 @@ fn highlight_sentences(
                 (_, true) => words::highlight_hr_more(EN),
                 (_, false) => words::highlight_hr_less(EN),
             };
-            fill(&template, &[("pct", &format!("{:.0}%", change.abs()))])
+            let pct = format!("{:.0}%", change.abs());
+            let line = fill(&template, &[("pct", &pct)]);
+            let bold = line
+                .split_once(&pct)
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .map_or(pct.clone(), |word| format!("{pct} {word}"));
+            (line, bold, if more { "TrendingUp" } else { "TrendingDown" })
         })
         .collect()
 }
@@ -1194,6 +1209,7 @@ impl RoomScreen for TrendsRoom {
                 .collect();
             let max = buckets.iter().copied().fold(0.0_f64, f64::max);
             cards.push(wire::RoomHealthMetric {
+                value_parts: Vec::new(),
                 selector_id: b.sel.on(
                     format!("trend/{metric}"),
                     Handler::Open(format!("health/metric/{metric}")),

@@ -564,6 +564,23 @@ pub fn figure(label: &str, value: &str, caption: &str, tone: wire::RoomTone) -> 
     }))
 }
 
+/// One part of a figure's value; a unit part is drawn smaller and in meta.
+#[must_use]
+pub fn figure_part(text: &str, unit: bool) -> wire::RoomFigurePart {
+    wire::RoomFigurePart {
+        text: text.to_owned(),
+        unit,
+    }
+}
+
+/// A finished quantity as parts: every word with a digit is a number, the rest are its units ("7 h 12 min").
+#[must_use]
+pub fn figure_parts_of(text: &str) -> Vec<wire::RoomFigurePart> {
+    text.split_whitespace()
+        .map(|word| figure_part(word, !word.chars().any(|c| c.is_ascii_digit())))
+        .collect()
+}
+
 /// A figure as it stands, for a room that fills its plan bar and columns (Money's month).
 #[must_use]
 pub fn figure_block(figure: wire::RoomFigure) -> wire::RoomBlock {
@@ -576,6 +593,7 @@ pub fn prose(text: &str) -> wire::RoomBlock {
         text: text.to_owned(),
         spans: Vec::new(),
         rich: Vec::new(),
+        ..Default::default()
     }))
 }
 
@@ -586,6 +604,40 @@ pub fn rich_prose(text: &str, rich: Vec<wire::RoomRichLine>) -> wire::RoomBlock 
         text: text.to_owned(),
         spans: Vec::new(),
         rich,
+        ..Default::default()
+    }))
+}
+
+/// A card of prose led by a mark, with the first run of `bold` in the text drawn bold (Health's Highlights).
+#[must_use]
+pub fn marked_prose(text: &str, bold: &str, mark: wire::RoomMark) -> wire::RoomBlock {
+    let span = |text: &str, bold: bool| wire::RoomRichSpan {
+        kind: wire::RoomRichSpanKind::Text as i32,
+        text: text.to_owned(),
+        bold,
+        ..Default::default()
+    };
+    let spans = match text.find(bold).filter(|_| !bold.is_empty()) {
+        Some(at) => [
+            (&text[..at], false),
+            (bold, true),
+            (&text[at + bold.len()..], false),
+        ]
+        .into_iter()
+        .filter(|(part, _)| !part.is_empty())
+        .map(|(part, strong)| span(part, strong))
+        .collect(),
+        None => vec![span(text, false)],
+    };
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        rich: vec![wire::RoomRichLine {
+            kind: wire::RoomRichLineKind::Paragraph as i32,
+            spans,
+            ..Default::default()
+        }],
+        mark: Some(mark),
+        ..Default::default()
     }))
 }
 
@@ -607,6 +659,7 @@ pub fn prose_with_links(
         text: text.to_owned(),
         spans,
         rich: Vec::new(),
+        ..Default::default()
     }))
 }
 

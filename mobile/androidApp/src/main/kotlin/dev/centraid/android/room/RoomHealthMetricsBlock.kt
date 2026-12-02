@@ -82,11 +82,25 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        metric.value_,
-                        style = kitTextStyle(KitType.Title).copy(fontSize = if (metric.wide) 28.sp else 22.sp),
-                        color = Surface.ink,
-                    )
+                    if (metric.value_parts.isNotEmpty()) {
+                        metric.value_parts.forEach { part ->
+                            if (part.unit) {
+                                KitText(part.text, KitType.Meta, Surface.meta)
+                            } else {
+                                Text(
+                                    part.text,
+                                    style = kitTextStyle(KitType.Title).copy(fontSize = if (metric.wide) 28.sp else 22.sp),
+                                    color = Surface.ink,
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            metric.value_,
+                            style = kitTextStyle(KitType.Title).copy(fontSize = if (metric.wide) 28.sp else 22.sp),
+                            color = Surface.ink,
+                        )
+                    }
                     if (metric.unit.isNotEmpty()) KitText(metric.unit, KitType.Meta, Surface.meta)
                 }
                 val line = if (metric.wide || metric.when_.isEmpty()) metric.typical else metric.when_

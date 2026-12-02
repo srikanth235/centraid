@@ -405,6 +405,7 @@ Transfer = [{ d = "M7 7h13l-3-3M17 17H4l3 3" }]
 Trash = [
   { d = "M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14M10 11v6M14 11v6" },
 ]
+TrendingDown = [{ d = "M4 8l6 6 4-4 6 6M14 16h6v-6" }]
 TrendingUp = [{ d = "M4 16l6-6 4 4 6-6M14 8h6v6" }]
 Upload = [{ d = "M12 15V3m0 0 4 4m-4-4-4 4M5 21h14" }]
 User = [

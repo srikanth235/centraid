@@ -457,6 +457,50 @@ struct RoomSectionBlock: View {
     private var showsHeading: Bool { !section.heading.isEmpty && section.heading != pageTitle }
 
     var body: some View {
+        if section.style == .card {
+            cardBody
+        } else {
+            plainBody
+        }
+    }
+
+    /// One white card: the heading line, then the blocks, with a hairline under a figure and between rows.
+    private var cardBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(section.heading)
+                    .kitType(.row)
+                    .fontWeight(.bold)
+                    .foregroundStyle(Surface.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Text(section.countLabel)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            VStack(spacing: 0) {
+                ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
+                    let last = index == section.blocks.count - 1
+                    RoomBlockView(block: block, callbacks: callbacks)
+                        .environment(\.blockInCard, true)
+                        .environment(\.rowInCard, last ? .last : .middle)
+                    if case .figure? = block.kind, !last {
+                        KitHairline(inset: 14)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .modifier(OptionalIdentifier(identifier: section.selectorID))
+    }
+
+    private var plainBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             if showsHeading || !section.countLabel.isEmpty || section.hasTrailing {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -680,6 +724,18 @@ struct RoomRowBlock: View {
     }
 }
 
+private struct BlockInCardKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// A section drew the card: a figure inside it keeps off its own card and margins.
+    var blockInCard: Bool {
+        get { self[BlockInCardKey.self] }
+        set { self[BlockInCardKey.self] = newValue }
+    }
+}
+
 enum RowInCard {
     case no, middle, last
 }
@@ -876,11 +932,13 @@ struct RoomChoiceBlock: View {
     let choice: Centraid_Core_V1_RoomChoice
     let callbacks: RoomCallbacks
 
+    @Environment(\.appAccent) private var accent
+
     @State private var seq: UInt64 = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !choice.label.isEmpty, choice.style != .menu {
+            if !choice.label.isEmpty, choice.style != .menu, choice.style != .link {
                 Text(choice.label)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
@@ -924,6 +982,31 @@ struct RoomChoiceBlock: View {
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
                     .contentShape(Rectangle())
                 }
+                .accessibilityIdentifier(choice.selectorID)
+
+            case .link:
+                let current = choice.options.first(where: \.selected)?.label ?? ""
+                Menu {
+                    ForEach(choice.options, id: \.id) { option in
+                        Toggle(
+                            isOn: Binding(get: { option.selected }, set: { _ in pick(option.id) })
+                        ) {
+                            Text(option.label)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(current)
+                            .kitType(.row)
+                            .fontWeight(.semibold)
+                        CentraidIconView(iconKey: "ChevronDown", tint: accent.text, size: 12)
+                    }
+                    .foregroundStyle(accent.text)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(choice.label), \(current)")
                 .accessibilityIdentifier(choice.selectorID)
 
             case .chips:
@@ -1064,19 +1147,54 @@ struct RoomFigureBlock: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
+    @Environment(\.blockInCard) private var inCard
+
+    private var valueColor: Color {
+        RoomToneStyle.color(figure.tone, scheme: scheme, accent: accent)
+    }
+
+    @ViewBuilder private var partViews: some View {
+        ForEach(Array(figure.valueParts.enumerated()), id: \.offset) { _, part in
+            if part.unit {
+                Text(part.text)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+            } else {
+                Text(part.text)
+                    .kitType(.title)
+                    .modifier(RoomFigureDigits(mono: figure.mono))
+                    .foregroundStyle(valueColor)
+            }
+        }
+    }
+
+    @ViewBuilder private var valueLine: some View {
+        if !figure.valueParts.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) { partViews }
+                VStack(alignment: .leading, spacing: 2) { partViews }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(figure.value)
+        } else if !figure.value.isEmpty {
+            Text(figure.value)
+                .kitType(.title)
+                .modifier(RoomFigureDigits(mono: figure.mono))
+                .foregroundStyle(valueColor)
+        }
+    }
 
     var body: some View {
-        let card = VStack(alignment: .leading, spacing: 4) {
+        let stack = VStack(alignment: .leading, spacing: 4) {
             if !figure.label.isEmpty {
                 Text(figure.label)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
             }
-            if !figure.value.isEmpty {
-                Text(figure.value)
-                    .kitType(.title)
-                    .monospacedDigit()
-                    .foregroundStyle(RoomToneStyle.color(figure.tone, scheme: scheme, accent: accent))
+            valueLine
+            if !figure.segments.isEmpty {
+                RoomShareBar(segments: figure.segments)
+                    .padding(.top, 6)
             }
             if figure.hasPlanBp {
                 RoomFigurePlanBar(planBP: figure.planBp, paceBP: figure.hasPaceBp ? figure.paceBp : nil)
@@ -1120,18 +1238,66 @@ struct RoomFigureBlock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .kitCard()
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 4)
+
+        let placed = Group {
+            if inCard {
+                stack.padding(.horizontal, 14).padding(.vertical, 10)
+            } else if figure.bare {
+                stack
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.vertical, 4)
+            } else {
+                stack
+                    .padding(14)
+                    .kitCard()
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.vertical, 4)
+            }
+        }
 
         if !figure.selectorID.isEmpty {
-            Button { onTap(figure.selectorID) } label: { card }
+            Button { onTap(figure.selectorID) } label: { placed }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(figure.selectorID)
         } else {
-            card
+            placed
         }
+    }
+}
+
+private struct RoomFigureDigits: ViewModifier {
+    let mono: Bool
+
+    func body(content: Content) -> some View {
+        if mono {
+            content.font(.system(.title, design: .monospaced).weight(.bold))
+        } else {
+            content.monospacedDigit()
+        }
+    }
+}
+
+/// A stacked bar of shares, each in its hue, in one rounded capsule.
+private struct RoomShareBar: View {
+    let segments: [Centraid_Core_V1_RoomShare]
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: 0) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, share in
+                    Rectangle()
+                        .fill(KitHue.color(share.hueKey, scheme: scheme) ?? Color(CentraidAsset.stateAmberTint))
+                        .frame(width: geo.size.width * CGFloat(min(share.shareBp, 10_000)) / 10_000)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(height: 14)
+        .clipShape(Capsule())
+        .padding(.vertical, 3)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1186,7 +1352,17 @@ struct RoomProseBlock: View {
     @Environment(\.proseCard) private var card
 
     var body: some View {
-        if card {
+        if prose.hasMark {
+            HStack(alignment: .center, spacing: 12) {
+                RoomMarkView(mark: prose.mark, onTap: onTap, size: 32)
+                content
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .kitCard()
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .padding(.vertical, 4)
+        } else if card {
             content
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
@@ -1204,7 +1380,7 @@ struct RoomProseBlock: View {
         VStack(alignment: .leading, spacing: 6) {
             if !prose.rich.isEmpty {
                 KitRichText(lines: prose.rich, onTap: onTap)
-            } else if card {
+            } else if card || prose.hasMark {
                 Text(prose.text)
                     .centraidType("body")
                     .foregroundStyle(Surface.body)

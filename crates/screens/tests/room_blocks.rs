@@ -245,6 +245,57 @@ fn everything() -> (wire::Room, Sel) {
         "view",
     ));
     let figure = blocks::figure("Balance", "$1,204.00", "as of today", wire::RoomTone::Seam);
+    let month_link = blocks::choice_block(blocks::choice(
+        s,
+        "choice/month",
+        "Month",
+        wire::RoomChoiceStyle::Link,
+        false,
+        vec![
+            blocks::option("2026-11", "November 2026", true),
+            blocks::option("2026-10", "October 2026", false),
+        ],
+        "month",
+    ));
+    let split_figure = blocks::figure_block(wire::RoomFigure {
+        value: "$68,420 of $75,000".to_owned(),
+        value_parts: vec![
+            blocks::figure_part("$68,420", false),
+            blocks::figure_part("of $75,000", true),
+        ],
+        segments: vec![
+            wire::RoomShare {
+                share_bp: 6000,
+                hue_key: "petrol".to_owned(),
+            },
+            wire::RoomShare {
+                share_bp: 3000,
+                hue_key: "blue".to_owned(),
+            },
+            wire::RoomShare {
+                share_bp: 1000,
+                hue_key: String::new(),
+            },
+        ],
+        mono: true,
+        bare: true,
+        ..Default::default()
+    });
+    let card_section = blocks::section(s, "section/card", "USD")
+        .style(wire::RoomSectionStyle::Card)
+        .count_label("Spent · budget")
+        .blocks(vec![
+            split_figure,
+            blocks::still_row(s, "row/card", "Groceries")
+                .amount("$18,200", wire::RoomTone::Neutral)
+                .into_block(),
+        ])
+        .into_block();
+    let marked = blocks::marked_prose(
+        "Over the last 30 days you walked 12% more than the 30 days before.",
+        "12% more",
+        blocks::tinted_glyph_mark("TrendingUp", "health"),
+    );
     let prose = blocks::prose_with_links(
         s,
         "See [[Taxes]] later",
@@ -328,6 +379,7 @@ fn everything() -> (wire::Room, Sel) {
         spark_bp: vec![5000, -1, 10000],
         wide: true,
         a11y_label: "Steps, 9,108".to_owned(),
+        value_parts: blocks::figure_parts_of("7 h 12 min"),
     }]);
     let add_tag = blocks::action(
         s,
@@ -616,8 +668,11 @@ fn everything() -> (wire::Room, Sel) {
             form_block,
             prose_form,
             choice,
+            month_link,
             figure,
+            card_section,
             prose,
+            marked,
             media,
             progress,
             empty,
