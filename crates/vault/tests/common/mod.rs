@@ -68,7 +68,7 @@ pub fn sql_id(id: &str) -> String {
 /// too, so a seed may keep naming a row `'calendar:default'` or `'01900000-…'` as a test reads it.
 pub fn blob_ids(sql: &str) -> String {
     sql.split(';')
-        .map(|statement| blob_ids_statement(statement))
+        .map(blob_ids_statement)
         .collect::<Vec<_>>()
         .join(";")
 }
@@ -100,7 +100,7 @@ fn blob_ids_statement(statement: &str) -> String {
     let bytes = rest.as_bytes();
     let (mut at, mut depth, mut quoted, mut field) = (0usize, 0usize, false, 0usize);
     let mut token_start = None::<usize>;
-    let mut flush = |out: &mut String, from: usize, to: usize, field: usize| {
+    let flush = |out: &mut String, from: usize, to: usize, field: usize| {
         let text = &rest[from..to];
         let value = text.trim();
         let is_id = columns.get(field).is_some_and(|column| {

@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use centraid_api_proto::core_v1 as wire;
 
 pub fn with_writer_credentials<E>(

@@ -974,11 +974,11 @@ fn document(w: &World, title: &str, media_type: &str, text: &str) -> String {
         c.execute("INSERT OR IGNORE INTO blob (hash, size) VALUES (?1, 10)", [common::bind_param(&hash)])?;
         c.execute(
             "UPDATE document SET blob = ?2, media_type = ?3 WHERE id = ?1",
-            [common::bind_param(&id), common::bind_param(&hash), common::bind_param(&media_type)],
+            [common::bind_param(&id), common::bind_param(&hash), common::bind_param(media_type)],
         )?;
         c.execute(
             "INSERT OR IGNORE INTO derivative (blob, variant, text, created_at) VALUES (?1, 'text', ?2, ?3)",
-            [common::bind_param(&hash), common::bind_param(&text), rusqlite::types::Value::Integer(centraid_vault::time::recurrence::parse_instant_ms(AT).expect("an instant"))],
+            [common::bind_param(&hash), common::bind_param(text), rusqlite::types::Value::Integer(centraid_vault::time::recurrence::parse_instant_ms(AT).expect("an instant"))],
         )?;
         Ok(())
     });
