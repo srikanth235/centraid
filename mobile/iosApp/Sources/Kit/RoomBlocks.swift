@@ -587,7 +587,7 @@ struct RoomRowBlock: View {
                     let metaText = row.pending
                         ? (row.meta.isEmpty ? KitWords.PENDING : "\(row.meta) · \(KitWords.PENDING)")
                         : row.meta
-                    Text(metaText)
+                    Text(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
                         .kitType(.meta)
                         .foregroundStyle(Surface.meta)
                         .kitLineLimit(2, wide: 6)

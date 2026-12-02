@@ -35,7 +35,9 @@ struct RoomPhotoShelvesBlock: View {
                 .padding(.horizontal, CentraidGeometry.pageMargin)
             } else if dynamicTypeSize >= Theme.reflowSize {
                 VStack(alignment: .leading, spacing: 20) {
-                    ForEach(Array(shelves.shelves.enumerated()), id: \.offset) { _, shelf in card(shelf, side: Self.side) }
+                    ForEach(Array(shelves.shelves.enumerated()), id: \.offset) { _, shelf in
+                        card(shelf, side: Self.side, wordsFill: true)
+                    }
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
             } else {
@@ -55,10 +57,10 @@ struct RoomPhotoShelvesBlock: View {
         }
     }
 
-    private func card(_ shelf: Centraid_Core_V1_RoomPhotoShelf, side: CGFloat?) -> some View {
+    private func card(_ shelf: Centraid_Core_V1_RoomPhotoShelf, side: CGFloat?, wordsFill: Bool = false) -> some View {
         let path: String? = shelf.hasCover ? paths[shelf.cover.ref] : nil
         return VStack(alignment: .leading, spacing: 0) {
-            RoomPhotoShelfCard(shelf: shelf, path: path, side: side) {
+            RoomPhotoShelfCard(shelf: shelf, path: path, side: side, wordsFill: wordsFill) {
                 callbacks.tap(shelf.selectorID)
             }
             if shelf.hasAction, !shelf.action.label.isEmpty {
@@ -76,6 +78,8 @@ private struct RoomPhotoShelfCard: View {
     let path: String?
     /// The card's width; nil fills its column (the grid), the cover kept square.
     let side: CGFloat?
+    /// The words take the column's width though the cover keeps `side` (the stacked strip).
+    var wordsFill = false
     let action: () -> Void
 
     private var shape: RoundedRectangle {
@@ -96,13 +100,14 @@ private struct RoomPhotoShelfCard: View {
                 .kitType(.row)
                 .fontWeight(.semibold)
                 .foregroundStyle(Surface.ink)
-                .lineLimit(1)
+                .kitLineLimit()
+                .fixedSize(horizontal: false, vertical: true)
             Text(shelf.countLabel)
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)
         }
-        .frame(width: side, alignment: .leading)
-        .frame(maxWidth: side == nil ? .infinity : nil, alignment: .leading)
+        .frame(width: wordsFill ? nil : side, alignment: .leading)
+        .frame(maxWidth: side == nil || wordsFill ? .infinity : nil, alignment: .leading)
     }
 
     var body: some View {

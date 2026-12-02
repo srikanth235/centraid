@@ -53,19 +53,22 @@ struct BackupHomeView: View {
     @ViewBuilder
     private func stepText(_ step: Centraid_Core_V1_BackupPairStep) -> some View {
         if dynamicTypeSize.isAccessibilitySize, !step.command.isEmpty {
+            let after = step.after.trimmingCharacters(in: .whitespaces)
+            let closes = after.allSatisfy { $0.isPunctuation }
+            let words = step.command.split(separator: " ").map(String.init)
             VStack(alignment: .leading, spacing: 4) {
                 Text(step.before.trimmingCharacters(in: .whitespaces))
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
-                ForEach(Array(step.command.split(separator: " ").enumerated()), id: \.offset) { _, word in
-                    Text(String(word))
+                ForEach(Array(words.enumerated()), id: \.offset) { index, word in
+                    Text(Self.unbroken(word) + (closes && index == words.count - 1 ? after : ""))
                         .font(.system(.callout, design: .monospaced))
                         .foregroundStyle(Surface.ink)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.5)
+                        .kitHeld()
                 }
-                if !step.after.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Text(step.after.trimmingCharacters(in: .whitespaces))
+                if !after.isEmpty, !closes {
+                    Text(after)
                         .kitType(.row)
                         .foregroundStyle(Surface.ink)
                 }
@@ -102,7 +105,6 @@ struct BackupHomeView: View {
                     KitInkButton(label: unpaired.actionLabel, identifier: "backup-add-destination") {
                         open(model.addDestination)
                     }
-                    .fixedSize()
                     .padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity)
@@ -116,7 +118,7 @@ struct BackupHomeView: View {
                                 .kitType(.meta)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(Surface.ink)
-                                .frame(width: 24, height: 24)
+                                .kitScaledSquare(24, relativeTo: .footnote)
                                 .background(Surface.line, in: Circle())
                                 .accessibilityHidden(true)
                             stepText(step)

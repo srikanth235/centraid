@@ -252,6 +252,7 @@ struct KitSegmented<Key: Hashable>: View {
                 .fontWeight(active ? .semibold : .regular)
                 .foregroundStyle(active ? Surface.ink : Surface.meta)
                 .lineLimit(fills ? 2 : 1)
+                .modifier(HoldWhenSharing(holds: !fills))
                 .multilineTextAlignment(.center)
                 // ONE SIZE FOR EVERY SEGMENT (#1202): a track that fills gives each the same width
                 // and a slim pad, and a label never shrinks alone ("6 months" came out smaller).
@@ -269,6 +270,17 @@ struct KitSegmented<Key: Hashable>: View {
         .accessibilityLabel(label)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier(identifier.isEmpty ? "" : "\(identifier)-\(segmentID(key, label))")
+    }
+}
+
+/// A track of words that share one row holds at `xxxLarge`, like the band's labels: a third of
+/// the width cannot carry "Months" at the largest text and ended "Mon...".
+private struct HoldWhenSharing: ViewModifier {
+    let holds: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if holds { content.kitHeld() } else { content }
     }
 }
 

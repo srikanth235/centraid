@@ -8,6 +8,8 @@ struct RoomLockupBar: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.isLargestText) private var largestText
+    @ScaledMetric(relativeTo: .footnote) private var dotSize: CGFloat = 4.5
+    @ScaledMetric(relativeTo: .footnote) private var dotLift: CGFloat = 4.5
 
     private var lockup: Centraid_Core_V1_RoomLockup { header.lockup }
 
@@ -31,13 +33,14 @@ struct RoomLockupBar: View {
             if !lockup.statusSelectorID.isEmpty { onTap(lockup.statusSelectorID) }
         } label: {
             layout {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Circle().fill(dot).frame(width: 7, height: 7)
-                    Text(lockup.status)
-                        .centraidType("mono")
-                        .foregroundStyle(Surface.meta)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                (Text(Image(systemName: "circle.fill"))
+                    .font(.system(size: dotSize))
+                    .foregroundColor(dot)
+                    .baselineOffset(dotLift)
+                    + Text("  ")
+                    + Text(lockup.status).foregroundColor(Surface.meta))
+                    .centraidType("mono")
+                    .fixedSize(horizontal: false, vertical: true)
                 if !lockup.statusVerb.isEmpty {
                     if !stacked {
                         Text("·")
