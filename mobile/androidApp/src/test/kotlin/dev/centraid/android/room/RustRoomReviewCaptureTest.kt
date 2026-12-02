@@ -122,7 +122,7 @@ class RustRoomReviewCaptureTest {
         assertTrue("Missing Core-generated scroll fixture: ${fixture.path}", fixture.isFile && fixture.length() > 0)
         assertTrue("Missing Core-generated scroll fixture metadata: ${sidecar.path}", sidecar.isFile)
         val room = Room.ADAPTER.decode(fixture.readBytes())
-        val rows = room.ready?.blocks.orEmpty().flatMap(::rowSelectors)
+        val rows = room.ready?.blocks.orEmpty().flatMap(::rowSelectors).filter { it.startsWith("row/") }
         assertEquals("The Core fixture should contain forty registered transaction rows", 40, rows.size)
         assertEquals("money", room.hue_key)
         assertTrue("Secure rooms must never be used as a haze source", !room.secure)
