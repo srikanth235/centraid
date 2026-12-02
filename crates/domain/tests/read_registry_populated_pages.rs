@@ -238,10 +238,10 @@ fn parameter_value(
             "year" => 2026,
             "days" => 90,
             "pending_only" | "uncategorized_only" | "offset_min" => 0,
-            "from_iso" => {
+            "from_iso" | "from" => {
                 centraid_vault::clock::parse_iso_ms("2025-01-01T00:00:00.000Z").expect("from_iso")
             }
-            "to_iso" => {
+            "to_iso" | "to" => {
                 centraid_vault::clock::parse_iso_ms("2027-01-01T00:00:00.000Z").expect("to_iso")
             }
             _ => 1,
@@ -746,7 +746,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     fixture_db
         .execute(
             "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at) \
-             VALUES (?1, ?2, 'files', '/audit/report.pdf', 'review-phone', NULL, NULL, '{\"title\":\"Report\"}', ?3)",
+             VALUES (?1, ?2, 'files', '/audit/report.pdf', 'review-phone', NULL, NULL, NULL, ?3)",
             rusqlite::params![source_b.as_slice(), origin_b.as_slice(), origin_at_ms],
         )
         .expect("seed a valid Files source record with the origin device binding");
@@ -804,7 +804,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         );
     }
     assert_eq!(
-        checked, 102,
+        checked, 103,
         "all registered PagedList declarations were visited"
     );
     assert!(
@@ -843,6 +843,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "photos.library",
                 "photos.library_grid",
                 "photos.by_taken",
+                "photos.taken_between",
                 "photos.by_form",
                 "photos.album_members",
                 "photos.unplaced",
@@ -850,7 +851,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "reminders.inbox",
                 "reminders.in_list",
             ],
-        "expected the known 34 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
+        "expected the known 36 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
 }
 
