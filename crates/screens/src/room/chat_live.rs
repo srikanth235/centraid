@@ -420,11 +420,13 @@ impl AssistChatState {
                 setup.title = words::loading_title(EN);
             }
             P::Offer => {
+                setup.icon = "Smartphone".to_owned();
                 setup.title = words::offer_title(EN);
                 setup.body = fill(&words::offer_body(EN), &[("size", &size)]);
                 setup.actions = vec![wifi(sel), mobile(sel)];
             }
             P::AskMobileData => {
+                setup.icon = "Smartphone".to_owned();
                 setup.title = words::offer_title(EN);
                 setup.body = fill(&words::offer_short_body(EN), &[("size", &size)]);
                 setup.ask = Some(wire::RoomChatAsk {
@@ -508,7 +510,7 @@ impl AssistChatState {
             P::Unsupported => {
                 setup.title = words::empty_title(EN);
                 setup.body = words::empty_body(EN);
-                setup.icon = "Star4".to_owned();
+                setup.icon = "Smartphone".to_owned();
             }
             P::LoadFailed => {
                 setup.title = words::load_failed(EN);
@@ -760,16 +762,16 @@ impl AssistChatState {
         match turn.end {
             End::Streaming => {}
             End::Answered => {}
-            End::Stopped => message.chips.push(blocks::chip(
-                &words::outcome_stopped(EN),
-                wire::RoomTone::Neutral,
-            )),
+            End::Stopped => message.chips.push(wire::RoomChip {
+                icon: "Stop".to_owned(),
+                ..blocks::chip(&words::outcome_stopped(EN), wire::RoomTone::Neutral)
+            }),
             End::Failed => {
                 if !turn.text.is_empty() {
-                    message.chips.push(blocks::chip(
-                        &words::did_not_finish(EN),
-                        wire::RoomTone::Warning,
-                    ));
+                    message.chips.push(wire::RoomChip {
+                        icon: "AlertCircle".to_owned(),
+                        ..blocks::chip(&words::did_not_finish(EN), wire::RoomTone::Warning)
+                    });
                 }
                 message.notice = words::failed_notice(EN);
             }

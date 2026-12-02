@@ -10,9 +10,11 @@ struct RoomChatThreadBlock: View {
     @State private var draft = ""
     @State private var sync = RoomTextSync()
     @State private var atBottom = true
+    @State private var viewportHeight: CGFloat = 0
     @State private var dictation = ChatDictation()
 
     private static let bottomID = "chat-bottom"
+    private static let scrollSpace = "chat-scroll"
 
     private var onTap: (String) -> Void { callbacks.tap }
 
@@ -38,12 +40,25 @@ struct RoomChatThreadBlock: View {
                     Color.clear
                         .frame(height: 1)
                         .id(Self.bottomID)
-                        .onAppear { atBottom = true }
+                        .background(GeometryReader { geometry in
+                            Color.clear.preference(
+                                key: ChatBottomEdgeKey.self,
+                                value: geometry.frame(in: .named(Self.scrollSpace)).maxY
+                            )
+                        })
                         .onDisappear { atBottom = false }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .coordinateSpace(name: Self.scrollSpace)
+            .background(GeometryReader { geometry in
+                Color.clear.onAppear { viewportHeight = geometry.size.height }
+                    .onChange(of: geometry.size.height) { _, height in viewportHeight = height }
+            })
+            .onPreferenceChange(ChatBottomEdgeKey.self) { edge in
+                atBottom = edge <= viewportHeight + 40
             }
             .scrollDismissesKeyboard(.interactively)
             .onAppear { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
@@ -71,25 +86,6 @@ struct RoomChatThreadBlock: View {
     @ViewBuilder
     private func foot(_ proxy: ScrollViewProxy) -> some View {
         VStack(spacing: 8) {
-            if !atBottom, !thread.latestLabel.isEmpty, !thread.messages.isEmpty {
-                Button {
-                    withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
-                } label: {
-                    HStack(spacing: 6) {
-                        CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 16)
-                        Text(thread.latestLabel).font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(Surface.ink)
-                    .padding(.leading, 12)
-                    .padding(.trailing, 16)
-                    .frame(height: 40)
-                    .background(Surface.card, in: Capsule())
-                    .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
-                    .shadow(color: .black.opacity(0.12), radius: 7, y: 4)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat-latest")
-            }
             if let activity = thread.messages.last(where: \.streaming)?.activity, !activity.isEmpty {
                 Text(activity)
                     .font(.system(size: 13))
@@ -107,6 +103,39 @@ struct RoomChatThreadBlock: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .padding(.top, 4)
+        .background(
+            LinearGradient(
+                colors: [Surface.page.opacity(0), Surface.page],
+                startPoint: .top,
+                endPoint: UnitPoint(x: 0.5, y: 0.22)
+            )
+        )
+        .overlay(alignment: .top) {
+            latestPill(proxy).offset(y: -48)
+        }
+    }
+
+    @ViewBuilder
+    private func latestPill(_ proxy: ScrollViewProxy) -> some View {
+        if !atBottom, !thread.latestLabel.isEmpty, !thread.messages.isEmpty {
+            Button {
+                withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+            } label: {
+                HStack(spacing: 6) {
+                    CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 16)
+                    Text(thread.latestLabel).font(.system(size: 14, weight: .semibold))
+                }
+                .foregroundStyle(Surface.ink)
+                .padding(.leading, 12)
+                .padding(.trailing, 16)
+                .frame(height: 40)
+                .background(Surface.card, in: Capsule())
+                .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
+                .shadow(color: .black.opacity(0.12), radius: 7, y: 4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-latest")
+        }
     }
 
     private func banner(_ banner: Centraid_Core_V1_RoomChatBanner) -> some View {
@@ -253,7 +282,17 @@ struct RoomChatThreadBlock: View {
         if !message.chips.isEmpty {
             HStack(spacing: 6) {
                 ForEach(Array(message.chips.enumerated()), id: \.offset) { _, chip in
-                    RoomChipView(chip: chip, onTap: onTap)
+                    if chip.icon.isEmpty {
+                        RoomChipView(chip: chip, onTap: onTap)
+                    } else {
+                        let color = chip.tone == .warning ? StateColor.red.text : Surface.meta
+                        HStack(spacing: 8) {
+                            CentraidIconView(iconKey: chip.icon, tint: color, size: 14)
+                            Text(chip.label).font(.system(size: 15)).foregroundStyle(color)
+                        }
+                        .padding(.vertical, 4)
+                        .accessibilityElement(children: .combine)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
@@ -456,6 +495,11 @@ struct ChatChangeCard: View {
     }
 }
 
+private struct ChatBottomEdgeKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 /// The model's lifecycle while Chat cannot answer (`ChatChecking` … `ChatUnavailable`).
 struct ChatSetupView: View {
     let setup: Centraid_Core_V1_RoomChatSetup
@@ -499,15 +543,18 @@ struct ChatSetupView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
             }
-            if setup.hasAsk {
-                ask(setup.ask)
-            }
             actions
         }
         .padding(.horizontal, 12)
         .padding(.top, 72)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("chat-setup")
+        .sheet(isPresented: .constant(setup.hasAsk)) {
+            ask(setup.ask)
+                .presentationDetents([.height(300)])
+                .presentationDragIndicator(.visible)
+                .interactiveDismissDisabled()
+        }
     }
 
     private func progress(_ progress: Centraid_Core_V1_RoomChatProgress) -> some View {
@@ -532,18 +579,20 @@ struct ChatSetupView: View {
     }
 
     private func ask(_ ask: Centraid_Core_V1_RoomChatAsk) -> some View {
-        VStack(spacing: 10) {
-            Text(ask.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Surface.ink)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(ask.title).font(.system(size: 22, weight: .bold)).foregroundStyle(Surface.ink)
             if !ask.body.isEmpty {
-                Text(ask.body).font(.system(size: 14)).foregroundStyle(Surface.meta).multilineTextAlignment(.center)
+                Text(ask.body).font(.system(size: 15)).foregroundStyle(Surface.meta)
+                    .padding(.bottom, 8)
             }
             ForEach(Array(ask.actions.enumerated()), id: \.offset) { index, action in
-                setupButton(action, primary: index == 0)
+                setupButton(action, primary: index == 0, outlined: true)
             }
         }
-        .padding(16)
-        .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Surface.border, lineWidth: 1))
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Surface.page)
     }
 
     @ViewBuilder
@@ -586,7 +635,7 @@ struct ChatSetupView: View {
     }
 
     @ViewBuilder
-    private func setupButton(_ action: Centraid_Core_V1_RoomAction, primary: Bool) -> some View {
+    private func setupButton(_ action: Centraid_Core_V1_RoomAction, primary: Bool, outlined: Bool = false) -> some View {
         Button { onTap(action.selectorID) } label: {
             if primary {
                 Text(action.label)
@@ -594,6 +643,13 @@ struct ChatSetupView: View {
                     .foregroundStyle(AppAccent("").onFill)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(AppAccent("").fill, in: Capsule())
+            } else if outlined {
+                Text(action.label)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Surface.ink)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Surface.card, in: Capsule())
+                    .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
             } else {
                 Text(action.label)
                     .font(.system(size: 15, weight: .semibold))

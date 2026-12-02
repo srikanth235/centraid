@@ -102,6 +102,7 @@ pub fn chip(label: &str, tone: wire::RoomTone) -> wire::RoomChip {
         label: label.to_owned(),
         tone: tone as i32,
         remove_selector_id: String::new(),
+        icon: String::new(),
     }
 }
 
@@ -111,6 +112,7 @@ pub fn removable_chip(sel: &mut Sel, id: &str, label: &str, handler: Handler) ->
         label: label.to_owned(),
         tone: wire::RoomTone::Neutral as i32,
         remove_selector_id: sel.on(id, handler),
+        icon: String::new(),
     }
 }
 

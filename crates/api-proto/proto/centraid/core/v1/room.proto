@@ -484,6 +484,9 @@ message RoomChip {
   string label = 1;
   RoomTone tone = 2;
   string remove_selector_id = 3;
+  // A glyph the chat thread draws before the label when the chip is a message's status line
+  // ("Stop" for Stopped, "AlertCircle" for Did not finish); empty for a plain chip.
+  string icon = 4;
 }
 
 message RoomMenu {

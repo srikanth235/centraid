@@ -138,6 +138,7 @@ impl Frame {
                 label: labels.join(" · "),
                 tone: wire::RoomTone::Unspecified as i32,
                 remove_selector_id: clear_selector_id.clone(),
+                icon: String::new(),
             }
         });
         self.header().filter = Some(wire::RoomFilterMenu {

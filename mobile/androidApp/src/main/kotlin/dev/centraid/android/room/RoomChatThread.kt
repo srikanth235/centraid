@@ -27,6 +27,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
@@ -61,6 +64,7 @@ import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChatBanner
 import centraid.core.v1.RoomChatChange
 import centraid.core.v1.RoomChatChangeState
+import centraid.core.v1.RoomTone
 import centraid.core.v1.RoomChatChangeStep
 import centraid.core.v1.RoomChatComposer
 import centraid.core.v1.RoomChatItem
@@ -408,7 +412,19 @@ private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
     }
     val end = if (message.mine) Arrangement.spacedBy(6.dp, Alignment.End) else Arrangement.spacedBy(6.dp)
     if (message.chips.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = end) { message.chips.forEach { StatusChipView(it) } }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = end) {
+            message.chips.forEach { chip ->
+                if (chip.icon.isEmpty()) {
+                    StatusChipView(chip)
+                } else {
+                    val color = if (chip.tone == RoomTone.ROOM_TONE_WARNING) StateColor.Red.text else Surface.meta
+                    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CentraidIcon(iconKey = chip.icon, tint = color, size = 14.dp)
+                        Text(chip.label, color = color, fontSize = 15.sp)
+                    }
+                }
+            }
+        }
     }
     message.items.forEach { ChatItemCard(it, onTap) }
     message.change?.let { ChatChangeCard(it, onTap) }
@@ -537,6 +553,7 @@ private fun ChatChangeStep(step: RoomChatChangeStep, done: Boolean, onTap: (Stri
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
     val shell = appAccent("")
@@ -576,19 +593,20 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
         }
         if (setup.note.isNotEmpty()) Text(setup.note, color = Surface.meta, fontSize = 13.sp, textAlign = TextAlign.Center)
         setup.ask?.let { ask ->
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Surface.card)
-                    .border(1.dp, Surface.border, RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ModalBottomSheet(
+                onDismissRequest = {},
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = Surface.page,
             ) {
-                Text(ask.title, color = Surface.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                if (ask.body.isNotEmpty()) Text(ask.body, color = Surface.meta, fontSize = 14.sp, textAlign = TextAlign.Center)
-                ask.actions.forEachIndexed { index, action -> SetupButton(action, index == 0, onTap) }
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(ask.title, color = Surface.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    if (ask.body.isNotEmpty()) Text(ask.body, color = Surface.meta, fontSize = 15.sp)
+                    Spacer(Modifier.height(8.dp))
+                    ask.actions.forEachIndexed { index, action -> SetupButton(action, index == 0, onTap, outlined = true) }
+                }
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -619,15 +637,19 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
 }
 
 @Composable
-private fun SetupButton(action: RoomAction, primary: Boolean, onTap: (String) -> Unit) {
+private fun SetupButton(action: RoomAction, primary: Boolean, onTap: (String) -> Unit, outlined: Boolean = false) {
     val shell = appAccent("")
     Text(
         action.label,
-        color = if (primary) shell.onFill else appAccent("calendar").text,
+        color = if (primary) shell.onFill else if (outlined) Surface.ink else appAccent("calendar").text,
         fontSize = 15.sp,
         fontWeight = FontWeight.SemiBold,
         textAlign = TextAlign.Center,
-        modifier = (if (primary) Modifier.fillMaxWidth().clip(CircleShape).background(shell.fill) else Modifier)
+        modifier = (
+            if (primary) Modifier.fillMaxWidth().clip(CircleShape).background(shell.fill)
+            else if (outlined) Modifier.fillMaxWidth().clip(CircleShape).background(Surface.card).border(1.dp, Surface.border, CircleShape)
+            else Modifier
+        )
             .clickable(enabled = action.enabled) { onTap(action.selector_id) }
             .testTag(action.selector_id)
             .padding(horizontal = 8.dp, vertical = 14.dp),
