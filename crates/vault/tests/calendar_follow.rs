@@ -59,7 +59,7 @@ fn alerts_of(w: &World, event: &str) -> i64 {
         .read(|c| {
             Ok(c.query_row(
                 "SELECT COUNT(*) FROM alert a JOIN reminder r ON r.id = a.reminder_id WHERE r.entity_id = ?1",
-                [event],
+                [common::bind_param(&event)],
                 |r| r.get(0),
             )?)
         })
@@ -244,7 +244,7 @@ fn a_phones_guests_are_guests_whether_or_not_they_are_in_people_and_follow_one_b
         tx.connection().execute(
             "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
              VALUES (?1, ?2, 'email', 'Ann@Example.com', 'ann@example.com', 0)",
-            rusqlite::params![point, ann],
+            rusqlite::params![common::bind_param(&point), common::bind_param(&ann)],
         )?;
         Ok(())
     });
@@ -260,7 +260,7 @@ fn a_phones_guests_are_guests_whether_or_not_they_are_in_people_and_follow_one_b
     let event = event_of(&w, "uid:1");
     assert_eq!(
         w.strings(
-            "SELECT address || '|' || status || '|' || ifnull(person_id, '-') FROM event_guest WHERE event_id = ?1 ORDER BY address",
+            &format!("SELECT address || '|' || status || '|' || ifnull({}, '-') FROM event_guest WHERE event_id = ?1 ORDER BY address", common::uuid_sql("person_id")),
             &[&event]
         ),
         vec![format!("ann@example.com|accepted|{ann}"), "who@example.com|tentative|-".to_owned()],
@@ -348,7 +348,7 @@ fn an_address_the_phone_brings_fills_the_row_of_a_guest_with_none_and_two_such_g
         tx.connection().execute(
             "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
              VALUES (?1, ?2, 'email', 'maya@example.com', 'maya@example.com', 0)",
-            rusqlite::params![point, maya],
+            rusqlite::params![common::bind_param(&point), common::bind_param(&maya)],
         )?;
         Ok(())
     });
@@ -369,8 +369,11 @@ fn an_address_the_phone_brings_fills_the_row_of_a_guest_with_none_and_two_such_g
     );
     assert_eq!(
         w.strings(
-            "SELECT id || '|' || address || '|' || status FROM event_guest
-              WHERE event_id = ?1 AND person_id = ?2",
+            &format!(
+                "SELECT {} || '|' || address || '|' || status FROM event_guest
+                  WHERE event_id = ?1 AND person_id = ?2",
+                common::uuid_sql("id")
+            ),
             &[&event, &maya]
         ),
         [format!("{row_before}|maya@example.com|accepted")],
@@ -446,7 +449,7 @@ fn days(w: &World, series: &str) -> Vec<(String, i64, Option<String>)> {
     w.vault()
         .read(|c| {
             Ok(c.prepare("SELECT original_start, cancelled, starts FROM occurrence WHERE series_id = ?1 ORDER BY 1")?
-                .query_map([series], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .query_map([common::bind_param(&series)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                 .collect::<rusqlite::Result<_>>()?)
         })
         .expect("rows")
@@ -595,7 +598,10 @@ fn each_phone_calendar_is_a_calendar_of_the_vault_with_the_phones_colour() {
     let w = World::new("cal_follow_calendars");
     read_into(&w, "home", Some("teal"), vec![dated(1, "home")], true);
     read_into(&w, "work", Some("rose"), vec![dated(1, "work")], true);
-    let own = "SELECT COUNT(*) FROM container WHERE kind = 'calendar' AND id <> 'calendar:default'";
+    let own = &format!(
+        "SELECT COUNT(*) FROM container WHERE kind = 'calendar' AND id <> {}",
+        common::sql_id("calendar:default")
+    );
     assert_eq!(w.one::<i64>(own, &[]), 2, "one calendar per phone calendar");
     let home: String = w.one("SELECT fills FROM origin WHERE ref = 'calendar:home'", &[]);
     assert_eq!(
@@ -981,7 +987,7 @@ fn a_second_identical_read_writes_no_source_row_and_makes_no_revision() {
         for table in ["source", "revision"] {
             written.push(tx.connection().query_row(
                 "SELECT count(*) FROM temp.probe WHERE what = ?1",
-                [table],
+                [common::bind_param(&table)],
                 |row| row.get::<_, i64>(0),
             )?);
         }
