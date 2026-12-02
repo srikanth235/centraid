@@ -1353,22 +1353,6 @@
       "x": 3290,
       "y": 32000
     },
-    "ChatPhotoDownload.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Chat · photo reader, asked at the first attach",
-      "w": 390,
-      "x": 3290,
-      "y": 34200
-    },
-    "ChatPhotoDownloadDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Chat · photo reader, asked at the first attach · dark",
-      "w": 390,
-      "x": 3290,
-      "y": 34200
-    },
     "ChatRename.dc.html": {
       "h": 844,
       "page": "light",
@@ -6466,8 +6450,6 @@
     "BackupStaleNotice.dc.html",
     "RestoreOlder.dc.html",
     "RecoveryKeyPrompt.dc.html",
-    "ChatPhotoDownload.dc.html",
-    "ChatPhotoDownloadDark.dc.html",
     "ChatFoundNothing.dc.html",
     "ChatFoundNothingDark.dc.html",
     "ChatTooLong.dc.html",

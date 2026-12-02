@@ -63,7 +63,7 @@ use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
 use crate::chat::title_of;
-use crate::commands::entity::{find, purge_one};
+use crate::commands::entity::find;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk};
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
@@ -176,9 +176,6 @@ const RENAME_SCHEMA: &str = r#"{
     "title": { "type": "string", "minLength": 1, "maxLength": 200 }
   }
 }"#;
-
-const EMPTY_SCHEMA: &str =
-    r#"{ "type": "object", "additionalProperties": false, "properties": {} }"#;
 
 /// Why this id is no chat to write into, as a sentence: there is none, or it is in the trash.
 fn unusable(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<String>> {
@@ -638,7 +635,7 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 }
 
 // ---------------------------------------------------------------------------
-// thread.settle_proposal, thread.clear
+// thread.settle_proposal
 // ---------------------------------------------------------------------------
 
 fn pre_settle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -708,20 +705,6 @@ fn rename(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let title = title_of(ctx.required_str("title")?);
     crate::commands::entity::rename(ctx, &id, &title)?;
     Ok(json!({ "id": id, "title": title }))
-}
-
-fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
-    let ids: Vec<String> = ctx
-        .connection()
-        .prepare("SELECT id FROM thread")?
-        .query_map([], |row| crate::id::get_id(row, 0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut purged = Vec::new();
-    for id in &ids {
-        purge_one(ctx, id, &mut purged)?;
-    }
-    let released = crate::blob::collect(ctx.connection())?;
-    Ok(json!({ "deleted": purged.len(), "released": released }))
 }
 
 #[must_use]
@@ -795,18 +778,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             }],
             rename,
         ),
-        // Permanent, and the member asked for it: every chat, with its messages and thumbnails.
-        CommandDefinition {
-            risk: Risk::High,
-            ..CommandDefinition::plain(
-                "thread.clear",
-                "thread",
-                EMPTY_SCHEMA,
-                Idempotency::Idempotent,
-                &[],
-                clear,
-            )
-        },
     ]
 }
 

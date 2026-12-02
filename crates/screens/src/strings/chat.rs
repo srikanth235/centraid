@@ -31,9 +31,6 @@ catalog! {
     plain composer_send = ("Send", "Send");
 
     plain clear_action = ("Clear chats", "Clear chats");
-    plain clear_title = ("Clear all chats?", "Clear all chats?");
-    plain clear_body = ("Every conversation leaves this vault for good. This cannot be undone.", "Every conversation leaves this vault for good. This cannot be undone.");
-    plain clear_confirm = ("Clear chats", "Clear chats");
     plain cleared = ("Chats cleared", "Chats cleared");
 
     plain concepts_title = ("Kinds and relations", "Kinds and relations");
@@ -77,7 +74,6 @@ catalog! {
     plain try_again = ("Try again", "Try again");
     plain did_not_finish = ("Did not finish", "Did not finish");
     plain failed_notice = ("Chat could not answer. Try again.", "Chat could not answer. Try again.");
-    plain found_nothing = ("Nothing in your vault answers that.", "Nothing in your vault answers that.");
     plain too_long = ("That is too long for Chat to read at once. Shorten it and try again.", "That is too long for Chat to read at once. Shorten it and try again.");
     plain photo_unreadable = ("Chat could not read that photo. Try another.", "Chat could not read that photo. Try another.");
     plain editing_title = ("Editing your question", "Editing your question");

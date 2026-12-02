@@ -92,6 +92,7 @@ fn a_read_that_matches_nothing_says_so() {
     let answer = answered(&sent);
     assert!(answer.found_nothing);
     assert!(answer.cards.is_empty());
+    assert_eq!(answer.text, "Nothing in your vault answers that.");
 }
 
 #[test]

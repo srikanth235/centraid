@@ -2280,8 +2280,4 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[req("id", Ty::Text), req("title", Ty::Text)],
     )
     .hand(Handoff::Open),
-    act("thread", "clear", "thread.clear", &[])
-        .irreversible()
-        .outlined()
-        .hand(Handoff::Destructive),
 ];

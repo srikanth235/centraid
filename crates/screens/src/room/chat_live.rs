@@ -868,9 +868,7 @@ impl AssistChatState {
                 }
                 turn.activity.clear();
                 turn.end = End::Answered;
-                turn.text = if answer.found_nothing {
-                    words::found_nothing(EN)
-                } else if answer.pending.is_some() {
+                turn.text = if answer.pending.is_some() {
                     String::new()
                 } else {
                     answer.text.clone()

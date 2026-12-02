@@ -2136,16 +2136,17 @@ fn chat_live_cards_attachments_tombstones_clear_and_concepts() {
     let concepts = rooms.open(&door, "chat/concepts", "chat", true).unwrap();
     snapshot::assert_room("chat_concepts", &concepts.room);
 
-    // Clear chats outlined confirm.
-    let clear = rooms.open(&door, "chat/clear", "chat", true).unwrap();
-    assert!(snapshot::render(&clear.room).contains("outlined"));
-    rooms
-        .event(&door, clear.instance, &tap("confirm/yes"))
-        .unwrap();
+    // Clear chats trashes every chat, undoably.
+    let list = rooms.open(&door, "chat/threads", "chat", true).unwrap();
+    let cleared = rooms
+        .event(&door, list.instance, &tap("menu/clear"))
+        .unwrap()
+        .expect("list redraws");
+    let text = snapshot::render(&cleared.room);
+    assert!(!text.contains("Who am I meeting?"), "{text}");
+    assert!(!text.contains("wasn't valid"), "{text}");
     let root_after = rooms.open(&door, "chat", "chat", true).unwrap();
-    let root_after_text = snapshot::render(&root_after.room);
-    assert!(root_after_text.contains("Checking this phone"));
-    assert!(!root_after_text.contains("Who am I meeting?"));
+    assert!(snapshot::render(&root_after.room).contains("Checking this phone"));
 }
 
 #[test]

@@ -181,27 +181,6 @@
         ],
         "additionalProperties": false
       }
-    },
-    {
-      "name": "clear-chats",
-      "verb": "purge",
-      "kind": "chat_thread",
-      "inverse": null,
-      "sealed": [],
-      "bulk": true,
-      "command": "thread.clear",
-      "phrasings": [
-        "delete all my chats",
-        "clear every conversation",
-        "wipe the chat history"
-      ],
-      "description": "Delete every stored chat in this vault for good through thread.clear.",
-      "confirmation": "required",
-      "input": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
     }
   ]
 }
