@@ -4,8 +4,7 @@ room app_place key="photos"
     filter clear=#filter/clear
       menu #photos-filter-menu
         section "Show"
-          item "Videos" #filter/videos
-          item "Scans" #filter/scans
+          item "All photos" checked #filter/all
           item "Starred" #filter/starred
   band home=#band/home search=#band/search more=#band/more
     tab "Library" sym="Image" selected #tab/library
