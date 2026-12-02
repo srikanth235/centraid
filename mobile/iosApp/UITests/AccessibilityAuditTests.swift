@@ -143,8 +143,8 @@ final class AccessibilityAuditTests: XCTestCase {
                     try goHome(app)
                     continue
                 }
-                XCTAssertEqual(moreTitle.label, "More", "\(root.name) More sheet has its own title")
-                guard moreTitle.label == "More" else {
+                XCTAssertEqual(moreTitle.label, root.name, "\(root.name) More sheet is titled with the app's name")
+                guard moreTitle.label == root.name else {
                     dismissSheet(app)
                     try goHome(app)
                     continue
