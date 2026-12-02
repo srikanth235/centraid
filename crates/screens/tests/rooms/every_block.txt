@@ -114,6 +114,8 @@ room app_place key="everything"
     tags #tags "Lisbon" a11y="Tags: Lisbon"
       add "Add a tag" sym="Plus" #tags/add
     notice #notice app="reminders" sym="Bell" source="Centraid · now" "Pay rent" body="Due today, 09:00"
+    doc_cards
+      card #doc/1 "Passport scan" meta="28 Oct · 2.1 MB" badge="PDF" sym="FileText"
     photo_crop #crop aspect=1500 crop=0,0,1000,1000
   status "Done" action="Undo" #status/undo
   search placeholder="Search" #search

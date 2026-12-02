@@ -43,7 +43,7 @@ impl TestDoor {
         )
         .expect("vault")
         .with_blobs(Box::new(blobs.clone()));
-        vault.found("My Vault", "Srikanth").expect("found");
+        vault.found("My Vault", "Sara").expect("found");
         Self {
             _dir: dir,
             vault,

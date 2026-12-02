@@ -178,6 +178,23 @@ pub fn render(room: &wire::Room) -> String {
             menu_item_of(&mut out, 2, item);
         }
     }
+    if let Some(bar) = &room.action_bar {
+        out.line(1, "action_bar", &[]);
+        for key in &bar.keys {
+            let mark = &key.icon;
+            out.line(
+                2,
+                "key",
+                &[
+                    ("", sel(&key.selector_id)),
+                    ("", q(&key.label)),
+                    ("sym", q(mark)),
+                    ("destructive", flag(key.destructive)),
+                    ("on", flag(key.on)),
+                ],
+            );
+        }
+    }
     if let Some(place) = &room.restore {
         out.line(
             1,
@@ -382,7 +399,11 @@ fn chips_of(chips: &[wire::RoomChip]) -> String {
 
 fn mark_of(mark: Option<&wire::RoomMark>) -> String {
     match mark.and_then(|mark| mark.kind.as_ref()) {
-        Some(wire::room_mark::Kind::Glyph(glyph)) => format!("glyph:{}", glyph.icon),
+        Some(wire::room_mark::Kind::Glyph(glyph)) => format!(
+            "glyph:{}{}",
+            glyph.icon,
+            if glyph.tinted { "/tinted" } else { "" }
+        ),
         Some(wire::room_mark::Kind::Thumb(thumb)) => format!("thumb:{}", thumb.r#ref),
         Some(wire::room_mark::Kind::Dot(dot)) => format!("dot:{}", dot.hue_key),
         Some(wire::room_mark::Kind::Initials(initials)) => format!(
@@ -536,6 +557,8 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("a11y", q(&row.a11y_label)),
             ("dimmed", flag(row.dimmed)),
             ("chevron", flag(row.chevron)),
+            ("starred", flag(row.starred)),
+            ("chips_inline", flag(row.chips_inline)),
             ("menu_key", flag(row.menu_key)),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
@@ -589,6 +612,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("", q(&section.heading)),
                     ("count", q(&section.count_label)),
                     ("next", sel(&section.next_page_selector_id)),
+                    ("rail", flag(section.rail)),
                     (
                         "style",
                         wire::RoomSectionStyle::try_from(section.style)
@@ -803,6 +827,33 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             );
             if let Some(add) = &tags.add {
                 action_of(out, depth + 1, "add", add);
+            }
+        }
+        B::DocCards(cards) => {
+            out.line(depth, "doc_cards", &[]);
+            for card in &cards.cards {
+                out.line(
+                    depth + 1,
+                    "card",
+                    &[
+                        ("", sel(&card.selector_id)),
+                        ("", q(&card.title)),
+                        ("meta", q(&card.meta)),
+                        ("badge", q(&card.badge)),
+                        (
+                            "sym",
+                            q(&card
+                                .glyph
+                                .as_ref()
+                                .map(|g| g.icon.clone())
+                                .unwrap_or_default()),
+                        ),
+                        ("selected", flag(card.selected)),
+                    ],
+                );
+                if let Some(menu) = &card.menu {
+                    menu_of(out, depth + 2, menu);
+                }
             }
         }
         B::PhotoShelves(strip) => {

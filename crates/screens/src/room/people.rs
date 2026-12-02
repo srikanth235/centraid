@@ -679,10 +679,9 @@ fn roster_row(
     .mark(avatar(&person.title, &person.id))
     .meta(&meta);
     if person.starred_at.is_some() {
-        row = row.chip(blocks::chip(
-            &words::starred_chip(EN),
-            wire::RoomTone::Neutral,
-        ));
+        row = row
+            .starred()
+            .a11y(&format!("{}, {}", person.title, words::starred_chip(EN)));
     }
     if folded.overdue_by.is_some() && !my_card {
         row = row.chip(blocks::chip(
@@ -1340,6 +1339,7 @@ impl RoomScreen for PeopleList {
                 for (letter, rows) in letters {
                     out.push(
                         blocks::section(&mut b.sel, &format!("section/letter/{letter}"), &letter)
+                            .rail()
                             .blocks(rows)
                             .into_block(),
                     );

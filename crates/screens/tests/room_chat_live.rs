@@ -392,7 +392,11 @@ fn a_proposed_reminder_is_added_by_a_tap_and_taken_back_by_undo() {
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let done = phone.ask(&shown, "Remind me to bring Ana a card");
-    assert_eq!(answer(&done).text, "", "the card stands alone, with no raw summary");
+    assert_eq!(
+        answer(&done).text,
+        "",
+        "the card stands alone, with no raw summary"
+    );
     let change = answer(&done).change.expect("a change card");
     assert_eq!(change.state(), wire::RoomChatChangeState::Proposed);
     assert_eq!(change.heading, "Proposed change");
@@ -485,7 +489,9 @@ fn waiting_for_wifi_never_lets_the_transfer_use_mobile_data() {
     let setup = thread(shown.room.as_ref().expect("room"))
         .setup
         .expect("the offer shows");
-    let mobile = action(&setup.actions, "Use mobile data instead").selector_id.clone();
+    let mobile = action(&setup.actions, "Use mobile data instead")
+        .selector_id
+        .clone();
     let asked = phone.tap(shown.instance, &mobile);
     let asked = asked.shown.last().expect("redrawn");
     let ask = thread(asked.room.as_ref().expect("room"))

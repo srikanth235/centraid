@@ -2095,7 +2095,7 @@ impl RoomScreen for WorkoutsRoom {
                             &mut b.sel,
                             &format!("row/{id}/menu/select"),
                             &shared::menu_select(EN),
-                            Handler::SelectMode(true),
+                            Handler::SelectWith(id.clone()),
                         ));
                         menu_items.push(trash_item);
                     }

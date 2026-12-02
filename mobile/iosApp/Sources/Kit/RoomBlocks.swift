@@ -75,6 +75,8 @@ struct RoomBlockView: View {
             RoomIntroBlock(intro: intro, onTap: callbacks.tap)
         case .photoShelves(let shelves)?:
             RoomPhotoShelvesBlock(shelves: shelves, callbacks: callbacks)
+        case .docCards(let cards)?:
+            RoomDocCardsBlock(cards: cards, callbacks: callbacks)
         case .healthMetrics(let metrics)?:
             RoomHealthMetricsBlock(metrics: metrics, onTap: callbacks.tap)
         case .trash(let trash)?:
@@ -169,7 +171,14 @@ struct RoomMarkView: View {
         switch mark.kind {
         case .glyph(let glyph)?:
             let fill: Color? = KitHue.color(glyph.hueKey, scheme: scheme)
-            KitTile(iconKey: glyph.icon, size: size, fill: fill)
+            if glyph.tinted, let fill {
+                CentraidIconView(iconKey: glyph.icon, tint: fill, size: (size * 0.5).rounded())
+                    .frame(width: size, height: size)
+                    .background(fill.opacity(0.16), in: Circle())
+                    .accessibilityHidden(true)
+            } else {
+                KitTile(iconKey: glyph.icon, size: size, fill: fill)
+            }
         case .thumb(let thumb)?:
             RoomThumbMark(thumb: thumb, size: size)
         case .dot(let dot)?:
@@ -475,7 +484,7 @@ struct RoomSectionBlock: View {
                 .padding(.top, section.style == .title ? 20 : 16)
                 .padding(.bottom, section.style == .title ? 12 : 6)
             }
-            if allRows {
+            if allRows && !section.rail {
                 VStack(spacing: 0) {
                     ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
                         RoomBlockView(block: block, callbacks: callbacks)
@@ -491,6 +500,7 @@ struct RoomSectionBlock: View {
                         RoomBlockView(block: block, callbacks: callbacks)
                     }
                 }
+                .padding(.trailing, section.rail ? 22 : 0)
             }
             if !section.nextPageSelectorID.isEmpty {
                 ShowMoreFooter(visible: true) {
@@ -573,28 +583,43 @@ struct RoomRowBlock: View {
                 RoomMarkView(mark: row.mark, onTap: onTap, size: 32)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.title)
-                    .kitType(.row)
-                    .foregroundStyle(row.dimmed ? Surface.meta : Surface.ink)
-                    .kitLineLimit(2, wide: 6)
+                HStack(spacing: 6) {
+                    Text(row.title)
+                        .kitType(.row)
+                        .foregroundStyle(row.dimmed ? Surface.meta : Surface.ink)
+                        .kitLineLimit(2, wide: 6)
+                    if row.starred {
+                        CentraidIconView(iconKey: "Star", tint: accent.text, size: 14)
+                            .accessibilityHidden(true)
+                    }
+                }
                 if !row.snippet.isEmpty {
                     Text(row.snippet)
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
                         .lineLimit(1)
                 }
-                if !row.meta.isEmpty || row.pending {
+                if !row.meta.isEmpty || row.pending || (row.chipsInline && !row.chips.isEmpty) {
                     let metaText = row.pending
                         ? (row.meta.isEmpty ? KitWords.PENDING : "\(row.meta) · \(KitWords.PENDING)")
                         : row.meta
-                    Text(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .kitLineLimit(2, wide: 6)
+                    HStack(spacing: 6) {
+                        if !metaText.isEmpty {
+                            Text(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                                .kitLineLimit(2, wide: 6)
+                        }
+                        if row.chipsInline {
+                            ForEach(Array(row.chips.enumerated()), id: \.offset) { _, chip in
+                                RoomChipView(chip: chip, onTap: onTap)
+                            }
+                        }
+                    }
                 }
             }
             if !stacked { Spacer(minLength: 8) }
-            if !row.trailing.isEmpty || !row.chips.isEmpty {
+            if !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
                     if !row.trailing.isEmpty {
                         Text(row.trailing)
@@ -612,7 +637,7 @@ struct RoomRowBlock: View {
                             )
                             .kitLineLimit(1, wide: 2)
                     }
-                    if !row.chips.isEmpty {
+                    if !row.chips.isEmpty && !row.chipsInline {
                         HStack(spacing: 6) {
                             ForEach(Array(row.chips.enumerated()), id: \.offset) { _, chip in
                                 RoomChipView(chip: chip, onTap: onTap)
@@ -1616,5 +1641,92 @@ struct RoomMenuBlock: View {
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .modifier(OptionalIdentifier(identifier: menu.selectorID))
+    }
+}
+
+// MARK: - Document cards
+
+/// Docs' Recents (`Docs.dc.html`): cards three to a row, each the kind's glyph on a quiet tile with
+/// its badge, then the name and when it changed. Two to a row at the largest text sizes.
+struct RoomDocCardsBlock: View {
+    let cards: Centraid_Core_V1_RoomDocCards
+    let callbacks: RoomCallbacks
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        LazyVGrid(
+            columns: Array(
+                repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+                count: dynamicTypeSize >= Theme.reflowSize ? 1 : 3
+            ),
+            alignment: .leading,
+            spacing: 16
+        ) {
+            ForEach(Array(cards.cards.enumerated()), id: \.offset) { _, card in
+                RoomDocCardView(card: card, callbacks: callbacks)
+            }
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 8)
+    }
+}
+
+private struct RoomDocCardView: View {
+    let card: Centraid_Core_V1_RoomDocCard
+    let callbacks: RoomCallbacks
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
+    }
+
+    var body: some View {
+        Button { callbacks.tap(card.selectorID) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                shape
+                    .fill(Surface.card)
+                    .overlay(shape.strokeBorder(Surface.line, lineWidth: CentraidGeometry.hairline))
+                    .aspectRatio(0.8, contentMode: .fit)
+                    .overlay {
+                        CentraidIconView(
+                            iconKey: card.glyph.icon,
+                            tint: AppAccent(card.glyph.hueKey).text,
+                            size: 28
+                        )
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if !card.badge.isEmpty {
+                            Text(card.badge)
+                                .kitType(.badge)
+                                .fontWeight(.bold)
+                                .foregroundStyle(Surface.page)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Surface.ink, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .padding(8)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if card.selected {
+                            CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
+                                .padding(8)
+                        }
+                    }
+                Text(card.title)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.ink)
+                    .lineLimit(2)
+                Text(card.meta)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(card.a11YLabel)
+        .accessibilityIdentifier(card.selectorID)
+        .modifier(RoomContextMenuModifier(menu: card.hasMenu ? card.menu : nil, onTap: callbacks.tap))
     }
 }

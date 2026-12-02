@@ -288,6 +288,9 @@ struct CalendarGridCanvasView: View {
 
     private var navigationStrip: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if grid.view == .year {
+                yearStepper
+            }
             HStack(spacing: 8) {
                 if grid.hasViewMenu {
                     Menu {
@@ -308,14 +311,23 @@ struct CalendarGridCanvasView: View {
                     .accessibilityLabel(grid.viewLabel)
                     .accessibilityIdentifier(grid.viewMenu.selectorID)
                 }
-                Spacer(minLength: 0)
-                if !grid.todaySelectorID.isEmpty {
-                    roundKey(label: grid.todayLabel, icon: "", identifier: grid.todaySelectorID)
+                if grid.view == .year {
+                    if !grid.rangeLabel.isEmpty {
+                        Text(grid.rangeLabel)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                    }
+                    Spacer(minLength: 0)
+                } else {
+                    Spacer(minLength: 0)
+                    if !grid.todaySelectorID.isEmpty {
+                        roundKey(label: grid.todayLabel, icon: "", identifier: grid.todaySelectorID)
+                    }
+                    roundKey(label: grid.prevLabel, icon: "ChevronLeft", identifier: grid.prevSelectorID)
+                    roundKey(label: grid.nextLabel, icon: "ChevronRight", identifier: grid.nextSelectorID)
                 }
-                roundKey(label: grid.prevLabel, icon: "ChevronLeft", identifier: grid.prevSelectorID)
-                roundKey(label: grid.nextLabel, icon: "ChevronRight", identifier: grid.nextSelectorID)
             }
-            if !grid.rangeLabel.isEmpty {
+            if grid.view != .year, !grid.rangeLabel.isEmpty {
                 Text(grid.rangeLabel)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
@@ -324,6 +336,19 @@ struct CalendarGridCanvasView: View {
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+
+    private var yearStepper: some View {
+        HStack(spacing: 10) {
+            roundKey(label: grid.prevLabel, icon: "ChevronLeft", identifier: grid.prevSelectorID)
+            Text(String(grid.anchorDay.prefix(4)))
+                .kitType(.title)
+                .foregroundStyle(Surface.ink)
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+            roundKey(label: grid.nextLabel, icon: "ChevronRight", identifier: grid.nextSelectorID)
+        }
         .padding(.bottom, 8)
     }
 

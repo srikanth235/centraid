@@ -75,7 +75,7 @@ room app_place key="money"
       column "Out" "$144.50"
       column "Net" "+$4,055.50" tone=net
     section #section/activity/2026-11-24 "Tue 24 November" count="-$84.50" style=day
-      row #row/01900000-0000-7000-8000-000000000301 "Market Fresh" meta="Groceries · Checking" trailing="-$84.50" mark=glyph:Tag swipe="Move to trash" #row/01900000-0000-7000-8000-000000000301/trash
+      row #row/01900000-0000-7000-8000-000000000301 "Market Fresh" meta="Groceries · Checking" trailing="-$84.50" mark=glyph:Tag/tinted chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000301/trash
         menu #row/01900000-0000-7000-8000-000000000301/menu
           section
             item "Open" #row/01900000-0000-7000-8000-000000000301/menu/open
@@ -84,7 +84,7 @@ room app_place key="money"
             item "Select" #row/01900000-0000-7000-8000-000000000301/menu/select
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000301/menu/trash
     section #section/activity/2026-11-20 "Fri 20 November" count="-$60.00" style=day
-      row #row/01900000-0000-7000-8000-000000000303 "Corner Co-op" meta="Groceries · Checking" trailing="-$60.00" mark=glyph:Tag swipe="Move to trash" #row/01900000-0000-7000-8000-000000000303/trash
+      row #row/01900000-0000-7000-8000-000000000303 "Corner Co-op" meta="Groceries · Checking" trailing="-$60.00" mark=glyph:Tag/tinted chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000303/trash
         menu #row/01900000-0000-7000-8000-000000000303/menu
           section
             item "Open" #row/01900000-0000-7000-8000-000000000303/menu/open
@@ -93,7 +93,7 @@ room app_place key="money"
             item "Select" #row/01900000-0000-7000-8000-000000000303/menu/select
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000303/menu/trash
     section #section/activity/2026-11-15 "Sun 15 November" count="+$4,200.00" style=day
-      row #row/01900000-0000-7000-8000-000000000302 "Payroll" meta="Checking" trailing="+$4,200.00":net chips="No category":warning mark=initials:P/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000302/trash
+      row #row/01900000-0000-7000-8000-000000000302 "Payroll" meta="Checking" trailing="+$4,200.00":net chips="No category":warning mark=initials:P/round chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000302/trash
         menu #row/01900000-0000-7000-8000-000000000302/menu
           section
             item "Open" #row/01900000-0000-7000-8000-000000000302/menu/open

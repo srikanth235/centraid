@@ -53,6 +53,7 @@ fn tile(
         glyph: Some(wire::RoomGlyph {
             icon: icon.to_owned(),
             hue_key: hue.to_owned(),
+            tinted: false,
         }),
         a11y_label,
         trailing: String::new(),

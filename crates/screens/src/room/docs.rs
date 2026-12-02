@@ -407,6 +407,41 @@ fn build_doc_row(
     row.into_block()
 }
 
+fn build_doc_card(
+    door: &dyn Door,
+    sel: &mut Sel,
+    doc: &reads::DocRow,
+    selecting: bool,
+    selected: bool,
+) -> wire::RoomDocCard {
+    let prefix = "doc";
+    let id = &doc.id;
+    let tap = if selecting {
+        Handler::Pick(id.clone())
+    } else {
+        Handler::Open(format!("docs/doc/{id}"))
+    };
+    let meta = fill(
+        &shared::footer_kind_size(EN),
+        &[
+            ("kind", &when(door, &doc.at)),
+            ("size", &format_bytes(doc.size)),
+        ],
+    );
+    let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
+    let mark = kind_icon(kind);
+    wire::RoomDocCard {
+        selector_id: sel.on(format!("{prefix}/{id}"), tap),
+        title: doc.title.clone(),
+        a11y_label: format!("{}, {meta}", doc.title),
+        meta,
+        badge: badge(&doc.media_type, &doc.title),
+        glyph: Some(blocks::glyph(mark, "docs")),
+        selected,
+        menu: (!selecting).then(|| doc_row_menu(sel, prefix, doc)),
+    }
+}
+
 fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
     if ids.is_empty() {
         return Vec::new();
@@ -734,14 +769,15 @@ impl RoomScreen for DocsList {
                 },
             ));
         } else {
-            let docs: Vec<_> = rows
+            let cards: Vec<_> = rows
                 .iter()
                 .map(|row| {
                     let on = b.ui.is_picked(&row.id);
-                    build_doc_row(b.door, &mut b.sel, row, RowStyle::Library, selecting, on)
+                    build_doc_card(b.door, &mut b.sel, row, selecting, on)
                 })
                 .collect();
-            let mut sec = blocks::section(&mut b.sel, "section/documents", "").blocks(docs);
+            let mut sec = blocks::section(&mut b.sel, "section/documents", "")
+                .blocks(vec![blocks::doc_cards(cards)]);
             if answer.next.is_some() {
                 sec = sec.next_page(&mut b.sel, "section/documents/more");
             }
@@ -2158,7 +2194,7 @@ impl RoomScreen for DocDetail {
             &mut b.sel,
             "header/menu/star",
             &star_label,
-            Handler::Act(star_act),
+            Handler::Act(star_act.clone()),
         ));
         menu_items.push(blocks::menu_item(
             &mut b.sel,
@@ -2200,11 +2236,59 @@ impl RoomScreen for DocDetail {
         let parent = path
             .last()
             .map_or_else(|| words::title(EN), |(_, name)| name.clone());
+        let bar = [
+            (
+                "bar/share",
+                "Share",
+                words::menu_share(EN),
+                false,
+                false,
+                Handler::Tag("share".to_owned()),
+            ),
+            (
+                "bar/star",
+                "Star",
+                star_label.clone(),
+                false,
+                doc.starred,
+                Handler::Act(star_act.clone()),
+            ),
+            (
+                "bar/organize",
+                "Tag",
+                shared::organize(EN),
+                false,
+                false,
+                Handler::Open(super::organize::route(&[&self.id])),
+            ),
+            (
+                "bar/trash",
+                "Trash",
+                shared::trash_move(EN),
+                true,
+                false,
+                Handler::Tag("trash".to_owned()),
+            ),
+        ];
+        let bar: Vec<_> = bar
+            .iter()
+            .map(|(id, icon, label, destructive, on, handler)| {
+                (
+                    *id,
+                    *icon,
+                    label.as_str(),
+                    *destructive,
+                    *on,
+                    handler.clone(),
+                )
+            })
+            .collect();
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&file_name(&doc.title, &doc.media_type))
             .subtitle(&breadcrumb(path.iter().map(|(_, name)| name.as_str())))
             .back(&mut b.sel, &parent)
             .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .action_bar(&mut b.sel, bar)
             .ready(content)
             .build()
     }
