@@ -33,8 +33,8 @@ fn text(w: &World, sql: &str, params: &[&str]) -> Option<String> {
         .read(|c| {
             Ok(rusqlite::OptionalExtension::optional(c.query_row(
                 sql,
-                rusqlite::params_from_iter(params),
-                |r| r.get::<_, Option<String>>(0),
+                rusqlite::params_from_iter(params.iter().map(|p| common::bind_param(p))),
+                common::first_column::<Option<String>>,
             ))?
             .flatten())
         })
@@ -47,7 +47,7 @@ fn email(w: &World, person: &str, address: &str) {
         tx.connection().execute(
             "INSERT INTO contact_point (id, person_id, kind, value, normalized, position)
              VALUES (?1, ?2, 'email', ?3, ?4, 0)",
-            rusqlite::params![id, person, address, address.to_lowercase()],
+            rusqlite::params![common::bind_param(&id), common::bind_param(&person), common::bind_param(&address), common::bind_param(&address.to_lowercase())],
         )?;
         Ok(())
     });
@@ -60,7 +60,7 @@ fn days(w: &World, series: &str) -> Vec<(String, i64, Option<String>)> {
                 "SELECT original_start, cancelled, starts FROM occurrence
                   WHERE series_id = ?1 ORDER BY 1",
             )?
-            .query_map([series], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .query_map([common::bind_param(&series)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?)
         })
         .expect("rows")
@@ -249,7 +249,7 @@ fn where_it_is_is_words_and_never_makes_a_place() {
     let place = w.made(Kind::Place, "Home");
     w.commit(|tx| {
         tx.connection()
-            .execute("INSERT INTO place (id) VALUES (?1)", [&place])?;
+            .execute("INSERT INTO place (id) VALUES (?1)", [common::bind_param(&place)])?;
         Ok(())
     });
     w.ok(

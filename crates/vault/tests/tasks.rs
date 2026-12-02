@@ -28,7 +28,7 @@ fn due(w: &World, id: &str) -> (Option<String>, Option<String>, Option<String>) 
         .read(|c| {
             Ok(c.query_row(
                 "SELECT due, due_timing, zone FROM task WHERE id = ?1",
-                [id],
+                [common::bind_param(&id)],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?)
         })
@@ -45,7 +45,7 @@ fn leads(w: &World, id: &str) -> Vec<i64> {
             Ok(c.prepare(
                 "SELECT offset_min FROM reminder WHERE entity_id = ?1 ORDER BY offset_min",
             )?
-            .query_map([id], |row| row.get(0))?
+            .query_map([common::bind_param(&id)], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<i64>>>()?)
         })
         .expect("leads")
@@ -60,7 +60,7 @@ fn fires(w: &World, id: &str) -> Vec<(i64, String, String)> {
                    JOIN reminder r ON r.id = a.reminder_id
                   WHERE r.entity_id = ?1 ORDER BY r.offset_min",
             )?
-            .query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .query_map([common::bind_param(&id)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .expect("alerts")

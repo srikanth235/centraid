@@ -293,6 +293,13 @@ pub fn first_column<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rus
                     .map_err(|_| rusqlite::Error::InvalidQuery)?;
                 return T::column_result(ValueRef::Text(id.as_bytes())).map_err(|_| error);
             }
+            // An instant column holds epoch milliseconds; a test reads it as the ISO text it names.
+            if let ValueRef::Integer(ms) = row.get_ref(0)?
+                && row.as_ref().column_name(0).is_ok_and(|name| name.ends_with("_at"))
+            {
+                let iso = centraid_vault::clock::format_iso_ms(ms);
+                return T::column_result(ValueRef::Text(iso.as_bytes())).map_err(|_| error);
+            }
             Err(error)
         }
         result => result,
