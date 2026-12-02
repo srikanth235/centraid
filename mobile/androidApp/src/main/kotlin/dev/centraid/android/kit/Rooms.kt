@@ -808,13 +808,13 @@ public fun statusLineFades(kind: StatusKind, screenReaderOn: Boolean): Boolean =
     kind == StatusKind.STATUS_KIND_DONE && !screenReaderOn
 
 @Composable
-internal fun rememberStatusLineShown(sentence: String, action: String, kind: StatusKind): Boolean {
+internal fun rememberStatusLineShown(sentence: String, action: String, kind: StatusKind, seq: Long): Boolean {
     val context = LocalContext.current
     val screenReaderOn = remember(context) {
         (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isTouchExplorationEnabled == true
     }
-    var shown by remember(sentence, action, kind) { mutableStateOf(true) }
-    LaunchedEffect(sentence, action, kind, screenReaderOn) {
+    var shown by remember(sentence, action, kind, seq) { mutableStateOf(true) }
+    LaunchedEffect(sentence, action, kind, seq, screenReaderOn) {
         shown = true
         if (statusLineFades(kind, screenReaderOn)) {
             delay(CentraidGeometry.STATUS_FADE_SECONDS * 1000L)
@@ -839,7 +839,7 @@ public fun StatusLine(
 ) {
     if (line == null || line.sentence.isEmpty()) return
     val kitActed = LocalStatusActed.current
-    val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind)
+    val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
     AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Row(
         modifier

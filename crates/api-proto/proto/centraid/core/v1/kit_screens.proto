@@ -109,6 +109,8 @@ message StatusLine {
   bool refused = 3;
   // Which kind of line this is; the shell fades a done-line and decides nothing else.
   StatusKind kind = 4;
+  // Rises with every line the core makes, so two lines with the same words are two lines to a view.
+  uint64 seq = 5;
 }
 
 // What a status line is, said by Rust so a view judges nothing. A done-line (an outcome with Undo)

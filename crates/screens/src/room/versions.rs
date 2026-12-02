@@ -342,6 +342,7 @@ impl RoomScreen for VersionPreview {
                     sentence: shared::version_restored(EN),
                     undo: done.undo,
                     refused: false,
+                    seq: 0,
                 }),
                 ..Outcome::default()
             },

@@ -612,6 +612,8 @@ fn one_day_time_edit_preserves_occurrence_fields_and_undo_restores_exact_row() {
         .expect("save status");
     assert!(!status.refused, "{}", status.sentence);
     assert_eq!(status.action_label, "Undo");
+    let saved_seq = status.seq;
+    assert!(saved_seq > 0, "a drawn line carries its sequence number");
     let changed = reader
         .run(
             &calendar_reads::OCCURRENCE_BY_KEY,
@@ -651,6 +653,10 @@ fn one_day_time_edit_preserves_occurrence_fields_and_undo_restores_exact_row() {
         .and_then(|room| room.status_line.as_ref())
         .expect("undo status");
     assert!(!undo_status.refused, "{}", undo_status.sentence);
+    assert!(
+        undo_status.seq > saved_seq,
+        "the next line has a later sequence number"
+    );
     let restored = reader
         .run(
             &calendar_reads::OCCURRENCE_BY_KEY,

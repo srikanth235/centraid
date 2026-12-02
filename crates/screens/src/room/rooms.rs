@@ -1104,6 +1104,7 @@ impl Rooms {
                 sentence: sentence.clone(),
                 undo: false,
                 refused: true,
+                seq: 0,
             });
             if let Some(room) = entry.last.as_mut() {
                 room.status_line = Some(wire::RoomStatusLine {
@@ -1384,6 +1385,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     });
                     entry.status_undo_generation = None;
                 } else if !undo_allowed {
@@ -1391,6 +1393,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                         sentence: done.sentence,
                         undo: false,
                         refused: false,
+                        seq: 0,
                     });
                     entry.status_undo_generation = None;
                 }
@@ -1407,6 +1410,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                     sentence: refused.0,
                     undo: false,
                     refused: true,
+                    seq: 0,
                 });
                 Then::Rebuild
             }
@@ -1426,11 +1430,13 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                         sentence: done.sentence,
                         undo: false,
                         refused: false,
+                        seq: 0,
                     },
                     Err(refused) => Status {
                         sentence: refused.0,
                         undo: undo_allowed,
                         refused: true,
+                        seq: 0,
                     },
                 },
             );
@@ -1446,6 +1452,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                 ),
                 undo: false,
                 refused: true,
+                seq: 0,
             });
             Then::Rebuild
         }
@@ -1461,6 +1468,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                 ),
                 undo: false,
                 refused: true,
+                seq: 0,
             });
             Then::Rebuild
         }
@@ -1471,6 +1479,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                 ),
                 undo: false,
                 refused: true,
+                seq: 0,
             });
             Then::Rebuild
         }
@@ -1581,9 +1590,15 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             ),
         }));
     }
+    if let Some(status) = entry.status.as_mut()
+        && status.seq == 0
+    {
+        status.seq = crate::kit::undo::next_status_seq();
+    }
     if let Some(status) = &entry.status {
         room.status_line = Some(wire::RoomStatusLine {
             sentence: status.sentence.clone(),
+            seq: status.seq,
             action_label: String::new(),
             action_selector_id: String::new(),
             refused: status.refused,
@@ -1677,6 +1692,7 @@ mod hue_tests {
                         sentence: "effect completed".to_owned(),
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },

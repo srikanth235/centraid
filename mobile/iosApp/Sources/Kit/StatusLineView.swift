@@ -25,6 +25,7 @@ struct StatusLineView: View {
         let sentence: String
         let action: String
         let kind: Centraid_Core_V1_StatusKind
+        let seq: UInt64
         let held: Bool
     }
 
@@ -34,6 +35,7 @@ struct StatusLineView: View {
                 sentence: status.sentence,
                 action: status.actionLabel,
                 kind: status.kind,
+                seq: status.seq,
                 held: sentenceFocused || verbFocused
             )) {
                 faded = false

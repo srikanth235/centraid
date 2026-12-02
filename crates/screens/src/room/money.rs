@@ -3639,6 +3639,7 @@ impl TxnForm {
                     sentence: words::txn_saved(EN),
                     undo: done.undo,
                     refused: false,
+                    seq: 0,
                 }),
                 ..Outcome::default()
             }
@@ -3672,6 +3673,7 @@ impl TxnForm {
                             sentence: words::txn_saved(EN),
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     }
@@ -4421,6 +4423,7 @@ impl RoomScreen for CsvImportRoom {
                                 sentence: summary.unwrap_or(done.sentence),
                                 undo: done.undo,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -4887,6 +4890,7 @@ impl RoomScreen for NewAccountForm {
                                 sentence: words::account_saved(EN),
                                 undo: done.undo,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -5278,6 +5282,7 @@ impl RoomScreen for CurrencyRoom {
                             sentence: words::currency_changed(EN),
                             undo: done.undo,
                             refused: false,
+                            seq: 0,
                         }),
                         ..Outcome::default()
                     },
@@ -5484,6 +5489,7 @@ impl RoomScreen for CheckpointForm {
                                 sentence: words::checkpoint_saved(EN),
                                 undo: done.undo,
                                 refused: false,
+                                seq: 0,
                             }),
                             ..Outcome::default()
                         }
@@ -5572,6 +5578,7 @@ impl RoomScreen for TrashAccountConfirm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -7249,6 +7256,7 @@ impl RoomScreen for CategoryMergeConfirm {
                         sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -7521,6 +7529,7 @@ impl RoomScreen for PurgeConfirm {
                         sentence: words::purged(EN),
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },
@@ -7570,6 +7579,7 @@ impl RoomScreen for EmptyTrashConfirm {
                         sentence: words::trash_emptied(EN),
                         undo: false,
                         refused: false,
+                        seq: 0,
                     }),
                     ..Outcome::default()
                 },

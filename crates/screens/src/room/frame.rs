@@ -206,6 +206,7 @@ impl Frame {
                 sel.on("status/undo", Handler::Undo)
             },
             refused,
+            seq: 0,
             kind: if refused || undo_label.is_empty() {
                 wire::StatusKind::Unspecified.into()
             } else {

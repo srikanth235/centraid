@@ -95,8 +95,17 @@ impl Handed {
     }
 }
 
+static STATUS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The next status-line sequence number: it only rises, so a view can tell two lines with the same
+/// words apart.
+pub(crate) fn next_status_seq() -> u64 {
+    STATUS_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
 fn plain(sentence: String) -> wire::StatusLine {
     wire::StatusLine {
+        seq: next_status_seq(),
         sentence,
         action_label: String::new(),
         refused: false,
@@ -113,6 +122,7 @@ impl Undo {
         Self {
             offer: Some(Offer::of(app, inverse)),
             line: Some(wire::StatusLine {
+                seq: next_status_seq(),
                 sentence: said,
                 action_label: shared::undo_label(locale),
                 refused: false,
@@ -127,6 +137,7 @@ impl Undo {
         Self {
             offer: None,
             line: Some(wire::StatusLine {
+                seq: next_status_seq(),
                 sentence: said,
                 action_label: String::new(),
                 refused: false,
@@ -220,6 +231,7 @@ impl Undo {
     pub fn refuse(&mut self, sentence: String) {
         self.offer = None;
         self.line = Some(wire::StatusLine {
+            seq: next_status_seq(),
             sentence,
             action_label: String::new(),
             refused: true,
@@ -405,6 +417,7 @@ impl Undo {
         } else {
             self.offer = offer;
             self.line = Some(wire::StatusLine {
+                seq: next_status_seq(),
                 sentence: said(ctx.locale()),
                 action_label: if self.offer.is_some() {
                     shared::undo_label(ctx.locale())
@@ -447,6 +460,7 @@ impl Undo {
         let locale = ctx.locale();
         self.offer = inverse.map(|inverse| Offer::of(app, inverse));
         self.line = Some(wire::StatusLine {
+            seq: next_status_seq(),
             sentence: said(locale),
             action_label: if self.offer.is_some() {
                 shared::undo_label(locale)
@@ -519,6 +533,30 @@ mod sealed_tests {
         let status = line.status().expect("its line is drawn");
         assert_eq!(status.sentence, "Made by Chat");
         assert!(status.action_label.is_empty() && !status.refused);
+    }
+
+    #[test]
+    fn two_identical_acts_make_two_lines_with_distinct_sequence_numbers() {
+        let say = || {
+            Undo::adopt(
+                Locale::En,
+                "notes".to_owned(),
+                wire::ActInverse::default(),
+                "Tag added".to_owned(),
+            )
+        };
+        let (first, second) = (say(), say());
+        let (a, b) = (
+            first.status().expect("line"),
+            second.status().expect("line"),
+        );
+        assert_eq!(a.sentence, b.sentence);
+        assert!(a.seq > 0 && b.seq > a.seq, "{} then {}", a.seq, b.seq);
+        assert_eq!(
+            first.status().expect("line").seq,
+            a.seq,
+            "a line keeps its number"
+        );
     }
 
     #[test]

@@ -156,6 +156,8 @@ message RoomStatusLine {
   string action_selector_id = 3;
   bool refused = 4;
   StatusKind kind = 5;
+  // As `StatusLine.seq`.
+  uint64 seq = 6;
 }
 
 message RoomSearch {

@@ -707,7 +707,7 @@ internal fun RoomStatusLineSlot(
     modifier: Modifier = Modifier,
 ) {
     if (line.sentence.isEmpty()) return
-    val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind)
+    val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
     AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Row(
         modifier
