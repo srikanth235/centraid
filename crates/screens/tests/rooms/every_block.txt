@@ -103,7 +103,7 @@ room app_place key="everything"
       mine "When am I seeing Ana?"
       answer "Lunch today."
         item "Lunch with Ana" meta="Today" app="calendar" label="Calendar" #chat/item
-      composer "Ask your vault" scope="All apps" note="Not yet."
+      composer "Ask your vault" note="Not yet."
     intro "Welcome" body="What this is."
       point "Apps" body="On this phone." sym="Grid"
       primary "Get started" #intro/start
