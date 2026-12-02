@@ -4417,6 +4417,22 @@
       "x": 5710,
       "y": 24000
     },
+    "PhotoDeleteChoice.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Photos, delete a camera roll photo (#1219)",
+      "w": 390,
+      "x": 9480,
+      "y": 1000
+    },
+    "PhotoDeleteChoiceDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Photos, delete a camera roll photo (#1219) · dark",
+      "w": 390,
+      "x": 9480,
+      "y": 1000
+    },
     "PhotoEditedCopy.dc.html": {
       "h": 844,
       "page": "light",
@@ -6555,6 +6571,8 @@
     "ReadableColumnDark.dc.html",
     "TrashPhotosConfirm.dc.html",
     "TrashPhotosConfirmDark.dc.html",
+    "PhotoDeleteChoice.dc.html",
+    "PhotoDeleteChoiceDark.dc.html",
     "TrashPhotosConfirmMany.dc.html",
     "TrashPhotosConfirmManyDark.dc.html",
     "TrashPhotosEmpty.dc.html",

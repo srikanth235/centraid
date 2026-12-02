@@ -1493,6 +1493,55 @@ pub fn releasable(
     })
 }
 
+/// The most hashes one `library_refs` request may name.
+pub const MAX_LIBRARY_REFS: usize = 200;
+
+/// **WHICH LIBRARY ITEMS HOLD THESE ORIGINALS** (`library_refs`, #1219). Every ledger row whose
+/// bytes live in the operating system's library under one of the hashes asked, whole library
+/// parts and nothing else: a read of the device state, no gateway.
+///
+/// # Errors
+/// [`CoreError::InvalidRequest`] for more than [`MAX_LIBRARY_REFS`] hashes or one that is not 32
+/// bytes; the ledger's refusal, or a vault that will not read.
+pub fn library_refs(
+    plane: &Plane,
+    vault: &Vault,
+    request: &wire::LibraryRefsRequest,
+) -> Result<wire::LibraryRefsResponse> {
+    if request.content_hashes.len() > MAX_LIBRARY_REFS {
+        return Err(CoreError::InvalidRequest {
+            detail: format!("a library refs request names at most {MAX_LIBRARY_REFS} hashes"),
+        });
+    }
+    let state = plane.state()?;
+    let files: BTreeMap<PlaintextHash, ContentFile> = content_files(vault)
+        .map_err(plane_error)?
+        .into_iter()
+        .filter(ContentFile::is_original)
+        .map(|file| (file.h, file))
+        .collect();
+    let mut items = Vec::new();
+    for raw in &request.content_hashes {
+        let hash = hash_of(raw)?;
+        for local in state.local_all(&hash).map_err(plane_error)? {
+            if local.source != LocalSource::Os {
+                continue;
+            }
+            let Some(os_ref) = local.os_ref.clone() else {
+                continue;
+            };
+            let file = files.get(&hash);
+            items.push(wire::Releasable {
+                content_hash: raw.clone(),
+                os_ref,
+                size: file.map_or(0, |file| file.len),
+                media_type: file.map(|file| file.media_type.clone()).unwrap_or_default(),
+            });
+        }
+    }
+    Ok(wire::LibraryRefsResponse { items })
+}
+
 /// **The library items the member deleted** (`released`). Their bytes are no
 /// longer on this phone: the ledger forgets them in the library, and a grid
 /// is told through the ordinary change event, so it draws them as fetchable.

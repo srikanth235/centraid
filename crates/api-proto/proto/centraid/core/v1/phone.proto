@@ -992,6 +992,21 @@ message LibraryAsset {
   bytes content_hash = 3;
 }
 
+// WHICH LIBRARY ITEMS HOLD THESE ORIGINALS ON THIS PHONE (#1219). A photograph taken from the
+// camera roll is deleted from the phone too only when the member says so, so the delete sheet asks
+// whether the library still holds the original. Read from the device state; nothing is dialled and
+// no gateway is asked: whether a backup holds it is `HeldWholeRequest`'s question.
+message LibraryRefsRequest {
+  // Each 32 raw bytes: the BLAKE3 of the whole plaintext. At most `MAX_LIBRARY_REFS` of them.
+  repeated bytes content_hashes = 1;
+}
+
+message LibraryRefsResponse {
+  // One item per library part that holds one of those hashes, in the order asked: a Live Photo's
+  // still and its film are two items under one library identifier.
+  repeated Releasable items = 1;
+}
+
 // THE LIBRARY ITEMS THE MEMBER DELETED, after the operating system's own
 // confirmation. The core records that their bytes are no longer on this phone
 // and announces the ordinary `RowsChanged`, so a grid draws them as fetchable.

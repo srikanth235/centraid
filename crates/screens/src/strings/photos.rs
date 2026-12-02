@@ -169,6 +169,11 @@ catalog! {
     plain unbacked_up_warning_one = ("This photo isn't backed up yet. No backup device can bring it back.", "This photo isn't backed up yet. No backup device can bring it back.");
     counted unbacked_up_warning_many = ("1 of these photos isn't backed up yet. No backup device can bring it back.", "{n} of these photos aren't backed up yet. No backup device can bring them back.");
     plain unbacked_up_empty_warning = ("Some photos in trash aren't backed up yet. No backup device can bring them back.", "Some photos in trash aren't backed up yet. No backup device can bring them back.");
+    counted delete_phone_title = ("Delete this photo?", "Delete {n} photos?");
+    plain delete_phone_body = ("It is in this phone's camera roll too. This phone asks you to confirm before it deletes there.", "It is in this phone's camera roll too. This phone asks you to confirm before it deletes there.");
+    plain delete_phone_both = ("Delete from Centraid and this phone", "Delete from Centraid and this phone");
+    plain delete_phone_only = ("Remove from Centraid only", "Remove from Centraid only");
+    plain delete_phone_failed = ("Could not delete from this phone. Nothing was removed.", "Could not delete from this phone. Nothing was removed.");
     counted purge_photos_title = ("Delete this photo forever?", "Delete {n} photos forever?");
     plain purge_goes_too = ("Captions, tags and album entries go too.", "Captions, tags and album entries go too.");
 
