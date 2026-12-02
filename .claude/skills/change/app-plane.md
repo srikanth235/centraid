@@ -463,12 +463,12 @@ The member turns a phone store on from the More of the app that owns it; the cor
 
 | Store (`system`) | Owner and row in its More | The shell reads | May ask the OS |
 | --- | --- | --- | --- |
-| `contacts` | People: "Follow Contacts" | the address book | on the member's tap |
-| `calendar` | Calendar: "Follow phone calendars" | the calendars, over a window | on the member's tap |
-| `reminders` | Reminders: "Follow phone reminders"; Android answers `UNAVAILABLE` and the row says so | iOS Reminders | on the member's tap |
-| `files` | Docs: "Follow a folder" | a folder the member picks (the picker is the ask) | the picker, on the member's tap |
-| `health` | Health: "Follow Health" | the health store, read permission only; windows and a cursor | on the member's tap |
-| `camera_roll` | Photos: "Follow camera roll" | the grant only (the camera-roll walk stays the pass service's) | on the member's tap |
+| `contacts` | People: "Connect Contacts" | the address book | on the member's tap |
+| `calendar` | Calendar: "Connect Calendar" | the calendars, over a window | on the member's tap |
+| `reminders` | Reminders: "Connect Reminders"; Android answers `UNAVAILABLE` and the row says so | iOS Reminders | on the member's tap |
+| `files` | Docs: "Connect a folder" | a folder the member picks (the picker is the ask) | the picker, on the member's tap |
+| `health` | Health: "Connect Health" ("Connect health data" on Android) | the health store, read permission only; windows and a cursor | on the member's tap |
+| `camera_roll` | Photos: "Connect Photos" | the grant only (the camera-roll walk stays the pass service's) | on the member's tap |
 
 The iOS and Android follow adapters are implemented. They request and read their supported stores only when asked, turn changes into `TRIGGER`s, and send results to the core; Android Reminders deliberately remains `UNAVAILABLE`. Physical permission prompts, OS store contents, background refresh, and real picker/grant behavior are still unverified on devices. Source code and fixture tests do not establish those OS flows.
 
@@ -489,7 +489,7 @@ The iOS and Android follow adapters are implemented. They request and read their
 3. **One ask in flight per store.** Triggers during it set one `queued` bit; the answer sends one more ask. A tap supersedes whatever is in flight. There is no clock: the machine is driven by triggers and answers, and tests count asks.
 4. **The cursor is the origin's.** For Health and camera-roll asks, Core reads the enrolled store origins with `entity.followed_stores`, then takes the cursor from the non-retired origin for this install (`device_id`). If there is no matching origin, the ask is complete. The answer's command input carries the new one in `origin.cursor` with this install's `device_id`, which Core sets itself, so it moves in the same commit as the records. A shell keeps none.
 5. **A stop never erases.** `follow.stop` per origin, then the habit goes; the rows the follow filled stay. Following again revives the same origin.
-6. **State is words from core.** The rows say "Following Contacts", "Contacts is off", "Only part of your phone's contacts was readable" from the same report the pass left (`Follower::report`); the room reloads when it changes (the `follow` watch, as the backup ledger's).
+6. **State is words from core.** The rows say "Contacts connected", "Contacts is off", "Only part of your phone's contacts was readable" from the same report the pass left (`Follower::report`); the room reloads when it changes (the `follow` watch, as the backup ledger's).
 
 **D13: the enrolment key.** `follow.<store>` (`contacts`, `calendar`, `reminders`, `files`, `health`, `camera_roll`): `{"v":1,"on":true,"chosen":[…]}` (`chosen` is Health's types), core-owned, in the device store beside the vault.
 

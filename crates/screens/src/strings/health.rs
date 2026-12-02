@@ -83,7 +83,7 @@ catalog! {
     plain connect_workouts = ("Each one: kind, time, distance", "Each one: kind, time, distance");
     plain connect_note = ("{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.", "{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.");
     plain connect_action = ("Connect to {store}", "Connect to {store}");
-    plain follow_health_note = ("Follow your phone's health store from this phone.", "Follow your phone's health store from this phone.");
+    plain follow_health_note = ("Connect your phone's health data to read it here.", "Connect your phone's health data to read it here.");
     plain export_title = ("Export health data", "Export health data");
     plain export_heading = ("Choose a kind", "Choose a kind");
     plain export_measurements = ("Daily measurements", "Daily measurements");
@@ -115,7 +115,7 @@ catalog! {
 
     plain workouts_title = ("Workouts", "Workouts");
     plain workouts_empty_title = ("No workouts yet", "No workouts yet");
-    plain workouts_empty_body = ("Log a workout or follow your phone's health store.", "Log a workout or follow your phone's health store.");
+    plain workouts_empty_body = ("Log a workout or connect your phone's health data.", "Log a workout or connect your phone's health data.");
     plain workout_add = ("Log workout", "Log workout");
     plain workout_edit = ("Edit workout", "Edit workout");
     plain workout_not_found = ("Workout not found.", "Workout not found.");

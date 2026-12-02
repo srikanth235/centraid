@@ -38,7 +38,7 @@ Six rulings sit behind the rooms and are not re-decided per screen: trash, casin
 | Band, trailing | the search key, id `band-search` on both shells; tapped, the field takes the band's place at the foot, focused and just over the keyboard, with a ✕ that closes search and brings the band back. An app with no search draws no key | a bar under the title, a More row, a header glyph, a place in the plate |
 | Band, zoom | a view of the same things (Photos' Years · Months · All) is a segmented control in the band; away while selecting | a chip, a toggle in More, a second floating bar |
 | Band, places | two to four places, then More | a filter |
-| More | an `OptionSheet` titled with the app's name, a tile, subtitle and chevron on each row, in the board's order: following (with the phone's permission state) first, the app's own rows, Import and Export, Trash, and the stop row last | Search, Sort, a filter |
+| More | an `OptionSheet` titled with the app's name, a tile, subtitle and chevron on each row, in the board's order: connect or connected (with the phone's permission state) first, the app's own rows, Import and Export, Trash, and the disconnect row last | Search, Sort, a filter |
 
 An app has one home. Calendar (`Calendar · Calendars · More`) and Reminders (`Reminders · More`) are two apps with a home each, and Tasks is not an app of its own: the tasks are Reminders'. Every band ends with More; a one-shot tool is never a band tab.
 

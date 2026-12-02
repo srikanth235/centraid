@@ -256,7 +256,7 @@ fn contacts(names: &[(&str, &str)]) -> serde_json::Value {
 
 fn people_enrolled(shell: &mut Shell<'_>) {
     shell.open("people");
-    shell.tap("Follow Contacts");
+    shell.tap("Connect Contacts");
     let asks = shell.pump();
     assert_eq!(asks.len(), 1);
     shell.answer(
@@ -273,9 +273,9 @@ fn a_tap_asks_the_phone_once_and_a_granted_read_is_followed_and_said() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("people");
-    assert!(shell.labels().contains(&"Follow Contacts".to_owned()));
+    assert!(shell.labels().contains(&"Connect Contacts".to_owned()));
 
-    shell.tap("Follow Contacts");
+    shell.tap("Connect Contacts");
     let asks = shell.pump();
     assert_eq!(asks.len(), 1, "one tap, one ask");
     assert!(
@@ -294,15 +294,11 @@ fn a_tap_asks_the_phone_once_and_a_granted_read_is_followed_and_said() {
     assert_eq!(shell.watches, [("contacts".to_owned(), true)]);
 
     assert!(
-        shell.labels().contains(&"Following Contacts".to_owned()),
+        shell.labels().contains(&"Contacts connected".to_owned()),
         "{:?}",
         shell.labels()
     );
-    assert!(
-        shell
-            .labels()
-            .contains(&"Stop following Contacts".to_owned())
-    );
+    assert!(shell.labels().contains(&"Disconnect Contacts".to_owned()));
     let status = shell
         .verb(wire::FollowVerb::Status, "contacts")
         .status
@@ -381,7 +377,7 @@ fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
     let handle = &handle;
     let mut shell = Shell::new(handle);
     shell.open("people");
-    shell.tap("Follow Contacts");
+    shell.tap("Connect Contacts");
     let asks = shell.pump();
     shell.answer(
         &asks[0],
@@ -397,7 +393,7 @@ fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
         "a refusal is undone in Settings: {labels:?}"
     );
     assert!(
-        !labels.contains(&"Follow Contacts".to_owned()),
+        !labels.contains(&"Connect Contacts".to_owned()),
         "the phone will not ask again, so nothing offers to: {labels:?}"
     );
     let reads = shell.reads;
@@ -550,10 +546,10 @@ fn stopping_keeps_what_was_read_forgets_the_enrolment_and_ends_passes() {
     let mut shell = Shell::new(&handle);
     people_enrolled(&mut shell);
 
-    shell.tap("Stop following Contacts");
+    shell.tap("Disconnect Contacts");
     let sheet = shell.rendered();
     assert!(
-        sheet.contains("Stop following Contacts?") && sheet.contains("What it already added stays"),
+        sheet.contains("Disconnect Contacts?") && sheet.contains("What’s here stays"),
         "a stop asks first, in words that say nothing is deleted:\n{sheet}"
     );
     assert!(
@@ -572,12 +568,12 @@ fn stopping_keeps_what_was_read_forgets_the_enrolment_and_ends_passes() {
             .enrolled,
         "cancel stops nothing"
     );
-    shell.tap("Stop following Contacts");
+    shell.tap("Disconnect Contacts");
     shell.tap_id("confirm/yes");
     shell.pump();
     assert_eq!(shell.watches.last(), Some(&("contacts".to_owned(), false)));
     assert!(
-        shell.labels().contains(&"Follow Contacts".to_owned()),
+        shell.labels().contains(&"Connect Contacts".to_owned()),
         "{:?}",
         shell.labels()
     );
@@ -600,7 +596,7 @@ fn health_resumes_from_the_cursor_the_origin_holds_and_never_asks_in_a_pass() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Follow Health");
+    shell.tap("Connect Health");
     let first = shell.pump().remove(0);
     assert!(
         read_of(&first).ask_permission && read_of(&first).cursor.is_empty(),
@@ -642,7 +638,7 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Follow Health");
+    shell.tap("Connect Health");
     let ask = shell.pump().remove(0);
     let done = shell.answer(
         &ask,
@@ -691,7 +687,7 @@ fn reminders_that_the_phone_does_not_have_say_so_and_are_never_read() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("reminders");
-    shell.tap("Follow Reminders");
+    shell.tap("Connect Reminders");
     let asks = shell.pump();
     shell.answer(
         &asks[0],
@@ -715,12 +711,12 @@ fn the_more_sheet_of_each_owning_app_offers_its_store() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     for (key, row) in [
-        ("people", "Follow Contacts"),
-        ("calendar", "Follow Calendars"),
-        ("reminders", "Follow Reminders"),
-        ("docs", "Follow a folder"),
-        ("health", "Follow Health"),
-        ("photos", "Follow Camera roll"),
+        ("people", "Connect Contacts"),
+        ("calendar", "Connect Calendar"),
+        ("reminders", "Connect Reminders"),
+        ("docs", "Connect a folder"),
+        ("health", "Connect Health"),
+        ("photos", "Connect Photos"),
     ] {
         shell.open(key);
         assert!(
@@ -738,7 +734,7 @@ fn a_followed_folder_is_stopped_from_its_page_and_its_grant_is_released() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("docs");
-    shell.tap("Follow a folder");
+    shell.tap("Connect a folder");
     let ask = shell.pump().remove(0);
     assert!(
         read_of(&ask).ask_permission,
