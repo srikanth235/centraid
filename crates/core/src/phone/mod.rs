@@ -1359,6 +1359,18 @@ fn item_of(os_ref: &str) -> &str {
     os_ref.split('#').next().unwrap_or(os_ref)
 }
 
+/// How long a photograph stays on the phone whatever the backup holds: the full photo opens from a
+/// backup device only while one is reachable, so the newest month is not offered.
+pub const RECENT_PHOTO_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Whether a file made at `created_at` (as the vault stores it) is inside [`RECENT_PHOTO_MS`] of
+/// `now`. A date that cannot be read is not recent.
+fn is_recent(created_at: &str, now: u64) -> bool {
+    centraid_vault::clock::parse_iso_ms(created_at)
+        .and_then(|made| u64::try_from(made).ok())
+        .is_some_and(|made| now.saturating_sub(made) < RECENT_PHOTO_MS)
+}
+
 /// **The originals a member may delete from the library** (`releasable`, the
 /// root's rulings A19 and A20). See `ReleasableRequest` for the rule; the
 /// kept albums are `<stem>.keep-originals.json` (`crate::originals`).
@@ -1404,6 +1416,7 @@ pub fn releasable(
             *holders.entry(h).or_default() += 1;
         }
     }
+    let now = now_ms();
     let kept_albums = crate::originals::KeptAlbums::read(vault_file)?.album_ids;
     let kept = centraid_vault::originals::kept_hashes(vault, &kept_albums)?;
     let files: BTreeMap<PlaintextHash, ContentFile> = content_files(vault)
@@ -1439,6 +1452,7 @@ pub fn releasable(
             // confirmed tree would, deleted from the library and lost with the phone, come back
             // nowhere. `oroot` is only ever confirmed at a root whose records were.
             let safe = !local.edited
+                && !is_recent(&file.created_at, now)
                 && !kept.contains(&local.hash.to_hex())
                 && fed > 0
                 && holders.get(&file.h).copied().unwrap_or(0) == fed;
@@ -1845,5 +1859,26 @@ mod refresh_tests {
                 .count(),
             super::ADDRESS_CAP - 2
         );
+    }
+}
+
+#[cfg(test)]
+mod recent_photo_tests {
+    use super::{RECENT_PHOTO_MS, is_recent};
+
+    const NOW: u64 = 1_800_000_000_000;
+
+    fn iso(ms: u64) -> String {
+        centraid_vault::clock::format_iso_ms(i64::try_from(ms).unwrap())
+    }
+
+    #[test]
+    fn a_photo_inside_thirty_days_is_recent_and_older_or_undated_ones_are_not() {
+        assert!(is_recent(&iso(NOW - 1), NOW));
+        assert!(is_recent(&iso(NOW - RECENT_PHOTO_MS + 1), NOW));
+        assert!(!is_recent(&iso(NOW - RECENT_PHOTO_MS), NOW));
+        assert!(!is_recent(&iso(NOW - 2 * RECENT_PHOTO_MS), NOW));
+        assert!(!is_recent("", NOW));
+        assert!(!is_recent("not a date", NOW));
     }
 }

@@ -157,7 +157,7 @@ catalog! {
     plain camera_roll_note = ("Camera roll following runs on this phone.", "Camera roll following runs on this phone.");
 
     plain free_up_space_title = ("Free up space", "Free up space");
-    plain free_up_space_eligibility = ("Only backed-up photos not kept in an album are eligible.", "Only backed-up photos not kept in an album are eligible.");
+    plain free_up_space_eligibility = ("Only backed-up photos older than 30 days and not kept in an album are eligible. A full photo opens when a backup device is reachable.", "Only backed-up photos older than 30 days and not kept in an album are eligible. A full photo opens when a backup device is reachable.");
     plain free_up_space_batch = ("{count}, {size} in this review batch", "{count}, {size} in this review batch");
     plain free_up_space_empty = ("No photos are ready to free up.", "No photos are ready to free up.");
     plain free_up_space_review = ("Review the next eligible photos", "Review the next eligible photos");
