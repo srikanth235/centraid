@@ -480,11 +480,29 @@ impl RoomScreen for LockerItemsRoom {
                 (Some(persisted), latest) => format!("{persisted}\n{latest}"),
                 (None, latest) => latest.to_owned(),
             };
+            let (wall_body, wall_unlock, wall_icon) = match b.door.biometry().as_str() {
+                "fingerprint" | "touch" => (
+                    words::wall_body_fingerprint(EN),
+                    words::wall_unlock_fingerprint(EN),
+                    "Fingerprint",
+                ),
+                "optic" => (
+                    words::wall_body_optic(EN),
+                    words::wall_unlock_optic(EN),
+                    "ScanFace",
+                ),
+                "passcode" => (
+                    words::wall_body_passcode(EN),
+                    words::wall_unlock_passcode(EN),
+                    "Lock",
+                ),
+                _ => (words::wall_body(EN), words::wall_unlock(EN), "ScanFace"),
+            };
             let unlock = blocks::action(
                 &mut b.sel,
                 "wall/unlock",
-                &words::wall_unlock(EN),
-                "ScanFace",
+                &wall_unlock,
+                wall_icon,
                 Handler::Tag("locker:unlock".to_owned()),
             );
             let first_use = !first::holds(b, "locker_item");
@@ -504,7 +522,7 @@ impl RoomScreen for LockerItemsRoom {
             } else {
                 blocks::wall(
                     &words::wall_title(EN),
-                    &words::wall_body(EN),
+                    &wall_body,
                     &words::wall_relock(EN),
                     unlock,
                     &failure,

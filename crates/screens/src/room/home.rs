@@ -37,11 +37,13 @@ const EN: Locale = Locale::En;
 const DAY_EVENTS: usize = 2;
 /// How many owed titles a reminders widget lists.
 const DUE_TITLES: usize = 3;
+/// How many past years On this day looks back.
+const ON_THIS_DAY_YEARS: i32 = 30;
 /// The newest photographs a mosaic draws: the board's five.
 const PHOTO_CELLS: usize = 5;
 /// The stores whose tile opens the app's first-open page, where the access request is the page's
 /// own button (ruled 2026-11-30), instead of asking the OS from Home.
-const FIRST_OPEN_STORES: [&str; 3] = ["calendar", "people", "health"];
+const FIRST_OPEN_STORES: [&str; 5] = ["calendar", "people", "health", "photos", "reminders"];
 const BACKUP_TABLES: [&str; 2] = ["backup", "blob"];
 
 #[must_use]
@@ -245,10 +247,11 @@ impl Home {
         }
         // WHAT IS STILL TO COME on the day, or still running: an event over by now is not drawn.
         let now = now_minute_of(&b.door.now_local());
-        let coming: Vec<&calendar::WidgetEvent> = today
+        let mut coming: Vec<&calendar::WidgetEvent> = today
             .iter()
             .filter(|event| event.all_day || event.ends_minute > now)
             .collect();
+        coming.sort_by_key(|event| !event.all_day);
         let rest = coming.len().saturating_sub(DAY_EVENTS);
         let foot = if coming.is_empty() {
             if today.is_empty() {
@@ -270,7 +273,7 @@ impl Home {
             .map(|event| wire::RoomWidgetEvent {
                 title: event.title.clone(),
                 span: if event.all_day {
-                    shared::all_day(EN)
+                    String::new()
                 } else if event.to.is_empty() {
                     event.from.clone()
                 } else {
@@ -421,29 +424,36 @@ impl Home {
     /// The newest year before this one with photographs taken on today's date, among the newest
     /// page of the library: its year and up to [`PHOTO_CELLS`] of them.
     fn on_this_day(&self, b: &mut Build<'_>) -> Option<(String, Vec<(String, String)>)> {
+        const DAY_MS: i64 = 86_400_000;
         let today = b.door.today();
-        let (this_year, month_day) = (today.get(..4)?, today.get(5..10)?);
-        let page = b.run(&photo_reads::BY_TAKEN, &Args::new()).ok()?;
-        let mut year = None;
-        let mut found = Vec::new();
-        for photo in page.rows {
-            let Some(taken) = photo.taken_at.as_deref() else {
+        let this_year: i32 = today.get(..4)?.parse().ok()?;
+        let month_day = today.get(5..10)?.to_owned();
+        for year in (this_year - ON_THIS_DAY_YEARS..this_year).rev() {
+            let Some(epoch_day) = crate::kit::civil::epoch_day_of(&format!("{year}-{month_day}"))
+            else {
                 continue;
             };
-            let local = b.door.wall_time(taken).unwrap_or_else(|| taken.to_owned());
-            let (Some(y), Some(md)) = (local.get(..4), local.get(5..10)) else {
-                continue;
-            };
-            if md != month_day || y >= this_year || year.as_deref().is_some_and(|held| held != y) {
-                continue;
-            }
-            year = Some(y.to_owned());
-            found.push((photo.id, photo.title));
-            if found.len() == PHOTO_CELLS {
-                break;
+            let args = Args::new()
+                .int("from", (epoch_day - 1) * DAY_MS)
+                .int("to", (epoch_day + 2) * DAY_MS);
+            let page = b.run(&photo_reads::TAKEN_BETWEEN, &args).ok()?;
+            let found: Vec<(String, String)> = page
+                .rows
+                .into_iter()
+                .filter(|photo| {
+                    photo.taken_at.as_deref().is_some_and(|taken| {
+                        let local = b.door.wall_time(taken).unwrap_or_else(|| taken.to_owned());
+                        local.get(..4) == Some(&year.to_string()) && local.get(5..10) == Some(&month_day)
+                    })
+                })
+                .take(PHOTO_CELLS)
+                .map(|photo| (photo.id, photo.title))
+                .collect();
+            if !found.is_empty() {
+                return Some((year.to_string(), found));
             }
         }
-        year.map(|year| (year, found))
+        None
     }
 
     fn money_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {

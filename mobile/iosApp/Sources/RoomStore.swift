@@ -330,6 +330,7 @@ final class RoomStore: ObservableObject {
         open.platform = "ios"
         open.timeZone = TimeZone.current.identifier
         open.photoDeleteSupported = Self.photoDeleteSupported
+        open.biometry = Self.biometry
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
@@ -346,9 +347,24 @@ final class RoomStore: ObservableObject {
         open.platform = "ios"
         open.timeZone = TimeZone.current.identifier
         open.photoDeleteSupported = Self.photoDeleteSupported
+        open.biometry = Self.biometry
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
+    }
+
+    private static var biometry: String {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+            return "passcode"
+        }
+        switch context.biometryType {
+        case .faceID: return "face"
+        case .touchID: return "fingerprint"
+        case .opticID: return "optic"
+        default: return "passcode"
+        }
     }
 
     private static var photoDeleteSupported: Bool {

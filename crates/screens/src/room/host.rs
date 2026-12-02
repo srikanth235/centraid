@@ -38,6 +38,7 @@ pub struct RoomRuntime {
     last: Mutex<Option<UndoRecord>>,
     vault: Mutex<Option<VaultBinding>>,
     platform: Mutex<String>,
+    biometry: Mutex<String>,
     photo_delete_supported: AtomicBool,
     time_zone: Mutex<Option<String>>,
     facts: Mutex<Option<wire::RoomDeviceFacts>>,
@@ -61,6 +62,7 @@ impl RoomRuntime {
             last: Mutex::new(None),
             vault: Mutex::new(None),
             platform: Mutex::new(String::new()),
+            biometry: Mutex::new(String::new()),
             photo_delete_supported: AtomicBool::new(false),
             time_zone: Mutex::new(None),
             facts: Mutex::new(None),
@@ -360,6 +362,19 @@ impl Door for CtxDoor<'_> {
 
     fn photo_delete_supported(&self) -> bool {
         self.runtime.photo_delete_supported.load(Ordering::Acquire)
+    }
+
+    fn biometry(&self) -> String {
+        let told = self
+            .runtime
+            .biometry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if told.is_empty() {
+            "face".to_owned()
+        } else {
+            told.clone()
+        }
     }
 
     fn time_zone(&self) -> Option<centraid_vault::time::FireZone> {
@@ -1097,6 +1112,11 @@ impl RoomHost for RoomRuntime {
                         matches!(open.platform.as_str(), "ios" | "android")
                             && open.photo_delete_supported,
                         Ordering::Release,
+                    );
+                }
+                if !open.biometry.is_empty() {
+                    open.biometry.clone_into(
+                        &mut self.biometry.lock().unwrap_or_else(PoisonError::into_inner),
                     );
                 }
                 if !open.time_zone.is_empty() {

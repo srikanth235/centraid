@@ -75,6 +75,11 @@ pub trait Door {
         false
     }
 
+    /// What the phone unlocks with (`face`, `fingerprint`, `optic`, `passcode`); an unknown shell says `face`.
+    fn biometry(&self) -> String {
+        "face".to_owned()
+    }
+
     /// Run `act` as one commit.
     ///
     /// # Errors

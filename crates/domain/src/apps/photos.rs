@@ -305,6 +305,26 @@ pub const BY_TAKEN: Read<PhotoTile> = read(
     PhotoTile::of,
 );
 
+pub const TAKEN_BETWEEN: Read<PhotoTile> = read(
+    ReadDecl {
+        name: "photos.taken_between",
+        shape: Shape::PagedList,
+        sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
+                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+              FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
+              WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND p.taken_at IS NOT NULL \
+                AND p.effective_at >= :from AND p.effective_at < :to \
+                AND (p.effective_at, p.id) < (:a, :b) \
+              ORDER BY p.effective_at DESC, p.id DESC LIMIT :n",
+        params: &[param("from", ParamTy::Int), param("to", ParamTy::Int)],
+        reads: &["photo", "entity"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    PhotoTile::of,
+);
+
 pub const BY_FORM: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.by_form",
@@ -706,6 +726,7 @@ pub const READS: &[ReadDecl] = &[
     LIBRARY.decl,
     LIBRARY_GRID.decl,
     BY_TAKEN.decl,
+    TAKEN_BETWEEN.decl,
     BY_FORM.decl,
     STARRED.decl,
     ARCHIVED.decl,

@@ -134,6 +134,7 @@ internal class RoomClient internal constructor(
                                 platform = PLATFORM,
                                 time_zone = ZoneId.systemDefault().id,
                                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
+                                biometry = biometry,
                             ),
                         ),
                     ),
@@ -339,6 +340,7 @@ internal class RoomClient internal constructor(
                 platform = PLATFORM,
                 time_zone = ZoneId.systemDefault().id,
                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
+                biometry = biometry,
                 owner_vault_id = ownerVaultId,
             ),
         )
@@ -641,6 +643,9 @@ internal class RoomClient internal constructor(
 
     companion object {
         const val PLATFORM: String = "android"
+
+        @Volatile
+        var biometry: String = ""
         const val DEFAULT_TAB: String = "home"
         const val CHAT_TAB: String = "chat"
         const val APPEARANCE_KEY: String = "settings.appearance"

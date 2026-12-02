@@ -23,8 +23,10 @@ import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import dev.centraid.android.kit.ClipboardDeadline
 import dev.centraid.android.kit.KitWords
+import dev.centraid.android.kit.OwnerPrompt
 import dev.centraid.android.notify.Notify
 import dev.centraid.android.notify.NotifyTaps
+import dev.centraid.android.room.RoomClient
 import dev.centraid.android.screens.RustRoot
 import dev.centraid.android.screens.words.VaultDamagedScreen
 import dev.centraid.android.session.AppSession
@@ -102,6 +104,7 @@ public class MainActivity : FragmentActivity() {
         // EDGE TO EDGE: the page ground is the emitted `bg` and reaches the notch; the insets are paid
         // back by `safeDrawingPadding` below, the only place this shell knows a system bar exists.
         enableEdgeToEdge()
+        RoomClient.biometry = OwnerPrompt.biometryWord(this)
         // Demo databases are developer fixtures, never content in a member's vault. Release may
         // have been built from a checkout that contains ignored local fixture assets.
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {

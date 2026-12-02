@@ -1647,6 +1647,9 @@ message RoomOpen {
   // True only when this shell version can perform and confirm photo-library
   // deletion. Empty/default is false so unknown platforms fail closed.
   bool photo_delete_supported = 8;
+  // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic` or `passcode`.
+  // Locker's wall words follow it. Empty keeps the last one told.
+  string biometry = 9;
 }
 
 message RoomSend {

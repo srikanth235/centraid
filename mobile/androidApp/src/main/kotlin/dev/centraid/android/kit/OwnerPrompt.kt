@@ -74,6 +74,13 @@ internal object OwnerPrompt {
         return available to biometry
     }
 
+    /** What this phone unlocks with, in the word Rust words the Locker wall by. */
+    fun biometryWord(context: Context): String = when (capability(context).second) {
+        Biometry.BIOMETRY_FACE -> "face"
+        Biometry.BIOMETRY_FINGERPRINT -> "fingerprint"
+        else -> "passcode"
+    }
+
     /**
      * THE EFFECT'S ANSWER. `ask` false only reports what the phone can do; true
      * raises the prompt once and answers its terminal outcome. A single

@@ -14,6 +14,12 @@ catalog! {
     plain wall_relock = ("Locker relocks when the app goes to the background.", "Locker relocks when the app goes to the background.");
     plain wall_reason = ("Confirm it's you to view your saved items.", "Confirm it's you to view your saved items.");
     plain wall_unlock = ("Unlock with your face", "Unlock with your face");
+    plain wall_body_fingerprint = ("Items stay hidden until you unlock with your fingerprint.", "Items stay hidden until you unlock with your fingerprint.");
+    plain wall_unlock_fingerprint = ("Unlock with your fingerprint", "Unlock with your fingerprint");
+    plain wall_body_optic = ("Items stay hidden until you unlock with Optic ID.", "Items stay hidden until you unlock with Optic ID.");
+    plain wall_unlock_optic = ("Unlock with Optic ID", "Unlock with Optic ID");
+    plain wall_body_passcode = ("Items stay hidden until you unlock with your passcode.", "Items stay hidden until you unlock with your passcode.");
+    plain wall_unlock_passcode = ("Unlock with your passcode", "Unlock with your passcode");
     plain unlocked_subtitle = ("Unlocked · locks after 5 minutes idle", "Unlocked · locks after 5 minutes idle");
     plain locked_subtitle = ("Locked", "Locked");
     plain lock_action = ("Lock", "Lock");
