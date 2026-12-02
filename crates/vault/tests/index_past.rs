@@ -38,32 +38,33 @@ fn plant_item(vault: &Vault) -> (String, String, String) {
     let id = mint(vault);
     let (username, planted) = (mint(vault), mint(vault));
     let now = vault.clock().now_text();
+    let now_ms = centraid_vault::clock::parse_iso_ms(&now).expect("an instant");
     vault
         .commit(|tx| {
             tx.set_producer("test.locker");
             tx.insert_entity(&id, Kind::LockerItem, "Bank login", &now)?;
             let c = tx.connection();
-            c.execute("INSERT INTO locker_item (id, type) VALUES (?1, 'login')", [&id])?;
-            c.execute("INSERT INTO locker_key (key_id, created_at) VALUES ('k1', ?1)", [&now])?;
+            c.execute("INSERT INTO locker_item (id, type) VALUES (?1, 'login')", [common::bind_param(&id)])?;
+            c.execute("INSERT INTO locker_key (key_id, created_at) VALUES ('k1', ?1)", [now_ms])?;
             let field = |fid: &str, key: Option<&str>, kind: &str, label: &str, text: Option<&str>, sealed: Option<&str>, pos: f64| {
                 c.execute(
                     "INSERT INTO locker_item_field
-                       (id, item_id, field_key, single, label, kind, value_text, value_sealed, key_id, value_set_at, position, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+                       (id, item_id, item_type, field_key, single, label, kind, value_text, value_sealed, key_id, value_set_at, position, created_at, updated_at)
+                     VALUES (?1, ?2, 'login', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
                     rusqlite::params![
-                        fid, id, key, i64::from(key.is_some()), label, kind, text, sealed,
-                        sealed.map(|_| "k1"), sealed.map(|_| now.clone()), pos, now
+                        common::bind_param(fid), common::bind_param(&id), key, i64::from(key.is_some()), label, kind, text, sealed,
+                        sealed.map(|_| "k1"), sealed.map(|_| now_ms), pos, now_ms
                     ],
                 )
             };
             field(&username, Some("username"), "text", "Username", Some("lovelace@example.test"), None, 1.0)?;
             field(&mint(vault), Some("password"), "sealed", "Password", None, Some(CIPHER), 2.0)?;
-            field(&mint(vault), Some("totp"), "otp", "Code", None, Some(CIPHER), 3.0)?;
+            field(&mint(vault), Some("otp_seed"), "otp", "Code", None, Some(CIPHER), 3.0)?;
             field(&planted, None, "text", "Notes", Some(CIPHER), None, 4.0)?;
             c.execute(
                 "INSERT INTO locker_item_passkey (id, item_id, rp_id, private_key, key_id, created_at, updated_at)
                  VALUES (?1, ?2, 'accounts.passkeysite.test', ?3, 'k1', ?4, ?4)",
-                rusqlite::params![mint(vault), id, CIPHER, now],
+                rusqlite::params![common::bind_param(&mint(vault)), common::bind_param(&id), CIPHER, now_ms],
             )?;
             Ok(())
         })
@@ -130,7 +131,7 @@ fn what_a_locker_item_said_before_is_found_in_the_past_and_a_trashed_item_has_no
                 tx.set_producer(format!("test.edit.{n}"));
                 tx.connection().execute(
                     "UPDATE locker_item_field SET value_text = ?2 WHERE id = ?1",
-                    rusqlite::params![username, address],
+                    rusqlite::params![common::bind_param(&username), address],
                 )?;
                 Ok(())
             })
