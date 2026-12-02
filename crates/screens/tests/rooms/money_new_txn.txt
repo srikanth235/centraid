@@ -1,6 +1,7 @@
 room editor key="money/new"
   header title="New transaction"
   ready
+    row #new/import "Import statement" meta="CSV, OFX or QFX"
     form
       money #field/amount "Amount" "$0.00" minor=0 currency="USD" exponent=2 required focused
       choice #field/direction "Direction"

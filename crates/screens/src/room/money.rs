@@ -1125,8 +1125,8 @@ impl RoomScreen for ActivityRoom {
                 "key/add",
                 wire::RoomKeyRole::Add,
                 "Plus",
-                &words::empty_action(EN),
-                Handler::Open(IMPORT_CSV.to_owned()),
+                &words::add_txn(EN),
+                Handler::Open(NEW_TXN.to_owned()),
             )
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
 
@@ -3384,9 +3384,23 @@ impl RoomScreen for TxnForm {
             save,
         );
 
+        let mut content = Vec::new();
+        if self.editing_id.is_none() {
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "new/import",
+                    &words::more_import_csv(EN),
+                    Handler::Open(IMPORT_CSV.to_owned()),
+                )
+                .meta(&words::more_import_meta(EN))
+                .into_block(),
+            );
+        }
+        content.push(form_block);
         room(wire::RoomKind::Editor, &self.key())
             .title(&title)
-            .ready(vec![form_block])
+            .ready(content)
             .build()
     }
 
