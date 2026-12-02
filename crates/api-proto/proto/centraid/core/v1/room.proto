@@ -227,6 +227,7 @@ message RoomBlock {
     RoomPhotoCrop photo_crop = 81;
     RoomNotice notice = 82;
     RoomDocCards doc_cards = 83;
+    RoomActions actions = 84;
   }
 }
 
@@ -487,6 +488,11 @@ message RoomLockerCode {
   string a11y_label = 8;
 }
 
+// A page's closing verbs as outline pills side by side, a destructive one in red (Health's workout: Share, Move to trash).
+message RoomActions {
+  repeated RoomAction actions = 1;
+}
+
 message RoomAction {
   string selector_id = 1;
   string label = 2;
@@ -622,6 +628,10 @@ message RoomRow {
   bool starred = 62;
   // `chips` sit in the meta line after its words instead of under the trailing value (Money's "No category").
   bool chips_inline = 63;
+  // While the room is selecting: a round box leads the row, filled with a tick when `selected`. A selected row draws no trailing tick.
+  bool picking = 64;
+  // A closing run of the meta line drawn in the app's colour after " · " (People's "Birthday in 5 days").
+  string meta_accent = 65;
 }
 
 message RoomSection {
@@ -652,6 +662,8 @@ enum RoomSectionStyle {
 }
 
 message RoomHero {
+  // Left-aligned, the chips above the title (Health's workout).
+  bool leading = 8;
   string title = 1;
   string noun = 2;
   RoomMark mark = 3;
@@ -878,8 +890,11 @@ message RoomFigure {
   repeated RoomShare segments = 23;
   // The value is drawn in the monospace face (an amount on a bank's own terms).
   bool mono = 24;
-  // No card around the figure: it sits on the page (Health's metric).
+  // No card around the figure: it sits on the page, its label in small caps (Health's metric).
   bool bare = 25;
+  // One more line under the caption, in its own tone ("1,100 above your typical day" in green).
+  string note = 26;
+  RoomTone note_tone = 27;
 }
 
 message RoomFigurePart {

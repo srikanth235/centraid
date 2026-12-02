@@ -51,6 +51,7 @@ fn arm(block: &wire::RoomBlock) -> &'static str {
         B::CategoryGrid(_) => "category_grid",
         B::LockerCode(_) => "locker_code",
         B::ChatThread(_) => "chat_thread",
+        B::Actions(_) => "actions",
     }
 }
 
@@ -291,6 +292,16 @@ fn everything() -> (wire::Room, Sel) {
                 .into_block(),
         ])
         .into_block();
+    let pills = blocks::action_pills(vec![
+        blocks::action(s, "pill/share", "Share", "", Handler::Tag("share".into())),
+        blocks::destructive(
+            s,
+            "pill/trash",
+            "Move to trash",
+            "",
+            Handler::Tag("trash".into()),
+        ),
+    ]);
     let marked = blocks::marked_prose(
         "Over the last 30 days you walked 12% more than the 30 days before.",
         "12% more",
@@ -673,6 +684,7 @@ fn everything() -> (wire::Room, Sel) {
             card_section,
             prose,
             marked,
+            pills,
             media,
             progress,
             empty,
@@ -729,7 +741,7 @@ fn every_block_has_a_builder_and_each_selector_is_claimed_once() {
         panic!("ready");
     };
     walk(&ready.blocks, &mut seen);
-    assert_eq!(seen.len(), 37, "32 blocks and 5 canvases: {seen:?}");
+    assert_eq!(seen.len(), 38, "33 blocks and 5 canvases: {seen:?}");
     let map = sel.finish().expect("a finished map");
     assert!(map.knows("row/1") && map.get("row/1").is_some());
     assert!(

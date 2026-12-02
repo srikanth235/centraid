@@ -563,6 +563,8 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ("chevron", flag(row.chevron)),
             ("starred", flag(row.starred)),
             ("chips_inline", flag(row.chips_inline)),
+            ("picking", flag(row.picking)),
+            ("meta_accent", q(&row.meta_accent)),
             ("menu_key", flag(row.menu_key)),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
@@ -595,6 +597,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("noun", q(&hero.noun)),
                     ("mark", mark_of(hero.mark.as_ref())),
                     ("chips", chips_of(&hero.chips)),
+                    ("leading", set(hero.leading)),
                 ],
             );
             for line in &hero.lines {
@@ -672,6 +675,15 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("pace", figure.pace_bp.map(num).unwrap_or_default()),
                     ("mono", set(figure.mono)),
                     ("bare", set(figure.bare)),
+                    ("note", q(&figure.note)),
+                    (
+                        "note_tone",
+                        if figure.note.is_empty() {
+                            String::new()
+                        } else {
+                            tone(figure.note_tone)
+                        },
+                    ),
                 ],
             );
             for part in &figure.value_parts {
@@ -873,6 +885,12 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             );
             if let Some(add) = &tags.add {
                 action_of(out, depth + 1, "add", add);
+            }
+        }
+        B::Actions(pills) => {
+            out.line(depth, "actions", &[]);
+            for action in &pills.actions {
+                action_of(out, depth + 1, "pill", action);
             }
         }
         B::DocCards(cards) => {

@@ -235,6 +235,12 @@ impl Hero {
     }
 
     #[must_use]
+    pub fn leading(mut self) -> Self {
+        self.0.leading = true;
+        self
+    }
+
+    #[must_use]
     pub fn primary(mut self, action: wire::RoomAction) -> Self {
         self.0.primary = Some(action);
         self
@@ -362,6 +368,21 @@ impl Row {
     #[must_use]
     pub fn toggle(mut self, on: bool) -> Self {
         self.0.toggle = Some(wire::RoomToggle { on });
+        self
+    }
+
+    /// The meta line ends in a run drawn in the app's colour.
+    #[must_use]
+    pub fn meta_accent(mut self, run: &str) -> Self {
+        self.0.meta_accent = run.to_owned();
+        self
+    }
+
+    /// The room is selecting: a round box leads the row, ticked when `selected`.
+    #[must_use]
+    pub fn picking(mut self, selected: bool) -> Self {
+        self.0.picking = true;
+        self.0.selected = selected;
         self
     }
 
@@ -791,6 +812,12 @@ pub fn tags(
         add,
         a11y_label: a11y_label.to_owned(),
     }))
+}
+
+/// A page's closing verbs as outline pills side by side.
+#[must_use]
+pub fn action_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions { actions }))
 }
 
 /// Documents as cards, three to a row (Docs' Recents).

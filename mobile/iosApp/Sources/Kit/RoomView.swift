@@ -86,6 +86,17 @@ struct RoomView: View {
 
     /// What scrolls at the head of the content: Home's lockup, or a pushed page's title and scope
     /// line. In the scroll so a large text size never pins it over the page.
+    private var selecting: Bool {
+        room.hasSelection && room.selection.on && !room.selection.doneSelectorID.isEmpty
+    }
+
+    /// The header as drawn: while selecting, the count takes the subtitle's place under the title.
+    private var shownHeader: Centraid_Core_V1_RoomHeader {
+        var header = room.header
+        if selecting, !room.selection.label.isEmpty { header.subtitle = room.selection.label }
+        return header
+    }
+
     private var contentHead: AnyView? {
         if lockedUp {
             return AnyView(RoomLockupBar(header: room.header, onTap: callbacks.tap))
@@ -93,12 +104,12 @@ struct RoomView: View {
         guard titleInContent else { return nil }
         let title = heroFirst ? "" : room.header.title
         let chip = room.header.filter.hasChip
-        guard !title.isEmpty || !room.header.subtitle.isEmpty || chip else { return nil }
+        guard !title.isEmpty || !shownHeader.subtitle.isEmpty || chip else { return nil }
         return AnyView(
             VStack(alignment: .leading, spacing: 0) {
                 KitHeader(title: title)
-                if !room.header.subtitle.isEmpty {
-                    RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
+                if !shownHeader.subtitle.isEmpty {
+                    RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                 }
                 if chip {
                     RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
@@ -163,8 +174,8 @@ struct RoomView: View {
 
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         VStack(spacing: 0) {
-            if room.hasHeader, !lockedUp, !titleInContent, !room.header.subtitle.isEmpty {
-                RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
+            if room.hasHeader, !lockedUp, !titleInContent, !shownHeader.subtitle.isEmpty {
+                RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
             if room.hasHeader, !lockedUp, !titleInContent, room.header.filter.hasChip {
@@ -367,12 +378,24 @@ struct RoomView: View {
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
-            if room.hasHeader, room.header.hasFilter {
-                RoomFilterButton(filter: room.header.filter, onTap: callbacks.tap)
-            }
-            if room.hasHeader {
-                ForEach(room.header.keys, id: \.selectorID) { key in
-                    RoomHeaderKeyView(key: key, onTap: callbacks.tap)
+            if selecting {
+                RoomHeaderKeyView(
+                    key: Centraid_Core_V1_RoomKey.with {
+                        $0.selectorID = room.selection.doneSelectorID
+                        $0.role = .verb
+                        $0.label = KitWords.DONE
+                        $0.enabled = true
+                    },
+                    onTap: callbacks.tap
+                )
+            } else {
+                if room.hasHeader, room.header.hasFilter {
+                    RoomFilterButton(filter: room.header.filter, onTap: callbacks.tap)
+                }
+                if room.hasHeader {
+                    ForEach(room.header.keys, id: \.selectorID) { key in
+                        RoomHeaderKeyView(key: key, onTap: callbacks.tap)
+                    }
                 }
             }
         }
@@ -836,46 +859,38 @@ private struct RoomSelectionBar: View {
     let selection: Centraid_Core_V1_RoomSelection
     let onTap: (String) -> Void
 
+    private var pills: some View {
+        HStack(spacing: 8) {
+            ForEach(selection.actions, id: \.selectorID) { action in
+                KitOutlineButton(
+                    label: action.label,
+                    tone: action.destructive ? "net" : "text",
+                    iconKey: action.icon,
+                    action: { onTap(action.selectorID) }
+                )
+                .disabled(!action.enabled)
+                .accessibilityIdentifier(action.selectorID)
+            }
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                if !selection.selectAllSelectorID.isEmpty {
-                    KitLink(label: KitWords.SELECT, dense: true, identifier: selection.selectAllSelectorID) {
-                        onTap(selection.selectAllSelectorID)
-                    }
-                }
-                Spacer(minLength: 8)
-                Text(selection.label)
-                    .kitType(.meta)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Surface.ink)
-                Spacer(minLength: 8)
-                if !selection.doneSelectorID.isEmpty {
-                    KitLink(label: KitWords.DONE, dense: true, identifier: selection.doneSelectorID) {
-                        onTap(selection.doneSelectorID)
-                    }
-                }
+        HStack(spacing: 10) {
+            Text(selection.label)
+                .kitType(.meta)
+                .fontWeight(.semibold)
+                .foregroundStyle(Surface.ink)
+                .lineLimit(1)
+                .fixedSize()
+            ViewThatFits(in: .horizontal) {
+                pills
+                ScrollView(.horizontal, showsIndicators: false) { pills }
             }
-            if !selection.actions.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(selection.actions, id: \.selectorID) { action in
-                            KitOutlineButton(
-                                label: action.label,
-                                tone: action.destructive ? "net" : "text",
-                                iconKey: action.icon,
-                                action: { onTap(action.selectorID) }
-                            )
-                            .disabled(!action.enabled)
-                            .accessibilityIdentifier(action.selectorID)
-                        }
-                    }
-                }
-            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 10)
-        .bandGround(RoundedRectangle(cornerRadius: 18, style: .continuous), solid: "bgElev")
+        .bandGround(RoundedRectangle(cornerRadius: 28, style: .continuous), solid: "bgElev")
         .padding(.horizontal, BandMetrics.inset)
         .padding(.bottom, BandMetrics.floorPadding)
     }

@@ -61,6 +61,9 @@ room app_place key="everything"
         text "Over the last 30 days you walked "
         text "12% more" bold
         text " than the 30 days before."
+    actions
+      pill "Share" #pill/share
+      pill "Move to trash" destructive #pill/trash
     media image #media/1 thumb="thumb:1"
     progress "Exporting" done=3 total=10 count="3 of 10"
       cancel "Cancel" #progress/cancel

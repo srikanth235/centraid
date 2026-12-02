@@ -336,6 +336,7 @@ struct ChartCanvasView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
+    @ScaledMetric(relativeTo: .caption) private var ruleGutterWidth: CGFloat = 54
     @State private var activePointID: String
 
     init(
@@ -356,28 +357,32 @@ struct ChartCanvasView: View {
             activeEntry: activeEntry
         )
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if !layout.hasData {
-                    emptyView
-                } else {
-                    if layout.legendItems.count > 1 {
-                        legendRow
-                    }
-                    if let active = activeEntry {
-                        let label = ChartLayout.readoutLabel(for: active)
-                        if !label.isEmpty {
-                            readoutBar(label: label, xFraction: layout.domain.xFraction(active.x))
-                        }
-                    }
-                    chartBody(activeEntry: activeEntry)
+        let content = VStack(alignment: .leading, spacing: 10) {
+            if !layout.hasData {
+                emptyView
+            } else {
+                if layout.legendItems.count > 1 {
+                    legendRow
                 }
+                if let active = activeEntry {
+                    let label = ChartLayout.readoutLabel(for: active)
+                    if !label.isEmpty {
+                        readoutBar(label: label, xFraction: layout.domain.xFraction(active.x))
+                    }
+                }
+                chartBody(activeEntry: activeEntry)
             }
-            .padding(16)
-            .kitCard()
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.vertical, 8)
-            .readableColumn()
+        }
+        .padding(16)
+        .kitCard()
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 8)
+        .readableColumn()
+
+        // The whole chart when the page has room for it; it scrolls only when it does not (the largest text).
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(spoken)
@@ -435,7 +440,7 @@ struct ChartCanvasView: View {
     private func readoutBar(label: String, xFraction: CGFloat) -> some View {
         let leadingOffset: CGFloat = chart.yTicks.isEmpty ? 0 : 54
         return GeometryReader { proxy in
-            let usable = max(proxy.size.width - leadingOffset - layout.horizontalInset * 2, 1)
+            let usable = max(proxy.size.width - leadingOffset - ruleGutter - layout.horizontalInset * 2, 1)
             let anchorX = leadingOffset + layout.horizontalInset + xFraction * usable
             Text(label)
                 .kitType(.meta)
@@ -460,6 +465,7 @@ struct ChartCanvasView: View {
         let hasYTicks = !chart.yTicks.isEmpty
         let plotHeight: CGFloat = 196
         let verticalPadding: CGFloat = 8
+        let gutter = ruleGutter
 
         return VStack(spacing: 4) {
             HStack(alignment: .top, spacing: hasYTicks ? 6 : 0) {
@@ -472,9 +478,13 @@ struct ChartCanvasView: View {
                     verticalPadding: verticalPadding,
                     activeEntry: activeEntry
                 )
+                if gutter > 0 {
+                    ruleLabelColumn(height: plotHeight, verticalPadding: verticalPadding)
+                        .frame(width: gutter, height: plotHeight)
+                }
             }
             if !chart.xTicks.isEmpty {
-                xAxisRow(leadingOffset: hasYTicks ? 54 : 0)
+                xAxisRow(leadingOffset: hasYTicks ? 54 : 0, trailingOffset: gutter)
             }
         }
     }
@@ -497,9 +507,35 @@ struct ChartCanvasView: View {
         }
     }
 
-    private func xAxisRow(leadingOffset: CGFloat) -> some View {
+    /// Room at the plot's trailing edge for a rule's label, so it never prints over a bar.
+    private var ruleGutter: CGFloat {
+        chart.rules.contains { !$0.label.isEmpty } ? ruleGutterWidth : 0
+    }
+
+    private func ruleLabelColumn(height: CGFloat, verticalPadding: CGFloat) -> some View {
+        let usableH = max(height - verticalPadding * 2, 1)
+        let ruleColors = chart.rules.map { rule in
+            RoomToneStyle.color(rule.tone, scheme: scheme, accent: accent, neutral: Surface.meta)
+        }
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(chart.rules.enumerated()), id: \.offset) { idx, rule in
+                if !rule.label.isEmpty {
+                    let y = verticalPadding + (1 - layout.domain.yFraction(rule.at)) * usableH
+                    Text(rule.label)
+                        .kitType(.meta)
+                        .foregroundStyle(ruleColors[idx])
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .frame(width: ruleGutterWidth, alignment: .leading)
+                        .position(x: ruleGutterWidth / 2 + 4, y: min(max(y, 8), height - 8))
+                }
+            }
+        }
+    }
+
+    private func xAxisRow(leadingOffset: CGFloat, trailingOffset: CGFloat = 0) -> some View {
         GeometryReader { proxy in
-            let usableW = max(proxy.size.width - leadingOffset - layout.horizontalInset * 2, 1)
+            let usableW = max(proxy.size.width - leadingOffset - trailingOffset - layout.horizontalInset * 2, 1)
             ZStack(alignment: .leading) {
                 ForEach(Array(chart.xTicks.enumerated()), id: \.offset) { _, tick in
                     let x = leadingOffset + layout.horizontalInset + layout.domain.xFraction(tick.at) * usableW
@@ -581,18 +617,6 @@ struct ChartCanvasView: View {
                     }
                 }
 
-                ForEach(Array(chart.rules.enumerated()), id: \.offset) { idx, rule in
-                    if !rule.label.isEmpty {
-                        let usableH = max(height - verticalPadding * 2, 1)
-                        let y = verticalPadding + (1 - layout.domain.yFraction(rule.at)) * usableH
-                        Text(rule.label)
-                            .kitType(.badge)
-                            .kitHeld()
-                            .foregroundStyle(ruleColors[idx])
-                            .lineLimit(1)
-                            .position(x: max(proxy.size.width - 28, 28), y: max(y - 9, 8))
-                    }
-                }
             }
             .contentShape(Rectangle())
             .simultaneousGesture(

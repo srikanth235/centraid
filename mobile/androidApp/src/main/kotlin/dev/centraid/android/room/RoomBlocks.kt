@@ -98,6 +98,7 @@ import dev.centraid.android.R
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import centraid.core.v1.RoomShare
+import centraid.core.v1.RoomActions
 import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.KitProgressBar
 import dev.centraid.android.kit.KitRowAction
@@ -161,6 +162,7 @@ internal fun RoomBlockView(
         block.note_editor != null -> NoteEditorCanvas(block.note_editor!!, onTap, onCanvas, modifier)
         block.chart != null -> ChartCanvas(block.chart!!, onCanvas, modifier)
         block.locker_code != null -> RoomLockerCodeBlock(block.locker_code!!, onTap, modifier)
+        block.actions != null -> RoomActionsBlock(block.actions!!, onTap, modifier)
         block.chat_thread != null -> RoomChatThreadBlock(block.chat_thread!!, onTap, onChange, modifier)
     }
 }
@@ -307,10 +309,15 @@ internal fun RoomHeroBlock(
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
             .testTag("block-hero"),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalAlignment = if (hero.leading) Alignment.Start else Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         hero.mark?.let { RoomMarkView(it, onTap, size = 72.dp) }
+        if (hero.leading && hero.chips.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                hero.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
+            }
+        }
         KitText(hero.title, KitType.Hero, Surface.ink, Modifier.semantics { heading() })
         val heroLines = when {
             hero.noun.isEmpty() -> hero.lines
@@ -320,7 +327,7 @@ internal fun RoomHeroBlock(
         heroLines.forEach { line ->
             KitText(line, KitType.Meta, Surface.body)
         }
-        if (hero.chips.isNotEmpty()) {
+        if (!hero.leading && hero.chips.isNotEmpty()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -542,10 +549,12 @@ internal fun RoomRowBlock(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(if (row.selected) Surface.fill else Color.Transparent),
+                .background(if (row.selected && !row.picking) Surface.fill else Color.Transparent),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (row.selected) {
+            if (row.picking) {
+                RoomPickBox(row.selected, Modifier.padding(start = 12.dp))
+            } else if (row.selected) {
                 Box(Modifier.padding(start = 12.dp)) {
                     CentraidIcon("Check", tint = appAccent().text, size = 16.dp)
                 }
@@ -557,7 +566,7 @@ internal fun RoomRowBlock(
             }
             CentraidRow(
                 title = row.title,
-                meta = row.meta,
+                meta = if (row.meta_accent.isEmpty()) row.meta else listOf(row.meta, row.meta_accent).filter { it.isNotEmpty() }.joinToString(" · "),
                 snippet = row.snippet,
                 trailing = row.trailing,
                 trailingTone = row.trailing_tone,
@@ -589,6 +598,66 @@ internal fun RoomRowBlock(
         )
     } else {
         Box(modifier.fillMaxWidth()) { content() }
+    }
+}
+
+/** The round box that leads a row while its room is selecting: the app's fill with a tick when picked. */
+@Composable
+private fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .then(
+                if (on) {
+                    Modifier.background(appAccent().fill)
+                } else {
+                    Modifier.border(1.5.dp, Surface.border, CircleShape)
+                },
+            )
+            .clearAndSetSemantics { },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (on) CentraidIcon("Check", tint = Color.White, size = 14.dp)
+    }
+}
+
+/** A page's closing verbs: outline pills side by side, each taking its share, a destructive one in red. */
+@Composable
+internal fun RoomActionsBlock(
+    pills: RoomActions,
+    onTap: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .testTag("block-actions"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        pills.actions.forEach { action ->
+            val ink = if (action.destructive) StateColor.Red.text else Surface.ink
+            Box(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = KitGeometry.ROW_MIN)
+                    .clip(CircleShape)
+                    .border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape)
+                    .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                    .semantics { role = Role.Button }
+                    .testTag(action.selector_id.ifEmpty { "pill" }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    action.label,
+                    style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                    color = ink,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+        }
     }
 }
 
@@ -873,7 +942,7 @@ internal fun RoomFigureBlock(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (figure.label.isNotEmpty()) {
-            KitText(figure.label, KitType.Meta, Surface.meta)
+            KitText(if (figure.bare) figure.label.uppercase() else figure.label, KitType.Meta, Surface.meta)
         }
         if (figure.value_parts.isNotEmpty()) {
             Row(
@@ -911,6 +980,9 @@ internal fun RoomFigureBlock(
                 KitText(figure.caption, KitType.Meta, Surface.meta, Modifier.weight(1f))
                 if (figure.trailing.isNotEmpty()) KitText(figure.trailing, KitType.Meta, Surface.meta)
             }
+        }
+        if (figure.note.isNotEmpty()) {
+            KitText(figure.note, KitType.Meta, if (figure.note_tone == RoomTone.ROOM_TONE_UNSPECIFIED) Surface.meta else roomToneColor(figure.note_tone))
         }
         if (figure.columns.isNotEmpty()) {
             Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))

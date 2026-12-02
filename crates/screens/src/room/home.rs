@@ -497,7 +497,7 @@ impl Home {
             "health",
             "health",
             words::home_health_tile(EN),
-            "Footprints",
+            "Heart",
             handler,
         );
         let day = b.door.today();

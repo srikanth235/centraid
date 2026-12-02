@@ -192,20 +192,20 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 
 ### 5.3 Blocks
 
-Twenty-eight blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **31 blocks**, plus the room's `status_line`, plus five canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
+Twenty-nine blocks sit in `RoomBlock`; with `filter`, `search` and `selection` that is **32 blocks**, plus the room's `status_line`, plus five canvases. A section may hold blocks one level deep; a section never holds a section or a canvas.
 
 | Block | Fields (meaning) |
 | --- | --- |
-| `hero` | `title`, `noun`, `mark`, `lines[]` (finished facts), `chips[]`, `primary` (one action: Log a touch), `menu` ("…") |
-| `section` | `heading`, `count_label`, `trailing` ("Show all"), `blocks[]`, `next_page_selector_id`, `selector_id`, `style` (title, day, eyebrow: Settings' caps label), `hue_key` (an app's results on Search: the heading in the app's colour) |
-| `row` | `title`, `meta`, `trailing` + `trailing_tone` (a value in meta; `trailing_figure` draws an amount strong), `chips[]`, `mark` (glyph, thumb, check, initials or a colour `dot`), `a11y_label`, `dimmed`, `pending`, `selected`, `menu` (long-press), `swipe` (trailing swipe, trash), `toggle` (a trailing switch; flipping it is the row's tap) |
+| `hero` | `title`, `noun`, `mark`, `leading` (left-aligned, chips above the title), `lines[]` (finished facts), `chips[]`, `primary` (one action: Log a touch), `menu` ("…") |
+| `section` | `heading`, `count_label`, `trailing` ("Show all"), `blocks[]`, `next_page_selector_id`, `selector_id`, `style` (title, day, eyebrow: Settings' caps label, card: one white card holds the heading line and the blocks), `hue_key` (an app's results on Search: the heading in the app's colour) |
+| `row` | `title`, `meta`, `trailing` + `trailing_tone` (a value in meta; `trailing_figure` draws an amount strong), `chips[]`, `mark` (glyph, thumb, check, initials or a colour `dot`), `a11y_label`, `dimmed`, `pending`, `selected`, `picking` (a round box leads the row while selecting), `meta_accent` (the meta line's closing run in the app's colour), `menu` (long-press), `swipe` (trailing swipe, trash), `toggle` (a trailing switch; flipping it is the row's tap) |
 | `facts` | `facts[]`: `label`, `value`, `kind` (text, date, money, link, phone, email, address, secret), `open_selector_id`, `copy_selector_id`, `sealed` + `reveal_selector_id` (a masked value); `inline` draws a card of attributes, one line each (label leading, value trailing), where a fact with an open action and no value is a link line |
 | `form` | `fields[]` (each with `label`, `hint`, the placeholder of an empty field, and `note`, a line under it while it holds text; a switch or a choice draws its `hint` under it, having no placeholder; a text field's kind may be `source`, a document's own monospace text), `repeats[]` (a repeatable child row with `add`), and one of `autosave` (prose) or `explicit` (Cancel/Save, `dirty`, `drafted`) |
-| `choice` | `label`, `style` (segmented 2–4, menu, list, chips; swatches, where each `id` is a colour key; glyphs, where each `id` is an icon key), `multiple`, `options[]` (`id`, `label`, `selected`) |
+| `choice` | `label`, `style` (segmented 2–4, menu, link (the current option as an accent link: Money's month), list, chips; swatches, where each `id` is a colour key; glyphs, where each `id` is an icon key), `multiple`, `options[]` (`id`, `label`, `selected`) |
 | `tags` | An item's tags: `chips[]` (each with an optional remove), `add` (the dashed add chip), `a11y_label` |
 | `notice` | A notification as the phone shows it: `app_id` (its tile's hue), `icon`, `source` ("Centraid · now"), `title`, `body` |
-| `figure` | `label`, `value` (finished, units and currency explicit), `caption`, `tone`; one number, never a chart |
-| `prose` | `text`, `spans[]` (link ranges, each a selector), `rich[]` (Markdown read by `kit::rich_text` into lines: `kind` heading, bullet, numbered, check, quote, blank or paragraph; a check's `done`, `toggle_selector_id` and `a11y_label`; `spans[]` of text, code, `link` and `mention` chips with the opened app's `hue_key` and a selector, or `missing` for a title nothing carries). When `rich` is set the shell draws it instead of `text`. Docs sends it for a Markdown document only |
+| `figure` | `label`, `value` (finished, units and currency explicit), `caption`, `tone`, `note` + `note_tone` (a further line in its own tone); `value_parts` (a unit part drawn smaller: "7 h 12 min"), `segments` (a stacked share bar, each a `share_bp` and `hue_key`), `mono` (monospace digits), `bare` (no card, label in small caps), `plan_bp`/`pace_bp` (a plan bar), `columns` (In, Out, Net). Never a chart |
+| `prose` | `text`, `mark` (a mark leading the text in a card: Health's Highlights, with a bold span in `rich`), `spans[]` (link ranges, each a selector), `rich[]` (Markdown read by `kit::rich_text` into lines: `kind` heading, bullet, numbered, check, quote, blank or paragraph; a check's `done`, `toggle_selector_id` and `a11y_label`; `spans[]` of text, code, `link` and `mention` chips with the opened app's `hue_key` and a selector, or `missing` for a title nothing carries). When `rich` is set the shell draws it instead of `text`. Docs sends it for a Markdown document only |
 | `media` | One image, video, scan or file: `kind`, `thumb.ref`, `aspect_milli`, `caption`, `duration_label` |
 | `progress` | `label`, `done`, `total`, `count_label`, `cancel`; determinate with exact counts |
 | `empty` | `glyph`, `title`, `body`, `action` (an empty state with something to do carries it) |
@@ -223,6 +223,7 @@ Twenty-eight blocks sit in `RoomBlock`; with `filter`, `search` and `selection` 
 | `mentioned_in` | Footer: `items[]`, the notes whose `[[…]]` resolve here |
 | `says` | Footer: `source` (`PHONE` or `STATEMENT`), `fields[]` (`label`, `stated`, `mine`, `take_selector_id`), `take_label`. "Phone says" / "Statement says" |
 | `earlier_versions` | Footer: `summary`, `count`, one `selector_id` that opens the versions page (a list of `row`s with Restore and Keep) |
+| `actions` | `actions[]`: a page's closing verbs as outline pills side by side, a destructive one in red (Health's workout: Share, Move to trash) |
 | `origin` | Footer: `line` ("From Contacts, 3 Nov"; "Shared from Safari"), optional `selector_id` |
 | `filter`, `search`, `selection` | Room slots above |
 

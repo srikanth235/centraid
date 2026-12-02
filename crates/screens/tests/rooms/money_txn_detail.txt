@@ -1,5 +1,5 @@
 room pushed_page key="money/txn/b1325743-ba29-7670-846c-cecdcf8c7cb5"
-  header title="Corner Co-op" subtitle="-$60.00 · Money out"
+  header title="Corner Co-op"
     back "Money" #back
     key menu sym="MoreHoriz" "More" #key/menu
       menu #txn/menu
@@ -11,6 +11,9 @@ room pushed_page key="money/txn/b1325743-ba29-7670-846c-cecdcf8c7cb5"
           item "Share" #menu/share
           item "Move to trash" destructive #menu/trash
   ready
+    figure "-$60.00 Money out" mono bare
+      part "-$60.00"
+      unit "Money out"
     facts
       fact "Account" "Checking" kind=text
       fact "Posted" "20 Nov" kind=date

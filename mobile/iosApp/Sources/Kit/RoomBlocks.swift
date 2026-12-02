@@ -77,6 +77,8 @@ struct RoomBlockView: View {
             RoomPhotoShelvesBlock(shelves: shelves, callbacks: callbacks)
         case .docCards(let cards)?:
             RoomDocCardsBlock(cards: cards, callbacks: callbacks)
+        case .actions(let pills)?:
+            RoomActionsBlock(pills: pills, onTap: callbacks.tap)
         case .healthMetrics(let metrics)?:
             RoomHealthMetricsBlock(metrics: metrics, onTap: callbacks.tap)
         case .trash(let trash)?:
@@ -360,28 +362,35 @@ struct RoomHeroBlock: View {
         return lines
     }
 
+    private var chipRow: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(hero.chips.enumerated()), id: \.offset) { _, chip in
+                RoomChipView(chip: chip, onTap: onTap)
+            }
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(alignment: hero.leading ? .leading : .center, spacing: 10) {
             if hero.hasMark {
                 RoomMarkView(mark: hero.mark, onTap: onTap, size: 56)
+            }
+            if hero.leading, !hero.chips.isEmpty {
+                chipRow
             }
             Text(hero.title)
                 .kitType(.hero)
                 .foregroundStyle(Surface.ink)
-                .multilineTextAlignment(.center)
+                .multilineTextAlignment(hero.leading ? .leading : .center)
                 .accessibilityAddTraits(.isHeader)
             ForEach(Array(heroLines.enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
-                    .multilineTextAlignment(.center)
+                    .multilineTextAlignment(hero.leading ? .leading : .center)
             }
-            if !hero.chips.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(Array(hero.chips.enumerated()), id: \.offset) { _, chip in
-                        RoomChipView(chip: chip, onTap: onTap)
-                    }
-                }
+            if !hero.leading, !hero.chips.isEmpty {
+                chipRow
             }
             HStack(spacing: 10) {
                 if hero.hasPrimary, !hero.primary.label.isEmpty {
@@ -402,9 +411,33 @@ struct RoomHeroBlock: View {
             }
             .padding(.top, 4)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: hero.leading ? .leading : .center)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 16)
+    }
+}
+
+/// A page's closing verbs: outline pills side by side, each taking its share, a destructive one in red.
+struct RoomActionsBlock: View {
+    let pills: Centraid_Core_V1_RoomActions
+    let onTap: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ForEach(pills.actions, id: \.selectorID) { action in
+                KitOutlineButton(
+                    label: action.label,
+                    tone: action.destructive ? "net" : "text",
+                    iconKey: action.icon,
+                    action: { onTap(action.selectorID) }
+                )
+                .frame(maxWidth: .infinity)
+                .disabled(!action.enabled)
+                .accessibilityIdentifier(action.selectorID)
+            }
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 8)
     }
 }
 
@@ -623,6 +656,9 @@ struct RoomRowBlock: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 12))
         return layout {
+            if row.picking {
+                RoomPickBox(on: row.selected)
+            }
             if row.hasMark {
                 RoomMarkView(mark: row.mark, onTap: onTap, size: 32)
             }
@@ -643,15 +679,17 @@ struct RoomRowBlock: View {
                         .foregroundStyle(Surface.body)
                         .lineLimit(1)
                 }
-                if !row.meta.isEmpty || row.pending || (row.chipsInline && !row.chips.isEmpty) {
+                if !row.meta.isEmpty || !row.metaAccent.isEmpty || row.pending || (row.chipsInline && !row.chips.isEmpty) {
                     let metaText = row.pending
                         ? (row.meta.isEmpty ? KitWords.PENDING : "\(row.meta) · \(KitWords.PENDING)")
                         : row.meta
                     HStack(spacing: 6) {
-                        if !metaText.isEmpty {
-                            Text(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
+                        if !metaText.isEmpty || !row.metaAccent.isEmpty {
+                            (Text(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
+                                .foregroundColor(Surface.meta)
+                                + Text(row.metaAccent.isEmpty ? "" : (metaText.isEmpty ? "" : "\u{00A0}· ") + row.metaAccent)
+                                .foregroundColor(accent.text))
                                 .kitType(.meta)
-                                .foregroundStyle(Surface.meta)
                                 .kitLineLimit(2, wide: 6)
                         }
                         if row.chipsInline {
@@ -699,7 +737,7 @@ struct RoomRowBlock: View {
                 .tint(accent.fill)
                 .accessibilityIdentifier("\(row.selectorID)-toggle")
             }
-            if row.selected {
+            if row.selected, !row.picking {
                 CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
             }
             if opens, !stacked {
@@ -711,7 +749,7 @@ struct RoomRowBlock: View {
         .padding(.vertical, 8)
         .frame(minHeight: CentraidGeometry.targetMinCoarse)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(row.selected ? Theme.color("bgSel", scheme) : Color.clear)
+        .background(row.selected && !row.picking ? Theme.color("bgSel", scheme) : Color.clear)
         .overlay(alignment: .bottom) {
             if inCard != .last {
                 Rectangle()
@@ -733,6 +771,26 @@ extension EnvironmentValues {
     var blockInCard: Bool {
         get { self[BlockInCardKey.self] }
         set { self[BlockInCardKey.self] = newValue }
+    }
+}
+
+/// The round box that leads a row while its room is selecting: the app's fill with a tick when picked.
+private struct RoomPickBox: View {
+    let on: Bool
+
+    @Environment(\.appAccent) private var accent
+
+    var body: some View {
+        ZStack {
+            if on {
+                Circle().fill(accent.fill)
+                CentraidIconView(iconKey: "Check", tint: .white, size: 14)
+            } else {
+                Circle().strokeBorder(Surface.border, lineWidth: 1.5)
+            }
+        }
+        .frame(width: 28, height: 28)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1188,7 +1246,7 @@ struct RoomFigureBlock: View {
         let stack = VStack(alignment: .leading, spacing: 4) {
             if !figure.label.isEmpty {
                 Text(figure.label)
-                    .kitType(.meta)
+                    .kitType(figure.bare ? .group : .meta)
                     .foregroundStyle(Surface.meta)
             }
             valueLine
@@ -1212,6 +1270,11 @@ struct RoomFigureBlock: View {
                             .foregroundStyle(Surface.meta)
                     }
                 }
+            }
+            if !figure.note.isEmpty {
+                Text(figure.note)
+                    .kitType(.meta)
+                    .foregroundStyle(RoomToneStyle.color(figure.noteTone, scheme: scheme, accent: accent, neutral: Surface.meta))
             }
             if !figure.columns.isEmpty {
                 if !figure.value.isEmpty || !figure.label.isEmpty {

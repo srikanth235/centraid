@@ -38,11 +38,13 @@ private struct RoomHealthMetricCard: View {
 
     private var head: some View {
         HStack(spacing: 6) {
-            CentraidIconView(iconKey: metric.icon, tint: accent.text, size: metric.wide ? 16 : 14)
+            if !metric.icon.isEmpty {
+                CentraidIconView(iconKey: metric.icon, tint: accent.text, size: metric.wide ? 16 : 14)
+            }
             Text(metric.label)
                 .kitType(.meta)
-                .fontWeight(.semibold)
-                .foregroundStyle(accent.text)
+                .fontWeight(metric.icon.isEmpty ? .regular : .semibold)
+                .foregroundStyle(metric.icon.isEmpty ? Surface.meta : accent.text)
                 .lineLimit(1)
             Spacer(minLength: 4)
             if metric.wide, !metric.when.isEmpty {

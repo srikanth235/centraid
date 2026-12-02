@@ -978,16 +978,16 @@ fn spending_is_a_currency_card_with_spent_of_budget_and_a_flat_list() {
         "{text}"
     );
     assert!(
-        text.contains("choice menu \"Month\" #month"),
+        text.contains("choice link \"Month\" #month"),
         "the month is chosen inline: {text}"
     );
     assert!(
-        text.contains("section #section/currency/USD \"USD\" count=\"Spent · budget\""),
+        text.contains("section #section/currency/USD \"USD\" count=\"Spent · budget\" style=card"),
         "{text}"
     );
     assert!(
-        text.contains("figure \"$144.50\" caption=\"of $400.00\" plan=3612"),
-        "spent of the month's budget with its bar: {text}"
+        text.contains("figure \"$144.50 of $400.00\""),
+        "spent of the month's budget, the budget a unit part: {text}"
     );
     let groceries = text
         .find("\"Groceries\" trailing=\"$124.50\"")
@@ -1404,7 +1404,7 @@ fn txn_detail_shows_splits_statement_says_and_footers() {
     let restored_detail = open(&handle, &format!("money/txn/{stmt_id}"), "home", false);
     let restored_text = snapshot::render(restored_detail.room.as_ref().unwrap());
     assert!(restored_text.contains("title=\"Corner Co-op\""));
-    assert!(restored_text.contains("subtitle=\"-$60.00 · Money out\""));
+    assert!(restored_text.contains("unit \"Money out\""));
 
     // Hand-entered transactions can restore an earlier version, then undo that restore once.
     cmd(

@@ -57,7 +57,7 @@ room app_place key="money"
         item "Export" secondary="Transactions as a spreadsheet" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    choice menu "Month" #month
+    choice link "Month" #month
       option "November 2026" id="2026-11" selected
       option "October 2026" id="2026-10"
       option "September 2026" id="2026-09"
