@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
@@ -60,6 +61,10 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private data class CropBox(val x: Float, val y: Float, val w: Float, val h: Float) {
+    fun rect(): Rect = Rect(Offset(x, y), Size(w, h))
+}
+
 private const val CROP_MIN_HEIGHT_DP = 240
 private const val CROP_ARM_DP = 18
 private const val STRAIGHTEN_LIMIT = 15
@@ -88,22 +93,22 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
     var straighten by remember(crop.straighten) { mutableFloatStateOf(crop.straighten.toFloat()) }
 
     val aspect = if (crop.aspect_milli > 0) crop.aspect_milli / 1000f else 1f
-    val committed = Rect(
-        left = crop.crop_x_milli / 1000f,
-        top = crop.crop_y_milli / 1000f,
-        right = (crop.crop_x_milli + max(crop.crop_w_milli, 1)) / 1000f,
-        bottom = (crop.crop_y_milli + max(crop.crop_h_milli, 1)) / 1000f,
+    val committed = CropBox(
+        x = crop.crop_x_milli / 1000f,
+        y = crop.crop_y_milli / 1000f,
+        w = max(crop.crop_w_milli, 1) / 1000f,
+        h = max(crop.crop_h_milli, 1) / 1000f,
     )
 
-    fun send(milli: Rect, tilt: Int) {
+    fun send(milli: CropBox, tilt: Int) {
         onCanvas(
             RoomCanvasEvent(
                 selector_id = crop.selector_id,
                 photo_crop = RoomPhotoCropped(
-                    crop_x_milli = max(0, (milli.left * 1000).roundToInt()),
-                    crop_y_milli = max(0, (milli.top * 1000).roundToInt()),
-                    crop_w_milli = max(0, (milli.width * 1000).roundToInt()),
-                    crop_h_milli = max(0, (milli.height * 1000).roundToInt()),
+                    crop_x_milli = max(0, (milli.x * 1000).roundToInt()),
+                    crop_y_milli = max(0, (milli.y * 1000).roundToInt()),
+                    crop_w_milli = max(0, (milli.w * 1000).roundToInt()),
+                    crop_h_milli = max(0, (milli.h * 1000).roundToInt()),
                     straighten = tilt,
                 ),
             ),
@@ -129,35 +134,30 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
                 frameH = room.second
                 frameW = frameH * aspect
             }
-            val frame = Rect(
-                left = (widthPx - frameW) / 2,
-                top = (heightPx - frameH) / 2,
-                right = (widthPx + frameW) / 2,
-                bottom = (heightPx + frameH) / 2,
-            )
+            val frame = CropBox((widthPx - frameW) / 2, (heightPx - frameH) / 2, frameW, frameH)
 
-            fun live(): Rect {
-                val base = Rect(
-                    left = frame.left + committed.left * frame.width,
-                    top = frame.top + committed.top * frame.height,
-                    right = frame.left + committed.right * frame.width,
-                    bottom = frame.top + committed.bottom * frame.height,
+            fun live(): CropBox {
+                val base = CropBox(
+                    x = frame.x + committed.x * frame.w,
+                    y = frame.y + committed.y * frame.h,
+                    w = committed.w * frame.w,
+                    h = committed.h * frame.h,
                 )
-                val scale = minOf(pinch, frame.width / max(base.width, 1f), frame.height / max(base.height, 1f))
-                val width = base.width * scale
-                val height = base.height * scale
-                val left = (base.center.x - width / 2 + dragX).coerceIn(frame.left, max(frame.left, frame.right - width))
-                val top = (base.center.y - height / 2 + dragY).coerceIn(frame.top, max(frame.top, frame.bottom - height))
-                return Rect(left, top, left + width, top + height)
+                val scale = minOf(pinch, frame.w / max(base.w, 1f), frame.h / max(base.h, 1f))
+                val width = base.w * scale
+                val height = base.h * scale
+                val originX = (base.x + base.w / 2 - width / 2 + dragX).coerceIn(frame.x, max(frame.x, frame.x + frame.w - width))
+                val originY = (base.y + base.h / 2 - height / 2 + dragY).coerceIn(frame.y, max(frame.y, frame.y + frame.h - height))
+                return CropBox(originX, originY, width, height)
             }
 
             fun finish() {
                 val now = live()
-                val milli = Rect(
-                    left = (now.left - frame.left) / frame.width,
-                    top = (now.top - frame.top) / frame.height,
-                    right = (now.right - frame.left) / frame.width,
-                    bottom = (now.bottom - frame.top) / frame.height,
+                val milli = CropBox(
+                    x = (now.x - frame.x) / frame.w,
+                    y = (now.y - frame.y) / frame.h,
+                    w = now.w / frame.w,
+                    h = now.h / frame.h,
                 )
                 dragX = 0f
                 dragY = 0f
@@ -200,26 +200,26 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
                 Canvas(Modifier.fillMaxWidth().height(with(density) { heightPx.toDp() })) {
                     val shade = Path().apply {
                         fillType = PathFillType.EvenOdd
-                        addRect(frame)
-                        addRect(shown)
+                        addRect(frame.rect())
+                        addRect(shown.rect())
                     }
                     drawPath(shade, Color.Black.copy(alpha = 0.5f))
-                    drawRect(Color.White, shown.topLeft, shown.size, style = Stroke(width = 1.dp.toPx()))
+                    drawRect(Color.White, Offset(shown.x, shown.y), Size(shown.w, shown.h), style = Stroke(width = 1.dp.toPx()))
                     if (adjusting) {
                         val thirds = Color.White.copy(alpha = 0.6f)
                         for (third in listOf(1f / 3, 2f / 3)) {
-                            val x = shown.left + shown.width * third
-                            val y = shown.top + shown.height * third
-                            drawLine(thirds, Offset(x, shown.top), Offset(x, shown.bottom), strokeWidth = 0.5.dp.toPx())
-                            drawLine(thirds, Offset(shown.left, y), Offset(shown.right, y), strokeWidth = 0.5.dp.toPx())
+                            val lineX = shown.x + shown.w * third
+                            val lineY = shown.y + shown.h * third
+                            drawLine(thirds, Offset(lineX, shown.y), Offset(lineX, shown.y + shown.h), strokeWidth = 0.5.dp.toPx())
+                            drawLine(thirds, Offset(shown.x, lineY), Offset(shown.x + shown.w, lineY), strokeWidth = 0.5.dp.toPx())
                         }
                     }
                     val arm = CROP_ARM_DP.dp.toPx()
                     val corners = listOf(
-                        Triple(shown.left, shown.top, Offset(1f, 1f)),
-                        Triple(shown.right, shown.top, Offset(-1f, 1f)),
-                        Triple(shown.left, shown.bottom, Offset(1f, -1f)),
-                        Triple(shown.right, shown.bottom, Offset(-1f, -1f)),
+                        Triple(shown.x, shown.y, Offset(1f, 1f)),
+                        Triple(shown.x + shown.w, shown.y, Offset(-1f, 1f)),
+                        Triple(shown.x, shown.y + shown.h, Offset(1f, -1f)),
+                        Triple(shown.x + shown.w, shown.y + shown.h, Offset(-1f, -1f)),
                     )
                     for ((x, y, direction) in corners) {
                         val corner = Path().apply {
@@ -257,16 +257,16 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
 
 /** The turned photo fitted in [frame]: a tilted photo grows until it still covers its frame. */
 @Composable
-private fun CropPhoto(crop: RoomPhotoCrop, aspect: Float, straighten: Float, path: String?, frame: Rect, scale: Float) {
+private fun CropPhoto(crop: RoomPhotoCrop, aspect: Float, straighten: Float, path: String?, frame: CropBox, scale: Float) {
     val sideways = crop.quarters % 2 == 1
     val tilt = (crop.quarters % 4).toFloat() * 90f + straighten
     val radians = abs(straighten) * Math.PI.toFloat() / 180f
     val cover = cos(radians) + sin(radians) * max(aspect, 1f / aspect)
-    val frameW = frame.width / scale
-    val frameH = frame.height / scale
+    val frameW = frame.w / scale
+    val frameH = frame.h / scale
     Box(
         Modifier
-            .offset { IntOffset(frame.left.roundToInt(), frame.top.roundToInt()) }
+            .offset { IntOffset(frame.x.roundToInt(), frame.y.roundToInt()) }
             .size(frameW.dp, frameH.dp)
             .clipToBounds(),
         contentAlignment = Alignment.Center,
