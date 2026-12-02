@@ -1,6 +1,6 @@
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::{chat as reads, entity as entity_reads, locker as locker_reads};
 use centraid_domain::action::MAX_TARGETS;
+use centraid_domain::apps::{chat as reads, entity as entity_reads, locker as locker_reads};
 use centraid_domain::read::{Answer, Args};
 use serde_json::json;
 use std::collections::BTreeMap;

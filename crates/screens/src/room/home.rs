@@ -443,7 +443,8 @@ impl Home {
                 .filter(|photo| {
                     photo.taken_at.as_deref().is_some_and(|taken| {
                         let local = b.door.wall_time(taken).unwrap_or_else(|| taken.to_owned());
-                        local.get(..4) == Some(&year.to_string()) && local.get(5..10) == Some(&month_day)
+                        local.get(..4) == Some(&year.to_string())
+                            && local.get(5..10) == Some(&month_day)
                     })
                 })
                 .take(PHOTO_CELLS)
