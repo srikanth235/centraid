@@ -85,13 +85,7 @@ fn confirm(s: &Sample, session_id: u64, pending: &wire::AssistPending) -> wire::
 fn title_count(s: &Sample, title: &str) -> i64 {
     s.handle
         .with_vault(|v| {
-            Ok(v.read(|conn| {
-                Ok(conn.query_row(
-                    "SELECT count(*) FROM entity WHERE title=?1 AND deleted_at IS NULL",
-                    [title],
-                    |r| r.get(0),
-                )?)
-            })?)
+            Ok(v.read(|conn| Ok(centraid_vault::testdoor::live_entities_titled(conn, title)))?)
         })
         .unwrap()
 }
@@ -310,7 +304,15 @@ fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
             "query [aggregate(set=@s1, op=count)]",
         ],
     );
-    s.handle.with_vault(|v|{v.commit(|tx|{tx.connection().execute_batch("WITH RECURSIVE i(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM i WHERE x<1001) INSERT INTO entity(id,kind,title,created_at,updated_at) SELECT unhex(printf('%032x',x)),'note',printf('Compass %d',x),1,1 FROM i; INSERT INTO note(id) SELECT id FROM entity WHERE kind='note' AND title LIKE 'Compass %';")?;Ok(())})?;Ok(())}).unwrap();
+    s.handle
+        .with_vault(|v| {
+            v.commit(|tx| {
+                centraid_vault::testdoor::add_numbered_notes(tx.connection(), "Compass", 1001)?;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
     let id = s.start("notes");
     let first = s.send(
         id,

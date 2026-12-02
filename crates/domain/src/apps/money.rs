@@ -803,6 +803,90 @@ pub const ACCOUNT_LINES: Read<Held> = read(
     lines,
 );
 
+/// A category's budget for one month as an assistant preview keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BudgetState {
+    pub amount_minor: i64,
+    pub carry: bool,
+}
+
+impl BudgetState {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            amount_minor: row.get("amount_minor")?,
+            carry: row.get("carry")?,
+        })
+    }
+}
+
+pub const BUDGET_STATE: Read<BudgetState> = read(
+    ReadDecl {
+        name: "money.budget_state",
+        shape: Shape::ByKey,
+        sql: "SELECT amount_minor, carry FROM budget WHERE category_id = :category AND month = :month",
+        params: &[
+            param("category", ParamTy::Id),
+            param("month", ParamTy::Text),
+        ],
+        reads: &["budget"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    BudgetState::of,
+);
+
+/// An account's checked balance on one day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointBalance {
+    pub balance_minor: i64,
+}
+
+impl CheckpointBalance {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            balance_minor: row.get("balance_minor")?,
+        })
+    }
+}
+
+pub const CHECKPOINT_BALANCE: Read<CheckpointBalance> = read(
+    ReadDecl {
+        name: "money.checkpoint_balance",
+        shape: Shape::ByKey,
+        sql: "SELECT balance_minor FROM checkpoint WHERE account_id = :account AND day = :day",
+        params: &[param("account", ParamTy::Id), param("day", ParamTy::Day)],
+        reads: &["checkpoint"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    CheckpointBalance::of,
+);
+
+/// The currency a record is kept in: its account's, whether it names the account or is one of the
+/// account's lines, else the vault's.
+pub const CURRENCY_OF: Read<VaultCurrency> = read(
+    ReadDecl {
+        name: "money.currency_of",
+        shape: Shape::ByKey,
+        sql: "SELECT coalesce((SELECT currency FROM account \
+                               WHERE id = coalesce(NULLIF(:account, x''), \
+                                                   (SELECT account_id FROM txn WHERE id = NULLIF(:id, x'')), \
+                                                   NULLIF(:id, x''))), \
+                              (SELECT currency FROM vault WHERE id = 1)) AS currency",
+        params: &[
+            param("account", ParamTy::OptId),
+            param("id", ParamTy::OptId),
+        ],
+        reads: &["account", "txn"],
+        across: &["vault"],
+        bound: 1,
+        cursor: &[],
+    },
+    VaultCurrency::of,
+);
+
 pub const VAULT_CURRENCY: Read<VaultCurrency> = read(
     ReadDecl {
         name: "money.vault_currency",
@@ -1520,6 +1604,9 @@ pub const TRASH: Read<Trashed> = trash!("money.trash", "'account', 'txn'");
 pub const READS: &[ReadDecl] = &[
     ACCOUNT_LINES.decl,
     VAULT_CURRENCY.decl,
+    CURRENCY_OF.decl,
+    BUDGET_STATE.decl,
+    CHECKPOINT_BALANCE.decl,
     ACCOUNTS.decl,
     ACCOUNT_IMPORT_REFS.decl,
     ACCOUNTS_ARCHIVED.decl,
