@@ -204,12 +204,13 @@ pub(super) fn run(
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
+    now_ms: i64,
 ) -> Result<QueryResult, String> {
     if !conn.is_autocommit() {
-        return query_rows(conn, q, state, tz);
+        return query_rows(conn, q, state, tz, now_ms);
     }
     let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let result = query_rows(&transaction, q, state, tz)?;
+    let result = query_rows(&transaction, q, state, tz, now_ms)?;
     transaction.commit().map_err(|e| e.to_string())?;
     Ok(result)
 }
@@ -244,6 +245,7 @@ fn run_aggregate(
     op: &str,
     field_name: Option<String>,
     total: u64,
+    this_month: &str,
 ) -> Result<String, String> {
     if op == "count" {
         return Ok(if total > WORKING_SET_ID_CAP as u64 {
@@ -258,7 +260,16 @@ fn run_aggregate(
         "avg" => Aggregate::Avg(name),
         _ => return Err("Unsupported aggregate operation".into()),
     };
-    let query = matched.aggregate(&reduction).map_err(|e| e.0)?;
+    let query = matched.aggregate(&reduction, this_month).map_err(|e| e.0)?;
+    let named = query.month.clone();
+    let summary = read_totals(conn, query)?;
+    Ok(match named {
+        Some(month) => format!("{summary} for {month}"),
+        None => summary,
+    })
+}
+
+fn read_totals(conn: &Connection, query: compile::AggregateQuery) -> Result<String, String> {
     let args = values(&query.compiled.binds);
     let mut stmt = conn
         .prepare_cached(&query.compiled.sql)
@@ -346,11 +357,24 @@ fn run_aggregate(
     }
 }
 
+fn this_month(tz: &str, now_ms: i64) -> String {
+    let zone = centraid_vault::time::zone::FireZone::named(if tz.is_empty() { "UTC" } else { tz })
+        .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"));
+    zone.map_or_else(
+        |_| "1970-01".to_owned(),
+        |zone| {
+            let wall = zone.wall_clock(now_ms);
+            format!("{:04}-{:02}", wall.year, wall.month)
+        },
+    )
+}
+
 fn query_rows(
     conn: &Connection,
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
+    now_ms: i64,
 ) -> Result<QueryResult, String> {
     let (pred, base) = prepare(q, state, tz)?;
     let kind = catalog(&pred.kind)?;
@@ -373,7 +397,14 @@ fn query_rows(
     };
     if let Some(op) = &q.aggregate {
         let field_name = q.filters.get("field").map(literal).transpose()?;
-        let summary = run_aggregate(conn, &matched, op, field_name, total)?;
+        let summary = run_aggregate(
+            conn,
+            &matched,
+            op,
+            field_name,
+            total,
+            &this_month(tz, now_ms),
+        )?;
         let mut current = base.cloned().unwrap_or(set);
         current.total_count = total;
         return Ok(QueryResult {
@@ -692,7 +723,7 @@ pub(super) fn grounded_cards(
                 page: None,
                 aggregate: None,
             };
-            Ok(run(conn, &q, state, tz)?.cards)
+            Ok(run(conn, &q, state, tz, 0)?.cards)
         }
         Handle::Entity(h) => {
             let ent = state

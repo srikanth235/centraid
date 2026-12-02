@@ -117,6 +117,8 @@ pub enum AggregateShape {
 pub struct AggregateQuery {
     pub compiled: Compiled,
     pub shape: AggregateShape,
+    /// The month a budget total was bounded to because the question named none.
+    pub month: Option<String>,
 }
 
 struct Source {
@@ -124,7 +126,6 @@ struct Source {
     key: &'static str,
     stamp: &'static str,
     tie: &'static str,
-    range: Option<&'static str>,
     title: &'static str,
     facts: &'static str,
     entity: bool,
@@ -153,10 +154,10 @@ impl Source {
             _ => "''",
         };
         match kind.id {
-            "daily_figure" => Self { from:"vault own CROSS JOIN measurement t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"t.day",tie:"t.metric",range:None,title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false },
-            "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"t.month",tie:"t.category_id",range:Some("t.month>=''"),title:"owner.title",facts:"t.month || ' · ' || t.amount_minor || ' minor units'",entity:false },
-            "rule" => Self { from:"rule t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",range:Some("t.created_at>=0"),title:"t.match_text",facts:"owner.title",entity:false },
-            _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",tie:"e.id",range:None,title:"e.title",facts,entity:true },
+            "daily_figure" => Self { from:"vault own CROSS JOIN measurement t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"t.day",tie:"t.metric",title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false },
+            "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"t.month",tie:"t.category_id",title:"owner.title",facts:"t.month || ' · ' || t.amount_minor || ' minor units'",entity:false },
+            "rule" => Self { from:"rule t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",title:"t.match_text",facts:"owner.title",entity:false },
+            _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",tie:"e.id",title:"e.title",facts,entity:true },
         }
     }
 }
@@ -342,9 +343,6 @@ fn predicate_sql(
         let k = bind(values, Bind::Text(kind.entity.into()));
         clauses.push(format!("e.kind={k} AND e.deleted_at IS NULL"));
     }
-    if let Some(range) = source.range {
-        clauses.push(range.to_owned());
-    }
     for Filter {
         name,
         value: val,
@@ -427,6 +425,7 @@ fn predicate_sql(
 
 /// The rows a predicate matches: its `FROM … WHERE …` clause and that clause's binds.
 pub struct Matched {
+    filtered: Vec<String>,
     kind: &'static ChatKind,
     source: Source,
     from: String,
@@ -453,6 +452,7 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
     };
     let from = format!("FROM {driven} WHERE {clause}");
     Ok(Matched {
+        filtered: predicate.fields.iter().map(|f| f.name.clone()).collect(),
         kind,
         source,
         from,
@@ -470,7 +470,10 @@ impl Matched {
     #[must_use]
     pub fn count(&self, cap: usize) -> Compiled {
         Compiled {
-            sql: format!("SELECT count(*) FROM (SELECT 1 {} LIMIT {cap})", self.from),
+            sql: format!(
+                "SELECT count(*) FROM (SELECT 1 {} ORDER BY {},{} LIMIT {cap})",
+                self.from, self.source.stamp, self.source.tie
+            ),
             binds: self.binds.clone(),
         }
     }
@@ -527,7 +530,10 @@ impl Matched {
     ///
     /// # Errors
     /// The sentence for a field that is unknown or not numeric.
-    pub fn aggregate(&self, op: &Aggregate) -> Result<AggregateQuery> {
+    pub fn aggregate(&self, op: &Aggregate, this_month: &str) -> Result<AggregateQuery> {
+        if self.kind.id == "rule" {
+            return Err("Rules have no amount to total or average.".into());
+        }
         let (agg, name) = match op {
             Aggregate::Sum(name) => ("SUM", name),
             Aggregate::Avg(name) => ("AVG", name),
@@ -536,29 +542,35 @@ impl Matched {
         if !matches!(f.ty, "money" | "number") {
             return Err(format!("{name} is not numeric.").into());
         }
-        let binds = self.binds.clone();
+        let mut binds = self.binds.clone();
+        let mut from = self.from.clone();
+        let mut month = None;
+        if self.kind.id == "budget" && !self.filtered.iter().any(|name| name == "month") {
+            let slot = bind(&mut binds, Bind::Text(this_month.to_owned()));
+            from = format!("{from} AND t.month={slot}");
+            month = Some(this_month.to_owned());
+        }
         if f.ty == "money" && self.kind.id == "account" {
             return Ok(AggregateQuery {
                 compiled: Compiled {
-                    sql: format!("SELECT t.currency AS currency, {} {}", f.expr, self.from),
+                    sql: format!("SELECT t.currency AS currency, {} {}", f.expr, from),
                     binds,
                 },
                 shape: AggregateShape::PerRow {
                     mean: matches!(op, Aggregate::Avg(_)),
                 },
+                month,
             });
         }
         if f.ty == "money" && self.kind.id == "budget" {
             let currency = currency_of(self.kind)?;
             return Ok(AggregateQuery {
                 compiled: Compiled {
-                    sql: format!(
-                        "SELECT {currency} AS currency, {agg}({}) {}",
-                        f.expr, self.from
-                    ),
+                    sql: format!("SELECT {currency} AS currency, {agg}({}) {}", f.expr, from),
                     binds,
                 },
                 shape: AggregateShape::PerCurrency,
+                month,
             });
         }
         if f.ty == "money" {
@@ -567,7 +579,7 @@ impl Matched {
                 compiled: Compiled {
                     sql: format!(
                         "SELECT SUM({}), count(*) {} AND t.account_id=?{slot}",
-                        f.expr, self.from
+                        f.expr, from
                     ),
                     binds,
                 },
@@ -582,14 +594,16 @@ impl Matched {
                     },
                     mean: matches!(op, Aggregate::Avg(_)),
                 },
+                month,
             });
         }
         Ok(AggregateQuery {
             compiled: Compiled {
-                sql: format!("SELECT {agg}({}) {}", f.expr, self.from),
+                sql: format!("SELECT {agg}({}) {}", f.expr, from),
                 binds,
             },
             shape: AggregateShape::Total { unit: f.unit },
+            month,
         })
     }
 }
