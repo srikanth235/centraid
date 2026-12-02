@@ -437,6 +437,7 @@ struct RoomActionsBlock: View {
                 .accessibilityIdentifier(action.selectorID)
             }
         }
+        .environment(\.inChoiceStack, pills.stacked)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
     }
