@@ -49,14 +49,14 @@ fn each_shared_type_lands_with_the_arrival_its_format_names() {
     w.ok(
         "document.add",
         with(
-            json!({ "title": "Lease", "blob": bytes(&w, "lease"), "media_type": "application/pdf" }),
+            json!({ "title": "Lease", "blob": bytes(&w, "lease"), "media_type": "application/pdf", "size": 5 }),
             shared("share", "lease.pdf"),
         ),
     );
     w.ok(
         "photo.add",
         with(
-            json!({ "blob": bytes(&w, "photo"), "media_type": "image/jpeg" }),
+            json!({ "blob": bytes(&w, "photo"), "size": 5, "media_type": "image/jpeg" }),
             shared("share", "IMG_1.jpg"),
         ),
     );
@@ -101,7 +101,7 @@ fn a_way_in_that_does_not_bring_in_that_kind_is_refused() {
         (
             "document.add",
             with(
-                json!({ "title": "D", "blob": bytes(&w, "d"), "media_type": "application/pdf" }),
+                json!({ "title": "D", "blob": bytes(&w, "d"), "media_type": "application/pdf", "size": 1 }),
                 shared("ics", "d.ics"),
             ),
         ),
@@ -115,7 +115,7 @@ fn a_way_in_that_does_not_bring_in_that_kind_is_refused() {
         (
             "photo.add",
             with(
-                json!({ "blob": bytes(&w, "p"), "media_type": "image/jpeg" }),
+                json!({ "blob": bytes(&w, "p"), "size": 1, "media_type": "image/jpeg" }),
                 shared("ics", "p.ics"),
             ),
         ),
