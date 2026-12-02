@@ -473,11 +473,7 @@ fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
                 out.line(
                     depth + 2,
                     "day",
-                    &[
-                        ("", q(&day.weekday)),
-                        ("date", q(&day.day_of_month)),
-                        ("foot", q(&day.foot)),
-                    ],
+                    &[("foot", q(&day.foot)), ("none", q(&day.none))],
                 );
                 for event in &day.events {
                     out.line(
@@ -492,7 +488,7 @@ fn widgets_of(out: &mut Out, depth: usize, board: &wire::RoomWidgets) {
                 }
             }
             Some(wire::room_widget::Face::Checklist(list)) => {
-                out.line(depth + 2, "checklist", &[("caption", q(&list.caption))]);
+                out.line(depth + 2, "checklist", &[]);
                 for title in &list.titles {
                     out.line(depth + 3, "item", &[("", q(title))]);
                 }

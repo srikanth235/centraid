@@ -645,10 +645,7 @@ fn month_bounds(year: i32, month: u32) -> (String, String) {
 
 /// This month's spending in the vault's currency as Home's Money widget words it: the finished
 /// amount and the month's name, or `None` when nothing was spent. Nothing is added across currencies.
-pub(super) fn month_spend(
-    b: &mut Build<'_>,
-    now_ms: i64,
-) -> Result<Option<(String, String)>, String> {
+pub(super) fn month_spend(b: &mut Build<'_>, now_ms: i64) -> Result<Option<String>, String> {
     let (y, m) = current_ym(now_ms);
     let (from_day, to_day) = month_bounds(y, m);
     let currency = try_vault_currency(b).map_err(|_| shared::read_failed(EN))?;
@@ -666,16 +663,13 @@ pub(super) fn month_spend(
     if outflow <= 0 {
         return Ok(None);
     }
-    Ok(Some((
-        crate::kit::money::compact(
-            &crate::kit::money::Amount::new(
-                outflow,
-                &currency,
-                u32::from(fmt_money::minor_units(&currency)),
-            ),
-            LOCALE_TAG,
+    Ok(Some(crate::kit::money::compact(
+        &crate::kit::money::Amount::new(
+            outflow,
+            &currency,
+            u32::from(fmt_money::minor_units(&currency)),
         ),
-        crate::kit::civil::month_name(EN, m),
+        LOCALE_TAG,
     )))
 }
 

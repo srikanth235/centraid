@@ -105,14 +105,14 @@ fn drain_events(handle: &Handle) {
     {}
 }
 
-fn header_search_key(shown: &wire::RoomShown) -> String {
+fn band_search_key(shown: &wire::RoomShown) -> String {
     shown
         .room
         .as_ref()
-        .and_then(|room| room.header.as_ref())
-        .and_then(|header| header.keys.iter().find(|key| key.icon == "Search"))
-        .map(|key| key.selector_id.clone())
-        .expect("Home has a search key in its header")
+        .and_then(|room| room.band.as_ref())
+        .map(|band| band.search_selector_id.clone())
+        .filter(|id| !id.is_empty())
+        .expect("Home has a search key in its band")
 }
 
 fn search_start(handle: &Handle, term: &str) -> wire::RoomShown {
@@ -120,7 +120,7 @@ fn search_start(handle: &Handle, term: &str) -> wire::RoomShown {
     if home.room.as_ref().is_some_and(|room| room.key == "welcome") {
         home = send(handle, home.instance, tap("welcome/start"));
     }
-    let opened = send(handle, home.instance, tap(&header_search_key(&home)));
+    let opened = send(handle, home.instance, tap(&band_search_key(&home)));
     let term_selector = opened
         .room
         .as_ref()
@@ -141,6 +141,25 @@ fn search_start(handle: &Handle, term: &str) -> wire::RoomShown {
 fn search(handle: &Handle, term: &str) -> String {
     let shown = search_start(handle, term);
     snapshot::render(shown.room.as_ref().expect("Home is shown"))
+}
+
+#[test]
+fn home_header_has_settings_alone_and_the_band_has_the_search_key() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let handle = phone(dir.path());
+    command(&handle, "A note", "body", "first-note");
+    let home = open(&handle, "home");
+    let room = home.room.as_ref().expect("Home is shown");
+    let keys: Vec<&str> = room
+        .header
+        .as_ref()
+        .expect("Home has a header")
+        .keys
+        .iter()
+        .map(|key| key.icon.as_str())
+        .collect();
+    assert_eq!(keys, ["Settings"]);
+    assert!(!band_search_key(&home).is_empty());
 }
 
 #[test]
@@ -232,7 +251,7 @@ fn reopening_search_uses_a_new_input_selector_and_rejects_old_edits() {
         .selector_id
         .clone();
     let closed = send(&handle, opened.instance, tap("search/close"));
-    let reopened = send(&handle, closed.instance, tap(&header_search_key(&closed)));
+    let reopened = send(&handle, closed.instance, tap(&band_search_key(&closed)));
     let new_selector = reopened
         .room
         .as_ref()

@@ -168,7 +168,7 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 
 | Room | Holds | Slots it draws |
 | --- | --- | --- |
-| `HOME` | The vault lockup (`header.lockup`: mark, name, one status line with its one verb), round Search and Settings keys, one `widgets` block | `band` (Home, Chat, Backup), `search` |
+| `HOME` | The vault lockup (`header.lockup`: mark, name, one status line with its one verb), one round Settings key, one `widgets` block | `band` (Home, Chat, Backup), `search` |
 | `APP_PLACE` | An app root: title, `subtitle`, at most two `keys` (the funnel via `header.filter`, a filled `+` or Select), blocks or a canvas | `band` (two to four tabs, then More), `search`, `selection` |
 | `PUSHED_PAGE` | A drilled page: `back` to the named parent, at most one trailing key (a "…" `menu` counts) | `search` in a list page |
 | `EDITOR` | Full screen, `form` or `note_editor`; band hidden | `status_line` hosted inside |
