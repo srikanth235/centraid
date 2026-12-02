@@ -162,6 +162,43 @@ struct RoomChipView: View {
     }
 }
 
+/// A person's initials on their ground. The letters and the circle scale with the text size, so the
+/// figure a member reads never holds (design/behaviour.md, Accessibility).
+private struct RoomInitialsMark: View {
+    let initials: Centraid_Core_V1_RoomInitials
+    @ScaledMetric private var side: CGFloat
+
+    @Environment(\.colorScheme) private var scheme
+
+    init(initials: Centraid_Core_V1_RoomInitials, size: CGFloat) {
+        self.initials = initials
+        _side = ScaledMetric(wrappedValue: size, relativeTo: .body)
+    }
+
+    var body: some View {
+        let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
+        let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile
+        let letter: Color = hue ?? .white
+        Group {
+            if initials.round {
+                Circle().fill(ground)
+            } else {
+                RoundedRectangle(cornerRadius: side * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
+                    .fill(ground)
+            }
+        }
+        .frame(width: side, height: side)
+        .overlay {
+            Text(initials.text)
+                .font(.system(size: side * 0.42, weight: .bold))
+                .foregroundStyle(letter)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct RoomMarkView: View {
     let mark: Centraid_Core_V1_RoomMark
     let onTap: (String) -> Void
@@ -190,26 +227,7 @@ struct RoomMarkView: View {
                 .frame(width: size, height: size)
                 .accessibilityHidden(true)
         case .initials(let initials)?:
-            let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
-            let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile
-            let letter: Color = hue ?? .white
-            Group {
-                if initials.round {
-                    Circle().fill(ground)
-                } else {
-                    RoundedRectangle(cornerRadius: size * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
-                        .fill(ground)
-                }
-            }
-            .frame(width: size, height: size)
-            .overlay {
-                Text(initials.text)
-                    .font(.system(size: size * 0.42, weight: .bold))
-                    .foregroundStyle(letter)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            .accessibilityHidden(true)
+            RoomInitialsMark(initials: initials, size: size)
         case .check(let check)?:
             KitCheckBox(
                 state: checkState(check.state),
@@ -679,7 +697,7 @@ struct RoomRowBlock: View {
                     Text(row.snippet)
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
-                        .lineLimit(1)
+                        .kitLineLimit(1, wide: 3)
                 }
                 if !row.meta.isEmpty || !row.metaAccent.isEmpty || row.pending || (row.chipsInline && !row.chips.isEmpty) {
                     let metaText = row.pending
@@ -1980,6 +1998,7 @@ private struct RoomDocCardView: View {
                         if !card.badge.isEmpty {
                             Text(card.badge)
                                 .kitType(.badge)
+                                .kitHeld()
                                 .fontWeight(.bold)
                                 .foregroundStyle(Surface.page)
                                 .padding(.horizontal, 6)
@@ -1997,7 +2016,7 @@ private struct RoomDocCardView: View {
                 Text(card.title)
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
-                    .lineLimit(2)
+                    .kitLineLimit(2, wide: 6)
                 Text(card.meta)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)

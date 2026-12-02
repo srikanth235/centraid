@@ -521,6 +521,7 @@ final class AccessibilityAuditTests: XCTestCase {
             .matching(NSPredicate(format: "(identifier BEGINSWITH 'pinned/' OR identifier BEGINSWITH 'note/') AND NOT identifier CONTAINS '/menu' AND NOT identifier CONTAINS '/swipe'"))
             .firstMatch
         guard row.waitForExistence(timeout: 10) else {
+            print("NOTES-DIAG|\(outline(app))")
             XCTFail("the seeded Notes room has an openable note")
             return
         }
@@ -863,6 +864,11 @@ final class AccessibilityAuditTests: XCTestCase {
 
     private static let exemptions: [Exemption] = [
         Exemption(screen: nil, type: .dynamicType, id: "", label: bandLabels),
+        // TEXT THE RULE HOLDS (owner decision 40; behaviour.md, Accessibility: "the words inside a badge and
+        // along a chart's axis hold"): `kitHeld()` marks exactly that text with this identifier, so the exemption
+        // is by element, never by count and never by screen.
+        Exemption(screen: nil, type: .dynamicType, id: "kit-held", label: nil),
+        Exemption(screen: nil, type: .textClipped, id: "kit-held", label: nil),
         // CALENDAR: the seven-day strip's initials and numbers, the hour marks and the now pill's clock
         // are the grid's held words (behaviour.md, Accessibility: "like the calendar's seven-day grids"), in the
         // 24-hour ("16:09") and 12-hour ("4:04 PM") clocks alike.
@@ -911,6 +917,8 @@ final class AccessibilityAuditTests: XCTestCase {
     private static let docsNotesHealthExemptions: [Exemption] = [
         // The page title is the navigation bar's own toolbar item (`RootBarTitle`): UIKit hosts it on
         // one line and holds its size, so the audit reads it as only partly scaling.
+        Exemption(screen: "Home", type: .dynamicType, id: "kit-header-title", label: nil, exactScreen: true),
+        Exemption(screen: "Backup", type: .dynamicType, id: "kit-header-title", label: nil, exactScreen: true),
         Exemption(screen: "Docs", type: .dynamicType, id: "kit-header-title", label: nil),
         Exemption(screen: "Notes", type: .dynamicType, id: "kit-header-title", label: nil),
         Exemption(screen: "Health", type: .dynamicType, id: "kit-header-title", label: nil),
